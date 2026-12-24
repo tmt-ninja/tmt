@@ -32,8 +32,8 @@ import (
 // pane ID alone is still a name (native host.rs is_target). A driver's error
 // answer reads as native endpoint_failure, with the restore-access suggestion
 // only for a named recipient. Reconciliation repairs only the observed rows:
-// a lost temporary member is retired, a mismatched marker detaches. Both runtimes run
-// against the same fixture driver; plain sleepers stand in for the host
+// a lost temporary member is retired, a mismatched marker changes nothing (#8844).
+// Both runtimes run against the same fixture driver; plain sleepers stand in for the host
 // server and pane, so no tmux server is involved.
 func TestChannelInspectExternalHostTargetMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -162,8 +162,8 @@ esac
 		approved := run("channel", "inspect", "Worker", "--json")
 		lines := []string{"unapproved: " + unapproved, "approved: " + approved, "pane: " + run("channel", "inspect", paneID, "--json")}
 		lines = append(lines, "broken: "+run("channel", "inspect", "Broken", "--json"))
-		// A lost temporary member is retired and a mismatched marker detaches
-		// its binding (native reconcile_observed); read the rows afterwards.
+		// A lost temporary member is retired and a mismatched marker keeps
+		// its binding (#8844); read the rows afterwards.
 		lines = append(lines, "temp: "+run("channel", "inspect", "Temp", "--json"), "moved: "+run("channel", "inspect", "Moved", "--json"))
 		db, err = sql.Open("sqlite", root.Database)
 		if err != nil {
@@ -212,7 +212,7 @@ esac
 		!strings.Contains(got, `fx3: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture: fixture snapshot failed"}}`) ||
 		!strings.Contains(got, `temp: status=3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Temp' was not found."`) ||
 		!strings.Contains(got, `moved: status=3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Moved' is not active."`) ||
-		!strings.Contains(got, "rows: temp retired=1 bindings=0; moved retired=0 bindings=0; worker bindings=1") ||
+		!strings.Contains(got, "rows: temp retired=1 bindings=0; moved retired=0 bindings=1; worker bindings=1") ||
 		!strings.Contains(got, "drift name: status=1 {\"error\":{\"code\":\"RECONCILIATION_FAILED\",\"message\":\"Host driver 'fixture' is unavailable or not approved.") ||
 		!strings.Contains(got, `drift fx1: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture is not installed."}}`) ||
 		!strings.Contains(got, `fx4: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture: fixture resolve failed"}}`) ||

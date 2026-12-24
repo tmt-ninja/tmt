@@ -105,9 +105,9 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	}
 	plan.priority, plan.noReply, plan.fyi = talkIntent(inv)
 	if inv.has("max-wait") {
-		ms, ok := digestsettings.DurationMillis(inv.options["max-wait"])
-		if !ok || !core.ValidLowMaxWaitMs(ms) {
-			return plan, talkUsage("--max-wait must be a duration from 30s to 60m.")
+		ms := orchDuration(inv.options["max-wait"], core.RetentionDayMs)
+		if !core.ValidLowMaxWaitMs(ms) {
+			return plan, talkUsage("--max-wait: " + durationProblem(inv.options["max-wait"], "Use a time from 30s to 60m, for example 10m."))
 		}
 		plan.lowMaxWaitMs = ms
 	}
@@ -220,6 +220,7 @@ type talkReport struct {
 	Pane                        string                 `json:"pane,omitempty"`
 	RecipientIdentityID         core.IdentityID        `json:"recipientIdentityId,omitempty"`
 	boundOffline                bool
+	contested                   string // the pane that runs on without the recipient's mark
 	// sendOffline: the send's own status read found the recipient
 	// offline (a pane target), so the claimed wake was not typed.
 	sendOffline   bool
@@ -374,6 +375,10 @@ func (r talkReport) Human(w io.Writer) error {
 	if r.DeliveryState == "uncertain" && r.Response == nil {
 		message := fmt.Sprintf("Handed request %s to %s (%s); delivery is unconfirmed", r.RequestID, target, r.Pane)
 		if err := clistyle.WriteWarning(w, term, message, "the channel gives no receipt; do not resend"); err != nil {
+			return err
+		}
+	} else if r.contested != "" {
+		if _, err := fmt.Fprintf(w, "Nothing was typed for %s; the request is kept in Inbox (%s).\n", clistyle.Escape(target), r.RequestID); err != nil {
 			return err
 		}
 	} else if r.boundOffline {
@@ -650,8 +655,11 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		}
 		if !availability.offline {
 			var failure *output.Failure
-			if binding, failure = app.resolveTalkRecipient(ctx, plan.root, plan.target, *recipient, binding); failure != nil {
+			if binding, availability.contested, failure = app.resolveTalkRecipient(ctx, plan.root, plan.target, *recipient, binding); failure != nil {
 				return failure
+			}
+			if availability.contested != nil {
+				binding, availability.offline = availability.contested, true
 			}
 		}
 	}
@@ -842,6 +850,10 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		// the inbox hints for an unbound recipient, and for a bound one
 		// that is offline the pull and the resume that repairs delivery.
 		report.Suggestion = report.recipientRecovery()
+		if availability.contested != nil {
+			report.contested = availability.contested.PaneID
+			report.Suggestion = contestedInbox(*recipient, *availability.contested)
+		}
 		if offline {
 			result := app.deliverQueuedTalk(ctx, plan, delivery.PasteTarget{Identity: *recipient}, prepared, report, false, senderName)
 			if queued, ok := result.(talkReport); ok && queued.boundOffline && queued.Response == nil &&

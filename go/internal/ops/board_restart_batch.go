@@ -300,7 +300,7 @@ func (a *boardApp) sendRestarts(b *restartBatch) {
 		var refused []string
 		for _, row := range rows {
 			request := restartRequest{identity: row.id, model: b.model, effort: b.effort, fresh: b.fresh, whenIdle: true}
-			if err := request.send(core); err != nil {
+			if _, err := request.send(core); err != nil {
 				refused = append(refused, row.name+": "+err.Message)
 			}
 		}

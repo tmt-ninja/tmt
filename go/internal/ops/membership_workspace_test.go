@@ -1,11 +1,62 @@
 package ops
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// put writes one of the fixture's answers.
+func (f *memberFixture) put(t *testing.T, file, value string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.root, file), []byte(value), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One member's link does not depend on who else joined or left meanwhile.
+func TestAddingAMemberReadsTheSquadAgain(t *testing.T) {
+	for _, kind := range []string{"add", "assign"} {
+		f := newMemberFixture(t, rosterMember("other", Obj()))
+		f.put(t, "room", `{"room":{"id":"room","name":"squad-p","revision":9,"retired":false}}`)
+		f.put(t, "sol-metadata", `{"metadata":{}}`)
+		// An agent started without --save joins as it is, as in the CLI.
+		f.put(t, "sol-temporary", "")
+		config, err := LoadConfig(f.core)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op := &workspaceOperation{kind: kind, room: &roomTarget{"room", "p", 3}, member: ptr("sol")}
+		outcome, err := applyWorkspace(f.core, config, op, nil)
+		if err != nil || !outcome.Complete || !strings.Contains(f.calls(), "room join room --identity sol") {
+			t.Fatalf("%s: %v %s\n%s", kind, err, Encode(outcome.Document), f.calls())
+		}
+		if strings.Contains(f.calls(), "identity create") {
+			t.Fatalf("%s saved a member nobody asked to save", kind)
+		}
+	}
+}
+
+func TestAddingAMemberRefusesOnlyItselfOrADeletedSquad(t *testing.T) {
+	for _, c := range []struct{ room, member, kind, code string }{
+		{`{"room":{"id":"room","name":"squad-p","revision":3,"retired":false}}`, "other", "add", "SQUAD_ALREADY_MEMBER"},
+		{`{"room":{"id":"room","name":"squad-p","revision":3,"retired":false}}`, "sol", "remove", "SQUAD_NOT_MEMBER"},
+		{`{"room":{"id":"room","name":"squad-p","revision":3,"retired":true}}`, "sol", "add", "ROOM_REVISION_CONFLICT"},
+	} {
+		f := newMemberFixture(t, rosterMember("other", Obj()))
+		f.put(t, "room", c.room)
+		config, _ := LoadConfig(f.core)
+		_, err := applyWorkspace(f.core, config, &workspaceOperation{kind: c.kind, room: &roomTarget{"room", "p", 3}, member: &c.member}, nil)
+		if err == nil || err.Code != c.code || !strings.HasSuffix(err.Message, "Nothing was changed.") || strings.Contains(f.calls(), "room join") || strings.Contains(f.calls(), "room leave") {
+			t.Fatalf("%s: %v\n%s", c.code, err, f.calls())
+		}
+	}
+}
 
 func TestAReviewedRoomThatChangedIsNotWritten(t *testing.T) {
 	core := fakeTMT(t, `printf '%s\n' '{"room":{"id":"r1","name":"squad-core","revision":4,"retired":false}}'`)
-	member := "m1"
-	_, err := applyWorkspace(core, nil, &workspaceOperation{kind: "remove", room: &roomTarget{"r1", "core", 3}, member: &member}, nil)
+	_, err := applyWorkspace(core, nil, &workspaceOperation{kind: "rename-squad", room: &roomTarget{"r1", "core", 3}, name: "next"}, nil)
 	if err == nil || err.Code != "ROOM_REVISION_CONFLICT" || err.Message != "The displayed squad changed; close and refresh before applying." {
 		t.Fatalf("err = %v", err)
 	}

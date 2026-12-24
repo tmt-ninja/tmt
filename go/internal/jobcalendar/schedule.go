@@ -194,13 +194,16 @@ func parseTimeText(text string) (int, int, error) {
 }
 
 func parseDuration(text string) (int64, error) {
+	if text != "" && strings.Trim(text, "0123456789") == "" {
+		return 0, newError(strconv.Quote(text) + " needs a unit, for example 5m or 1h.")
+	}
 	for i := 0; i < len(text); i++ {
 		if text[i] > 127 {
-			return 0, newError("Use a positive whole duration with s, m, h or d.")
+			return 0, newError("A time needs a number and a unit, for example 30s, 5m, 1h or 2d.")
 		}
 	}
 	if len(text) < 2 {
-		return 0, newError("Use a positive whole duration with s, m, h or d.")
+		return 0, newError("A time needs a number and a unit, for example 30s, 5m, 1h or 2d.")
 	}
 	digits := text[:len(text)-1]
 	unit := text[len(text)-1]
@@ -219,7 +222,7 @@ func parseDuration(text string) (int64, error) {
 	}
 	for i := 0; i < len(digits); i++ {
 		if digits[i] < '0' || digits[i] > '9' {
-			return 0, newError("Use a positive whole duration with s, m, h or d.")
+			return 0, newError("A time needs a number and a unit, for example 30s, 5m, 1h or 2d.")
 		}
 	}
 	if scale == 0 {

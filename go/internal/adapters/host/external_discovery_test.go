@@ -17,6 +17,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -238,6 +239,9 @@ func fixtureDriverApproval(t *testing.T) (home.Root, driverRecord) {
 
 func writeFixtureApproval(t *testing.T, root home.Root, entry driverRecord) {
 	t.Helper()
+	if err := userstate.ApprovePrograms(t.Context(), root, entry.program()); err != nil {
+		t.Fatal(err)
+	}
 	version := uint8(1)
 	data, err := json.Marshal(driverRegistry{Version: &version, Drivers: []driverRecord{entry}})
 	if err != nil {
@@ -453,6 +457,9 @@ func TestHookCallerNameElectsTheNearestOfTwoHosts(t *testing.T) {
 		for _, order := range [][]driverRecord{{inner, outer}, {outer, inner}} {
 			t.Run(row.name+"/"+order[0].Name+" first", func(t *testing.T) {
 				version := uint8(1)
+				if err := userstate.ApprovePrograms(t.Context(), root, inner.program(), outer.program()); err != nil {
+					t.Fatal(err)
+				}
 				data, err := json.Marshal(driverRegistry{Version: &version, Drivers: order})
 				if err != nil {
 					t.Fatal(err)

@@ -34,6 +34,7 @@ func (m *boardMenu) filterRows() {
 	rows := []boardMenuEntry{}
 	q := strings.TrimSpace(f.editor.String())
 	m.selected = 0
+	exact := false
 	for _, row := range f.source {
 		text := row.label
 		if extra := f.search[row.id]; extra != "" {
@@ -42,8 +43,12 @@ func (m *boardMenu) filterRows() {
 		if q != "" && !f.match(text, q) {
 			continue
 		}
-		if row.id != "" && row.id == prior {
+		if row.id != "" && row.id == prior && !exact {
 			m.selected = len(rows)
+		}
+		// A whole name typed out is that agent, not the first that contains it.
+		if name, _, _ := strings.Cut(row.label, pickNote); q != "" && name == q {
+			m.selected, exact = len(rows), true
 		}
 		rows = append(rows, row)
 	}

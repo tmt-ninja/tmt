@@ -110,6 +110,7 @@ type boardApp struct {
 	reload          reloadWatch
 	pendingResume   *boardResume
 	inFlight        int
+	listShown       bool // the Agents list is on this frame
 	savingPlacement bool
 	// clipboard is the view\'s clipboard program (ops.toml clipboard), or nil.
 	clipboard []string
@@ -137,6 +138,10 @@ type boardApp struct {
 	terminalSendState terminalSends
 	// standalone is the Run command controller.
 	standalone standaloneState
+	// glance is what the agents' own terminals show now: menus and status.
+	glance glanceState
+	// onlyUs hides messages between agents in every conversation.
+	onlyUs bool
 	// providerAnswer is the provider form answer dialog and its drafts.
 	providerAnswer providerAnswerState
 	// saved is the saved terminals: their rows, preview and move.
@@ -243,9 +248,9 @@ type boardApp struct {
 	idleGeneration uint64
 	// notice is the held footer notice.
 	notice *boardNotice
-	// menu is the open action menu; labelDraft the label definition being edited.
-	menu       *boardMenu
-	labelDraft *labelDraft
+	// menu is the open action menu; labelStudio the label dialog.
+	menu        *boardMenu
+	labelStudio *labelStudio
 	// moving is the lifted agent.
 	moving *boardMoving
 	// driverKeys is the held key observation; driverChipArea where its chip
@@ -261,6 +266,8 @@ type boardApp struct {
 	restartBatch *restartBatch
 	// newMember is the New member form, shown or kept.
 	newMember *newMemberForm
+	// keptMembers are other kept New member and Edit forms, set aside.
+	keptMembers []*newMemberForm
 	// shell is the board's $SHELL, which a blank plain Command runs.
 	shell string
 	// form is the staged workspace form, shown or kept.

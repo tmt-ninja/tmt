@@ -432,8 +432,8 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 		})
 	})
 
-	// Ported: drops only a binding with malformed durable metadata while
-	// retaining its identity, profile, and healthy peer.
+	// A binding whose mark was damaged stays until a person ends it (#8844), and
+	// neither its identity and profile nor a healthy peer is touched.
 	t.Run("malformed durable metadata", func(t *testing.T) {
 		t.Parallel()
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
@@ -455,6 +455,9 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 			}
 			beforeMarkers, before := markers(), w.durableIdentityState()
 			affectedID := w.identityIDNamed("MalformedCurrent")
+			contested := offlineRow(affectedID, "MalformedCurrent", "temporary")
+			contested["presence"] = "unknown"
+			contested["conflict"] = map[string]any{"pane": affected.pane, "nextStep": w.binary + " name MalformedCurrent"}
 			for range 2 {
 				rows := listedIdentities(t, caller)
 				var names []any
@@ -466,34 +469,24 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 					}
 				}
 				requireJSONEqual(t, "names", names, []any{"HealthyCurrent", "HealthyPeer", "MalformedCurrent"})
-				requireJSONEqual(t, "affected row", affectedRow, offlineRow(affectedID, "MalformedCurrent", "temporary"))
+				requireJSONEqual(t, "affected row", affectedRow, contested)
 				requireJSONEqual(t, "markers", markers(), beforeMarkers)
 			}
+			// Nothing of the member is changed, and no message reaches the pane:
+			// it may belong to somebody else. A request waits in the inbox.
 			after := w.durableIdentityState()
 			requireJSONEqual(t, "identities", after["identities"], before["identities"])
 			requireJSONEqual(t, "profiles", after["profiles"], before["profiles"])
-			var healthy []map[string]any
-			for _, row := range withoutVerification(before["bindings"]) {
-				if row["identity_id"] != affectedID {
-					healthy = append(healthy, row)
-				}
-			}
-			requireJSONEqual(t, "bindings", withoutVerification(after["bindings"]), healthy)
-			// Once reconciliation removes the binding, ordinary talk uses the
-			// unbound foreground waiter; bound the probe.
-			waiting := caller.run("talk", "MalformedCurrent", "unbound-wait-must-not-route", "--timeout", "20ms", "--json")
-			waitingDoc := w.documentOf(waiting, nil)
-			suggestion, _ := field(waitingDoc, "error.suggestion").(string)
-			if waiting.ExitCode != 4 || waitingDoc["status"] != "timeout" || field(waitingDoc, "error.code") != "TIMEOUT" ||
-				!strings.Contains(suggestion, w.binary+" inbox --identity '"+affectedID+"' --json") {
-				t.Fatalf("waiting talk exit %d %v", waiting.ExitCode, waitingDoc)
-			}
-			queued := caller.jsonCommand("talk", "MalformedCurrent", "affected-must-not-route", "--detach")
-			requireSubset(t, queued, map[string]any{"status": "queued", "offline": true, "recipientIdentityId": affectedID,
-				"notification": "not_attempted", "waitingFor": "recipient_inbox_pull"})
-			for _, id := range []any{waitingDoc["requestId"], queued["requestId"]} {
-				requireJSONEqual(t, "attempt", attemptOf(t, w.rows("SELECT request_id, recipient_identity_id, status, wait_active, wake_state FROM request_attempts"), id.(string)),
-					map[string]any{"request_id": id, "recipient_identity_id": affectedID, "status": "queued", "wait_active": int64(0), "wake_state": "not_attempted"})
+			requireJSONEqual(t, "bindings", withoutVerification(after["bindings"]), withoutVerification(before["bindings"]))
+			for _, args := range [][]string{
+				{"talk", "MalformedCurrent", "unbound-wait-must-not-route", "--timeout", "20ms"},
+				{"talk", "MalformedCurrent", "affected-must-not-route", "--detach"},
+			} {
+				queued := caller.jsonCommand(args...)
+				requireSubset(t, queued, map[string]any{"status": "queued", "offline": true, "recipientIdentityId": affectedID,
+					"notification": "not_attempted", "waitingFor": "recipient_inbox_pull"})
+				requireJSONEqual(t, "attempt", attemptOf(t, w.rows("SELECT request_id, recipient_identity_id, status, wait_active FROM request_attempts"), queued["requestId"].(string)),
+					map[string]any{"request_id": queued["requestId"], "recipient_identity_id": affectedID, "status": "queued", "wait_active": int64(0)})
 			}
 			for _, message := range []string{"unbound-wait-must-not-route", "affected-must-not-route"} {
 				for _, agent := range []*mockAgent{self, affected, peer} {

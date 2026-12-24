@@ -342,6 +342,25 @@ test('agents forward optional delivery unchanged and tolerate additive data', as
   );
 });
 
+test('agents forward the person mark only when it is true', async () => {
+  const { door, client } = await ready();
+  door.agents = [true, false, 'true', undefined].map((person) => ({
+    id: crypto.randomUUID(),
+    name: 'Same name',
+    presence: 'offline',
+    ...(person === undefined ? {} : { person }),
+  }));
+  const listed = await client.listAgents();
+  assert.deepEqual(
+    listed.map((row) => row.person),
+    [true, undefined, undefined, undefined],
+  );
+  assert.deepEqual(
+    listed.map((row) => Object.hasOwn(row, 'person')),
+    [true, false, false, false],
+  );
+});
+
 test('agents decode only recognized runningDriver and never remembered driver', async () => {
   const { door, client } = await ready();
   const evidence = ['claude', 'codex', undefined, 'future-driver', 'CLAUDE', null, 7, {}];

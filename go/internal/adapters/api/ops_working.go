@@ -58,6 +58,9 @@ type workingRow struct {
 	Items      []workingItem `json:"items,omitzero"`
 	Dropped    *bool         `json:"dropped,omitempty"`
 	Tool       *workingTool  `json:"tool"`
+	Draft      string        `json:"draft,omitempty"`
+	// Steps is left out when the read began inside the turn.
+	Steps uint64 `json:"steps,omitempty"`
 }
 
 type workingItem struct {
@@ -219,6 +222,10 @@ func (e *workingEntry) row(row workingRow, since string) workingRow {
 	}
 	dropped := state.Dropped
 	row.Available, row.Reset, row.Dropped, row.Items = true, &reset, &dropped, []workingItem{}
+	row.Draft = state.Draft
+	if state.Turn > 0 {
+		row.Steps = state.Steps
+	}
 	row.Token = strconv.FormatUint(state.Generation, 10) + "." + strconv.FormatUint(state.Seq, 10)
 	for _, item := range state.Since(seq) {
 		out := workingItem{ItemID: item.ID, Text: item.Text, Truncated: item.Truncated}

@@ -234,4 +234,12 @@ describe('repository layout', () => {
       for (const reference of exception.removeIn) expect(reference).toMatch(/^#[1-9]\d*$/);
     }
   });
+
+  it('keeps every critical QA case complete, with its script beside it and its own ID', () => {
+    const output = runPackedCommand('python3', ['-I', 'scripts/qa/qa.py', 'check'], {
+      cwd: repository,
+      env: process.env,
+    });
+    expect(output).toMatch(/^[1-9]\d* cases, 0 with faults\n$/);
+  });
 });

@@ -189,13 +189,15 @@ func renamePartial(request RenameRequest, roomStatus, stage string, err *SquadEr
 
 func prepareRename(core *Core, config *Config, request RenameRequest, snapshot *Object) (*Object, *SquadError) {
 	if name, _ := Str(snapshot.Get("name")); name != roomName(request.Old) {
-		return nil, newError("ROOM_REVISION_CONFLICT", "The displayed squad changed; refresh before renaming.")
+		return nil, newError("ROOM_REVISION_CONFLICT", "Not renamed: the squad changed in the meantime. Look again and repeat it.")
 	}
 	if revision, _ := U64(snapshot.Get("revision")); request.ExpectedRevision != nil && *request.ExpectedRevision != revision {
-		return nil, newError("ROOM_REVISION_CONFLICT", "The displayed room revision changed; refresh before renaming.")
+		return nil, newError("ROOM_REVISION_CONFLICT", "Not renamed: the squad changed in the meantime. Look again and repeat it.")
 	}
 	if _, err := core.JSON("room", "show", roomName(request.New)); err == nil {
-		return nil, renameInvalid("The destination squad name already exists.")
+		return nil, renameInvalid("Not renamed: a squad named " + request.New + " already exists. Choose another name.")
+	} else if err.Code == "ROOM_AMBIGUOUS" {
+		return nil, squadTwice(core, request.New)
 	} else if err.Code != "ROOM_NOT_FOUND" {
 		return nil, err
 	}
@@ -328,7 +330,7 @@ func journalMatches(journal *Object, request RenameRequest) bool {
 // RenameSquad renames a squad's room, members' fields and settings table.
 func RenameSquad(core *Core, config *Config, request RenameRequest) (Outcome, *SquadError) {
 	if !validSquadName(request.Old) || !validSquadName(request.New) || request.Old == request.New {
-		return Outcome{}, renameInvalid("Choose two distinct valid squad names.")
+		return Outcome{}, renameInvalid("Use a new name with small letters, digits and -, at most 24, starting with a letter.")
 	}
 	path, lock, err := journalPath(core, request.RoomID)
 	if err != nil {
@@ -390,7 +392,7 @@ func RenameSquad(core *Core, config *Config, request RenameRequest) (Outcome, *S
 			"name", roomName(request.New), "memberIds", journal.Get("memberIds"))), writer)
 		if err != nil {
 			switch err.Code {
-			case "ROOM_REVISION_CONFLICT", "ROOM_INVALID", "ROOM_RETIRED", "API_INPUT_INVALID", "NAME_NOT_FOUND":
+			case "ROOM_REVISION_CONFLICT", "ROOM_NAME_TAKEN", "ROOM_INVALID", "ROOM_RETIRED", "API_INPUT_INVALID", "NAME_NOT_FOUND":
 				journal.Set("complete", true)
 				journal.Set("cancelled", true)
 				if perr := publishJournal(path, journal); perr != nil {
@@ -405,7 +407,7 @@ func RenameSquad(core *Core, config *Config, request RenameRequest) (Outcome, *S
 		}
 	case roomName(request.New):
 	default:
-		return Outcome{}, newError("ROOM_REVISION_CONFLICT", "The room no longer has either rename name; do not replay this operation.")
+		return Outcome{}, newError("ROOM_REVISION_CONFLICT", "Not repaired: the squad has another name now, so there is nothing left to repair.")
 	}
 	if err := applyRenameMetadata(core, request, journal); err != nil {
 		return renamePartial(request, "Applied", "metadata", err), nil

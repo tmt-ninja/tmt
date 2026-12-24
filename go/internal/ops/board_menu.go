@@ -61,17 +61,16 @@ type boardMenuEntry struct {
 }
 
 type boardMenu struct {
-	attention   *attentionPanel
-	choiceHint  string
-	find        *menuFind
-	labelTarget *OpsTarget
-	hovered     tui.Rect
-	discovery   bool
-	title       string
-	entries     []boardMenuEntry
-	selected    int
-	anchor      *tui.Rect
-	surface     *menuSurface
+	attention  *attentionPanel
+	choiceHint string
+	find       *menuFind
+	hovered    tui.Rect
+	discovery  bool
+	title      string
+	entries    []boardMenuEntry
+	selected   int
+	anchor     *tui.Rect
+	surface    *menuSurface
 }
 
 type menuSurface struct {
@@ -300,7 +299,7 @@ func (a *boardApp) renderMenu(buffer *tui.Buffer, body tui.Rect) {
 		body.Height = uint16(min(int(body.Height), len(menu.entries)+5))
 	}
 	menu.surface.render(menu.entries, menu.selected, buffer, a.look, body)
-	if frame := menu.surface.state.frame; frame != nil && (menu.choiceHint != "" || menu.find != nil || menu.title == "Terminal keys" || menu.labelTarget != nil || strings.HasPrefix(menu.title, "Actions")) {
+	if frame := menu.surface.state.frame; frame != nil && (menu.choiceHint != "" || menu.find != nil || menu.title == "Terminal keys" || strings.HasPrefix(menu.title, "Actions")) {
 		a.frameDialogCard(buffer, tui.ModalAreas{Outer: frame.Areas.Outer}, false)
 		if frame.List != nil {
 			for _, row := range frame.List.Geometry {

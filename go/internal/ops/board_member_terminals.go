@@ -2,6 +2,7 @@ package ops
 
 import (
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -74,7 +75,12 @@ type memberTerminals struct {
 	members map[string]*terminalMember
 	// typing: keys go to this terminal in the right panel until the back key.
 	typing *string
-	panel  *struct {
+	// opening is the member whose new terminal gets the keys once it is there.
+	opening *string
+	// lost says where the keys went when their terminal closed. They run
+	// nothing until Esc.
+	lost  string
+	panel *struct {
 		id   string
 		area tui.Rect
 	}
@@ -201,6 +207,52 @@ func (a *boardApp) selectedTerminal() (string, *terminalRow) {
 	return target.Identity, a.terminals.row(target.Identity, target.Terminal)
 }
 
+// present: target still has its row in the tree, or would have it unfolded.
+// The roster knows members and squads, the terminal lists know the rest.
+func (a *boardApp) present(roster *OpsRoster, target OpsTarget) bool {
+	switch target.Kind {
+	case TargetTerminal:
+		member := target
+		member.Kind, member.Terminal = TargetMember, ""
+		return roster.contains(member) && a.terminals.row(target.Identity, target.Terminal) != nil
+	case TargetSavedTerminal:
+		return slices.ContainsFunc(a.saved.rows, func(row savedRow) bool { return row.terminalID == target.Terminal })
+	case TargetLocalTerminals:
+		return a.saved.moving != nil || slices.ContainsFunc(a.saved.rows, func(row savedRow) bool { return row.placement.kind == TargetLocalTerminals })
+	}
+	return roster.contains(target)
+}
+
+// keepSelection holds the selection on its row through a refresh. A member
+// that moved keeps it, and so does the member of a terminal that is gone.
+func (a *boardApp) keepSelection(roster *OpsRoster) {
+	selected := a.workspace.Selected
+	if selected == nil || !roster.complete() || a.present(roster, *selected) {
+		return
+	}
+	typing := a.typingSelected()
+	a.workspace.Selected = nil
+	if kind := selected.Kind; kind == TargetMember || kind == TargetTerminal {
+		places := []OpsTarget{memberTarget(nil, selected.Identity)}
+		for _, squad := range roster.Squads {
+			places = append(places, memberTarget(&squad.RoomID, selected.Identity))
+		}
+		for _, target := range append([]OpsTarget{*selected}, places...) {
+			target.Kind, target.Terminal = kind, selected.Terminal
+			if !a.present(roster, target) {
+				target.Kind, target.Terminal = TargetMember, ""
+			}
+			if a.present(roster, target) {
+				a.workspace.Selected = &target
+				break
+			}
+		}
+	}
+	if typing && !a.typingSelected() {
+		a.loseTyping("The terminal you typed into is gone.")
+	}
+}
+
 // withTerminalRows puts each member's terminal rows under its row, unless folded.
 func (a *boardApp) withTerminalRows(rows []OpsTreeRow) []OpsTreeRow {
 	if len(a.terminals.members) == 0 {
@@ -240,10 +292,20 @@ func (a *boardApp) wantedTerminalStream() (string, streamAddress, bool) {
 		return framed, streamAddress{socket: row.socket, pane: framed}, true
 	}
 	_, row := a.selectedTerminal()
-	if row == nil || row.ended {
+	if row == nil || row.ended && a.terminal.view(row.id) == nil {
 		return "", streamAddress{}, false
 	}
+	// The last screen of one that ended stays while its row is selected.
 	return row.id, streamAddress{socket: row.socket, pane: row.id}, true
+}
+
+// terminalEnded: Core no longer lists it, or its stream told its end.
+func (a *boardApp) terminalEnded(row *terminalRow) bool {
+	if row == nil || row.ended {
+		return row != nil
+	}
+	view := a.terminal.view(row.id)
+	return view != nil && view.condition.kind == conditionExited
 }
 
 func (a *boardApp) canTypeInTerminal(row *terminalRow) bool {
@@ -256,13 +318,17 @@ func (a *boardApp) terminalType() {
 	_, row := a.selectedTerminal()
 	switch {
 	case row == nil:
-	case row.ended:
+	case a.terminalEnded(row):
 		a.say("This terminal has ended; x removes it.")
-	case !a.canTypeInTerminal(row):
-		a.say("You can type when the terminal is ready.")
 	default:
 		id := row.id
-		a.terminals.typing, a.focus = &id, 1
+		a.terminals.typing, a.terminals.lost = &id, ""
+		if !a.canTypeInTerminal(row) && !a.typingConnects() {
+			a.terminals.typing = nil
+			a.say("You can type when the terminal is ready.")
+			return
+		}
+		a.focus = 1
 	}
 }
 
@@ -279,7 +345,8 @@ func (a *boardApp) terminalClose() {
 	if row == nil {
 		return
 	}
-	if row.ended {
+	if a.terminalEnded(row) {
+		row.ended = true
 		a.terminals.forget(identity, row.id)
 		a.selectMemberOf(identity)
 		return
@@ -306,15 +373,13 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 	if row == nil || area.IsEmpty() {
 		return
 	}
-	var view *terminalView
-	if !row.ended {
-		view = a.terminal.view(row.id)
-	}
+	view, ended := a.terminal.view(row.id), a.terminalEnded(row)
 	waiting := ""
 	switch {
+	case ended:
 	case view != nil && view.condition.kind == conditionConnecting && view.condition.attempt > 1:
 		waiting = "Reconnecting"
-	case view != nil && view.condition.kind == conditionConnecting, view == nil && !row.ended:
+	case view != nil && view.condition.kind == conditionConnecting, view == nil:
 		waiting = "Connecting"
 	}
 	notice, hasNotice := a.terminal.inputNotice(row.id)
@@ -344,7 +409,7 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 		id   string
 		area tui.Rect
 	}{row.id, area}
-	typing := waiting == "" && a.terminals.typing != nil && *a.terminals.typing == row.id
+	typing := a.terminals.typing != nil && *a.terminals.typing == row.id
 	note := tui.Line{}
 	if typing {
 		note = tui.Line{Spans: []tui.Span{tui.RawSpan("typing")}, Style: look.role(clistyle.RoleText)}
@@ -354,7 +419,10 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 	status := tui.NewRect(area.X, area.Y+1, area.Width, 1)
 	footer := tui.NewRect(area.X, area.Bottom()-1, area.Width, 1)
 	state := waiting
-	if state == "" {
+	switch {
+	case ended:
+		state = "ended"
+	case state == "":
 		state = row.state()
 	}
 	shell := "shell"
@@ -365,7 +433,7 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 		tui.PaintLeft(buffer, area, tui.StyledLine(fit(text, int(area.Width)), look.role(clistyle.RoleMuted)))
 	}
 	muted(status, " "+shell+" · "+state+" · "+itoa(int(screenArea.Width))+"×"+itoa(int(screenArea.Height)))
-	if !row.ended {
+	if !ended {
 		a.terminal.area = &screenArea
 	}
 	var screen *programScreen
@@ -373,7 +441,7 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 		screen = view.screen
 	}
 	if screen != nil {
-		live := view.condition.kind == conditionLive
+		live := !ended && view.condition.kind == conditionLive
 		paintProgramCells(buffer, screenArea, screen, !live, look)
 		a.terminals.surface = &terminalSurface{id: row.id, area: screenArea}
 		a.terminal.paintSelection(buffer, screenArea, screen, look.selection())
@@ -387,21 +455,26 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 		}
 	} else {
 		text := " " + waiting + " to " + row.title() + "…"
-		if row.ended {
+		if ended {
 			text = " " + row.title() + " ended."
 		}
 		tui.PaintLeft(buffer, tui.NewRect(screenArea.X, screenArea.Y, screenArea.Width, 1), tui.StyledLine(text, look.role(clistyle.RoleMuted)))
 	}
 	words := ""
 	switch {
+	case ended && typing:
+		words = " " + row.title() + " ended · Esc back to the list"
+		if hasNotice {
+			words = " Not sent:" + words
+		}
+	case ended:
+		words = " " + row.title() + " ended · x removes it"
 	case hasNotice:
 		words = " " + notice
-	case row.ended:
-		words = " " + row.title() + " ended · x removes it"
-	case waiting != "":
-		words = " z full screen"
 	case typing:
 		words = " Typing into " + row.title()
+	case waiting != "":
+		words = " z full screen"
 	default:
 		words = " " + row.title() + " live · click to type · ⏎ type in · z full screen"
 	}

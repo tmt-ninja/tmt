@@ -258,7 +258,7 @@ func (a *boardApp) ruleCard(snapshot *orchSnapshot, plan *orchPlanRow, width int
 	}
 	rows := []cardRow{{spans: []cardSpan{{glyph.mark(mark) + " " + now, role, true}, {"   " + plan.who + "  ·  " + plan.when, clistyle.RoleText, false}}},
 		labelledRow("When", dayStrip(snapshot, []string{plan.id}, width, glyph)...).optionalRow(),
-		labelledRow("Sets", cardSpan{plan.sets, clistyle.RoleText, false})}
+		labelledRow("Does", cardSpan{ruleMeanings(plan.sets), clistyle.RoleText, false})}
 	bar := glyph.pick("▌", "|")
 	var affects []cardSpan
 	for _, member := range snapshot.document.members {

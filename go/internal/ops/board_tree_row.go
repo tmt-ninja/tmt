@@ -117,11 +117,22 @@ func roleChip(glyph string, role clistyle.Role, look Look) tui.Span {
 	default:
 		style = fill.WithoutModifier(tui.ModifierDim | tui.ModifierReversed)
 	}
-	text := glyph + " "
-	if clistyle.DisplayWidth(glyph) == 1 {
+	text := " "
+	if glyph != "" {
 		text = " " + glyph + " "
 	}
 	return tui.StyledSpan(text, style)
+}
+
+// labelTrack is the cells a label and its gap take before every name: a
+// symbol needs four, and one emoji among the labels makes it five for all.
+func labelTrack(labels []BoardLabel) int {
+	for _, label := range labels {
+		if clistyle.DisplayWidth(label.Glyph) > 1 {
+			return 5
+		}
+	}
+	return 4
 }
 
 func labelChip(label BoardLabel, look Look) tui.Span {
@@ -133,6 +144,7 @@ type treeRowPaint struct {
 	lifting           bool
 	size              string
 	alignLabels       bool
+	labelTrack        int // cells for a label and its gap
 	source            *OpsTreeRow
 	label             *BoardLabel
 	expanded, last    bool
@@ -243,9 +255,9 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 			indent := min(max(row.source.Depth-memberDepth, 0), max(int(cell.Width)-(clistyle.DisplayWidth(branch)+3), 0)/2)
 			branch = strings.Repeat("  ", indent) + branch
 			offset := 1 + clistyle.DisplayWidth(branch)
-			showLabel := member && row.label != nil && offset+4 <= int(cell.Width)
+			showLabel := member && row.label != nil && offset+row.labelTrack <= int(cell.Width)
 			if showLabel {
-				rect := tui.NewRect(cell.X+uint16(offset), cell.Y, 3, 1)
+				rect := tui.NewRect(cell.X+uint16(offset), cell.Y, uint16(clistyle.DisplayWidth(row.label.Glyph)+2), 1)
 				painted.label = &rect
 			}
 			// Give labels a fixed track on wider columns. A label
@@ -256,7 +268,7 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 				lead = 1
 			}
 			if showLabel || (align && row.alignLabels) {
-				labelRoom = 4
+				labelRoom = row.labelTrack
 			}
 			nameWidth := max(int(cell.Width)-(1+clistyle.DisplayWidth(branch)+lead+labelRoom), 0)
 			name := singleLine(row.source.Title)
@@ -286,10 +298,8 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 			}
 			labelText, gap, leadMark := strings.Repeat(" ", labelRoom), "", strings.Repeat(" ", lead)
 			if showLabel {
-				labelText, gap = row.label.Glyph+" ", " "
-				if clistyle.DisplayWidth(row.label.Glyph) == 1 {
-					labelText = " " + row.label.Glyph + " "
-				}
+				labelText = " " + row.label.Glyph + " "
+				gap = strings.Repeat(" ", max(0, labelRoom-clistyle.DisplayWidth(labelText)))
 			}
 			if row.source.Lead {
 				leadMark = "✦"

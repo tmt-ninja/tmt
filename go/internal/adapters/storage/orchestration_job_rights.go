@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/squadrole"
 )
@@ -25,10 +26,30 @@ func admitJobWrite(r records, actor *core.JobActor, current core.OrchJobWriteFen
 			return err
 		}
 	}
-	if definition != nil {
-		return admitJobState(r, actor, definition.OwnerID, definition.RoomID)
+	if definition == nil {
+		return nil
+	}
+	if err := admitJobState(r, actor, definition.OwnerID, definition.RoomID); err != nil {
+		return err
+	}
+	if current.Job != nil && definition.OwnerID != nil && (current.Job.OwnerID == nil || *current.Job.OwnerID != *definition.OwnerID) {
+		return admitJobOwner(r, *definition.OwnerID, definition.RoomID)
 	}
 	return nil
+}
+
+// admitJobOwner keeps a squad's job inside the squad when it gets a new owner.
+func admitJobOwner(r records, owner core.IdentityID, room *core.RoomID) error {
+	squad, err := jobSquad(r, room)
+	if err != nil || squad == nil || slices.Contains(squad.Members, owner) {
+		return err
+	}
+	var name string
+	if err := r.one("SELECT name FROM identities WHERE id=?", owner).Scan(&name); err != nil {
+		return err
+	}
+	return requestFailure("ORCH_JOB_OWNER_OUTSIDE", "Not changed: this is a job of squad "+squad.Name+", and "+name+
+		" is not in it. Add it first: "+clistyle.ShellLine([]string{"tmt", "ops", "squad", "add", name, "--squad", squad.Name}), 1)
 }
 
 func admitJobState(r records, actor *core.JobActor, owner *core.IdentityID, room *core.RoomID) error {
@@ -78,7 +99,7 @@ func (s *Storage) HoldJob(ctx context.Context, input core.OrchJobHold) (core.Orc
 			return err
 		}
 		if current.Job == nil {
-			return requestFailure("ORCH_JOB_NOT_FOUND", "Job was not found.", 3)
+			return requestFailure("ORCH_JOB_NOT_FOUND", "No job has this ID. List them: tmt orch job ls", 3)
 		}
 		if current.Job.Revision != input.Revision {
 			return jobWriteConflict()
@@ -148,6 +169,36 @@ type jobMember struct {
 	marker, role *string
 }
 
+// SquadLeads names, for each identity, the active squads it leads.
+func (s *Storage) SquadLeads(ctx context.Context) (map[core.IdentityID][]string, error) {
+	leads := map[core.IdentityID][]string{}
+	err := s.transact(ctx, true, func(r records) error {
+		rooms, err := scanRows(r, "SELECT room_id FROM office_meeting_rooms WHERE retired=0 AND name LIKE 'squad-%' ORDER BY name",
+			func(row scanner) (core.RoomID, error) {
+				var room core.RoomID
+				err := row.Scan(&room)
+				return room, err
+			})
+		if err != nil {
+			return err
+		}
+		for _, room := range rooms {
+			squad, err := jobSquad(r, &room)
+			if err != nil {
+				return err
+			}
+			if squad == nil {
+				continue
+			}
+			for _, lead := range squad.Leads {
+				leads[lead] = append(leads[lead], squad.Name)
+			}
+		}
+		return nil
+	})
+	return leads, err
+}
+
 // jobSquad reads the squad of an active `squad-<name>` room and its leads.
 func jobSquad(r records, room *core.RoomID) (*core.JobSquad, error) {
 	if room == nil {
@@ -195,4 +246,34 @@ func jobSquad(r records, room *core.RoomID) (*core.JobSquad, error) {
 		}
 	}
 	return result, nil
+}
+
+// MemberLeads are the leads of every squad that has this member.
+func (s *Storage) MemberLeads(ctx context.Context, member core.IdentityID) (map[core.IdentityID]string, error) {
+	leads := map[core.IdentityID]string{}
+	err := s.transact(ctx, true, func(r records) error {
+		rooms, err := scanRows(r, `SELECT m.room_id FROM office_meeting_members m JOIN office_meeting_rooms o ON o.room_id=m.room_id
+			WHERE m.identity_id=? AND o.retired=0 ORDER BY m.room_id`, func(row scanner) (core.RoomID, error) {
+			var id core.RoomID
+			err := row.Scan(&id)
+			return id, err
+		}, member)
+		if err != nil {
+			return err
+		}
+		for _, room := range rooms {
+			squad, err := jobSquad(r, &room)
+			if err != nil {
+				return err
+			}
+			if squad == nil {
+				continue
+			}
+			for i, id := range squad.Leads {
+				leads[id] = squad.LeadNames[i]
+			}
+		}
+		return nil
+	})
+	return leads, err
 }

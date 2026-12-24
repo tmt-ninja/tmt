@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -110,6 +112,14 @@ func TestExternalDigestIdleKeepsActivePaneWithoutSampledStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root.Dir, "drivers.json"), registry, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := host.ReadDriverInventory(t.Context(), root)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("inventory = %+v, %v", entries, err)
+	}
+	if err := userstate.ApprovePrograms(t.Context(), root, entries[0].Program()); err != nil {
 		t.Fatal(err)
 	}
 

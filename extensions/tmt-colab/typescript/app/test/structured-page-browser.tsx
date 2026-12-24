@@ -533,6 +533,7 @@ declare global {
     releaseMockup(): void;
     /** Releases a held discussionPending state so verified threads appear (#8043). */
     resolveDiscussion(): void;
+    releaseAnswers(): void;
     /** The scripted agent: one exact replacement in a block's text, as `block text --find`. */
     agentReplace(id: string, find: string, replacement: string): void;
     /** The serve's text for a block now. */
@@ -667,6 +668,8 @@ export function mount(
     mockupsFirst?: boolean;
     /** Pre-seed the spec page's question block as already answered (display props + verified thread). */
     questionAnswered?: string;
+    /** An answer's write waits until `window.releaseAnswers()` is called (#8921). */
+    holdAnswers?: boolean;
     /** Start with `discussionPending: true` until `window.resolveDiscussion()` is called. */
     discussionPending?: boolean;
     /** The page can ask agents, and this many Asks fail before anything is sent (#8111). */
@@ -891,6 +894,11 @@ export function mount(
     threads.flatMap((thread) =>
       thread.comments.map(({ body, questionId }) => ({ body, ...(questionId && { questionId }) })),
     );
+  const answersHeld = options.holdAnswers
+    ? new Promise<void>((resolve) => {
+        window.releaseAnswers = resolve;
+      })
+    : undefined;
   const discussion = {
     deviceId: 'device-1',
     scope,
@@ -901,6 +909,7 @@ export function mount(
       questionId?: string,
     ) {
       await new Promise((resolve) => setTimeout(resolve, SERVE_MS));
+      await answersHeld;
       const threadId = crypto.randomUUID();
       const messageId = crypto.randomUUID();
       const ref = { writer: 'device-1', id: threadId };
@@ -954,6 +963,7 @@ export function mount(
       questionId?: string,
     ) {
       await new Promise((resolve) => setTimeout(resolve, SERVE_MS));
+      await answersHeld;
       const thread = threads.find(
         (item) => item.ref.writer === ref.writer && item.ref.id === ref.id,
       )!;

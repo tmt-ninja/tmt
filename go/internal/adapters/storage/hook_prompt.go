@@ -15,6 +15,9 @@ type promptBoundary struct {
 	session string
 	turn    *string
 	now     uint64
+	// running is the turn this prompt met, from a provider that reports text
+	// typed during a turn as a prompt without a turn ID. Nil otherwise.
+	running *launchActivity
 	// read is when this event's own usage reading that holds a consumption
 	// was taken, nil without one.
 	read *uint64
@@ -50,7 +53,10 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 		return err
 	}
 	id, now := boundary.binding.IdentityID, boundary.now
-	bound, err := bindPassthroughPrompt(r, boundary.driver, id, boundary.session, boundary.turn, *prompt, now)
+	bound, err := joinRunningTurn(r, boundary, *prompt)
+	if err == nil && !bound {
+		bound, err = bindPassthroughPrompt(r, boundary.driver, id, boundary.session, boundary.turn, *prompt, now)
+	}
 	if err != nil {
 		return err
 	}
@@ -80,6 +86,53 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 		return openWakeTurn(r, id, now, boundary.read)
 	}
 	return nil
+}
+
+// It starts from the few open messages, not from the recipient's history.
+const runningTurnMessagesSQL = `SELECT p.request_id,COALESCE(p.prompt_text,a.message_text)
+	FROM request_passthrough p INDEXED BY request_passthrough_open CROSS JOIN request_attempts a ON a.request_id=p.request_id
+	WHERE p.state IN ('pending','bound') AND p.delivered_at_ms>=?2 AND a.recipient_identity_id=?1
+		AND (p.state='bound' AND p.folded=1 AND p.bound_session=?3
+			OR p.state='pending' AND COALESCE(a.sending_at_ms,a.prepared_at_ms)>=?4)
+	ORDER BY p.delivered_at_ms DESC,p.request_id`
+
+// joinRunningTurn recognizes a message that was typed while a turn runs. Its
+// prompt event is not a new turn: that turn's final still answers this message
+// and the ones before it, so nothing is released.
+func joinRunningTurn(r records, boundary promptBoundary, prompt string) (bool, error) {
+	running := boundary.running
+	wanted := normalizedPassthroughPrompt(prompt)
+	if running == nil || running.State != string(core.DigestPhaseWorking) || running.Session != boundary.session || wanted == "" {
+		return false, nil
+	}
+	// The event and the sender's own settlement race, so the message may
+	// already be folded into the turn or still be pending.
+	rows, err := r.query(runningTurnMessagesSQL, boundary.binding.IdentityID,
+		boundary.now-min(boundary.now, core.DeliveryBindWindowMs), boundary.session, running.SinceMs)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var request core.RequestID
+	for request == "" && rows.Next() {
+		var id core.RequestID
+		var text *string
+		if err := rows.Scan(&id, &text); err != nil {
+			return false, err
+		}
+		if text != nil && normalizedPassthroughPrompt(*text) == wanted {
+			request = id
+		}
+	}
+	if err := rows.Err(); err != nil || request == "" {
+		return false, err
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	_, err = r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_at_ms=?,folded=1
+		WHERE request_id=? AND state='pending'`, boundary.session, boundary.now, request)
+	return true, err
 }
 
 func bindPassthroughPrompt(r records, driver core.DriverName, id core.IdentityID, session string, turn *string, prompt string, now uint64) (bool, error) {

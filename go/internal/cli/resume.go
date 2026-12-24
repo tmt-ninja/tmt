@@ -101,7 +101,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 	}
 
-	bindings := newBindingCLI(app.store, app.caller.lookup)
+	bindings := newBindingCLI(app.store, app.caller.lookup).forStart()
 	bindings.root = root
 	var selection identitySelection
 	if external != nil {
@@ -118,7 +118,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if member == nil && external == nil && (selection.explicit != nil || selection.claim != (callerClaim{})) {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
-			return fail(launchCallerUnverified())
+			return fail(bindings.slowStart(launchCallerUnverified()))
 		}
 	}
 	if selection.explicit == nil && selection.claim != claim {
@@ -161,7 +161,12 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if inv.has("driver") {
 		return app.runResumeSwitch(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
 	}
-	if inv.has("move") {
+	boundHere, failure := app.memberBoundAt(ctx, store, selection, target)
+	if failure != nil {
+		return fail(failure)
+	}
+	// A member that is already bound to this pane has nothing to move.
+	if inv.has("move") && !boundHere {
 		return app.runResumeMove(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
 	}
 	if builtin && inv.has("new") {
@@ -170,17 +175,66 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if inv.has("new") {
 		return app.runResumeFresh(ctx, root, inv, bindings, store, selection, destination, closeStore, stdout, stderr)
 	}
-	var snapshot *core.ResumeSnapshot
-	if member == nil {
-		snapshot, failure = bindings.reconcileResumeSnapshot(ctx, selection, destination, stderr)
-	} else {
-		snapshot, failure = bindings.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, func() bool {
+	verified := func() bool { return destination.verified(ctx) }
+	if member != nil {
+		verified = func() bool {
 			fresh, err := pty.ObserveMemberCaller(ctx, root, member.PaneID, member.Socket, os.Getpid())
 			return err == nil && fresh != nil && fresh.Supervisor == member.Supervisor && fresh.Program == member.Program
-		})
+		}
 	}
+	bind := func(plan runPlan) (bindingEntry, *output.Failure) {
+		if member != nil {
+			return bindings.bindPTY(ctx, root, *member, plan.binding)
+		}
+		return bindings.bindExactResume(ctx, destination, plan)
+	}
+	// The recorded agent has ended, but its old pane is open and still the
+	// member's. Moving here is the missing step. When the old pane's host does
+	// not answer, the move refuses and names that host.
+	endedElsewhere := func(snapshot core.ResumeSnapshot) bool {
+		old := snapshot.PriorBinding
+		if old == nil || boundHere {
+			return false
+		}
+		state, _ := core.EvaluateBinding(snapshot.Identity, old, bindings.probePriorBinding(ctx, root, *old))
+		return state == core.BindingActive || state == core.BindingUnknown
+	}
+	var plan runPlan
+	var entry bindingEntry
+	for attempt := 1; ; attempt++ {
+		var move bool
+		plan, entry, move, failure = app.bindResume(ctx, root, inv, bindings, selection, verified, endedElsewhere, bind, stderr)
+		if failure == nil && !move {
+			break
+		}
+		if other := bindings.startedElsewhere(ctx, selection); other != nil {
+			return fail(other)
+		}
+		if move {
+			return app.runResumeMove(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
+		}
+		if attempt == resumeAttempts || failure.Message != storage.ResumeChanged {
+			return fail(bindings.slowStart(failure))
+		}
+	}
+	plan.closeStore = closeStore
+	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
+}
+
+// bindResume checks the member once, prepares its launch and binds it. move
+// reports a member that has to be moved here instead; nothing was bound then.
+func (app application) bindResume(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI, selection identitySelection,
+	verified func() bool, endedElsewhere func(core.ResumeSnapshot) bool, bind func(runPlan) (bindingEntry, *output.Failure), stderr io.Writer,
+) (_ runPlan, _ bindingEntry, move bool, _ *output.Failure) {
+	refuse := func(failure *output.Failure) (runPlan, bindingEntry, bool, *output.Failure) {
+		return runPlan{}, bindingEntry{}, false, failure
+	}
+	snapshot, failure := bindings.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, verified)
 	if failure != nil {
-		return fail(failure)
+		return refuse(failure)
+	}
+	if endedElsewhere(*snapshot) {
+		return runPlan{}, bindingEntry{}, true, nil
 	}
 	probe := app.caller.lookup
 	if snapshot.Selected != nil {
@@ -188,40 +242,39 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		probe = providerProbeLookup(probe, resumeProbeEntries(root, snapshot, app.providers, probe))
 	}
 	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), probe); failure != nil {
-		return fail(failure)
+		return refuse(failure)
 	}
 	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
 	if failure != nil {
-		return fail(failure)
+		return refuse(failure)
 	}
-	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+	if err := bindings.store.Read(ctx, func(tx ports.StoreTx) error {
 		return verifyBindingResume(tx, snapshot, selected)
 	}); err != nil {
-		return fail(resumeOutputFailure(err))
+		return refuse(resumeOutputFailure(err))
 	}
 	if app.launch == nil {
-		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
+		return refuse(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
 	}
 	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr, app.providers)
 	if failure != nil {
-		return fail(failure)
+		return refuse(failure)
 	}
-	plan.closeStore = closeStore
-	var entry bindingEntry
-	if member == nil {
-		entry, failure = bindings.bindExactResume(ctx, destination, plan)
-	} else {
-		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
-	}
+	entry, failure := bind(plan)
 	if failure != nil {
-		if failure.Code == "NAME_ALREADY_ACTIVE" && failure.Suggestion == "" {
-			// The agent ended but its pane is still open and still the member's.
-			failure.Suggestion = "Resume it in that pane, or move it here with: " + flavor.Binary + " resume --move -- " +
-				core.CommandWord(string(snapshot.Identity.Name))
-		}
-		return fail(resumeOutputFailure(failure))
+		return refuse(resumeOutputFailure(failure))
 	}
-	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
+	return plan, entry, false, nil
+}
+
+// memberBoundAt reports whether the member's binding is the destination pane.
+func (app application) memberBoundAt(ctx context.Context, store ports.Store, selection identitySelection, target moveTarget) (bool, *output.Failure) {
+	snapshot, failure := readResumeSnapshot(ctx, store, selection, true)
+	if failure != nil || snapshot == nil || snapshot.PriorBinding == nil {
+		return false, failure
+	}
+	old := snapshot.PriorBinding
+	return old.Server.Socket == target.socket && old.PaneID == target.pane, nil
 }
 
 func (b bindingCLI) bindExactResume(ctx context.Context, destination resumeDestination, plan runPlan) (bindingEntry, *output.Failure) {
@@ -630,7 +683,12 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 		}
 	}
 	reason := fmt.Sprintf("TMT cannot confirm that the recorded agent in pane %s has ended.", binding.PaneID)
-	if observed.State == runtime.Alive || observed.State == runtime.Suspended {
+	if observed.State == runtime.Suspended {
+		return bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
+			"%s's agent is suspended in pane %s. No new agent was launched. Continue it there with fg; then exit it, or move it here with: %s resume --move -- %s",
+			snapshot.Identity.Name, binding.PaneID, flavor.Binary, core.CommandWord(string(snapshot.Identity.Name))), 5)
+	}
+	if observed.State == runtime.Alive {
 		reason = fmt.Sprintf("The recorded agent is still attached to pane %s (possibly suspended).", binding.PaneID)
 	}
 	message := fmt.Sprintf("%s No new agent was launched. Check the old pane and exit the agent, or move it with: "+flavor.Binary+" resume --move -- %s",

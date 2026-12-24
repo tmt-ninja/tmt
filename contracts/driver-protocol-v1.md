@@ -155,8 +155,9 @@ The request is `{}`. The answer:
   `#{pane_id}`. A caller fills each placeholder as exactly one argument and runs
   the argv directly: `{session}` is a session name, `{command}` one command line
   for the new pane's shell. A driver without the field publishes no template, and
-  [`tmt host templates`](#launch-templates) reports `null` for it. Core never runs
-  a template; the caller that expands it does.
+  [`tmt host templates`](#launch-templates) reports `null` for it. The caller
+  that expands a template runs it; in Core only
+  [opening a snapshot in another host](workspace-v1.md#opening-a-snapshot-in-another-host) does.
 - **`stateDir`:** optional boolean. `true` asks core for a private
   [state directory](#state-directory). A driver whose host can store a marker on the
   pane leaves it out.
@@ -198,8 +199,8 @@ own. A driver that declares `stateDir: true` gets one directory for it:
   markers. Invalid content, content over its bound, and a file or lock that could not
   be read or taken in time are `unavailable`, never "no marker": core would read a
   missing marker as a pane that is no longer bound. `publish` never replaces a damaged
-  file. It refuses with `failed` and names the file and the way out: delete it, then
-  resume the agents.
+  file. It refuses with `failed` and names the file and the way out: delete it, exit
+  the agents, then resume them.
 - **Compare and set:** with `conditionalPublish`, the driver compares and replaces
   under one lock, and replaces the file atomically.
 - **Weaker evidence:** the marker is not on the pane, so another `TMT_HOME` does not
@@ -855,12 +856,26 @@ a start; a workspace restore runs `resume` and holds no launch code.
 - **The pane left behind:** its host clears the member's marker, best effort. The
   pane stays open, except that a built-in terminal ends with the agent it ran. It
   stays when a person's shell runs in it or its state cannot be read.
+- **Plain `resume` moves a member whose agent has ended** and whose old pane is
+  still open, as `--move` does, except a built-in terminal, where it starts again.
+  `--move` in the member's own pane is a plain `resume`.
 - **Plain `resume` never moves a running member.** It answers `ALREADY_RUNNING`
   (exit 5) with the host and pane, here or in another host. An agent that is
   suspended or cannot be confirmed is `RUNTIME_CONFLICT` (exit 5). An agent whose
   pane is proven gone is ending, not running: `resume` waits up to 10 s for that
   exact process and its launcher to end, then starts. If they do not end, it
   refuses with `RUNTIME_CONFLICT` and names the process.
+- **A start on a busy machine:** each tmux command of `run` and `resume` has 5 s
+  to answer. The refusal names the one that did not; it is never sent again. When
+  only the member's record changed, because another command cleared its lost pane,
+  `resume` looks again, at most twice, and starts it. When another command starts
+  the member, the refusal says where.
+- **One process per session.** A member can lose its binding while its agent still
+  runs: its host lost the marker, or another command cleared the lost pane while
+  the agent was ending. `resume` then waits up to 10 s for the process that the
+  session's last hook reported; `resume --move` does not wait. If it still runs,
+  both refuse with `RUNTIME_CONFLICT` and name it. A shared Codex server proves
+  nothing here.
 
 #### Built-in driver switch
 
@@ -1114,6 +1129,33 @@ digest, the metadata fingerprint and the capabilities. Checks at use:
 
 A changed executable is not run until it is approved again. There is no PATH
 discovery, and at most 16 drivers can be approved.
+
+**Who approved it.** `drivers.json` and `extension-hooks.json` say what is
+installed; they grant nothing. TMT starts a driver or an extension's hooks only
+if `programs.json` in the user's
+[private state folder](orchestration-v1.md#background-clock) for this data
+folder holds the digest of exactly this entry: its name, path, file digest,
+fingerprint and capabilities, and for a runtime driver its locations.
+
+- `tmt driver install` and `tmt extension hooks enable` write that record first.
+  When it cannot be written, nothing changes and the message says why.
+  `tmt driver rm` and `tmt extension hooks disable` withdraw it, so an entry
+  that appears again needs a new approval.
+- **Programs that come with TMT need no question.** These are the Herdr and Rex
+  drivers and the hooks of an official extension, when the receipt of the
+  installation holds this file. When no installation manages the running TMT, such a program
+  counts if it lies in the same folder as TMT, outside the data folder; this
+  also covers a new build of a driver. TMT asks a shipped driver for its
+  capabilities again rather than believe the entry. The next command that works
+  with hosts writes the record.
+- **Everything else waits for `tmt approve`.** It lists the waiting drivers and
+  hooks and the [checks](orchestration-v1.md#check-jobs) without an approval, and
+  takes one answer for all of them. It uses the test of `tmt orch job approve`
+  for who counts as the user, and starts none of the listed programs. An entry
+  whose file has changed is named with the command that installs it again.
+- Until then the entry reads as `changed`, `tmt host templates` gives no launch
+  template for it, and the command goes on without the program. A person sees a
+  line that names `tmt approve`, at most once a day.
 
 ## Conformance
 

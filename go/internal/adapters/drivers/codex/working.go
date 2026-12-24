@@ -58,6 +58,9 @@ func ParseWorking(line []byte) []working.Event {
 			CallID  string `json:"call_id"`
 			Input   string `json:"input"`
 			Args    string `json:"arguments"`
+			Summary []struct {
+				Text string `json:"text"`
+			} `json:"summary"`
 			Content []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
@@ -73,18 +76,32 @@ func ParseWorking(line []byte) []working.Event {
 		return []working.Event{{Kind: working.TurnStart, AtMs: at}}
 	case record.Type == "event_msg" && (payload.Type == "task_complete" || payload.Type == "turn_aborted"):
 		return []working.Event{{Kind: working.TurnEnd, AtMs: at}}
+	case record.Type == "compacted":
+		return []working.Event{{Kind: working.Preamble, ID: record.Timestamp + "#compacted", Text: working.Compacted, AtMs: at}}
 	case record.Type != "response_item":
 		return nil
 	case payload.Type == "message" && payload.Role == "assistant" && payload.Phase == "final_answer":
 		return []working.Event{{Kind: working.TurnEnd, AtMs: at}}
-	case payload.Type == "message" && payload.Role == "assistant" && payload.Phase == "commentary":
+	case payload.Type == "message" && payload.Role == "assistant" && (payload.Phase == "commentary" || payload.Phase == ""):
+		// Without a phase only a tool that follows proves it was no answer.
+		kind := working.Preamble
+		if payload.Phase == "" {
+			kind = working.Text
+		}
 		var events []working.Event
 		for index, part := range payload.Content {
 			if part.Type == "output_text" {
 				// Rollout items carry no id; a line is read once per cursor.
-				events = append(events, working.Event{Kind: working.Preamble, AtMs: at, Text: part.Text,
+				events = append(events, working.Event{Kind: kind, AtMs: at, Text: part.Text,
 					ID: record.Timestamp + "#" + strconv.Itoa(index) + "#" + strconv.Itoa(len(part.Text))})
 			}
+		}
+		return events
+	case payload.Type == "reasoning":
+		var events []working.Event
+		for index, part := range payload.Summary {
+			events = append(events, working.Event{Kind: working.Preamble, AtMs: at, Text: part.Text,
+				ID: record.Timestamp + "#thought" + strconv.Itoa(index)})
 		}
 		return events
 	case payload.Type == "function_call" && payload.CallID != "":

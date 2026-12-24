@@ -121,7 +121,7 @@ func (a *boardApp) modalOpen() bool { return a.overlayOpen() || a.menu != nil }
 
 // overlayOpen: a dialog or panel owns input (modal_open without the menu).
 func (a *boardApp) overlayOpen() bool {
-	return a.rowTool != nil || a.modal || a.namePrompt != nil || a.confirm != nil || a.help != nil || a.settings != nil || a.panels != nil || a.themePicker != nil || a.palette != nil || a.quotaDetails != nil ||
+	return a.rowTool != nil || a.modal || a.namePrompt != nil || a.confirm != nil || a.help != nil || a.settings != nil || a.panels != nil || a.themePicker != nil || a.palette != nil || a.labelStudio != nil || a.quotaDetails != nil ||
 		a.terminalKeys != nil || a.memberSession != nil || a.form != nil && a.form.shown ||
 		a.recovery != nil && a.recovery.active || a.newMember != nil && a.newMember.shown ||
 		a.restartBatch != nil || a.idleEditor != nil && a.idleEditor.shown ||
@@ -344,7 +344,7 @@ func (a *boardApp) idleAlertEvent(event tui.Event) {
 		}
 	case tui.EventPaste:
 		if !e.pending && e.focus == 1 {
-			e.after.Insert(event.Paste, 32)
+			e.after.Insert(pastedLine(event.Paste), 32)
 			e.choice, e.notice = 0, nil
 		}
 	case tui.EventMouse:

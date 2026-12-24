@@ -23,6 +23,7 @@ func TestClockRunsACheckOnlyWithTheUsersOwnRecord(t *testing.T) {
 	world := filepath.Dir(w.root.Dir)
 	t.Setenv("HOME", world)
 	t.Setenv("XDG_STATE_HOME", "")
+	w.env = append(w.env, "XDG_STATE_HOME=") // the clock belongs to the same user
 	w.addJob()
 	store, err := storage.Open(w.ctx, w.root)
 	if err != nil {

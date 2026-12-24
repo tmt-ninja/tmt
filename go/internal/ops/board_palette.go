@@ -31,6 +31,10 @@ var studioPalettes = [...]studioPalette{
 	// Slot zero is a private snapshot of the current colors. A customized
 	// palette stays editable when the dialog is reopened or after a restart.
 	{},
+	// The tmt.ninja workshop: ink, paper and one vermilion.
+	{"Workshop", false, palettePaint{
+		0xff6a4d, 0xd3b8ea, 0x93d3a2, 0xf3bd5b, 0xff7d95, 0xa3cfda,
+		0xfffef8, 0xc2c8c8, 0x8c9494, 0x262b2d, 0x4a2d27, 0x33393b, 0x42494b, 0x9a3322}},
 	{"Lagoon", false, palettePaint{
 		0x6ddbf6, 0xb9a1ff, 0x59dfb2, 0xffbf75, 0xff819a, 0x85baff,
 		0xe5edf7, 0xa4b5cc, 0x74859f, 0x182537, 0x294966, 0x1e324a, 0x284058, 0x366586}},
@@ -46,6 +50,9 @@ var studioPalettes = [...]studioPalette{
 	{"Porcelain", true, palettePaint{
 		0x085e9d, 0x7444a4, 0x00694c, 0x92531b, 0xad234a, 0x005f7d,
 		0x152d46, 0x435a6b, 0x607688, 0xe8eff6, 0xbcd9ed, 0xd7e6f4, 0x40546c, 0x245881}},
+	{"Paper", true, palettePaint{
+		0xb02c17, 0x6d3f8f, 0x1f6238, 0x82490c, 0x9d1745, 0x1d5a6c,
+		0x16191b, 0x454a4b, 0x5a6162, 0xf4f4ee, 0xf0c3b8, 0xdfe2dd, 0x393d3e, 0x8d2213}},
 }
 
 func (p studioPalette) settings() map[string]string {

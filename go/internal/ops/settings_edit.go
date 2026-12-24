@@ -13,7 +13,7 @@ import (
 
 func settingPath(squad *string, key string) ([]string, *SquadError) {
 	if !settingKeyInScope(key, squad) {
-		return nil, invalidConfig("`" + key + "` is read-only in this scope.")
+		return nil, settingRefusal(key, squad)
 	}
 	if squad != nil && !validSquadName(*squad) {
 		return nil, squadNameInvalid(*squad)
@@ -23,6 +23,18 @@ func settingPath(squad *string, key string) ([]string, *SquadError) {
 		path = []string{"squad", *squad}
 	}
 	return append(path, strings.Split(key, ".")...), nil
+}
+
+// settingRefusal tells an unknown key from one that needs another scope.
+func settingRefusal(key string, squad *string) *SquadError {
+	name := "x"
+	switch {
+	case squad == nil && settingKeyInScope(key, &name):
+		return invalidConfig("`" + key + "` belongs to one squad. Say which one with --squad <name>.")
+	case squad != nil && settingKeyInScope(key, nil):
+		return invalidConfig("`" + key + "` is one setting for all squads. Leave out --squad.")
+	}
+	return invalidConfig("There is no setting `" + key + "` to change here. See the settings: tmt ops squad config show")
 }
 
 // parseSettingValue is the TOML value text for key's CLI text.

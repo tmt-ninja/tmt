@@ -94,9 +94,9 @@ esac`
   );
   executable(path.join('mac', 'ioreg'), `echo '      "HIDIdleTime" = ${now.idleSeconds}000000000'`);
 };
-/** The host's load and memory pressure level, faked, on a host of 8 cores. */
-const reading = (load: number, level: number) =>
-  writeFileSync(path.join(root, 'reading'), `${load} 8 ${level}`);
+/** The host's load, memory pressure level and GiB free on /, faked, on a host of 8 cores. */
+const reading = (load: number, level: number, free: number | string = 500) =>
+  writeFileSync(path.join(root, 'reading'), `${load} 8 ${level} ${free}`);
 const executable = (file: string, body: string) =>
   writeExecutable(path.join(root, file), `#!/bin/sh\n${body}\n`, 0o755);
 
@@ -379,20 +379,28 @@ describe('heavy slots', () => {
   };
 
   it.each([
-    ['load1 at the number of cores', 8, 1],
-    ['memory pressure that is not normal', 1, 2],
-  ])('gives no extra place with %s', async (_name, load, level) => {
+    ['load1 at the number of cores', 8, 1, 500, 'load1 8.0 is not below 8 cores'],
+    ['memory pressure that is not normal', 1, 2, 500, 'memory pressure is not normal'],
+    ['100 GiB free on /', 1, 1, 100, '100 GiB free on /, more than 100 needed'],
+    ['free space that cannot be read', 1, 1, '?', 'the free space on / cannot be read'],
+  ])('gives no extra place with %s', async (_name, load, level, free, why) => {
     env.TMT_HEAVY_EXTRA_SETTLE = '0';
-    reading(load, level);
+    reading(load, level, free);
     const two = await twoHeld();
     const full = heavy('full', ['true'], ['--wait-min', '0']);
     expect(await full.exit, full.out()).toBe(75);
+    const status = start('status', script, ['--status']);
+    expect(await status.exit).toBe(0);
+    expect(status.out()).toContain(`heavy 3: free (not given now: ${why})`);
+    // Places 1 and 2 and the quick place do not ask.
+    const quick = start('quick', script, ['--quick', '--wait-min', '0', '--', 'true']);
+    expect(await quick.exit, quick.out()).toBe(0);
     for (const run of two) expect(await finish(run)).toBe(0);
   });
 
   it('gives places 3 and 4 while the host has room, and no fifth', async () => {
     env.TMT_HEAVY_EXTRA_SETTLE = '0';
-    reading(7.9, 1);
+    reading(7.9, 1, 101);
     const two = await twoHeld();
     const c = heavyHeld('c');
     await c.saw('got heavy place 3');

@@ -169,6 +169,11 @@ export interface CliRunOptions {
   readonly outputLimitBytes?: number;
   /** Execution deadline; termination has a separate bounded cleanup phase. */
   readonly deadlineMs?: number;
+  /**
+   * Take the deadline's path, stack trace included, as soon as a native storage
+   * trace line names this phase. `deadlineMs` still bounds a run that never does.
+   */
+  readonly deadlineAtPhase?: RegExp;
 }
 
 export type JsonDocument = Record<string, unknown>;
@@ -294,7 +299,7 @@ function goFrames(text: string, limit: number): string[] {
 
 // Separate from launcher control and CLI output. A nested Core's stderr may
 // belong to Ops. Its runtime duplicates the dump on this per-process stream.
-function storageTrace(socketPath: string) {
+function storageTrace(socketPath: string, onPhase: (phase: string) => void) {
   const streams = new Map<Socket, string>();
   let dumping = false;
   const server = new Server((socket) => {
@@ -304,8 +309,12 @@ function storageTrace(socketPath: string) {
     socket.setEncoding('utf8');
     socket.on('data', (chunk: string) => {
       const previous = streams.get(socket) ?? '';
-      if (previous.length < traceLimit)
-        streams.set(socket, previous + chunk.slice(0, traceLimit - previous.length));
+      if (previous.length >= traceLimit) return;
+      const text = previous + chunk.slice(0, traceLimit - previous.length);
+      streams.set(socket, text);
+      // Whole lines only, each once: from the one the last chunk left open.
+      const lines = text.slice(previous.lastIndexOf('\n') + 1).split('\n');
+      for (const line of lines.slice(0, -1)) onPhase(line.slice(line.indexOf(' ') + 1));
     });
     socket.on('close', () => {
       if (!dumping) streams.delete(socket);
@@ -397,8 +406,15 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
     const socketPath = path.join(socketRoot, 'control');
     const tracePath = path.join(socketRoot, 'storage');
     const trace = /^(?:tmt|tmt-go|tmt-ops)$/.test(path.basename(sandbox.cli.executable))
-      ? storageTrace(tracePath)
+      ? storageTrace(tracePath, (phase) => {
+          if (!options.deadlineAtPhase?.test(phase)) return;
+          reached ??= phase;
+          expireAtPhase();
+        })
       : undefined;
+    let reached: string | undefined;
+    // Replaced once the run can be stopped; no trace line arrives before that.
+    let expireAtPhase = () => {};
     let stderrAtDeadline = 0;
     let child: ReturnType<typeof spawn> | undefined;
     // Decode at the stream boundary so a multibyte UTF-8 character split
@@ -464,6 +480,7 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
                   if (options.closeStdin === false) socket.write(options.stdin);
                   else socket.end(options.stdin);
                 } else socket.end();
+                expireAtPhase();
               }
             } else if (typeof report === 'object' && report !== null && 'error' in report) {
               const error = report.error;
@@ -727,20 +744,28 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
       }
       terminate();
     };
-    const timer = setTimeout(() => {
+    const expire = (): void => {
       record('deadline');
       diagnostic.preTermination = preTerminationObservation(cliGroup, sandbox.root);
-      const stall = outputBytes === 0 ? ownedDiskStall(child?.pid, sandbox.root) : null;
+      const stall = !reached && outputBytes === 0 ? ownedDiskStall(child?.pid, sandbox.root) : null;
       // test/support/disk-stall.ts reads this slot to rerun the test once (#6393).
       if (stall)
         (globalThis as Record<symbol, unknown>)[Symbol.for('tmt.test.cliDiskStall')] = stall;
       failure ??= new Error(
-        `CLI subprocess exceeded the ${deadlineMs} millisecond test bound.${
-          stall ? ` CLI disk stall, inconclusive (${stall}).` : ''
-        }`
+        reached
+          ? `CLI subprocess was stopped as it reached ${reached}.`
+          : `CLI subprocess exceeded the ${deadlineMs} millisecond test bound.${
+              stall ? ` CLI disk stall, inconclusive (${stall}).` : ''
+            }`
       );
       beginCleanup(true);
-    }, deadlineMs);
+    };
+    const timer = setTimeout(expire, deadlineMs);
+    // The trace and the launcher's group report are separate sockets; the stack
+    // trace needs the group, so wait for whichever comes second.
+    expireAtPhase = () => {
+      if (reached && cliGroup !== undefined && !finishing && !settled) expire();
+    };
     record('deadline-armed');
     stop = () => {
       failure ??= new Error('CLI run cancelled during sandbox disposal.');

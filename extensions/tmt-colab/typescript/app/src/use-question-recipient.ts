@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { useAgentDirectory } from './agent-directory.js';
+import { offeredAgents, useAgentDirectory } from './agent-directory.js';
 import type { ReaderMetadata } from './link-metadata.js';
 import {
   RecipientRefused,
@@ -63,7 +63,7 @@ export function useQuestionRecipient(
     directory,
     hasDirectory: binding?.ask !== undefined,
     retry,
-    agents: directory.state === 'ready' ? recipientAgents(directory.agents) : [],
+    agents: directory.state === 'ready' ? recipientAgents(offeredAgents(directory.agents)) : [],
     pending,
     /** The refusal to show on `question`, until its next choice. */
     error: (question: string) => (failure?.question === question ? failure.message : undefined),

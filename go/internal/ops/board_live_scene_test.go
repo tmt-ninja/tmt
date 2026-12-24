@@ -851,3 +851,230 @@ func clickBoardLabel(t *testing.T, a *boardApp, lines []string, label string) {
 	}
 	t.Fatalf("missing %s in %v", label, lines[:3])
 }
+
+func TestLinesReceiverQueues(t *testing.T) {
+	a := liveScene(t, "live-flow", boardLooks()[0].look)
+	m := map[string]digestMember{}
+	for i, id := range []string{"infra", "core", "gui", "ops"} {
+		member := *a.snapshot().Roster.Members[sceneMember]
+		member.ID, member.Name = id, id
+		a.snapshot().Roster.Squads[0].Members = append(a.snapshot().Roster.Squads[0].Members, id)
+		a.snapshot().Roster.Members[id] = &member
+		m[id] = digestMember{heldCount: ptr([]uint64{12, 4, 1, 0}[i])}
+	}
+	a.labels.sources = []labelSource{{name: "digest", snapshot: labelSnapshot{digest: &digestStatus{members: m}}}}
+	for _, w := range []uint16{160, 100, 80, 60} {
+		b := tui.EmptyBuffer(tui.NewRect(0, 0, w, 36))
+		a.renderFrame(b)
+		lines, _ := encodeFrame(b)
+		text := strings.Join(lines, "\n")
+		if strings.Contains(text, "HELD NOW") || strings.Contains(text, "▮") {
+			t.Fatal(text)
+		}
+		if w < 72 {
+			if len(a.pulse.queues) != 0 || !strings.Contains(text, "17 HELD") {
+				t.Fatal(text)
+			}
+			continue
+		}
+		if len(a.pulse.queues) != 3 || !strings.Contains(text, "17 held") {
+			t.Fatal(text)
+		}
+		for name, n := range map[string]string{"infra": "12", "core": "4", "gui": "1", "ops": ""} {
+			found := false
+			for y, line := range lines {
+				if !strings.Contains(line, "▶ "+name+" ") {
+					continue
+				}
+				found = true
+				if n == "" {
+					if strings.Contains(line, "┴") {
+						t.Fatal(line)
+					}
+					continue
+				}
+				if y == 0 || !strings.Contains(line, "┴") || !strings.Contains(lines[y-1], "╭─◇") || !strings.Contains(lines[y-1], "◷"+n) {
+					t.Fatal(text)
+				}
+				hit := false
+				for _, h := range a.digest.cells {
+					if h.target.Identity == name && int(h.area.Y) == y-1 && b.At(h.area.X, h.area.Y).Symbol == "╭" {
+						hit = true
+					}
+				}
+				if !hit {
+					t.Fatalf("no clickable branch for %s", name)
+				}
+			}
+			if !found {
+				t.Fatal(text)
+			}
+		}
+		session := &BoardSession{app: a}
+		session.capturePulse(b)
+		q := a.pulse.queues[0]
+		frame := session.Animate((10 - uint64(q.Y)%8) * 300)
+		if frame == nil || frame.At(q.X, q.Y).Symbol != "◆" || b.At(q.X, q.Y).Symbol != "◇" {
+			t.Fatal("queue should pulse in place without touching the base")
+		}
+		a.snapshot().Preferences.MotionOff = true
+		if session.AnimationDelay() != 0 || len(tui.Diff(b, session.Animate(a.nowMS+300))) != 0 {
+			t.Fatal("queue motion did not stop")
+		}
+		a.snapshot().Preferences.MotionOff = false
+		if w == 80 {
+			first := a.digest.cells[0]
+			a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: first.area.X + 2, Row: first.area.Y})
+			if a.digest.held == nil || a.digest.held.target != first.target || !a.flow.open {
+				t.Fatal("packet click did not open its recipient")
+			}
+			a.digest.held = nil
+			a.modal = false
+		}
+	}
+}
+
+func TestActivityPageMotion(t *testing.T) {
+	for _, page := range []string{"People", "Routes", "Rules", "Jobs", "Owner", "Savings"} {
+		a := liveScene(t, "live-activity", boardLooks()[0].look)
+		a.dispatchCommand(page)
+		session := &BoardSession{app: a}
+		base := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 44))
+		a.renderFrame(base)
+		session.capturePulse(base)
+		r := a.pulse.activity.tab
+		if r.IsEmpty() || session.AnimationDelay() == 0 {
+			t.Fatalf("%s no motion", page)
+		}
+		changed := false
+		for _, at := range []uint64{360, 960, 1720, 2400} {
+			frame := session.Animate(at)
+			for x := r.X; x < r.Right(); x++ {
+				if frame.At(x, r.Y).Symbol != base.At(x, r.Y).Symbol {
+					t.Fatal("label changed")
+				}
+				if *frame.At(x, r.Y) != *base.At(x, r.Y) {
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			t.Fatalf("%s no visible change", page)
+		}
+		a.snapshot().Preferences.MotionOff = true
+		if session.AnimationDelay() != 0 || len(tui.Diff(base, session.Animate(2900))) != 0 {
+			t.Fatal("motion off")
+		}
+	}
+}
+
+func TestActivityCompactSummary(t *testing.T) {
+	a := liveScene(t, "live-activity", boardLooks()[0].look)
+	a.activityData.projection.ids = []string{"priced", "unknown"}
+	period := a.reportWindow()
+	a.labels.settled[period] = &settledReport{members: map[string]settledCounts{"priced": {idle: 667, measured: 441}}}
+	status := &digestStatus{members: map[string]digestMember{
+		"priced":  {savings: &digestSavings{window: period, method: "context-input-avoided-v1", tokens: ptr(uint64(0)), cost: &digestCost{}}},
+		"unknown": {savings: &digestSavings{window: period, method: "context-input-avoided-v1", tokens: ptr(uint64(91816386)), series: make([]digestSavingsBucket, 720)}},
+	}}
+	a.labels.sources = []labelSource{{name: "digest", snapshot: labelSnapshot{digest: status}}}
+	for i := range status.members["unknown"].savings.series {
+		status.members["unknown"].savings.series[i].tokens = ptr(uint64(i))
+	}
+	for _, width := range []uint16{84, 100, 160, 212} {
+		for _, ascii := range []bool{false, true} {
+			a.asciiGlyphs = ascii
+			height := uint16(heroShort)
+			if width >= 120 {
+				height = heroTall
+			}
+			b := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
+			a.paintActivityHero(b, b.Area)
+			lines, _ := encodeFrame(b)
+			text := strings.Join(lines, "\n")
+			wants := []string{"% fewer", "without", "with TMT", "667", "441", "Unavailable", "91.8M", "unpriced"}
+			if width >= 160 {
+				wants = append(wants, "226 wakes", "1/2 priced")
+			}
+			if ascii {
+				wants = append(wants, "34% fewer")
+			} else {
+				rows := []string{"▀▀█ █ █", "▀▀█ ▀▀█", "▀▀▀   ▀"}
+				if width >= 100 {
+					rows = []string{"▀▀▀▀██ ██  ██", "▀▀▀▀██ ▀▀▀▀██", "▀▀▀▀▀▀     ▀▀"}
+				}
+				for i, row := range rows {
+					if !strings.Contains(lines[i+1], row) {
+						t.Fatalf("missing 34 on row %d\n%s", i, text)
+					}
+				}
+			}
+			for _, want := range wants {
+				if !strings.Contains(text, want) || strings.Contains(text, "$0") {
+					t.Fatalf("missing %q\n%s", want, text)
+				}
+			}
+			t.Log("\n" + text)
+		}
+	}
+}
+
+func TestActivityBatchMotion(t *testing.T) {
+	a := liveScene(t, "live-activity", boardLooks()[0].look)
+	a.dispatchCommand("People")
+	a.activityData.projection.ids = []string{"agent"}
+	a.labels.settled[a.reportWindow()] = &settledReport{members: map[string]settledCounts{"agent": {idle: 667, measured: 441}}}
+	s := &BoardSession{app: a}
+	for _, width := range []uint16{84, 100, 120, 160, 212} {
+		base := tui.EmptyBuffer(tui.NewRect(0, 0, width, heroTall))
+		a.pulse = boardPulse{}
+		a.pulse.activity.tab = tui.NewRect(0, 0, 1, 1)
+		a.paintActivityHero(base, base.Area)
+		d := a.pulse.activity.batch
+		if d.area.IsEmpty() || d.in != 1000 || d.out != 661 {
+			t.Fatalf("batch geometry %d: %+v", width, d)
+		}
+		s.capturePulse(base)
+		frames := map[string]bool{}
+		for _, at := range []uint64{100, 410, 680, 985, 1270, 1940} {
+			frame := s.Animate(at)
+			lines, _ := encodeFrame(frame)
+			var diagram strings.Builder
+			for y := d.area.Y; y < d.area.Bottom(); y++ {
+				for x := d.area.X; x < d.area.Right(); x++ {
+					diagram.WriteString(frame.At(x, y).Symbol)
+				}
+			}
+			frames[diagram.String()] = true
+			if at == 680 {
+				t.Log("\n" + strings.Join(lines, "\n"))
+			}
+			for y := uint16(0); y < base.Area.Height; y++ {
+				for x := uint16(0); x < width; x++ {
+					if !d.area.Contains(tui.Position{X: x, Y: y}) && frame.At(x, y).Symbol != base.At(x, y).Symbol {
+						t.Fatalf("overwrote %d,%d", x, y)
+					}
+				}
+			}
+		}
+		if len(frames) < 4 {
+			t.Fatal("stationary batch")
+		}
+		a.snapshot().Preferences.MotionOff = true
+		if s.AnimationDelay() != 0 || len(tui.Diff(base, s.Animate(2200))) != 0 {
+			t.Fatal("motion off must restore all cells")
+		}
+		a.snapshot().Preferences.MotionOff = false
+	}
+}
+
+func TestActivityHeldSummary(t *testing.T) {
+	a := liveScene(t, "live-activity", boardLooks()[0].look)
+	a.labels.sources = []labelSource{{name: "digest", snapshot: labelSnapshot{digest: &digestStatus{members: map[string]digestMember{sceneMember: {heldCount: ptr(uint64(13))}}}}}}
+	base := tui.EmptyBuffer(tui.NewRect(0, 0, 180, heroTall))
+	a.pulse.activity.tab = tui.NewRect(0, 0, 1, 1)
+	a.paintActivityHero(base, base.Area)
+	if !bufferContains(base, "1 receiver") || !bufferContains(base, "13") {
+		t.Fatal("queue hidden")
+	}
+}

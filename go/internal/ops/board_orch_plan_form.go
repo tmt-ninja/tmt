@@ -377,7 +377,7 @@ func (f *orchPlanForm) input(event tui.Event) tui.DialogInput {
 		}
 	case tui.EventPaste:
 		if f.state.Focus.Kind == tui.FocusField && planFieldKinds[f.state.Focus.Index] == tui.FieldText {
-			f.insert(f.state.Focus.Index, singleLine(event.Paste))
+			f.insert(f.state.Focus.Index, pastedLine(event.Paste))
 		}
 		return ignored
 	default:

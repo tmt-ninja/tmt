@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Button, Textarea, UiTheme } from '../ui/index.js';
+import { useBusyMark } from '../busy-mark.js';
 import { BrowserDisclosure } from '../disclosure.js';
 
 export interface QuestionBlockProps {
@@ -32,6 +33,8 @@ export interface QuestionBlockProps {
    * change it: changing one choice keeps the rest (#6749). */
   saved?: { choices: readonly string[]; other?: string; text?: string };
   busy?: boolean;
+  /** The given answer is on its way: no write of it is confirmed yet. */
+  sending?: boolean;
   error?: string;
   onSend?(answer: { choices: string[]; other?: string; text?: string }): void;
   onRetry?(): void;
@@ -67,6 +70,7 @@ export function QuestionBlock({
   answer,
   saved,
   busy = false,
+  sending = false,
   error,
   onSend,
   onRetry,
@@ -132,6 +136,11 @@ export function QuestionBlock({
   useEffect(() => {
     if (other) text.current?.focus();
   }, [other]);
+  // A write confirmed at once goes straight to Answered, so the words never flicker.
+  const sendingShown = useBusyMark(sending);
+  const status = sending
+    ? { mark: '◆', words: sendingShown ? 'Not sent yet' : 'Waiting for your answer' }
+    : { mark: '✓', words: 'Answered' };
   if (state === 'dismissed')
     return (
       <div className="tmt-block-question-dismissed">
@@ -151,9 +160,9 @@ export function QuestionBlock({
         aria-expanded={false}
         onClick={open}
       >
-        <span aria-hidden="true">✓</span>
+        <span aria-hidden="true">{status.mark}</span>
         <span>{title}</span>
-        <span>{answer}</span>
+        <span>{sending ? `Not sent yet: ${answer}` : answer}</span>
       </button>
     );
   const inPlaceAnswered = state === 'answered' && stayInPlace && !editingAnswer;
@@ -253,7 +262,7 @@ export function QuestionBlock({
         }}
       >
         <div className="tmt-block-question-mark" aria-hidden="true">
-          {inPlaceAnswered ? '✓' : '?'}
+          {inPlaceAnswered && !sending ? '✓' : '?'}
         </div>
         <div className="tmt-block-question-content">
           {expanded && (
@@ -271,9 +280,9 @@ export function QuestionBlock({
           <div className="tmt-block-question-eyebrow">
             <span key={state === 'answered' || expanded ? 'answered' : 'waiting'}>
               <span className="tmt-block-question-status-mark" aria-hidden="true">
-                {state === 'answered' || expanded ? '✓' : '◆'}
+                {state === 'answered' || expanded ? status.mark : '◆'}
               </span>{' '}
-              {`${state === 'answered' || expanded ? 'Answered' : 'Waiting for your answer'}${round !== undefined && round > 1 ? ` · Round ${round}` : ''} · ${agent}`}
+              {`${state === 'answered' || expanded ? status.words : 'Waiting for your answer'}${round !== undefined && round > 1 ? ` · Round ${round}` : ''} · ${agent}`}
             </span>
             {onEdit && (
               <Button

@@ -166,8 +166,8 @@ func TestCallerSelectionWithPrivateTmuxEvidence(t *testing.T) {
 	touched := len(writes)
 	setMarker("unrelated-binding")
 	verify(implicit, nil, "IDENTITY_REQUIRED")
-	// ...and detaches the marker-mismatched one even as the command refuses.
-	if !slices.Equal(writes[touched:], []string{"detach"}) {
+	// ...and keeps the marker-mismatched one untouched as the command refuses (#8844).
+	if len(writes) != touched {
 		t.Fatalf("mismatched caller reconcile writes = %v", writes)
 	}
 

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -23,6 +25,7 @@ import (
 const restoreScaleClaudeSource = `package main
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -55,6 +58,14 @@ func main() {
 	hook.Stdin = strings.NewReader(string(body))
 	out, err := hook.CombinedOutput()
 	fmt.Printf("fake claude %s %s hook=%v %s\n", source, session, err, out)
+	// Like the real program, it ends when a stop types /exit.
+	go func() {
+		for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
+			if strings.HasSuffix(lines.Text(), "/exit") {
+				stop <- syscall.SIGTERM
+			}
+		}
+	}()
 	<-stop
 	if _, err := os.Stat(self + ".slow"); err == nil {
 		time.Sleep(1500 * time.Millisecond)
@@ -256,6 +267,44 @@ func (r restoredTeam) statuses() map[string]int {
 // closeSession closes one session and waits until every member in it has ended.
 // live is not enough for that: it loses a member with its pane, while the agent
 // may still run and its owner has still to write the end.
+// conversations is what the store would resume for each member.
+func (s *scaleTeam) conversations() map[string]string {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(s.w.ctx, `SELECT i.name, p.provider_session_id || CASE WHEN p.stale_at_ms IS NULL THEN '' ELSE ' stale' END
+		FROM identity_session_preferences p JOIN identities i ON i.id = p.identity_id WHERE p.provider_session_id IS NOT NULL`)
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var name, conversation string
+		if err := rows.Scan(&name, &conversation); err != nil {
+			s.w.t.Fatal(err)
+		}
+		result[name] = conversation
+	}
+	return result
+}
+
+func (s *scaleTeam) pendingResumes() (pending int) {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.QueryRowContext(s.w.ctx, "SELECT count(*) FROM identity_session_preferences WHERE resume_pending_at_ms IS NOT NULL").Scan(&pending); err != nil {
+		s.w.t.Fatal(err)
+	}
+	return pending
+}
+
 func (s *scaleTeam) closeSession(name string) {
 	s.w.t.Helper()
 	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
@@ -402,7 +451,13 @@ func (s *scaleTeam) squads() string {
 }
 
 func withScaleTeam(t *testing.T, test func(t *testing.T, w *restoreWorld, team *scaleTeam)) {
-	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+	t.Helper()
+	withScaleTeamIn(t, func(t *testing.T) string { return t.TempDir() }, test)
+}
+
+func withScaleTeamIn(t *testing.T, directory func(*testing.T) string, test func(t *testing.T, w *restoreWorld, team *scaleTeam)) {
+	t.Helper()
+	withRestoreWorldIn(t, directory, func(t *testing.T, w *restoreWorld) {
 		team := newScaleTeam(t, w)
 		team.settleSnapshot()
 		defer func() {
@@ -457,7 +512,16 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 			return w.publishedSince(saved)
 		})
 		team.fullest()
+	})
+}
 
+// One session is lost, or a member runs somewhere else, in a team that was
+// brought back before.
+func TestWorkspaceRestoreBringsBackOneLostSessionOfARestoredTeam(t *testing.T) {
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before := team.place()
+		team.crash()
+		team.restore(0)
 		team.closeSession("core")
 		lost := team.restore(0)
 		team.requirePlace("after one lost session", before)
@@ -528,6 +592,229 @@ func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *t
 	})
 }
 
+// A person who closes a session while its members still start loses no
+// conversation, whichever saved workspace is opened next: a save names the
+// member, and its conversation comes from the member's own record.
+func TestWorkspaceRestoreKeepsTheConversationsOfASessionClosedWhileItStarts(t *testing.T) {
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before, conversations := team.place(), team.conversations()
+		if len(conversations) != scaleMembers {
+			t.Fatalf("%d members have a conversation, want %d", len(conversations), scaleMembers)
+		}
+		team.crash()
+		// The agents take a moment before they report their conversation.
+		claude, started := filepath.Join(w.wrapperDir, "claude"), filepath.Join(w.root, "starting-")
+		program, err := os.ReadFile(claude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.install(claude, "claude.quick", w.rt.executable)
+		slow := "#!/bin/sh\n: > '" + started + "'$$\nsleep 3\nexec '" + claude + ".quick' \"$@\"\n"
+		if err := os.WriteFile(claude, []byte(slow), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		type outcome struct {
+			res ports.Bounded
+			err error
+		}
+		restored := make(chan outcome, 1)
+		restore := ports.ProcessSpec{Path: w.rt.executable, Args: []string{"workspace", "restore", "--socket", w.socket, "--json"},
+			Dir: w.workspace, Env: w.env(restoreRun{outside: true}), Timeout: 60 * time.Second, MaxOut: 4 << 20}
+		go func() {
+			res, err := clitest.RunSpec(w.ctx, restore)
+			restored <- outcome{res, err}
+		}()
+		w.waitFor(30*time.Second, "every agent to be started", func() bool {
+			found, err := filepath.Glob(started + "*")
+			return err == nil && len(found) == scaleMembers
+		})
+		w.adoptServer()
+		// A resume stays pending until its agent reports the conversation.
+		if pending := team.pendingResumes(); pending != scaleMembers {
+			t.Fatalf("%d of %d resumes are pending, so this closes nothing early", pending, scaleMembers)
+		}
+		w.tmux("kill-session", "-t", "=core")
+		if got := <-restored; got.err != nil || got.res.ExitCode != 1 {
+			t.Fatalf("restore of a session that was closed meanwhile: %v, exit %d: %s%s", got.err, got.res.ExitCode, got.res.Stdout, got.res.Stderr)
+		}
+		if err := os.WriteFile(claude, program, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if got := team.conversations(); !maps.Equal(got, conversations) {
+			t.Fatalf("conversations after the early close = %v, want %v", got, conversations)
+		}
+		// The latest save was taken while the session was closing or gone.
+		saved := time.Now()
+		w.waitFor(10*time.Second, "a workspace to be saved after the close", func() bool {
+			team.event()
+			return w.publishedSince(saved)
+		})
+		team.restore(0, team.fullest())
+		team.requirePlace("after a session closed while it started", before)
+		if got := team.conversations(); !maps.Equal(got, conversations) {
+			t.Fatalf("conversations after the second restore = %v, want %v", got, conversations)
+		}
+	})
+}
+
+// An older release saved the panes of running members as empty shells (#8844).
+// Their bindings still name those panes, so a restore starts them there. A
+// member that a person took out of its pane has no binding, and one that moved
+// to another pane after the save has another; both stay away and are named.
+func TestWorkspaceRestoreBringsBackMembersThatAnOlderReleaseSavedWithoutAName(t *testing.T) {
+	restoreOlderSnapshot(t, func(*restoreWorld, string) {})
+}
+
+// A person looks first (#8927). The board and `ls` find the server gone, and `ls`
+// takes the lost records away; whom the next restore brings back stays the same.
+func TestWorkspaceRestoreBringsTheSameMembersBackAfterAList(t *testing.T) {
+	restoreOlderSnapshot(t, func(w *restoreWorld, _ string) {
+		// The index as the older release wrote it, with one protected generation.
+		body := w.readFile(w.snapshotPath())
+		store, id := filepath.Dir(w.snapshotPath()), digestHex(body)
+		snapshot, err := DecodeSnapshot(body)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		index := catalogueBytes(w.t, "g:"+id, map[string]any{"id": "g:" + id, "capturedAtMs": snapshot.CapturedAtMs,
+			"panes": len(snapshot.Panes), "agents": snapshot.agentCount(), "shrink": false})
+		original := filepath.Join(store, "auto-"+id+".json")
+		for path, data := range map[string][]byte{original: body, filepath.Join(store, "generations.json"): index} {
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				w.t.Fatal(err)
+			}
+		}
+		recorded := func() int { return len(w.tableRows("SELECT id FROM bindings")) }
+		list := func(label string) {
+			w.t.Helper()
+			w.requireOK(w.run(restoreRun{outside: true}, "ls"), label)
+		}
+		before := recorded()
+		w.requireOK(w.apiBoard(), "the board's read")
+		if err := os.Chmod(store, 0500); err != nil {
+			w.t.Fatal(err)
+		}
+		list("ls while the names cannot be written")
+		if err := os.Chmod(store, 0700); err != nil {
+			w.t.Fatal(err)
+		}
+		if now := recorded(); now != before {
+			w.t.Fatalf("%d of %d records are left after the board and a list that could not write the names", now, before)
+		}
+		list("ls")
+		list("ls again")
+		if now := recorded(); now != 0 {
+			w.t.Fatalf("%d records of the gone server are left, so this proves nothing", now)
+		}
+		if kept := w.readFile(original); !bytes.Equal(kept, body) {
+			w.t.Fatal("the older generation changed")
+		}
+		if catalogue, err := ReadCatalogue(home.Root{Dir: w.globalDir}, w.socket); err != nil || len(catalogue.Entries) != 2 ||
+			catalogue.Entries[1].Agents != catalogue.Entries[0].Agents+3 {
+			w.t.Fatalf("index after two lists = %+v, %v; want the older generation and one with three more members", catalogue, err)
+		}
+	})
+}
+
+// After a reboot another tmux server that TMT knows can already use the socket. A
+// command for one member then takes that member's lost record away, and no other.
+func TestWorkspaceRestoreBringsTheSameMembersBackAfterACheck(t *testing.T) {
+	restoreOlderSnapshot(t, func(w *restoreWorld, unnamed string) {
+		w.tmux("new-session", "-d", "-s", "0", "-c", w.workspace, "-n", "own", "-e", "PATH="+w.paneEnv)
+		w.adoptServer()
+		w.tmux("set-option", "-s", w.option("server-id"), "55555555-5555-4555-8555-555555555555")
+		recorded := func() (member, all int) {
+			return len(w.tableRows("SELECT id FROM bindings WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", unnamed)),
+				len(w.tableRows("SELECT id FROM bindings"))
+		}
+		check := func(label string) {
+			w.t.Helper()
+			res := w.run(restoreRun{outside: true}, "check", unnamed)
+			if res.ExitCode == 0 {
+				w.t.Fatalf("%s found the lost member: %s", label, res.Stdout)
+			}
+			w.t.Logf("%s: %s%s", label, res.Stdout, res.Stderr)
+		}
+		_, before := recorded()
+		store := filepath.Dir(w.snapshotPath())
+		if err := os.Chmod(store, 0500); err != nil {
+			w.t.Fatal(err)
+		}
+		check("a check while the names cannot be written")
+		if err := os.Chmod(store, 0700); err != nil {
+			w.t.Fatal(err)
+		}
+		if member, all := recorded(); member != 1 || all != before {
+			w.t.Fatalf("after a check that could not write the names: %d record of the member, %d of %d in all", member, all, before)
+		}
+		check("a check")
+		if member, all := recorded(); member != 0 || all != before-1 {
+			w.t.Fatalf("after a check: %d record of the member, %d of %d in all", member, all, before)
+		}
+		w.tmux("kill-session", "-t", "=0")
+	})
+}
+
+// apiBoard reads the members as the board does.
+func (w *restoreWorld) apiBoard() ports.Bounded {
+	w.t.Helper()
+	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.rt.executable, Args: []string{"api"}, Dir: w.workspace,
+		Env: w.env(restoreRun{outside: true}), Stdin: []byte(`{"version":1,"operation":"board.members","input":{}}`), Timeout: 10 * time.Second, MaxOut: 4 << 20})
+	if err != nil || !strings.Contains(string(res.Stdout), `"member-0`) {
+		w.t.Fatalf("board.members: %v, exit %d %s%s", err, res.ExitCode, res.Stdout, res.Stderr)
+	}
+	return res
+}
+
+// restoreOlderSnapshot restores a workspace whose panes lost five names, after
+// the person did something else first.
+func restoreOlderSnapshot(t *testing.T, first func(w *restoreWorld, unnamed string)) {
+	t.Helper()
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before := team.place()
+		unnamed := team.members[1:4]
+		away, moved := team.members[4], team.members[5]
+		snapshot := w.readSnapshot()
+		cleared := 0
+		for _, pane := range asMaps(snapshot["panes"]) {
+			identity, _ := pane["identity"].(map[string]any)
+			if name, _ := identity["name"].(string); name == away || name == moved || slices.Contains(unnamed, name) {
+				pane["identity"] = nil
+				cleared++
+			}
+		}
+		if cleared != len(unnamed)+2 {
+			t.Fatalf("the snapshot holds %d of the %d members, so this proves nothing", cleared, len(unnamed)+2)
+		}
+		team.crash()
+		w.recoveryInput(snapshot)
+		w.exec("DELETE FROM bindings WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", away)
+		w.exec("UPDATE bindings SET pane_id = '%999' WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", moved)
+		first(w, unnamed[0])
+
+		var restored struct {
+			Revival []struct{ Name, Status string }
+			Missing []struct{ Name, Reason string }
+		}
+		res := w.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &restored, "workspace", "restore")
+		w.requireOK(res, "a plain restore of the older snapshot")
+		w.adoptServer()
+		var missing []string
+		for _, member := range restored.Missing {
+			missing = append(missing, member.Name+" "+member.Reason)
+		}
+		slices.Sort(missing)
+		if want := []string{away + " no_pane", moved + " no_pane"}; !slices.Equal(missing, want) {
+			t.Fatalf("missing = %q, want %q", missing, want)
+		}
+		delete(before.Members, away)
+		delete(before.Members, moved)
+		if members := team.live(); !maps.Equal(members, before.Members) {
+			t.Fatalf("members after the restore = %v, want each in its own pane: %v", members, before.Members)
+		}
+	})
+}
+
 // A computer that starts tmux by itself has a session named 0 before anyone
 // asks for the old workspace.
 func TestWorkspaceRestoreBringsAWholeTeamBackBesideAFreshDefaultSession(t *testing.T) {
@@ -568,6 +855,10 @@ func (s *scaleTeam) event() {
 // holds the whole team: one event's capture is advisory and may be skipped.
 func (s *scaleTeam) settleSnapshot() {
 	s.w.t.Helper()
+	boards := 0 // Closing its session ends the board too.
+	if slices.Contains(strings.Fields(s.w.tmux("list-panes", "-a", "-F", "#{pane_id}")), s.board) {
+		boards = 1
+	}
 	for attempt := 0; ; attempt++ {
 		if _, err := os.Stat(s.w.snapshotPath()); err == nil {
 			agents, commands := 0, 0
@@ -579,7 +870,7 @@ func (s *scaleTeam) settleSnapshot() {
 					commands++
 				}
 			}
-			if agents == len(s.live()) && commands == 1 {
+			if agents == len(s.live()) && commands == boards {
 				return
 			}
 			s.w.t.Logf("snapshot after event %d holds %d agents and %d commands", attempt, agents, commands)

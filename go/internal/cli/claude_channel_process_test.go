@@ -759,6 +759,8 @@ func (c *claudeWorld) refused(name string) {
 		c.server.Run("set-option", "-p", "-u", "-t", s.pane, c.agentOption())
 		caller := c.withPane(s.pane)
 		caller.run("ls", "--json")
+		// The mark alone ends nothing (#8844); a person's command does.
+		caller.jsonCommand("unbind")
 		if name == "Marked" {
 			caller.run("whoami", "--json")
 			c.unbound("Marked")
@@ -790,6 +792,7 @@ func (c *claudeWorld) refused(name string) {
 	}
 	if plain != nil {
 		c.server.Run("set-option", "-p", "-u", "-t", plain.pane, c.agentOption())
+		c.withPane(plain.pane).jsonCommand("unbind")
 		c.jsonCommand("talk", plain.pane, "bare paste", "--detach")
 		plain.received("paste", "line", "bare paste", 0)
 		c.unbound("Bare")
@@ -852,9 +855,10 @@ func TestClaudeChannelLaunchProcess(t *testing.T) {
 	t.Run("no_pane", func(t *testing.T) { claudeCase(t, (*claudeWorld).damaged) })
 }
 
+// unmark leaves the pane without a mark and without a record.
 func (s *claudeSeat) unmark() {
 	s.server.Run("set-option", "-p", "-u", "-t", s.pane, s.agentOption())
-	s.withPane(s.pane).run("ls", "--json")
+	s.withPane(s.pane).jsonCommand("unbind")
 }
 
 func (s *claudeSeat) pasteAfter(text string) {

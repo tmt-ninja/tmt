@@ -109,7 +109,7 @@ func (s *Storage) ReadJobs(ctx context.Context, q core.OrchJobQuery) (core.OrchJ
 	if q.Limit == 0 || q.Limit > 128 || !safeTime(q.NowMs) || !core.ValidJSSafeInteger(q.AfterNumber) ||
 		q.FullMessage && q.JobID == nil && q.Number == nil || q.Number != nil && (q.JobID != nil || !safeTime(*q.Number)) ||
 		!optionalOrchID(q.RoomID) || !optionalOrchID(q.OwnerID) || !optionalOrchID(q.JobID) {
-		return core.OrchJobReadPage{}, requestFailure("ORCH_INPUT_INVALID", "Invalid job input, calendar or page selection.", 1)
+		return core.OrchJobReadPage{}, requestFailure("ORCH_INPUT_INVALID", "Not done: one of the job's values is not valid, such as its schedule, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	calendar, err := s.loadDigestCalendar(ctx)
 	if err != nil {

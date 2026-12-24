@@ -906,6 +906,8 @@ a.tmt-block-mention:focus-visible {
 }
 .tmt-block-question-status-mark {
   display: inline-block;
+  width: 1em;
+  text-align: center;
   line-height: 1;
 }
 /* The recipient line with a control: the words and the control share one wrapping row. */

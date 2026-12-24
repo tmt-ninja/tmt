@@ -46,7 +46,7 @@ func newCheck(t *testing.T, probe, judge string) *checkBench {
 func (c *checkBench) run(t *testing.T) Outcome {
 	t.Helper()
 	out := c.Run(t.Context(), c.check)
-	if left, err := os.ReadDir(c.TempDir); err != nil || len(left) != 0 {
+	if left, err := os.ReadDir(c.folders); err != nil || len(left) != 0 {
 		t.Fatalf("private files were left: %v, %v", left, err)
 	}
 	return out
@@ -93,6 +93,31 @@ func TestProbeGetsOnlyItsAllowlistAndArguments(t *testing.T) {
 	want := "a b|$(exit 9)|HOME=/fixture/home\nLANG=C\nPATH=" + f.check.Path + "\nTMT_HOME=/fixture/tmt"
 	if text != want {
 		t.Fatalf("probe saw %q, want %q", text, want)
+	}
+}
+
+// The script reads like a file: its standard input is empty, a here-document
+// and a long text are whole, and no copy of it lies in its folder.
+func TestProbeRunsTheExactScriptWithoutAFile(t *testing.T) {
+	const script = `ls -A; if read -r line; then echo "read $line"; fi
+cat <<'TEXT'
+here $0
+TEXT
+`
+	filler := strings.Repeat("# filler\n", (core.MaxCheckCodeBytes-len(script)-50)/9)
+	for _, lang := range []string{"sh", "zsh"} {
+		if _, err := os.Stat("/bin/" + lang); err != nil {
+			continue
+		}
+		f := newCheck(t, script+filler+`echo "end $#"; exit 10`, "")
+		f.check.Definition.Probe.Lang, f.check.Definition.Probe.Args = lang, []string{"-x", ""}
+		if out := f.run(t); out.Result.ProbeOutput != "here $0\nend 2" {
+			t.Errorf("%s: %+v", lang, out.Result)
+		}
+	}
+	// A script that ends before its shell has read all of it still counts.
+	if out := newCheck(t, "echo ok; exit 0\n"+filler, "").run(t); out.Result.Status != core.CheckOK {
+		t.Fatalf("result = %+v", out.Result)
 	}
 }
 

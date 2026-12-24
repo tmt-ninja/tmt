@@ -145,25 +145,6 @@ async function identity(sandbox: Sandbox, name: string, deadlineMs?: number): Pr
   return JSON.parse(result.stdout).identity.id;
 }
 
-/** Human lead output keeps its original membership result and a readable unapplied Core preview. */
-function expectLeadTextPreview(
-  result: Awaited<ReturnType<typeof runCli>>,
-  summary: string,
-  identityIds: string[]
-): void {
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stderr).toBe('');
-  expect(result.stdout.slice(0, summary.length)).toBe(summary);
-  const explanation = result.stdout.slice(summary.length);
-  expect(explanation).toContain('Squad changed. Core leads not updated yet.');
-  expect(explanation).toContain("Replace Core's global leads with all active Ops squad leads.");
-  expect(explanation).toContain('Core-only leads below will be removed.');
-  for (const id of identityIds) expect(explanation).toContain(id);
-  if (!identityIds.length) expect(explanation).toContain("Core's leads list will be empty.");
-  expect(explanation).not.toContain('previewDigest');
-  expect(explanation).not.toContain('Core preview:');
-}
-
 // Independent observation of the authoritative roster and board metadata.
 function observe(sandbox: Sandbox) {
   const db = new Database(sandbox.database, { readonly: true });
@@ -207,7 +188,7 @@ async function reminderFixture(sandbox: Sandbox) {
   // Fixture setup is not part of the hook's deliberately short deadlines.
   const lead = await identity(sandbox, 'Sol', 30_000);
   expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Sol'])).status).toBe(0);
-  expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
+  expect((await squad(sandbox, ['lead', 'Sol', '--yes'])).status).toBe(0);
   const config = path.join(sandbox.globalDir, 'ops.toml');
   writeFileSync(
     config,
@@ -417,7 +398,7 @@ o = "run touch ${marker}"
       ).toEqual(['board.home_replies is deprecated and ignored; e expands row details.']);
       const rejected = await squad(sandbox, ['config', 'set', 'board.home_replies', 'true']);
       expect(rejected.status).not.toBe(0);
-      expect(rejected.body.error.message).toContain('read-only in this scope');
+      expect(rejected.body.error.message).toContain('See the settings: tmt ops squad config show');
       expect(readOpsConfig(config)).toBe(before);
     });
   });
@@ -682,7 +663,7 @@ o = "run touch ${marker}"
       }
       for (const name of ['Ben', 'Sol', 'worker']) await identity(sandbox, name);
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
-      expect((await squad(sandbox, ['lead', 'Sol', '--squad', 'product'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Sol', '--squad', 'product', '--yes'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker', '--squad', 'product'])).status).toBe(0);
       expect((await squad(sandbox, ['init', 'quiet'])).status).toBe(0);
       writeFileSync(
@@ -771,7 +752,7 @@ o = "run touch ${marker}"
       const bin = installSquad(sandbox);
       for (const name of ['Ben', 'Sol', 'linked', 'unlinked']) await identity(sandbox, name);
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
-      expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Sol', '--yes'])).status).toBe(0);
       const toml = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(toml, 'me = "Ben"\n');
       expect((await squad(sandbox, ['add', 'linked', 'unlinked'])).status).toBe(0);
@@ -877,7 +858,7 @@ o = "run touch ${marker}"
       const lead = await identity(sandbox, 'Sol');
       const member = await identity(sandbox, 'Rin');
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Sol'])).status).toBe(0);
-      expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Sol', '--yes'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'Rin'])).status).toBe(0);
       const config = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(
@@ -943,7 +924,7 @@ o = "run touch ${marker}"
       writeFileSync(notebook, 'Updated plan');
       expect((await squad(sandbox, ['ls'])).status).toBe(0);
       age();
-      expect((await squad(sandbox, ['lead', 'Rin'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Rin', '--yes'])).status).toBe(0);
       expect(await context(lead)).toBeNull();
       expect(JSON.parse(readFileSync(file, 'utf8')).notes.claimed).toBe(false);
     });
@@ -1087,7 +1068,7 @@ o = "run touch ${marker}"
       const memberId = await identity(sandbox, 'Rin');
       for (const args of [
         ['init', 'product', '--me', 'Ben'],
-        ['lead', 'Sol'],
+        ['lead', 'Sol', '--yes'],
         ['add', 'Rin'],
         ['set', 'Rin', 'task=review tokens', 'state=working'],
       ])
@@ -1717,7 +1698,7 @@ o = "run touch ${marker}"
       const ids: Record<string, string> = {};
       for (const name of ['Ben', 'Sol', 'auth-fix']) ids[name] = await identity(sandbox, name);
       await squad(sandbox, ['init', 'product']);
-      await squad(sandbox, ['lead', 'Sol']);
+      await squad(sandbox, ['lead', 'Sol', '--yes']);
       await squad(sandbox, ['add', 'auth-fix']);
       await squad(asUser(sandbox), ['me', 'Ben']);
       const help = await runCli(sandbox, ['ops', 'sq', '--help']);
@@ -1823,7 +1804,7 @@ o = "run touch ${marker}"
           { identity: 'Rin', key: 'squad.product.lead.marker', value: 'false' },
         ])
       );
-      expect((await squad(sandbox, ['lead', 'Rin'])).body.replaced).toEqual(['Sol']);
+      expect((await squad(sandbox, ['lead', 'Rin', '--yes'])).body.replaced).toEqual(['Sol']);
       listing = await squad(sandbox, ['ls', '--squad', 'product']);
       expect(listing.body.squad.lead).toMatchObject({
         id: rin,
@@ -1999,7 +1980,7 @@ o = "run touch ${marker}"
       const coreError = parseWholeStdout(overflow).error;
       expect(coreError).toMatchObject({ code: 'IDENTITY_METADATA_INVALID' });
       expect(observe(sandbox)).toEqual(before);
-      const failed = await squad(sandbox, ['lead', 'Rin']);
+      const failed = await squad(sandbox, ['lead', 'Rin', '--yes']);
       expect(failed.status).toBe(1);
       expect(failed.body.error).toEqual(coreError);
       expect(observe(sandbox)).toEqual(before);
@@ -2075,7 +2056,7 @@ o = "run touch ${marker}"
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       await runCli(sandbox, ['identity', 'meta', 'set', 'team', 'core', '--identity', 'auth-fix']);
 
-      expect((await squad(sandbox, ['lead', 'Sol'])).body.lead.name).toBe('Sol');
+      expect((await squad(sandbox, ['lead', 'Sol', '--yes'])).body.lead.name).toBe('Sol');
       const added = await squad(sandbox, ['add', 'auth-fix', 'docs-sweep', 'ghost']);
       expect(added.status).toBe(1);
       expect(added.body.results).toEqual([
@@ -2200,7 +2181,7 @@ o = "run touch ${marker}"
       );
 
       expect((await squad(sandbox, ['set', 'auth-fix', 'pending='])).status).toBe(0);
-      expect((await squad(sandbox, ['lead', 'Rin'])).body.replaced).toEqual(['Sol']);
+      expect((await squad(sandbox, ['lead', 'Rin', '--yes'])).body.replaced).toEqual(['Sol']);
       const removed = await squad(sandbox, ['remove', 'auth-fix']);
       expect(removed.body.cleared.sort()).toEqual(['state']);
       expect((await squad(sandbox, ['remove', 'auth-fix'])).body.cleared).toEqual([]);
@@ -2219,9 +2200,9 @@ o = "run touch ${marker}"
       ]);
       expect(after.rooms).toEqual([{ name: 'squad-product', retired: 0 }]);
     });
-  });
+  }, 30_000);
 
-  it('publishes the authoritative lead union only with consent and keeps former leads as members', async () => {
+  it('changes a squad lead and its rights together, only with a yes, and keeps former leads as members', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       const ids: Record<string, string> = {};
@@ -2251,9 +2232,10 @@ o = "run touch ${marker}"
           .map((row) => row.identityId)
           .sort();
       };
+      const beforeProposal = observe(sandbox);
       const proposed = await squad(sandbox, ['lead', 'Sol', '--squad', 'product']);
-      expect(proposed.status, proposed.stderr).toBe(0);
-      expect(proposed.body.lead.id).toBe(ids.Sol);
+      expect(proposed.status, proposed.stderr).toBe(1);
+      expect(proposed.body).toMatchObject({ lead: null, changed: false });
       expect(proposed.body.coreLeads).toMatchObject({
         status: 'preview',
         preview: { requiresConsent: true, mutation: { kind: 'leads.set', identityIds: [ids.Sol] } },
@@ -2261,6 +2243,11 @@ o = "run touch ${marker}"
         after: [{ identityId: ids.Sol, name: 'Sol' }],
       });
       expect(await coreLeads()).toEqual([ids.External]);
+      expect(observe(sandbox)).toEqual(beforeProposal);
+      expect(
+        (await squad(sandbox, ['lead', 'Sol', '--squad', 'product', '--yes'])).body
+      ).toMatchObject({ lead: { id: ids.Sol }, changed: true, coreLeads: { status: 'applied' } });
+      expect(await coreLeads()).toEqual([ids.Sol]);
       const published = await squad(sandbox, ['lead', 'Rin', '--squad', 'reviews', '--yes']);
       expect(published.status, published.stderr).toBe(0);
       expect(published.body.coreLeads).toMatchObject({
@@ -2276,7 +2263,8 @@ o = "run touch ${marker}"
       );
       expect(await coreLeads()).toEqual([ids.Sol]);
       const clearPreview = await squad(sandbox, ['lead', '--none', '--squad', 'reviews']);
-      expect(clearPreview.status).toBe(0);
+      expect(clearPreview.status).toBe(1);
+      expect(clearPreview.body.lead.id).toBe(ids.Sol);
       expect(clearPreview.body.coreLeads.preview.mutation.identityIds).toEqual([]);
       expect(await coreLeads()).toEqual([ids.Sol]);
       expect((await squad(sandbox, ['lead', '--none', '--squad', 'reviews', '--yes'])).status).toBe(
@@ -2293,19 +2281,279 @@ o = "run touch ${marker}"
     });
   }, 120_000);
 
+  it('keeps the lead of a squad and its rights the same for every caller and answer', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      const ids: Record<string, string> = {};
+      for (const name of ['Ben', 'Sol', 'Rin', 'worker']) ids[name] = await identity(sandbox, name);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(sandbox, ['add', 'Rin', 'worker'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Sol', '--yes'])).status).toBe(0);
+      const rights = async () => {
+        const read = await runCli(sandbox, ['api'], {
+          stdin: JSON.stringify({
+            version: 1,
+            operation: 'orchestration.read',
+            input: { view: 'talks', limit: 1 },
+          }),
+        });
+        expect(read.status, read.stderr + read.stdout).toBe(0);
+        return (JSON.parse(read.stdout).leads as { identityId: string }[]).map(
+          (row) => row.identityId
+        );
+      };
+      const world = async () => ({ store: observe(sandbox), rights: await rights() });
+
+      // Only who asks and what Core answers are synthetic; the rest is the sandbox's own CLI.
+      const shim = path.join(sandbox.root, 'asking-core');
+      await writeExecutable(
+        shim,
+        `#!/usr/bin/env python3
+import json,os,sys,subprocess
+args=sys.argv[1:]
+who=os.environ.get('ASKING')
+if who and args[0]=='whoami':
+ print(json.dumps({'bound':True,'id':who,'name':os.environ['ASKING_NAME'],'lifetime':'saved'})); sys.exit(0)
+body=sys.stdin.buffer.read() if args[0]=='api' else None
+late=os.environ.get('LATE')
+if late and body and json.loads(body).get('operation')=='orchestration.write' and json.loads(body)['input'].get('phase')=='apply':
+ print(json.dumps({'error':{'code':'STORAGE_NOT_WRITABLE','message':'The store is read-only.'}})); sys.exit(1)
+if late=='stuck' and args[:2]==['identity','meta'] and args[2] in ('set','rm'):
+ with open(os.environ['STUCK'],'a+') as file:
+  file.write('x'); file.flush(); file.seek(0); writes=len(file.read())
+ # Both marker writes of the change pass; every write of the way back fails.
+ if writes>2:
+  print(json.dumps({'error':{'code':'STORAGE_NOT_WRITABLE','message':'The store is read-only.'}})); sys.exit(1)
+sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=body).returncode)
+`,
+        0o700
+      );
+      const asking = (args: string[], env: Record<string, string>) =>
+        runCli(
+          {
+            ...sandbox,
+            cli: { executable: squadExecutable, args: [] },
+            env: { ...sandbox.env, TMT_EXECUTABLE: shim, ...env },
+          },
+          ['squad', ...args]
+        );
+      const as = (name: string) => ({ ASKING: ids[name]!, ASKING_NAME: name });
+
+      // A member makes itself lead: nothing changes, and it learns who can.
+      const before = await world();
+      const own = ['lead', 'worker', '--squad', 'product', '--yes'];
+      const refused = await asking(own, as('worker'));
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain(
+        'Not changed: worker cannot make itself the lead of product. Only a current lead (Sol) or the user can, in their own terminal\nhint: tmt ops squad lead worker --squad product --yes\n'
+      );
+      const refusedJson = await asking([...own, '--json'], as('worker'));
+      expect(refusedJson.status).toBe(1);
+      expect(JSON.parse(refusedJson.stdout)).toMatchObject({
+        changed: false,
+        lead: { id: ids.Sol },
+        coreLeads: { status: 'failed', error: { code: 'ORCH_NOT_PERMITTED' } },
+      });
+      expect(await world()).toEqual(before);
+
+      // Core refuses at the last moment: the squad is put back.
+      const late = await asking(['lead', 'Rin', '--yes'], { ...as('Sol'), LATE: 'refuse' });
+      expect(late.status).toBe(1);
+      expect(late.stderr).toContain('Not changed: ');
+      expect(late.stderr).toContain('The squad was put back as it was.');
+      expect(await world()).toEqual(before);
+
+      // A current lead hands over; the former lead stays a member without rights.
+      const handed = await asking(['lead', 'Rin', '--yes'], as('Sol'));
+      expect(handed.status, handed.stderr).toBe(0);
+      const after = await world();
+      expect(after.rights).toEqual([ids.Rin]);
+      expect(after.store.members).toEqual(before.store.members);
+      expect((await asking(['lead', 'Sol', '--yes'], as('Sol'))).status).toBe(1);
+      expect(await world()).toEqual(after);
+
+      // The user in a terminal: "no" changes nothing, "y" changes both.
+      const terminal = async (answer: string) => {
+        const peer = spawnSync(
+          'python3',
+          [
+            '-c',
+            `import os,pty,sys,select,time
+pid,fd=pty.fork()
+if pid==0: os.execvp(sys.argv[2],sys.argv[2:])
+out=b'';sent=False;end=time.time()+60
+while time.time()<end:
+ if select.select([fd],[],[],1)[0]:
+  try: data=os.read(fd,65536)
+  except OSError: break
+  if not data: break
+  out+=data
+  if not sent and b'[y/N]' in out: os.write(fd,sys.argv[1].encode()+b'\\r'); sent=True
+sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))`,
+            answer,
+            squadExecutable,
+            'squad',
+            'lead',
+            'Sol',
+          ],
+          {
+            env: { ...sandbox.env, TMT_EXECUTABLE: sandbox.cli.executable, TERM: 'xterm' },
+            encoding: 'utf8',
+            timeout: 90_000,
+          }
+        );
+        return { status: peer.status, screen: peer.stdout };
+      };
+      const no = await terminal('n');
+      expect(no.screen).toContain('Sol becomes the lead of product.');
+      expect(no.screen).toContain("Loses a lead's rights: Rin");
+      expect(no.status).toBe(1);
+      expect(await world()).toEqual(after);
+      const yes = await terminal('y');
+      expect(yes.status, yes.screen).toBe(0);
+      expect((await world()).rights).toEqual([ids.Sol]);
+
+      // An older store where the two differ: reading says so and repairs nothing.
+      const marker = 'squad.product.lead.marker';
+      const mark = (name: string, value: string) =>
+        runCli(sandbox, ['identity', 'meta', 'set', marker, value, '--identity', ids[name]!]);
+      expect((await mark('Sol', 'false')).status).toBe(0);
+      expect((await mark('worker', 'true')).status).toBe(0);
+      const different = await world();
+      const shown = await runCli(sandbox, ['ops', 'squad', 'ls', '--squad', 'product']);
+      expect(shown.stdout).toContain('lead ! worker (without rights)');
+      const repair = 'tmt ops squad lead worker --squad product --yes';
+      expect(shown.stdout).toContain(repair);
+      expect(
+        (await squad(sandbox, ['ls', '--squad', 'product'])).body.squad.leadRights
+      ).toMatchObject({ status: 'missing', command: repair });
+      // The marked lead cannot give itself the rights.
+      const self = await asking(repair.split(' ').slice(3), as('worker'));
+      expect(self.status).toBe(1);
+      expect(self.stderr).toContain(
+        "The squad names it as lead, but it does not have a lead's rights"
+      );
+      expect(await world()).toEqual(different);
+      expect((await runCli(sandbox, repair.split(' ').slice(1))).status).toBe(0);
+      expect((await world()).rights).toEqual([ids.worker]);
+      const repaired = await runCli(sandbox, ['ops', 'squad', 'ls', '--squad', 'product']);
+      expect(repaired.stdout).not.toContain('without rights');
+
+      // Even the way back fails: the answer names what differs and who repairs it.
+      const stuck = await asking(['lead', 'Rin', '--yes'], {
+        ...as('worker'),
+        LATE: 'stuck',
+        STUCK: path.join(sandbox.root, 'stuck'),
+      });
+      expect(stuck.status).toBe(1);
+      expect(stuck.stderr).toContain('Only half changed: ');
+      expect(stuck.stderr).toContain(`repairs it in their own terminal\nhint: ${repair}\n`);
+    });
+  }, 180_000);
+
+  it('keeps one lead through changes at the same moment, removals and orch leads set', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      const ids: Record<string, string> = {};
+      for (const name of ['Ben', 'Sol', 'Rin', 'Ada']) ids[name] = await identity(sandbox, name);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(sandbox, ['add', 'Sol', 'Rin', '--squad', 'product'])).status).toBe(0);
+      const orch = (args: string[]) => runCli(sandbox, ['orch', 'leads', ...args]);
+      const leads = async () =>
+        (
+          JSON.parse((await orch(['--json'])).stdout).leads as { name: string; squads: string[] }[]
+        ).map(({ name, squads }) => ({ name, squads }));
+      const listed = async () => (await squad(sandbox, ['ls', '--squad', 'product'])).body;
+      const members = (document: Awaited<ReturnType<typeof listed>>) =>
+        [
+          document.squad.lead?.name,
+          ...document.sections.flatMap((section: { rows: { name: string }[] }) =>
+            section.rows.map((row) => row.name)
+          ),
+        ]
+          .filter(Boolean)
+          .sort();
+      const text = (await orch([])).stdout;
+      expect(text).toContain('No agent is a lead');
+
+      // Two changes at the same moment: each wins completely or changes nothing.
+      for (let round = 0; round < 4; round++) {
+        const both = await Promise.all(
+          ['Sol', 'Rin'].map((name) =>
+            runCli(sandbox, ['ops', 'squad', 'lead', name, '--squad', 'product', '--yes'])
+          )
+        );
+        expect(both.some((each) => each.status === 0)).toBe(true);
+        for (const each of both.filter((one) => one.status !== 0)) {
+          expect(each.stderr).toMatch(/at the same moment/);
+        }
+        const now = await listed();
+        expect(now.squad.otherLeads).toBeUndefined();
+        expect(now.squad.leadRights).toBeUndefined();
+        expect(members(now)).toEqual(['Rin', 'Sol']);
+        expect(await leads()).toEqual([{ name: now.squad.lead.name, squads: ['product'] }]);
+      }
+
+      // An old store with two leads shows both and heals with the next change.
+      const marker = 'squad.product.lead.marker';
+      for (const name of ['Sol', 'Rin']) {
+        const set = ['identity', 'meta', 'set', marker, 'true', '--identity', ids[name]!];
+        expect((await runCli(sandbox, set)).status).toBe(0);
+      }
+      const two = await listed();
+      expect(members(two)).toEqual(['Rin', 'Sol']);
+      expect(two.squad.leadRights).toMatchObject({ status: 'several' });
+      const twoText = (await runCli(sandbox, ['ops', 'squad', 'ls', '--squad', 'product'])).stdout;
+      expect(twoText).toContain('(one of 2 leads)');
+      expect(twoText).toContain('The squad names 2 leads: ');
+      expect((await squad(sandbox, ['lead', 'Sol', '--squad', 'product', '--yes'])).status).toBe(0);
+      expect((await listed()).squad).toMatchObject({ lead: { name: 'Sol' } });
+      expect((await listed()).squad.leadRights).toBeUndefined();
+
+      // orch leads set names the squad lead it leaves out, before it saves.
+      const before = observe(sandbox);
+      const asked = await orch(['set', 'Ada']);
+      expect(asked.status).toBe(1);
+      expect(asked.stderr).toContain(
+        "These squad leads lose a lead's rights: Sol (leads product)\n"
+      );
+      expect(asked.stderr).toContain('Not changed yet. To do it: tmt orch leads set Ada --yes');
+      expect(observe(sandbox)).toEqual(before);
+      // The printed command keeps its meaning in a shell, whatever the name holds.
+      await identity(sandbox, 'odd; $(id)');
+      expect((await orch(['set', 'odd; $(id)'])).stderr).toContain(
+        "To do it: tmt orch leads set 'odd; $(id)' --yes"
+      );
+      expect((await orch(['set', 'Ada', '--yes'])).status).toBe(0);
+      expect(await leads()).toEqual([{ name: 'Ada', squads: [] }]);
+      expect((await listed()).squad.leadRights).toMatchObject({ status: 'missing' });
+
+      // Leaving and deleting end the rights, unless another squad still has that lead.
+      expect((await squad(sandbox, ['init', 'reviews'])).status).toBe(0);
+      for (const name of ['product', 'reviews']) {
+        expect((await squad(sandbox, ['lead', 'Sol', '--squad', name, '--yes'])).status).toBe(0);
+      }
+      expect(await leads()).toEqual([{ name: 'Sol', squads: ['product', 'reviews'] }]);
+      expect((await squad(sandbox, ['rm', 'Sol', '--squad', 'product'])).status).toBe(0);
+      expect(await leads()).toEqual([{ name: 'Sol', squads: ['reviews'] }]);
+      expect((await squad(sandbox, ['delete', 'reviews', '--yes'])).status).toBe(0);
+      expect(await leads()).toEqual([]);
+    });
+  }, 180_000);
+
   it('clears leadership without removing members, and explains leaderless recovery', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       for (const name of ['Ben', 'Sol', 'Rin']) await identity(sandbox, name);
       await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
-      await squad(sandbox, ['lead', 'Sol']);
+      await squad(sandbox, ['lead', 'Sol', '--yes']);
       await squad(sandbox, ['set', 'Sol', 'role=lead', 'task=Review']);
       const before = observe(sandbox);
       for (const args of [['lead'], ['lead', 'Sol', '--none']]) {
         expect((await squad(sandbox, args)).status).toBe(1);
         expect(observe(sandbox)).toEqual(before);
       }
-      const cleared = await squad(sandbox, ['lead', '--none']);
+      const cleared = await squad(sandbox, ['lead', '--none', '--yes']);
       expect(cleared).toMatchObject({ status: 0, body: { lead: null, replaced: ['Sol'] } });
       const after = observe(sandbox);
       expect(after.members).toEqual(before.members);
@@ -2317,17 +2565,22 @@ o = "run touch ${marker}"
       expect(
         (await squad(sandbox, ['ls', '--squad', 'product'])).body.sections[0].rows
       ).toMatchObject([{ name: 'Sol', fields: { role: 'lead', task: 'Review' } }]);
-      expect((await squad(sandbox, ['lead', '--none'])).body.replaced).toEqual([]);
+      expect((await squad(sandbox, ['lead', '--none', '--yes'])).body.replaced).toEqual([]);
       expect(observe(sandbox)).toEqual(after);
       const text = await runCli(sandbox, ['ops', 'sq', 'ls', '--squad', 'product']);
       expect(text.stdout).toContain('squad product · no lead · layout team');
       expect(text.stdout).not.toContain('hint: tmt ops squad lead');
-      await squad(sandbox, ['lead', 'Rin']);
-      const clearedText = await runCli(sandbox, ['ops', 'sq', 'lead', '--none']);
-      expectLeadTextPreview(clearedText, '✓ Squad product has no lead; Rin remains a member\n', []);
+      await squad(sandbox, ['lead', 'Rin', '--yes']);
+      const clearedText = await runCli(sandbox, ['ops', 'sq', 'lead', '--none', '--yes']);
+      expect(clearedText).toMatchObject({ status: 0, stderr: '' });
+      expect(clearedText.stdout).toMatch(/^✓ Squad product has no lead; Rin remains a member\n/);
       await squad(sandbox, ['init', 'reviews']);
-      expect((await squad(sandbox, ['lead', '--none'])).body.error.code).toBe('SQUAD_AMBIGUOUS');
-      expect((await squad(sandbox, ['lead', '--none', '--squad', 'product'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', '--none', '--yes'])).body.error.code).toBe(
+        'SQUAD_AMBIGUOUS'
+      );
+      expect((await squad(sandbox, ['lead', '--none', '--squad', 'product', '--yes'])).status).toBe(
+        0
+      );
     });
   });
 
@@ -2360,17 +2613,28 @@ o = "run touch ${marker}"
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       const text = (args: string[]) => runCli(sandbox, ['ops', 'sq', ...args]);
 
-      expectLeadTextPreview(await text(['lead', 'Sol']), '✓ Sol leads squad product\n', [ids.Sol]);
-      expectLeadTextPreview(
-        await text(['lead', 'Rin']),
-        '✓ Rin leads squad product (replaces Sol; Sol remains a member)\n',
-        [ids.Rin]
-      );
+      expect(await text(['lead', 'Sol'])).toMatchObject({
+        status: 1,
+        stdout: "Gets a lead's rights: Sol\n",
+        stderr: expect.stringContaining('Not changed: this needs a yes'),
+      });
+      expect(await text(['lead', 'Sol', '--yes'])).toMatchObject({
+        status: 0,
+        stdout: "✓ Sol leads squad product\nGets a lead's rights: Sol\n",
+        stderr: '',
+      });
+      expect(await text(['lead', 'Rin', '--yes'])).toMatchObject({
+        status: 0,
+        stdout:
+          '✓ Rin leads squad product (replaces Sol; Sol remains a member)\n' +
+          "Gets a lead's rights: Rin\nLoses a lead's rights: Sol\n",
+        stderr: '',
+      });
       // A partial add keeps its successes on stdout and each failure on stderr.
       expect(await text(['add', 'coder', 'ghost'])).toMatchObject({
         status: 1,
         stdout: '✓ Added coder to squad product (state working)\n',
-        stderr: "error: Could not add ghost: Identity 'ghost' was not found\n",
+        stderr: 'error: ghost was not added. No agent is named ghost. See your agents: tmt ls\n',
       });
       expect((await text(['add', 'coder'])).stdout).toBe('coder is already in squad product.\n');
       expect(await text(['set', 'coder', 'state=blocked', 'task=needs review'])).toMatchObject({
@@ -2381,7 +2645,8 @@ o = "run touch ${marker}"
       expect(await text(['set', 'outsider', 'state=working'])).toMatchObject({
         status: 1,
         stdout: '',
-        stderr: "error: 'outsider' is not in squad product; add it first\n",
+        stderr:
+          "error: 'outsider' is not in squad product. Add it first: tmt ops squad add outsider --squad product\n",
       });
       expect(await text(['remove', 'coder'])).toMatchObject({
         status: 0,
@@ -2389,7 +2654,7 @@ o = "run touch ${marker}"
         stderr: '',
       });
     });
-  });
+  }, 30_000);
 
   it('bare sq lists members with a board hint; explicit ls/status/board keep list bytes', async () => {
     await withSandbox(async (sandbox) => {
@@ -2516,11 +2781,10 @@ o = "run touch ${marker}"
       const text = await runCli(sandbox, ['ops', 'sq', 'ls', '--squad', 'product']);
       expect(text.status).toBe(0);
       const data = text.stdout.split('\n').filter((line) => line.startsWith('  '));
-      expect(data).toHaveLength(2);
+      // A pipe has no edge, so the task stays whole on the member's one line.
+      expect(data).toHaveLength(1);
       expect(data[0]).toContain('worker');
-      expect(data[0]).toContain('alpha beta');
-      expect(data[1]).toContain('…');
-      expect(data[1]).not.toContain('worker');
+      expect(data[0]).toContain(task);
       expect(configured.body.sections[0].rows[0].fields.task).toBe(task);
       const after = await squad(sandbox, ['ls', '--squad', 'product']);
       expect(after.body).toEqual(configured.body);
@@ -2616,6 +2880,124 @@ o = "run touch ${marker}"
       });
     });
   });
+  it('gives one name to one squad, also when two commands create it at once', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      for (let round = 0; round < 4; round++) {
+        const name = `twin-${round}`;
+        const made = await Promise.all([1, 2].map(() => squad(sandbox, ['init', name])));
+        expect(made.map((one) => one.status)).toEqual([0, 0]);
+        expect(made.map((one) => one.body.created).sort()).toEqual([false, true]);
+        expect(new Set(made.map((one) => one.body.squad.roomId)).size).toBe(1);
+      }
+      const taken = await squad(sandbox, ['rename', 'twin-0', 'twin-1']);
+      expect(taken.status).toBe(1);
+      expect(observe(sandbox).rooms.map((room) => room.name)).toEqual(
+        [0, 1, 2, 3].map((round) => `squad-twin-${round}`)
+      );
+    });
+  });
+
+  it('lets a store that already has two squads of one name delete the empty one', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      await identity(sandbox, 'worker');
+      const full = (await squad(sandbox, ['init', 'product'])).body.squad.roomId;
+      await squad(sandbox, ['add', 'worker']);
+      const empty = (await squad(sandbox, ['init', 'other'])).body.squad.roomId;
+      // Only an older version could write this.
+      const db = new Database(sandbox.database);
+      try {
+        db.prepare("UPDATE office_meeting_rooms SET name='squad-product' WHERE room_id=?").run(
+          empty
+        );
+      } finally {
+        db.close();
+      }
+      const refused = await squad(sandbox, ['delete', 'product', '--print']);
+      expect(refused.status).toBe(1);
+      for (const part of [full, empty, '1 member', '0 members'])
+        expect(refused.body.error.message).toContain(part);
+      const gone = await squad(sandbox, ['delete', 'product', '--room-id', empty, '--yes']);
+      expect(gone.status, JSON.stringify(gone.body)).toBe(0);
+      expect((await squad(sandbox, ['ls', '--squad', 'product'])).body.squad.roomId).toBe(full);
+    });
+  });
+
+  it('chooses the only squad of a member, and never reports a change that did not happen', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      for (const name of ['Ben', 'worker', 'both', 'loose']) await identity(sandbox, name);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
+      await squad(sandbox, ['init', 'reviews']);
+      await squad(sandbox, ['add', 'worker', 'both', '--squad', 'product']);
+      await squad(sandbox, ['add', 'both', '--squad', 'reviews']);
+      const text = (args: string[]) => runCli(sandbox, ['ops', 'sq', ...args]);
+      expect(await text(['set', 'worker', 'pending=approve'])).toMatchObject({
+        status: 0,
+        stdout: '✓ Set pending on worker\n',
+      });
+      expect((await text(['set', 'worker', 'pending='])).stdout).toBe(
+        '✓ Cleared pending on worker\n'
+      );
+      expect((await text(['set', 'worker', 'task=a', 'task=b'])).stderr).toContain(
+        'Nothing was set: task is given twice'
+      );
+      const unclear = await squad(sandbox, ['set', 'both', 'task=a']);
+      expect(unclear.body.error).toMatchObject({
+        code: 'SQUAD_AMBIGUOUS',
+        message: expect.stringContaining('product, reviews'),
+      });
+      const absent = await text(['rm', 'loose', '--squad', 'product']);
+      expect(absent.status).toBe(0);
+      expect(absent.stdout).toContain('nothing to remove');
+      expect(absent.stdout).not.toContain('Removed');
+      expect((await squad(sandbox, ['rm', 'worker'])).status).toBe(0);
+      expect(observe(sandbox).members).toEqual([
+        { room: 'squad-product', identity: 'both' },
+        { room: 'squad-reviews', identity: 'both' },
+      ]);
+      const swapped = await squad(sandbox, ['add', 'reviews', 'worker', '--squad', 'product']);
+      expect(swapped.body.error.message).toContain('tmt ops squad add worker --squad reviews');
+      const missing = await squad(sandbox, ['add', 'ghost', '--squad', 'product']);
+      expect(missing).toMatchObject({ status: 1, body: { error: { code: 'NAME_NOT_FOUND' } } });
+    });
+  }, 30_000);
+
+  it('pauses the jobs of a deleted squad and names them first', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      for (const name of ['Ben', 'worker', 'outside']) await identity(sandbox, name);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
+      await squad(sandbox, ['add', 'worker']);
+      const added = await cronAsBen(sandbox, [
+        'add',
+        'product',
+        'worker',
+        '--every',
+        '30m',
+        'Look',
+      ]);
+      expect(added.status, JSON.stringify(added.body)).toBe(0);
+      const moved = await runCli(sandbox, [
+        ...['orch', 'job', 'reassign', 'j1', 'outside', '--identity', 'Ben', '--yes', '--json'],
+      ]);
+      expect(moved.status).toBe(1);
+      expect(JSON.parse(moved.stdout).error).toMatchObject({
+        code: 'ORCH_JOB_OWNER_OUTSIDE',
+        message: expect.stringContaining('tmt ops squad add outside --squad product'),
+      });
+      const plan = await runCli(sandbox, ['ops', 'sq', 'delete', 'product', '--print']);
+      expect(plan.stdout).toContain('These jobs lose their owner and are paused: ');
+      expect(plan.stdout).toContain('j1');
+      expect((await squad(sandbox, ['delete', 'product', '--yes'])).status).toBe(0);
+      const jobs = JSON.parse((await runCli(sandbox, ['orch', 'job', 'ls', '--json'])).stdout).jobs;
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]).toMatchObject({ displayId: 'j1', state: 'no_owner' });
+      expect(jobs[0].manualPause).not.toBeNull();
+    });
+  }, 30_000);
+
   it('resolves state patterns into the same order and color tokens in JSON and text', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
@@ -2691,7 +3073,7 @@ sort = 9
         await identity(sandbox, name);
       }
       await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
-      await squad(sandbox, ['lead', 'Sol']);
+      await squad(sandbox, ['lead', 'Sol', '--yes']);
       await squad(sandbox, ['add', 'auth-fix', 'docs-sweep', 'perf-cache']);
       await squad(sandbox, ['set', 'auth-fix', 'state=blocked', 'pending=approve the plan']);
       await squad(sandbox, ['set', 'docs-sweep', 'state=review']);
@@ -2794,7 +3176,7 @@ sort = ["-name"]
       const bin = installSquad(sandbox);
       for (const name of ['Ben', 'Sol', 'auth-fix', 'Rin']) await identity(sandbox, name);
       await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
-      await squad(sandbox, ['lead', 'Sol']);
+      await squad(sandbox, ['lead', 'Sol', '--yes']);
       await squad(sandbox, ['add', 'auth-fix']);
       const task = 'rotate; $(touch pwned) `id` "quoted" *.rs';
       await squad(sandbox, [
@@ -2886,7 +3268,7 @@ sort = ["-name"]
         legacyConfig,
         `${readOpsConfig(legacyConfig)}\n[squad.product]\nlayout = "crew"\n`
       );
-      await squad(sandbox, ['lead', 'Sol']);
+      await squad(sandbox, ['lead', 'Sol', '--yes']);
       await squad(sandbox, ['add', 'auth-fix', 'docs']);
       const api = async (operation: string, input: object) => {
         const result = await runCli(sandbox, ['api'], {
@@ -3587,7 +3969,7 @@ describe('Squad cron clock', () => {
       const lead = await identity(sandbox, 'Sol');
       const worker = await identity(sandbox, 'worker');
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
-      expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Sol', '--yes'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       const root = parseWholeStdout(
         await runCli(sandbox, ['api'], {
@@ -3817,7 +4199,7 @@ describe('Squad cron management', () => {
       const worker = await identity(sandbox, 'worker');
       const reviewer = await identity(sandbox, 'reviewer');
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
-      expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Sol', '--yes'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker', 'reviewer'])).status).toBe(0);
       const announcements = () => {
         const db = new Database(sandbox.database, { readonly: true });
@@ -3951,7 +4333,7 @@ describe('Squad cron management', () => {
       const lead = await identity(sandbox, 'Sol');
       const worker = await identity(sandbox, 'worker');
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
-      expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Sol', '--yes'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       const added = await cronAsBen(sandbox, [
         'add',
@@ -4683,7 +5065,7 @@ describe('Squad digest policies', () => {
       const lead = await identity(sandbox, 'Lead');
       const worker = await identity(sandbox, 'worker');
       expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Owner'])).status).toBe(0);
-      expect((await squad(sandbox, ['lead', 'Lead'])).status).toBe(0);
+      expect((await squad(sandbox, ['lead', 'Lead', '--yes'])).status).toBe(0);
       expect(
         (await runCli(sandbox, ['room', 'join', 'squad-product', '--identity', 'worker', '--json']))
           .status
@@ -4815,12 +5197,20 @@ sys.exit(result.returncode)
           untilMs: replaced.body.digestUntilMs,
         },
       });
+      // The member itself may, as with tmt digest; any other agent may not.
       asCaller(worker, 'worker');
+      expect((await digest(['digest', 'worker'])).body).toMatchObject({ revision: 2 });
+      asCaller(await identity(sandbox, 'Peer'), 'Peer');
       const before = calls().length;
       expect((await digest(['digest', 'worker', '30m'])).body.error.code).toBe(
         'SQUAD_DIGEST_PERMISSION_DENIED'
       );
       expect(calls().length).toBe(before);
+      // A lead's rights are enough, also without leading this squad.
+      expect(
+        (await runCli(sandbox, ['orch', 'leads', 'set', 'Lead', 'Peer', '--yes', '--json'])).status
+      ).toBe(0);
+      expect((await digest(['digest', 'worker'])).body).toMatchObject({ revision: 2 });
       writeFileSync(
         callerFile,
         JSON.stringify({ error: { code: 'CALLER_IDENTITY_AMBIGUOUS', message: 'ambiguous' } })
@@ -4838,7 +5228,7 @@ sys.exit(result.returncode)
       writeFileSync(modeFile, 'conflict');
       const conflict = await digest(['digest', 'worker', 'off']);
       expect(conflict.body.error.code).toBe('DIGEST_REVISION_CONFLICT');
-      expect(conflict.body.error.message).toContain('Reload and retry');
+      expect(conflict.body.error.message).toContain('Run the command again');
       expect(
         calls()
           .slice(-2)

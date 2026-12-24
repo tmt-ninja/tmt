@@ -147,7 +147,7 @@ func (c Copied) name() string {
 
 func (c Copied) describe() string {
 	return [...]string{"Copied with the configured clipboard program.", "Copied to the clipboard.",
-		"Copied to tmux buffer (tmux set-clipboard is off)."}[c]
+		"Copied to a tmux buffer, not to the clipboard. Paste it in tmux with prefix ]."}[c]
 }
 
 func base64Text(data []byte) string {
@@ -324,6 +324,10 @@ func copyText(text string, program []string, socket string) (Copied, error) {
 			return 0, err
 		}
 		if setting, _ := tmuxRun(socket, []string{"show", "-sv", "set-clipboard"}, nil); setting == "off" {
+			return CopiedTmuxBuffer, nil
+		}
+		// Only an attached terminal can pass the text on to a clipboard.
+		if clients, err := tmuxRun(socket, []string{"list-clients"}, nil); err != nil || clients == "" {
 			return CopiedTmuxBuffer, nil
 		}
 		return CopiedClipboard, nil

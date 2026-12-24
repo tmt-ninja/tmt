@@ -3,8 +3,10 @@ package storage
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/squadrole"
 )
 
 type roomRows struct{ records }
@@ -161,6 +163,18 @@ func (r roomRows) writeRoom(id core.RoomID, input core.RoomWrite, current *core.
 	}
 	if current != nil && current.Name == input.Name && slices.Equal(current.MemberIDs, input.MemberIDs) {
 		return *current, nil
+	}
+	if strings.HasPrefix(input.Name, squadrole.RoomPrefix) && (current == nil || current.Name != input.Name) {
+		// A squad is found by its name, so one name has one squad. The writer
+		// holds the write lock here, so two creations cannot both pass.
+		var taken bool
+		err := r.one("SELECT EXISTS(SELECT 1 FROM office_meeting_rooms WHERE name=? AND retired=0 AND room_id<>?)", input.Name, id).Scan(&taken)
+		if err != nil {
+			return core.MeetingRoom{}, err
+		}
+		if taken {
+			return core.MeetingRoom{}, &core.RoomFailure{Code: "ROOM_NAME_TAKEN"}
+		}
 	}
 	revision++
 	if _, err := r.exec(`INSERT INTO office_meeting_rooms(room_id,name,revision) VALUES (?,?,?)

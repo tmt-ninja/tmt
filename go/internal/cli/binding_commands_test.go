@@ -566,6 +566,117 @@ func TestExplicitBindingRecoversLegacyAndOrphanMetadata(t *testing.T) {
 	}
 }
 
+// Two TMT data directories on one tmux server (#8844): the second never takes
+// a held pane by itself, and whatever it does there, the first keeps its member
+// and can settle it with one command.
+func TestAnotherStoreNeverMakesAMemberDisappear(t *testing.T) {
+	server := tmuxtest.Start(t)
+	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sleep", "60"))
+	lookup := func(key string) (string, bool) {
+		value, present := map[string]string{"TMUX": server.Socket + "," + serverPID + ",0", "TMUX_PANE": pane}[key]
+		return value, present
+	}
+	open := func() (bindingCLI, func(args ...string) output.Report) {
+		root, store := bindingCommandWorld(t)
+		cli := newBindingCLI(store, lookup)
+		cli.root = root
+		return cli, func(args ...string) output.Report {
+			t.Helper()
+			inv, failure := parse(args)
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			if args[0] == "unbind" {
+				claim, failure := cli.callerClaim(t.Context())
+				if failure != nil {
+					t.Fatal(failure)
+				}
+				return cli.unbind(t.Context(), claim)
+			}
+			return cli.run(t.Context(), inv)
+		}
+	}
+	_, first := open()
+	other, second := open()
+	named := first("name", "Owner", "--save")
+	if named.ExitStatus() != 0 {
+		t.Fatalf("name = %+v", named.JSON())
+	}
+	id := bindingTestJSON(t, named)["id"]
+	marker := func() string { return server.Run("show-options", "-pqv", "-t", pane, tmux.AgentOption) }
+	owner := func(label string, contested bool) {
+		t.Helper()
+		rows := bindingTestJSON(t, first("ls"))["identities"].([]any)
+		if len(rows) != 1 {
+			t.Fatalf("%s: %v", label, rows)
+		}
+		row := rows[0].(map[string]any)
+		conflict, _ := row["conflict"].(map[string]any)
+		if row["id"] != id || (row["presence"] == "active") == contested || (conflict != nil) != contested ||
+			contested && (conflict["pane"] != pane || conflict["nextStep"] != flavor.Binary+" name --save Owner") {
+			t.Fatalf("%s: the first store lists %v", label, row)
+		}
+	}
+	held := marker()
+	claim, failure := other.callerClaim(t.Context())
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	// run and resume bind the caller's pane this way.
+	name, err := other.targets.ValidateName("Thief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, failure := other.bind(t.Context(), claim.pane, claim, bindingSelection{name: name}); failure == nil || failure.Code != "PANE_ALREADY_BOUND" ||
+		!strings.Contains(failure.Message, "'Owner'") || !strings.Contains(failure.Suggestion, flavor.Binary+" name <name>") {
+		t.Fatalf("run in a held pane = %+v", failure)
+	}
+	if report := second("add", pane, "Thief"); report.ExitStatus() != 5 {
+		t.Fatalf("add of a held pane = %+v", report.JSON())
+	}
+	if rows := bindingTestJSON(t, second("ls"))["identities"].([]any); len(rows) != 0 || marker() != held {
+		t.Fatalf("a refusal left something behind: %v %s", rows, marker())
+	}
+	owner("untouched", false)
+	// A person names the pane from inside. That is allowed, and hides nobody.
+	if report := second("name", "Thief"); report.ExitStatus() != 0 {
+		t.Fatalf("name inside the pane = %+v", report.JSON())
+	}
+	owner("taken over", true)
+	// Its process still runs there, so the member is not started elsewhere.
+	elsewhere := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sleep", "60"))
+	if report := first("add", elsewhere, "Owner"); report.ExitStatus() != 5 || !strings.Contains(fmt.Sprint(bindingTestJSON(t, report)), "NAME_ALREADY_ACTIVE") {
+		t.Fatalf("a contested member moved: %+v", report.JSON())
+	}
+	owner("after a move elsewhere", true)
+	if report := second("unbind"); report.ExitStatus() != 0 {
+		t.Fatalf("unbind = %+v", report.JSON())
+	}
+	owner("without a mark", true)
+	owner("listed again", true)
+	if report := first("name", "Owner", "--save"); report.ExitStatus() != 0 {
+		t.Fatalf("take back = %+v", report.JSON())
+	}
+	owner("taken back", false)
+
+	// The other way out: the member is gone, and the pane is used for another.
+	server.Run("set-option", "-p", "-u", "-t", pane, tmux.AgentOption)
+	report := first("name", "Next")
+	refused, ok := report.(*output.Failure)
+	if !ok || refused.Code != "PANE_ALREADY_BOUND" || !strings.Contains(refused.Message, "Owner") ||
+		!strings.Contains(refused.Suggestion, flavor.Binary+" unbind") {
+		t.Fatalf("another member in a contested pane = %+v", report)
+	}
+	owner("after the refusal", true)
+	if report := first("unbind"); report.ExitStatus() != 0 || bindingTestJSON(t, report)["name"] != "Owner" {
+		t.Fatalf("unbind of a contested member = %+v", report.JSON())
+	}
+	if report := first("name", "Next"); report.ExitStatus() != 0 {
+		t.Fatalf("name after unbind = %+v", report.JSON())
+	}
+}
+
 func bindingCommandStore(t *testing.T) *storage.Storage {
 	t.Helper()
 	_, store := bindingCommandWorld(t)
@@ -784,7 +895,7 @@ func TestListingReconcilesOnlyExactBindingEvidence(t *testing.T) {
 		{name: "active touch", probe: core.EndpointProbeLive, marker: true, action: "touch", state: core.BindingActive},
 		{name: "temporary lost", probe: core.EndpointProbeDead, lifetime: core.LifetimeTemporary, action: "retire"},
 		{name: "saved lost", probe: core.EndpointProbeDead, lifetime: core.LifetimeSaved, action: "detach", state: core.BindingEndpointLost},
-		{name: "temporary marker mismatch", probe: core.EndpointProbeLive, lifetime: core.LifetimeTemporary, action: "detach", state: core.BindingMarkerMismatch},
+		{name: "temporary marker mismatch", probe: core.EndpointProbeLive, lifetime: core.LifetimeTemporary, state: core.BindingMarkerMismatch},
 		{name: "replacement survives dead observation", probe: core.EndpointProbeDead, replace: true},
 		{name: "replacement with own active marker", probe: core.EndpointProbeLive, replace: true, marker: true, action: "touch", state: core.BindingActive},
 		{name: "reservation refusal preserves row", probe: core.EndpointProbeDead, lifetime: core.LifetimeSaved, refuses: true, action: "detach"},
@@ -828,7 +939,7 @@ func TestListingReconcilesOnlyExactBindingEvidence(t *testing.T) {
 				(snapshot.state == core.BindingActive) != (tc.action == "touch") {
 				t.Fatalf("board snapshot %+v, writes %v, error %v", snapshot, actions, err)
 			}
-			row, err := reconcileListedBinding(tx, prior, probe, now)
+			row, err := reconcileListedBinding(tx, prior, probe, now, listWithSupport)
 			var expected []string
 			if tc.action != "" {
 				expected = []string{tc.action}

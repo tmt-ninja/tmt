@@ -271,7 +271,7 @@ func (a *boardApp) restorePending() {
 		a.scrolls[each.pane] = each.offset
 	}
 	a.follow = r.follow
-	if r.selected != nil && a.snapshot().Roster.contains(*r.selected) {
+	if r.selected != nil && a.present(&a.snapshot().Roster, *r.selected) {
 		target := *r.selected
 		a.workspace.Selected = &target
 	}

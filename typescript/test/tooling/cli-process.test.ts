@@ -536,9 +536,12 @@ it.each(['direct', 'nested'])(
             sandbox.env.PATH = sandbox.root + path.delimiter + sandbox.env.PATH;
           }
           writer.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE');
+          // Stop it where it stands behind the held writer, however long it took to get there.
           await expect(
-            runCli(sandbox, mode === 'nested' ? ['example', ...args] : args, { deadlineMs: 1000 })
-          ).rejects.toThrow('exceeded the 1000 millisecond test bound');
+            runCli(sandbox, mode === 'nested' ? ['example', ...args] : args, {
+              deadlineAtPhase: /^migrate /,
+            })
+          ).rejects.toThrow('was stopped as it reached migrate ');
           const report = JSON.parse(String(reports.mock.calls[0][1]));
           expect(report.events).toContainEqual(expect.objectContaining({ phase: 'quit-sent' }));
           expect(report.cleanup).toEqual({
@@ -572,6 +575,10 @@ it.each(['direct', 'nested'])(
           expect(writer.prepare('SELECT count(*) AS n FROM sqlite_schema').get()).toMatchObject({
             n: 0,
           });
+        } catch (error) {
+          // The spy holds the sanitized report: without it a failure says nothing.
+          for (const call of reports.mock.calls) process.stderr.write(`${call.join(' ')}\n`);
+          throw error;
         } finally {
           writer.close();
         }

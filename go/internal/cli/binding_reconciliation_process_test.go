@@ -230,11 +230,33 @@ func TestBindingReconciliationProcess(t *testing.T) {
 			mismatched["globalIdentity"].(map[string]any)["bindingId"] = "different-binding"
 			encoded, _ := json.Marshal(mismatched)
 			server.Run("set-option", "-p", "-t", pane, w.agentOption(), string(encoded))
-			requireSubset(t, caller.jsonCommand("ls", "Uncertain"), map[string]any{"presence": "offline", "pane": nil})
-			after := w.durableIdentityState()
-			requireJSONEqual(t, "identities", after["identities"], before["identities"])
-			if len(after["bindings"].([]map[string]any)) != 0 {
-				t.Fatalf("bindings %v", after["bindings"])
+			requireSubset(t, caller.jsonCommand("ls", "Uncertain"), map[string]any{"presence": "unknown", "pane": nil,
+				"conflict": map[string]any{"pane": pane, "nextStep": filepath.Base(w.executable) + " name Uncertain"}})
+			requireJSONEqual(t, "state", w.durableIdentityState(), before)
+			// The pane may belong to somebody else: a talk types nothing there. By
+			// name the request waits for the member; a pane has no inbox.
+			w.createIdentity("Sender")
+			screen := server.Run("capture-pane", "-p", "-t", pane)
+			queued := caller.jsonCommand("talk", "--identity", "Sender", "Uncertain", "hello", "--detach")
+			requireSubset(t, queued, map[string]any{"status": "queued", "offline": true, "recipientIdentityId": initial["id"],
+				"notification": "not_attempted", "waitingFor": "recipient_inbox_pull"})
+			if why, _ := queued["suggestion"].(string); !strings.Contains(why, "Pane "+pane+" no longer carries the mark of Uncertain") ||
+				!strings.Contains(why, " inbox --identity Uncertain --json") || !strings.Contains(why, " name Uncertain") || !strings.Contains(why, " unbind") {
+				t.Fatalf("a waiting request does not say why: %q", why)
+			}
+			if message := caller.preflightError(1, "RECONCILIATION_FAILED", "talk", "--identity", "Sender", pane, "hello"); !strings.Contains(message, "Nothing was sent") {
+				t.Fatalf("talk to %s: %q", pane, message)
+			}
+			human := caller.run("talk", "--identity", "Sender", "Uncertain", "hello again", "--detach")
+			if human.ExitCode != 0 || !strings.Contains(string(human.Stdout), "Nothing was typed for Uncertain; the request is kept in Inbox (req_") {
+				t.Fatalf("talk by name: exit %d %s%s", human.ExitCode, human.Stdout, human.Stderr)
+			}
+			inbox, _ := caller.jsonCommand("inbox", "--identity", "Uncertain")["items"].([]any)
+			if len(inbox) != 2 {
+				t.Fatalf("inbox of a contested member = %v, want both requests", inbox)
+			}
+			if after := server.Run("capture-pane", "-p", "-t", pane); after != screen {
+				t.Fatalf("a talk typed into a contested pane: %q", after)
 			}
 			requireJSONEqual(t, "marker", w.markerObject(server, pane), mismatched)
 		})

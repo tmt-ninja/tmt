@@ -15,6 +15,9 @@ import {
   type FoldResult,
 } from './fold-protocol.js';
 
+/** How long the Worker's own script may take to arrive and start. It comes over the page's
+ * connection, so a slow one or a busy machine must not count as a stalled decoder. */
+const START_MS = 20_000;
 const DECODE_BASE_MS = 2000;
 const DECODE_MS_PER_MIB = 1000;
 /** The bytes one command asks the decoder to read; commands that carry no foreign bytes count zero. */
@@ -34,9 +37,9 @@ function inputBytes(command: FoldCommand): number {
       return 0;
   }
 }
-/** The time budget of one command: a 2 s floor, growing 1 s per MiB read, so a large legitimate
- * checkpoint on a slow machine finishes while a stalled decoder is still terminated. Input is
- * capped by the state limits above, so the budget is too. */
+/** The time budget of one command, once the Worker runs: a 2 s floor, growing 1 s per MiB read, so a
+ * large legitimate checkpoint on a slow machine finishes while a stalled decoder is still
+ * terminated. Input is capped by the state limits above, so the budget is too. */
 export const decodeBudgetMs = (command: FoldCommand) =>
   DECODE_BASE_MS + Math.floor((inputBytes(command) * DECODE_MS_PER_MIB) / (1024 * 1024));
 
@@ -71,8 +74,10 @@ export class Fold {
     reject(error: Error): void;
     writers: Set<string>;
     commit: boolean;
+    budgetMs: number;
     blockBase?: number;
   } | null = null;
+  #started = false;
   #writers = new Set<string>();
   #blocks: { id: number; blocks: NonNullable<FoldResult['blocks']> } | undefined;
   #next = 0;
@@ -86,6 +91,12 @@ export class Fold {
     worker.onerror = () => this.#close('Decoder unavailable: worker error');
     worker.onmessage = (event: MessageEvent<unknown>) => {
       try {
+        if (!this.#started && object(event.data).started === true) {
+          exactKeys(event.data, ['started']);
+          this.#started = true;
+          if (this.#pending) this.#limit(this.#pending.budgetMs);
+          return;
+        }
         exactKeys(event.data, [
           'id',
           'source',
@@ -276,6 +287,7 @@ export class Fold {
         resolve,
         reject,
         writers,
+        budgetMs: decodeBudgetMs(command),
         ...(command.type === 'apply' && command.blockBase !== undefined
           ? { blockBase: command.blockBase }
           : {}),
@@ -285,16 +297,17 @@ export class Fold {
           command.type !== 'encode-own' &&
           command.type !== 'own-conflict',
       };
-      this.#timer = setTimeout(
-        () => this.#close('Decoder unavailable: timeout'),
-        decodeBudgetMs(command),
-      );
+      this.#limit(this.#started ? this.#pending.budgetMs : START_MS);
       try {
         this.#worker.postMessage({ id, command });
       } catch {
         this.#close('Decoder unavailable: post failed');
       }
     });
+  }
+  #limit(ms: number) {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => this.#close('Decoder unavailable: timeout'), ms);
   }
   get idle() {
     return !this.#closed && !this.#pending;

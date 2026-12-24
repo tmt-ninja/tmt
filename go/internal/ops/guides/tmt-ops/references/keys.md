@@ -58,7 +58,7 @@ other values are unquoted scalar arguments. Examples:
 ```sh
 tmt ops sq config set notes.render plain --squad product
 tmt ops sq config set board.refresh 10s --squad product
-tmt ops sq config set board.hidden_columns '["pr_link"]' --squad product
+tmt ops sq config set board.hidden_columns '["model"]' --squad product
 tmt ops sq config set tabs.hide '["leads"]'
 ```
 

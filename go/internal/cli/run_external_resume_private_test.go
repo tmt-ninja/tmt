@@ -285,7 +285,7 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 		}
 	}
 	paneEnv := []string{"PATH=" + bin + ":" + clitest.ToolPath, "HOME=" + filepath.Join(world, "home"),
-		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
+		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), "XDG_STATE_HOME=" + filepath.Join(world, "user-state"), rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
 		"TMT_EXECUTABLE=" + executable, "TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config")}
 	env := clitest.RequireEnvironment(t, invoke.OverlayEnv(tmuxtest.GuardEnv(), append(slices.Clone(paneEnv),
 		"TMT_PTY_PANE=", "TMT_PTY_SOCKET=", "HERDR_PANE_ID=", "HERDR_SOCKET_PATH=", "HERDR_ENV=")))
@@ -592,14 +592,17 @@ func TestResumeMoveBetweenEveryHost(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	const here, member = "resume --move Member", "resume --host pty --move Member"
 	// Each command runs in the pane that the member does not hold. The first
-	// move enters a tmux server that TMT has not used before.
+	// move enters a tmux server that TMT has not used before. The last step is a
+	// plain resume: its agent has ended, so it comes here without --move.
 	moves := []struct{ tag, argv, host string }{
 		{"tmux", here, "tmux"}, {"herdr", member, "pty"}, {"tmux", here, "tmux"},
 		{"herdr", here, "herdr"}, {"tmux", member, "pty"}, {"herdr", here, "herdr"},
+		{"tmux", "resume Member", "tmux"},
 	}
+	last := len(moves) - 1
 	plan := []herdrStep{{tag: "herdr", argv: "run --save -- Member claude", steps: []string{"startup"}, running: true}}
 	for i, move := range moves {
-		step := herdrStep{tag: move.tag, argv: move.argv, steps: []string{"startup"}, running: i < len(moves)-1}
+		step := herdrStep{tag: move.tag, argv: move.argv, steps: []string{"startup"}, running: i < last-1}
 		if move.host == "pty" {
 			step.steps = nil
 		}
@@ -617,7 +620,7 @@ func TestResumeMoveBetweenEveryHost(t *testing.T) {
 	}
 	for i, move := range moves {
 		status := "running"
-		if i == len(moves)-1 {
+		if i >= last-1 {
 			status = "0"
 		}
 		if want := move.argv + " -> " + status + " resumed=true bound=" + move.host + "/Member/"; !strings.HasPrefix(got[i], want) {

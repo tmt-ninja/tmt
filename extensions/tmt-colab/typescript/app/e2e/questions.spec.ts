@@ -405,13 +405,15 @@ test('answering a card moves the page once, however late the record and the Ask 
   await watchSlotHeight(page);
   await slotStep(page, 'send');
   await card.getByRole('button', { name: /^Send answer/ }).click();
-  await expect(card.locator('.question-line')).toHaveAttribute('aria-label', /Answered:/);
+  // The record is held, so the folded line must not call the answer recorded (#8921).
+  await expect(card.locator('.question-line')).toHaveAttribute('aria-label', /Not sent yet:/);
   await expect(card.locator('.question-line-answer')).toContainText('Keep it');
   await page.waitForTimeout(600);
   await slotStep(page, 'record');
   await run(page, 'releaseQuestionView');
   // The record has landed once the answer's history stands in the folded card.
   await expect(card.locator('.question-history').first()).toBeAttached();
+  await expect(card.locator('.question-line')).toHaveAttribute('aria-label', /Answered:/);
   await page.waitForTimeout(600);
   await slotStep(page, 'ask');
   await run(page, 'resumePrepare');

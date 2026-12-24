@@ -264,6 +264,10 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		projected.set("id", raw(id))
 		projected.set("name", raw(name))
 		projected.set("presence", raw(presence))
+		// Core marks the person's own identity; clients decide where that row belongs.
+		if person, ok := parsed.get("person"); ok && string(person) == "true" {
+			projected.set("person", person)
+		}
 		if delivery, ok := parsed.get("delivery"); ok {
 			projected.set("delivery", delivery)
 		}

@@ -29,7 +29,7 @@ func readObservers(root home.Root, resolveCore func() (string, error)) Observers
 	if _, nested := invoke.LookupEnv(deliveryMarker); nested {
 		return Observers{}
 	}
-	consents, err := List(root)
+	consents, err := approved(root)
 	if err != nil {
 		return Observers{}
 	}

@@ -120,7 +120,7 @@ func validMode(mode string) *Failure {
 		return nil
 	}
 	if _, ok := DurationMillis(mode); !ok {
-		return invalid("Use a positive duration in ms/s/m/h/d, auto, off or default")
+		return invalid("Use a time with a unit, for example 10m, or auto, off or default")
 	}
 	return nil
 }

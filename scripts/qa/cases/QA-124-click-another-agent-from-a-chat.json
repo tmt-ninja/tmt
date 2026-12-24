@@ -1,0 +1,77 @@
+{
+  "id": "QA-124",
+  "title": "Click another agent while a chat has the keyboard",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    7776,
+    7786
+  ],
+  "start": [
+    "The board shows the chat of agent A, and its input has the keyboard and a text that was not sent.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Click the name of agent B in the list.",
+    "Click the chat input of B, type a line and press Enter. Then click A again.",
+    "In another run, type a sentence and Enter at once after the first click."
+  ],
+  "expect": [
+    "The chat of B opens. No other input box appears, and the keyboard is not caught in one.",
+    "A click into the chat input gives it the keyboard, and the line goes to B only.",
+    "The text for A is still there and was not sent.",
+    "A sentence typed at once changes no member."
+  ],
+  "symptom": [
+    "The keyboard stays in a message box at the bottom of the screen.",
+    "\"ok yes do it\" and Enter rename bert to \"berts do it\": the letters are shortcuts of the list."
+  ],
+  "control": "The chat of B is open before anything is typed.",
+  "proof": {
+    "fails_on": [
+      "de3d112967 for sentence and sentence-t"
+    ],
+    "passes_on": [
+      "de3d112967 for switch"
+    ],
+    "by": "qa-claude; no build is known to fail switch here"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "another_agent.py",
+  "variants": [
+    {
+      "name": "switch",
+      "runs": 3,
+      "what": "click B, click its input, send, go back to A"
+    },
+    {
+      "name": "sentence",
+      "runs": 3,
+      "what": "type a sentence at once after the click"
+    },
+    {
+      "name": "sentence-x",
+      "runs": 3,
+      "what": "a sentence that starts with the key of Remove"
+    },
+    {
+      "name": "sentence-t",
+      "runs": 3,
+      "what": "a sentence that starts with the key of a terminal; open in #8932 by decision"
+    }
+  ],
+  "automated_by": "A scene test of #7786 covers the click"
+}

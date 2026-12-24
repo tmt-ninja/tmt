@@ -254,6 +254,22 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** A temporary interruption offers Retry and shows the technical detail separately.
   A refusal explains the access change. An oversized page offers export guidance. Both omit Retry.
 
+### QA-049 Open a page on a busy computer or a slow connection
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Keep every processor core busy, or limit the browser's network to a slow connection with its
+     cache off.
+  2. Open Colab and then a page. Do this ten times, each time in a new tab.
+- **Expected:** The page opens each time, later than usual but by itself. "This page could not open"
+  with the code "Decoder failed or exceeded its time budget" does not show.
+- **Reproduce:** the browser test below fails on a version without the fix.
+- **Verify:** 10 openings out of 10 as expected.
+- **Automated by:** "a page whose decoder script arrives after more than two seconds still opens" in
+  `typescript/app/e2e/live.spec.ts`; the limits themselves in `typescript/app/test/fold.test.ts`.
+- **Origin:** #8944
+
 ### QA-017 Check About and compact a page
 
 - **Kind:** functional
@@ -570,7 +586,7 @@ IDs are never reused. A removed case leaves a gap.
   the page reconnects is refused at once with a notice, and the caret stays where the person types.
   The reconnecting message tells people that their typing is kept, including on a phone.
 
-### QA-038 Open a page from before November 2026
+### QA-044 Open a page from before November 2026
 
 - **Kind:** functional
 - **Severity:** high
@@ -615,3 +631,42 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Each page opens with its text and takes an edit. The message "This browser did not
   keep the key of this device" appears only on a device that was paired before this version. After
   you run the two commands in the message and pair again, it works.
+
+### QA-047 Stop Colab while a guest has the shared page open
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Share one page with a guest and open it in the guest's browser. The owner has it open too.
+  2. The owner sends comments one after another. While they arrive, run `tmt colab stop`, then
+     `tmt colab serve --background`. Do this 20 times.
+  3. After each round, compare the comments on both screens with the ones that were sent.
+- **Expected:** Every stop ends without an error, and nothing in the Colab log says "panic". After each
+  start both screens connect again by themselves. No comment that was sent is missing or doubled.
+- **Reproduce:** `TestStoppingWaitsForAGuestsCommentUpdate` in `go/internal/adapters/colab/serve`
+  fails on a version without the fix.
+- **Verify:** 20 rounds out of 20 as expected.
+- **Automated by:** the same test. It holds one update open while the serve stops, in one process.
+- **Origin:** #8901
+
+### QA-048 Close a page while an answer is on its way
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Open a page with two questions in a paired browser, one page of blocks and one HTML page. Stop
+     the network of that browser, for example with Offline in its developer tools.
+  2. Answer the first question and choose Send. Look at its line.
+  3. Reload within five seconds, with the network on again.
+  4. Answer the question again. Then run `tmt colab threads PAGE --json`.
+- **Expected:** In step 2 the line says that the answer is not sent yet, or the card opens again with
+  the answer and Retry. It never says Answered. After step 3 the page says that a message is
+  unconfirmed, and Open shows the whole answer. If the browser asked before it left, that is right
+  too. After step 4 the line says Answered and the command shows the answer once.
+- **Reproduce:** On a version without the fix, step 2 shows a check mark and the answer, and after
+  step 3 the answer is gone with no word about it.
+  The first 10 tests of `answer-unconfirmed.spec.ts` all failed on commit `85fec4ad80`.
+- **Verify:** Both pages as expected, in 3 rounds out of 3.
+- **Automated by:** `answer-unconfirmed.spec.ts`, and "an answer the serve never took is not called
+  answered" in `acceptance/discussion.spec.ts`.
+- **Origin:** #8921

@@ -2,11 +2,19 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -21,6 +29,9 @@ func (app application) runIntegrationRefresh(stdout io.Writer) int {
 	} else {
 		report = install.RefreshRecordedIntegrations(root, app.hookFlusherExecutable)
 		if row := app.moveToBackgroundClock(root); row != nil {
+			report.Integrations = append(report.Integrations, *row)
+		}
+		if row := app.saveAfterUpgrade(context.Background(), root); row != nil {
 			report.Integrations = append(report.Integrations, *row)
 		}
 	}
@@ -52,4 +63,36 @@ func (app application) moveToBackgroundClock(root home.Root) *install.Integratio
 		row.Message = "the old minute timer was changed or could not be stopped, so TMT left it; remove it yourself"
 	}
 	return row
+}
+
+// saveAfterUpgrade saves the workspace of each host once. Only a save that
+// failed is reported, in a row that every release prints: the upgrade itself
+// went well, and the earlier saved workspaces are still there.
+func (app application) saveAfterUpgrade(ctx context.Context, root home.Root) *install.IntegrationRefreshRow {
+	directory := filepath.Join(root.Dir, "workspace")
+	if _, err := os.Lstat(directory); errors.Is(err, fs.ErrNotExist) {
+		return nil // Nothing was ever saved here.
+	}
+	if enabled, err := config.WorkspaceCaptureEnabled(root); err == nil && !enabled {
+		return nil
+	}
+	var unsaved []string
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// Opening the store brings it to this release; the captures only read it.
+	store, err := storage.Open(ctx, root)
+	if err == nil {
+		err = store.Close()
+	}
+	if err == nil {
+		if unsaved = workspace.CaptureAfterUpgrade(ctx, root, uint64(wallClock{}.NowMs()), app.workspaceCapture(root)); len(unsaved) == 0 {
+			return nil
+		}
+	}
+	message := "the running workspace was not saved again after the upgrade"
+	if len(unsaved) != 0 {
+		message += " (" + strings.Join(unsaved[:min(len(unsaved), 5)], ", ") + ")"
+	}
+	return &install.IntegrationRefreshRow{Provider: "workspace snapshot", SettingsPath: directory, Status: "skipped", Reason: "refresh_unavailable",
+		Message: message + "; the earlier saved ones are still there, and the next event saves it", NextStep: new(flavor.Binary + " workspace ls")}
 }

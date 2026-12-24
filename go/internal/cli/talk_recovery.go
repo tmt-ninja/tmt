@@ -25,6 +25,9 @@ type talkAvailability struct {
 	// offline: presence is gone, or the recorded runtime ended and nothing
 	// replaced it; the request is queued for the inbox.
 	offline bool
+	// contested is the recorded pane that runs on without the member's mark. It
+	// may be somebody else's, so nothing is typed there and the request waits.
+	contested *core.Binding
 	// notAgent names the plain program a present binding runs; a request
 	// typed there would run as a command, so talk refuses before storing.
 	notAgent *string
@@ -158,47 +161,69 @@ func (app application) talkHostProbe(ctx context.Context, root home.Root, identi
 // (preparation.rs :79-97), before anything is stored. A tmux command that
 // failed is recipient_failure (:171-197). A live pane is reconciled in the
 // same step, which touches an active binding; a listed pane that is not
-// active is reconciled too and refused here, before anything is stored.
+// active is reconciled too and refused here, before anything is stored. Only
+// a pane that runs on without the member's mark is not a refusal: contested is
+// its binding, nothing may be typed there, and the request can wait for the
+// identity in the inbox.
 func (app application) resolveTalkRecipient(ctx context.Context, root home.Root, target string, identity core.Identity, binding *core.Binding,
-) (*core.Binding, *output.Failure) {
+) (active, contested *core.Binding, failure *output.Failure) {
 	// Resolution's own read (native target.rs current_snapshot): it never
 	// reuses a status read.
 	probe, err := app.talkRecipientObservation(ctx, root, *binding)
 	if err != nil {
 		if binding.Server.Host == "pty" {
-			return nil, builtInEndpointFailure(err, &binding.Server, directPTYEvidenceFailure())
+			return nil, nil, builtInEndpointFailure(err, &binding.Server, directPTYEvidenceFailure())
 		}
-		return nil, recipientEndpointFailure(ctx, binding.Server, err)
+		return nil, nil, recipientEndpointFailure(ctx, binding.Server, err)
 	}
 	// Native reconciles every snapshot it got (binding/observation.rs
 	// current_presence: reconcile_observed, then only an Active row is a
-	// presence): a pane that is gone, or there without this binding's
-	// marker, detaches the binding (retires a temporary identity on a lost
-	// pane) and is refused below from the committed row. Only a read that
-	// did not answer reconciles nothing.
+	// presence): a pane that is gone detaches the binding, or retires a
+	// temporary identity, and is refused below from the committed row. A pane
+	// without this binding's marker keeps the binding (#8844).
+	// A read that did not answer reconciles nothing.
 	if probe.State != core.EndpointProbeLive {
-		return binding, nil
+		return binding, nil, nil
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: binding}, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: binding}, probe)
 	if err != nil {
-		return nil, bindingFailure("RECONCILIATION_FAILED", "Could not update identity state.", 1)
+		return nil, nil, bindingFailure("RECONCILIATION_FAILED", "Could not update identity state.", 1)
 	}
 	if reconciled.state == core.BindingActive && reconciled.entry.binding != nil {
-		return reconciled.entry.binding, nil
+		return reconciled.entry.binding, nil, nil
 	}
 	// The write re-read the row and no longer finds the observed target
 	// active: it was removed or rebound since the listing. Native refuses
 	// from the committed state (target.rs :148-167), with talk's hint for
 	// a saved identity (preparation.rs :82-95).
 	if reconciled.entry.identity == nil {
-		return nil, identityMissing(target)
+		return nil, nil, identityMissing(target)
 	}
-	failure := inactiveCheckTarget(target)
+	if reconciled.state == core.BindingMarkerMismatch && reconciled.entry.binding != nil {
+		return nil, reconciled.entry.binding, nil
+	}
+	failure = inactiveCheckTarget(target)
 	if reconciled.entry.identity.Lifetime == core.LifetimeSaved {
 		failure.Suggestion = "A saved identity without an active pane receives plain `" + flavor.Binary +
 			" talk <identity> <message>` through its inbox; run the command again."
 	}
-	return nil, failure
+	return nil, nil, failure
+}
+
+// contestedInbox says why a request waits in the inbox though the recorded pane
+// runs on, and how both the request and the pane are settled.
+func contestedInbox(identity core.Identity, binding core.Binding) string {
+	return fmt.Sprintf("Pane %s no longer carries the mark of %s and may belong to somebody else, so the request waits. %s pulls it with %s inbox --identity %s --json. %s",
+		binding.PaneID, identity.Name, identity.Name, flavor.Binary, core.CommandWord(string(identity.Name)), contestedNextStep(identity, binding))
+}
+
+// contestedTalk refuses a talk to a pane ID: it names a pane, not a member, so
+// there is no inbox to wait in.
+func contestedTalk(identity core.Identity, binding core.Binding) *output.Failure {
+	failure := bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf(
+		"Pane %s no longer carries the mark of %s and may belong to somebody else. Nothing was sent.", binding.PaneID, identity.Name), 1)
+	failure.Suggestion = contestedNextStep(identity, binding)
+	return failure
 }
 
 // talkRecipientObservation is resolution's own read of the recipient's

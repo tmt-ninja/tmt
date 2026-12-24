@@ -1,0 +1,23 @@
+{
+  "id": "QA-118",
+  "title": "Restart a member with another tool, model or effort from the board",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    8735
+  ],
+  "start": [
+    "One member with a conversation, in tmux and in the built-in host."
+  ],
+  "steps": [
+    "Edit agent: change the effort, then the model, then the tool."
+  ],
+  "expect": [
+    "The member is back in the same place in less than 10 s, and the board says so.",
+    "Conversation, squad and notes are kept; with another tool, the board says before that a new conversation starts."
+  ],
+  "symptom": [
+    "The member must be closed and started by hand."
+  ],
+  "automated_by": "No script yet; checked by hand once on 80a7d1cf1d"
+}

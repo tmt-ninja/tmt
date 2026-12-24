@@ -270,7 +270,13 @@ import {
 import { verifiedQuestionStates } from './question-registry.js';
 import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
 import type { QuickChatSend } from './annotation-input.js';
-import { CHAT_DRAFT, SavedDrafts, listedDrafts, unconfirmedDrafts } from './saved-drafts.js';
+import {
+  CHAT_DRAFT,
+  SavedDrafts,
+  arrivedAnswerCopies,
+  listedDrafts,
+  unconfirmedDrafts,
+} from './saved-drafts.js';
 import { PendingMessageContext, pendingMessageStore, sendCopies } from './draft-store.js';
 import type { ComposerRecovery } from './components/message-composer-edit.js';
 import { isChatThread, threadNumbers } from './thread-records.js';
@@ -3388,8 +3394,15 @@ function OpenPage({
     useCrossPageTopics(atPages, snapshot.id);
   // A copy this tab is still recording is no unconfirmed message; read again as sends settle.
   useSyncExternalStore(sendCopies.subscribe, sendCopies.revision);
+  // Before the notice is read or drawn: an answer that did arrive needs no copy any more (#8921).
+  useLayoutEffect(() => {
+    if (!draftsReady || discussionPending || !view.threads) return;
+    for (const key of arrivedAnswerCopies(drafts.current, view.threads)) discardDraft(key);
+  });
   const unconfirmedComments =
-    draftsReady && panel !== 'comments' ? unconfirmedDrafts(drafts.current, 'comment') : [];
+    draftsReady && (!discussionPending || !!liveError) && panel !== 'comments'
+      ? unconfirmedDrafts(drafts.current, 'comment')
+      : [];
   // Chat's unconfirmed and failed sends, counted on its button (#7544). A failed send in this tab
   // keeps its copy in the store, not in the page's drafts, so it counts once.
   const chatProblems = Math.max(

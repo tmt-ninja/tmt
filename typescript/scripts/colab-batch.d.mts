@@ -1,10 +1,12 @@
 export const BATCH_LIMIT_MS: number;
 export const BATCH_HISTORY: number;
 export function decideColabBatch(input: {
-  history: readonly { readonly sha: string; readonly at: number }[];
+  history: readonly { readonly sha: string }[];
   runs: readonly unknown[];
-  ciRuns: readonly {
+  pushes: readonly {
     readonly id: number;
+    readonly head_sha: string;
+    readonly created_at: string;
     readonly status: string;
     readonly conclusion: string | null;
   }[];

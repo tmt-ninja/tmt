@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -105,7 +106,7 @@ func orchTalkPage(inv invocation) (orchestration.TalkPageQuery, *output.Failure)
 		query.After = &after
 	}
 	if !query.Valid() {
-		return query, bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+		return query, bindingFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	return query, nil
 }
@@ -188,7 +189,7 @@ func (r talkResumeReport) Human(w io.Writer) error {
 
 func (app application) runOrchTalkResume(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	report := withOrchStore(ctx, root, func(store orchStore, now uint64) output.Report {
-		ids, actor, failure := app.orchWritePair(ctx, store, inv)
+		ids, actor, failure := app.orchWritePair(ctx, root, store, inv)
 		if failure != nil {
 			return failure
 		}
@@ -227,12 +228,32 @@ func (app application) runOrchTalkResume(ctx context.Context, root home.Root, in
 	return publish(stdout, stderr, report, inv.json)
 }
 
-func (app application) orchWritePair(ctx context.Context, store ports.Store, inv invocation) ([2]core.IdentityID, *core.IdentityID, *output.Failure) {
-	var ids [2]core.IdentityID
-	// A terminal without a claimed caller acts as a person, with no
-	// attributed identity. An attributed caller must be verified.
+// orchActor is the agent that asks for a lead's change, or nil for the user: a
+// terminal without a claimed caller, or a pane that carries the recorded user's
+// identity. An attributed caller must be verified.
+func (app application) orchActor(ctx context.Context, root home.Root, store ports.Store) (*core.IdentityID, *output.Failure) {
 	app.store = store
 	actor, _, failure := app.talkOriginator(ctx, nil, false)
+	if failure != nil || actor.IdentityID == nil {
+		return nil, failure
+	}
+	setting, err := configuredUserNameResolver(root)()
+	if err != nil {
+		return nil, bindingFailure("CONFIG_ERROR", "Could not read the user's name from the settings. Nothing was changed.", 1)
+	}
+	person, err := api.ReadConfiguredPerson(ctx, store, setting)
+	if err != nil {
+		return nil, bindingFailure("ORCH_STORAGE_UNAVAILABLE", "Could not read orchestration storage.", 1)
+	}
+	if person != nil && person.ID == *actor.IdentityID {
+		return nil, nil
+	}
+	return actor.IdentityID, nil
+}
+
+func (app application) orchWritePair(ctx context.Context, root home.Root, store ports.Store, inv invocation) ([2]core.IdentityID, *core.IdentityID, *output.Failure) {
+	var ids [2]core.IdentityID
+	actor, failure := app.orchActor(ctx, root, store)
 	if failure != nil {
 		return ids, nil, failure
 	}
@@ -253,5 +274,5 @@ func (app application) orchWritePair(ctx context.Context, store ports.Store, inv
 		}
 		return ids, nil, bindingFailure("ORCH_STORAGE_UNAVAILABLE", "Could not read orchestration storage.", 1)
 	}
-	return ids, actor.IdentityID, nil
+	return ids, actor, nil
 }

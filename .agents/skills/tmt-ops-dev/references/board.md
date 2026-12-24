@@ -55,10 +55,9 @@ The Agents list is a squad tree without filter chips or pins. `T`, `M` and `C`
 open Talk, Measure and the selected member's Checklist. In a chat editor with a
 Checklist target, Ctrl+L opens Checklist without losing the draft or caret; Esc
 returns to the editor. The strip and input hint name Ctrl+L only for that target.
-On a member, `l` opens the board label menu; `0` clears, `1`–`9` choose the first
-nine, and later choices use navigation or a click. The editor owns definitions,
-order and confirmed deletion. Clicking a painted label opens the same menu. No
-label action applies to squad, pool or terminal rows.
+On a member, `l` opens the label studio (`board_label_studio.go`), the one dialog for
+assigning, adding, changing, ordering, deleting and resetting labels. Clicking a
+painted label opens it too. No label action applies to squad, pool or terminal rows.
 A retained list selection keeps its cursor but loses the active highlight
 and dims while content has focus. App's effective table owns Tab/backtab pane
 switching; text and modal owners handle their raw events first. The same
@@ -501,12 +500,14 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   does the clipboard work. Do not handle these chords in a surface. `editChord`
   runs before Ctrl-C quits. Read-only response selection retains Ctrl-A select-all. Authored Alt bindings
   match their modifier exactly; unbound Alt letters reach the editor.
-- The selected member's header paints tabs and the refresh spinner above one
-  metadata row. The provider chip and model share the jump action; the state
-  and clickable unread count align right. The row drops the unread word,
-  driver, then model as space narrows. The member composer owns context
-  usage, with percentage only for an observed window, and omits its duplicate
-  unread count.
+- The selected member's header is one row, also the stacked separator: focus mark or
+  refresh spinner, name, scope, label, provider and model, then the controls of
+  `board_only_us.go` and Checklist. It drops the driver and scope, shortens the controls,
+  then drops the model and label as space narrows. State and unread stay on the list.
+  The provider chip and model share the jump action. The member composer owns context
+  usage, with percentage only for an observed window.
+- `board_glance.go` owns what the member's screen shows now: a lane job reads
+  `pane.glance`, and the form card, compaction and quiet time derive from that reading.
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape
@@ -678,11 +679,22 @@ member, the one open `Stream` with the view it last drew, the dismissed dialog, 
 menu and the hit areas of the last draw. `Tab::sync`, called once per board-loop pass, opens,
 replaces or drops the stream so it matches the frame; every open takes a new epoch and
 `BoardEvent::Terminal` carries it. Core finding no stream for the framed member closes the frame
-and says so.
+and says so, unless its supervisor ended with the program, as an older tmt's does: the frame then
+stays on the last screen, and a restart opens a new terminal. An answer to a pending open always
+paints a frame, also when it equals the last one, because the stream opens with the frame. Keys
+and pastes typed before the first screen are held (`board_terminal_held.go`, up to one largest
+paste), encoded with the program's modes and sent once, in order; over the limit, on leaving, or
+when no program takes them, the board says so.
+
+`board_terminal_ended.go` owns what runs in the frame. `framedState` reads Core's answer, the
+stream's `Exited` and the member's operation once, and the header, the lines over the screen,
+the Session menu, the pointer and every way to type follow it. An answer that Core was asked for
+before an end is dropped.
 
 The header shows the member's name and state (`◌ connecting…` before the first screen,
 `◌ reconnecting…` while a lost stream retries, `● connected`, `■ paused` with Resume,
-`○ not connected` with Resume/New after the agent ended, `○ shell`), its Digest backlog, the
+`○ ended` with Resume/New after the program ended, `◌ starting…`, `○ shell`, or the member's
+waiting operation), its Digest backlog, the
 `▾ Members`, `▾ Session` and `▾ Checklist N` menus, Colab, and the back key on the right. The
 header and its menus answer the mouse; an open menu also takes ↑↓, ⏎, Esc and its rows' letters.
 Members lists the other roster members with the Agents tree's STATE dot (`state_cell::glyph`
@@ -697,11 +709,23 @@ it opens and whenever the board's size changes.
 Every key, a paste and the wheel go to the program through `tmt-tui`'s encoders (Esc, PageUp,
 Ctrl-C and board letters included), except the `member-back` action (default `ctrl-g` in every
 scope), which closes the frame and is never sent; `workspace_keys` warns when that key is bare.
-A paused member (`MemberTerm::paused`) or an ended agent shows a dialog over the dimmed screen
-(`Dialog::Paused`: Resume, back; `Dialog::Ended`: Resume the last session, `n` a new one, `s` a
-shell here, back) that takes the keys until Esc dismisses it; the header keeps the state and
-the dialog comes back the next time that state begins. Each choice is a `Request::Terminal`
-whose failure shows in the dialog. A stream that ended (`Evicted`, `Refused`, `Lost`) keeps its
+A paused member shows a dialog over the dimmed screen (Resume, back) that takes the keys until
+Esc closes it; the next typed key brings it back. Text typed there is answered `Not sent`, and `⏎`
+and Esc act only after the pause described below. While no program runs, two lines above the
+dimmed screen say that it ended and how, with the keys: `⏎` resumes the conversation, `n` starts
+a new one, `s` opens a shell and Esc returns to the board. Any other typing changes the line to
+`Not sent`. One of these keys acts only after 700 ms without a key, counted from when the end was
+drawn, so text that the end interrupts starts nothing and none of it reaches the board. The two
+lines cover the first two rows; scrolling up moves them to the end, so every row can be read. Resume
+and New are `tmt restart`, the same request as Edit and Actions; Core is asked just before it
+whether the program still is ended, so an agent that another viewer started is never replaced, and
+without an answer nothing starts and the reason shows. The Session menu's Restart sends it
+`--when-idle` for a running agent. A refusal shows in these lines. A shell is `terminal.relaunch`,
+and Continue
+`terminal.resume`. `frameAct` has an action for every `frameHitKind`; a test asks it for each. The
+stream stays open after `Exited`, and Core's answer that a program runs again makes the same view
+live, or opens a new stream when the supervisor closed the old one. An extra terminal that ended keeps its last screen, in the panel and in the
+frame, and offers only the way back. A stream that ended (`Evicted`, `Refused`, `Lost`) keeps its
 last screen, dimmed, under a line that says why; `⏎` asks Core again and reconnects.
 
 `paint` lays the cells with the program's own colours (`foreign::style`): a bigger screen is cut
@@ -740,6 +764,18 @@ drag and copy on release, plus word and line selection on double and triple clic
 mouse input is not forwarded from the panel, and Ctrl+C stays program input. `z` puts the
 terminal in the member frame, whose mouse rules remain separate. The status and close confirm
 use the shell or foreground program names only when Core supplies them.
+
+A new terminal has the keys from `t` on: `board_terminal_held.go` keeps what is typed until its
+first screen, as in the member frame. `typingInto` names the one terminal with the keys, and
+`settleTyping` checks it before a key or paste acts. A click on another row takes them back. When
+the terminal goes away by itself, `loseTyping` keeps the letters that follow from acting as board
+shortcuts until `member-back` or Esc. A board refresh goes through `keepSelection`: `present` knows
+every row kind (the roster knows only squads and members), a moved member keeps the selection,
+and a partial read never moves it.
+
+`pastedLine` prepares a paste for every one-line field: it drops trailing breaks and turns inner
+breaks and tabs into spaces. The Run form refuses several lines, because joined commands mean
+something else.
 
 ## Checklist controller
 

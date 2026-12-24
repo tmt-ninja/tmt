@@ -39,6 +39,9 @@ func TestGrammarAdmitsDigestCommandsBeforeCoreDiscovery(t *testing.T) {
 		{[]string{"worker", "5m"}, memberRoute},
 		{[]string{"global", "on"}, globalRoute},
 		{[]string{"status", "--json"}, statusRoute},
+		{[]string{"status"}, statusRoute},
+		{[]string{"decisions"}, decisionsRoute},
+		{[]string{"worker", "5m", "--json"}, memberRoute},
 		{[]string{"skill"}, skillRoute},
 		{[]string{"decisions", "--report", "--recompute", "20m", "--json"}, decisionsRoute},
 		{[]string{"usage", "report", "--csv", "exchange"}, reportRoute},
@@ -53,7 +56,7 @@ func TestGrammarAdmitsDigestCommandsBeforeCoreDiscovery(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"rules", "set", "ci", "--team", "core", "--enabled", "false", "--if-revision", "2"}, {"rules", "revert", "ci", "--team", "core", "--reason", " ", "--if-revision", "1"}, {"--"}, {"--json"}, {"worker", "0s"}, {"global", "1s", "--max-count", "101"},
-		{"tick", "--component-lease", "token"}, {"status"},
+		{"tick", "--component-lease", "token"}, {"worker", "5"}, {"global", "5"}, {"global", "auto", "--max-wait", "90"},
 		{"status", "--window", "lifetime", "--max-buckets", "1", "--json"},
 		{"decisions", "--recompute", "20m", "--json"}, {"usage", "report", "--json", "--csv", "usage"},
 		{"usage", "report", "--explain-price", "--csv", "usage"}, {"usage", "report"}, {"status", "--json", "--explain-price"},

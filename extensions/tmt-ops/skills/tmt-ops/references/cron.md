@@ -80,6 +80,9 @@ Core enforces these rights; against a `tmt` too old to check them, a change is
 refused until `tmt upgrade`.
 Add accepts `--paused`; edit accepts the same schedule flags or
 `--message`. Reassignment clears no owner but retains its pause; resume separately.
+The new owner must be in the job's squad, also with `tmt orch job reassign`.
+`tmt ops sq delete` pauses the jobs of the squad, because they lose their owner.
+A job has two short IDs: `c1` here and `j1` in `tmt orch job ls`; changes print both.
 
 Messages must be nonempty and are retained exactly, without substitution. Jobs
 live in Core's canonical job store, separate from `ops.toml`. IDs are never reused. Fixed local times skip daylight-saving gaps and use the first repeated

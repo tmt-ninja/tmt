@@ -490,13 +490,13 @@ func (s *standaloneState) input(event tui.Event) tui.DialogInput {
 			}
 			return ignored
 		case event.Kind == tui.EventPaste:
-			if ptyprotocol.ValidCommand(event.Paste) {
-				if !form.command.Insert(event.Paste, ptyprotocol.CommandLimit) {
+			if command := strings.TrimRight(event.Paste, "\r\n\t "); ptyprotocol.ValidCommand(command) {
+				if !form.command.Insert(command, ptyprotocol.CommandLimit) {
 					notice := "The command is too long."
 					s.notice = &notice
 				}
 			} else {
-				notice := "Paste one command without control characters."
+				notice := "Not pasted: a command is one line without tabs. Paste its lines one at a time."
 				s.notice = &notice
 			}
 			return ignored

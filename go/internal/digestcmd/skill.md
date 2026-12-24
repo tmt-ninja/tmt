@@ -16,7 +16,11 @@ tmt digest worker off
 tmt digest worker default
 ```
 
-MEMBER is a saved identity name or UUID. A duration such as `30s`, `5m` or `1h` saves an interval. `auto` holds messages while the member is busy and delivers them as one digest ([below](#run-the-minute-tick)); `off` delivers messages normally. `default` removes the member setting and inherits the global default; explicit `auto` remains a member override.
+MEMBER is a saved identity name or UUID. A duration such as `30s`, `5m` or `1h` saves an interval. `auto` holds messages while the member is busy and delivers them as one digest ([below](#run-the-minute-tick)); `off` delivers messages normally. `default` removes the member setting and inherits the global default; explicit `auto` remains a member override. A time needs its unit; `5` is refused.
+
+These can change a member's digest: the member itself, a lead of a squad that has it, every agent with a lead's rights (`tmt orch leads`) and the user. The same rule holds for `tmt ops squad digest` and `tmt orch focus`. Add `--json` to a change to get one document with `identityId`, `name`, `setting`, `effective`, `enabled` and `message`.
+
+`tmt digest status` and `tmt digest decisions` print a short table for a person. Agents use `--json`.
 
 The global default is `auto`. Set it with `tmt digest global auto` (or a duration); it records who set it and turns Digest on. That person's messages pass the ordinary Base hold of every member that inherits the default.
 

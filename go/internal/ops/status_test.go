@@ -189,7 +189,12 @@ func TestLsTextUsesConfiguredColumnsAndFitting(t *testing.T) {
 		[]*Member{statusMember("worker", map[string]string{"task": task})}), &fitted)
 	before := Encode(document)
 	var data []string
-	for _, line := range strings.Split(StatusText(document, plain), "\n") {
+	// Without a terminal nothing is cut, so a script or an agent reads it all.
+	if text := StatusText(document, plain); !strings.Contains(text, task) || strings.Contains(text, "…") {
+		t.Fatalf("%q", text)
+	}
+	wide := 80
+	for _, line := range strings.Split(StatusText(document, clistyle.Terminal{Width: &wide}), "\n") {
 		if strings.HasPrefix(line, "  ") {
 			data = append(data, line)
 		}

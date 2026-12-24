@@ -735,7 +735,7 @@ func TestNamedPTYRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
 		name                 string
 		lost, save, occupied bool
 	}{
-		{name: "marker mismatch"},
+		{name: "contested name"},
 		{name: "lost temporary replacement", lost: true},
 		{name: "lost saved replacement", lost: true, save: true},
 		{name: "occupied temporary", occupied: true},
@@ -848,6 +848,22 @@ printf '%s\n' "$?" > "$work/nested.status.tmp" && /bin/mv "$work/nested.status.t
 		t.Fatalf("supervisor readiness %q: %v, stderr=%s", ready, err, diagnostics.String())
 	}
 	result, err := pty.AwaitMemberLaunch(ctx, root, pane, uint64(cmd.Process.Pid))
+	if !lost && !occupied {
+		// The recorded pane still runs without the mark, so the member may be
+		// there: it is not started a second time, and its record stays (#8844).
+		if err != nil || result.Exited == nil || result.Marker != "" ||
+			!strings.Contains(result.Output, "whose process still runs, though the pane lost its mark. Nothing was changed") ||
+			!strings.Contains(result.Output, flavor.Binary+" unbind") {
+			t.Fatalf("run with a contested name: %+v, %v, stderr=%s", result, err, diagnostics.String())
+		}
+		var kept, bindings int
+		if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM bindings b JOIN identities i ON i.id = b.identity_id
+			WHERE b.id = '44444444-4444-4444-8444-444444444444' AND i.id = ? AND i.retired_at_ms IS NULL), (SELECT count(*) FROM bindings)`,
+			oldID).Scan(&kept, &bindings); err != nil || kept != 1 || bindings != 1 {
+			t.Fatalf("contested record kept=%d of %d bindings, %v", kept, bindings, err)
+		}
+		return
+	}
 	if err != nil || result.Exited != nil || result.Marker == "" {
 		t.Fatalf("temporary PTY launch: %+v, %v, stderr=%s", result, err, diagnostics.String())
 	}
@@ -1542,12 +1558,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	}
 	if launch == "run detached" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
-		seedUnmarkedPriorForPTYRun(t, ctx, root, identity, false)
+		seedUnmarkedPriorForPTYRun(t, ctx, root, identity, true)
 	}
 	if launch == "resume" || launch == "resume detached" || launch == "new" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
 		if launch == "resume detached" {
-			seedUnmarkedPriorForPTYRun(t, ctx, root, identity, false)
+			seedUnmarkedPriorForPTYRun(t, ctx, root, identity, true)
 		}
 		reentry = []string{"resume", "--host", "pty"}
 		if launch == "new" {
@@ -2235,16 +2251,17 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 			return strings.Count(string(data), message), err
 		})
 	// CLI-14: a live supervisor whose marker no longer names the member is
-	// native reconcile_observed on its snapshot (current_name_presence): the
-	// name is inactive and the lost binding is detached from the identity.
+	// not active, but its terminal still runs: the binding stays, and the
+	// answer names both ways out (#8844).
 	// The marker is cleared through native conditional_clear on the member.
 	if cleared, err := pty.ClearMemberBinding(ctx, root, identity, binding); err != nil || !cleared {
 		t.Fatalf("clear the member marker: %v %v", cleared, err)
 	}
 	status, out = run("check", "Member", "--capture-only", "--json")
 	after := readPrivatePTYEntry(t, ctx, store)
-	if want := `{"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Member' is not active."}}`; status != 3 ||
-		strings.TrimSpace(string(out)) != want || after.identity == nil || after.binding != nil {
+	if want := `{"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Member' is not active.","suggestion":"If Member is still in pane ` + binding.PaneID +
+		`, run in it: ` + flavor.Binary + ` name --save Member. If not, run in it: ` + flavor.Binary + ` unbind"}}`; status != 3 ||
+		strings.TrimSpace(string(out)) != want || after.identity == nil || after.binding == nil || after.binding.ID != binding.ID {
 		t.Fatalf("%s check of a member whose marker was cleared = %d %s, want %s; identity %+v binding %+v",
 			executable, status, out, want, after.identity, after.binding)
 	}

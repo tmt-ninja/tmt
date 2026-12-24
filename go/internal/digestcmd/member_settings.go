@@ -10,29 +10,40 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
-func (c coreClient) memberSettings(ctx context.Context, selected options, now func() time.Time) (string, *operationError) {
+// memberSaved is what tmt digest <member> --json prints.
+type memberSaved struct {
+	Version   int    `json:"version"`
+	Identity  string `json:"identityId"`
+	Name      string `json:"name"`
+	Setting   string `json:"setting"`
+	Effective string `json:"effective"`
+	Enabled   bool   `json:"enabled"`
+	Message   string `json:"message"`
+}
+
+func (c coreClient) memberSettings(ctx context.Context, selected options, now func() time.Time) (*memberSaved, *operationError) {
 	id, name, failure := c.member(ctx, selected.operands[0])
 	if failure != nil {
-		return "", failure
+		return nil, failure
 	}
-	setter, failure := c.setter(ctx)
+	setter, failure := c.admit(ctx, id, name)
 	if failure != nil {
-		return "", failure
+		return nil, failure
 	}
 	path, failure := c.settingsPath(ctx)
 	if failure != nil {
-		return "", failure
+		return nil, failure
 	}
 	stamp := now().UnixMilli()
 	if stamp < 0 || uint64(stamp) > settings.MaxMillis {
-		return "", &operationError{"DIGEST_CLOCK_INVALID", "Invalid write timestamp"}
+		return nil, &operationError{"DIGEST_CLOCK_INVALID", "Invalid write timestamp"}
 	}
 	wait, count := selected.autoCaps()
 	config, effective, writeFailure := settings.SaveMember(ctx, path, settings.MemberEdit{
 		Identity: id, Mode: selected.operands[1], Setter: setter, AtMs: stamp, MaxWaitMs: wait, MaxCount: count,
 	})
 	if writeFailure != nil {
-		return "", &operationError{writeFailure.Code, writeFailure.Message}
+		return nil, &operationError{writeFailure.Code, writeFailure.Message}
 	}
 	var message string
 	if selected.operands[1] == "default" {
@@ -45,12 +56,12 @@ func (c coreClient) memberSettings(ctx context.Context, selected options, now fu
 	}
 	current, readFailure := settings.Load(path)
 	if readFailure != nil {
-		return "", &operationError{readFailure.Code, readFailure.Message}
+		return nil, &operationError{readFailure.Code, readFailure.Message}
 	}
 	if !current.Enabled {
 		message += ". Digest is off for everyone, so this applies when it is turned on (tmt digest global on)"
 	}
-	return message, nil
+	return &memberSaved{1, id, name, selected.operands[1], effective, current.Enabled, message}, nil
 }
 
 func (c coreClient) member(ctx context.Context, name string) (string, string, *operationError) {
@@ -81,5 +92,5 @@ func (c coreClient) member(ctx context.Context, name string) (string, string, *o
 		}
 		return *identity.ID, *identity.Name, nil
 	}
-	return "", "", &operationError{"NAME_NOT_FOUND", "Identity '" + name + "' was not found"}
+	return "", "", &operationError{"NAME_NOT_FOUND", "No agent is named " + name + ". See your agents: tmt ls"}
 }

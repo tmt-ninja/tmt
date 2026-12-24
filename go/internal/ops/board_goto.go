@@ -52,7 +52,7 @@ func (a *boardApp) openGoTo() {
 		app.flow.heat.hovered = flowRoute{}
 		app.selectTab(tab)
 	}
-	add("N", clistyle.RoleWaiting, "Agents   /  Needs attention", "focus held blocked waiting unread", func(app *boardApp) { jump(TabAgents, app); app.openAttention() })
+	add("A", clistyle.RoleWaiting, "Agents   /  Needs attention", "focus held blocked waiting unread", func(app *boardApp) { jump(TabAgents, app); app.openAttention() })
 	add("1", clistyle.RoleAccent, "Agents   /  Roster", "members squads", func(app *boardApp) { jump(TabAgents, app); app.focus = 0 })
 	for _, page := range a.activityFocusable() {
 		terms := map[string]string{"People": "delivery receiving digest recipients", "Routes": "matrix who can talk permissions", "Rules": "shifts schedule", "Jobs": "cron timers", "Savings": "cost digest wakes batching", "Owner": "permissions admin"}

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -230,7 +231,8 @@ func (a *boardApp) openNewMember() {
 // openMemberForm reopens the kept form, or opens a new one and reports it:
 // the caller then loads it.
 func (a *boardApp) openMemberForm(destination memberDestination) bool {
-	if c := a.newMember; c != nil && !c.shown {
+	if a.takeMemberForm(func(c *newMemberForm) bool { return c.edit == nil && c.destination == destination }) {
+		c := a.newMember
 		c.shown = true
 		var control *memberControl
 		if c.stage == memberStageTemplate && c.focus > 0 && c.focus-1 < len(c.templateControls()) {
@@ -246,6 +248,50 @@ func (a *boardApp) openMemberForm(destination memberDestination) bool {
 		}
 		return false
 	}
+	return a.startMemberForm(destination)
+}
+
+// takeMemberForm makes the kept form that matches the current one. Any other
+// kept form is set aside with its draft, so each key finds its own again.
+func (a *boardApp) takeMemberForm(match func(*newMemberForm) bool) bool {
+	if a.newMember != nil {
+		if match(a.newMember) {
+			return true
+		}
+		a.keptMembers = append(a.keptMembers, a.newMember)
+		a.newMember = nil
+	}
+	index := slices.IndexFunc(a.keptMembers, match)
+	if index < 0 {
+		return false
+	}
+	a.newMember = a.keptMembers[index]
+	a.keptMembers = slices.Delete(a.keptMembers, index, index+1)
+	return true
+}
+
+// finishMemberForm ends a job of owner, which may be set aside by now; a
+// discarded one takes no result.
+func (a *boardApp) finishMemberForm(owner *newMemberForm, finish func()) {
+	if a.newMember == owner {
+		finish()
+		return
+	}
+	index := slices.Index(a.keptMembers, owner)
+	if index < 0 {
+		return
+	}
+	front := a.newMember
+	a.newMember = owner
+	finish()
+	if a.newMember == nil {
+		a.keptMembers = slices.Delete(a.keptMembers, index, index+1)
+	}
+	a.newMember = front
+}
+
+// startMemberForm opens a new form and reports it.
+func (a *boardApp) startMemberForm(destination memberDestination) bool {
 	if destination == destinationMember && a.tab != TabAgents || a.input != nil || a.searching {
 		a.say("Close the current input or overlay before opening this form.")
 		return false
@@ -342,6 +388,8 @@ func (a *boardApp) newMemberClose() {
 func (a *boardApp) newMemberReopenHint() string {
 	if c := a.newMember; c != nil && c.destination == destinationSettings {
 		return "Reopen Launch templates in Settings."
+	} else if c != nil && c.edit != nil {
+		return a.reopenHint("Rename", "e", "Edit on "+c.edit.target.targetName(), "Edit on the same row")
 	}
 	return a.reopenHint("NewMember", "n", "this new member", "New member on the Agents tab")
 }

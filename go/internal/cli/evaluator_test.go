@@ -199,9 +199,17 @@ func TestEvaluatorRefusalsComeBeforeTheQuestion(t *testing.T) {
 		"unknown":       {[]string{"default", "gone"}, "No evaluator has this name"},
 		"not an option": {[]string{"default", "pi", "--model", "m"}, "No evaluator has this name"},
 	} {
+		status := 1
+		if strings.HasPrefix(tc.want, "No evaluator") {
+			status = 3
+		}
+		if shown := w.terminal(status, "", append([]string{"evaluator"}, tc.args...)...); !strings.Contains(shown, tc.want) {
+			t.Errorf("%s: %s", name, shown)
+		}
+		// An agent hears only that this is for the user, whatever else is wrong.
 		var stdout, stderr bytes.Buffer
-		if code := w.app.run(t.Context(), append([]string{"evaluator"}, tc.args...), &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), tc.want) {
-			t.Errorf("%s: exit %d %s", name, code, &stderr)
+		if code := w.app.run(t.Context(), append([]string{"evaluator"}, tc.args...), &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "Only the user can do this") {
+			t.Errorf("%s without a terminal: exit %d %s", name, code, &stderr)
 		}
 	}
 	choice := core.EvaluatorChoice{Name: "codex", Model: "m"}

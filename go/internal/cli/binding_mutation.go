@@ -59,6 +59,9 @@ type bindingSelection struct {
 	moving *core.ProcessIncarnation
 	// Named bind callers opt in to pre-bind temporary lifetime transitions.
 	reconcileTemporaryName bool
+	// destination is the pane being bound: a member's contested binding gives
+	// way only to a new one in the same pane.
+	destination core.EndpointKey
 }
 
 type orphanBindingRecovery struct {
@@ -375,6 +378,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		return bindingEntry{}, bindingUnverified()
 	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
+	selected.destination = key
 	if entry, found, failure := b.reuseAutomatic(ctx, key, probe, selected); failure != nil || found {
 		// Native name_auto_identity is its own path, with no creation.
 		created = false
@@ -392,6 +396,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			created = false
 			return bindingEntry{}, bindingUnverified()
 		}
+	}
+	if failure := b.refuseHeldPane(ctx, key, probe.Server, *pane, caller.pane == ref, selected.renameAuto); failure != nil {
+		return bindingEntry{}, failure
 	}
 	if snapshot := selected.rememberedStart; snapshot != nil && snapshot.PriorBinding != nil {
 		selected.rememberedStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
@@ -479,6 +486,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 				return b.reuseBinding(ctx, occupant, selected, key, false)
 			}
 			return bindingEntry{}, bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
+		}
+		if state == core.BindingMarkerMismatch && (existing.identity == nil || existing.identity.ID != occupant.identity.ID) {
+			return bindingEntry{}, contestedPaneTaken(*occupant.identity, *occupant.binding)
 		}
 		// An unfamiliar marker or changed pane is not permission to adopt it.
 		return bindingEntry{}, bindingUnverified()
@@ -583,6 +593,68 @@ func (b bindingCLI) readAutomaticBinding(ctx context.Context, key core.EndpointK
 		return nil
 	})
 	return automatic, bindingRejected(err)
+}
+
+// refuseHeldPane protects a pane that a member of another TMT store holds: its
+// marker names a member and a binding this store does not know, and the process
+// it names still runs there. A mark that this store's own member left behind is
+// an orphan, not somebody else's. The pane may be taken back from inside, by a member this store
+// records in it or by a person who names it there. It answers before anything
+// is written, so a refusal leaves nothing half done.
+func (b bindingCLI) refuseHeldPane(ctx context.Context, key core.EndpointKey, server core.ServerEvidence,
+	pane core.PaneObservation, inside, named bool,
+) *output.Failure {
+	marker := pane.Marker
+	if marker == nil || inside && named || marker.PanePID != pane.PID || !validOrphanMarker(*marker, server) {
+		return nil
+	}
+	var known bool
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		if known, err = tx.Bindings().BindingExists(marker.BindingID); err != nil || known {
+			return err
+		}
+		own, err := tx.Identities().FindByID(marker.IdentityID)
+		if known = own != nil; err != nil || known || !inside {
+			return err
+		}
+		recorded, err := tx.Bindings().FindByEndpoint(key)
+		known = recorded != nil
+		return err
+	}); err != nil {
+		return bindingRejected(err)
+	}
+	if known {
+		return nil
+	}
+	failure := bindingFailure("PANE_ALREADY_BOUND", fmt.Sprintf(
+		"Pane %s carries the mark of '%s', a member that this TMT data directory does not know, and its process still runs. Nothing was changed.", pane.ID, marker.Name), 5)
+	failure.Suggestion = "Use another pane. To take this one over, run in it: " + flavor.Binary + " name <name>"
+	return failure
+}
+
+// bindingContested refuses to bind a member elsewhere while the process of its
+// recorded pane still runs: it could be started twice.
+func bindingContested(identity core.Identity, binding core.Binding) *output.Failure {
+	failure := bindingFailure("NAME_ALREADY_ACTIVE", fmt.Sprintf(
+		"%s is recorded in pane %s, whose process still runs, though the pane lost its mark. Nothing was changed.", identity.Name, binding.PaneID), 5)
+	failure.Suggestion = contestedNextStep(identity, binding)
+	return failure
+}
+
+// contestedNextStep names both ways to settle a contested pane. Both run in
+// that pane, so neither needs it closed.
+func contestedNextStep(identity core.Identity, binding core.Binding) string {
+	return fmt.Sprintf("If %s is still in pane %s, run in it: %s. If not, run in it: %s unbind",
+		identity.Name, binding.PaneID, newBindingConflict(identity, binding).NextStep, flavor.Binary)
+}
+
+// contestedPaneTaken answers a bind of another member in a contested pane.
+func contestedPaneTaken(identity core.Identity, binding core.Binding) *output.Failure {
+	failure := bindingFailure("PANE_ALREADY_BOUND", fmt.Sprintf(
+		"Pane %s is still recorded for %s, though it lost that mark. Nothing was changed.", binding.PaneID, identity.Name), 5)
+	failure.Suggestion = contestedNextStep(identity, binding) + ", then this command again."
+	return failure
 }
 
 // orphanRecovery is native observe_for_binding's orphan_marker
@@ -907,6 +979,21 @@ func (b bindingCLI) reconcilePriorEntry(ctx context.Context, selection bindingSe
 		if err := verifyBindingLaunchSelection(tx, selection); err != nil {
 			return err
 		}
+		if state == core.BindingMarkerMismatch {
+			if prior.binding.EndpointKey() != selection.destination {
+				return bindingContested(*prior.identity, *prior.binding)
+			}
+			// The same pane is bound again, so the unproved binding gives way.
+			detached, err := tx.Bindings().Detach(*prior.binding, b.now())
+			if err != nil {
+				return err
+			}
+			if !detached {
+				return bindingUnverified()
+			}
+			successor = bindingEntry{identity: prior.identity}
+			return nil
+		}
 		result, err := reconcileBindingEntry(tx, prior, state, b.now())
 		if err != nil {
 			return err
@@ -959,40 +1046,46 @@ func (b bindingCLI) reconcileTemporaryNameBinding(ctx context.Context, selection
 }
 
 func (b bindingCLI) probePriorBinding(ctx context.Context, root home.Root, old core.Binding) core.EndpointProbe {
+	probe, _ := b.probePriorBindingReason(ctx, root, old)
+	return probe
+}
+
+// probePriorBindingReason also returns why the pane's host refused to answer.
+func (b bindingCLI) probePriorBindingReason(ctx context.Context, root home.Root, old core.Binding) (core.EndpointProbe, error) {
 	if old.Server.Host == "tmux" {
-		return b.recordedProbe(ctx, old)
+		return b.recordedProbe(ctx, old), nil
 	}
 	if old.Server.PID == 0 || old.Server.PID > 1<<31-1 {
-		return core.EndpointProbe{}
+		return core.EndpointProbe{}, nil
 	}
 	recorded := runtime.Incarnation{PID: int(old.Server.PID), Start: old.Server.StartTime}
 	observed, err := b.process(ctx, recorded.PID)
 	if err != nil {
-		return core.EndpointProbe{}
+		return core.EndpointProbe{}, nil
 	}
 	switch observed.Match(recorded) {
 	case runtime.Gone:
-		return core.EndpointProbe{State: core.EndpointProbeDead}
+		return core.EndpointProbe{State: core.EndpointProbeDead}, nil
 	case runtime.Alive:
 		if old.Server.Host != "pty" {
 			probe, err := host.ProbeExternalBindingForRebind(ctx, root, process.Runner{}, old)
-			if err == nil {
-				return probe
+			if err != nil {
+				return core.EndpointProbe{}, err
 			}
-			return core.EndpointProbe{}
+			return probe, nil
 		}
 		pane, err := pty.ObservePane(ctx, root, old.PaneID)
 		if err != nil || pane.Socket != old.Server.Socket || pane.Supervisor.PID != old.Server.PID ||
 			pane.Supervisor.StartIdentity != old.Server.StartTime {
-			return core.EndpointProbe{}
+			return core.EndpointProbe{}, nil
 		}
 		current := core.PaneObservation{ID: pane.PaneID, PID: pane.ReportedPanePID, Marker: pane.Marker}
 		if pane.Running {
 			current.Incarnation = &pane.Pane.StartIdentity
 		}
-		return core.EndpointProbe{State: core.EndpointProbeLive, Server: old.Server, Panes: []core.PaneObservation{current}}
+		return core.EndpointProbe{State: core.EndpointProbeLive, Server: old.Server, Panes: []core.PaneObservation{current}}, nil
 	default:
-		return core.EndpointProbe{}
+		return core.EndpointProbe{}, nil
 	}
 }
 

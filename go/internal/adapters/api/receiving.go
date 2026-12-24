@@ -69,9 +69,9 @@ func receivingSyncFault(err error) *Fault {
 	if errors.As(err, &failure) {
 		switch failure.Code {
 		case "ORCH_CONFLICT":
-			return &Fault{Code: failure.Code, Message: "Orchestration changed or a plan name or priority conflicts. Preview again before saving."}
+			return &Fault{Code: failure.Code, Message: "Not saved: the settings changed at the same moment, or another plan has this name or priority. Run the command again."}
 		case "ORCH_LIMIT":
-			return &Fault{Code: failure.Code, Message: "Orchestration query exceeds its bounded expansion."}
+			return &Fault{Code: failure.Code, Message: "This asks for too much at once. Choose a shorter time range or fewer agents."}
 		case "ORCH_STORAGE_UNAVAILABLE":
 			// The commit may have succeeded before projection failed.
 		default:

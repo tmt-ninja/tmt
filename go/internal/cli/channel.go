@@ -102,7 +102,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if name := approvals.TargetHost(paneID); name != "" {
 			return channelExternalTargetBinding(ctx, root, store, approvals, name, target)
 		}
-		return app.channelPaneBinding(ctx, store, target)
+		return app.channelPaneBinding(ctx, root, store, target)
 	}
 	if entry.identity == nil || entry.binding == nil {
 		if direct {
@@ -128,7 +128,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if probe.State != core.EndpointProbeLive {
 			return "", checkEndpointFailure()
 		}
-		return channelReconciledName(ctx, store, entry, probe, target)
+		return channelReconciledName(ctx, root, store, entry, probe, target)
 	case "pty":
 		// Native current_name_presence: the supervisor's snapshot, then
 		// reconcile_observed; a snapshot error repairs nothing.
@@ -136,7 +136,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if err != nil {
 			return "", builtInEndpointFailure(err, &entry.binding.Server, checkEndpointFailure())
 		}
-		return channelReconciledName(ctx, store, entry, probe, target)
+		return channelReconciledName(ctx, root, store, entry, probe, target)
 	default:
 		// Native target.rs resolve_identity observes the binding through its
 		// approved host driver before naming the enrollment, and keeps a
@@ -151,11 +151,11 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if probe.State == core.EndpointProbeUnknown {
 			return "", checkEndpointFailure()
 		}
-		return channelReconciledName(ctx, store, entry, probe, target)
+		return channelReconciledName(ctx, root, store, entry, probe, target)
 	}
 }
 
-func (app application) channelPaneBinding(ctx context.Context, store ports.Store, target string) (string, *output.Failure) {
+func (app application) channelPaneBinding(ctx context.Context, root home.Root, store ports.Store, target string) (string, *output.Failure) {
 	if app.tmux == nil {
 		return "", checkEndpointFailure()
 	}
@@ -179,7 +179,7 @@ func (app application) channelPaneBinding(ctx context.Context, store ports.Store
 	if failure != nil {
 		return "", failure
 	}
-	seen, failure := focusTarget(ctx, store, client, pane.Server, pane.PaneID, entry, direct)
+	seen, failure := focusTarget(ctx, root, store, client, pane.Server, pane.PaneID, entry, direct)
 	if failure != nil {
 		return "", failure
 	}
@@ -217,8 +217,8 @@ func channelExternalTargetBinding(ctx context.Context, root home.Root, store por
 // channelReconciledName is native target.rs resolve_identity after
 // current_identity_presence: an active row names its binding; otherwise the
 // committed record decides between "is not active" and "was not found".
-func channelReconciledName(ctx context.Context, store ports.Store, entry bindingEntry, probe core.EndpointProbe, target string) (string, *output.Failure) {
-	reconciled, err := reconcileTargetEntry(ctx, store, entry, probe)
+func channelReconciledName(ctx context.Context, root home.Root, store ports.Store, entry bindingEntry, probe core.EndpointProbe, target string) (string, *output.Failure) {
+	reconciled, err := reconcileTargetEntry(ctx, root, store, entry, probe)
 	if err != nil {
 		return "", checkIdentityFailure(err)
 	}
@@ -258,7 +258,7 @@ func externalEndpointFailure(err error, recipient *core.ServerEvidence) *output.
 func externalRecipientUnavailable(name string) *output.Failure {
 	failure := bindingFailure("RECONCILIATION_FAILED",
 		fmt.Sprintf("Host driver '%s' is unavailable or not approved. No pane input occurred.", name), 1)
-	failure.Suggestion = "Run " + flavor.Binary + " driver install <driver-path> to review and approve the driver, then retry this command."
+	failure.Suggestion = "Run " + flavor.Binary + " approve to review what waits for you, or " + flavor.Binary + " driver install <driver-path> for a driver that it does not list, then retry this command."
 	return failure
 }
 

@@ -39,16 +39,16 @@ func (a asker) ask(consent Consent, plan, question string) *SquadError {
 	case ConsentGiven:
 		return nil
 	case ConsentUnavailable:
-		return hintedError("SQUAD_CONSENT_REQUIRED", "Nothing was changed.", " ", "Review the plan with --print, then run again with --yes.")
+		return hintedError("SQUAD_CONSENT_REQUIRED", "Nothing was changed.", " ", "Nobody can answer the question here. Look at the plan with --print, then run it again with --yes.")
 	}
 	io.WriteString(a.stderr, plan+"\n"+question+" [y/N] ")
 	answer, err := bufio.NewReader(a.stdin).ReadString('\n')
 	if err != nil && err != io.EOF {
-		return newError("SQUAD_CONSENT_REQUIRED", "No answer was read; nothing was changed.")
+		return newError("SQUAD_CONSENT_REQUIRED", "Nothing was changed: no answer came. Run it again and answer, or add --yes.")
 	}
 	switch strings.TrimSpace(answer) {
 	case "y", "Y", "yes":
 		return nil
 	}
-	return newError("SQUAD_CONSENT_REQUIRED", "Declined; nothing was changed.")
+	return newError("SQUAD_CONSENT_REQUIRED", "Nothing was changed: you said no.")
 }

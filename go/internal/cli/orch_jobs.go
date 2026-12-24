@@ -3,14 +3,18 @@ package cli
 import (
 	"context"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	json "encoding/json/v2"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -39,16 +43,25 @@ func (r jobsReport) ExitStatus() int            { return 0 }
 
 func (r jobsReport) Human(w io.Writer) error {
 	term := outputTerminal(w)
+	if len(r.view.Jobs) == 0 {
+		return clistyle.WriteHint(w, term, "No jobs yet. Add one with "+flavor.Binary+" ops squad cron add")
+	}
 	table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnName, clistyle.ColumnFixed, clistyle.ColumnName)
 	for _, row := range r.view.Jobs {
-		owner, title := "no owner", "null"
+		owner, title, state := "no owner", "", row.State
 		if row.Target.IdentityName != nil {
 			owner = string(*row.Target.IdentityName)
 		}
 		if row.Title != nil {
 			title = *row.Title
 		}
-		addOrchRow(table, row.DisplayID, owner, row.State, title)
+		if state == "no_owner" {
+			state = "does not run"
+		}
+		if state == "on" && row.Approved != nil && !*row.Approved && r.view.ApprovalRequired {
+			state = "not approved"
+		}
+		addOrchRow(table, row.DisplayID, owner, strings.ReplaceAll(state, "_", " "), title)
 	}
 	if err := table.Write(w, term); err != nil {
 		return err
@@ -82,29 +95,33 @@ func (r jobReport) ExitStatus() int            { return 0 }
 
 func (r jobReport) Human(w io.Writer) error {
 	row := r.view.Job
-	owner, next := "null", "null"
-	if row.Target.IdentityName != nil {
-		owner = string(*row.Target.IdentityName)
+	names := map[core.IdentityID]core.Name{}
+	if row.Target.IdentityID != nil && row.Target.IdentityName != nil {
+		names[*row.Target.IdentityID] = *row.Target.IdentityName
 	}
+	definition, err := jobFields(&row.Definition.JobCandidate, names)
+	if err != nil {
+		return err
+	}
+	next := "none"
 	if row.NextRunAtMs != nil {
-		next = strconv.FormatInt(*row.NextRunAtMs, 10)
+		next = jobTime(*row.NextRunAtMs)
 	}
-	definition, err := json.Marshal(row.Definition)
-	if err != nil {
-		return err
+	fields := []clistyle.DetailField{{Label: "job", Value: row.DisplayID}, {Label: "owner", Value: definition["owner"]},
+		{Label: "state", Value: strings.ReplaceAll(row.State, "_", " ")}, {Label: "next run", Value: next}}
+	delete(definition, "owner")
+	for _, name := range slices.Sorted(maps.Keys(definition)) {
+		fields = append(fields, clistyle.DetailField{Label: name, Value: definition[name]})
 	}
-	lastRun, err := json.Marshal(row.LastRun)
-	if err != nil {
-		return err
+	if last := row.LastRun; last != nil {
+		raw, err := json.Marshal(last)
+		if err != nil {
+			return err
+		}
+		fields = append(fields, clistyle.DetailField{Label: "last run", Value: string(raw)})
 	}
-	lastFailure, err := json.Marshal(row.LastFailure)
-	if err != nil {
-		return err
-	}
-	fields := []clistyle.DetailField{
-		{Label: "id", Value: row.DisplayID}, {Label: "owner", Value: owner}, {Label: "state", Value: row.State},
-		{Label: "definition", Value: string(definition)}, {Label: "next run", Value: next}, {Label: "last run", Value: string(lastRun)},
-		{Label: "last failure", Value: string(lastFailure)},
+	if last := row.LastFailure; last != nil {
+		fields = append(fields, clistyle.DetailField{Label: "last failure", Value: jobTime(last.SlotMs) + ": " + last.Message})
 	}
 	if row.Approved != nil {
 		approved := "yes"
@@ -120,6 +137,8 @@ func (r jobReport) Human(w io.Writer) error {
 	}
 	return clistyle.WriteDetail(w, outputTerminal(w), "Job", fields)
 }
+
+func jobTime(ms int64) string { return time.UnixMilli(ms).Format("2006-01-02 15:04") }
 
 func runOrchJobs(ctx context.Context, root home.Root, inv invocation) output.Report {
 	query := core.OrchJobQuery{Limit: orchestration.JobDefaultLimit}
@@ -157,7 +176,7 @@ func runOrchJobs(ctx context.Context, root home.Root, inv invocation) output.Rep
 		query.NowMs = now
 		admitted, ok := orchestration.AdmitJobs(query, cursor)
 		if !ok {
-			return bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+			return bindingFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 		}
 		view, failure := orchestration.ReadJobs(ctx, store, admitted)
 		if failure != nil {
@@ -175,7 +194,8 @@ func orchJobSelector(selector string, now uint64) (core.OrchJobQuery, *core.Requ
 		numberText, hasPrefix := strings.CutPrefix(selector, "j")
 		number, err := strconv.ParseUint(strings.TrimPrefix(numberText, "+"), 10, 64)
 		if !hasPrefix || err != nil || number == 0 || !core.ValidJSSafeInteger(number) {
-			return query, orchestration.InvalidJob()
+			return query, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Status: 1,
+				Message: strconv.Quote(selector) + " is not a job. Use its short ID, for example j3. See the jobs: " + flavor.Binary + " orch job ls"}
 		}
 		query.Number = &number
 	}

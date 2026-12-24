@@ -495,7 +495,7 @@ func TestFocusReconcilesMissingTargetBeforeRefusal(t *testing.T) {
 			if failure != nil || direct || entry.binding == nil {
 				t.Fatalf("fixture target was not resolved by UUID: %+v, %t, %+v", entry, direct, failure)
 			}
-			_, failure = focusTarget(ctx, store, client, server.Socket, selector, entry, false)
+			_, failure = focusTarget(ctx, home.Root{Dir: t.TempDir()}, store, client, server.Socket, selector, entry, false)
 			want := focusChanged()
 			if tc.failure != "" {
 				want = bindingFailure("NAME_NOT_FOUND", "Identity '"+selector+"' "+tc.failure, 3)

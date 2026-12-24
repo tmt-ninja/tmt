@@ -1,0 +1,25 @@
+{
+  "id": "QA-116",
+  "title": "Send a message on the board and read the answer",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "Two members, one of each provider."
+  ],
+  "steps": [
+    "Send a message in Talk.",
+    "Read the answer in the same place.",
+    "Repeat while the board is on another page."
+  ],
+  "expect": [
+    "The answer appears in the conversation within 2 s after the member gave it.",
+    "The state says sent, waiting or answered, and is right."
+  ],
+  "symptom": [
+    "\"Answers are not captured\", or no answer although the member wrote one."
+  ],
+  "automated_by": "No script yet; QA-108 covers delivery"
+}

@@ -1,0 +1,54 @@
+//go:build darwin || linux
+
+package pty
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
+
+const memberKeyGap = 50 * time.Millisecond
+
+var memberKeys = map[string]string{"Up": "\x1b[A", "Down": "\x1b[B", "Tab": "\t", "Enter": "\r", "Escape": "\x1b"}
+
+// SendMemberKeys types keys on the exact live built-in terminal, as a person
+// attached to it would. It never resizes the terminal.
+func SendMemberKeys(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, keys []ports.KeyStep) error {
+	client, err := openMemberInput(ctx, root, identity, binding)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	for i, key := range keys {
+		data := key.Literal
+		if key.Key != "" {
+			if data = memberKeys[key.Key]; data == "" {
+				return errors.New("invalid terminal key")
+			}
+		}
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(memberKeyGap):
+			}
+		}
+		if err := client.withDeadline(ctx, func() error {
+			if err := client.send(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte(data)}); err != nil {
+				return err
+			}
+			// The answer to a later request proves that the input was taken.
+			_, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlFeatures})
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

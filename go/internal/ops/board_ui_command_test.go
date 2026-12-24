@@ -10,7 +10,9 @@ import (
 func TestUIWithoutATerminalPrintsWhatLsPrints(t *testing.T) {
 	root := t.TempDir()
 	room := `{"id":"` + sceneRoom + `","name":"squad-product","revision":2,"retired":false,"memberIds":[]}`
-	script := "#!/bin/sh\ncase \"$1\" in\n" +
+	script := "#!/bin/sh\n" +
+		"if [ \"$*\" = 'api --session' ]; then while IFS= read -r line; do printf '%s\\n' \"$line\" | \"$0\" api; done; exit 0; fi\n" +
+		"case \"$1\" in\n" +
 		"config) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[" + room + "]}' ;;\n" +
 		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +

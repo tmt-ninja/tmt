@@ -153,8 +153,9 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 // server: target.rs resolve_identity takes one scoped snapshot of the
 // binding's pane and reconciles the binding against it in one write
 // (binding/observation.rs current_identity_presence, reconcile_observed).
-// A pane, server process or marker that no longer matches detaches the
-// binding or retires a temporary identity, and the name is then not found.
+// A pane or server process that no longer matches detaches the binding or
+// retires a temporary identity, and the name is then not found. A pane that
+// only lost its marker keeps the binding, and the answer names both ways out.
 //
 // The write has native's guard and no other: the scoped list answered on
 // the recorded socket (the listing is Live) and the row is unchanged when
@@ -180,7 +181,7 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 	if probe.State != core.EndpointProbeLive {
 		return checkEndpointFailure()
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
 	if err != nil {
 		// Not the read of the name: native sends a failed reconciliation to
 		// binding_failure (target.rs :150-155, binding_error.rs :42-68),
@@ -196,7 +197,7 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 	}
 	current := reconciled.entry.binding
 	if reconciled.state != core.BindingActive || current == nil {
-		return inactiveCheckTarget(target)
+		return inactiveCheckMember(target, reconciled)
 	}
 	if _, observed := core.EvaluateBinding(*pinnedIdentity, current, probe); observed == nil ||
 		current.PaneIncarnation != nil && observed.Incarnation == nil {
@@ -414,6 +415,16 @@ func inactiveCheckTarget(target string) *output.Failure {
 	return &output.Failure{Code: "NAME_NOT_FOUND", Message: fmt.Sprintf("Identity '%s' is not active.", target), Status: 3}
 }
 
+// inactiveCheckMember also names both ways out when the member's recorded pane
+// runs on without its mark.
+func inactiveCheckMember(target string, reconciled reconciledBinding) *output.Failure {
+	failure := inactiveCheckTarget(target)
+	if entry := reconciled.entry; reconciled.state == core.BindingMarkerMismatch && entry.identity != nil && entry.binding != nil {
+		failure.Suggestion = contestedNextStep(*entry.identity, *entry.binding)
+	}
+	return failure
+}
+
 func checkEndpointFailure() *output.Failure {
 	return &output.Failure{Code: "RECONCILIATION_FAILED", Message: "Could not verify the recipient's tmux endpoint.", Status: 1}
 }
@@ -447,7 +458,7 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 	if failure := paneLookupFailure(ctx, socket, target, err); failure != nil {
 		return failure
 	}
-	observed, failure := app.readDirectCheckBinding(ctx, client, pane)
+	observed, failure := app.readDirectCheckBinding(ctx, root, client, pane)
 	if failure != nil {
 		return failure
 	}
@@ -501,7 +512,7 @@ func paneSnapshotFailure(err error) *output.Failure {
 // readDirectCheckBinding freezes the pane's candidates before host observation.
 // The selected server ID from the scoped probe, never the pane ID alone,
 // chooses which record reconciliation may touch.
-func (app application) readDirectCheckBinding(ctx context.Context, client tmux.Client, pane ports.PaneRef) (bindingEntry, *output.Failure) {
+func (app application) readDirectCheckBinding(ctx context.Context, root home.Root, client tmux.Client, pane ports.PaneRef) (bindingEntry, *output.Failure) {
 	var candidates []bindingEntry
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		bindings, err := tx.Bindings().ListByPane("tmux", pane.PaneID)
@@ -536,7 +547,7 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 		if candidate.binding.Server.ID != probe.Server.ID {
 			continue
 		}
-		current, err := reconcileTargetEntry(ctx, app.store, candidate, probe)
+		current, err := reconcileTargetEntry(ctx, root, app.store, candidate, probe)
 		if err != nil {
 			return bindingEntry{}, checkIdentityFailure(err)
 		}
@@ -622,7 +633,7 @@ func (app application) checkExternalMember(ctx context.Context, root home.Root, 
 	if probe.State == core.EndpointProbeUnknown {
 		return checkEndpointFailure()
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
 	if err != nil {
 		return checkIdentityFailure(err)
 	}
@@ -634,7 +645,7 @@ func (app application) checkExternalMember(ctx context.Context, root home.Root, 
 		if reconciled.entry.identity == nil {
 			return identityMissing(target)
 		}
-		return inactiveCheckTarget(target)
+		return inactiveCheckMember(target, reconciled)
 	}
 	current := reconciled.entry
 	current.identity = pinnedIdentity
@@ -708,7 +719,7 @@ func (app application) checkPTYMember(ctx context.Context, root home.Root, targe
 	if err != nil {
 		return builtInEndpointFailure(err, &binding.Server, directPTYEvidenceFailure())
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
 	if err != nil {
 		return checkIdentityFailure(err)
 	}
@@ -720,7 +731,7 @@ func (app application) checkPTYMember(ctx context.Context, root home.Root, targe
 		if reconciled.entry.identity == nil {
 			return identityMissing(target)
 		}
-		return inactiveCheckTarget(target)
+		return inactiveCheckMember(target, reconciled)
 	}
 	current := reconciled.entry
 	current.identity = pinnedIdentity

@@ -39,17 +39,18 @@ type option struct {
 	check func(string) error
 }
 
-var autoCaps = []option{
+var settingOptions = []option{
 	{"max-wait", "DURATION", checkMaxWait},
 	{"max-count", "COUNT", countInRange(1, 100)},
+	{"json", "", nil},
 }
 
 var optionsByRoute = map[route][]option{
 	rulesRoute: {
 		{"team", "TEAM", nil}, {"seat", "SEAT", nil}, {"reason", "TEXT", nil}, {"file", "PATH", nil}, {"mode", "MODE", oneOf("observe", "enforce")}, {"enabled", "BOOL", oneOf("true", "false")}, {"if-revision", "N", countInRange(0, settings.MaxMillis)}, {"revision", "N", countInRange(1, settings.MaxMillis)}, {"window", "DURATION", nil}, {"since", "DURATION", nil}, {"all", "", nil}, {"dry-run", "", nil}, {"json", "", nil},
 	},
-	memberRoute: autoCaps,
-	globalRoute: autoCaps,
+	memberRoute: settingOptions,
+	globalRoute: settingOptions,
 	tickRoute: {
 		{"component-lease", "COMPONENT_LEASE", nil},
 		{"component-until-ms", "COMPONENT_UNTIL_MS", countInRange(1, settings.MaxMillis)},
@@ -161,13 +162,13 @@ func (opts *options) readOperand(word string) error {
 	case opts.route == memberRoute && len(opts.operands) == 1:
 		if word != "default" {
 			if err := checkMode(word); err != nil {
-				return invalidValue(word, "<DURATION|auto|off|default>", err)
+				return err
 			}
 		}
 	case opts.route == globalRoute && len(opts.operands) == 0:
-		if word != "on" {
-			if err := checkMode(word); err != nil {
-				return invalidValue(word, "<on|off|auto|DURATION>", err)
+		if word != "on" && word != "auto" && word != "off" {
+			if err := checkDuration(word, "Use on, off, auto or a time such as 10m"); err != nil {
+				return err
 			}
 		}
 	case opts.route == usageRoute:
@@ -207,9 +208,6 @@ func (opts options) validate() error {
 			return missing("--component-lease <COMPONENT_LEASE>")
 		}
 	case statusRoute:
-		if !opts.has("json") {
-			return missing("--json")
-		}
 		if opts.has("max-buckets") && opts.values["window"] == "lifetime" {
 			return errors.New("--max-buckets needs a recent --window: 24h, 7d or 30d")
 		}
@@ -220,9 +218,6 @@ func (opts options) validate() error {
 		}
 		if opts.has("flush-count") && !opts.has("recompute") {
 			required = append(required, "--recompute <INTERVAL>")
-		}
-		if !opts.has("json") {
-			required = append(required, "--json")
 		}
 		if len(required) != 0 {
 			return missing(required...)
@@ -282,9 +277,12 @@ func countInRange(minimum, maximum uint64) func(string) error {
 }
 
 func checkMaxWait(value string) error {
-	ms, ok := settings.DurationMillis(value)
-	if !ok || ms < 30_000 || ms > 3_600_000 {
-		return errors.New("The longest wait must be a duration from 30s to 1h (3600s)")
+	const use = "The longest wait is a time from 30s to 1h, for example 10m"
+	if err := checkDuration(value, use); err != nil {
+		return err
+	}
+	if ms, _ := settings.DurationMillis(value); ms < 30_000 || ms > 3_600_000 {
+		return errors.New(use)
 	}
 	return nil
 }
@@ -293,15 +291,21 @@ func checkMode(value string) error {
 	if value == "auto" || value == "off" {
 		return nil
 	}
-	return checkInterval(value)
+	return checkDuration(value, "Use a time such as 10m, or auto, off or default")
 }
 
 func checkInterval(value string) error {
-	if value == "auto" || value == "off" {
-		return errors.New("auto and off cannot be recomputed; give a duration such as 20m")
+	return checkDuration(value, "Use a time such as 20m; auto and off cannot be recomputed")
+}
+
+// checkDuration refuses a bare number, because nobody can see whether it means
+// seconds or minutes. A stored digest.toml may still hold one.
+func checkDuration(value, use string) error {
+	if value != "" && strings.Trim(value, "0123456789.") == "" {
+		return fmt.Errorf("%q needs a unit, for example 5m or 1h", value)
 	}
 	if _, ok := settings.DurationMillis(value); !ok {
-		return errors.New("Use a positive duration in ms/s/m/h/d, auto, off or default")
+		return errors.New(use)
 	}
 	return nil
 }

@@ -3,16 +3,20 @@ import { Check, ChevronDown, ChevronUp, MessageCircle, Pencil, Trash2 } from 'lu
 import { forwardRef } from 'react';
 import { markdownPlainText } from '../markdown.js';
 import { questionText, type Question } from '../questions.js';
+import { text } from '../strings.js';
 import './answered-strip.css';
 import { InlineMarkdownText } from './markdown-text.js';
 
-/** The compact, viewer-only summary of a recorded answer. */
+/** The compact, viewer-only summary of a recorded answer, or of one on its way (`unsent`). */
 export const AnsweredStrip = forwardRef<
   HTMLButtonElement,
   {
     question: Question;
     answer: string;
+    /** Its Send still works: the line cannot open. */
     pending?: boolean;
+    /** No write of this answer is confirmed yet. */
+    unsent?: boolean;
     expanded: boolean;
     panelId: string;
     onToggle(): void;
@@ -25,6 +29,7 @@ export const AnsweredStrip = forwardRef<
     question,
     answer,
     pending = false,
+    unsent = false,
     expanded,
     panelId,
     onToggle,
@@ -34,7 +39,7 @@ export const AnsweredStrip = forwardRef<
   },
   ref,
 ) {
-  const marked = useBusyMark(pending);
+  const marked = useBusyMark(unsent);
   const summary = questionText(markdownPlainText(answer, location.origin));
   return (
     <div className="answered-strip-row">
@@ -42,8 +47,8 @@ export const AnsweredStrip = forwardRef<
         type="button"
         ref={ref}
         className="question-line answered-strip"
-        data-state="answered"
-        aria-label={`${question.title}, Answered: ${summary}`}
+        data-state={unsent ? 'sending' : 'answered'}
+        aria-label={`${question.title}, ${unsent ? text.answerNotSentYet : 'Answered'}: ${summary}`}
         aria-expanded={expanded}
         aria-controls={panelId}
         aria-disabled={pending || undefined}
@@ -52,7 +57,11 @@ export const AnsweredStrip = forwardRef<
         }}
       >
         <span className="answered-strip-mark" aria-hidden="true">
-          {pending && marked ? <BusyMark /> : <Check size={13} />}
+          {unsent && marked ? (
+            <BusyMark />
+          ) : (
+            <Check size={13} visibility={unsent ? 'hidden' : undefined} />
+          )}
         </span>
         <span className="answered-strip-title">{question.title}</span>
         {!expanded && (
@@ -60,7 +69,10 @@ export const AnsweredStrip = forwardRef<
             <InlineMarkdownText value={answer} />
           </span>
         )}
-        {!expanded && (
+        {unsent && marked && (
+          <span className="answered-strip-sending">{text.answerNotSentYet}</span>
+        )}
+        {!expanded && !unsent && (
           <span className="answered-strip-chevron" aria-hidden="true">
             <ChevronDown size={14} />
           </span>

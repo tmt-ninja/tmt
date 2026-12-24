@@ -55,13 +55,16 @@ export function MessageToolbar({
     ? text.recipientAsks(asked.map((agent) => agent.agentName))
     : text.recipientCommentOnly;
   const options = [
-    ...(candidates ?? []).map((agent) => ({
-      value: key(agent),
-      label: `@${agent.agentName}`,
-      // An agent that cannot be asked can still be taken off.
-      disabled: agent.online !== 'online' && !askedKeys.has(key(agent)),
-      selected: askedKeys.has(key(agent)),
-    })),
+    // The person is not offered; a mention of them already there can still be taken off.
+    ...(candidates ?? [])
+      .filter((agent) => !agent.person || askedKeys.has(key(agent)))
+      .map((agent) => ({
+        value: key(agent),
+        label: `@${agent.agentName}`,
+        // An agent that cannot be asked can still be taken off.
+        disabled: agent.online !== 'online' && !askedKeys.has(key(agent)),
+        selected: askedKeys.has(key(agent)),
+      })),
     ...(creator
       ? [
           {

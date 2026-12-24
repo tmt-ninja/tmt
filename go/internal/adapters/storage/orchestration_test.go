@@ -194,7 +194,7 @@ func TestOrchPolicySnapshotUsesNativeMemberCapAndFilterOrder(t *testing.T) {
 	input := core.OrchSnapshotQuery{MemberQuery: &query}
 	page, err := store.ReadPolicySnapshot(ctx, input)
 	failure := requireRequestFailure(t, err, "ORCH_LIMIT", 1)
-	if failure.Message != "Orchestration query exceeds its bounded expansion." {
+	if failure.Message != "This asks for too much at once. Choose a shorter time range or fewer agents." {
 		t.Fatalf("over-limit message: %q", failure.Message)
 	}
 	if len(page.IdentityIDs) != 0 || len(page.Policy.Identities) != 0 {
@@ -274,7 +274,7 @@ func TestOrchPolicySnapshotUsesNativeMemberCapAndFilterOrder(t *testing.T) {
 	insertPlans(orchPlanLimit, orchPlanLimit+1)
 	overflow, err := store.ReadPlans(ctx)
 	failure = requireRequestFailure(t, err, "ORCH_LIMIT", 1)
-	if failure.Message != "Orchestration query exceeds its bounded expansion." ||
+	if failure.Message != "This asks for too much at once. Choose a shorter time range or fewer agents." ||
 		overflow.Revision != 0 || len(overflow.Plans) != 0 {
 		t.Fatalf("plan overflow: %+v, %v", overflow, failure)
 	}

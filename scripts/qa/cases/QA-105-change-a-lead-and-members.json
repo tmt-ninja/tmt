@@ -1,0 +1,75 @@
+{
+  "id": "QA-105",
+  "title": "Change a lead and add, move or remove members: whole or not at all",
+  "area": "commands",
+  "severity": "high",
+  "origin": [
+    8834,
+    8849
+  ],
+  "start": [
+    "A squad with a lead and two members, each in its own tmux pane."
+  ],
+  "steps": [
+    "An ordinary member makes itself the lead.",
+    "Two terminals choose different leads at the same moment, or create the same squad.",
+    "Twelve members are added at once; six move to another squad while six leave."
+  ],
+  "expect": [
+    "A refused change changes nothing, does not report success and names the command that works.",
+    "The squad and Core always name the same lead.",
+    "No member is hidden or lost; the squad stays usable. 0 failures in 8 rounds."
+  ],
+  "symptom": [
+    "The board shows a lead that is refused as \"not a lead\". A squad cannot be opened any more after two people made it."
+  ],
+  "control": "Before the change, the squad and Core accept the same lead.",
+  "proof": {
+    "fails_on": [
+      "6b4e544c32"
+    ],
+    "passes_on": [
+      "de3d112967 for refused, race-lead and race-add",
+      "#8888 (8089cf075f) for race-init"
+    ],
+    "by": "qa-claude; race-init also by tui-claude-14, 24 of 24 against 0 of 24"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "leads.py",
+  "variants": [
+    {
+      "name": "refused",
+      "runs": 3,
+      "what": "a member makes itself the lead"
+    },
+    {
+      "name": "race-lead",
+      "runs": 3,
+      "what": "two leads at once"
+    },
+    {
+      "name": "race-init",
+      "runs": 3,
+      "what": "one squad created twice at once"
+    },
+    {
+      "name": "race-add",
+      "runs": 3,
+      "what": "many members at once"
+    }
+  ],
+  "automated_by": "The fixes bring their own tests"
+}

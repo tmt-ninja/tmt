@@ -237,7 +237,11 @@ func (a *boardApp) cronFormEvent(ev tui.Event) {
 		in = d.state.Mouse(ev.Mouse, d.hits, d.dialog.Buttons)
 	case tui.EventPaste:
 		if f := d.state.Focus; f.Kind == tui.FocusField {
-			d.editors[f.Index].Insert(ev.Paste, 1<<20)
+			text := ev.Paste
+			if d.labels[f.Index] != "Message" {
+				text = pastedLine(text)
+			}
+			d.editors[f.Index].Insert(text, 1<<20)
 			d.problem = ""
 		}
 		return

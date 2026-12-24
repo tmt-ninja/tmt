@@ -46,15 +46,17 @@ func takeTop(area *tui.Rect, height uint16) tui.Rect {
 func (a *boardApp) activityLayoutFor(area tui.Rect, focus orchSection, matrixRows uint16) activityLayout {
 	var l activityLayout
 	policy := a.digestPanels()
-	// The top five rows swap between delivery and spend. Keep the
+	// The top tiles swap between delivery and spend. Keep the
 	// entire keyboard and mouse rail at the same address.
 	if !a.instruments(a.screen) && (a.instrumentSpace(a.screen) || a.screen.Height >= 36 && area.Width >= 88) && area.Height >= 10 {
-		l.metrics = takeTop(&area, 5)
+		l.metrics = takeTop(&area, max(5, a.heroHeight(area)))
 	}
 	l.nav = takeTop(&area, 1)
 	if focus == sectionChart && a.impactAvailable() && !a.orch.showUsage {
 		if a.orch.trialMinutes == 0 && area.Width >= 56 {
-			if !l.metrics.IsEmpty() {
+			if l.metrics.Height > 5 {
+				// The head already leads with the savings.
+			} else if !l.metrics.IsEmpty() {
 				l.savings, l.metrics = l.metrics, tui.Rect{}
 			} else if area.Height >= 17 {
 				// Put controls first when there is no dashboard above the tabs.
@@ -187,6 +189,10 @@ func (a *boardApp) activityLayoutFor(area tui.Rect, focus orchSection, matrixRow
 	// adjusts the schedule and the live explanation together.
 	total := satSub16(right.Height, 1)
 	info := min(uint16(10), total/2)
+	if focus == sectionAgents && total < 36 {
+		// A short window gives the rows to the heat map.
+		info = min(info, 7)
+	}
 	if total >= 11 {
 		info = a.resize.size("digest-rows", total, info, 4, 6)
 		l.rows = paneBoundary{"digest-rows", tui.NewRect(right.X, right.Y+info, right.Width, 1), info, total, 4, total - 6}
@@ -225,7 +231,14 @@ func (a *boardApp) activityLayout(area tui.Rect) activityLayout {
 	floor := 6
 	switch a.orch.deck {
 	case deckRules:
-		floor = max(3, 1+4*len(a.orch.ruleRows()))
+		floor = max(8, 1+4*len(a.orch.ruleRows()))
+		if a.orch.section == sectionAgents {
+			// Three rows a rule, so that the heat map under them stays large.
+			floor = max(8, min(floor, 2+3*len(a.orch.ruleRows())))
+		}
+		if a.orch.section != sectionAgents && int(deck.Height) >= 1+6*len(a.orch.ruleRows()) {
+			floor = max(8, 1+6*len(a.orch.ruleRows()))
+		}
 	case deckJobs:
 		if snap.jobs.listed != nil {
 			floor = max(5, 3+len(snap.jobs.listed.rows))
@@ -235,7 +248,12 @@ func (a *boardApp) activityLayout(area tui.Rect) activityLayout {
 			return l
 		}
 	}
-	if int(deck.Height) >= floor+7 && a.liveRules() && a.digestPanels().Shown(DigestList) {
+	shortcuts := floor + 7
+	if a.orch.section == sectionAgents {
+		// The heat map comes before the shortcuts, which Rules has too.
+		shortcuts += 9
+	}
+	if int(deck.Height) >= shortcuts && a.liveRules() && a.digestPanels().Shown(DigestList) {
 		n := uint16(7)
 		if deck.Width < 82 {
 			n = 6
@@ -355,6 +373,7 @@ func (a *boardApp) renderActivity(buffer *tui.Buffer, area tui.Rect) {
 	a.orch.invalidate()
 	a.orch.painted = a.dispatchSelection()
 	a.paintDispatchNav(buffer, layout.nav)
+	a.pulse.activity.divider = layout.divider
 	if policy.Shown(DigestList) {
 		a.rows()
 	}
@@ -367,15 +386,38 @@ func (a *boardApp) renderActivity(buffer *tui.Buffer, area tui.Rect) {
 			layout.routes = takeTop(&layout.pairs, layout.routes.Height-min(8, layout.routes.Height/2))
 		}
 	}
+	if a.orch.section == sectionAgents && a.orch.followNow {
+		// People leads with the traffic: the heat map beside the roster and
+		// the busiest pairs under it. Who may send what is on Routes, the
+		// day's shifts on Rules.
+		if layout.timeline.Height+layout.pairs.Height >= 6 && layout.deck.Width >= 56 {
+			if layout.pairs.Y != layout.timeline.Bottom() {
+				layout.pairs = layout.timeline
+			} else {
+				layout.pairs.Y, layout.pairs.Height = layout.timeline.Y, layout.timeline.Height+layout.pairs.Height
+			}
+			layout.timeline = tui.Rect{}
+			a.paintHotPairs(buffer, layout.routes, false)
+			layout.routes = tui.Rect{}
+		}
+	}
 	a.paintSenderList(buffer, layout.routes)
-	a.paintHotPairs(buffer, layout.pairs, false)
+	if layout.pairs.Height >= 6 && layout.pairs.Width >= 56 {
+		a.paintTalkHeat(buffer, layout.pairs)
+	} else {
+		a.paintHotPairs(buffer, layout.pairs, false)
+	}
 	if a.orch.onPage(deckJobs) {
 		a.paintJobHistory(buffer, layout.timeline)
 	} else {
 		a.paintShiftPreview(buffer, layout.timeline)
 	}
 	a.paintPatterns(buffer, layout.patterns)
-	a.paintRoutingMetrics(buffer, layout.metrics)
+	if layout.metrics.Height > 5 {
+		a.paintActivityHero(buffer, layout.metrics)
+	} else {
+		a.paintRoutingMetrics(buffer, layout.metrics)
+	}
 	if a.showImpact() {
 		a.paintSettlements(buffer, layout)
 	} else if a.orch.section == sectionChart {

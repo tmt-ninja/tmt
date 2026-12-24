@@ -54,6 +54,9 @@ func TestReminderLocalAuthority(t *testing.T) {
 	})
 }
 
+// Every boundary is started twice. A start that runs out of time gives no
+// reminder and logs why; the next start of that boundary then owes it. One start
+// is forced out of time, and any other may be late on a slow machine.
 func TestReminderCompactProcess(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
 		t.Run(provider, func(t *testing.T) {
@@ -100,28 +103,48 @@ func TestReminderCompactProcess(t *testing.T) {
 					marker = `{"type":"compacted","payload":{}}`
 				}
 				const n = 20
+				// The first start of a boundary: its write outlasts any limit.
+				const forced = 5
+				root := home.Root{Dir: w.root}
+				checkpoints, logged := map[string]func(){}, make([]int, 2*n+4)
+				at := func(i int, m map[string]any, before func()) map[string]any {
+					checkpoint := filepath.Join(sandbox, fmt.Sprintf("step-%d", i))
+					m["checkpoint"] = checkpoint
+					checkpoints[checkpoint] = func() {
+						logged[i] = len(compactOmissions(t, root))
+						before()
+					}
+					return m
+				}
 				// No path is a valid hook too. It must survive a process retry.
-				steps := []map[string]any{step("startup"), step("compact"), step("compact")}
-				checkpoints := map[string]func(){}
+				steps := []map[string]any{step("startup"), at(1, step("compact"), func() {}), at(2, step("compact"), func() {})}
 				var transcript string
 				// Replay identical stdin in a fresh hook process after unrelated
 				// transcript growth, then compact again in the same session.
 				for i := range 2 * n {
 					m := step("compact")
 					m["input"].(map[string]any)["transcript_path"] = path
-					checkpoint := filepath.Join(sandbox, fmt.Sprintf("boundary-%d", i))
-					m["checkpoint"] = checkpoint
-					checkpoints[checkpoint] = func() {
+					steps = append(steps, at(len(steps), m, func() {
 						if i%2 == 0 {
 							transcript += marker + "\n"
 						} else {
 							transcript += `{"type":"progress","payload":{"type":"compacted","subtype":"compact_boundary"}}` + "\n"
 						}
 						writeFixture(t, path, transcript)
-					}
-					steps = append(steps, m)
+						switch i + 3 {
+						case forced:
+							// Each new record advances the change cursor. Other writes of
+							// the hook do too, but add no record.
+							records := len(w.rows("SELECT event_id FROM digest_rule_events"))
+							w.mutate("CREATE VIEW endless AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n) SELECT i FROM n",
+								fmt.Sprintf(`CREATE TRIGGER late_reminder AFTER UPDATE ON change_cursor
+									WHEN (SELECT count(*) FROM digest_rule_events) > %d BEGIN SELECT count(*) FROM endless; END`, records))
+						case forced + 1:
+							w.mutate("DROP TRIGGER late_reminder", "DROP VIEW endless")
+						}
+					}))
 				}
-				steps = append(steps, step("startup"))
+				steps = append(steps, at(len(steps), step("startup"), func() {}))
 				scenario, report := p.writeScenario("compact", steps)
 				results := p.launch(dir, report, checkpoints, w.executable, "run", "--no-channel", "--save", "Rule Reader", p.runtime[provider], w.executable, scenario, report)
 				requireCleanResults(t, results, len(steps))
@@ -129,6 +152,8 @@ func TestReminderCompactProcess(t *testing.T) {
 					t.Fatal(status)
 				}
 				var samples []float64
+				omissions := compactOmissions(t, root)
+				owed, given := false, 0
 				for i, r := range results {
 					text := hookContext(t, r.Stdout)
 					const line = "Reminder: Check the inbox."
@@ -138,30 +163,44 @@ func TestReminderCompactProcess(t *testing.T) {
 						}
 						continue
 					}
-					if i%2 == 0 {
-						if strings.Contains(text, line) || !strings.Contains(text, "Context was compacted.") {
-							t.Fatalf("retry %d duplicated reminder or lost notes", i)
-						}
-						continue
+					if i%2 == 1 {
+						owed = true
 					}
-					if len(text) > hookContextLimit || strings.Contains(text, "XXXX") || strings.Count(text, line) != 1 || strings.Index(text, "Context was compacted.") < 0 || strings.Index(text, line) < strings.Index(text, "Context was compacted.") || r.ElapsedMs == nil {
-						t.Fatalf("step %d context %q, omissions %+v", i, text, compactOmissions(t, home.Root{Dir: w.root}))
+					why := omissions[logged[i]:logged[i+1]]
+					count, notes := strings.Count(text, line), strings.Index(text, "Context was compacted.")
+					if len(text) > hookContextLimit || strings.Contains(text, "XXXX") || notes < 0 || r.ElapsedMs == nil ||
+						count > 1 || count == 1 && (!owed || strings.Index(text, line) < notes) {
+						t.Fatalf("step %d, owed %t: context %q, omissions %+v", i, owed, text, why)
 					}
-					if i > 2 {
+					if count == 0 && owed && (len(why) != 1 || why[0].Reason != "deadline") {
+						t.Fatalf("step %d lost its reminder without running out of time: %q, omissions %+v", i, text, why)
+					}
+					if i == forced && count != 0 {
+						t.Fatalf("the forced time-out gave %q", text)
+					}
+					if count == 1 {
+						owed = false
+						given++
+					}
+					if i%2 == 1 && i > 2 {
 						samples = append(samples, *r.ElapsedMs)
 					}
 				}
+				if given == 0 {
+					t.Fatalf("no start gave its reminder in time: %+v", omissions)
+				}
 				slices.Sort(samples)
 				p95 := samples[n*95/100-1]
-				t.Logf("%s n=%d p95=%.2fms", provider, n, p95)
+				t.Logf("%s n=%d given=%d p95=%.2fms", provider, n, given, p95)
 				if p95 >= float64((hookBudget - hookParentReserve).Milliseconds()) {
 					t.Fatal("hook budget exceeded")
 				}
-				if got := len(w.rows("SELECT DISTINCT json_extract(evidence,'$.hookEvent') FROM digest_rule_events WHERE json_extract(evidence,'$.hookEvent') LIKE 'boundary:%'")); got != n {
-					t.Fatalf("got %d distinct transcript boundaries, want %d", got, n)
+				// Each given reminder has its own boundary; the one without a path has none.
+				if got := len(w.rows("SELECT DISTINCT json_extract(evidence,'$.hookEvent') FROM digest_rule_events")); got != given {
+					t.Fatalf("got %d distinct compactions, want %d", got, given)
 				}
 				for _, outcome := range []string{"injected", "no_space"} {
-					if got := len(w.rows("SELECT event_id FROM digest_rule_events WHERE outcome='" + outcome + "'")); got != n+1 {
+					if got := len(w.rows("SELECT event_id FROM digest_rule_events WHERE outcome='" + outcome + "'")); got != given {
 						t.Fatalf("%s count %d", outcome, got)
 					}
 				}

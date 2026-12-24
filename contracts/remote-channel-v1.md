@@ -1640,6 +1640,12 @@ capture. Remote's generated minimum-CLI declaration requires the published Core
 support for UUID-only capture. Remote provides no compatibility fallback for an
 unsupported Core.
 
+Optional row `person: true` forwards Core's [list person mark](identity-status-v1.md#list-person-mark);
+the key is absent, never false or null, on every other row. The row stays in the list, under the same
+grant filtering as any other, so that a client can name the person; a client offering agents to ask
+leaves marked rows out. The mark changes no permission. A client from before it ignores the key, and
+a list without it, from an older owner, marks nobody.
+
 Optional `runningDriver` uses Core's [List runtime driver](identity-status-v1.md#list-runtime-driver)
 provenance. Remote forwards only nonempty strings of at most 32 bytes in `[a-z0-9-]`; otherwise
 it omits the key, never null. The SDK recognizes exactly `claude` and `codex`; unknown values
@@ -1704,7 +1710,7 @@ Its `RemoteOperations` interface has `listAgents():Promise<RemoteAgent[]>`,
 `send({operationId,agentId,message}):Promise<SendState>`, read-only
 `operation(operationId):Promise<SendState>` and `result(requestId):Promise<ResultState>`.
 `RemoteAgent` contains `id`, `name`, `presence`, optional core-owned `delivery` forwarded unchanged,
-optional `runningDriver` (`claude` | `codex`), `activity` and `observedAtMs` (see above for provenance/decoding).
+optional `person` (`true`), `runningDriver` (`claude` | `codex`), `activity` and `observedAtMs` (see above for provenance/decoding).
 Send/operation use SendState; result uses ResultState as defined below. No
 selection/URL/title/note fields are reformatted: they are already inside the caller's frozen
 message. The caller owns durable operation IDs and intent; the SDK stores no dispatch bytes in

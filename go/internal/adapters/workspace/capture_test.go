@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -293,5 +294,46 @@ func TestWorkspaceCommandRefreshContenderSkipsAndThenSeesTheCommittedTimestamp(t
 	at = now
 	if published, err := captureTmuxEvent(t.Context(), root, socket, &at, refused); published || err != nil {
 		t.Fatalf("refresh at the committed timestamp: published=%v err=%v", published, err)
+	}
+}
+
+// The older release saved a moment ago, so an ordinary capture would not be
+// due. The save after an upgrade is taken anyway, and names a host it missed.
+func TestCaptureAfterUpgradeSavesAtOnceAndNamesWhatItMissed(t *testing.T) {
+	root, socket, store := namedFixture(t)
+	if got := CaptureAfterUpgrade(t.Context(), home.Root{Dir: filepath.Join(root.Dir, "absent")}, 0, nil); got != nil {
+		t.Fatalf("without a saved workspace = %q", got)
+	}
+	body := snapshotFixture(t, socket, 1, 1)
+	if err := os.WriteFile(filepath.Join(store, "latest.json"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := DecodeSnapshot(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failure error
+	capture := func(context.Context, SnapshotServer) (Snapshot, error) {
+		changed := previous
+		changed.CapturedAtMs = 11
+		changed.Windows = append([]SnapshotWindow(nil), previous.Windows...)
+		changed.Windows[0].Name = "after the upgrade"
+		return changed, failure
+	}
+	if _, err := CaptureRecorded(t.Context(), root, 100, func(context.Context, SnapshotServer) (Snapshot, error) { return previous, nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		failure error
+		want    []string
+	}{{errors.New("tmux did not answer"), []string{"tmux " + socket}}, {ErrCaptureServerNotCurrent, nil}, {nil, nil}} {
+		failure = step.failure
+		if got := CaptureAfterUpgrade(t.Context(), root, 101, capture); !slices.Equal(got, step.want) {
+			t.Fatalf("after %v: not saved = %q, want %q", step.failure, got, step.want)
+		}
+	}
+	saved, err := Acquire(root, socket, "", "")
+	if err != nil || saved.Snapshot.Windows[0].Name != "after the upgrade" {
+		t.Fatalf("saved = %+v, %v", saved.Snapshot, err)
 	}
 }

@@ -33,10 +33,20 @@ case "$1:$2:$3" in
         if [ -e "$root/user" ]; then cat "$root/user"; else
           printf '%s\n' '{"error":{"code":"USER_NAME_UNAVAILABLE","message":"no name"}}'; exit 1
         fi ;;
+      *'"storage.root"'*) printf '{"dataRoot":"%s/data"}\n' "$root" ;;
+      *'"orchestration.read"'*) printf '%s\n' '{"configurationRevision":1,"leads":[]}' ;;
+      *'"phase":"preview"'*) printf '%s\n' '{"schemaVersion":1,"previewAtMs":9,"previewDigest":"d","requiresConsent":true,"configurationRevision":1,"mutation":{"kind":"leads.set","identityIds":['"$(cat "$root/leads")"']}}' ;;
+      *'"phase":"apply"'*) printf '%s\n' '{"schemaVersion":1,"requiresConsent":false,"configurationRevision":2,"changed":true,"preview":{"schemaVersion":1,"previewAtMs":9,"previewDigest":"d","requiresConsent":true,"configurationRevision":1,"mutation":{"kind":"leads.set","identityIds":['"$(cat "$root/leads")"']}}}' ;;
       *) cat "$root/roster" ;;
     esac ;;
+  whoami:*) printf '%s\n' '{"bound":false}' ;;
+  room:list:*) printf '%s\n' '{"rooms":[{"id":"room","name":"squad-p"}]}' ;;
   ls:*) printf '%s\n' '{"identities":[]}' ;;
-  identity:show:*) printf '{"identity":{"id":"%s","name":"%s","lifetime":"saved"}}\n' "$3" "$3" ;;
+  config:*) printf '{"paths":{"global":"%s"}}\n' "$root/config.toml" ;;
+  room:show:*) cat "$root/room" ;;
+  identity:show:*)
+    lifetime=saved; [ -e "$root/$3-temporary" ] && lifetime=temporary
+    printf '{"identity":{"id":"%s","name":"%s","lifetime":"%s"}}\n' "$3" "$3" "$lifetime" ;;
   identity:meta:list) cat "$root/$5-metadata" ;;
   identity:meta:set)
     if [ -e "$root/fail-$7" ]; then
@@ -144,7 +154,7 @@ func TestTheUserCannotJoinAndOthersStillDo(t *testing.T) {
 		t.Fatal(calls)
 	}
 	failures := membershipFailures("add", outcome.Document)
-	if len(failures) != 1 || failures[0][0] != "Could not add ben: 'ben' is you (Core's user.name), not an agent. Set another name with tmt ops squad me <name> first." {
+	if len(failures) != 1 || failures[0][0] != "ben was not added. 'ben' is your own name, not an agent. To use this name for an agent, choose another for yourself: tmt ops squad me <name>" {
 		t.Fatal(failures)
 	}
 	if text := membershipText("add", outcome.Document, plain); text != "✓ Added worker to squad p (state working)\n" {
@@ -162,35 +172,37 @@ func cappedMetadata(role string) *Object {
 
 func TestSelectingAndClearingLeadsChangeOnlyMarkers(t *testing.T) {
 	f := newMemberFixture(t, rosterMember("sol", Obj("squad.p.role", "lead")), rosterMember("rin", Obj("squad.p.role", "reviews every merge")))
-	outcome, err := SetLead(f.core, f.squad, ptr("rin"))
+	os.WriteFile(filepath.Join(f.root, "leads"), []byte(`"rin"`), 0o600)
+	outcome, err := SetLead(f.core, f.squad, ptr("rin"), ConsentGiven, noAnswer())
 	if err != nil || Encode(outcome.Document.Get("replaced")) != `["sol"]` {
-		t.Fatal(err)
+		t.Fatal(err, Encode(outcome.Document))
 	}
 	rin, _ := f.value("rin", "lead.marker")
 	sol, _ := f.value("sol", "lead.marker")
 	if rin != "true" || sol != "false" || strings.Contains(f.calls(), "meta set squad.p.role") || strings.Contains(f.calls(), "meta rm squad.p.role") {
 		t.Fatal(f.calls())
 	}
-	if text := membershipText("lead", outcome.Document, plain); text != "✓ rin leads squad p (replaces sol; sol remains a member)\n" {
+	if text := membershipText("lead", outcome.Document, plain); text != "✓ rin leads squad p (replaces sol; sol remains a member)\nGets a lead's rights: rin\n" {
 		t.Fatalf("%q", text)
 	}
 	g := newMemberFixture(t, rosterMember("sol", Obj("squad.p.role", "lead")), rosterMember("rin", Obj("squad.p.role", "reviewer", "squad.p.lead.marker", "true")), rosterMember("worker", Obj("squad.p.state", "blocked")))
-	cleared, err := SetLead(g.core, g.squad, nil)
+	os.WriteFile(filepath.Join(g.root, "leads"), nil, 0o600)
+	cleared, err := SetLead(g.core, g.squad, nil, ConsentGiven, noAnswer())
 	if err != nil || cleared.Document.Get("lead") != nil || Encode(cleared.Document.Get("replaced")) != `["sol","rin"]` || strings.Contains(g.calls(), "room join") {
 		t.Fatal(err, Encode(cleared.Document))
 	}
-	if text := membershipText("lead", cleared.Document, plain); text != "✓ Squad p has no lead; sol, rin remain members\n" {
+	if text := membershipText("lead", cleared.Document, plain); text != "✓ Squad p has no lead; sol, rin remain members\nEveryone keeps the rights they have.\nNo squad has a lead after this. Only the user can choose the next one.\n" {
 		t.Fatalf("%q", text)
 	}
 }
 
 func TestLeadPreflightRefusesCappedMetadataBeforeWrites(t *testing.T) {
 	f := newMemberFixture(t, rosterMember("sol", cappedMetadata("lead")), rosterMember("rin", Obj("squad.p.role", "reviewer")))
-	if _, err := SetLead(f.core, f.squad, ptr("rin")); err == nil || err.Message != "An identity may have at most 64 metadata entries." || strings.Contains(f.calls(), "meta set") || strings.Contains(f.calls(), "room join") {
+	if _, err := SetLead(f.core, f.squad, ptr("rin"), ConsentGiven, noAnswer()); err == nil || err.Message != "An identity may have at most 64 metadata entries." || strings.Contains(f.calls(), "meta set") || strings.Contains(f.calls(), "room join") {
 		t.Fatal(err)
 	}
 	g := newMemberFixture(t, rosterMember("sol", Obj("squad.p.role", "lead")), rosterMember("rin", cappedMetadata("lead")))
-	if _, err := SetLead(g.core, g.squad, nil); err == nil || err.Code != "IDENTITY_METADATA_INVALID" || strings.Contains(g.calls(), "meta set") {
+	if _, err := SetLead(g.core, g.squad, nil, ConsentGiven, noAnswer()); err == nil || err.Code != "IDENTITY_METADATA_INVALID" || strings.Contains(g.calls(), "meta set") {
 		t.Fatal(err)
 	}
 }

@@ -132,6 +132,8 @@ func roomFailure(err error) *output.Failure {
 			return bindingFailure(state.Code, "Room was not found.", 3)
 		case "ROOM_REVISION_CONFLICT":
 			return bindingFailure(state.Code, "Room changed; refresh before retrying.", 1)
+		case "ROOM_NAME_TAKEN":
+			return bindingFailure(state.Code, "Not saved: a squad with this name already exists. Choose another name.", 1)
 		case "ROOM_IDENTITY_INACTIVE":
 			return bindingFailure(state.Code, "A selected identity is no longer active.", 3)
 		case "ROOM_RETIRED":

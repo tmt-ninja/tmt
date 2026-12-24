@@ -112,8 +112,8 @@ tmt ops squad set <member> pending="approve the token rotation plan"
 tmt ops squad set <member> pending=               # clear it once answered
 tmt ops squad set <member> pr_link=https://github.com/acme/app/pull/412
 tmt ops squad rm <name>                           # leaves the squad; the agent keeps running
-tmt ops squad delete <squad> --print              # review who moves; makes no changes
-tmt ops squad delete <squad> --yes                # move agents to Common pool and retire the room; keep history
+tmt ops squad delete <squad> --print              # review who moves and which jobs lose their owner; makes no changes
+tmt ops squad delete <squad> --yes                # move agents to Common pool, pause their squad jobs and retire the room; keep history
 ```
 
 - `task` describes what the member is doing; `pending` describes what it waits
@@ -127,7 +127,12 @@ tmt ops squad delete <squad> --yes                # move agents to Common pool a
   and clear it when it's resolved: it holds back idle alerts only for four
   times the squad's idle threshold.
 - Field names are `[a-z][a-z0-9_-]*`. Values are one line of at most 1024
-  bytes. `field=` removes a field.
+  bytes. `field=` removes a field. Give each field once.
+- With several squads, `set`, `rm`, `jump`, `open`, `copy` and `digest` use the
+  only squad that has the member. Otherwise pass `--squad`.
+- `rm` of an agent that is not in the squad says so and exits 0. `add` looks
+  for a name that nobody has for at most 1 second, because an agent that is still
+  starting has no name in TMT yet.
 - `set` applies its pairs in order and reports what it applied. After a
   failure, re-run it with the same pairs.
 - `tmt ops squad lead <name>` selects the lead independently of free-text `role`
@@ -135,27 +140,28 @@ tmt ops squad delete <squad> --yes                # move agents to Common pool a
   and selecting a new lead preserves every member's role text and membership.
   `tmt ops squad lead --none` clears leadership. Former leads remain members; use
   `tmt ops squad rm <name>` separately when they should leave.
-  After a successful change, Ops offers to replace Core's global orchestration leads
-  with every active Ops squad lead (at most 256 distinct UUIDs). Core-only leads are
-  shown as removals; nothing is merged or preserved automatically. Interactive CLI
-  use prints Core's preview and asks; `--yes` approves it. JSON/noninteractive use
-  without `--yes` returns the unapplied preview in `coreLeads` (`status: "preview"`,
-  `preview`, `before` and `after`); the squad change is already applied. A confirmed
-  update reports `status: "applied"` with Core's `result`; a declined offer reports
-  `status: "declined"`, and a failure reports `status: "failed"` with `error`
-  (preserving Core's code and message when Core refuses). After a successful squad
-  change, an offered, declined or unavailable publication without `--yes` exits 0;
-  `coreLeads.message` still explains that Core leads were not updated. A failed
-  publication with `--yes` exits nonzero.
-  On the board, Set/clear lead and Create with a lead open a separate Cancel-first
-  confirmation. Declining keeps the squad change. A refusal or conflict says
-  "Squad changed. Core leads not updated" plus Core's message. After an apply refusal,
-  Preview again reads a fresh preview of the same intent; it does not apply. The
-  new preview starts on Cancel. A clipped question offers Cancel only and asks
-  to enlarge the board before publishing.
-  Pending work is never retried automatically. Core decides who may publish; an Ops
-  lead marker alone does not grant Core lead authority. Retired identities need no
-  cleanup: Core excludes them from its effective leads.
+  Any agent may add members and set rows. A lead has rights, so only the user or
+  a current lead changes who leads a squad, also for the first lead of a new one.
+  If you are refused, ask one of them; the refusal names who and the command.
+  The squad and the lead's rights change together or not at all. A refusal, a "no",
+  a missing `--yes` without a terminal, or a TMT that does not answer changes
+  nothing and exits 1. A late failure puts the squad back; if even that fails, the
+  message says what differs and names the repair.
+  The rights go to the leads of all squads (at most 256 agents); anyone else who
+  had them loses them, and the question and result name each one. In JSON,
+  `changed` says whether anything changed, `lead` is who leads now, and
+  `coreLeads.status` is `applied`, `preview` (no `--yes`), `declined` or `failed`,
+  with `message` and, when there is one, the `command` to run.
+  `tmt ops squad ls` and the board mark a lead that is named but has no rights
+  (`squad.leadRights` in JSON) with the repair command. Reading repairs nothing;
+  a current lead or the user runs it. A squad has one lead; an older store that names
+  two shows both, and the next lead change settles it. Of two changes at the same
+  moment one wins and the other changes nothing. `tmt orch leads` lists who has the
+  rights now; `tmt orch leads set` changes only that list, so it first names the squad
+  leads it leaves out.
+  Taking a lead out of its squad with `rm`, a move or `delete` also ends its
+  rights, so the same rule applies. On the board, a change that would touch the
+  rights of other leads asks a second question first.
 - Repeating `tmt ops squad add <name>` reports that the member is already in the
   squad and preserves its state and task. A missing state receives the configured
   initial value.

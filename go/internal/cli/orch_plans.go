@@ -56,7 +56,7 @@ func orchPlanMissingSubcommand() output.Report {
 
 func runOrchPlans(ctx context.Context, root home.Root, selector *string) output.Report {
 	if !orchestration.ValidPlanSelector(selector) {
-		return bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+		return bindingFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	return withOrchStore(ctx, root, func(reader orchStore, now uint64) output.Report {
 		view, failure := orchestration.ReadPlans(ctx, reader, selector, now)

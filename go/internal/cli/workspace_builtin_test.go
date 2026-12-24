@@ -116,7 +116,9 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		t.Fatalf("built-in save did not preserve bytes: %s, %v", got, err)
 	}
 	run(0, "workspace", "show", "archive", "--json")
-	run(0, "workspace", "restore", "--layout-only", "archive", "--json")
+	if raw := run(3, "workspace", "restore", "--layout-only", "archive", "--json"); !bytes.Contains(raw, []byte("restore archive --host pty")) {
+		t.Fatalf("a layout-only restore of the built-in host = %s", raw)
+	}
 	var restored builtinRestoreReport
 	raw = run(0, "workspace", "restore", "--host", "pty", "--fresh", "archive", "--json")
 	if err := json.Unmarshal(raw, &restored); err != nil || !restored.Fresh || restored.Status != "partial" ||

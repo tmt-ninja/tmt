@@ -187,7 +187,7 @@ func TestChannelByPaneReportsATmuxLookupErrorAsCheckDoes(t *testing.T) {
 				func(context.Context, ports.ProcessSpec) (ports.Bounded, error) { return tc.reply, tc.err })}
 			app := application{tmux: func() (tmux.Client, error) { return client, nil },
 				caller: callerSelector{lookup: func(string) (string, bool) { return "", false }}}
-			got, failure := app.channelPaneBinding(t.Context(), nil, "%4")
+			got, failure := app.channelPaneBinding(t.Context(), home.Root{}, nil, "%4")
 			if failure == nil || failure.Code != tc.code || failure.Message != tc.message || failure.Status != tc.status || failure.Suggestion != "" {
 				t.Fatalf("channel = %q, %+v; want %s %q exit %d and no suggestion", got, failure, tc.code, tc.message, tc.status)
 			}

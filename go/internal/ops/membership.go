@@ -1,7 +1,10 @@
 package ops
 
 import (
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
@@ -20,8 +23,15 @@ func done(document *Object) Outcome { return Outcome{document, true} }
 
 type resolved struct{ id, name string }
 
+func agentMissing(name string) *SquadError {
+	return newError("NAME_NOT_FOUND", "No agent is named "+name+". See your agents: tmt ls")
+}
+
 func coreIdentity(core *Core, name string) (resolved, any, *SquadError) {
 	shown, err := core.JSON("identity", "show", name)
+	if err != nil && err.Code == "NAME_NOT_FOUND" {
+		return resolved{}, nil, agentMissing(name)
+	}
 	if err != nil {
 		return resolved{}, nil, err
 	}
@@ -92,13 +102,21 @@ func InitSquad(core *Core, name string, me *string) (Outcome, *SquadError) {
 	created := false
 	shown, err := core.JSON("room", "show", room)
 	if err != nil {
+		if err.Code == "ROOM_AMBIGUOUS" {
+			return Outcome{}, squadTwice(core, name)
+		}
 		if err.Code != "ROOM_NOT_FOUND" {
 			return Outcome{}, err
 		}
-		if shown, err = core.JSON("room", "create", room); err != nil {
+		shown, err = core.JSON("room", "create", room)
+		created = err == nil
+		// Another command created it since the look above.
+		if err != nil && err.Code == "ROOM_NAME_TAKEN" {
+			shown, err = core.JSON("room", "show", room)
+		}
+		if err != nil {
 			return Outcome{}, err
 		}
-		created = true
 	}
 	return done(Obj("squad", Obj("name", name, "roomId", Path(shown, "room", "id")), "created", created, "me", chosen)), nil
 }
@@ -131,8 +149,52 @@ func MeCommand(core *Core, name *string) (Outcome, *SquadError) {
 
 func errorObject(err *SquadError) *Object { return Obj("code", err.Code, "message", err.Message) }
 
+// startWait is how long an add looks again for a name that nobody has. TMT
+// records a name only when tmt run binds the agent, so it cannot tell an agent
+// that is still starting from a name that is wrong.
+const startWait = time.Second
+
+// startingIdentity is coreIdentity for a name that may appear in a moment.
+func startingIdentity(core *Core, name string, deadline time.Time) (resolved, any, *SquadError) {
+	member, record, err := coreIdentity(core, name)
+	for err != nil && err.Code == "NAME_NOT_FOUND" && time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+		member, record, err = coreIdentity(core, name)
+	}
+	return member, record, err
+}
+
+// squadGivenAsAgent corrects "squad add <squad> <agent>".
+func squadGivenAsAgent(core *Core, names []string) *SquadError {
+	if !slices.ContainsFunc(names, validSquadName) {
+		return nil
+	}
+	squads, err := ListSquads(core)
+	if err != nil {
+		return nil // only a better message; the add itself reports the failure
+	}
+	for i, name := range names {
+		if !slices.ContainsFunc(squads, func(s Squad) bool { return s.Name == name }) {
+			continue
+		}
+		if _, _, err := coreIdentity(core, name); err == nil || err.Code != "NAME_NOT_FOUND" {
+			continue
+		}
+		agents := "<agent>"
+		if rest := slices.Delete(slices.Clone(names), i, i+1); len(rest) != 0 {
+			agents = ShellLine(rest)
+		}
+		return newError("NAME_NOT_FOUND", name+" is a squad, not an agent. Nobody was added. To add to it: tmt ops squad add "+agents+" --squad "+name)
+	}
+	return nil
+}
+
 // AddMembers joins identities to the squad, giving new members the layout's first state.
 func AddMembers(core *Core, squad *Squad, layout Layout, names []string) (Outcome, *SquadError) {
+	if err := squadGivenAsAgent(core, names); err != nil {
+		return Outcome{}, err
+	}
+	deadline := time.Now().Add(startWait)
 	stateKey, err := squad.Key("state")
 	if err != nil {
 		return Outcome{}, err
@@ -153,12 +215,12 @@ func AddMembers(core *Core, squad *Squad, layout Layout, names []string) (Outcom
 	var results []any
 	for _, name := range names {
 		result, err := func() (*Object, *SquadError) {
-			member, _, err := coreIdentity(core, name)
+			member, _, err := startingIdentity(core, name, deadline)
 			if err != nil {
 				return nil, err
 			}
 			if user != nil && user.ID == member.id {
-				return nil, hintedError("SQUAD_MEMBER_IS_USER", "'"+member.name+"' is you (Core's user.name), not an agent.", " ", "Set another name with tmt ops squad me <name> first.")
+				return nil, hintedError("SQUAD_MEMBER_IS_USER", "'"+member.name+"' is your own name, not an agent.", " ", "To use this name for an agent, choose another for yourself: tmt ops squad me <name>")
 			}
 			current, err := memberFields(core, squad, member.id)
 			if err != nil {
@@ -197,7 +259,30 @@ func AddMembers(core *Core, squad *Squad, layout Layout, names []string) (Outcom
 		}
 		results = append(results, result)
 	}
-	return Outcome{Obj("squad", squad.Name, "results", results), complete}, nil
+	document := Obj("squad", squad.Name, "results", results)
+	if !complete {
+		document.Set("error", addFailure(results))
+	}
+	return Outcome{document, complete}, nil
+}
+
+// addFailure is the top-level error every failed command has: the first
+// refusal, and how many agents were not added.
+func addFailure(results []any) *Object {
+	var first *Object
+	failed := 0
+	for _, result := range results {
+		if refusal, ok := Path(result, "error").(*Object); ok {
+			if failed++; first == nil {
+				first = refusal
+			}
+		}
+	}
+	message, _ := Str(first.Get("message"))
+	if failed > 1 {
+		message += " (" + strconv.Itoa(failed) + " agents were not added; see results.)"
+	}
+	return Obj("code", first.Get("code"), "message", message)
 }
 
 type fieldChange struct {
@@ -208,7 +293,7 @@ type fieldChange struct {
 func parseFieldChange(squad *Squad, pair string) (fieldChange, *SquadError) {
 	field, value, ok := strings.Cut(pair, "=")
 	if !ok {
-		return fieldChange{}, newError("SQUAD_FIELD_INVALID", "Expected field=value, got '"+pair+"'.")
+		return fieldChange{}, newError("SQUAD_FIELD_INVALID", "Use field=value, for example task=\"Fix the login\". Got "+pair+".")
 	}
 	key, err := squad.Key(field)
 	if err != nil {
@@ -235,6 +320,9 @@ func SetFields(core *Core, squad *Squad, name string, pairs []string) (Outcome, 
 		if err != nil {
 			return Outcome{}, err
 		}
+		if slices.ContainsFunc(changes, func(c fieldChange) bool { return c.key == change.key }) {
+			return Outcome{}, newError("SQUAD_FIELD_INVALID", "Nothing was set: "+fieldName(change.key)+" is given twice. Give each field once.")
+		}
 		changes = append(changes, change)
 	}
 	member, _, err := coreIdentity(core, name)
@@ -253,7 +341,7 @@ func SetFields(core *Core, squad *Squad, name string, pairs []string) (Outcome, 
 		}
 	}
 	if existing == nil {
-		return Outcome{}, newError("SQUAD_NOT_MEMBER", "'"+member.name+"' is not in squad "+squad.Name+"; add it first.")
+		return Outcome{}, newError("SQUAD_NOT_MEMBER", "'"+member.name+"' is not in squad "+squad.Name+". Add it first: tmt ops squad add "+ShellWord(member.name)+" --squad "+squad.Name)
 	}
 	role, err := squad.Key("role")
 	if err != nil {
@@ -271,7 +359,7 @@ func SetFields(core *Core, squad *Squad, name string, pairs []string) (Outcome, 
 			return Outcome{}, err
 		}
 	}
-	applied := []any{}
+	applied, cleared := []any{}, []any{}
 	for index, change := range changes {
 		var err *SquadError
 		if change.clear {
@@ -285,11 +373,14 @@ func SetFields(core *Core, squad *Squad, name string, pairs []string) (Outcome, 
 				rest = append(rest, pair)
 			}
 			return Outcome{Obj("squad", squad.Name, "member", member.name, "applied", applied,
-				"failed", Obj("key", change.key, "error", errorObject(err)), "notAttempted", rest), false}, nil
+				"cleared", cleared, "failed", Obj("key", change.key, "error", errorObject(err)), "notAttempted", rest), false}, nil
 		}
 		applied = append(applied, change.key)
+		if change.clear {
+			cleared = append(cleared, change.key)
+		}
 	}
-	return done(Obj("squad", squad.Name, "member", member.name, "applied", applied)), nil
+	return done(Obj("squad", squad.Name, "member", member.name, "applied", applied, "cleared", cleared)), nil
 }
 
 func fieldName(key string) string {
@@ -379,6 +470,13 @@ func membershipText(command string, document any, term clistyle.Terminal) string
 		}
 		return b.String()
 	case "rm":
+		if member, ok := Str(Path(document, "notMember", "name")); ok && Path(document, "failed") == nil {
+			left := ""
+			if cleared := joinStrings(Path(document, "cleared"), fieldName); cleared != "" {
+				left = " Its old " + cleared + " there is cleared."
+			}
+			return clistyle.Escape(member) + " is not in squad " + text("squad") + ", so there was nothing to remove." + left + "\n"
+		}
 		if Path(document, "removed") == nil {
 			return ""
 		}
@@ -388,11 +486,20 @@ func membershipText(command string, document any, term clistyle.Terminal) string
 		}
 		return doneLine(term, "Removed "+text("removed", "name")+" from squad "+text("squad")+suffix)
 	case "set":
-		applied := joinStrings(Path(document, "applied"), fieldName)
-		if applied == "" {
+		keys, _ := Arr(Path(document, "applied"))
+		cleared, _ := Arr(Path(document, "cleared"))
+		set := slices.DeleteFunc(slices.Clone(keys), func(key any) bool { return slices.Contains(cleared, key) })
+		var parts []string
+		if names := joinStrings(set, fieldName); names != "" {
+			parts = append(parts, "Set "+names)
+		}
+		if names := joinStrings(cleared, fieldName); names != "" {
+			parts = append(parts, "Cleared "+names)
+		}
+		if len(parts) == 0 {
 			return ""
 		}
-		return doneLine(term, "Set "+applied+" on "+text("member"))
+		return doneLine(term, strings.Join(parts, "; ")+" on "+text("member"))
 	}
 	return ""
 }
@@ -403,16 +510,20 @@ func membershipFailures(command string, document any) [][2]string {
 	var failures [][2]string
 	switch command {
 	case "lead":
-		if status, _ := Str(Path(document, "coreLeads", "status")); status == "failed" {
-			message, _ := publicationMessage(Path(document, "coreLeads"))
-			failures = append(failures, [2]string{message, ""})
+		if status, _ := Str(Path(document, "coreLeads", "status")); status != "" && status != "applied" {
+			message, _ := Str(Path(document, "coreLeads", "message"))
+			hint, _ := Str(Path(document, "coreLeads", "command"))
+			if hint != "" {
+				message = strings.TrimSuffix(message, ": "+hint)
+			}
+			failures = append(failures, [2]string{message, hint})
 		}
 	case "add":
 		results, _ := Arr(Path(document, "results"))
 		for _, result := range results {
 			if object := result.(*Object); object.Has("error") {
 				name, _ := Str(object.Get("name"))
-				failures = append(failures, [2]string{"Could not add " + name + ": " + message(object.Get("error")), ""})
+				failures = append(failures, [2]string{name + " was not added. " + message(object.Get("error")), ""})
 			}
 		}
 	case "rename":
@@ -463,18 +574,22 @@ func membershipFailures(command string, document any) [][2]string {
 
 func leadText(document any, term clistyle.Terminal) string {
 	object, _ := document.(*Object)
-	if publication := object.Get("coreLeads"); publication != nil {
-		squad := object.Clone()
-		squad.Remove("coreLeads")
-		output := leadText(squad, term)
-		if preview, err := leadsPreviewFrom(publication); err == nil {
-			output += preview.Text() + "\n"
-		} else if status, _ := Str(Path(publication, "status")); status != "failed" {
-			if message, ok := publicationMessage(publication); ok {
-				output += message + "\n"
-			}
+	rights := ""
+	switch publication := object.Get("coreLeads"); Path(publication, "status") {
+	case "applied":
+		message, _ := Str(Path(publication, "message"))
+		rights = message + "\n"
+		if note := savedNote(object); note != "" {
+			rights += note + "\n"
 		}
-		return output
+	case "preview":
+		preview, err := leadsPreviewFrom(publication)
+		if err != nil {
+			return ""
+		}
+		return preview.Text() + "\n"
+	default:
+		return ""
 	}
 	text := func(path ...string) string { s, _ := Str(Path(document, path...)); return s }
 	replacedList, _ := Arr(object.Get("replaced"))
@@ -488,13 +603,13 @@ func leadText(document any, term clistyle.Terminal) string {
 		retained = "; " + replaced + " remain members"
 	}
 	if object.Get("lead") == nil {
-		return doneLine(term, "Squad "+text("squad")+" has no lead"+retained)
+		return doneLine(term, "Squad "+text("squad")+" has no lead"+retained) + rights
 	}
 	suffix := ""
 	if replaced != "" {
 		suffix = " (replaces " + replaced + retained + ")"
 	}
-	return doneLine(term, text("lead", "name")+" leads squad "+text("squad")+suffix)
+	return doneLine(term, text("lead", "name")+" leads squad "+text("squad")+suffix) + rights
 }
 
 // RemoveMember pauses the member's timers, leaves the room, and clears its squad fields.
@@ -503,7 +618,27 @@ func RemoveMember(core *Core, squad *Squad, name string) (Outcome, *SquadError) 
 	if err != nil {
 		return Outcome{}, err
 	}
+	roster, _, err := squad.RosterSnapshot(core, false)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if !slices.ContainsFunc(roster, func(m *Member) bool { return m.ID == member.id }) {
+		// An earlier removal may have stopped before its fields were cleared.
+		document := Obj("squad", squad.Name, "removed", nil, "cleared", []any{}, "pausedTimers", []any{},
+			"notMember", Obj("id", member.id, "name", member.name))
+		return clearSquadFields(core, squad, member, document), nil
+	}
+	stepDown, err := planStepDown(core, squad, member, "take "+member.name+", the lead, out of "+squad.Name,
+		ShellLine([]string{"tmt", "ops", "squad", "rm", member.name, "--squad", squad.Name}))
+	if err != nil {
+		return Outcome{}, err
+	}
 	paused, _, leaveErr, err := withDeparturePause(core, squad.RoomID, member.id, func() (any, *SquadError) {
+		if stepDown != nil {
+			if _, _, err := stepDown.apply(core); err != nil {
+				return nil, err
+			}
+		}
 		return core.JSON("room", "leave", squad.RoomID, "--identity", member.id)
 	})
 	if err != nil {
@@ -514,12 +649,16 @@ func RemoveMember(core *Core, squad *Squad, name string) (Outcome, *SquadError) 
 
 // finishRemove reports a leave and clears the member's squad fields after it.
 func finishRemove(core *Core, squad *Squad, member resolved, paused []any, leaveErr *SquadError) Outcome {
-	cleared := []any{}
-	document := Obj("squad", squad.Name, "removed", nil, "cleared", cleared, "pausedTimers", paused)
+	document := Obj("squad", squad.Name, "removed", nil, "cleared", []any{}, "pausedTimers", paused)
 	if leaveErr != nil {
 		return removalFailed(document, "membership", leaveErr)
 	}
 	document.Set("removed", Obj("id", member.id, "name", member.name))
+	return clearSquadFields(core, squad, member, document)
+}
+
+func clearSquadFields(core *Core, squad *Squad, member resolved, document *Object) Outcome {
+	cleared := []any{}
 	fields, err := memberFields(core, squad, member.id)
 	if err != nil {
 		return removalFailed(document, "metadata read", err)

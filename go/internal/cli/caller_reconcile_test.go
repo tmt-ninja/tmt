@@ -26,9 +26,8 @@ func (s reconcileTestStore) Write(_ context.Context, fn func(ports.StoreTx) erro
 }
 
 // Native binding::pane_presence commits its reconciliation in its own binding
-// transaction before identity_context answers: a marker-mismatched saved
-// binding is detached even though the command then refuses
-// (TestUnverifiedRoleProcess); an active one is touched; an explicit
+// transaction before identity_context answers: a marker-mismatched binding is
+// kept though the command then refuses, an active one is touched; an explicit
 // selector reconciles nothing.
 func TestImplicitCallerReconcilesItsPaneBeforeTheCommand(t *testing.T) {
 	server := core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/private/server", PID: 3, StartTime: "1"}
@@ -41,7 +40,7 @@ func TestImplicitCallerReconcilesItsPaneBeforeTheCommand(t *testing.T) {
 		explicit bool
 		want     []string
 	}{
-		{name: "marker mismatch detaches before refusing", marker: "rewritten", want: []string{"write", "detach", "read"}},
+		{name: "marker mismatch keeps the binding", marker: "rewritten", want: []string{"write", "read"}},
 		{name: "active binding is touched", marker: "bound", want: []string{"write", "touch", "read"}},
 		{name: "explicit selector reconciles nothing", marker: "rewritten", explicit: true, want: []string{"read"}},
 	} {

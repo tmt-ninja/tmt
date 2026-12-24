@@ -57,7 +57,7 @@ func TestJobWritePreviewUsesNativeDigestAndRetainsExactMessage(t *testing.T) {
 		t.Fatalf("published after fence changed: writes=%+v failure=%+v", store.writes, failure)
 	}
 	store.fence.Revision = 0
-	store.rejected = &core.RequestFailure{Code: "ORCH_CONFLICT", Message: "Job or policy changed. Preview again before saving.", Status: 5}
+	store.rejected = &core.RequestFailure{Code: "ORCH_CONFLICT", Message: "Not saved: the job or the settings changed at the same moment. Run the command again.", Status: 5}
 	_, failure = ApplyJobWrite(t.Context(), store, nil, query.Mutation, preview.Approval(), nil, at+100)
 	if failure != store.rejected || len(store.writes) != 1 || store.writes[0].Expected.Revision != 0 || store.writes[0].Expected.Query.JobID != nil ||
 		store.writes[0].Definition == nil || store.writes[0].Definition.Message != preview.After.Message {

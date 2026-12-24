@@ -34,7 +34,8 @@ type LineChannelOptions struct {
 	CloseInput bool
 }
 
-const readChunk = 8192
+// readChunk is a full pipe, so a large frame takes few reads.
+const readChunk = 64 << 10
 
 func ioFailure(cause error) *Error {
 	return &Error{Kind: FailureIO, Phase: PhaseCommunicate, Cause: cause}

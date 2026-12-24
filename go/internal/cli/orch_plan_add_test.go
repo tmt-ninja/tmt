@@ -155,11 +155,11 @@ func TestOrchPlanAddNamesTheInvalidInput(t *testing.T) {
 		position                      position
 		text                          string
 	}{
-		{"empty file", "", "", "empty", position{1, 1}, "line 1, column 1: the plan is empty"},
-		{"blank file", " \n\t\n", "", "empty", position{1, 1}, "line 1, column 1: the plan is empty"},
+		{"empty file", "", "", "empty", position{1, 1}, "line 1, column 1: the file is empty"},
+		{"blank file", " \n\t\n", "", "empty", position{1, 1}, "line 1, column 1: the file is empty"},
 		{"invalid JSON", "{\n  \"name\": \"雪\", oops}", "", "invalid-json", position{2, 16}, "line 2, column 16: the text is not valid JSON"},
 		{"cut short", "{\n\"name\":", "", "invalid-json", position{2, 8}, "line 2, column 8: the JSON ends too early"},
-		{"second document", base + "\n {}", "", "invalid-json", position{2, 2}, "line 2, column 2: expected the end of the plan"},
+		{"second document", base + "\n {}", "", "invalid-json", position{2, 2}, "line 2, column 2: expected the end of the file"},
 		{"not an object", "[]", "plan", "wrong-type", position{}, "plan must be a JSON object"},
 		{"unknown", edit(`"enabled"`, `"color":1,"enabled"`), "color", "unknown", position{}, "color is not a known field here"},
 		{"nested unknown", edit(`{"kind":"all"}`, `{"kind":"all","x":1}`), "targets[0].x", "unknown", position{}, "targets[0].x is not a known field here"},
@@ -243,9 +243,9 @@ func TestOrchPlanAddConsent(t *testing.T) {
 		output       string
 		plans        []string
 	}{
-		{"approved", "y\n", false, "Orchestration saved", []string{"Quiet"}},
+		{"approved", "y\n", false, "Saved.", []string{"Quiet"}},
 		{"cancelled", "n\n", false, "Not saved.", nil},
-		{"plans changed meanwhile", "y\n", true, "Preview again before saving", []string{"Rival"}},
+		{"plans changed meanwhile", "y\n", true, "Not saved: the settings changed at the same moment", []string{"Rival"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newOrchPlanWorld(t)
@@ -334,7 +334,7 @@ func TestOrchPlanAddConsent(t *testing.T) {
 	before := w.stored()
 	var stdout, stderr bytes.Buffer
 	if status := w.cli.run(t.Context(), []string{"orch", "plan", "add", "--file", w.file}, &stdout, &stderr); status != 0 ||
-		!strings.Contains(stdout.String(), "Plan preview") || stderr.Len() != 0 || w.stored() != before {
+		!strings.Contains(stdout.String(), "New plan from "+w.file+". Nothing changes for anybody right now.") || stderr.String() != "Not saved. To do it, run the same command again with --yes.\n" || w.stored() != before {
 		t.Fatalf("denied write = %d %q %q, store %s, before %s", status, &stdout, &stderr, w.stored(), before)
 	}
 }

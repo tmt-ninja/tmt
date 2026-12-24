@@ -205,6 +205,8 @@ func restoreSplits(cell layoutCell, splits []restoreSplit) []restoreSplit {
 type PreparedLayout struct {
 	document Document
 	windows  []restoreWindow
+	// Progress, when set, hears each member's result as soon as it is known.
+	Progress func(name, message string)
 }
 
 // PrepareLayout validates all geometry before any host observation or effect.

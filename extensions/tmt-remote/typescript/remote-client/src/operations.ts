@@ -83,6 +83,8 @@ export interface RemoteAgent {
   id: string;
   name: string;
   presence: 'active' | 'offline' | 'unknown';
+  /** Core's mark on the person's own identity; absent on every agent. It grants nothing. */
+  person?: true;
   /** Core owns this additive projection; forward its published value unchanged. */
   delivery?: unknown;
   /** Current verified runtime evidence; recognizing a new driver needs an additive SDK release. */
@@ -429,6 +431,7 @@ function agents(value: unknown): RemoteAgent[] {
       id: row.id as string,
       name: row.name as string,
       presence: row.presence as RemoteAgent['presence'],
+      ...(row.person === true ? { person: true as const } : {}),
       ...(Object.hasOwn(row, 'delivery') ? { delivery: row.delivery } : {}),
       ...(row.runningDriver === 'claude' || row.runningDriver === 'codex'
         ? { runningDriver: row.runningDriver }

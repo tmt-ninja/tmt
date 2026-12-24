@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -11,7 +12,7 @@ import (
 const digestMaxMS = 86_400_000
 
 func digestDurationInvalid() *SquadError {
-	return newError("SQUAD_DIGEST_DURATION_INVALID", "Use whole s/m/h segments from 1s through 24h (for example 30m or 1h30m), or off.")
+	return newError("SQUAD_DIGEST_DURATION_INVALID", "Use a time with a unit, up to 24h, for example 30m or 1h30m, or off.")
 }
 
 // digestDuration reads whole s/m/h segments, 1s through 24h.
@@ -45,7 +46,7 @@ func digestDuration(text string) (uint64, *SquadError) {
 func digestAdmission(err *SquadError) *SquadError {
 	switch err.Code {
 	case "CALLER_IDENTITY_AMBIGUOUS", "SQUAD_SENDER_UNKNOWN", "NAME_NOT_FOUND", "SQUAD_DIGEST_PERMISSION_DENIED":
-		return hintedError("SQUAD_DIGEST_PERMISSION_DENIED", err.Message, " ", "Ask the recorded user or this squad's current lead to manage digest.")
+		return hintedError("SQUAD_DIGEST_PERMISSION_DENIED", err.Message, " ", "An agent's digest is for the agent itself, its squad's lead, every agent with a lead's rights (tmt orch leads) and the user.")
 	}
 	return err
 }
@@ -71,7 +72,8 @@ func runDigestCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 			return Outcome{}, err
 		}
 	}
-	squad, err := ResolveSquad(core, cronFlag(sub, "squad"))
+	selector, _ := sub.Value("member")
+	squad, err := MemberSquad(core, cronFlag(sub, "squad"), selector)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -79,21 +81,25 @@ func runDigestCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 	if err != nil {
 		return Outcome{}, digestAdmission(err)
 	}
-	roster, err := managementAdmit(core, squad, actor, digestRules)
+	access, err := managementStanding(core, squad, actor, digestRules)
 	if err != nil {
 		return Outcome{}, digestAdmission(err)
 	}
-	selector, _ := sub.Value("member")
 	target, err := managementMember(core, selector, digestRules)
 	if err != nil {
 		return Outcome{}, err
 	}
-	member := false
-	for _, listed := range roster {
-		member = member || listed.ID == target.ID
+	if !access.manager && actor.ID != target.ID {
+		_, leads, err := readLeads(core)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if !slices.ContainsFunc(leads, func(row any) bool { return Path(row, "identityId") == actor.ID && Path(row, "retired") == false }) {
+			return Outcome{}, access.denied(squad, actor, digestRules, target.Name+" itself, another agent with a lead's rights")
+		}
 	}
-	if !member {
-		return Outcome{}, newError("SQUAD_NOT_A_MEMBER", "The digest target must be an active member of this squad.")
+	if !slices.ContainsFunc(access.roster, func(m *Member) bool { return m.ID == target.ID }) {
+		return Outcome{}, notInSquad("Not changed", squad, target.Name)
 	}
 	policies, err := readDigestPolicies(core, []string{target.ID})
 	if err != nil {
@@ -108,7 +114,7 @@ func runDigestCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 		return Outcome{}, err
 	}
 	if owner == nil {
-		return Outcome{}, hintedError("SQUAD_DIGEST_OWNER_REQUIRED", "Core has no user name for the owner.", " ", "Set your name with tmt ops squad me <name>.")
+		return Outcome{}, hintedError("SQUAD_DIGEST_OWNER_REQUIRED", "Not changed: TMT does not know your name yet.", " ", "Set your name with tmt ops squad me <name>.")
 	}
 	fields := Obj("identityId", target.ID, "ownerIdentityId", owner.ID, "setterIdentityId", actor.ID, "expectedRevision", Num(policy.revision))
 	operation := "digest.policy.clear"
@@ -123,7 +129,7 @@ func runDigestCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 	document, err := core.API(operation, fields)
 	if err != nil {
 		if err.Code == "DIGEST_REVISION_CONFLICT" {
-			return Outcome{}, hintedError(err.Code, err.Message, " ", "Reload and retry.")
+			return Outcome{}, hintedError(err.Code, err.Message, " ", "Run the command again.")
 		}
 		return Outcome{}, err
 	}

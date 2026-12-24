@@ -12,7 +12,8 @@ scripts/browser-slot.sh --heavy [--wait-min <n>] -- <command>
 scripts/browser-slot.sh --quick [--wait-min <n>] -- <command>
 ```
 
-Two heavy jobs run at once per host, and more only while the host has room.
+Two heavy jobs run at once per host, and more only while the host has room, which
+includes more than 100 GiB free on `/`; `--status` says why it does not.
 `--quick` has one place of its own for a job that ends within 60 seconds, such as
 a focused test or an incremental build; a longer one is stopped with exit 76, so
 run it with `--heavy`. Waiters are served in order, for up to 30 minutes by

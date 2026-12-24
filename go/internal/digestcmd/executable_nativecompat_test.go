@@ -87,13 +87,21 @@ func TestDigestExecutableOffline(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"worker", "0s"}, {"global", "1s", "--max-count", "101"},
-		{"tick", "--component-lease", "token"}, {"status"},
+		{"tick", "--component-lease", "token"}, {"worker", "5"},
+	} {
+		if got := run(args...); got.code != 2 || got.stdout != "" || !strings.Contains(got.stderr, "error:") {
+			t.Fatalf("invalid arguments %q = %+v", args, got)
+		}
+	}
+	for _, args := range [][]string{
+		{"worker", "5", "--json"},
 		{"status", "--window", "lifetime", "--max-buckets", "1", "--json"},
 		{"decisions", "--recompute", "20m", "--json"},
 		{"usage", "report", "--json", "--csv", "usage"},
 	} {
-		if got := run(args...); got.code != 2 || got.stdout != "" || !strings.Contains(got.stderr, "error:") {
-			t.Fatalf("invalid arguments %q = %+v", args, got)
+		if got := run(args...); got.code != 2 || got.stderr != "" || strings.Count(got.stdout, "\n") != 1 ||
+			!strings.HasPrefix(got.stdout, `{"version":1,"error":{"code":"DIGEST_INPUT_INVALID","message":`) {
+			t.Fatalf("invalid JSON arguments %q = %+v", args, got)
 		}
 	}
 	expected := executableResult{code: 1, stdout: "{\"version\":1,\"error\":{\"code\":\"CORE_UNAVAILABLE\",\"message\":\"TMT_EXECUTABLE must be absolute\"}}\n"}
@@ -163,6 +171,8 @@ func TestDigestSettingsExecutable(t *testing.T) {
 		"  'config show --json') printf '%s\\n' '{\"paths\":{\"global\":" + strconv.Quote(filepath.Join(root, "config.json")) + "}}' ;;\n" +
 		"  'identity ls --json') printf '%s\\n' '{\"identities\":[{\"id\":\"10000000-0000-4000-8000-000000000001\",\"name\":\"worker\"}]}' ;;\n" +
 		"  'identity show --json') printf '%s\\n' '{\"identity\":{\"id\":\"20000000-0000-4000-8000-000000000001\"}}' ;;\n" +
+		"  api) case \"$(cat)\" in\n" +
+		"    *user.identity*) printf '%s\\n' '{\"identityId\":\"20000000-0000-4000-8000-000000000001\"}' ;;\n    *) exit 9 ;;\n  esac ;;\n" +
 		"  'digest tick') exit 0 ;;\n  *) exit 9 ;;\nesac\n"
 	if err := os.WriteFile(core, []byte(script), 0700); err != nil {
 		t.Fatal(err)

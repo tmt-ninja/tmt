@@ -24,7 +24,7 @@ func (c Client) SendFormKeys(ctx context.Context, pane ports.PaneRef, keys []por
 			if key.Literal == "" || strings.ContainsFunc(key.Literal, unicode.IsControl) {
 				return errors.New("invalid tmux form text")
 			}
-		case "Down", "Enter", "Escape":
+		case "Up", "Down", "Tab", "Enter", "Escape":
 			if key.Literal != "" {
 				return errors.New("invalid tmux form key")
 			}

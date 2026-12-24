@@ -172,8 +172,12 @@ export function AnnotationInput({
       : undefined;
   const legacyCreator = legacyMatches?.length === 1 ? legacyMatches[0] : undefined;
   const creatorName = creationRecipient?.label ?? legacyCreator?.agentName;
+  // A page the person created has no creator to ask: no default mention and no creator row.
+  const creatorIsPerson = !!agents?.some(
+    (agent) => agent.person && agent.agent === creationRecipient?.agentId,
+  );
   const creator =
-    creationRecipient && creatorName !== undefined
+    creationRecipient && creatorName !== undefined && !creatorIsPerson
       ? {
           agent: creationRecipient.agentId,
           machine: creationRecipient.machineId ?? legacyCreator?.machine,
@@ -343,6 +347,17 @@ export function AnnotationInput({
         : freshEdit(),
     );
   }, [creationRecipient, directory, creatorPreference.enabled, diagramReport]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The default was seeded from the page's metadata before the read could say who the person is.
+  // A kept draft is the writer's own: what it mentions stays, and is sent.
+  const keptDraft = useRef(initialEdit !== undefined || !!initialValue);
+  useEffect(() => {
+    if (!creatorIsPerson || keptDraft.current) return;
+    setEdit((previous) =>
+      !previous.edited && previous.mentions?.some((mention) => mention.defaultCreator)
+        ? freshEdit()
+        : previous,
+    );
+  }, [creatorIsPerson]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = (current: ComposerEdit) =>
     messageRecipient({
       writable: !archived && !blocked && !!discussion,

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -35,7 +34,7 @@ func (c Client) LaunchOwned(ctx context.Context, spec ports.LaunchSpec, identity
 	if identity.ID == "" || len(identity.ID) > 128 {
 		return ports.PaneRef{}, errors.New("invalid tmux launch identity")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, c.several())
 	defer cancel()
 	text, err := c.launchWindow(ctx, spec, launchEvidence)
 	if err != nil {
@@ -93,7 +92,7 @@ func launchOrigin(identity core.IdentityID, endpoint []string, start string) []s
 // after verified stop has settled. A missing or changed origin keeps the
 // pane. It issues at most one kill command.
 func (c Client) CloseOwnedPane(ctx context.Context, binding core.Binding, identity core.Identity) (PaneClose, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, c.several())
 	defer cancel()
 	doc, raw, err := c.bindingDocument(ctx, binding, identity)
 	if err != nil || doc == nil {
@@ -165,7 +164,7 @@ func (c Client) paneAbsent(ctx context.Context, binding core.Binding) bool {
 // PaneHasLaunchOrigin reads only the exact marked pane's launch origin. An
 // empty result on a verified pane proves it was not marked as opened by TMT.
 func (c Client) PaneHasLaunchOrigin(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, c.several())
 	defer cancel()
 	doc, _, err := c.bindingDocument(ctx, binding, identity)
 	if err != nil {

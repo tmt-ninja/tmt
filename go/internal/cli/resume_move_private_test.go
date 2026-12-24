@@ -20,7 +20,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -58,7 +60,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
 	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval",
-		"move-driver", "move-unbound", "move-driver-same"}
+		"move-driver", "move-unbound", "move-driver-same", "starting", "starting-plain"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -97,12 +99,17 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 			"pane=A", "markerA=owned", "replied=true", "codex=none"},
 		// Another identity's marker in the old pane: its ownership cannot be
 		// verified, and the marker is never cleared.
-		"foreign": {"move=5 ", "The old binding's ownership could not be verified. No new agent was launched", "pane=A", "markerA=foreign"},
-		"same":    {"move=5 ", "The identity is already bound to this pane; use ordinary resume here. No new agent was launched", "pane=A"},
-		"marker":  {"move=5 ", "The destination pane has an ownership marker. No new agent was launched", "pane=A"},
-		"pane-process": {"move=5 ", "The agent is the pane process; stopping it would close the pane. No new agent was launched",
+		"foreign": {"move=5 ", "The tmux host could not confirm that pane ", "is still Worker's, so its agent was not stopped. Exit the agent there. No new agent was launched", "pane=A", "markerA=foreign"},
+		// The member is here already, so there is nothing to move: it resumes.
+		"same":   {"move=0 ", "pane=A resumed=true", "markerA=owned"},
+		"marker": {"move=5 ", "This pane already belongs to another member. Nothing was changed. Run the command in another pane. No new agent was launched", "pane=A"},
+		// Another command starts Worker again in pane A and its agent is not
+		// recorded yet: a second start would open the session twice.
+		"starting":       {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus Worker pane=A", "markerA=owned"},
+		"starting-plain": {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus Worker pane=A", "markerA=owned"},
+		"pane-process": {"move=5 ", "Worker's agent is the only process of pane ", "It was not stopped. Exit it there. No new agent was launched",
 			"pane=A", "paneA=alive"},
-		"stale": {"move=1 ", "The old binding has no exact recorded agent session. No new agent was launched", "pane=A", "markerA=owned"},
+		"stale": {"move=1 ", "TMT did not record which process runs Worker's remembered session in pane ", "so nothing was stopped. No new agent was launched", "unbind; then run here: ", "pane=A", "markerA=owned"},
 	}
 	for mode, parts := range want {
 		got := results["go"][mode]
@@ -113,7 +120,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		}
 		// move-unbound falls through to the ordinary bind, which resumes here
 		// (native move_session.rs:114-115 then bind_existing_identity).
-		if mode != "move" && mode != "move-unbound" && strings.Contains(got, "resumed=true") {
+		if mode != "move" && mode != "move-unbound" && mode != "same" && strings.Contains(got, "resumed=true") {
 			t.Fatalf("Go resume --move %s launched: %s", mode, got)
 		}
 	}
@@ -254,6 +261,7 @@ mode=--move
 case "$6" in
 switch|handoff-changed) mode="--driver codex" ;;
 move-driver) mode="--move --driver codex" ;;
+starting-plain) mode= ;;
 pty-refused-move) mode="--host pty --move" ;;
 pty-refused-switch) mode="--host pty --driver codex" ;;
 esac
@@ -377,13 +385,15 @@ IFS= read -r keep
 			t.Fatalf("%s unbind in pane A = %s %s", mode, status, stderr)
 		}
 		release("b")
-	case "pane-process", "stale", "foreign":
+	case "pane-process", "stale", "foreign", "starting", "starting-plain":
 		send(paneA.PaneID, "exit")
 		poll("pane A run exit", exists(steps+".a"))
 		switch mode {
 		case "pane-process":
 			// The recorded agent is pane A's own live shell.
 			edit(`UPDATE bindings SET runtime_pid = pane_pid, runtime_start_identity = pane_incarnation`)
+		case "starting", "starting-plain":
+			startElsewhere(t, ctx, root)
 		case "foreign":
 			// Pane A's marker now names another identity (private server only).
 			marker := strings.TrimSpace(server.Run("show-options", "-q", "-p", "-t", paneA.PaneID, "-v", option))
@@ -413,7 +423,9 @@ IFS= read -r keep
 	if exists(launched)() {
 		// The old agent got its TERM: pane A's launcher has exited.
 		poll("pane A launcher exit after the stop", exists(steps+".a"))
-		if mode == "move-driver-same" {
+		if mode == "same" {
+			send(paneA.PaneID, "exit")
+		} else if mode == "move-driver-same" {
 			send(paneA.PaneID, "quit")
 		} else if switching {
 			send(paneB.PaneID, "quit")
@@ -627,5 +639,40 @@ func survivors(ctx context.Context, pids []int, within time.Duration) []int {
 			return left
 		}
 		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// startElsewhere records what a resume in Worker's own pane leaves before its
+// new agent is recorded: a launch whose launcher, this test, runs.
+func startElsewhere(t *testing.T, ctx context.Context, root home.Root) {
+	t.Helper()
+	self, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName("worker")
+		if err != nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		if err != nil {
+			return err
+		}
+		now := uint64(time.Now().UnixMilli())
+		created, err := tx.Bindings().CreateLaunchIntent(ports.LaunchIntent{Expected: *binding, Driver: core.DriverClaude,
+			Owner:       core.ProcessIncarnation{PID: uint64(self.Incarnation.PID), StartIdentity: self.Incarnation.Start},
+			CreatedAtMs: now, ExpiresAtMs: now + 60_000})
+		if err == nil && !created {
+			t.Error("the launch was not recorded")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

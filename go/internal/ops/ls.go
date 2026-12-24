@@ -7,9 +7,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
-// observeSquad is observe.rs in read mode: roster with presence, cached
-// provider values, the staleness record, then the projected document.
-func observeSquad(core *Core, config *Config, squad *Squad, me *Me, metadata, refresh bool) (*Object, []*Member, *SquadError) {
+// observeSquad is observe.rs in read mode: roster with presence from listed,
+// cached provider values, the staleness record, then the projected document.
+func observeSquad(core *Core, config *Config, squad *Squad, me *Me, listed any, refresh bool) (*Object, []*Member, *SquadError) {
 	layout, err := config.Layout(squad.Name)
 	if err != nil {
 		return nil, nil, err
@@ -40,7 +40,7 @@ func observeSquad(core *Core, config *Config, squad *Squad, me *Me, metadata, re
 	}
 	observer := BeginStaleness(config.Path(), squad, reminders)
 	defer observer.Close()
-	members, err := squad.Members(core, metadata || rows.ReadsMetadata())
+	members, err := squad.membersFrom(core, listed, rows.ReadsMetadata())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -142,10 +142,23 @@ func squadsDocument(core *Core, config *Config, squads []Squad, single, refresh 
 	if err != nil {
 		return nil, err
 	}
+	// Core lists the presence of every squad at once: it observes each host
+	// and reconciles its bindings one time, not once for each squad.
+	var listed any
+	switch len(squads) {
+	case 0:
+	case 1:
+		listed, err = core.JSON("ls", "--room", squads[0].RoomID)
+	default:
+		listed, err = core.JSON("ls")
+	}
+	if err != nil {
+		return nil, err
+	}
 	var documents []*Object
 	active := map[string]bool{}
 	for i := range squads {
-		document, members, err := observeSquad(core, config, &squads[i], me, false, refresh)
+		document, members, err := observeSquad(core, config, &squads[i], me, listed, refresh)
 		if err != nil {
 			return nil, err
 		}
@@ -166,17 +179,14 @@ func squadsDocument(core *Core, config *Config, squads []Squad, single, refresh 
 		document = Obj("squads", list)
 	}
 	EnrichDigest(core, []*Object{document}, active)
+	leadRights(core, documents)
 	document.Set("you", youDocument(me, source))
 	return document, nil
 }
 
 // runLs dispatches `tmt ops squad ls`.
 func (a *app) runLs(sub *Matches, bare bool) int {
-	document, err := func() (*Object, *SquadError) {
-		core, err := discoverCore()
-		if err != nil {
-			return nil, err
-		}
+	document, err := withReader(func(core *Core) (*Object, *SquadError) {
 		config, err := LoadConfig(core)
 		if err != nil {
 			return nil, err
@@ -192,7 +202,7 @@ func (a *app) runLs(sub *Matches, bare bool) int {
 			explicit = &name
 		}
 		return lsDocument(core, config, explicit, sub.Flag("refresh-fields"))
-	}()
+	})
 	return a.finish(document, err, func(term clistyle.Terminal) string {
 		body := StatusText(document, term)
 		if bare {
@@ -283,7 +293,7 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			return RenameSquad(core, config, RenameRequest{RoomID: room, Old: old, New: new, Repair: sub.Flag("repair")})
 		case "delete":
 			name, _ := sub.Value("name")
-			return DeleteSquad(core, name, sub.Flag("print"), a.consent(sub), NewConsent(false, a.interaction().Prompt()), a.asker())
+			return DeleteSquad(core, name, value("room-id"), sub.Flag("print"), a.consent(sub), a.asker())
 		}
 		if command == "jump" && sub.Flag("lead") {
 			squad, err := CallerSquad(core, value("squad"))
@@ -292,11 +302,25 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			}
 			return JumpLead(core, squad, config)
 		}
-		squad, err := ResolveSquad(core, value("squad"))
+		member, _ := sub.Value("member")
+		if command == "rm" {
+			member, _ = sub.Value("name")
+		}
+		var squad *Squad
+		if command == "add" || command == "lead" {
+			squad, err = CallerSquad(core, value("squad"))
+			if err != nil && command == "add" {
+				if given := squadGivenAsAgent(core, sub.Values("names")); given != nil {
+					err = given
+				}
+			}
+		} else {
+			squad, err = MemberSquad(core, value("squad"), member)
+		}
 		if err != nil {
 			return Outcome{}, err
 		}
-		switch member, _ := sub.Value("member"); command {
+		switch command {
 		case "jump":
 			return Jump(core, squad, config, member)
 		case "open":
@@ -305,15 +329,10 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			return CopyMember(core, squad, config, member, value("format"))
 		}
 		if command == "lead" {
-			outcome, err := SetLead(core, squad, value("name"))
-			if err != nil {
-				return Outcome{}, err
-			}
-			return publishLeads(core, outcome, a.consent(sub), a.asker()), nil
+			return SetLead(core, squad, value("name"), a.consent(sub), a.asker())
 		}
 		if command == "rm" {
-			name, _ := sub.Value("name")
-			return RemoveMember(core, squad, name)
+			return RemoveMember(core, squad, member)
 		}
 		if command == "add" {
 			layout, err := config.Layout(squad.Name)
@@ -322,7 +341,6 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			}
 			return AddMembers(core, squad, layout, sub.Values("names"))
 		}
-		member, _ := sub.Value("member")
 		return SetFields(core, squad, member, sub.Values("fields"))
 	}()
 	return a.finishOutcome(outcome, err, func(term clistyle.Terminal) string {

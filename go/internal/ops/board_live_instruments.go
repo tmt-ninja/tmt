@@ -89,7 +89,8 @@ func paintLiveNumber(b *tui.Buffer, r tui.Rect, label string, style tui.Style) {
 		}
 		return n
 	}
-	if width(1) > int(r.Width) {
+	// Two cells stay free, so that the next figure never touches this one.
+	if width(1) > int(r.Width) || r.Width >= 30 && width(2) > int(r.Width)-2 {
 		if i := strings.IndexByte(label, '.'); i >= 0 {
 			label = label[:i] + label[i+2:]
 		}

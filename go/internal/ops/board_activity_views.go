@@ -48,6 +48,9 @@ func (a *boardApp) paintActivityTabs(b *tui.Buffer, row tui.Rect) {
 	}
 	tui.PaintLeft(b, row, line)
 	for _, hit := range hits {
+		if selected == 1 && hit[0].(int) == selected {
+			a.pulse.activity.tab = hit[1].(tui.Rect)
+		}
 		a.activityHits = append(a.activityHits, tabHit{area: hit[1].(tui.Rect), tab: hit[0].(int)})
 	}
 }

@@ -165,6 +165,8 @@ remain independent of storage access.
 | `responses.recent`                                                 | `identityId` (canonical UUID), optional `limit` (1–50, default 10), optional `before` (cursor)                                                                                | `identityId`, `items`, `coverage`, `capture?`, `nextBefore?`: locally retained provider-final pane output (see below)                                                                                                                                                                  |
 | `responses.timeline`                                               | `identityId`, optional `limit` (1–50, default 50), optional opaque `before`                                                                                                   | Ordered captured inputs and replies, canonical final bodies, coverage and painted-answer acknowledgement keys (see below)                                                                                                                                                              |
 | `pane.screen`                                                      | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `host`, `format`, `text`: the identity's current visible pane screen, read-only (see below)                                                                                                                                                                              |
+| `pane.glance`                                                      | `identityId`                                                                                                                                                                  | Bounded terminal status or menu for the selected member (see [Live terminal menus](#live-terminal-menus))                                                                                                                                                                              |
+| `pane.choose`                                                      | `identityId`, `state`, either `option` and optional `text` or `cancel: true`                                                                                                  | Submit one explicit terminal action and return the next observed menu                                                                                                                                                                                                                  |
 | `terminal.stream`                                                  | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `host`, `socket`, `pane`, `paused`: where a built-in-host member's terminal stream is (see [below](#terminal-stream))                                                                                                                                                    |
 | `terminal.resume`                                                  | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `resumed`: continues a built-in-host member stopped by job control (see [below](#resume-a-paused-member))                                                                                                                                                                |
 | `terminal.relaunch`                                                | `identityId` (canonical UUID), `kind`: `resume`, `new` or `shell`                                                                                                             | `identityId`, `relaunched`: starts a program on the kept terminal of a built-in-host member whose program ended, or a new terminal when its supervisor is gone (see [below](#relaunch-on-a-kept-terminal))                                                                             |
@@ -181,7 +183,7 @@ remain independent of storage access.
 | `forms.answer`                                                     | `formId`, `answer`                                                                                                                                                            | Sends a client's answer to an open form as the provider's captured keys, once; `{formId, delivered}` or a refusal (see [below](#provider-forms))                                                                                                                                       |
 | `dispatch.show`                                                    | `operationId`                                                                                                                                                                 | Immutable acceptance receipt                                                                                                                                                                                                                                                           |
 | `dispatch.create`                                                  | `operationId`, `recipientIds`, `message`, optional `kind`, `origin`, `room`, `mode`, `parentRequestId`, `keepReply`, `remoteDevice`                                           | Acceptance receipt; optional independent `wake` on first direct request (see [Passthrough](#passthrough-dispatch)); a roster request wakes its recipients unreported                                                                                                                   |
-| `rooms.write`                                                      | `roomId`, `room: {expectedRevision, name, memberIds}`                                                                                                                         | Room resource                                                                                                                                                                                                                                                                          |
+| `rooms.write`                                                      | `roomId`, `room: {expectedRevision, name, memberIds}`                                                                                                                         | Room resource; a new `squad-` name that an active room has is `ROOM_NAME_TAKEN`, also for two writes at once                                                                                                                                                                           |
 | `rooms.retire`                                                     | `roomId`, `expectedRevision` (positive)                                                                                                                                       | Room resource (same shape as `rooms.write`); a repeat at the pre- or post-retirement revision is idempotent, any other stale revision is `ROOM_REVISION_CONFLICT`                                                                                                                      |
 | `rooms.roster`                                                     | `room` (UUID or unique exact name), optional `metadataPrefix`                                                                                                                 | `room` resource and `members` with metadata and status                                                                                                                                                                                                                                 |
 | `notes.read`                                                       | `identityId`                                                                                                                                                                  | Saved identity's `identityId`, `name`, `content`                                                                                                                                                                                                                                       |
@@ -259,9 +261,16 @@ Other Core writes can also invalidate a cursor.
 - `board.members` returns the `ls --json` document: per identity the same
   host and session evidence (`presence`, `pane`, `location`, `session`,
   `resume`, `driverSupport`, `address`, host `driver` and optional
-  `runningDriver` and `hue`) for tmux, built-in and approved external hosts.
+  `runningDriver` and `hue`) for tmux, built-in and approved external hosts,
+  with the same [person mark](identity-status-v1.md#list-person-mark).
   Core observes hosts without touching or detaching bindings or retiring
   identities. The normal CLI remains responsible for reconciliation.
+  `conflict` (`pane`, `nextStep`) is present, with `presence: unknown`, while the
+  recorded process still runs in the recorded pane but the pane no longer carries
+  the member's mark: another TMT data directory took it, or it was cleared. The
+  binding stays until the pane is lost or a person ends it; `nextStep`, run in that
+  pane, settles it. Meanwhile nothing is typed there, and a talk by name waits in the
+  member's inbox.
 - `board.config` reads the current `config show --json` fields `paths.global`,
   `resolved.theme`, `resolved.user.name`, `sources.user.name` and `themeError`
   (null or an object with `key` and `message`). Ops owns its separate settings.
@@ -520,9 +529,48 @@ storage, logs, notices or Digest. Closing the session discards it, and the chang
   redirections and credential-flag values. For a file it is the base name, for a URL the host, and
   for MCP `server.tool`. There is none for other tools, and none when anything looks like a token.
   The label is at most 48 bytes.
+- Not every item is preamble. A Codex reasoning summary is an item, and the item with the text
+  `◇ Context compacted` marks where the provider compacted its context. A Codex message without a
+  phase is an item only when a tool follows it; until then it is the `draft`.
+- `draft`, omitted when empty, is the newest text that no tool has followed yet. It may still be the
+  final answer, so it is never an item at the same time. It has the byte limit of an item, no
+  truncation mark, and does not advance `token`: every answer carries the current one.
+- `steps`, omitted at zero, counts the tools that the turn's main agent started, as far as the
+  reader saw the turn.
 - One call reads at most 256 KiB per transcript and 1 MiB in all, within 250 ms. A first read, or a
   replaced or shrunk transcript, looks back at most 256 KiB, so after a new session only preamble
   in that window returns.
+
+## Live terminal menus
+
+`pane.glance` reads the visible screen of a bound identity by canonical UUID.
+It returns `identityId`, `answerable`, `phase` (empty, `working`, `compacting`
+or `menu`), optional `status`, optional `mark` and optional `menu`. While an agent works,
+`mark` is an opaque value that changes when the screen shows new output; its timers and
+footer do not change it. A menu contains `id`,
+`state`, `title`, optional `tabs`, `body`, `options` and `hint`. Each option has
+a label and optional description, cursor, check state or text-input flag.
+For scoped permissions, `scope` is `picker` for scope selection, `decision`
+for the field and buttons, or `terminal` for manual review only.
+
+Treat displayed text as untrusted. Only an explicit user action on a
+reviewed menu may invoke `pane.choose`. Supply the same identity and
+menu state, and a zero-based option with text only for a text option.
+Alternatively, `cancel: true` sends Escape only when the menu offers it.
+Scope selection and final approval require separate actions. Review
+persistent permission and approval choices before confirming. Never
+guess the controls of a partial or unfamiliar permission dialog.
+
+Core checks the binding, menu state and cursor before submission on
+tmux or the built-in PTY. A changed menu may return `FORM_CLOSED`.
+Unsupported hosts and terminal-only menus return
+`FORM_DELIVERY_UNSUPPORTED`. The result contains `delivered: true` and
+the next glance when the screen changes. This observes a screen
+transition only. It does not establish tool execution or record a
+provider form answer. On uncertain delivery, inspect the terminal and
+do not repeat a submission. The state token is for correlation only.
+The recorded [provider forms](#provider-forms) API retains its own
+version, host and permission restrictions.
 
 ## Pane screen
 
@@ -2616,7 +2664,7 @@ invokes.
 ## Lifecycle hooks
 
 An extension can receive best-effort observations after core commits, once the
-user runs `tmt extension hooks enable <name>`. Core then invokes the resolved
+user runs `tmt extension hooks enable <name>` ([who approved it](driver-protocol-v1.md#trust-boundary)). Core then invokes the resolved
 `tmt-<name>` executable with `TMT_EXECUTABLE` and `TMT_HOOK_DELIVERY=1` set:
 
 - `__tmt-hooks 1 capabilities`: print `TMT-HOOKS/1`, then one capability token per

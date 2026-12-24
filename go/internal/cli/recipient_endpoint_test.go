@@ -41,7 +41,7 @@ func TestRecipientEndpointFailureIsNativeRecipientFailure(t *testing.T) {
 		// :176-190 an external host whose driver is unavailable.
 		{"external driver unavailable", external, host.ErrDriverUnavailable, &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
 			Message:    "Host driver 'fixture' is unavailable or not approved. No pane input occurred.",
-			Suggestion: "Run " + flavor.Binary + " driver install <driver-path> to review and approve the driver, then retry this command."}},
+			Suggestion: "Run " + flavor.Binary + " approve to review what waits for you, or " + flavor.Binary + " driver install <driver-path> for a driver that it does not list, then retry this command."}},
 		// :194-198 the host error's own text and the server to restore.
 		{"tmux exit", server, probeError(ports.Bounded{ExitCode: 1, Stderr: []byte("no server running on " + socket)}, nil),
 			&output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,

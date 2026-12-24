@@ -237,15 +237,27 @@ func preparedDocument(squad *Squad, layout Layout, states *States, sections []Se
 			others = append(others, member)
 		}
 	}
+	// An older store can name two leads: the second stays in the list.
+	if len(leads) > 1 {
+		others = append(others, leads[1:]...)
+	}
 	sortMembers(others, layout, states)
 	shaped := shapeSections(others, sections, func(key SortKey, a, b *Member) int { return compareMembers(key, states, a, b) },
 		func(m *Member) any { return MemberRow(m) })
 	var lead any
+	var also []any
 	if len(leads) > 0 {
 		lead = MemberRow(leads[0])
+		for _, member := range leads[1:] {
+			also = append(also, member.Name)
+		}
 	}
-	return Obj("squad", Obj("name", squad.Name, "roomId", squad.RoomID, "layout", string(layout), "lead", lead,
+	document := Obj("squad", Obj("name", squad.Name, "roomId", squad.RoomID, "layout", string(layout), "lead", lead,
 		"notesStaleness", unavailableStaleness("disabled")), "sections", shaped)
+	if len(also) > 0 {
+		Path(document, "squad").(*Object).Set("otherLeads", also)
+	}
+	return document
 }
 
 // unknownYou is shown when nobody is "you".
@@ -397,6 +409,9 @@ func squadText(document any, term clistyle.Terminal, output io.Writer, now uint6
 		lead := "no lead"
 		if name, ok := Str(Path(squad, "lead", "name")); ok {
 			lead = "lead " + name
+			if doubt := leadDoubt(squad); doubt != "" {
+				lead = "lead " + clistyle.MarkWarning.Glyph(clistyle.CurrentGlyphs()) + " " + name + " (" + doubt + ")"
+			}
 		}
 		header = "squad " + textCell(Path(squad, "name")) + " · " + lead + " · layout " + textCell(Path(squad, "layout"))
 		if label, ok := idleDocumentLabel(document); ok {
@@ -404,6 +419,10 @@ func squadText(document any, term clistyle.Terminal, output io.Writer, now uint6
 		}
 	}
 	io.WriteString(output, term.Paint(clistyle.TokenDim, clistyle.Escape(header))+"\n\n")
+	if message, ok := Str(Path(squad, "leadRights", "message")); ok {
+		command, _ := Str(Path(squad, "leadRights", "command"))
+		io.WriteString(output, clistyle.Escape(message)+"\n  "+clistyle.Escape(command)+"\n\n")
+	}
 	if stale, ok := stalenessLabel(Path(squad, "notesStaleness")); ok {
 		io.WriteString(output, term.Paint(clistyle.TokenDim, "lead notes: "+stale)+"\n\n")
 	}
@@ -461,6 +480,8 @@ func squadText(document any, term clistyle.Terminal, output io.Writer, now uint6
 			position = end
 		}
 	}
+	// The detail at the end of a row always shows it.
+	fields = slices.DeleteFunc(fields, func(field string) bool { return field == "pending" })
 	if len(fields) == 0 && !hasHidden {
 		fields = []string{"member", "state"}
 	}
@@ -546,23 +567,24 @@ func squadText(document any, term clistyle.Terminal, output io.Writer, now uint6
 				natural[index] = max(natural[index], clistyle.DisplayWidth(clistyle.Escape(value(row, index))))
 			}
 		}
-		tracks := make([]clistyle.Track, len(columns))
-		for index := range columns {
-			tracks[index] = columns[index].track(natural[index])
-		}
-		var available int
-		if term.Width != nil {
-			available = max(int(*term.Width)-listPrefix, 0)
-		} else {
-			for _, n := range natural {
-				available += n
+		if term.Width == nil {
+			// A pipe or a file has no edge, so nothing is cut.
+			for index := range columns {
+				if natural[index] > 0 {
+					shown = append(shown, shownColumn{index, &natural[index]})
+				}
 			}
-			available += 2 * max(len(columns)-1, 0)
-		}
-		for index, width := range clistyle.SolveGrid(tracks, &available, 2) {
-			if width.Visible {
-				cells := width.Cells
-				shown = append(shown, shownColumn{index, &cells})
+		} else {
+			tracks := make([]clistyle.Track, len(columns))
+			for index := range columns {
+				tracks[index] = columns[index].track(natural[index])
+			}
+			available := max(int(*term.Width)-listPrefix, 0)
+			for index, width := range clistyle.SolveGrid(tracks, &available, 2) {
+				if width.Visible {
+					cells := width.Cells
+					shown = append(shown, shownColumn{index, &cells})
+				}
 			}
 		}
 		layout = make([]clistyle.Column, len(shown)+1)

@@ -230,11 +230,11 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 	selected := a.workspace.Selected
 	switch {
 	case a.selectedMember() != nil:
-		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"OrderMember", "m", "move"}, {"RemoveMember", "x", "remove"}, {"MemberSession", "R", "resume"}}
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "edit"}, {"OrderMember", "m", "move"}, {"RemoveMember", "x", "remove"}, {"MemberSession", "R", "resume"}}
 	case selected != nil && selected.Kind == TargetSquad && a.snapshot() != nil && a.snapshot().Preferences.Hidden[selected.Room]:
-		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}, {"ShowSquad", "S", ""}}
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "edit"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}, {"ShowSquad", "S", ""}}
 	case selected != nil && selected.Kind == TargetSquad:
-		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"Manage", "e", "manage"}, {"DeleteSquad", "x", "delete"}, {"CreateSquad", "N", "create squad"}, {"HideSquad", "H", ""}}
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "edit"}, {"Manage", "e", "manage"}, {"DeleteSquad", "x", "delete"}, {"CreateSquad", "N", "create squad"}, {"HideSquad", "H", ""}}
 	case selected != nil && selected.Kind == TargetPool:
 		row = [][3]string{{"NewMember", "n", "new"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}}
 	default:
@@ -329,7 +329,7 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		area = tui.NewRect(area.X+width, area.Y, area.Width-width, area.Height)
 	}
 	// A message or label without a band of its own edits on the key line.
-	if input := a.input; input != nil && (input.compose == composeTalk || a.labelDraft != nil && a.labelDraft.field != "") && a.inputBand == nil && a.err == nil {
+	if input := a.input; input != nil && input.compose == composeTalk && a.inputBand == nil && a.err == nil {
 		prompt := input.prompt + " › "
 		width := uint16(min(clistyle.DisplayWidth(prompt), int(area.Width/3)))
 		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, width, area.Height), tui.StyledLine(prompt, a.role(clistyle.RoleAccent)))

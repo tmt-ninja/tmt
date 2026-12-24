@@ -1,0 +1,474 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// templateHost opens panes with the host's own launch template
+// (contracts/driver-protocol-v1.md#launch-templates).
+type templateHost struct {
+	name   string
+	launch []string
+	// socket is the tmux server to open in; an external driver selects its own.
+	socket string
+	root   home.Root
+}
+
+const (
+	openPaneWithin   = 15 * time.Second
+	openPaneMaxBytes = 4 * 1024
+)
+
+func (h templateHost) Observe(ctx context.Context) (core.ProcessIncarnation, map[string]bool, bool, error) {
+	if h.name == "tmux" {
+		// Only snapshots without plain panes open here, and a member is found by
+		// its own record, so no pane has to be recognised again.
+		return core.ProcessIncarnation{}, nil, true, nil
+	}
+	seen, err := host.DiscoverExternal(ctx, h.root, process.Runner{}, h.name, "", "")
+	if err != nil {
+		return core.ProcessIncarnation{}, nil, false, fmt.Errorf("%s did not answer: %w", h.name, err)
+	}
+	if seen.Source != "ok" {
+		return core.ProcessIncarnation{}, nil, false, fmt.Errorf("%s is not running; start it, then run this command again", h.name)
+	}
+	panes := make(map[string]bool, len(seen.Candidates))
+	for _, pane := range seen.Candidates {
+		panes[pane.ID] = true
+	}
+	return seen.Server, panes, !seen.Truncated, nil
+}
+
+func (h templateHost) Open(ctx context.Context, session, directory, command string) (string, error) {
+	if h.name == "tmux" {
+		// tmux rewrites these two, and the template would then miss the session.
+		session = strings.NewReplacer(".", "_", ":", "_").Replace(session)
+	}
+	argv := make([]string, len(h.launch))
+	for i, word := range h.launch {
+		switch word {
+		case "{session}":
+			word = session
+		case "{command}":
+			word = command
+		}
+		argv[i] = word
+	}
+	program, err := exec.LookPath(argv[0])
+	if err != nil {
+		return "", err
+	}
+	if program, err = filepath.Abs(program); err != nil {
+		return "", err
+	}
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, "PWD=") || h.socket != "" && strings.HasPrefix(entry, "TMUX")
+	})
+	env = append(env, "PWD="+directory)
+	if h.socket != "" {
+		env = append(env, "TMUX="+h.socket+",0,0")
+	}
+	result, err := (process.Runner{}).Run(ctx, ports.ProcessSpec{Path: program, Args: argv[1:], Dir: directory, Env: env,
+		Timeout: openPaneWithin, MaxOut: openPaneMaxBytes})
+	if err != nil {
+		return "", err
+	}
+	pane := strings.TrimSpace(string(result.Stdout))
+	if result.ExitCode != 0 || pane == "" || strings.ContainsAny(pane, " \t\r\n") {
+		reason := strings.TrimSpace(strings.ToValidUTF8(string(result.Stderr), "\uFFFD"))
+		if reason == "" {
+			reason = fmt.Sprintf("%s answered no pane (exit %d)", h.name, result.ExitCode)
+		}
+		return "", errors.New(reason)
+	}
+	return pane, nil
+}
+
+// restoreHosts are the hosts a snapshot can open in on this machine, in the
+// order tmt host templates lists them. The built-in host is always one.
+//
+// Unusable says for every other host why not, and what to do.
+func (app application) restoreHosts(ctx context.Context, root home.Root) (hosts []templateHost, caller string, unusable map[string]string, _ *output.Failure) {
+	lookup := app.caller.lookup
+	if lookup == nil {
+		lookup = invoke.LookupEnv
+	}
+	report := listHostTemplates(ctx, root, lookup)
+	if failure, failed := report.(*output.Failure); failed {
+		return nil, "", nil, failure
+	}
+	listed := report.(hostListReport)
+	unusable = make(map[string]string)
+	for _, row := range listed.Hosts {
+		if row.Launch == nil {
+			unusable[row.Host] = "its driver cannot open panes for " + flavor.Binary + " yet"
+			if row.State != "ok" {
+				unusable[row.Host] = fmt.Sprintf("its driver is not approved in its present form; run %s driver install %s, then this command again", flavor.Binary, row.Host)
+			}
+			continue
+		}
+		found := templateHost{name: row.Host, launch: row.Launch.Argv, root: root}
+		switch row.Host {
+		case "pty":
+		case "tmux":
+			if _, err := exec.LookPath("tmux"); err != nil {
+				unusable[row.Host] = "the tmux program was not found; install it, then run this command again"
+				continue
+			}
+			found.socket = callerTmuxSocket(lookup)
+		default:
+			if _, _, _, err := found.Observe(ctx); err != nil {
+				unusable[row.Host] = err.Error()
+				continue
+			}
+		}
+		hosts = append(hosts, found)
+	}
+	if listed.CallerHost != nil {
+		caller = *listed.CallerHost
+	}
+	return hosts, caller, unusable, nil
+}
+
+// callerTmuxSocket is the caller's tmux server, or the one a plain tmux command
+// uses outside tmux.
+func callerTmuxSocket(lookup func(string) (string, bool)) string {
+	if claim, _ := lookup("TMUX"); claim != "" {
+		if socket, _, _, ok := parseTmuxClaim(claim); ok {
+			return socket
+		}
+	}
+	base, _ := lookup("TMUX_TMPDIR")
+	if base == "" {
+		base = "/tmp"
+	}
+	return filepath.Join(base, fmt.Sprintf("tmux-%d", os.Getuid()), "default")
+}
+
+// hostChoices is the exact command for each host, one a line.
+func hostChoices(hosts []templateHost, inv invocation) string {
+	var lines strings.Builder
+	for _, host := range hosts {
+		fmt.Fprintf(&lines, "\n  %s", restoreCommand(inv, "--host "+host.name))
+	}
+	return lines.String()
+}
+
+// restoreCommand is the person's own restore with one more choice made.
+func restoreCommand(inv invocation, choice string) string {
+	words := []string{flavor.Binary, "workspace restore"}
+	if selector := inv.selector(); selector != "" {
+		words = append(words, core.CommandWord(selector))
+	}
+	for _, name := range []string{"expect", "socket", "host"} {
+		if value, set := inv.options[name]; set && !strings.HasPrefix(choice, "--"+name+" ") {
+			words = append(words, "--"+name, core.CommandWord(value))
+		}
+	}
+	for _, name := range []string{"layout-only", "json"} {
+		if inv.has(name) || name == "json" && inv.json {
+			words = append(words, "--"+name)
+		}
+	}
+	return strings.Join(append(words, choice), " ")
+}
+
+// snapshotMissing says what a restore looked for and where the others are.
+func snapshotMissing(selector string) *output.Failure {
+	if selector == "" {
+		return bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", "No workspace has been saved yet, so nothing was restored. "+
+			flavor.Binary+" saves one by itself while members run in tmux or the built-in host.", 3)
+	}
+	return bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", fmt.Sprintf(
+		"No saved workspace is called %s, so nothing was restored. To pick one from the list, run %s workspace restore.", selector, flavor.Binary), 3)
+}
+
+// restoreSource finds the snapshot to open in a named host. A selector is looked
+// up in every store, so nobody has to know which host or socket saved it.
+func (app application) restoreSource(root home.Root, inv invocation) (workspace.Source, *output.Failure) {
+	selector := ""
+	if len(inv.operands) > 0 {
+		selector = inv.operands[0]
+	}
+	expect := inv.options["expect"]
+	socket, named := inv.options["socket"]
+	if named && (!filepath.IsAbs(socket) || strings.ContainsRune(socket, 0)) {
+		return workspace.Source{}, bindingFailure("USAGE_ERROR", "--socket needs the path of a tmux socket. Nothing was restored.", 1)
+	}
+	if !named {
+		sockets, builtin := workspace.RecordedSockets(root), true
+		if selector != "" {
+			var err error
+			if sockets, builtin, err = workspace.SelectorSources(root, selector); err != nil {
+				return workspace.Source{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
+			}
+			if strings.HasPrefix(selector, "g:") && len(sockets) > 1 {
+				sockets = sockets[:1]
+			}
+		}
+		// The built-in host opens its own snapshot first, as it always has.
+		if builtin && (inv.options["host"] == "pty" || len(sockets) == 0) {
+			source, err := workspace.AcquireBuiltinSource(root, selector, expect)
+			if err == nil {
+				return source, nil
+			}
+			if errors.Is(err, fs.ErrNotExist) && len(sockets) == 0 {
+				return workspace.Source{}, snapshotMissing(selector)
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				return workspace.Source{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
+			}
+			builtin = false
+		}
+		if len(sockets) == 0 {
+			return workspace.Source{}, snapshotMissing(selector)
+		}
+		lookup := app.caller.lookup
+		if lookup == nil {
+			lookup = invoke.LookupEnv
+		}
+		socket = sockets[0]
+		if own := callerTmuxSocket(lookup); slices.Contains(sockets, own) {
+			socket = own
+		} else if len(sockets) > 1 {
+			var choices strings.Builder
+			for _, choice := range sockets {
+				fmt.Fprintf(&choices, "\n  %s", restoreCommand(inv, "--socket "+core.CommandWord(choice)))
+			}
+			return workspace.Source{}, bindingFailure("WORKSPACE_SELECTION_REQUIRED",
+				"Several tmux servers have a saved workspace that fits. Nothing was restored. Run the one you want:"+choices.String(), 1)
+		}
+	}
+	document, err := workspace.Acquire(root, socket, selector, expect)
+	if errors.Is(err, fs.ErrNotExist) {
+		return workspace.Source{}, snapshotMissing(selector)
+	}
+	if err != nil {
+		return workspace.Source{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
+	}
+	source := workspace.Source{Host: "tmux", Socket: socket, Document: document}
+	if selector != "" {
+		source.Name = &selector
+	}
+	return source, nil
+}
+
+// openSource is where the opened snapshot was saved.
+type openSource struct {
+	Host   string `json:"host"`
+	Socket string `json:"socket,omitempty"`
+}
+
+type workspaceOpenReport struct {
+	Version    int                    `json:"version"`
+	Host       string                 `json:"host"`
+	From       openSource             `json:"from"`
+	Name       *string                `json:"name"`
+	Generation *string                `json:"generation"`
+	Digest     string                 `json:"digest"`
+	Status     string                 `json:"status"`
+	Panes      []workspace.OpenedPane `json:"panes"`
+	Failures   []string               `json:"failures"`
+	Report     *string                `json:"report"`
+	told       bool
+	named      map[string]bool
+}
+
+func (r workspaceOpenReport) JSON() any                  { return r }
+func (r workspaceOpenReport) HumanStream() output.Stream { return output.Stdout }
+func (r workspaceOpenReport) ExitStatus() int {
+	if r.Status == "partial" {
+		return 1
+	}
+	return 0
+}
+
+func (r workspaceOpenReport) Human(w io.Writer) error {
+	var text strings.Builder
+	counts := make(map[string]int)
+	for _, pane := range r.Panes {
+		counts[pane.Status]++
+	}
+	fmt.Fprintf(&text, "Workspace opened in %s, one tab for each saved pane: %d resumed", r.Host, counts["started"])
+	for _, count := range []struct{ status, text string }{
+		{"unconfirmed", "still starting"}, {"relaunched", "TMT commands started"}, {"opened", "plain shells"},
+		{"skipped", "skipped"}, {"needs_you", "need you"}, {"failed", "failed"},
+	} {
+		if n := counts[count.status]; n != 0 {
+			fmt.Fprintf(&text, ", %d %s", n, count.text)
+		}
+	}
+	text.WriteString(".\n")
+	session := ""
+	for _, pane := range r.Panes {
+		if pane.Status == "opened" || r.named[pane.Name] || r.told && (pane.Status == "started" || pane.Status == "skipped") {
+			continue
+		}
+		if pane.Session != session {
+			session = pane.Session
+			fmt.Fprintf(&text, "  %s\n", session)
+		}
+		fmt.Fprintf(&text, "    %s: %s\n", pane.Name, pane.Message)
+	}
+	for _, failure := range r.Failures {
+		fmt.Fprintf(&text, "  %s\n", failure)
+	}
+	if r.Status == "partial" && r.Report != nil {
+		fmt.Fprintf(&text, "  Full report: %s\n", *r.Report)
+	}
+	_, err := io.WriteString(w, text.String())
+	return err
+}
+
+// runWorkspaceOpen opens a snapshot in the host the person named, whichever
+// host saved it.
+func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
+	source, failure := app.restoreSource(root, inv)
+	picked := false
+	if failure != nil && failure.Code == "WORKSPACE_SELECTION_REQUIRED" && inv.selector() == "" && !inv.has("expect") {
+		// A person can simply pick from the list.
+		if ask, interactive := app.guideFor(inv, stderr); interactive {
+			source, failure = app.guidedSource(ask, root, inv, restoreDeclined())
+			picked = true
+		}
+	}
+	if failure != nil {
+		return failure
+	}
+	name := inv.options["host"]
+	if source.Host == name && !picked {
+		switch name {
+		case "pty":
+			return app.runBuiltinWorkspaceRestore(ctx, root, inv, stderr)
+		case "tmux":
+			return app.runTmuxSource(ctx, root, inv, source, stderr)
+		}
+	}
+	if inv.has("fresh") && name != "pty" {
+		return bindingFailure("USAGE_ERROR", "--fresh starts members without their conversations, which only the built-in host does. Nothing was restored. Run "+restoreCommand(inv, "--host pty --fresh"), 1)
+	}
+	hosts, _, unusable, failure := app.restoreHosts(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	index := slices.IndexFunc(hosts, func(host templateHost) bool { return host.name == name })
+	if index < 0 {
+		reason := unusable[name]
+		if reason == "" {
+			reason = fmt.Sprintf("no approved driver knows it; run %s driver install %s, then this command again", flavor.Binary, name)
+		}
+		return bindingFailure("WORKSPACE_HOST_UNSUPPORTED", fmt.Sprintf(
+			"The workspace cannot open in %s: %s. Nothing was restored. To open it in another host now, run:%s", name, reason, hostChoices(hosts, inv)), 1)
+	}
+	if source.Document.RequiresConfirmation {
+		if failure := app.confirmSmallerWorkspace(inv, source.Document, inv.selector(), source.Socket, stderr); failure != nil {
+			return failure
+		}
+	}
+	return app.openSource(ctx, root, inv, source, hosts[index])
+}
+
+// openSource opens a frozen snapshot after every question was answered.
+func (app application) openSource(ctx context.Context, root home.Root, inv invocation, source workspace.Source, target templateHost) output.Report {
+	name := target.name
+	if source.Host == "tmux" && name == "tmux" {
+		prepared, failure := prepareSavedLayout(source.Document)
+		if failure != nil {
+			return failure
+		}
+		prepared.Progress = source.Progress
+		inv.operands = nil
+		if source.Name != nil {
+			inv.operands = []string{*source.Name}
+		}
+		return app.restorePrepared(ctx, root, inv, prepared)
+	}
+	if name == "pty" {
+		choice, others := source.BuiltinMembers()
+		choice.Progress = source.Progress
+		return app.restoreBuiltinChoice(ctx, root, choice, inv.has("fresh"), others)
+	}
+	executable, err := invoke.CoreExecutable()
+	if err != nil {
+		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
+	}
+	result, err := source.Open(ctx, root, name, target, executable, app.memberRunning(root))
+	if errors.Is(err, workspace.ErrRestoreMembersUnknown) {
+		return workspaceMembersUnknown()
+	}
+	if err != nil {
+		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Nothing was restored: the workspace could not open in "+name+": "+err.Error(), 1)
+	}
+	report := workspaceOpenReport{Version: 1, Host: name, From: openSource{Host: source.Host, Socket: source.Socket},
+		Name: source.Name, Digest: source.Document.Digest, Status: "completed", Panes: result.Panes, Failures: result.Failures, told: source.Progress != nil}
+	if source.Document.Generation != nil {
+		report.Generation = &source.Document.Generation.ID
+	}
+	if result.Partial() {
+		report.Status = "partial"
+	}
+	if path, err := workspace.WriteOpenReport(root, name, report); err == nil {
+		report.Report = &path
+	}
+	return report
+}
+
+// runTmuxSource restores a tmux snapshot, layout and all, in tmux.
+func (app application) runTmuxSource(ctx context.Context, root home.Root, inv invocation, source workspace.Source, stderr io.Writer) output.Report {
+	inv.options["socket"] = source.Socket
+	if source.Name != nil {
+		inv.operands = []string{*source.Name}
+	}
+	return app.runWorkspaceRestore(ctx, root, inv, stderr)
+}
+
+// runLayoutOnlyRestore finds the tmux snapshot by itself: only tmux has layouts.
+func (app application) runLayoutOnlyRestore(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
+	source, failure := app.restoreSource(root, inv)
+	if failure != nil {
+		return failure
+	}
+	if source.Host != "tmux" {
+		return bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", "This saved workspace is of the built-in host, which has no layout, so nothing was restored. To start its members, run "+
+			restoreCommand(invocation{operands: inv.operands}, "--host pty"), 3)
+	}
+	inv.options = maps.Clone(inv.options)
+	if inv.options == nil {
+		inv.options = make(map[string]string)
+	}
+	return app.runTmuxSource(ctx, root, inv, source, stderr)
+}
+
+func (inv invocation) selector() string {
+	if len(inv.operands) == 0 {
+		return ""
+	}
+	return inv.operands[0]
+}
+
+func workspaceMembersUnknown() *output.Failure {
+	return bindingFailure("WORKSPACE_MEMBERS_UNKNOWN", "None of the saved members exist here, so nothing was restored. "+
+		"The snapshot may come from another computer or data directory. To open only its windows in tmux, run "+
+		flavor.Binary+" workspace restore --layout-only.", 1)
+}

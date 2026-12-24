@@ -1,0 +1,29 @@
+{
+  "id": "QA-129",
+  "title": "The answers of an agent are captured and shown as what they are",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    7783,
+    7498,
+    7631,
+    7650
+  ],
+  "start": [
+    "Members with each supported provider, and the board with their chats."
+  ],
+  "steps": [
+    "Send each one a message and let it answer.",
+    "Let one work on its own, without a message from the person.",
+    "Let one do several tasks in one long turn."
+  ],
+  "expect": [
+    "Each answer appears once in the chat, and its request is settled.",
+    "A turn that nobody asked for is not shown as an answer to the person.",
+    "If an answer cannot be captured, the board says so and names where to read it."
+  ],
+  "symptom": [
+    "\"reply not captured\". A request stays open although the agent answered."
+  ],
+  "automated_by": "No script yet"
+}

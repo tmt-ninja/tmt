@@ -32,6 +32,8 @@ type memberTerm struct {
 	// ended is the agent's end as Core words it (`exit 0`, `signal 2`).
 	ended *string
 	shell bool
+	// gone: the supervisor ended too and holds nothing.
+	gone bool
 }
 
 type locatedKind int
@@ -48,6 +50,8 @@ type located struct {
 	address streamAddress
 	term    memberTerm
 	failed  string
+	// unknown: Core has no such member any more.
+	unknown bool
 }
 
 // programScreen is the last screen a program drew, as a stream delivers it.
@@ -91,18 +95,10 @@ const (
 	menuChecklist
 )
 
-type frameDialog int
-
-const (
-	dialogPaused frameDialog = iota
-	dialogEnded
-)
-
 type frameHitKind int
 
 const (
 	hitBack frameHitKind = iota
-	hitRename
 	hitMenu
 	hitResume
 	hitRelaunch
@@ -111,6 +107,7 @@ const (
 	hitChecklist
 	hitAddItem
 	hitDismiss
+	hitKinds // the number of kinds
 )
 
 // frameHit is what a click on the header, a menu row or a dialog choice does.
@@ -119,7 +116,6 @@ type frameHit struct {
 	menu     frameMenu
 	relaunch ptyprotocol.RelaunchKind
 	member   string
-	dialog   frameDialog
 }
 
 // terminalView is what the frame shows of one terminal.
@@ -134,6 +130,7 @@ const (
 	noticeWaiting inputNotice = iota
 	noticeNotSent
 	noticeUnconfirmed
+	noticeOverLimit
 )
 
 type seenLocated struct {
@@ -161,7 +158,9 @@ type openStream struct {
 	attempt  uint32
 	view     terminalView
 	window   *ptyprotocol.Size
-	stream   terminalStream
+	// closed: the connection ended after the program did.
+	closed bool
+	stream terminalStream
 }
 
 // caretAt is where the frame puts the real cursor for the program.
@@ -186,11 +185,29 @@ type terminalTab struct {
 	selection *terminalSelection
 	clicks    clickCounter
 	// pressed: the program got a press and is owed its release.
-	pressed   bool
-	dismissed *frameDialog
-	menu      *frameMenu
-	cursor    int
-	hits      []struct {
+	pressed bool
+	// dismissed: the paused dialog is closed until the next key.
+	dismissed bool
+	// exits counts ends, so an answer from before one is not believed.
+	exits int
+	// repaint: the last answer needs a frame although Core gave the same one
+	// before; the stream opens with the frame.
+	repaint bool
+	// acting is the member whose program Core is starting or continuing.
+	acting string
+	held   *heldInput
+	// gather collects input instead of sending it.
+	gather  *[]byte
+	restart *frameRestart
+	// typedAt is the last key or paste for the terminal, or the drawing of its
+	// program's end or pause (endShown).
+	typedAt  time.Time
+	endShown bool
+	// lifted: the lines about the end moved off the first rows.
+	lifted bool
+	menu   *frameMenu
+	cursor int
+	hits   []struct {
 		area tui.Rect
 		hit  frameHit
 	}
@@ -207,7 +224,7 @@ func (t *terminalTab) address(identity string) (streamAddress, bool) {
 	if seen := t.seen[identity]; seen != nil && seen.located.kind == locatedStream {
 		// Keep the final screen during a recheck, but never connect a
 		// fresh stream to an address that Core has yet to confirm.
-		if seen.stale && (t.open == nil || t.open.identity != identity || t.open.address != seen.located.address) {
+		if seen.located.address.socket == "" || seen.stale && (t.open == nil || t.open.identity != identity || t.open.address != seen.located.address) {
 			return streamAddress{}, false
 		}
 		return seen.located.address, true
@@ -217,9 +234,10 @@ func (t *terminalTab) address(identity string) (streamAddress, bool) {
 
 func (t *terminalTab) recheckIn(identity string, seen *seenLocated, nowMS uint64) (time.Duration, bool) {
 	var after uint64
+	framed := t.framed != nil && *t.framed == identity
 	switch seen.located.kind {
 	case locatedStream:
-		if t.framed == nil || *t.framed != identity {
+		if !framed {
 			return 0, false
 		}
 		after = framedForMS
@@ -245,15 +263,19 @@ func (t *terminalTab) needsLocating(identity string, nowMS uint64) bool {
 }
 
 func (t *terminalTab) located(identity string, answer located, nowMS uint64) {
-	if t.framed != nil && *t.framed == identity && t.dismissed != nil {
-		// A dismissed dialog comes back the next time its state begins.
-		term := answer.term
-		if answer.kind != locatedStream {
-			term = memberTerm{}
+	if t.framed != nil && *t.framed == identity && answer.kind == locatedStream {
+		if !answer.term.paused {
+			t.dismissed = false
 		}
-		still := *t.dismissed == dialogPaused && term.paused || *t.dismissed == dialogEnded && term.ended != nil
-		if !still {
-			t.dismissed = nil
+		if before, _ := t.memberTerm(identity); before.ended != nil && answer.term.ended == nil || before.paused && !answer.term.paused {
+			t.setNotice(identity, nil)
+		}
+		if open := t.open; open != nil && open.identity == identity && open.view.condition.kind == conditionExited && answer.term.ended == nil {
+			// A program runs there again. The same connection carries it,
+			// unless that ended with the last one.
+			if open.view.condition = (condition{kind: conditionLive}); open.closed {
+				t.open = nil
+			}
 		}
 	}
 	if t.seen == nil {
@@ -282,17 +304,18 @@ func (t *terminalTab) openFrame(identity string) {
 		t.notice = nil
 	}
 	t.framed = &identity
-	t.dismissed, t.menu, t.cursor = nil, nil, 0
+	t.dismissed, t.menu, t.cursor, t.restart = false, nil, 0, nil
+	t.endShown, t.lifted = false, false
 	t.recheck(identity)
 }
 
 // closeFrame returns to the board; the stream drops on the next pass.
 func (t *terminalTab) closeFrame() {
-	t.framed, t.notice, t.menu = nil, nil, nil
+	t.framed, t.notice, t.menu, t.held = nil, nil, nil, nil
 	t.hits, t.area, t.caret = nil, nil, nil
 }
 
-func (t *terminalTab) dismiss(dialog frameDialog) { t.dismissed, t.cursor = &dialog, 0 }
+func (t *terminalTab) dismiss() { t.dismissed, t.cursor = true, 0 }
 
 func (t *terminalTab) setMenu(menu *frameMenu) { t.menu, t.cursor = menu, 0 }
 
@@ -354,7 +377,7 @@ func (t *terminalTab) inputNotice(identity string) (string, bool) {
 	if t.notice == nil || t.notice.identity != identity {
 		return "", false
 	}
-	return [...]string{"Input not sent. Try again when ready.", "Input not sent.", "Input unconfirmed."}[t.notice.notice], true
+	return [...]string{"Your typing is kept and sent when the terminal connects.", "Input not sent.", "Input unconfirmed.", "Too much text while connecting: the last part was not sent."}[t.notice.notice], true
 }
 
 func (t *terminalTab) modes() vt100.Modes {
@@ -389,17 +412,30 @@ func (t *terminalTab) apply(epoch uint64, event streamEvent) bool {
 		open.view.condition = condition{kind: conditionConnecting, attempt: event.attempt}
 	case "screen":
 		t.showScreen(event.screen)
-		open.view.condition = condition{kind: conditionLive}
-		if t.notice != nil && t.notice.identity == identity && t.notice.notice == noticeWaiting {
-			t.notice.notice = noticeNotSent
+		if term, _ := t.memberTerm(identity); term.ended != nil {
+			// Perhaps a new program draws; only Core says that one runs.
+			t.recheck(identity)
 		}
+		if open.view.condition.kind == conditionExited {
+			return true
+		}
+		open.view.condition = condition{kind: conditionLive}
 	case "exited":
 		open.view.condition = condition{kind: conditionExited, exit: event.exit}
+		t.exits++
+		if seen := t.seen[identity]; seen != nil && seen.located.kind == locatedStream {
+			seen.located.term = memberTerm{ended: ptr(exitWords(event.exit))}
+		}
 	case "evicted":
 		open.view.condition = condition{kind: conditionEvicted, eviction: event.eviction}
 	case "refused":
 		open.view.condition = condition{kind: conditionRefused, refusal: event.refusal}
 	case "lost":
+		if open.view.condition.kind == conditionExited {
+			open.closed = true
+			t.recheck(identity)
+			return true
+		}
 		open.view.condition = condition{kind: conditionLost, lost: event.lost}
 	case "input-not-sent":
 		notice := noticeNotSent

@@ -44,6 +44,12 @@ views directly when available. Unbound `v` opens the view menu. Both use the sam
 board session. Small terminals fall back to the line chart or route list.
 
 - **Lines** shows senders on the left and receivers on the right.
+  On graphs with room for two rows per route and at least 72 columns,
+  a branch above each receiver shows messages waiting in Digest. Each
+  diamond is one message. An ellipsis means the queue continues beyond
+  the visible diamonds. The count covers the entire queue. Click a branch
+  to inspect it. Unbound `h` includes receivers outside the current graph.
+  With motion on, waiting diamonds pulse in place while deliveries travel.
 - **3D Globe** projects agents onto a transparent sphere. Match the
   letters to the names at the sides. Comets follow directed routes. A
   solid dot marks a fresh delivery. Hollow diamonds and fainter trails
@@ -83,13 +89,14 @@ Select a squad to inspect its lead-first MEMBER / STATE / TASK / NEXT ACTION ros
 supplied usage facts and timers. Agents uses a 47% list in Side layout; Auto stacks
 below 120 columns and uses a single focused pane when the usable budgets do not fit.
 The table reserves one range/total/more row. Use named controls or Manage to add members,
-set or clear the lead, rename, pin or open Timers. `N` creates from a name, optional lead and explicit members.
-`m` arranges an agent in the tree; Actions → Move to squad changes its squad, and `tmt ops squad add` joins a second squad.
+set or clear the lead, rename, pin or open Timers. Add member and Set lead list the agents to
+choose from; typing filters. `N` creates a squad from a name, optional lead and explicit members.
+`m` arranges an agent in the tree; Actions → Move to squad changes its squad or, with Also join, adds a second one.
 
 Membership reviews show what changes. Rename uses the UUID and expected-name
 check; `c` copies the reviewed command.
-Management reviews freeze exact room/identity UUIDs and revisions and show timer
-impact. Non-destructive reviews open on the apply button, so Enter applies what was
+Management reviews show names and timer impact, and act on exactly the agents and squads
+they were opened for. Non-destructive reviews open on the apply button, so Enter applies what was
 reviewed; Leave squad and Close and delete open on Cancel, except the choice `x` opens
 for a squad member, which starts on Leave squad. ←→ move between Cancel and
 Apply, ↑↓ and the page keys read, and Tab does nothing. Clipped or stale Apply controls
@@ -99,12 +106,16 @@ reviewed; the same key reopens it, titled with its target, with Discard beside C
 drop it. ↓ past a field's last line reaches those buttons, ←→ move between them and ↑
 goes back. Member actions reopen only from the Agents list. One draft is kept at a time:
 starting a different management form drops it, and the status line says
-`Dropped the kept <form> draft.` Edit keeps its own frozen target and uses the shared
+`Dropped the kept <form> draft.` New member and Edit drafts are the exception: each is
+kept on its own. `n` always opens New member, and Edit on the same row reopens that
+row's draft. Typing on a button of a management form continues in its field.
+Edit keeps its own frozen target and uses the shared
 form keys: ↑↓ fields/footer, ←→ choices/buttons or the text caret, Enter opens a
 choice list or activates the selected button, and Tab does nothing. Esc closes a
 choice list first; Esc/Cancel on the form keeps it. Reopening offers Discard. A
-changed or missing original target never retargets the kept draft: it remains
-accessible through Cancel and Discard, with no Save offered. Saving a changed AI tool,
+changed original target never retargets the kept draft: it opens with Cancel and
+Discard and no Save. A target that no longer exists drops its draft, and the status
+line says so. Saving a changed AI tool,
 model, effort or context restarts the member in its own place and closes the form: its
 row shows the progress, on every board. A working member waits for its turn to end;
 Actions then offers Restart now and Cancel restart. A failed row says why when it is
@@ -123,8 +134,9 @@ exact command to repair; do not roll the room name back or blindly retry.
 ## Digest time
 
 `tmt ops sq digest <member> [duration|off] [--squad <name>] [--json]` shows, sets or clears
-one active member or lead policy. Showing, setting and clearing all require the
-user or the current squad lead; the owner is the user (Core's `user.name`, set
+one active member or lead policy. The member itself, a lead of its squad, every
+agent with a lead's rights (`tmt orch leads`) and the user may show, set and clear it, the same rule as for `tmt digest <member>` and
+`tmt orch focus`; the owner is the user (Core's `user.name`, set
 with `tmt ops sq me <name>`). Human output names the member. JSON includes `member` (the
 resolved name) and `identityId` (the UUID), alongside the policy fields.
 Use whole `s`/`m`/`h` segments from **1s through 24h**, such as `30m` or `1h30m`.
@@ -189,6 +201,12 @@ when you hide a panel. Click a page name to go there directly.
 - `S` **Savings** compares deliveries, estimated avoided input and waiting
   time over 1d, 7d or 30d. Use **Usage** to inspect the token chart for
   the shared live range. Space switches between Savings and Usage.
+
+Activity compares interruptions with and without Digest for the labeled
+report period. The list-price estimate uses only priced members. A partial
+amount excludes unpriced tokens. If those members account for all the
+estimated savings, the amount reads **Unavailable** and the summary shows
+the unpriced token count. A decrease in wakes alone gives no dollar amount.
 
 On a supported route or in Savings, `t` compares batching intervals. The
 estimate covers the recipient's incoming traffic across all senders. Trying

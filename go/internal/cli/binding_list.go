@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -165,7 +166,24 @@ type bindingPresence struct {
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
 	driverSupport string
+	person        bool
 	operation     *memberOperationDocument
+	conflict      *bindingConflictDocument
+}
+
+// bindingConflictDocument names the pane that TMT recorded for a member and
+// that no longer proves it, and the command that settles it there.
+type bindingConflictDocument struct {
+	Pane     string `json:"pane"`
+	NextStep string `json:"nextStep"`
+}
+
+func newBindingConflict(identity core.Identity, binding core.Binding) *bindingConflictDocument {
+	save := ""
+	if identity.Lifetime == core.LifetimeSaved {
+		save = "--save "
+	}
+	return &bindingConflictDocument{Pane: binding.PaneID, NextStep: flavor.Binary + " name " + save + core.CommandWord(string(identity.Name))}
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
@@ -204,6 +222,8 @@ func listedBindingPresence(entry bindingEntry, state core.BindingEvidence, pane 
 		row.driver, row.address = &driver, &address
 		row.program = binding.Session.PlainProgram
 	case core.BindingEndpointLost:
+	case core.BindingMarkerMismatch:
+		row.presence, row.conflict = "unknown", newBindingConflict(*entry.identity, *binding)
 	default:
 		row.presence = "unknown"
 	}
@@ -382,13 +402,17 @@ type bindingListDocument struct {
 	Driver        *string                `json:"driver"`
 	// Operation is what Core is doing to this member, absent when nothing.
 	Operation *memberOperationDocument `json:"operation,omitempty"`
+	// Conflict is set while the recorded pane does not prove the member.
+	Conflict *bindingConflictDocument `json:"conflict,omitempty"`
+	// Person marks the person's own identity; absent for every other row.
+	Person bool `json:"person,omitzero"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation,
+		Operation: p.operation, Conflict: p.conflict, Person: p.person,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -593,12 +617,12 @@ func observeListedBindings(ctx context.Context, entries []bindingEntry, selected
 	return observed, ctx.Err()
 }
 
-func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe, now uint64) (reconciledBinding, error) {
+func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe, now uint64, mode listMode) (reconciledBinding, error) {
 	current, err := currentListEntry(tx, previous.identity.ID)
 	if err != nil {
 		return reconciledBinding{}, err
 	}
-	return listWithSupport.listedBinding(tx, previous, current, probe, now)
+	return mode.listedBinding(tx, previous, current, probe, now)
 }
 
 func currentListEntry(tx ports.StoreTx, id core.IdentityID) (bindingEntry, error) {
@@ -641,7 +665,12 @@ func reconcileBindingEntry(tx ports.StoreTx, current bindingEntry, state core.Bi
 		if changed && err == nil {
 			return reconciledBinding{}, nil
 		}
-	case state == core.BindingEndpointLost || state == core.BindingMarkerMismatch:
+	case state == core.BindingMarkerMismatch:
+		// The recorded process still runs in the recorded pane. A mark that is
+		// gone, or that another TMT store wrote, is no proof that the member
+		// left: only a lost pane or a person's command ends the binding.
+		return reconciledBinding{entry: current, state: state}, nil
+	case state == core.BindingEndpointLost:
 		changed, err = bindings.Detach(*current.binding, now)
 		if changed && err == nil {
 			current.binding = nil
@@ -729,6 +758,7 @@ type listedBinding struct {
 	learning  *core.SessionLearningDisplay
 	preferred *core.DriverName
 	operation *core.MemberOperation
+	person    bool
 }
 
 type listMode uint8
@@ -752,10 +782,44 @@ func (mode listMode) listedBinding(tx ports.StoreTx, prior, current bindingEntry
 	if row.state == core.BindingEndpointLost && row.entry.identity.Lifetime == core.LifetimeTemporary {
 		return reconciledBinding{}, nil
 	}
-	if row.state == core.BindingEndpointLost || row.state == core.BindingMarkerMismatch {
+	if row.state == core.BindingEndpointLost {
 		row.entry.binding = nil
 	}
 	return row, nil
+}
+
+// keepNamesOfLost writes into the saved workspace whom the bindings of a lost
+// tmux pane's server connect to unnamed saved panes, before that pane's binding
+// is detached. After an error the binding must stay (#8927).
+func keepNamesOfLost(ctx context.Context, root home.Root, entry bindingEntry, probe core.EndpointProbe) error {
+	if entry.binding == nil || entry.binding.Server.Host != "tmux" {
+		return nil
+	}
+	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); state != core.BindingEndpointLost {
+		return nil
+	}
+	return workspace.KeepRecordedNames(ctx, root, entry.binding.Server.Socket)
+}
+
+// keepSavedNames does that once per socket for a listing. It answers the sockets
+// where it failed: nothing is detached there in this round.
+func (b bindingCLI) keepSavedNames(ctx context.Context, entries []bindingEntry, observations map[core.ServerEvidence]core.EndpointProbe) map[string]bool {
+	unkept := make(map[string]bool)
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		binding := entry.binding
+		if binding == nil || binding.Server.Host != "tmux" || seen[binding.Server.Socket] {
+			continue
+		}
+		if state, _ := core.EvaluateBinding(*entry.identity, binding, observations[binding.Server]); state != core.BindingEndpointLost {
+			continue
+		}
+		seen[binding.Server.Socket] = true
+		if keepNamesOfLost(ctx, b.root, entry, observations[binding.Server]) != nil {
+			unkept[binding.Server.Socket] = true
+		}
+	}
+	return unkept
 }
 
 func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry, mode listMode) ([]bindingPresence, error) {
@@ -822,6 +886,10 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		return nil, err
 	}
 
+	unkept := make(map[string]bool)
+	if mode != listBoardSnapshot {
+		unkept = b.keepSavedNames(ctx, entries, observations)
+	}
 	prepare := b.store.Read
 	if mode != listBoardSnapshot && len(observations) != 0 {
 		prepare = b.store.Write
@@ -832,6 +900,18 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		operations, err := readOperations(tx)
 		if err != nil {
 			return bindingFailure("IDENTITY_ERROR", "Could not read member operations.", 1)
+		}
+		// One query names the person for every row; a target lookup reports no mark.
+		people := map[core.IdentityID]bool{}
+		if mode != listTargetOnly {
+			mark := "true"
+			marked, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: core.UserMark, Value: &mark}})
+			if err != nil {
+				return err
+			}
+			for _, identity := range marked {
+				people[identity.ID] = true
+			}
 		}
 		// Re-read after probing. Keep the original membership and compare
 		// against the current binding before any touch, detach or retirement.
@@ -859,7 +939,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 					return err
 				}
 			}
-			row, err := mode.listedBinding(tx, prior, entry, probe, now)
+			entryMode := mode
+			if prior.binding != nil && unkept[prior.binding.Server.Socket] {
+				entryMode = listBoardSnapshot // The same answer, but the record stays.
+			}
+			row, err := entryMode.listedBinding(tx, prior, entry, probe, now)
 			if err != nil {
 				return err
 			}
@@ -870,7 +954,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if err != nil {
 				return rememberedDisplayFailure()
 			}
-			listed := listedBinding{reconciledBinding: row, display: display}
+			listed := listedBinding{reconciledBinding: row, display: display, person: people[row.entry.identity.ID]}
 			if operation, ok := operations[row.entry.identity.ID]; ok {
 				listed.operation = &operation
 			}
@@ -914,6 +998,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			row.binding.Server.Socket != b.here.Pane.Server || row.binding.Server.PID != b.here.Server.PID) {
 			continue
 		}
+		row.person = entry.person
 		row = b.withRuntimeDisplay(ctx, row, entry.display)
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
 		if row.session.Learning == nil && waitingForProviderEvent(row) {
@@ -1129,8 +1214,19 @@ func (r bindingListReport) Human(w io.Writer) error {
 		if err := row.session.Learning.writeWarning(w, term, row.identity.Name); err != nil {
 			return err
 		}
+		if err := row.conflict.writeWarning(w, term, row.identity.Name); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func (c *bindingConflictDocument) writeWarning(w io.Writer, term clistyle.Terminal, name core.Name) error {
+	if c == nil {
+		return nil
+	}
+	return clistyle.WriteWarning(w, term, fmt.Sprintf("Pane %s runs on, but no longer carries the mark of %s: another TMT data directory took it, or it was cleared. %s stays recorded there.",
+		c.Pane, name, name), "If it is still "+string(name)+"'s pane, run in it: "+c.NextStep+". If not, run in it: "+flavor.Binary+" unbind")
 }
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
@@ -1206,14 +1302,15 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 	}
 	row := rows[0]
 	return bindingReport{document: struct {
-		Target   string                 `json:"target"`
-		Identity identityDocument       `json:"identity"`
-		Presence string                 `json:"presence"`
-		Pane     *bindingPaneDocument   `json:"pane"`
-		Session  bindingSessionDocument `json:"session"`
-		Address  *string                `json:"address"`
-		Driver   *string                `json:"driver"`
-	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver},
+		Target   string                   `json:"target"`
+		Identity identityDocument         `json:"identity"`
+		Presence string                   `json:"presence"`
+		Pane     *bindingPaneDocument     `json:"pane"`
+		Session  bindingSessionDocument   `json:"session"`
+		Address  *string                  `json:"address"`
+		Driver   *string                  `json:"driver"`
+		Conflict *bindingConflictDocument `json:"conflict,omitempty"`
+	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.conflict},
 		render: row.writeDetail}
 }
 
@@ -1250,6 +1347,9 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	}
 	term := outputTerminal(w)
 	if err := clistyle.WriteDetail(w, term, string(p.identity.Name), fields); err != nil {
+		return err
+	}
+	if err := p.conflict.writeWarning(w, term, p.identity.Name); err != nil {
 		return err
 	}
 	return p.session.Learning.writeWarning(w, term, "")

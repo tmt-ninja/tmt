@@ -6,10 +6,21 @@ and configuration-path discovery; it never reads Core storage or configuration f
 ## Settings
 
 `tmt digest <member> <duration>|auto|off|default` resolves a saved identity name or
-exact UUID. Values are positional. Digest imposes no squad or lead restriction.
+exact UUID. Values are positional. One rule covers this command, `tmt ops squad digest`
+and `tmt orch focus`: the member itself, a lead of a squad that has the member, every
+agent with a lead's rights (`tmt orch leads`, so that a PM can work across squads) and the
+user (also a terminal without an agent) may change it. Everyone else gets
+`DIGEST_PERMISSION_DENIED` and nothing is written. A caller that Core cannot identify
+for certain keeps Core's own error code. `tmt digest global` keeps its own rule below.
+A duration on the command line needs its unit; a bare number is refused.
 `default` removes the override and its current attribution; the member then inherits
 the global default. Explicit `auto` remains an override even when the global default
 is a duration. `off` disables the member's configured digest mode.
+
+With `--json`, a member change prints `{version, identityId, name, setting, effective,
+enabled, message}` and a global change prints one document as well. Wrong arguments with
+`--json` print one error document with `DIGEST_INPUT_INVALID` and exit 2. Text errors
+carry no code.
 
 ### Global switch
 
@@ -56,7 +67,7 @@ choosing another mode for a member drops its caps, and a new global default keep
 global ones.
 
 `default` and member `mode` accept `auto`, `off` or a positive duration. Durations
-use ms/s/m/h/d, or bare seconds; decimals have at most nine fractional digits and
+use ms/s/m/h/d (the file also still reads a bare number as seconds); decimals have at most nine fractional digits and
 must resolve exactly to at least one
 millisecond and at most 9,007,199,254,740,991 milliseconds. `flushCount` is a positive
 integer (zero is invalid), defaults to 10, and applies only to interval mode.

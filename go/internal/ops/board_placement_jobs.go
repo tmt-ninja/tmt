@@ -345,10 +345,14 @@ func (a *boardApp) applyMove() {
 		for _, target := range movingTargets(rows) {
 			inTargets = inTargets || sameRoom(target, m.target)
 		}
-		if !a.observedMemberOrder(m.source, m.order.source) || !a.observedMemberOrder(m.target, m.order.initial) || !inTargets {
+		if !inTargets {
 			a.moving = nil
-			a.say("The member list changed. Lift the agent again.")
+			a.say("Not moved: " + name + " is no longer in the list. Lift the agent again.")
 			return
+		}
+		// Others joined or left: the move goes on, only its exact place is gone.
+		if !a.observedMemberOrder(m.source, m.order.source) || !a.observedMemberOrder(m.target, m.order.initial) {
+			m.order = nil
 		}
 	}
 	a.reviewMembership(m, name)
@@ -383,7 +387,7 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 		}
 		for _, r := range []*roomTarget{source, destination} {
 			if r != nil {
-				if current := app.workspaceRoom(r.id); current == nil || *current != *r {
+				if current := app.workspaceRoom(r.id); current == nil || current.name != r.name {
 					return false
 				}
 			}
@@ -431,7 +435,7 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 		}
 		return
 	}
-	lines := []string{from + "  →  " + singleLine(name), "", "Also join   Keep both squad links.", "Move link   Leave " + from + " and pause its timers."}
+	lines := []string{from + "  →  " + singleLine(name), "", "Move        Leave " + from + " and pause its timers.", "Also join   Stay in both squads."}
 	if len(stays) > 0 {
 		lines = append(lines, "Unchanged   "+strings.Join(stays, " · "))
 	}
@@ -439,9 +443,9 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 	link := workspaceOperation{kind: "assign", member: &member, source: source, room: destination}
 	move := link
 	move.moveMember = true
-	a.confirmReviewed("Squads  /  "+who, lines, "Also join", run(&link))
-	a.confirm.alternative = "Move link"
-	a.confirm.chooseAlternative = run(&move)
+	a.confirmReviewed("Squads  /  "+who, lines, "Move", run(&move))
+	a.confirm.alternative = "Also join"
+	a.confirm.chooseAlternative = run(&link)
 }
 
 func (a *boardApp) commitMembership(m *boardMoving, op *workspaceOperation) {
@@ -487,7 +491,7 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 	case err != nil:
 		lead := "Unknown"
 		switch err.Code {
-		case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_IDENTITY_NOT_SAVED", "IDENTITY_NAME_CONFLICT":
+		case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_ALREADY_MEMBER", "SQUAD_NOT_MEMBER", "NAME_NOT_FOUND", "IDENTITY_NAME_CONFLICT", "ORCH_NOT_PERMITTED", "SQUAD_LEADS_PREVIEW_CHANGED":
 			lead = "Not applied"
 		}
 		a.say(lead + ": " + err.Message)

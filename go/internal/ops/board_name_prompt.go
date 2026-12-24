@@ -66,7 +66,7 @@ func (a *boardApp) nameEvent(ev tui.Event) {
 		in = m.state.Mouse(ev.Mouse, m.hits, m.dialog.Buttons)
 		placePromptCursor(ev.Mouse, m.hits, &m.custom)
 	case tui.EventPaste:
-		m.custom.Insert(singleLine(ev.Paste), 1024)
+		m.custom.Insert(pastedLine(ev.Paste), 1024)
 		return
 	}
 	switch in.Kind {
