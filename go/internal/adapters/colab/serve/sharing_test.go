@@ -308,16 +308,13 @@ func TestAPageWhoseServiceIsGoneOpensAgain(t *testing.T) {
 			_, err = shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error { w.List[0].Address = address; return nil })
 			must(t, err)
 			f.guestAction(t, 106, "share.start", object{"workspace": "home"}, 200)
-			if got := f.guestAction(t, 107, "share.stop", object{}, 200); got["earlier"] != nil || len(h.pages) != 1 {
-				t.Fatal(got, h.pages)
-			}
-			if got := f.guestAction(t, 108, "share.stop", object{}, 200); got["earlier"] != true || len(h.pages) != 0 || len(h.open) != 0 {
+			if got := f.guestAction(t, 107, "share.stop", object{}, 200); got["earlier"] != nil || got["unconfirmed"] != nil || len(h.pages) != 0 || len(h.open) != 0 {
 				t.Fatal(got, h.pages, h.open)
 			}
 			if text(f.blocks(t)[id(32)]) != "Mine." {
 				t.Fatal(f.blocks(t))
 			}
-			f.guestAction(t, 109, "share.stop", object{}, 409)
+			f.guestAction(t, 108, "share.stop", object{}, 409)
 		})
 	}
 	t.Run("text at home already", func(t *testing.T) {

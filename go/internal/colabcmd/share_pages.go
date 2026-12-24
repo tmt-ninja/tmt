@@ -110,6 +110,34 @@ func stopSharing(ask func() (sharing, error)) (out sharing, err error) {
 	return out, err
 }
 
+// sharedPageID also finds a page that is deleted here, as long as an earlier
+// share of it may be open.
+func (c *command) sharedPageID(ctx context.Context, selector string) (string, error) {
+	id, err := c.pageID(ctx, selector)
+	if err != nil {
+		if list, unread := shares.Read(c.root); unread == nil && len(list.Earlier(selector)) > 0 {
+			return selector, nil
+		}
+	}
+	return id, err
+}
+
+// earlierRefused says what to do when an earlier share of a page, which is open
+// here already, could not be ended.
+func (c *command) earlierRefused(id string, err error) error {
+	var refused refusal
+	list, unread := shares.Read(c.root)
+	if unread != nil || !errors.As(err, &refused) || refused.code != "COLAB_SHARE_UNREACHABLE" && refused.code != "COLAB_SHARE_LOST" {
+		return err
+	}
+	earlier := list.Earlier(id)
+	if _, now := list.Page(id); now == nil || len(earlier) == 0 {
+		return err
+	}
+	w, _ := c.workspaceOf(id, "")
+	return says(refused, "The page is open here already, but its earlier sharing was not ended: the share service of the workspace %s, at %s, does not answer or is another one, so an old address may still show the copy there. Start that service, then run the command again. If it is gone for good, tmt colab share workspace remove %s takes the entry away.", w.Name, w.Address, w.Name)
+}
+
 // workspaceOf is where a page is shared, or else the named or default workspace.
 func (c *command) workspaceOf(id, name string) (shares.Workspace, bool) {
 	list, err := shares.Read(c.root)
@@ -173,10 +201,7 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 	if err := c.personOnly(command); err != nil {
 		return err
 	}
-	id, err := c.pageID(ctx, words[0])
-	if list, unread := shares.Read(c.root); err != nil && verb == "stop" && unread == nil && len(list.Earlier(words[0])) > 0 {
-		id, err = words[0], nil // deleted here since
-	}
+	id, err := c.sharedPageID(ctx, words[0])
 	if err != nil {
 		return err
 	}
@@ -224,9 +249,9 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 			return err
 		}
 	} else if out, err = stopSharing(func() (sharing, error) { return c.askSharing(ctx, id, "share.stop", object{}) }); err != nil {
-		return err
+		return c.earlierRefused(id, err)
 	}
-	if out.Unconfirmed {
+	if keep && out.Unconfirmed {
 		return c.say(object{"pageId": id, "keptLocal": true, "stopped": false, "unconfirmed": true},
 			"The page is open here again, with the text from before it was shared. Its share service could not be reached at its address, so it is not known whether the sharing has ended: an old address may still show the copy that is there. When the service runs there again, end the sharing with: tmt colab share stop %s", id)
 	}
@@ -246,6 +271,10 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 	}
 	if !keep {
 		text += "\nIf blocks were deleted while it was shared, they cannot be restored here."
+	}
+	if out.Unconfirmed {
+		result["unconfirmed"] = true
+		text += "\nAn earlier sharing of this page did not end: its service did not confirm it, so an old address may still show the copy there. When that service runs, end it with: tmt colab share stop " + id
 	}
 	return c.say(result, "%s", text)
 }
@@ -396,7 +425,7 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			}
 		}
 	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
-		id, err := c.pageID(ctx, args[0])
+		id, err := c.sharedPageID(ctx, args[0])
 		if err != nil {
 			return err
 		}

@@ -91,6 +91,12 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 				return out, nil // the page may be deleted here
 			}
 		}
+		if err == nil && out["unconfirmed"] == nil {
+			// Whoever stops a page means its earlier shares too.
+			if earlier := s.endEarlier(ctx, id); earlier != nil && !errors.Is(earlier, shares.ErrNotShared) {
+				out["unconfirmed"] = true
+			}
+		}
 		if p.Saved != "" {
 			out["saved"] = p.Saved
 		}
@@ -537,19 +543,18 @@ func (s *Server) endEarlier(ctx context.Context, id string) error {
 	if len(earlier) == 0 {
 		return shares.ErrNotShared
 	}
-	for _, p := range earlier {
+	var failed error
+	for _, p := range earlier { // one service that is gone does not keep the others
 		w, err := list.Find(p.Workspace)
-		if err != nil {
-			return err
+		if err == nil {
+			err = s.withdraw(ctx, w, p)
 		}
-		if err = s.withdraw(ctx, w, p); err != nil {
-			return err
+		if err == nil {
+			_, err = shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error { w.Confirm(p); return nil })
 		}
-		if _, err = shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error { w.Confirm(p); return nil }); err != nil {
-			return err
-		}
+		failed = cmp.Or(failed, err)
 	}
-	return nil
+	return failed
 }
 
 // takeHome stores the shared text in the page it came from, as one more change,

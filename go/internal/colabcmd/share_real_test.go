@@ -245,8 +245,10 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	stop := []string{"share", "stop", one}
 	if err := c.local(t.Context(), stop); err == nil {
 		t.Error("ended without its service")
-	} else if code, text := c.refusal(stop, err); code != "COLAB_SHARE_UNREACHABLE" {
+	} else if code, text := c.refusal(stop, err); code != "COLAB_SHARE_UNREACHABLE" || strings.Contains(text, "--keep-local") {
 		t.Error(code, text)
+	} else {
+		has(text, "open here already", "the workspace home, at "+service.Address(), "tmt colab share workspace remove home")
 	}
 
 	port, err := strconv.Atoi(service.Address()[strings.LastIndex(service.Address(), ":")+1:])
@@ -283,9 +285,19 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	run("share", "start", one, "--yes")
 	end()
 	run("share", "stop", one, "--keep-local", "--yes")
+	other, _ := shareServiceAt(t, c.exe, 0)
+	run("share", "workspace", "add", "club", other.Address(), "--key-file", other.KeyPath())
+	run("share", "start", one, "--workspace", "club", "--yes")
+	if got := run("share", "stop", one); got["stopped"] != true || got["unconfirmed"] != true {
+		t.Error(got)
+	}
+	run("share", "start", one, "--workspace", "club", "--yes")
+	has(say("share", "stop", one), "no longer shared", "An earlier sharing", "tmt colab share stop "+one)
+	run("page", "read", one)
+	has(c.out.(*bytes.Buffer).String(), "Mine.")
+	run("delete", one, "--yes")
+	has(say("share", "ls", one), "did not say that it ended")
 	if got := run("share", "workspace", "remove", "home"); !slices.Equal(got["unconfirmed"].([]any), []any{one}) {
 		t.Error(got)
 	}
-	run("page", "read", one)
-	has(c.out.(*bytes.Buffer).String(), "Mine.")
 }

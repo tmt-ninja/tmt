@@ -155,7 +155,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   `share stop PAGE --keep-local --yes`, opens it with the text from before the sharing. It is refused with `COLAB_SHARE_STILL_THERE` when the service
   answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`. The answer has `unconfirmed:true` when the service
   did not say that nobody can open the page there: an old address may still show the copy. The command then says so, with `stopped:false`, and
-  `share ls` shows it. `share.stop` of the page when it is not shared ends such a share later, deletes the copy there, and answers `earlier:true`.
+  `share ls` shows it. `share.stop` of the page ends such shares too and deletes the copies there. When the page is not shared, that is all it does, and it answers `earlier:true`. When it is, `unconfirmed:true` says that an earlier share did not end.
   Removing the workspace gives that up, and the command names those pages.
 - After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
   but a page that `share.start` left closed needs `share.stop` first. Each start makes a new page ID and a new address.
