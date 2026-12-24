@@ -133,6 +133,11 @@ authentication, duplicate framing headers, queries/fragments, percent escapes/do
 slashes on remote routes. Cookies are admitted only as the door session described under signed
 envelopes. No unauthenticated GET inventory.
 
+Another Host gets status 400 with an empty answer. When it is `127.0.0.1`, `localhost` or `[::1]`
+with another port, as through a tunnel with two different numbers, the answer says that both sides of
+the tunnel need this door's port, and what to do when it is taken. A page request gets a static page, any other
+request the error `REMOTE_OTHER_PORT`. Neither repeats anything of the request. The network entry never answers so.
+
 **Colab origins (#7353).** A space's Colab origin set is exactly this door's origin,
 `http://127.0.0.1:<port>`, which is also the origin the Colab app is served from, so a page reads it as
 `location.origin` and the door serves no origin list. Loopback has no LAN binding, tunnel host or separate

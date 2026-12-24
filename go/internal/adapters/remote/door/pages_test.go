@@ -15,7 +15,7 @@ import (
 
 func TestEmbeddedAssetsMatchSources(t *testing.T) {
 	entries, err := assets.ReadDir("assets")
-	if err != nil || len(entries) != 13 {
+	if err != nil || len(entries) != 14 {
 		t.Fatal(entries, err)
 	}
 	for _, e := range entries {
