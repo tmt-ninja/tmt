@@ -426,7 +426,10 @@ export class Connection {
         requireValue(!this.#stopped);
         return fn();
       })
-      .finally(() => this.#running--);
+      .finally(() => {
+        this.#running--;
+        this.#tell();
+      });
     this.#tasks = result.then(
       () => {},
       () => {},
@@ -1116,6 +1119,27 @@ export class Connection {
       );
   }
 
+  /** An answer, a receipt or an update of this live page is still on its way. */
+  get busy(): boolean {
+    return (
+      !this.#stopped &&
+      this.#complete &&
+      (this.#running > 0 ||
+        this.#receipts.size > 0 ||
+        this.#reply !== null ||
+        this.#waitingReplies.size > 0 ||
+        this.#pageReply !== null ||
+        this.page?.idle === false)
+    );
+  }
+  #waiters: (() => void)[] = [];
+  #tell() {
+    for (const resolve of this.#waiters.splice(0)) resolve();
+  }
+  /** Until nothing is on its way, or the connection ended: an answer that does not come ends it. */
+  async settled(): Promise<void> {
+    while (this.busy) await new Promise<void>((resolve) => this.#waiters.push(resolve));
+  }
   /** The reader leaves the page: the connection ends, and its applied state goes to the caller, who
    * closes it. Nothing where the state is not whole, by the same rule as after a lost connection. */
   leave(): RetainedFold | null {
@@ -1156,6 +1180,7 @@ export class Connection {
     error ??= new Error('Page closed');
     this.#stopped = true;
     this.page?.disconnect(this.#line);
+    this.#tell();
     this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();

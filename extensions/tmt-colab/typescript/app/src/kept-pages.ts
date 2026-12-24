@@ -21,7 +21,19 @@ export interface KeptPage {
  * the page left longest ago goes first. */
 export class KeptPages {
   #pages = new Map<string, KeptPage>();
+  #leaving = new Map<string, Promise<void>>();
   #closed = false;
+  /** A page that was left while its last change was on its way: it is kept, or not, once `done`. */
+  leaving(pageId: string, done: Promise<void>) {
+    this.#leaving.set(pageId, done);
+    void done.finally(() => {
+      if (this.#leaving.get(pageId) === done) this.#leaving.delete(pageId);
+    });
+  }
+  /** Until the page is no longer being left. */
+  async left(pageId: string): Promise<void> {
+    await this.#leaving.get(pageId);
+  }
   /** Takes over both; the caller holds `texts` for it. */
   keep(pageId: string, page: KeptPage) {
     this.drop(pageId);

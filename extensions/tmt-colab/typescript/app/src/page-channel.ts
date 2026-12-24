@@ -478,12 +478,12 @@ export class PageChannel implements OrderedTexts {
     return this.#watched?.watcher === watcher;
   }
 
-  /** A page that is opened again goes on with the channel of the one before, so that the serve
-   * knows the tab and what it stored of it (#8368). It closes with the last of them. */
   /** No change of this tab is on its way. */
   get idle(): boolean {
     return !this.#sent && this.#queue.length === 0;
   }
+  /** A page that is opened again goes on with the channel of the one before, so that the serve
+   * knows the tab and what it stored of it (#8368). It closes with the last of them. */
   hold(): this {
     this.#holders++;
     return this;
