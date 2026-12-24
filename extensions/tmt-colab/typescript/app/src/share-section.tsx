@@ -1,6 +1,12 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { PageMenu } from './page-menu.js';
-import { ShareRefused, type ShareAddress, type SharePort, type ShareView } from './share-port.js';
+import {
+  ShareRefused,
+  type ShareAddress,
+  type ShareHome,
+  type SharePort,
+  type ShareView,
+} from './share-port.js';
 import { size } from './storage-section.js';
 import { text } from './strings.js';
 
@@ -8,6 +14,9 @@ const NAME_LENGTH = 64;
 const KINDS = ['browser edit', 'browser view', 'mcp edit', 'mcp view'] as const;
 type Kind = (typeof KINDS)[number];
 const kindOf = ({ client, right }: Omit<ShareAddress, 'id'>) => `${client} ${right}` as Kind;
+
+const pageHref = (id: string) =>
+  new URL(`/colab/pages/${encodeURIComponent(id)}`, location.href).href;
 
 /** The links and addresses that a page is shared by, in its Share dialog (#8980). */
 export function ShareSection({ port, pageId }: { port: SharePort; pageId: string }) {
@@ -21,8 +30,8 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const [copied, setCopied] = useState('');
   /** An address that the clipboard did not take, to be selected by hand. */
   const [shown, setShown] = useState<{ id: string; url: string }>();
-  /** Sharing stopped: the text is in this page again, or in the new page named here. */
-  const [stopped, setStopped] = useState<{ saved?: string }>();
+  /** Sharing stopped, and what of it is not in this page again. */
+  const [stopped, setStopped] = useState<ShareHome>();
   const life = useRef<AbortController | undefined>(undefined);
   const heading = useId();
   const section = useRef<HTMLElement>(null);
@@ -65,7 +74,13 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       setAsking(undefined);
     } catch (failure) {
       if (signal.aborted) return;
-      setError(failure instanceof ShareRefused ? text.share.refused : text.share.unknown);
+      setError(
+        !(failure instanceof ShareRefused)
+          ? text.share.unknown
+          : failure.code === 'COLAB_SHARE_TOO_LARGE'
+            ? text.share.tooLarge
+            : text.share.refused,
+      );
       setAsking(undefined);
       // It may have been done all the same: show what is there now.
       await read(signal);
@@ -116,14 +131,20 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       {stopped && (
         <p role="status">
           {stopped.saved ? text.share.stoppedNew : text.share.stopped}{' '}
-          {stopped.saved && (
-            <a
-              href={
-                new URL(`/colab/pages/${encodeURIComponent(stopped.saved)}`, location.href).href
-              }
-            >
-              {text.share.openSaved}
-            </a>
+          {stopped.saved && <a href={pageHref(stopped.saved)}>{text.share.openSaved}</a>}
+          {stopped.comments && (
+            <>
+              {' '}
+              {text.share.commentsNew}{' '}
+              {stopped.comments.map((id, index) => (
+                <Fragment key={id}>
+                  {index > 0 && ', '}
+                  <a href={pageHref(id)}>
+                    {text.share.openComments(index + 1, stopped.comments!.length)}
+                  </a>
+                </Fragment>
+              ))}
+            </>
           )}
         </p>
       )}
@@ -282,7 +303,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               run={() =>
                 void run(async () => {
                   const done = await port.stop(pageId);
-                  setStopped({ saved: done.saved });
+                  setStopped({ saved: done.saved, comments: done.comments });
                   return done.view;
                 })
               }

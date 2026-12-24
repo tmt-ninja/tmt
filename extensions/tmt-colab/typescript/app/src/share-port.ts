@@ -41,11 +41,21 @@ export interface SharePort {
   /** The whole address, with its secret, for the person who asked for it. */
   copy(page: string, address: string): Promise<string>;
   end(page: string, address: string): Promise<ShareView>;
-  /** The shared text is in this page again, or in the new page `saved` if it could not be. */
-  stop(page: string): Promise<{ view: ShareView; saved?: string }>;
+  stop(page: string): Promise<{ view: ShareView } & ShareHome>;
+}
+/** Where a shared page came home to, if not into its own page alone: IDs of new pages. */
+export interface ShareHome {
+  /** The text, if it could not go back into its page. */
+  readonly saved?: string;
+  /** The comments, if they did not fit beside the text. */
+  readonly comments?: readonly string[];
 }
 /** The serve refused, so nothing changed. Any other failure leaves the result open. */
-export class ShareRefused extends Error {}
+export class ShareRefused extends Error {
+  constructor(readonly code = '') {
+    super(code);
+  }
+}
 
 const keys = (value: Record<string, unknown>, required: string[], ...optional: string[]) =>
   exactKeys(value, [...required, ...optional.filter((key) => key in value)]);

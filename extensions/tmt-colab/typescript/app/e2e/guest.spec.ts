@@ -146,6 +146,10 @@ test.describe('share by link', () => {
       'href',
       /\/colab\/pages\/5{8}-/,
     );
+    await expect(section.getByRole('link', { name: 'Open comments' })).toHaveAttribute(
+      'href',
+      /\/colab\/pages\/6{8}-/,
+    );
     await expect(section.getByRole('button', { name: 'Share page' })).toBeVisible();
     await expect(section).toBeFocused();
     expect(await shareCalls(page)).toEqual([
@@ -177,6 +181,9 @@ test.describe('share by link', () => {
     await links(page).getByRole('button', { name: 'Share page' }).click();
     await expect(links(page).getByRole('alert')).toContainText('nothing was changed');
     await expect(links(page).getByRole('button', { name: 'Share page' })).toBeVisible();
+    await shares(page, 'large');
+    await links(page).getByRole('button', { name: 'Share page' }).click();
+    await expect(links(page).getByRole('alert')).toContainText('too large to share');
     await shares(page, 'lost');
     await links(page).getByRole('button', { name: 'Share page' }).click();
     await expect(links(page).getByRole('alert')).toContainText('No clear answer');

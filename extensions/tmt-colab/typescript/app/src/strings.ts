@@ -82,6 +82,11 @@ export const text = {
     stoppedNew:
       'Sharing has stopped. The shared text could not go into this page, so it is in a new one.',
     openSaved: 'Open that page',
+    commentsNew: 'The comments did not fit beside the text, so they are in new pages:',
+    openComments: (number: number, of: number) =>
+      of > 1 ? `Open comments ${number}` : 'Open comments',
+    tooLarge:
+      'This page is too large to share, and nothing was changed. Move a part of it to another page and share that.',
     keep: 'Keep',
     again: 'Try again',
     unread: 'Whether this page is shared could not be read.',

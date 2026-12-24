@@ -206,7 +206,7 @@ let shareState: ShareView = {
           { name: 'Home', address: '127.0.0.1:7444', default: true },
           { name: 'Work', address: '127.0.0.1:7555', default: false },
         ],
-  ...((shares === 'none' || shares === 'missing') && {
+  ...((shares === 'none' || shares === 'missing' || shares === 'large') && {
     goes: {
       pictures: 3,
       files: 2,
@@ -225,6 +225,7 @@ const sharePort: SharePort = {
   start: async (_page, workspace) => {
     shareCalls.push(`start ${workspace}`);
     if (shares === 'refused') throw new ShareRefused();
+    if (shares === 'large') throw new ShareRefused('COLAB_SHARE_TOO_LARGE');
     shareState = { ...shareState, shared: { workspace, reachable: true, addresses: [] } };
     shareAddresses([address(OPEN.edit, 'edit'), address(OPEN.view, 'view')]);
     // It was shared, and the answer was lost on the way.
@@ -249,7 +250,10 @@ const sharePort: SharePort = {
     shareState = { ...shareState, shared: null };
     return {
       view: shareState,
-      ...(shares === 'none' && { saved: '55555555-5555-4555-8555-555555555555' }),
+      ...(shares === 'none' && {
+        saved: '55555555-5555-4555-8555-555555555555',
+        comments: ['66666666-6666-4666-8666-666666666666'],
+      }),
     };
   },
 };

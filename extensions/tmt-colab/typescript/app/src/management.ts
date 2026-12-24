@@ -567,9 +567,13 @@ export class ManagementClient implements ManagementPort {
     end: async (page, address) =>
       shareView((await this.share(page, 'share.end', { address })).share),
     stop: async (page) => {
-      const { share, saved } = await this.share(page, 'share.stop', {});
+      const { share, saved, comments } = await this.share(page, 'share.stop', {});
       if (saved !== undefined) generatedId(saved);
-      return { view: shareView(share), saved };
+      if (comments !== undefined) {
+        requireValue(Array.isArray(comments) && comments.length > 0);
+        comments.forEach((id: string) => generatedId(id));
+      }
+      return { view: shareView(share), saved, comments };
     },
   };
   constructor(
@@ -807,7 +811,7 @@ export class ManagementClient implements ManagementPort {
       exactKeys(answer, [
         'operationId',
         ...keys,
-        ...['saved', 'address'].filter((key) => key in answer),
+        ...['saved', 'comments', 'address'].filter((key) => key in answer),
       ]);
       return answer;
     } catch (error) {
@@ -944,6 +948,7 @@ export class ManagementClient implements ManagementPort {
           COLAB_SHARE_REFUSED: 409,
           COLAB_SHARE_FILE_MISSING: 409,
           COLAB_SHARE_BLOCKS_ONLY: 409,
+          COLAB_SHARE_TOO_LARGE: 409,
           COLAB_SHARE_ADDRESS_UNKNOWN: 404,
           COLAB_SHARE_WORKSPACE_UNKNOWN: 404,
           COLAB_SHARE_UNREACHABLE: 503,

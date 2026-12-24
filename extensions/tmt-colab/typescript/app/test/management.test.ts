@@ -812,6 +812,12 @@ it('shares a page, and tells a refusal from no answer', async () => {
     expect(asked).toEqual(scout);
     more = { share: view };
     expect(await shares.stop(v.page)).toEqual({ view, saved: undefined });
+    more = { share: view, saved: address, comments: [v.page, address] };
+    expect(await shares.stop(v.page)).toEqual({
+      view,
+      saved: address,
+      comments: [v.page, address],
+    });
     more = { url: 'https://elsewhere.example/#x' };
     await expect(shares.copy(v.page, address)).rejects.toThrow();
 
