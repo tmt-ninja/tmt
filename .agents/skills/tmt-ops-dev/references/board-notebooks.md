@@ -307,12 +307,14 @@ failed, or whose result is unknown, claims nothing read and says nothing: it sta
 pending and is repeated after 5 s, then after pauses that grow to 5 min. A new
 admission tries at once. The exact revision, or a walk's page cursor, makes a repeat
 safe: an answer that came later stays unread. Only a mark that Core will never take is
-dropped, with a notice. The write counts as no action in flight, so it holds back
+dropped, with a notice: Core refuses a whole batch for one entry that it cannot read, so
+the batches get smaller until that entry is alone. The write counts as no action in flight, so it holds back
 neither a reload nor a jump.
 
 `board_unread_kept.go` keeps what is still pending when a board ends in
 `$XDG_CACHE_HOME/tmt-ops/unread/<viewer>-reads.json`. The viewer's next board takes the
-file over and writes the reads. It is a queue of writes, never evidence that an answer
+file over and writes the reads. When boards kept the same revision, a manual unread mark
+that one of them cleared stays cleared. It is a queue of writes, never evidence that an answer
 was read; losing it leaves messages unread.
 
 Every painted `● N unread` (top bar, an Agents row's STATE, the conversation header,

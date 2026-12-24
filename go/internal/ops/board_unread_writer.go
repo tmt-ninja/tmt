@@ -63,6 +63,9 @@ type unreadWriter struct {
 	// retryAt.
 	failures int
 	retryAt  time.Time
+	// halvings makes the batches smaller while Core refuses one for an entry
+	// in it, until that entry is alone.
+	halvings int
 }
 
 const (
@@ -181,9 +184,10 @@ func (w *unreadWriter) batch() (string, []unreadAnswer) {
 	if len(keys) == 0 {
 		return "", nil
 	}
+	limit := max(1, unreadAnswersLimit>>w.halvings)
 	var answers []unreadAnswer
 	for _, key := range keys {
-		if key.actor == keys[0].actor && len(answers) < unreadAnswersLimit {
+		if key.actor == keys[0].actor && len(answers) < limit {
 			answers = append(answers, w.updates[key])
 		}
 	}
@@ -212,11 +216,22 @@ func (w *unreadWriter) offer(now time.Time) (LaneJob, bool) {
 	}}, true
 }
 
-// acknowledgmentsWritten settles one acknowledgment write.
+// acknowledgmentsWritten settles one acknowledgment write. Core refuses a
+// batch as a whole for one entry that it cannot read: the others are written
+// in smaller batches, and only an entry that is refused alone is given up.
 func (a *boardApp) acknowledgmentsWritten(actor string, answers []unreadAnswer, completed *ackCompleted, err *SquadError) {
 	w := &a.unread.writer
 	failed := err != nil && !ackRefused(err)
 	w.settled(failed, time.Now())
+	switch {
+	case err == nil:
+		w.halvings = max(0, w.halvings-1)
+	case err.Code == "API_INPUT_INVALID" && len(answers) > 1:
+		for w.halvings++; unreadAnswersLimit>>w.halvings >= len(answers); w.halvings++ {
+		}
+		a.finishedUnread(nil, nil)
+		return
+	}
 	for _, answer := range answers {
 		key := ackKey{actor, answer.request}
 		if held, ok := w.updates[key]; ok && held.revision == answer.revision && !failed {

@@ -1,0 +1,56 @@
+{
+  "id": "QA-189",
+  "title": "An answer is read when the person looks at it, also when the question was asked in a shell",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    9164
+  ],
+  "start": [
+    "One member in the built-in host, in a squad, and its chat open on the board."
+  ],
+  "steps": [
+    "Ask the member with `tmt talk` in a shell and go to another window before the answer comes.",
+    "Come back to the board and look at the answer."
+  ],
+  "expect": [
+    "The answer is unread while nobody looks at it.",
+    "It is read when the person looks at it, without another action."
+  ],
+  "symptom": [
+    "The answer is on the screen and stays unread. Only \"Mark all read\" clears it."
+  ],
+  "control": "The answer to a message typed on the board is read when the person looks at it.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.947 with ops 0.1.0-alpha.468"
+    ],
+    "passes_on": [
+      "the fix of #9164"
+    ],
+    "by": "tui-claude-20, 1 run of each on macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "read_answer.py",
+  "variants": [
+    {
+      "name": "shell",
+      "runs": 3,
+      "what": "the question comes from `tmt talk` in a shell"
+    }
+  ],
+  "automated_by": "TestReplyKeepsItsAcknowledgmentKeyBesideTheDelivery in go/internal/adapters/storage"
+}

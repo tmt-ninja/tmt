@@ -1,8 +1,10 @@
 package ops
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -197,5 +199,65 @@ func TestABoardThatEndsAfterAFailedReadMarkDoesNotWaitForAnother(t *testing.T) {
 	}
 	if kept := takeKeptReads(keptViewer); kept.answers["one"].revision != 1 {
 		t.Fatalf("kept %+v", kept)
+	}
+}
+
+// One board cleared the manual unread mark and the other only showed the same
+// answer: in either order the mark goes. A later answer keeps its own mark.
+func TestAClearedUnreadMarkStaysClearedBesideAnotherBoard(t *testing.T) {
+	kept := func(revision uint64, explicit bool) keptReads {
+		return keptReads{answers: map[string]unreadAnswer{"one": unreadAnswerFor("one", revision)}, explicit: map[string]bool{"one": explicit}}
+	}
+	for _, test := range []struct {
+		name          string
+		first, second keptReads
+		want          bool
+	}{
+		{"shown last", kept(1, true), kept(1, false), true},
+		{"cleared last", kept(1, false), kept(1, true), true},
+		{"only shown", kept(1, false), kept(1, false), false},
+		{"a later answer shown", kept(1, true), kept(2, false), false},
+		{"an earlier answer cleared", kept(2, false), kept(1, true), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.first.add(test.second)
+			if got := test.first.explicit["one"]; got != test.want {
+				t.Fatalf("explicit %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+// Core refuses a whole batch for one entry that it cannot read. Only that one
+// is given up, and the person hears of it once.
+func TestOneRefusedReadMarkDoesNotDropTheOthers(t *testing.T) {
+	for _, bad := range [][]string{{"r00"}, {"r37"}, {"r59"}, {"r05", "r06", "r58"}} {
+		app := sceneBoard(t, boardLooks()[0].look)
+		w := &app.unread.writer
+		for index := range 60 {
+			w.seen(keptViewer, unreadAnswerFor(fmt.Sprintf("r%02d", index), 1))
+		}
+		written, notices, writes := map[string]bool{}, 0, 0
+		for ; len(w.updates) > 0 && writes < 100; writes++ {
+			if _, ok := w.offer(time.Now()); !ok {
+				t.Fatal("the rest waits")
+			}
+			actor, answers := w.batch()
+			app.notice = nil
+			if slices.ContainsFunc(answers, func(answer unreadAnswer) bool { return slices.Contains(bad, answer.request) }) {
+				app.acknowledgmentsWritten(actor, answers, nil, newError("API_INPUT_INVALID", "Invalid bounded input."))
+			} else {
+				for _, answer := range answers {
+					written[answer.request] = true
+				}
+				app.acknowledgmentsWritten(actor, answers, &ackCompleted{actor: actor}, nil)
+			}
+			if app.notice != nil {
+				notices++
+			}
+		}
+		if len(written) != 60-len(bad) || notices != len(bad) || writes > 40 {
+			t.Fatalf("%v: %d written, %d notices, %d writes", bad, len(written), notices, writes)
+		}
 	}
 }

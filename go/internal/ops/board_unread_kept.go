@@ -110,8 +110,10 @@ func decodeKeptReads(actor string, bytes []byte) keptReads {
 func (k *keptReads) add(more keptReads) {
 	for request, answer := range more.answers {
 		if held, ok := k.answers[request]; !ok || answer.revision >= held.revision {
+			// One board may have cleared the manual mark and the other only
+			// shown the same answer. A later answer keeps its own.
+			k.explicit[request] = more.explicit[request] || ok && answer.revision == held.revision && k.explicit[request]
 			k.answers[request] = answer
-			k.explicit[request] = more.explicit[request]
 		}
 	}
 	for _, walk := range more.walks {
