@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 9d8b8820cbc62779417b8d7e5b8c0f32fb7720cd
+          ref: 9df42e56001c22fdf2fd879e36a9b953cc682f24
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
