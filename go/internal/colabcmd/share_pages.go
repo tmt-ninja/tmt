@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,6 +56,10 @@ type sharing struct {
 	URL      string      `json:"url"`
 	Saved    string      `json:"saved"`
 	Comments []string    `json:"comments"`
+	// Unconfirmed: the page is open here, and its service did not say that the
+	// sharing has ended. Earlier: such a share has ended now.
+	Unconfirmed bool `json:"unconfirmed"`
+	Earlier     bool `json:"earlier"`
 }
 
 type sharingView struct {
@@ -113,6 +118,8 @@ func (c *command) workspaceOf(id, name string) (shares.Workspace, bool) {
 	}
 	if p, err := list.Page(id); err == nil {
 		name = p.Workspace
+	} else if earlier := list.Earlier(id); name == "" && len(earlier) > 0 {
+		name = earlier[0].Workspace
 	}
 	w, err := list.Find(name)
 	return w, err == nil
@@ -167,6 +174,9 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 		return err
 	}
 	id, err := c.pageID(ctx, words[0])
+	if list, unread := shares.Read(c.root); err != nil && verb == "stop" && unread == nil && len(list.Earlier(words[0])) > 0 {
+		id, err = words[0], nil // deleted here since
+	}
 	if err != nil {
 		return err
 	}
@@ -215,6 +225,13 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 		}
 	} else if out, err = stopSharing(func() (sharing, error) { return c.askSharing(ctx, id, "share.stop", object{}) }); err != nil {
 		return err
+	}
+	if out.Unconfirmed {
+		return c.say(object{"pageId": id, "keptLocal": true, "stopped": false, "unconfirmed": true},
+			"The page is open here again, with the text from before it was shared. Its share service could not be reached at its address, so it is not known whether the sharing has ended: an old address may still show the copy that is there. When the service runs there again, end the sharing with: tmt colab share stop %s", id)
+	}
+	if out.Earlier {
+		return c.say(object{"pageId": id, "stopped": true}, "The earlier sharing has ended: nobody can open its addresses any more, and the copy on the service is deleted. The page here was not changed.")
 	}
 	result, text := object{"pageId": id, "stopped": true}, "The page is no longer shared, and its text is here again."
 	if keep && out.Saved == "" {
@@ -373,6 +390,11 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 		for _, p := range list.Pages {
 			ids = append(ids, p.ID)
 		}
+		for _, p := range list.Unconfirmed {
+			if !slices.Contains(ids, p.ID) {
+				ids = append(ids, p.ID)
+			}
+		}
 	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
 		id, err := c.pageID(ctx, args[0])
 		if err != nil {
@@ -384,11 +406,18 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 	}
 	rows := []object{}
 	for _, id := range ids {
-		out, err := c.askSharing(ctx, id, "share.read", object{})
-		if err != nil {
-			return err
+		unconfirmed := len(list.Earlier(id)) > 0
+		var out sharing
+		if _, err := list.Page(id); err == nil || !unconfirmed { // else it may be deleted here
+			if out, err = c.askSharing(ctx, id, "share.read", object{}); err != nil {
+				return err
+			}
 		}
-		rows = append(rows, object{"pageId": id, "share": out.Share.Shared})
+		row := object{"pageId": id, "share": out.Share.Shared}
+		if unconfirmed {
+			row["unconfirmed"] = true
+		}
+		rows = append(rows, row)
 		if c.json {
 			continue
 		}
@@ -406,6 +435,9 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			for _, a := range s.Addresses {
 				fmt.Fprintf(c.out, "  %s  %s  %s  %s\n", a.ID, a.Right, a.Client, a.Name)
 			}
+		}
+		if unconfirmed {
+			fmt.Fprintf(c.out, "  An earlier sharing may still be open: its service did not say that it ended. When the page is not shared, tmt colab share stop %s ends it.\n", id)
 		}
 	}
 	if c.json {

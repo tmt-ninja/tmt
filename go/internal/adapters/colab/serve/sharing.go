@@ -81,9 +81,15 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 	case "share.stop":
 		var p shares.Page
 		if in.KeepLocal {
-			p, err = s.giveUpShared(ctx, id, in.Confirmed)
-		} else {
-			p, err = s.stopSharing(ctx, id)
+			var ended bool
+			if ended, err = s.giveUpShared(ctx, id, in.Confirmed); !ended {
+				out["unconfirmed"] = true
+			}
+		} else if p, err = s.stopSharing(ctx, id); errors.Is(err, shares.ErrNotShared) {
+			if err = s.endEarlier(ctx, id); err == nil {
+				out["earlier"] = true
+				return out, nil // the page may be deleted here
+			}
 		}
 		if p.Saved != "" {
 			out["saved"] = p.Saved
@@ -492,22 +498,58 @@ func lost(r *shares.Refused) bool {
 // giveUpShared ends the sharing without the shared text, so that a page whose
 // service is gone does not stay closed. A service that has the page gives it
 // back instead. Text that is home already is not given up.
-func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (p shares.Page, err error) {
+//
+// ended is whether nobody can open the shared page any more, as far as its
+// service has said so. If not, the page is remembered for endEarlier.
+func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (ended bool, err error) {
 	p, w, err := s.sharedPage(id)
 	if err != nil {
-		return p, err
+		return false, err
 	}
 	there, err := w.Has(ctx, p)
 	var refused *shares.Refused
 	switch {
 	case there:
-		return p, errStillThere
+		return false, errStillThere
 	case err != nil && !errors.Is(err, shares.ErrUnreachable) && !(errors.As(err, &refused) && lost(refused)):
-		return p, err
+		return false, err
 	case !confirmed && p.State != shares.AtHome:
-		return p, errUnconfirmed
+		return false, errUnconfirmed
 	}
-	return p, s.back(ctx, id)
+	if err == nil || p.State == shares.Stopping || p.State == shares.AtHome {
+		return true, s.back(ctx, id)
+	}
+	_, err = shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error { w.Leave(p); return nil })
+	if err == nil {
+		s.owner.Away.Set(id, false)
+	}
+	return false, err
+}
+
+// endEarlier ends the shares of a page that giveUpShared left unconfirmed, and
+// deletes what their services have of it. The page here does not change.
+func (s *Server) endEarlier(ctx context.Context, id string) error {
+	list, err := shares.Read(s.root)
+	if err != nil {
+		return err
+	}
+	earlier := list.Earlier(id)
+	if len(earlier) == 0 {
+		return shares.ErrNotShared
+	}
+	for _, p := range earlier {
+		w, err := list.Find(p.Workspace)
+		if err != nil {
+			return err
+		}
+		if err = s.withdraw(ctx, w, p); err != nil {
+			return err
+		}
+		if _, err = shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error { w.Confirm(p); return nil }); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // takeHome stores the shared text in the page it came from, as one more change,

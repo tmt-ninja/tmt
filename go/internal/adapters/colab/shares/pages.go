@@ -107,3 +107,21 @@ func (w *Workspaces) Put(p Page) {
 func (w *Workspaces) Forget(id string) {
 	w.Pages = slices.DeleteFunc(w.Pages, func(p Page) bool { return p.ID == id })
 }
+
+// Leave drops a page whose service did not say that the sharing has ended, and
+// remembers which page that service may still have.
+func (w *Workspaces) Leave(p Page) {
+	w.Forget(p.ID)
+	p.Addresses = nil
+	w.Unconfirmed = append(w.Unconfirmed, p)
+}
+
+// Earlier returns the unconfirmed shares of a page.
+func (w Workspaces) Earlier(id string) []Page {
+	return slices.DeleteFunc(slices.Clone(w.Unconfirmed), func(p Page) bool { return p.ID != id })
+}
+
+// Confirm drops an unconfirmed share that has ended.
+func (w *Workspaces) Confirm(p Page) {
+	w.Unconfirmed = slices.DeleteFunc(w.Unconfirmed, func(x Page) bool { return x.Remote == p.Remote })
+}

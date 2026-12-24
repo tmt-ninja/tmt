@@ -258,6 +258,9 @@ func TestAPageWhoseServiceIsGoneOpensAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, h := sharingFixture(t)
+			workspaces, err := shares.Read(f.root)
+			must(t, err)
+			address := workspaces.List[0].Address
 			f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
 			if got := f.guestAction(t, 101, "share.stop", confirmed, 409); got["code"] != "COLAB_SHARE_STILL_THERE" {
 				t.Fatal(got)
@@ -280,13 +283,41 @@ func TestAPageWhoseServiceIsGoneOpensAgain(t *testing.T) {
 			if err := f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "No."}); err != pageowner.ErrShared {
 				t.Fatal(err)
 			}
-			if got := f.guestAction(t, 104, "share.stop", confirmed, 200); got["share"].(object)["shared"] != nil {
+			known := name == "no such page" // the service itself says so
+			if got := f.guestAction(t, 104, "share.stop", confirmed, 200); got["share"].(object)["shared"] != nil || (got["unconfirmed"] == nil) != known {
 				t.Fatal(got)
+			}
+			list, err := shares.Read(f.root)
+			must(t, err)
+			if len(list.Pages) != 0 || (len(list.Earlier(id(1))) == 0) != known {
+				t.Fatal(list)
 			}
 			must(t, f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "Mine."}))
 			if text(f.blocks(t)[id(typedBlock)]) != "Start." {
 				t.Fatal(f.blocks(t))
 			}
+			if known {
+				f.guestAction(t, 105, "share.stop", object{}, 409)
+				return
+			}
+			// It is shared again, and then the first service answers.
+			f.guestAction(t, 105, "share.stop", object{}, map[bool]int{true: 503, false: 409}[gone == nil])
+			h.Lock()
+			h.fail = nil
+			h.Unlock()
+			_, err = shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error { w.List[0].Address = address; return nil })
+			must(t, err)
+			f.guestAction(t, 106, "share.start", object{"workspace": "home"}, 200)
+			if got := f.guestAction(t, 107, "share.stop", object{}, 200); got["earlier"] != nil || len(h.pages) != 1 {
+				t.Fatal(got, h.pages)
+			}
+			if got := f.guestAction(t, 108, "share.stop", object{}, 200); got["earlier"] != true || len(h.pages) != 0 || len(h.open) != 0 {
+				t.Fatal(got, h.pages, h.open)
+			}
+			if text(f.blocks(t)[id(32)]) != "Mine." {
+				t.Fatal(f.blocks(t))
+			}
+			f.guestAction(t, 109, "share.stop", object{}, 409)
 		})
 	}
 	t.Run("text at home already", func(t *testing.T) {

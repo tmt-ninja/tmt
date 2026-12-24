@@ -5,6 +5,7 @@ package colabcmd
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,11 +21,16 @@ import (
 // shareServiceAt runs a share service with a folder of its own.
 func shareServiceAt(t *testing.T, exe string, port int) (*serve.ShareService, func()) {
 	t.Helper()
+	return shareServiceIn(t, exe, filepath.Join(t.TempDir(), "share"), port)
+}
+
+func shareServiceIn(t *testing.T, exe, folder string, port int) (*serve.ShareService, func()) {
+	t.Helper()
 	app, err := serve.ReadApp(fstest.MapFS{"index.html": {Data: []byte("<head></head>")}, "renderer.html": {Data: []byte("r")}, "mockup-renderer.html": {Data: []byte("m")}, "reader.html": {Data: []byte("<head></head>")}, "assets/app.js": {Data: []byte("a")}, "assets/recovery.js": {Data: []byte("r")}, "assets/app.css": {Data: []byte("body{}")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := serve.OpenShare(t.Context(), filepath.Join(t.TempDir(), "share"), exe, port, app)
+	service, err := serve.OpenShare(t.Context(), folder, exe, port, app)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,9 +185,93 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 	c.person = func() bool { return true }
 	refuse("COLAB_CONFIRMATION_REQUIRED", "all that was written since the page was shared", "share", "stop", id, "--keep-local")
 	refuse("COLAB_SHARED", "share stop "+id, "block", "insert", id, "--type", "paragraph", "--text", "No.")
-	if got := run("share", "stop", id, "--keep-local", "--yes"); got["keptLocal"] != true {
+	if got := run("share", "stop", id, "--keep-local", "--yes"); got["keptLocal"] != true || got["unconfirmed"] != true || got["stopped"] != false {
 		t.Fatal(got)
 	}
 	run("block", "insert", id, "--type", "paragraph", "--text", "Mine.")
 	run("share", "workspace", "remove", "home")
+}
+
+func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
+	c, run := testLocalCommand(t)
+	folder := filepath.Join(t.TempDir(), "share")
+	service, end := shareServiceIn(t, c.exe, folder, 0)
+	colabRuns(t, c)
+	c.person = func() bool { return true }
+	run("share", "workspace", "add", "home", service.Address(), "--key-file", service.KeyPath())
+	share := func(title string) (id, url string) {
+		id = run("page", "create", "--title", title, "--no-open")["pageId"].(string)
+		return id, run("share", "start", id, "--yes")["url"].(string)
+	}
+	one, oneURL := share("One")
+	two, _ := share("Two")
+	say := func(args ...string) string {
+		t.Helper()
+		c.json = false
+		defer func() { c.json = true }()
+		c.out.(*bytes.Buffer).Reset()
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return c.out.(*bytes.Buffer).String()
+	}
+	has := func(text string, parts ...string) {
+		t.Helper()
+		for _, part := range parts {
+			if !strings.Contains(text, part) {
+				t.Errorf("no %q in %s", part, text)
+			}
+		}
+	}
+	end()
+	if got := run("share", "stop", one, "--keep-local", "--yes"); got["stopped"] != false || got["unconfirmed"] != true || got["keptLocal"] != true {
+		t.Error(got)
+	}
+	text := say("share", "stop", two, "--keep-local", "--yes")
+	has(text, "open here again", "could not be reached", "an old address may still show the copy", "tmt colab share stop "+two)
+	if strings.Contains(text, "no longer shared") {
+		t.Error(text)
+	}
+	run("block", "insert", one, "--type", "paragraph", "--text", "Mine.")
+	has(say("share", "ls"), one, two, "not shared", "did not say that it ended")
+	stop := []string{"share", "stop", one}
+	if err := c.local(t.Context(), stop); err == nil {
+		t.Error("ended without its service")
+	} else if code, text := c.refusal(stop, err); code != "COLAB_SHARE_UNREACHABLE" {
+		t.Error(code, text)
+	}
+
+	port, err := strconv.Atoi(service.Address()[strings.LastIndex(service.Address(), ":")+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, _ = shareServiceIn(t, c.exe, folder, port)
+	open := func() int {
+		t.Helper()
+		address, secret, _ := strings.Cut(oneURL, "#")
+		r, err := http.NewRequestWithContext(t.Context(), "GET", strings.Replace(address, service.Address(), service.Address()+"/api/guest", 1), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+secret)
+		answer, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer.Body.Close()
+		return answer.StatusCode
+	}
+	if got := open(); got != 200 {
+		t.Fatal("the old address was to be open still:", got)
+	}
+	if got := run("share", "stop", one); got["stopped"] != true || got["unconfirmed"] != nil {
+		t.Error(got)
+	}
+	if got := open(); got != 401 {
+		t.Error(got)
+	}
+	has(say("share", "stop", two), "nobody can open its addresses any more")
+	has(say("share", "ls"), "No page is shared.")
+	run("page", "read", one)
+	has(c.out.(*bytes.Buffer).String(), "Mine.")
 }

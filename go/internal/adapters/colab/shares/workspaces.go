@@ -46,6 +46,9 @@ type Workspaces struct {
 	List    []Workspace `json:"workspaces"`
 	Default string      `json:"default"`
 	Pages   []Page      `json:"pages,omitempty"`
+	// Unconfirmed are earlier shares of pages that are open here again. Their
+	// service never said that nobody can open them.
+	Unconfirmed []Page `json:"unconfirmed,omitempty"`
 }
 
 // Find returns the named workspace, or the default one without a name. It never
@@ -103,6 +106,7 @@ func (w *Workspaces) Remove(name string) error {
 		return ErrInUse
 	}
 	w.List = slices.Delete(w.List, i, i+1)
+	w.Unconfirmed = slices.DeleteFunc(w.Unconfirmed, func(p Page) bool { return p.Workspace == name })
 	if w.Default == name {
 		w.Default = ""
 		if len(w.List) == 1 {

@@ -132,7 +132,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
 - **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
   panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt colab share` asks the same operations
-  over the local socket. An agent gets `share ls` only. Each answers `{operationId, share}`:
+  over the local socket. An agent gets `share ls` and `share workspace ls` only; neither shows a secret or a key. Each answers `{operationId, share}`:
 
   | Operation       | Payload                   | More in the answer                                                                                                                                   |
   | --------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -153,7 +153,10 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   refused with `COLAB_SHARE_TOO_LARGE`.
 - **A service that is gone** must not keep the local page closed. `share.stop` with `{keepLocal:true, confirmed:true}`, in the command
   `share stop PAGE --keep-local --yes`, opens it with the text from before the sharing. It is refused with `COLAB_SHARE_STILL_THERE` when the service
-  answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`.
+  answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`. The answer has `unconfirmed:true` when the service
+  did not say that nobody can open the page there: an old address may still show the copy. The command then says so, with `stopped:false`, and
+  `share ls` shows it. `share.stop` of the page when it is not shared ends such a share later, deletes the copy there, and answers `earlier:true`.
+  Removing the workspace gives that up.
 - After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
   but a page that `share.start` left closed needs `share.stop` first. Each start makes a new page ID and a new address.
 
