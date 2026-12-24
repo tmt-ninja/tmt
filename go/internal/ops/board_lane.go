@@ -135,7 +135,7 @@ const (
 	copyRunOutput
 )
 
-// copyJob is Request::Copy: the clipboard program, else tmux, else OSC 52.
+// copyJob sends the text through copyText on the action lane.
 func (a *boardApp) copyJob(text string, feedback copyFeedback) {
 	a.copyThen(text, feedback, nil)
 }

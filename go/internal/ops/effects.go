@@ -318,20 +318,27 @@ func copyText(text string, program []string, socket string) (Copied, error) {
 	if socket != "" {
 		version, _ := tmuxRun(socket, []string{"-V"}, nil)
 		major, minor, ok := tmuxVersion(version)
-		if !ok || major < 3 || major == 3 && minor < 2 {
-			return 0, errors.New("Copying inside tmux needs tmux 3.2 or later; set clipboard = [...] in ops.toml instead.")
+		if ok && (major > 3 || major == 3 && minor >= 2) && tmuxForwardsClipboard(socket) {
+			if _, err := tmuxRun(socket, []string{"load-buffer", "-w", "-"}, []byte(text)); err != nil {
+				return 0, err
+			}
+			return CopiedClipboard, nil
 		}
-		if _, err := tmuxRun(socket, []string{"load-buffer", "-w", "-"}, []byte(text)); err != nil {
+		// With no forwarding, prefer the system clipboard to a tmux-only copy.
+		for _, argv := range clipboardPrograms(true) {
+			run, err := runEffect(argv[0], argv[1:], []byte(text))
+			if err != nil {
+				_, cause := unfinishedCause(err)
+				return 0, clipboardFailure(argv[0], cause)
+			}
+			if run.success {
+				return CopiedClipboard, nil
+			}
+		}
+		if _, err := tmuxRun(socket, []string{"load-buffer", "-"}, []byte(text)); err != nil {
 			return 0, err
 		}
-		if setting, _ := tmuxRun(socket, []string{"show", "-sv", "set-clipboard"}, nil); setting == "off" {
-			return CopiedTmuxBuffer, nil
-		}
-		// Only an attached terminal can pass the text on to a clipboard.
-		if clients, err := tmuxRun(socket, []string{"list-clients"}, nil); err != nil || clients == "" {
-			return CopiedTmuxBuffer, nil
-		}
-		return CopiedClipboard, nil
+		return CopiedTmuxBuffer, nil
 	}
 	terminal, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
 	if err != nil {
@@ -344,6 +351,41 @@ func copyText(text string, program []string, socket string) (Copied, error) {
 	return CopiedClipboard, nil
 }
 
+func tmuxForwardsClipboard(socket string) bool {
+	setting, _ := tmuxRun(socket, []string{"show", "-sv", "set-clipboard"}, nil)
+	if setting != "on" && setting != "external" {
+		return false
+	}
+	clients, _ := tmuxRun(socket, []string{"list-clients"}, nil)
+	return clients != ""
+}
+
+func clipboardPrograms(write bool) [][]string {
+	var programs [][]string
+	for _, tool := range []struct {
+		display     string
+		read, write []string
+	}{
+		{"", []string{"pbpaste"}, []string{"pbcopy"}},
+		{"WAYLAND_DISPLAY", []string{"wl-paste", "--no-newline"}, []string{"wl-copy"}},
+		{"DISPLAY", []string{"xclip", "-selection", "clipboard", "-o"}, []string{"xclip", "-selection", "clipboard", "-i"}},
+		{"DISPLAY", []string{"xsel", "--clipboard", "--output"}, []string{"xsel", "--clipboard", "--input"}},
+	} {
+		if tool.display != "" && invoke.Getenv(tool.display) == "" {
+			continue
+		}
+		argv := tool.read
+		if write {
+			argv = tool.write
+		}
+		if path, ok := invoke.FindExecutable(argv[0], invoke.Getenv("PATH")); ok && (!write || filepath.IsAbs(path)) {
+			argv[0] = path
+			programs = append(programs, argv)
+		}
+	}
+	return programs
+}
+
 // clipboardReadLimit bounds one paste; a composer takes no more anyway.
 const clipboardReadLimit = 1 << 20
 
@@ -352,18 +394,11 @@ const clipboardReadLimit = 1 << 20
 // query without asking, so the host's own tool reads it, and in tmux without
 // one, the newest buffer.
 func readClipboard(socket string) (string, error) {
-	for _, argv := range [][]string{{"pbpaste"}, {"wl-paste", "--no-newline"}, {"xclip", "-selection", "clipboard", "-o"}, {"xsel", "--clipboard", "--output"}} {
-		if argv[0] == "wl-paste" && invoke.Getenv("WAYLAND_DISPLAY") == "" || argv[0][0] == 'x' && invoke.Getenv("DISPLAY") == "" {
-			continue
-		}
-		program, ok := invoke.FindExecutable(argv[0], invoke.Getenv("PATH"))
-		if !ok {
-			continue
-		}
-		run, err := runBounded(program, argv[1:], nil, effectTimeout, clipboardReadLimit)
+	for _, argv := range clipboardPrograms(false) {
+		run, err := runBounded(argv[0], argv[1:], nil, effectTimeout, clipboardReadLimit)
 		if err != nil {
 			_, cause := unfinishedCause(err)
-			return "", errors.New("Paste failed: " + cause + " (" + argv[0] + ")")
+			return "", errors.New("Paste failed: " + cause + " (" + filepath.Base(argv[0]) + ")")
 		}
 		if run.success {
 			return run.stdout, nil

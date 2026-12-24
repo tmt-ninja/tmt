@@ -168,6 +168,11 @@ setting changes this. Use Ctrl there, and drag, triple-click or Shift+Home and
 Shift+End instead of Cmd+A. A board that itself runs on the built-in host also
 gets no Cmd chords.
 
+A configured `clipboard` program handles copies first. Inside tmux, if the server
+cannot forward a copy to an attached terminal, the board tries `pbcopy`,
+`wl-copy`, `xclip` or `xsel` on the machine running the board. If none is
+available, the text goes to a tmux buffer. Use prefix then `]` to paste it.
+
 A paste key that reaches the board reads the clipboard with `pbpaste`,
 `wl-paste`, `xclip` or `xsel`, and in tmux without one of them, the newest tmux
 buffer.
