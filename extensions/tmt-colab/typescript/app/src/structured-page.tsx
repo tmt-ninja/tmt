@@ -2399,6 +2399,7 @@ function Content({
   onKey,
   ...rest
 }: StructuredPageProps & { block: BlockRecord; pointer: Pointer }): ReactNode {
+  (globalThis as any).__why?.content(block.id);
   // Only the block being typed in shows its placeholder: an empty block at rest reads as space. A
   // page that takes no edits draws what it holds: typing that has not landed waits, kept, unshown
   // (#6820).

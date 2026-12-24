@@ -574,6 +574,9 @@ test('a newly paired owner opens an archived block page on its first visit', asy
     await expect(page.getByText('Keep the release notes.', { exact: true })).toBeVisible();
     await expect(page.locator('.status')).toContainText('Archived · Read only');
     await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
+    const block = page.locator('.structured-page-stage [data-block-id]').first();
+    await block.hover();
+    await expect(block.locator('.structured-comment-action')).toHaveCount(0);
     await page.getByRole('button', { name: 'Restore page', exact: true }).click();
     await page
       .getByRole('dialog')
@@ -583,6 +586,8 @@ test('a newly paired owner opens an archived block page on its first visit', asy
     await page.reload();
     await expect(page.getByText('Keep the release notes.', { exact: true })).toBeVisible();
     await expect(page.locator('.status')).not.toContainText('Archived');
+    await block.hover();
+    await expect(block.locator('.structured-comment-action button')).toBeVisible();
   });
 });
 
