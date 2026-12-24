@@ -34,7 +34,8 @@
     ],
     "passes_on": [
       "bed07f548d",
-      "8656b273f8 (#8972) for all but older-*, 5 runs each"
+      "8656b273f8 (#8972) for all but older-*, 5 runs each",
+      "d287366ba2 (#9004) for all eight, 3 runs each"
     ],
     "by": "qa-claude; the script of during is from tui-claude-10"
   },
