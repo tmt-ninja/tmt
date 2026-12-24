@@ -37,7 +37,10 @@ var errClockStorage = errors.New("Clock storage is unavailable.")
 // records its own failure, because nobody reads its output.
 func RunBackground(ctx context.Context, root home.Root, options RunOptions) error {
 	options.Foreground, options.Background = true, true
-	_, err := Run(ctx, root, options, func(MinuteReport) error { return nil })
+	err := endHungClock(ctx, root)
+	if err == nil {
+		_, err = Run(ctx, root, options, func(MinuteReport) error { return nil })
+	}
 	fault := backgroundFault(err, uint64(time.Now().UnixMilli()))
 	if fault == nil {
 		return nil
@@ -79,14 +82,18 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	}
 	closeStore = store.Close
 	var ending func() bool
+	var unneeded func() bool
 	if options.Background {
 		watched, watch, err := beginBackground(ctx, root, store, lease.holder.Token, options.Executable)
 		if err != nil {
 			return false, err
 		}
 		defer watch.stop()
-		ctx, ending = watched, watch.end.Load
+		ctx, ending, unneeded = watched, watch.end.Load, watch.unneeded
 	}
+	token := lease.holder.Token
+	missedFrom := beginClock(root, ownClockProcess(ctx, token), clock.now().wallMs)
+	defer func() { endClock(root, token, clock.now().wallMs, lease.holder.HeartbeatAtMs, unneeded) }()
 	env := childEnv(root)
 	extensionEnv, err := extcmd.Environment(root)
 	if err != nil {
@@ -102,7 +109,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	work := clockWork{
 		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
 		env: env, runner: runner, extensions: options.Extensions, extensionEnv: extensionEnv, workspaceCapture: options.WorkspaceCapture,
-		cleanupUnconfirmed: cleanupUnconfirmed, ending: ending,
+		cleanupUnconfirmed: cleanupUnconfirmed, ending: ending, missedFrom: missedFrom,
 		idleScan: func() bool {
 			record, err := ReadService(root)
 			return err == nil && slices.Contains(record.Duties, DutyIdleScan)
@@ -124,6 +131,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		}
 		checks := checkPass{
 			lane:   options.Checks(store),
+			missed: missedRange{from: int64(missedFrom), through: int64(clock.now().wallMs)},
 			verify: func(ctx context.Context) error { return port(ctx).current() },
 			page: func(ctx context.Context, after, now uint64) ([]tickJob, *uint64, error) {
 				return port(ctx).page(after, now)

@@ -451,6 +451,32 @@ func (s *Schedule) NextAfter(afterMs int64) (int64, bool, error) {
 	return 0, false, nil
 }
 
+// NewestBetween is the newest time after afterMs that is not after throughMs. The
+// next time moves only forward with its start, so a search by halves finds it,
+// however many times lie between.
+func (s *Schedule) NewestBetween(afterMs, throughMs int64) (int64, bool, error) {
+	var failed error
+	passed := func(after int64) bool {
+		next, exists, err := s.NextAfter(after)
+		if err != nil {
+			failed = err
+		}
+		return err == nil && exists && next <= throughMs
+	}
+	if afterMs >= throughMs || !passed(afterMs) {
+		return 0, false, failed
+	}
+	low, high := afterMs, throughMs // passed(low), not passed(high)
+	for high-low > 1 && failed == nil {
+		if middle := low + (high-low)/2; passed(middle) {
+			low = middle
+		} else {
+			high = middle
+		}
+	}
+	return high, failed == nil, failed
+}
+
 // Document returns the canonical JSON-compatible persistence map for the schedule.
 func (s *Schedule) Document() map[string]any {
 	switch s.rule.kind {

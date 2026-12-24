@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -17,7 +18,8 @@ const (
 	// BackgroundCommand is the hidden command of a background clock.
 	BackgroundCommand = "__clock"
 	// startReport is how long a requested start waits for the clock's report.
-	startReport = 5 * time.Second
+	// A hung clock ends first.
+	startReport = 10 * time.Second
 	// systemPath follows the installation's own folder when no person's PATH is
 	// recorded.
 	systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -67,29 +69,48 @@ func (s Starter) spawn(root home.Root, now uint64) error {
 }
 
 // MayStart is the cheap part of an automatic start: it opens no store. False
-// means that a clock runs, a person stopped it, or one was just tried.
-func MayStart(root home.Root, now uint64) bool {
+// means that a clock runs, a person stopped it, one was just tried, a hang was
+// just seen, or the mode is manual and no person started the clock.
+func MayStart(root home.Root, at Moment) bool {
+	now := at.WallMs
 	record, err := ReadService(root)
 	if err != nil || record.StoppedAtMs != nil || record.attempted(now, serviceStartEvery) {
 		return false
 	}
 	clock, err := Status(root, now)
-	return err == nil && clock.State != "running" && clock.State != "unconfirmed"
+	if err != nil || clock.State == "running" {
+		return false
+	}
+	if clock.State == "unconfirmed" {
+		hung := clock.hung(now)
+		if hung == nil {
+			return false
+		}
+		if since, seen := record.sighted(hung, at.AwakeMs); seen && since < hangConfirm {
+			return false
+		}
+	}
+	mode, err := config.ServiceMode(root)
+	return err == nil && (mode == ServiceAuto || record.Kept)
 }
 
 // Ensure starts a clock when need asks for one and nothing forbids it. It does
 // not wait for the clock.
-func (s Starter) Ensure(root home.Root, need ServiceNeed, now uint64) error {
-	begun, err := BeginAutomaticStart(root, need, now)
+func (s Starter) Ensure(root home.Root, need ServiceNeed, at Moment) error {
+	begun, err := BeginAutomaticStart(root, need, at)
 	if err != nil || !begun {
 		return err
 	}
-	return s.spawn(root, now)
+	return s.spawn(root, at.WallMs)
 }
 
 // Request starts a clock because a person asked, and waits for its report.
 func (s Starter) Request(root home.Root, now uint64) error {
-	begun, err := BeginRequestedStart(root, now)
+	mode, err := config.ServiceMode(root)
+	if err != nil {
+		return err
+	}
+	begun, err := BeginRequestedStart(root, mode, now)
 	if err != nil || !begun {
 		return err
 	}
@@ -124,6 +145,7 @@ func SetServiceDuty(root home.Root, name string, active bool) error {
 			return false
 		}
 		if active {
+			r.AtRest = false
 			r.Duties = append(r.Duties, name)
 		} else {
 			r.Duties = slices.DeleteFunc(r.Duties, func(duty string) bool { return duty == name })

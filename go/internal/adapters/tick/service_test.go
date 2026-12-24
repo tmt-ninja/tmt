@@ -22,9 +22,12 @@ func serviceState(t *testing.T, root home.Root, need ServiceNeed, now uint64, wa
 	return status
 }
 
+// awakeAt is a moment of a computer that never slept.
+func awakeAt(now uint64) Moment { return Moment{WallMs: now, AwakeMs: now} }
+
 func automaticStart(t *testing.T, root home.Root, need ServiceNeed, now uint64, want bool) {
 	t.Helper()
-	if begun, err := BeginAutomaticStart(root, need, now); err != nil || begun != want {
+	if begun, err := BeginAutomaticStart(root, need, awakeAt(now)); err != nil || begun != want {
 		t.Fatalf("automatic start at %d = %t, %v; want %t", now, begun, err, want)
 	}
 }
@@ -88,11 +91,11 @@ func TestServiceLifetime(t *testing.T) {
 	}
 	serviceState(t, root, needed, now+5, "stopped_by_user")
 	automaticStart(t, root, needed, now+10*serviceStartEvery, false)
-	if begun, err := BeginRequestedStart(root, now+6); err != nil || !begun {
+	if begun, err := BeginRequestedStart(root, ServiceAuto, now+6); err != nil || !begun {
 		t.Fatalf("requested start = %t, %v", begun, err)
 	}
 	serviceState(t, root, needed, now+7, "starting")
-	if begun, err := BeginRequestedStart(root, now+7); err != nil || begun {
+	if begun, err := BeginRequestedStart(root, ServiceAuto, now+7); err != nil || begun {
 		t.Fatalf("second start while one is starting = %t, %v", begun, err)
 	}
 }
@@ -158,7 +161,7 @@ func TestSimultaneousStartsClaimOne(t *testing.T) {
 	errs := make([]error, 10)
 	for i := range errs {
 		wg.Go(func() {
-			ok, err := BeginAutomaticStart(root, needed, 1_000_000)
+			ok, err := BeginAutomaticStart(root, needed, awakeAt(1_000_000))
 			if errs[i] = err; ok {
 				begun.Add(1)
 			}
@@ -185,14 +188,32 @@ func TestDamagedRecordIsShownAndObeysThePerson(t *testing.T) {
 	if status := serviceState(t, root, needed, 1_000_000, "failed"); status.LastError.Code != "SERVICE_RECORD_DAMAGED" {
 		t.Fatalf("fault = %+v", status.LastError)
 	}
-	if begun, err := BeginAutomaticStart(root, needed, 1_000_000); begun || !errors.Is(err, ErrServiceRecord) {
+	if begun, err := BeginAutomaticStart(root, needed, awakeAt(1_000_000)); begun || !errors.Is(err, ErrServiceRecord) {
 		t.Fatalf("automatic start = %t, %v", begun, err)
 	}
 	if err := StopService(root, 1_000_001); err != nil {
 		t.Fatal(err)
 	}
 	serviceState(t, root, needed, 1_000_002, "stopped_by_user")
-	if begun, err := BeginRequestedStart(damage(t), 1_000_000); err != nil || !begun {
+	if begun, err := BeginRequestedStart(damage(t), ServiceAuto, 1_000_000); err != nil || !begun {
 		t.Fatalf("requested start = %t, %v", begun, err)
 	}
+}
+
+// A caller reads the time before it waits for the record. The later of two
+// callers can therefore bring the earlier time, which is no second start.
+func TestACallerWithAnEarlierTimeStartsNoSecondClock(t *testing.T) {
+	const now = 10_000_000
+	for _, earlier := range []uint64{1, 5000, serviceStartWait - 1} {
+		root := home.Root{Dir: t.TempDir()}
+		automaticStart(t, root, needed, now, true)
+		automaticStart(t, root, needed, now-earlier, false)
+		if begun, err := BeginRequestedStart(root, ServiceAuto, now-earlier); err != nil || begun {
+			t.Fatalf("requested start %d ms earlier = %t, %v", earlier, begun, err)
+		}
+	}
+	// A wall clock that went back further blocks nothing.
+	root := home.Root{Dir: t.TempDir()}
+	automaticStart(t, root, needed, now, true)
+	automaticStart(t, root, needed, now-serviceStartEvery, true)
 }

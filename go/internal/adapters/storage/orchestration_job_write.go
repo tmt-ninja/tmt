@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"reflect"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -219,8 +220,8 @@ func putJobDefinition(r records, current core.OrchJobWriteFence, d core.OrchJobD
 		pauseBy, pauseAt := jobPauseFields(d.Pause)
 		changed, err := affectedOne(r.exec(`UPDATE orchestration_jobs SET revision=revision+1,owner_id=?2,room_id=?3,title=?4,message=?5,
 			schedule=?6,pause_by=?7,pause_ms=?8,priority=?9,low_max_wait_ms=?10,check_definition=?12,
-			pending_revision=NULL,pending_ms=NULL WHERE id=?1 AND revision=?11 AND removed=0`,
-			id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt, d.Priority, d.LowMaxWaitMs, current.Job.Revision, check))
+			pending_revision=NULL,pending_ms=NULL,changed_ms=?13 WHERE id=?1 AND revision=?11 AND removed=0`,
+			id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt, d.Priority, d.LowMaxWaitMs, current.Job.Revision, check, time.Now().UnixMilli()))
 		if err != nil {
 			return err
 		}
@@ -263,9 +264,9 @@ func insertJobDefinition(r records, d core.OrchJobDefinition, id, schedule strin
 	if err != nil {
 		return 0, err
 	}
-	err = r.one(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms,priority,low_max_wait_ms,kind,check_definition)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING number`, id, revision, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt,
-		d.Priority, d.LowMaxWaitMs, core.JobKind(d.Check), check).Scan(&number)
+	err = r.one(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms,priority,low_max_wait_ms,kind,check_definition,changed_ms)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING number`, id, revision, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt,
+		d.Priority, d.LowMaxWaitMs, core.JobKind(d.Check), check, time.Now().UnixMilli()).Scan(&number)
 	if err != nil || legacy == nil {
 		return number, err
 	}
