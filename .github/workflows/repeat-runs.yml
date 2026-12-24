@@ -1,0 +1,117 @@
+# Ten runs of the process tests a pull request adds or changes, half of them under load (#8939),
+# in place of ten runs by hand. Advisory: its job names match no required check. Read-only, no
+# secrets, no cache writes; typescript/scripts/repeat-runs.mjs owns the selection and the runs.
+#
+# Green: every named test passed in all its runs; what the selection could not trace to a test was
+# not run. Skipped: nothing was proved; start it again later, or make the runs by hand. Linux only:
+# a test that only macOS runs still needs its runs on a Mac.
+name: Repeat runs
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '**/*_test.go'
+      - 'typescript/test/**'
+      # Shared helpers: GO_HELPER_PATHS in repeat-select.mjs.
+      - 'go/**/testkit/**'
+      - 'go/**/testutil/**'
+      - 'go/**/testsupport/**'
+      - 'go/**/tmuxtest/**'
+      - 'go/**/clitest/**'
+      - 'go/test/fixtures/**'
+  # A run that was skipped for busy runners can be started later.
+  workflow_dispatch:
+
+concurrency:
+  group: repeat-runs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+
+jobs:
+  select:
+    name: Repeat runs selection
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      go: ${{ steps.plan.outputs.go }}
+      ts: ${{ steps.plan.outputs.ts }}
+      selection: ${{ steps.plan.outputs.selection }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install the test parser
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter tmt --fail-if-no-match
+      - name: Select the changed process tests and read the runner queue
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A pull request is checked out as its merge into main, whose first parent is that main.
+          # The event's base.sha can be older, and would add the tests others merged since.
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'origin/main' }}
+        run: node typescript/scripts/repeat-runs.mjs plan
+
+  repeat:
+    name: Ten runs of the changed process tests
+    needs: select
+    # Skipped is shown as skipped; the selection job's warning says why.
+    if: needs.select.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Restore Go modules and build cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          # The restore key ends in `-`, so it takes the newest dated entry. Never add the bare
+          # prefix: an old entry of exactly that name wins over every dated one.
+          key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-newest
+          restore-keys: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-
+      - uses: ./.github/actions/setup-tooling
+      - name: Install dependencies
+        working-directory: typescript
+        run: |
+          pnpm --filter tmt install --frozen-lockfile
+          pnpm --filter @tmt/browser-ui install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/apt-install/cached
+        with:
+          family: shell
+          packages: tmux zsh
+      - name: Build the executables the tooling tests use
+        if: needs.select.outputs.ts == 'true'
+        run: |
+          sh go/scripts/build-cli.sh go/bin/tmt linux/amd64
+          cd go
+          CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr
+          mkdir -p ../rust/target/debug && cp bin/tmt-driver-herdr ../rust/target/debug/
+          go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
+          CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture
+      - name: Prepare pinned Cargo before historical release fixtures
+        if: needs.select.outputs.ts == 'true'
+        working-directory: typescript/test/fixtures/cargo
+        run: env -u RUSTUP_TOOLCHAIN cargo --version
+      - name: Run ten times, half under load
+        env:
+          SELECTION: ${{ needs.select.outputs.selection }}
+        run: env -u TMUX -u TMUX_PANE node typescript/scripts/repeat-runs.mjs run
