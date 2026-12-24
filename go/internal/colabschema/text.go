@@ -47,10 +47,13 @@ func ValidMarkValue(mark, value string) bool {
 
 func breaksURL(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }
 
-// safeURL is at most 2048 bytes, one of the schemes and something after it,
+// linkBytes is the most that a link has.
+const linkBytes = 2048
+
+// safeURL is at most linkBytes, one of the schemes and something after it,
 // and no control or white space character.
 func safeURL(value string, schemes ...string) bool {
-	if len(value) > 2048 || strings.IndexFunc(value, breaksURL) != -1 {
+	if len(value) > linkBytes || strings.IndexFunc(value, breaksURL) != -1 {
 		return false
 	}
 	for _, scheme := range schemes {

@@ -24,7 +24,12 @@ import { Catchup } from './catchup.js';
 import { Fold } from './fold.js';
 import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-protocol.js';
 import type { PageView } from './transport.js';
-import { PAGE_STORE_PROTOCOL, type PageChannel, type PageLine } from './page-channel.js';
+import {
+  PAGE_STORE_PROTOCOL,
+  type PageChannel,
+  type PageLine,
+  type TooLarge,
+} from './page-channel.js';
 import { Frames } from './frames.js';
 import {
   classify,
@@ -57,6 +62,7 @@ import {
   blocksResult,
   SAVE_SOURCE_BYTES,
   SaveNotApplied,
+  SaveRefused,
   SaveTooLarge,
   saveResult,
   admitsSubpageBatch,
@@ -114,12 +120,15 @@ function encodeFrame(scope: FrameScope, type: string, fields: Record<string, unk
     ...fields,
   });
 }
-export function blockFrameFits(scope: FrameScope, ops: readonly BlockOp[]) {
+/** A batch of a page without the page store goes out whole, in one frame. */
+export function blocksOverFrame(scope: FrameScope, ops: readonly BlockOp[]): TooLarge | undefined {
+  if (ops.length > BLOCK_BATCH_OPS)
+    return { size: ops.length, most: BLOCK_BATCH_OPS, count: true, store: true };
   // All operation IDs sent by LivePage are UUIDs with the same encoded length.
-  return (
-    text(encodeFrame(scope, 'blocks', { operationId: '00000000-0000-4000-8000-000000000000', ops }))
-      .length <= FRAME_BYTES
-  );
+  const size = text(
+    encodeFrame(scope, 'blocks', { operationId: '00000000-0000-4000-8000-000000000000', ops }),
+  ).length;
+  return size > FRAME_BYTES ? { size, most: FRAME_BYTES, store: true } : undefined;
 }
 /** What the frame envelope (version, type, space, page, epoch) takes, with room to spare. */
 const ENVELOPE_BYTES = 1024;
@@ -808,8 +817,13 @@ export class Connection {
     } else if (frame.type === 'page-ready' && this.page) {
       exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch', 'on']);
       requireValue(typeof frame.on === 'boolean');
+      const socket = this.#socket;
       this.#line = {
-        send: (type, fields) => this.send(type, fields),
+        // On a socket that is ending nothing is sent, and the end tells the page.
+        send: (type, fields) => {
+          if (!this.#stopped && socket.readyState === WebSocket.OPEN) this.send(type, fields);
+        },
+        busy: () => socket.bufferedAmount > SAVE_BUFFER_BYTES,
         shown: () => {
           if (!this.#stopped) this.#emit(this.#projection);
         },
@@ -979,7 +993,9 @@ export class Connection {
     this.admission.validatePage(this.sharing);
     const change = attachments === undefined ? undefined : attachment.documentChange(attachments);
     const changes = !!change && !attachment.emptyDocumentChange(change);
-    requireValue(ops.length <= BLOCK_BATCH_OPS && (ops.length >= 1 || changes));
+    requireValue(ops.length >= 1 || changes);
+    const over = blocksOverFrame(this.admission, ops);
+    if (over) throw new SaveRefused('COLAB_CAPACITY', strings.blockEdit.tooLarge(over));
     return this.#request(operationId, async () =>
       this.send('blocks', { operationId, ops, ...(changes ? { attachments: change } : {}) }),
     );

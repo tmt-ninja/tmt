@@ -293,6 +293,7 @@ export class GuestSession {
         const { from: _from, ...rest } = fields;
         socket.send(JSON.stringify({ type, ...rest }));
       },
+      busy: () => socket.bufferedAmount > 256 * 1024,
       shown: () => this.#shown(),
       writable: () => this.#right === 'edit',
       lost: () => socket.close(),
@@ -406,6 +407,7 @@ export class GuestSession {
         await this.#texts.change(ops);
         return { droppedHunks: [], seq: this.#texts.order };
       },
+      blocksOver: (ops: readonly BlockOp[]) => this.#texts.tooLarge(ops),
       // The service lists a file when it takes it, so its block is a change like any other.
       files: {
         attachments: this.#images,

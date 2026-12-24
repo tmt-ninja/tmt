@@ -40,6 +40,7 @@ type guestPeer struct {
 	who     visitor
 	page    *pageowner.Page
 	sub     *pageowner.Sub
+	parts   changeParts
 	threads chan struct{} // the page's comments changed
 	ctx     context.Context
 	end     context.CancelFunc
@@ -288,6 +289,7 @@ func (p *guestPeer) keepalive() {
 }
 
 func (p *guestPeer) leave() {
+	p.parts.drop()
 	if p.sub != nil {
 		p.page.Leave(p.sub)
 		p.sub = nil
@@ -301,6 +303,9 @@ type guestFrame struct {
 	Fresh  bool   `json:"fresh,omitzero"`
 	// Change is a page-change, and Comment a comment with its Operation.
 	Change    json.RawMessage   `json:"change,omitzero"`
+	Index     int               `json:"index,omitzero"` // of a part of a change
+	Count     int               `json:"count,omitzero"`
+	Bytes     string            `json:"bytes,omitzero"`
 	Operation string            `json:"operation,omitzero"`
 	Comment   page.GuestComment `json:"comment,omitzero"`
 	// Name is who comments through an address.
@@ -355,7 +360,11 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 		return err
 	}
 	p.page, p.sub = owner, sub
-	if err = p.send("page-joined", pageJoined{Stored: true, Revision: joined.Revision, Last: joined.Last, Known: joined.Known, Page: joined.Page}); err != nil {
+	answer := pageJoined{Stored: true, Revision: joined.Revision, Last: joined.Last, Known: joined.Known, Page: joined.Page}
+	if !p.who.view {
+		answer.ChangeBytes = changeBytes
+	}
+	if err = p.send("page-joined", answer); err != nil {
 		return err
 	}
 	p.start(func() {
@@ -374,11 +383,18 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 
 func (p *guestPeer) change(ctx context.Context, f guestFrame) error {
 	s := p.server
-	if p.sub == nil || !s.admit() {
+	if p.sub == nil || p.who.view {
+		return colabstore.ErrDenied
+	}
+	raw, err := p.parts.take(f.Change, f.Index, f.Count, f.Bytes, p.end)
+	if err != nil || raw == nil {
+		return err
+	}
+	if !s.admit() {
 		return colabstore.ErrDenied
 	}
 	defer s.admitted.Done()
-	c, err := pageChange(f.Change)
+	c, err := pageChange(raw)
 	if err != nil {
 		return err
 	}

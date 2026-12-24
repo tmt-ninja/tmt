@@ -133,8 +133,8 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			v = wrapper["ops"]
 		}
 		ops, ok := v.([]any)
-		if !ok || len(ops) == 0 || len(ops) > 256 {
-			return nil, says(colabstore.ErrInvalid, "A batch file is a JSON list of 1 to 256 operations, so nothing was changed. tmt colab skill blocks shows them.")
+		if !ok || len(ops) == 0 || len(ops) > colabschema.BlockBatchOps {
+			return nil, says(colabstore.ErrInvalid, "A batch file is a JSON list of 1 to %d operations, so nothing was changed. tmt colab skill blocks shows them.", colabschema.BlockBatchOps)
 		}
 		return ops, nil
 	}

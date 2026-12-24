@@ -185,10 +185,11 @@ export interface PageBinding {
   /** Create an ordered batch or inspect its retained/running outcome using the same ID. */
   subpageBatch?(operationId: string, body: SubpageBatchBody): Promise<SubpageBatchResult>;
   subpageBatchStatus?(operationId: string): Promise<SubpageBatchResult>;
+  /** Why one batch of these ops cannot be sent, asked before the page shows it. */
+  blocksOver?(ops: readonly BlockOp[]): import('./page-channel.js').TooLarge | undefined;
   /** One batch of a structured page's block ops (#6004), merged and committed by the serve; it
    * resolves once the page shows the commit, with the typed hunks a whole-text op could not apply.
    * Throws `SaveRefused` with the serve's code (`COLAB_BLOCK_BAD_AFTER`, …). */
-  blocksFit?(ops: readonly BlockOp[]): boolean;
   /** The exact text of the blocks, on a page of the page store (#8101). */
   readonly texts?: import('./page-channel.js').OrderedTexts;
   /** What left a page of the page store and can come back (#8101), while this tab may ask. */

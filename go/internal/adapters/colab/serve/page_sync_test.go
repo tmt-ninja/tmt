@@ -31,6 +31,7 @@ type openTab struct {
 	writer   string
 	number   uint64
 	revision uint64
+	frames   chan []byte // what readsAlways took in
 }
 
 const typedBlock = 11
@@ -89,14 +90,58 @@ func (tab *openTab) join(writer string, fresh bool) pageJoined {
 }
 
 // next reads the next frame of a kind, past what today's tabs get.
+// readsAlways takes in and confirms what the serve sends also while the test
+// does something else, as a browser does: a serve gives up on a tab that takes
+// nothing for a second.
+func (tab *openTab) readsAlways() {
+	tab.frames = make(chan []byte, 4096)
+	ack := wire(tab.t, object{"version": 1, "space": tab.Space(), "page": id(1), "epoch": tab.epoch, "type": "ack", "cursors": []any{}})
+	ctx, cancel := context.WithCancel(tab.t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(tab.frames)
+		for {
+			_, raw, err := tab.c.Read(ctx)
+			if err != nil || tab.c.Write(ctx, websocket.MessageText, ack) != nil {
+				return
+			}
+			select {
+			case tab.frames <- raw:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	tab.t.Cleanup(func() { cancel(); <-done })
+}
+
+func (tab *openTab) read() []byte {
+	tab.t.Helper()
+	if tab.frames == nil {
+		ctx, cancel := context.WithTimeout(tab.t.Context(), receiveWait)
+		defer cancel()
+		_, raw, err := tab.c.Read(ctx)
+		must(tab.t, err)
+		tab.put("ack", object{"cursors": []any{}})
+		return raw
+	}
+	select {
+	case raw, open := <-tab.frames:
+		if !open {
+			tab.t.Fatal("the connection ended")
+		}
+		return raw
+	case <-time.After(receiveWait):
+		tab.t.Fatal("nothing came")
+	}
+	return nil
+}
+
 func (tab *openTab) next(kind string) object {
 	tab.t.Helper()
 	for {
-		ctx, cancel := context.WithTimeout(tab.t.Context(), receiveWait)
-		_, raw, err := tab.c.Read(ctx)
-		cancel()
-		must(tab.t, err)
-		tab.put("ack", object{"cursors": []any{}})
+		raw := tab.read()
 		var f object
 		must(tab.t, json.Unmarshal(raw, &f))
 		switch f["type"] {

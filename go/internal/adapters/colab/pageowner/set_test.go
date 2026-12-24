@@ -196,6 +196,29 @@ func TestAnOldReadIsNotFollowed(t *testing.T) {
 	}
 }
 
+// A page that is busy with a change holds up nobody else's page.
+func TestOtherPagesOpenWhileOneIsBusy(t *testing.T) {
+	f := newFollower(t)
+	f.follow(content(fourBlocks()))
+	busy, err := f.Open(t.Context(), pageID, f.at)
+	must(t, err)
+	busy.mu.Lock()
+	due := make(chan struct{})
+	go func() { defer close(due); f.Due(f.at, 0, 0) }()
+	defer func() { busy.mu.Unlock(); <-due }()
+	// Due may be anywhere on its way to the busy page.
+	for range 50 {
+		opened := make(chan struct{})
+		go func() { defer close(opened); _, _ = f.Open(t.Context(), pageID, f.at) }()
+		select {
+		case <-opened:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a page does not open while another one is busy")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestUnusedPagesAreClosed(t *testing.T) {
 	f := newFollower(t)
 	f.follow(content(fourBlocks()))
