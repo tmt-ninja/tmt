@@ -1,43 +1,45 @@
-import { afterEach, expect, it, vi } from 'vite-plus/test';
-import type { RetainedFold } from '../src/connection.js';
-import { STATE_BYTES } from '../src/fold-protocol.js';
-import { KeptPages } from '../src/kept-pages.js';
+import { expect, it, vi } from 'vite-plus/test';
+import { KeptPages, type KeptPage } from '../src/kept-pages.js';
 
 const state = (bytes = 1, epoch = '1') => {
   const close = vi.fn();
-  return { close, held: { fold: { close }, objects: { epoch }, bytes } as unknown as RetainedFold };
+  const left = vi.fn();
+  const held = {
+    state: { fold: { close }, objects: { epoch }, bytes },
+    texts: { close: left },
+  } as unknown as KeptPage;
+  return { close, left, held };
 };
-afterEach(() => vi.useRealTimers());
+const MIB = 1024 * 1024;
 
 it('hands a page its state once and leaves closing it to the taker', () => {
   const kept = new KeptPages();
   const a = state();
   kept.keep('a', a.held);
   expect(kept.take('a')).toBe(a.held);
-  expect(kept.take('a')).toBeNull();
+  expect(kept.take('a')).toBeUndefined();
   kept.close();
   expect(a.close).not.toHaveBeenCalled();
 });
 
-it('keeps the three pages left last, and the latest state of each', () => {
+it('keeps the latest state of each page, however many small ones there are', () => {
   const kept = new KeptPages();
-  const [first, again, b, c, d] = Array.from({ length: 5 }, () => state());
+  const [first, again, ...others] = Array.from({ length: 12 }, () => state());
   kept.keep('a', first!.held);
-  kept.keep('b', b!.held);
+  others.forEach(({ held }, at) => kept.keep(`other ${at}`, held));
   kept.keep('a', again!.held);
   expect(first!.close).toHaveBeenCalledOnce();
-  kept.keep('c', c!.held);
-  kept.keep('d', d!.held);
-  expect(b!.close).toHaveBeenCalledOnce();
-  for (const one of [again, c, d]) expect(one!.close).not.toHaveBeenCalled();
+  for (const one of [again!, ...others]) expect(one.close).not.toHaveBeenCalled();
   kept.clear();
-  for (const one of [again, c, d]) expect(one!.close).toHaveBeenCalledOnce();
+  for (const one of [again!, ...others]) {
+    expect(one.close).toHaveBeenCalledOnce();
+    expect(one.left).toHaveBeenCalledOnce();
+  }
 });
 
-it('bounds the bytes of all kept pages together', () => {
+it('bounds the memory of all kept pages together, and lets go of the one left longest ago', () => {
   const kept = new KeptPages();
-  const half = STATE_BYTES / 2;
-  const [a, b, c, huge] = [state(half), state(half), state(1), state(STATE_BYTES + 1)];
+  const [a, b, c, huge] = [state(50 * MIB), state(50 * MIB), state(24 * MIB), state(200 * MIB)];
   kept.keep('a', a.held);
   kept.keep('b', b.held);
   expect(a.close).not.toHaveBeenCalled();
@@ -63,19 +65,13 @@ it('drops a page the verified list no longer has, or has under a new key', () =>
   expect(kept.take('same')).toBe(same.held);
 });
 
-it('lets a page go after five minutes, and keeps nothing once the session has ended', () => {
-  vi.useFakeTimers();
+it('keeps nothing once the session has ended', () => {
   const kept = new KeptPages();
-  const a = state();
-  const late = state();
+  const [a, late] = [state(), state()];
   kept.keep('a', a.held);
-  vi.advanceTimersByTime(5 * 60_000 - 1);
-  expect(a.close).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(1);
-  expect(a.close).toHaveBeenCalledOnce();
-  expect(kept.take('a')).toBeNull();
   kept.close();
+  expect(a.close).toHaveBeenCalledOnce();
   kept.keep('b', late.held);
   expect(late.close).toHaveBeenCalledOnce();
-  expect(kept.take('b')).toBeNull();
+  expect(kept.take('b')).toBeUndefined();
 });

@@ -27,6 +27,8 @@ import type { PageView } from './transport.js';
 import { PAGE_STORE_PROTOCOL, type PageChannel, type PageLine } from './page-channel.js';
 import { Frames } from './frames.js';
 import {
+  classify,
+  type Classification,
   RECEIPT_TIMED_OUT,
   REPLY_TIMED_OUT,
   ResumeRejected,
@@ -214,6 +216,11 @@ export class Connection {
   #running = 0;
   #resume: RetainedFold | undefined;
   #foldBytes = 0;
+  /** From a kept state on until its first view. */
+  get #resuming() {
+    return this.#resumed && !this.#complete;
+  }
+  #resumed = false;
   #retain: ((state: RetainedFold) => void) | undefined;
   #reuseView: ((previous: Admission) => boolean) | undefined;
   #objectFetch = new AbortController();
@@ -303,6 +310,7 @@ export class Connection {
     this.fold = reconnect?.resume?.fold ?? new Fold();
     this.#resume = reconnect?.resume;
     this.#foldBytes = this.#resume?.bytes ?? 0;
+    this.#resumed = this.#resume !== undefined;
     this.#retain = reconnect?.retain;
     this.#reuseView = reconnect?.reuseView;
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
@@ -1115,7 +1123,8 @@ export class Connection {
   /** The reader leaves the page: the connection ends, and its applied state goes to the caller, who
    * closes it. Nothing where the state is not whole, by the same rule as after a lost connection. */
   leave(): RetainedFold | null {
-    const state = this.#stopped ? null : this.#applied();
+    // A return that has not touched its kept state yet hands the same state on.
+    const state = this.#stopped ? null : (this.#resume ?? this.#applied());
     if (state) this.#retain = undefined;
     this.#left = state !== null;
     this.close();
@@ -1148,6 +1157,11 @@ export class Connection {
     if (this.#stopped) return;
     if (error) this.#recordClientDrop('connection-failure');
     this.#intentionalClose = error === undefined && !this.#drop;
+    // Kept data that does not fit what the serve has now says nothing about the page: it is read
+    // from the start. A refusal of access, a lost connection or a limit keeps its meaning.
+    const { cause, recovery } = error ? classify(error) : ({} as Partial<Classification>);
+    if (this.#resuming && cause === 'generic' && recovery === 'none')
+      error = new ResumeRejected(error!.message);
     error ??= new Error('Page closed');
     this.#stopped = true;
     this.page?.disconnect(this.#line);

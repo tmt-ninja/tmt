@@ -1,31 +1,40 @@
+import type { VerifiedAsks } from './ask-records.js';
 import type { RetainedFold } from './connection.js';
-import { STATE_BYTES } from './fold-protocol.js';
+import type { PageChannel } from './page-channel.js';
 
-/** Each kept page holds its decoder's Worker and the page's text in memory. */
-const KEPT = 3;
-/** For all of them together: what one page may hold at most. */
-const KEPT_BYTES = STATE_BYTES;
-const KEPT_MS = 5 * 60_000;
+/** What a kept page costs beside its text: its decoder's Worker. */
+const WORKER_BYTES = 8 * 1024 * 1024;
+/** For all of them together. */
+const KEPT_BYTES = 128 * 1024 * 1024;
 
-/** The applied state of the pages this window left last, so that going back to one reads only what
- * changed (#8815). It grants nothing: the next connection proves its owner, epoch and stream
- * positions first, as after a lost connection, and reads the page from the start when it cannot. */
+/** All a page that is left goes on from: its applied updates, and where it stood in the page store. */
+export interface KeptPage {
+  readonly state: RetainedFold;
+  readonly texts: PageChannel;
+  /** The asks whose signatures were verified; each is known by its own bytes. */
+  readonly asks: VerifiedAsks;
+}
+
+/** The pages this window left, so that going back to one reads only what changed (#8815). It
+ * grants nothing: the next connection proves its owner, epoch and stream positions first, as after
+ * a lost connection, and reads the page from the start when it cannot. Memory is the only limit;
+ * the page left longest ago goes first. */
 export class KeptPages {
-  #pages = new Map<string, { state: RetainedFold; timer: ReturnType<typeof setTimeout> }>();
+  #pages = new Map<string, KeptPage>();
   #closed = false;
-  keep(pageId: string, state: RetainedFold) {
+  /** Takes over both; the caller holds `texts` for it. */
+  keep(pageId: string, page: KeptPage) {
     this.drop(pageId);
-    if (this.#closed) return state.fold.close();
-    const timer = setTimeout(() => this.drop(pageId), KEPT_MS);
-    this.#pages.set(pageId, { state, timer });
+    this.#pages.set(pageId, page);
+    if (this.#closed) return this.clear();
     for (const oldest of this.#pages.keys()) {
-      if (this.#pages.size <= KEPT && this.#bytes() <= KEPT_BYTES) break;
+      if (this.#bytes() <= KEPT_BYTES) break;
       this.drop(oldest);
     }
   }
   #bytes() {
     let bytes = 0;
-    for (const { state } of this.#pages.values()) bytes += state.bytes;
+    for (const { state } of this.#pages.values()) bytes += WORKER_BYTES + state.bytes;
     return bytes;
   }
   /** A page that is gone from the verified list, or has a new key, is not kept any longer. */
@@ -34,16 +43,16 @@ export class KeptPages {
       if (!pages.some((page) => page.pageId === pageId && page.epoch === state.objects.epoch))
         this.drop(pageId);
   }
-  /** Hands the state over: whoever takes it closes it. */
-  take(pageId: string): RetainedFold | null {
+  /** Hands the page over: whoever takes it closes it. */
+  take(pageId: string): KeptPage | undefined {
     const page = this.#pages.get(pageId);
-    if (!page) return null;
-    clearTimeout(page.timer);
     this.#pages.delete(pageId);
-    return page.state;
+    return page;
   }
   drop(pageId: string) {
-    this.take(pageId)?.fold.close();
+    const page = this.take(pageId);
+    page?.state.fold.close();
+    page?.texts.close();
   }
   clear() {
     for (const pageId of this.#pages.keys()) this.drop(pageId);

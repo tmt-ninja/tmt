@@ -117,6 +117,7 @@ import { keepTabs, tabSearch } from './document-search.js';
 import {
   DocumentStrip,
   DocumentTabsContext,
+  scrollPlace,
   useDocumentTabs,
   useOpenPageTitle,
 } from './document-tabs.js';
@@ -5935,7 +5936,7 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
     // Back and Forward restore list and page positions (#6612, #7570). Each history entry has its own
     // place, so a new visit to the same address starts at the top as before.
     scrollRestoration: inShell() || (({ location }) => location.pathname.startsWith('/pages/')),
-    getScrollRestorationKey: (location) => location.state.__TSR_key ?? location.href,
+    getScrollRestorationKey: scrollPlace,
     // Design and Work each keep their scroll element across views. Start a new view at the top
     // while preserving each history entry's position on Back and Forward.
     scrollToTopSelectors: ['.design-workspace', '.work-frame'],

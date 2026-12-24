@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import { useRouter, useRouterState } from '@tanstack/react-router';
+import { useRouter, useRouterState, type ParsedLocation } from '@tanstack/react-router';
 import { BrowserDocumentTabs, type BrowserDocumentTab } from '@tmt/browser-ui/document-tabs';
 import '@tmt/browser-ui/document-tabs.css';
 import { BrowserTopBarLead } from '@tmt/browser-ui/react';
@@ -29,6 +29,16 @@ import { openSearch, pageSearch } from './reading-link.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
+
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    /** The earlier history entry whose scroll position this one goes on from. */
+    scrollPlace?: string;
+  }
+}
+/** Under what the router records an entry's scroll position: its own key, or the earlier one's. */
+export const scrollPlace = ({ state, href }: Pick<ParsedLocation, 'state' | 'href'>): string =>
+  state.scrollPlace ?? state.__TSR_key ?? href;
 
 /** Where in a page a link points. */
 type PageHint = ReturnType<typeof pageSearch>;
@@ -67,6 +77,16 @@ export function useDocumentTabs(
   // A link to a passage opens its tab there, the first time the reader looks at it. The address
   // holds pages only, so a reload before that opens the page at its top.
   const places = useRef(new Map<string, PageHint>());
+  // The history place under which each page's scroll position was last recorded. Its tab goes back
+  // to it; a link to the page starts at the top (#9038).
+  const visits = useRef(new Map<string, string>());
+  const visit = useRouterState({
+    select: ({ resolvedLocation }) =>
+      resolvedLocation?.pathname === pathname ? scrollPlace(resolvedLocation) : undefined,
+  });
+  useEffect(() => {
+    if (current && visit) visits.current.set(current, visit);
+  }, [current, visit]);
   const [names, setNames] = useState<ReadonlyMap<string, { title: string; icon?: string }>>(
     new Map(),
   );
@@ -133,6 +153,8 @@ export function useDocumentTabs(
         to: '/pages/$pageId',
         params: { pageId: id },
         search: { ...hint, tabs: tabValue(next, id) },
+        // A passage the tab was opened for wins over where the page stood.
+        state: { scrollPlace: !hint && ids.includes(id) ? visits.current.get(id) : undefined },
       });
     };
     return {

@@ -180,9 +180,16 @@ export class Live implements PageBinding {
   }
   /** A page that is left while it is live and whole keeps its state for the way back. */
   #keep() {
-    if (!this.kept || this.#error || this.#opening?.pending) return;
-    const state = this.#connection?.leave();
-    if (state) this.kept.keep(this.page.pageId, state);
+    if (!this.kept || this.#error || !this.texts.idle) return;
+    // Left again before its return began: the state it came with.
+    const state = this.#connection ? this.#connection.leave() : this.#retainedFold;
+    if (!state) return;
+    this.#retainedFold = null;
+    this.kept.keep(this.page.pageId, {
+      state,
+      texts: this.texts.hold(),
+      asks: this.#verifiedAsks,
+    });
   }
   #opening: LiveOpen | null = null;
   #attempts = 0;
@@ -220,10 +227,13 @@ export class Live implements PageBinding {
     /** The state of pages this window left; going back to one reads only what changed (#8815). */
     private readonly kept?: KeptPages,
   ) {
-    this.#retainedFold = kept?.take(page.pageId) ?? null;
+    const left = kept?.take(page.pageId);
+    this.#retainedFold = left?.state ?? null;
+    if (left) this.#verifiedAsks = left.asks;
     // What is typed in this tab goes on where it was, and so does the order of what it shows: a
     // save the binding before still waits for ends in the same order.
-    this.texts = (before?.texts ?? new PageChannel()).hold();
+    this.texts = (before?.texts ?? left?.texts ?? new PageChannel()).hold();
+    left?.texts.close();
     this.#diagnostics = !!(sessionOwner && registration.remoteSession && registration.issuer);
     if (sessionOwner && registration.remoteSession && registration.issuer) {
       this.blockDrafts = ownerBlockDraftStore(bootstrap.space, registration.deviceId, () => {
@@ -1876,8 +1886,8 @@ export class Live implements PageBinding {
   close() {
     if (this.#closed) return;
     this.#closed = true;
-    this.#discardFold();
     this.#keep();
+    this.#discardFold();
     this.#workFactsRequest?.abort();
     clearTimeout(this.#workFactsTimer);
     this.#cancelTodoRetries();
