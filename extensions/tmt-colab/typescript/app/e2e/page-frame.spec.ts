@@ -154,20 +154,29 @@ test('the spinner turns unless the reader prefers reduced motion', async ({ page
   await openAlpha(page);
   await page.clock.runFor(450);
   await expect(spinner(page)).toBeVisible();
-  // One rotating arc runs the shared animation.
-  const names = await spinner(page).evaluate((mark) =>
-    [...mark.querySelectorAll('.tmt-ui-busy-dot')].flatMap((dot) =>
-      dot.getAnimations().map((animation) => (animation as CSSAnimation).animationName),
-    ),
-  );
-  expect(names).toEqual(['tmt-ui-busy']);
+  const ring = spinner(page).locator('.tmt-ui-busy-steps');
+  const paint = () =>
+    ring.evaluate((node) => {
+      const style = getComputedStyle(node, '::before');
+      return {
+        animation: style.animationName,
+        timing: style.animationTimingFunction,
+        duration: style.animationDuration,
+        cells: getComputedStyle(node).maskImage.match(/linear-gradient/g)?.length,
+        visible: style.backgroundImage.includes('conic-gradient'),
+        running: node.getAnimations({ subtree: true }).length,
+      };
+    });
+  expect(await paint()).toEqual({
+    animation: 'tmt-ui-busy',
+    timing: 'steps(24)',
+    duration: '1.44s',
+    cells: 24,
+    visible: true,
+    running: 1,
+  });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(
-    await spinner(page).evaluate(
-      (mark) =>
-        [...mark.querySelectorAll('.tmt-ui-busy-dot')].flatMap((dot) => dot.getAnimations()).length,
-    ),
-  ).toBe(0);
+  expect(await paint()).toMatchObject({ animation: 'none', running: 0, cells: 24, visible: true });
 });
 
 test('a page the list never held opens on the neutral word, not a guessed title', async ({
@@ -233,21 +242,21 @@ for (const scheme of ['light', 'dark'] as const) {
       const mark = await spinner(page).boundingBox();
       expect(title!.y + title!.height).toBeLessThanOrEqual(area!.y + 0.5);
       expect(area!.y + area!.height).toBeLessThanOrEqual(900);
-      expect(mark!.width).toBeCloseTo(24, 0);
-      expect(mark!.height).toBeCloseTo(24, 0);
+      expect(mark!.width).toBeCloseTo(44, 0);
+      expect(mark!.height).toBeCloseTo(44, 0);
       expect(mark!.x + mark!.width / 2).toBeCloseTo(area!.x + area!.width / 2, 0);
       expect(Math.abs(mark!.y + mark!.height / 2 - (area!.y + area!.height / 2))).toBeLessThan(12);
 
-      // The secondary colour, with no words beside it.
-      const [color, secondary] = await spinner(page).evaluate((mark) => {
+      // The body ink, with no words beside the mark.
+      const [color, ink] = await spinner(page).evaluate((mark) => {
         const probe = document.createElement('span');
-        probe.style.color = 'var(--tmt-ui-color-secondary)';
+        probe.style.color = 'var(--tmt-ui-color-text)';
         mark.append(probe);
         const wanted = getComputedStyle(probe).color;
         probe.remove();
         return [getComputedStyle(mark).color, wanted];
       });
-      expect(color).toBe(secondary);
+      expect(color).toBe(ink);
       expect((await spinner(page).innerText()).trim()).toBe('');
       await page.screenshot({ path: capturePath(`page-opening-${width}-${scheme}.png`) });
     });

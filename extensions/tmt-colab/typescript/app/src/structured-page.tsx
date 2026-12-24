@@ -2379,7 +2379,7 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
             onFitWidth={fitWidth}
             onFailed={() => setFailed(true)}
             onEscape={full ? closeFull : undefined}
-            // Full screen and an explicit carousel/single screen switch are in front of the
+            // Full screen and an explicit page switch are in front of the
             // person: start at once without waiting in the page's queue.
             eager={full || (several && mockupLayout(block) !== 'grid' && screen > 0)}
           />

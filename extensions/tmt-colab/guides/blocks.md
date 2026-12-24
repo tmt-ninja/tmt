@@ -271,9 +271,10 @@ first draws; it never sizes the stage.
 
 To show one design as several screens (desktop light, desktop dark, phone), write one block with
 `screens` instead of `markup`: one to eight `{markup, label, preset, width, theme}`, each checked as a
-block's markup is, all within the block's 72 KiB. `layout` is `carousel` (the default, a sideways
-strip), `grid` (tiles) or `single` (one at a time). Label every screen; a carousel draws a screen only
-when the reader reaches it, so put the screen that matters first. For step-by-step screenshots, attach
+block's markup is, all within the block's 72 KiB.
+Omit `layout` or choose `single` for one full-width page at a time. Existing `carousel` values
+show the same paged view. Choose `grid` for tiles. A label is optional and a long one expands on tap.
+A paged view first draws a screen when the reader reaches it, so put the most important one first. For step-by-step screenshots, attach
 each image to the page and put `<img src="colab-attachment:TOKEN" alt="…">` in each screen's markup:
 a mockup resolves the page's own attachments as the page does, and the batch is refused if the page
 does not hold one it names.

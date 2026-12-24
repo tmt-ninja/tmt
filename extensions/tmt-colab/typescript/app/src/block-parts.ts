@@ -187,6 +187,6 @@ export function mockupScreens(block: BlockRecord): MockupScreenPart[] {
   });
 }
 
-/** How a block of several screens lays them out (#7449): like an image block's images. */
+/** Preserve the stored layout. The mockup stage pages both single and legacy carousel input. */
 export const mockupLayout = (block: BlockRecord) =>
-  choice(block.props.layout, ['carousel', 'grid', 'single'] as const, 'carousel');
+  choice(block.props.layout, ['carousel', 'grid', 'single'] as const, 'single');

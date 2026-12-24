@@ -228,7 +228,7 @@ ${entry('ImageViewer')}<Dialog open onOpenChange={(open) => !open && close()}>
         ),
       ],
       [
-        'Several screens in a carousel, each drawn when first shown',
+        'Full-width pages, each drawn when first shown',
         () => (
           <MockupBlock
             screens={[

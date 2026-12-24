@@ -189,7 +189,7 @@
 
 .question-waiting-heading.question-line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: none;
   gap: 6px;
   padding: 12px 12px 8px;
@@ -355,4 +355,111 @@
   )
   .rich-input-accessory {
   min-width: 0;
+}
+
+.question-fold,
+.question-discuss-option,
+.question-discuss-toggle,
+.question-discuss-context > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  text-align: start;
+}
+.question-fold {
+  grid-row: 1 / 3;
+  grid-column: 2;
+  min-height: 32px;
+  min-width: 32px;
+  justify-content: center;
+}
+.question-fold svg {
+  flex: none;
+}
+.question-fold-summary {
+  color: var(--tmt-ui-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.question-card .question-choice-chip:has(.question-discuss-option) {
+  display: flex;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: space-between;
+  white-space: normal;
+}
+.question-choice-chip:has(.question-discuss-option) .tmt-ui-choice {
+  flex: 1;
+  min-height: 32px;
+}
+.question-discuss-option,
+.question-discuss-toggle,
+.question-discuss-context > button {
+  color: var(--tmt-ui-color-secondary);
+  min-height: 32px;
+  border-radius: var(--tmt-ui-radius-card);
+  padding-inline: var(--tmt-ui-space-s);
+  font-size: var(--tmt-ui-caption-size);
+  font-weight: 500;
+  justify-content: center;
+  flex: none;
+}
+.question-discuss-option {
+  width: 32px;
+}
+.question-discuss-option[aria-pressed='true'],
+.question-discuss-toggle[aria-expanded='true'],
+:is(.question-discuss-option, .question-discuss-toggle, .question-discuss-context button):hover {
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-text);
+}
+:is(
+  .question-fold,
+  .question-discuss-option,
+  .question-discuss-toggle,
+  .question-discuss-context button
+):focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+}
+.question-discussion {
+  margin-top: var(--tmt-ui-space-s);
+  min-width: 0;
+}
+.question-discuss-panel:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--tmt-ui-space-s);
+  margin-top: var(--tmt-ui-space-s);
+  padding-inline-start: var(--tmt-ui-space-m);
+  border-inline-start: 2px solid var(--tmt-ui-surface-rule);
+  overflow-wrap: anywhere;
+}
+.question-discuss-panel small,
+.question-discuss-context {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.question-discuss-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-xs);
+}
+.question-discuss-context > span {
+  flex: 1 1 8em;
+  min-width: 0;
+}
+.question-discuss-context > button:first-of-type {
+  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-surface-selection);
 }

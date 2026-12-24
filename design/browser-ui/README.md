@@ -1095,11 +1095,13 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   its stages is never drawn again: only its box grows, the rest of the page is inert, and Escape or
   the toolbar's toggle ends it. Before its content measures, a stage reserves the height it drew last
   in this browser (`localStorage`, numbers only under a one-way hash of the host's `heightKey`), else
-  the host's `heightHint`, else a first guess; `MockupLoading` is the busy mark a host centres in that
-  box while its content loads. `screens` gives a block several screens laid out as `carousel`,
-  `grid` or `single`, like `ImageBlock`'s; a screen's content is drawn when it is first shown.
-  `QuestionBlock` is presentational; Colab pages use `tmt-question` for persistent answers. Its
-  `description` is text with its line breaks kept, or the host's rendering of it (Colab draws a
+  the host's `heightHint`, else a first guess. `MockupLoading` draws a skeleton and the stepped mark in that
+  box. The same stationary cells light up in the working-agent pill and when a Colab page opens.
+  With several `screens`, the default, `single` and stored `carousel` layouts page through one
+  full-width screen at a time. `grid` keeps the tile view. Each screen mounts when first shown.
+  `QuestionBlock` keeps the selection while folded. Its host can provide `choiceAction` and
+  `renderDiscussion` to discuss an option and put it in the draft. Only Send submits the answer.
+  Its `description` is text with its line breaks kept, or the host's rendering of it (Colab draws a
   Markdown subset). `QuestionBlockEditor`'s `onDone(asked)` is `true` for Done and `false` when Esc
   or focus leaving closed it, so a host whose question does not exist yet keeps it only on Done.
   A question asked again names its `round` (from 2) on the status line, and its `earlierRounds`

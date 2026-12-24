@@ -4349,7 +4349,15 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   // The spinner, and its own still frame under reduced motion (this suite's default), never a dot.
   for (const reducedMotion of ['reduce', 'no-preference'] as const) {
     await page.emulateMedia({ reducedMotion });
-    await expect(agentMark.locator('.tmt-ui-busy-mark')).toBeVisible();
+    const working = agentMark.locator('.tmt-ui-busy-mark');
+    await expect(working).toBeVisible();
+    await expect(working).toHaveCSS('width', '13px');
+    await expect(working).toHaveCSS('height', '13px');
+    expect(
+      await working.evaluate(
+        (mark) => getComputedStyle(mark).maskImage.match(/linear-gradient/g)?.length,
+      ),
+    ).toBe(24);
     await expect(agentMark.locator('.tmt-ui-shell-open-dot')).toBeHidden();
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });

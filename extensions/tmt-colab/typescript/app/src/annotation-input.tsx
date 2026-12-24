@@ -89,6 +89,7 @@ export function AnnotationInput({
   title,
   creationRecipient,
   initialValue,
+  questionTopic,
   diagramReport,
   initialEdit,
   activation,
@@ -122,6 +123,8 @@ export function AnnotationInput({
   creationRecipient?: CreatorTarget & { label?: string };
   /** A draft kept from an earlier close of the same selection. */
   initialValue?: string;
+  /** Visible subject of a pre-answer discussion. Only the sent text includes the subject. */
+  questionTopic?: string;
   /** A diagnostic draft must resolve an agent before either send affordance is enabled. */
   diagramReport?: string;
   initialEdit?: ComposerEdit;
@@ -499,7 +502,7 @@ export function AnnotationInput({
       }
       stage = 'capture';
       const captured = {
-        value: current.value,
+        value: questionTopic ? questionTopic + '\n' + current.value : current.value,
         destinations: structuredClone(admitted.agents),
         anchor: structuredClone(anchor),
         thread: thread?.ref,

@@ -118,6 +118,7 @@ export function QuestionGroupCard({
     onRecorded,
   });
   const unlocated = pending.some((row) => !selectors.has(row.question.id));
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [query, setQuery] = useState('');
   const lines = useRef(new Map<string, HTMLElement>());
   const focusAfterSend = useRef<string | undefined>(undefined);
@@ -218,6 +219,7 @@ export function QuestionGroupCard({
       <QuestionCard
         key={question.id}
         question={question}
+        selector={attached ? selectors.get(question.id) : undefined}
         earlierAnswer={states?.find((entry) => entry.id === question.id)?.earlierAnswer}
         followUpRecipient={(() => {
           const agent = registry?.find((entry) => entry.id === question.id)?.agent ?? creator;
@@ -441,6 +443,10 @@ export function QuestionGroupCard({
           ...blockRows.filter(isAnswered),
           ...blockRows.filter((row) => !isAnswered(row)),
         ];
+        const footerId = group.split
+          ? selected
+          : [...orderedRows].reverse().find((row) => !row.answer || row.draft.changing)?.question
+              .id;
         return (
           <Fragment key={id}>
             {renderBlock(
@@ -458,8 +464,11 @@ export function QuestionGroupCard({
                         ? (answerOf(row.question, row.answer.body) ?? row.answer.body)
                         : undefined);
                   const open =
-                    answered === undefined ||
-                    (expanded && selected === row.question.id && row.echo === undefined);
+                    answered === undefined
+                      ? !folded.has(row.question.id) || !!row.draft.failed
+                      : expanded && selected === row.question.id && row.echo === undefined;
+                  const hasFooter =
+                    footerId === row.question.id && (open || (!group.split && members.length > 1));
                   const panelId = `question-panel-${row.question.id}`;
                   return (
                     <div
@@ -516,6 +525,26 @@ export function QuestionGroupCard({
                         />
                       ) : (
                         <QuestionLine
+                          open={open}
+                          panelId={panelId}
+                          summary={[
+                            ...row.draft.choices,
+                            row.draft.other ||
+                            row.question.kind === 'short' ||
+                            row.question.kind === 'long'
+                              ? row.draft.value
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
+                          onToggle={() =>
+                            setFolded((previous) => {
+                              const next = new Set(previous);
+                              if (open) next.add(row.question.id);
+                              else next.delete(row.question.id);
+                              return next;
+                            })
+                          }
                           ref={(node) => {
                             if (node) lines.current.set(row.question.id, node);
                             else lines.current.delete(row.question.id);
@@ -528,9 +557,8 @@ export function QuestionGroupCard({
                         />
                       )}
                       <div
-                        id={panelId}
                         className="question-compact-controls"
-                        hidden={!open}
+                        hidden={!open && !hasFooter}
                         tabIndex={-1}
                         onKeyDown={(event) => {
                           if (
@@ -582,14 +610,10 @@ export function QuestionGroupCard({
                           }
                         }}
                       >
-                        {card(row.question)}
-                        {row.question.id ===
-                          (group.split
-                            ? selected
-                            : [...orderedRows]
-                                .reverse()
-                                .find((candidate) => !candidate.answer || candidate.draft.changing)
-                                ?.question.id) && footer}
+                        <div id={panelId} hidden={!open}>
+                          {card(row.question)}
+                        </div>
+                        {hasFooter && footer}
                       </div>
                     </div>
                   );

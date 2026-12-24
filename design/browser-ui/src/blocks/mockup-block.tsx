@@ -1,10 +1,10 @@
 import {
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -19,8 +19,7 @@ export type MockupSize = 'auto' | number;
 /** Light or Dark paints every stage in that theme, Both draws one of each; absent follows the
  * viewer. */
 export type MockupTheme = 'light' | 'dark' | 'both';
-/** How a block of several screens lays them out, as an image block lays out its images (#7449):
- * a sideways strip, tiles, or one at a time. */
+/** Existing carousel input opens in the paged view, just like an omitted layout. */
 export type MockupLayout = 'carousel' | 'grid' | 'single';
 /** One screen of a block that holds several: its name and how it opens. */
 export interface MockupScreen {
@@ -59,7 +58,7 @@ export interface MockupBlockProps {
   /** Several screens, each with its own size and theme (#7449); absent is one screen of `size` and
    * `theme`. The toolbar's size and theme change the shown screen, for this viewer only. */
   screens?: readonly MockupScreen[];
-  /** How several screens sit: a sideways strip (default), tiles, or one at a time. */
+  /** How several screens sit: one at a time (default) or in tiles. */
   layout?: MockupLayout;
   /** False when the content paints its own colours and reads no theme token: it looks the same in
    * any theme, so it draws once and Light, Dark and Both are off. Default true. */
@@ -150,9 +149,6 @@ const GRID_TILE = 280;
 const GAP = 16;
 /** The most screens a block draws. */
 const SCREENS = 8;
-/** A carousel's screen takes this share of the strip, so the next one shows at its edge. */
-const SLIDE = 0.85;
-
 /**
  * The last height each stage drew (#7414, #7449): in memory for this tab, and in this browser's
  * storage so a page opened again reserves the box before its frame draws and nothing below moves.
@@ -264,7 +260,7 @@ function stageFit(size: MockupSize, column: number, need: number, full: boolean)
  *
  * Full screen lifts this same block into the top layer (a manual popover, #7449): nothing is moved
  * or drawn again, so a frame inside keeps its page and only gets a larger box. Several screens sit
- * in a strip, in tiles or one at a time; a screen's content is drawn when it is first shown.
+ * in tiles or one at a time; a screen's content is drawn when it is first shown.
  */
 export function MockupBlock({
   system = 'tmt-gui',
@@ -272,7 +268,7 @@ export function MockupBlock({
   size: initialSize = 'auto',
   theme: initialTheme,
   screens,
-  layout = 'carousel',
+  layout = 'single',
   themed = true,
   reportsFit = false,
   heightKey,
@@ -361,69 +357,7 @@ export function MockupBlock({
       if (popover && node.matches(':popover-open')) node.hidePopover();
     };
   }, [full]);
-  // The screen the controls are sliding the strip to, until it is most in view.
-  const steering = useRef<number>(undefined);
-  // A carousel shows the screen most in view; a screen is drawn once it comes into view.
-  useEffect(() => {
-    const node = well.current;
-    if (!node || !several || layout !== 'carousel' || full) return;
-    if (typeof IntersectionObserver !== 'function') return;
-    const ratios = new Map<number, number>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries)
-          ratios.set(Number((entry.target as HTMLElement).dataset.screen), entry.intersectionRatio);
-        let best = -1;
-        let ratio = 0;
-        for (const [screen, value] of ratios) if (value > ratio) [best, ratio] = [screen, value];
-        // While the controls slide the strip to a screen, the screens it passes are not shown.
-        if (steering.current !== undefined) {
-          if (best === steering.current && ratio >= 0.5) steering.current = undefined;
-          return;
-        }
-        if (best >= 0 && ratio >= 0.5) show(best);
-      },
-      { root: node, threshold: [0, 0.5, 1] },
-    );
-    for (const slide of node.querySelectorAll<HTMLElement>(':scope > [data-screen]'))
-      observer.observe(slide);
-    return () => observer.disconnect();
-  }, [several, layout, full, available, list.length]);
-  // Moving by the controls brings the screen into the strip's view, sideways only.
-  const move = (delta: number) => {
-    const next = Math.max(0, Math.min(list.length - 1, at + delta));
-    show(next);
-    if (layout !== 'carousel' || full || next === at) return;
-    steering.current = next;
-    slideTo(well.current, next, true);
-  };
-  // A strip is as tall as the screen it shows, not its tallest one: a phone screen beside a
-  // desktop one leaves no empty band under the desktop.
-  const [stripHeight, setStripHeight] = useState<number>();
-  useLayoutEffect(() => {
-    const node = well.current;
-    const slide = node?.querySelector<HTMLElement>(`:scope > [data-screen="${at}"]`);
-    if (!node || !slide || !several || layout !== 'carousel' || full) {
-      setStripHeight(undefined);
-      return;
-    }
-    const style = getComputedStyle(node);
-    const inset =
-      style.boxSizing === 'border-box'
-        ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
-        : 0;
-    const update = () => setStripHeight(slide.getBoundingClientRect().height + inset);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(slide);
-    return () => observer.disconnect();
-  }, [at, several, layout, full, available]);
-  // Back from full screen, the strip shows the screen that was shown there.
-  const shownRef = useRef(at);
-  shownRef.current = at;
-  useLayoutEffect(() => {
-    if (!full && layout === 'carousel' && several) slideTo(well.current, shownRef.current, false);
-  }, [full, layout, several]);
+  const move = (delta: number) => show(Math.max(0, Math.min(list.length - 1, at + delta)));
   const view = views[at] ?? opening[0]!;
   const change = (next: View) => {
     setViews((now) => Object.assign([...now], { [at]: next }));
@@ -438,14 +372,11 @@ export function MockupBlock({
   // Tiles side by side when each keeps a tile's width; one column otherwise.
   const tiled = several && layout === 'grid' && !full;
   const columns = tiled && available >= 2 * GRID_TILE + GAP ? 2 : 1;
-  const column = tiled
-    ? (available - GAP * (columns - 1)) / columns
-    : several && layout === 'carousel' && !full
-      ? Math.floor(available * SLIDE)
-      : available;
+  const column = tiled ? (available - GAP * (columns - 1)) / columns : available;
   // The toolbar's size and theme change the shown screen; tiles keep their own.
   const settings = !tiled;
-  const arrangement = several ? (full ? 'single' : layout) : undefined;
+  const caption = list[at]?.label?.trim();
+  const arrangement = several ? (tiled ? 'grid' : 'single') : undefined;
   const render = (stage: MockupStageInfo) =>
     typeof children === 'function' ? children(stage) : children;
   /** How a screen's stages sit in the column: their theme, side by side or stacked, width and scale. */
@@ -470,8 +401,7 @@ export function MockupBlock({
     fit.stages.length > 1 ? (fit.side ? 'side' : 'stack') : undefined;
   const screenStages = (screen: number) => {
     const { own, stages, width, scale, ...fit } = fitOf(screen);
-    // Tiles draw as they come near; a strip or one at a time draws a screen once it is shown. A
-    // screen not drawn yet still holds its box.
+    // Keep visited frames mounted, but only start a paged screen when it is selected.
     const live = tiled || visited.has(screen) || screen === at;
     return (
       <div
@@ -481,8 +411,7 @@ export function MockupBlock({
         data-arrangement={
           several ? arrangementOf({ own, stages, width, scale, ...fit }) : undefined
         }
-        hidden={several && (full || layout === 'single') && screen !== at}
-        style={several && layout === 'carousel' && !full ? { width: column } : undefined}
+        hidden={!tiled && screen !== at}
       >
         {tiled && (
           <div className="tmt-block-mockup-tile-bar">
@@ -535,14 +464,21 @@ export function MockupBlock({
     );
   };
   const keys = (event: KeyboardEvent) => {
-    if (!full) return;
-    if (event.key === 'Escape') {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
+    if (full && event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
       closeFull();
-    } else if (several && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      if ((event.target as HTMLElement).closest('select')) return;
+    } else if (several && !tiled && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      const target = event.target as HTMLElement;
+      if (
+        target.closest('select, input, textarea, [contenteditable="true"], .tmt-block-mockup-stage')
+      )
+        return;
+      if (!full && target !== well.current && !target.closest('.tmt-block-mockup-controls')) return;
       event.preventDefault();
+      event.stopPropagation();
       move(event.key === 'ArrowLeft' ? -1 : 1);
     }
   };
@@ -720,12 +656,14 @@ export function MockupBlock({
               data-columns={tiled ? columns : undefined}
               data-size={view.size === 'auto' ? 'auto' : 'width'}
               data-arrangement={several ? undefined : arrangementOf(shownFit)}
-              style={stripHeight === undefined ? undefined : { height: stripHeight }}
+              tabIndex={several && !tiled ? 0 : undefined}
+              role={several && !tiled ? 'group' : undefined}
+              aria-label={several && !tiled ? 'Mockup screens' : undefined}
             >
               {available > 0 && list.map((_, screen) => screenStages(screen))}
             </div>
           )}
-          {!unavailable && several && (full || layout !== 'grid') && (
+          {!unavailable && several && !tiled && (
             <div className="tmt-block-mockup-controls">
               <Button
                 type="button"
@@ -750,7 +688,7 @@ export function MockupBlock({
               >
                 →
               </Button>
-              <span>{list[at]?.label}</span>
+              {caption && <ScreenCaption key={at} label={caption} />}
             </div>
           )}
           <span
@@ -770,15 +708,35 @@ function stagesOf(theme?: MockupTheme): Stage[] {
   return theme === 'both' ? ['light', 'dark'] : [theme];
 }
 
-/** Scroll a carousel's strip sideways to a screen, at its start edge (the snap point). */
-function slideTo(strip: HTMLElement | null, screen: number, smooth: boolean) {
-  const slide = strip?.querySelector<HTMLElement>(`:scope > [data-screen="${screen}"]`);
-  if (!strip || !slide) return;
-  const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  strip.scrollTo({
-    left: slide.offsetLeft - parseFloat(getComputedStyle(strip).paddingLeft),
-    behavior: smooth && !still ? 'smooth' : 'instant',
-  });
+/** Let a touch or keyboard reader reveal an ellipsized name without widening the well. */
+function ScreenCaption({ label }: { label: string }) {
+  const name = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const node = name.current;
+    if (!node || open) return;
+    const measure = () => setClipped(node.scrollWidth > node.clientWidth + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [label, clipped, open]);
+  const text = <span ref={name}>{label}</span>;
+  return clipped ? (
+    <button
+      className="tmt-block-mockup-name"
+      type="button"
+      title={label}
+      aria-expanded={open}
+      onClick={() => setOpen(!open)}
+    >
+      {text}
+      <span aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+    </button>
+  ) : (
+    <span className="tmt-block-mockup-name">{text}</span>
+  );
 }
 
 /** An element's content-box width. */
@@ -915,7 +873,13 @@ function MockupStage({
       {caption && <figcaption className="tmt-block-mockup-caption">{caption}</figcaption>}
       <div
         className="tmt-block-mockup-viewport"
-        style={{ width: width * scale, height: height * scale }}
+        style={
+          {
+            width: width * scale,
+            height: height * scale,
+            '--tmt-preview-scale': scale,
+          } as CSSProperties
+        }
       >
         <DsScope
           className="tmt-block-mockup-stage"
@@ -931,7 +895,7 @@ function MockupStage({
 }
 
 /**
- * What a stage shows while its content loads (#7449): the leaf's busy mark, centred in the box the
+ * What a stage shows while its content loads (#7449): the leaf's stepped mark above the skeleton the
  * stage reserved, with no word on screen. `announce` gives it a status for assistive technology,
  * for content that has started loading (a page of stages waiting their turn holds no live status
  * each).
@@ -945,7 +909,7 @@ export function MockupLoading({
 }) {
   return (
     <div className="tmt-block-mockup-loading" role={announce ? 'status' : undefined}>
-      <BusyMark />
+      <BusyMark className="tmt-ui-busy-steps" />
       <span className={c.visuallyHidden}>{label}</span>
     </div>
   );
