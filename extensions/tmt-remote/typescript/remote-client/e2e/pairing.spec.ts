@@ -5239,7 +5239,14 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
 });
 
 test('only the chosen owner browser changes a Core setting, through Remote', async () => {
-  await writeFile(join(root, 'settings-catalog.json'), JSON.stringify({ groups: catalogGroups }));
+  await writeFile(
+    join(root, 'settings-catalog.json'),
+    JSON.stringify({
+      version: 1,
+      paths: { global: join(root, 'config.json'), local: join(root, 'tmt.json') },
+      groups: catalogGroups,
+    }),
+  );
   const writes = async () =>
     (await readFile(join(root, 'core-config-writes.jsonl'), 'utf8').catch(() => ''))
       .split('\n')
@@ -5276,7 +5283,7 @@ test('only the chosen owner browser changes a Core setting, through Remote', asy
     await expect(keep.locator('option:checked')).toHaveText('90 days');
     await expect(status('exchange.retentionDays')).toHaveText('Saved');
     const sent = [
-      ['set', '--json', '--global', '--', 'ui.paneBadge', 'false'],
+      ['set', '--json', '--global', '--', 'ui.paneBadge', 'off'],
       ['set', '--json', '--global', '--', 'exchange.retentionDays', '7'],
       ['rm', '--json', '--global', '--', 'exchange.retentionDays'],
     ];
