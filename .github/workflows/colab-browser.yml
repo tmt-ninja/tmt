@@ -13,6 +13,10 @@ on:
     - cron: '37 2 * * 0,2-6'
   workflow_dispatch:
     inputs:
+      profile_tabs:
+        description: Run only the isolated 9038 long measurement on its disposable branch
+        type: boolean
+        default: false
       release_cut:
         description: Exact main commit requested by the release cut
         required: false
@@ -29,7 +33,7 @@ jobs:
   changes:
     name: Select affected Colab browser checks
     # Adding the acceptance label reads the selection too, so a selected head never runs twice.
-    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
+    if: (!inputs.profile_tabs || inputs.release_cut != '') && github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
     concurrency:
       group: colab-browser-changes-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && '-label' || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -222,7 +226,7 @@ jobs:
 
   colab-webkit-macos:
     name: Colab WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut && !inputs.profile_tabs)
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -359,7 +363,7 @@ jobs:
     name: Colab real executables (built once)
     needs: changes
     if: >-
-      !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
+      !cancelled() && (!inputs.profile_tabs || inputs.release_cut != '') && (!inputs.release_cut || needs.changes.result == 'success') && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
@@ -662,3 +666,64 @@ jobs:
     permissions:
       issues: write
     uses: ./.github/workflows/report-scheduled-failure.yml
+
+  long-profile:
+    if: github.event_name == 'workflow_dispatch' && inputs.profile_tabs && !inputs.release_cut
+    runs-on: ubuntu-24.04
+    timeout-minutes: 135
+    permissions:
+      contents: read
+    env:
+      GOFLAGS: -trimpath
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare
+        run: |
+          mkdir -p "$RUNNER_TEMP/speed"
+          echo "SPEED_DIR=$RUNNER_TEMP/speed" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Set up Go for the shipped executables
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Build the real executables
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture)
+          mkdir -p go/bin/real-binaries/examples
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab go/bin/real-binaries/
+          cp go/bin/examples/provider-script-fixture go/bin/real-binaries/examples/
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Install Chromium
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Measure
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          { nproc; lscpu | grep 'Model name'; node --version; go version; } | tee "$SPEED_DIR/machine.txt"
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-long.spec.ts
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabs-long
+          path: ${{ runner.temp }}/speed
+          retention-days: 7
