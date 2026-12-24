@@ -1,6 +1,7 @@
 // @ts-nocheck: temporary reproduction of #9095 for #9123, never merge.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { freePort, run } from './harness/ask.js';
@@ -38,10 +39,16 @@ test('first load', async () => {
     html('HTML', `<h1>Measured.</h1>${`<p>${text}</p>`.repeat(30)}`);
     html('System', `<meta name="tmt-ds" content="tmt-gui"><tmt-ui-button>Measured.</tmt-ui-button>${`<p>${text}</p>`.repeat(30)}`);
     const mode = process.env.MODE;
-    if (mode === 'retained-system') for (const key of ['HTML','Blocks','Mockup']) delete pages[key];
+    if (mode === 'plain') for (const key of ['System','Blocks','Mockup']) delete pages[key];
+    const budget = () => {
+      const db = new DatabaseSync(join(world.dataRoot, 'remote', 'remote.db'), {readOnly:true});
+      try {
+        return db.prepare("SELECT used, ? - started_ms AS ageMs FROM budgets WHERE kind='call'").all(Date.now());
+      } finally { db.close(); }
+    };
     let opens = 0;
     // Round 0 warms the serve up and is not counted.
-    for (let round = 0; round <= (mode === 'retained-system' ? 19 : ROUNDS); round++)
+    for (let round = 0; round <= (mode === 'plain' ? 19 : ROUNDS); round++)
       for (const [name, made] of Object.entries(pages))
         for (const cache of ['empty', 'full']) {
           const page = await browser.context.newPage();
@@ -64,7 +71,17 @@ test('first load', async () => {
           page.on('request', req => pending.set(req,kind(req)));
           page.on('requestfinished', req => pending.delete(req));
           page.on('requestfailed', req => {pending.delete(req); errors.push([kind(req),'failed'])});
-          page.on('response', res => {if(res.status() >= 400) errors.push([kind(res.request()), res.status()])});
+          const calls = [];
+          page.on('response', res => {
+            const req = res.request();
+            if (kind(req) === 'append') {
+              const operation = req.postDataJSON()?.operation;
+              const op = ['session.open','capabilities','status','describe','extensions.list','members.list','settings.get'].includes(operation) ? operation : 'other';
+              calls.push([op,res.status()]);
+              if (res.status() >= 400) console.log(JSON.stringify({label,op,status:res.status(),atRefusal:budget()}));
+            }
+            if(res.status() >= 400) errors.push([kind(req), res.status()]);
+          });
           page.on('pageerror', e => errors.push(['exception', ['TypeError','SyntaxError','RangeError'].includes(e.name)?e.name:'other']));
           const label = {mode, opens: ++opens, round, name, cache: mode === 'original' ? cache : 'retained'};
           const inspect = async () => console.log(JSON.stringify({...label,errors:errors.slice(-12),pending:[...pending.values()].slice(-10),frames:await Promise.all(page.frames().map(f=>f.evaluate(()=>{
@@ -72,16 +89,24 @@ test('first load', async () => {
             const t = document.body?.innerText ?? '';
             return {ready:document.readyState, measured:!!window.measured, text:t.includes('Measured.'), paragraphs:document.querySelectorAll('p').length,button:!!b,visible:!!(rect?.width && rect.height && b.checkVisibility({visibilityProperty:true,opacityProperty:true})),bound:!!document.querySelector('iframe[data-render-id]'),alerts:document.querySelectorAll('[role="alert"]').length,markers:['Opening','Live','Stopped','Reconnecting','failed','unavailable','Code:','limit'].filter(m=>t.includes(m))};
           }).catch(()=>({gone:true}))))}));
+          const before = budget();
           await page.goto(new URL(made.path, door.origin).href);
           let content = 0;
           try { await expect.poll(async () => {
             for (const frame of page.frames()) content ||= await frame.evaluate(() => window.measured ?? 0).catch(() => 0);
             return content;
           }, { timeout: 30_000, intervals: [50], message: `${name}, ${cache}, round ${round}` }).toBeGreaterThan(0);
-          } catch (error) { await inspect(); throw error; }
+          } catch (error) {
+            await inspect();
+            const alert = page.getByRole('alert').first();
+            const visible = await alert.isVisible();
+            const words = visible ? (await alert.innerText()).match(/\b(connection|session|failed|unavailable|reload|later|try|again|page|open|pairing|refused|device|access|browser|machine|server|reconnect|check|minute|service|retry|loading|disconnected)\b/gi) : [];
+            console.log(JSON.stringify({label,before,calls,visible,words,after:budget()}));
+            throw error;
+          }
           // Keep the historical inter-tab cadence, independent of the readiness assertion.
           await page.waitForTimeout(400);
-          if (name === 'System' || errors.length) await inspect();
+          console.log(JSON.stringify({label,before,calls,after:budget()}));
           await page.close();
         }
   });
