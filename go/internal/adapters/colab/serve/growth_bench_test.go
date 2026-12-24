@@ -110,5 +110,5 @@ func (s *benchServe) grow(b *testing.B, n int, ops func(blocks object) []any) {
 	must(b, err)
 	_, _, err = s.owner.Commit(b.Context(), pub)
 	must(b, err)
-	s.combineLocal(b.Context(), id(1))()
+	s.combineTails(b.Context(), id(1))
 }

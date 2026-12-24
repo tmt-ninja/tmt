@@ -22,6 +22,9 @@ import (
 // lockReleased is told of every lock released, on the goroutine that released it.
 var lockReleased atomic.Pointer[func(r lockRank, who string)]
 
+// lockTaken is told of every lock about to be taken, with those its goroutine holds.
+var lockTaken atomic.Pointer[func(r lockRank, held []lockRank)]
+
 // watchLockOrder makes every test of this package fail on a lock taken out of
 // order, also where no other goroutine happened to turn it into a deadlock.
 func watchLockOrder() {
@@ -33,6 +36,9 @@ func watchLockOrder() {
 		defer mu.Unlock()
 		if n := len(held[who]); n > 0 && held[who][n-1] >= r {
 			panic(fmt.Sprintf("lock %d taken while holding %v", r, held[who]))
+		}
+		if then := lockTaken.Load(); then != nil {
+			(*then)(r, held[who])
 		}
 		held[who] = append(held[who], r)
 	}

@@ -2479,7 +2479,9 @@ it. The tail of each owner device is due from 50 changes or 1 MiB, and all of th
 changes or 2 MiB, whether the page's history is shared or not; another device's tail is combined by an
 [owner fold](#owner-fold-3983). Writing without a pause, from any number of owner devices, therefore
 does not fill the page's limit of recent changes. A write that still meets that limit, of whatever
-kind, has every owner device's tail combined once and goes on. The serve also cleans idle pages, one page a minute at most and
+kind, has every owner device's tail combined once and goes on. Combining keeps other writes waiting
+until it is done, but open tabs only while each combined tail is stored; an HTML save in the browser
+keeps both waiting, since its receipt comes after. The serve also cleans idle pages, one page a minute at most and
 without requiring an object channel. A page is idle after five minutes with no write, or after an hour while it holds an
 unreleased edit lock. The visit reads the page and prepares its changes on a decoder of its own with
 no lock held. The serving path's locks cover only each commit, whose equality guard and publication

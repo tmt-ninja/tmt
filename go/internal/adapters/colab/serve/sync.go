@@ -730,9 +730,7 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 			}
 			// This device's changes count toward the page's limit too.
 			if len(view.DueTails(s.local)) > 0 {
-				s.hub.Lock()
 				s.combineTails(ctx, f.Page)
-				s.hub.Unlock()
 			}
 		}
 	}
