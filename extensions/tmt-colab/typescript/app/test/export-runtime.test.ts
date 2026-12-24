@@ -55,8 +55,7 @@ it('keeps app shell enhancements out of frame and export styles while styling au
 // fetches, the request and the bundle are the real modules.
 vi.mock('../src/page-runtime.js', async (original) => ({
   ...(await original<typeof import('../src/page-runtime.js')>()),
-  wantsReact: ({ source }: PageMarkup) =>
-    /tmt-colab-runtime" content="[^"]*\breact\b/.test(source),
+  wantsReact: ({ source }: PageMarkup) => /tmt-colab-runtime" content="[^"]*\breact\b/.test(source),
   hasRuntimeMarker: ({ source }: PageMarkup) => source.includes('tmt-colab-runtime'),
 }));
 
