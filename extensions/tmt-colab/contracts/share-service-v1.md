@@ -140,6 +140,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
   `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared.
 
+- `GET /api/serve-release` of a build that can share has `sharing:true`, and the app shows the Share dialog only then.
 - **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The text comes back as one
   change of the same page, followed by a list of the comments made meanwhile.
 - **A service that is gone** must not keep the local page closed. `share.stop` with `{keepLocal:true, confirmed:true}`, in the command

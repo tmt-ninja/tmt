@@ -29,8 +29,8 @@ import (
 // come back when the sharing stops. The panel in the browser and tmt colab share
 // ask for the same operations.
 
-// sharingMark tells the browser that this build can share pages.
-const sharingMark = `<meta name="tmt-colab-share" content="">`
+// sharingBuilt: this build can share pages.
+const sharingBuilt = true
 
 // sharingAsk is what an operation takes. Each takes its own fields only.
 type sharingAsk struct {
