@@ -43,6 +43,10 @@ export class KeptPages {
     });
     this.#leaving.set(pageId, done);
   }
+  /** Whether going back to the page goes on from here, now or once its last change is stored. */
+  has(pageId: string): boolean {
+    return this.#pages.has(pageId) || this.#leaving.has(pageId);
+  }
   /** Until the page is no longer being left, or the reader gives up waiting. */
   async left(pageId: string, signal?: AbortSignal): Promise<void> {
     const given = new Promise<void>((resolve) =>

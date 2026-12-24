@@ -315,6 +315,8 @@ export interface PageTransport {
   readTitle?(id: string, budget: TitleReadBudget, signal: AbortSignal): Promise<string | undefined>;
   /** `before` is the binding that this one takes the place of, where the same page is opened again. */
   page(id: string, signal?: AbortSignal, before?: PageBinding): Promise<PageSnapshot>;
+  /** Whether this window still holds the page, so that opening it only draws. */
+  keeps?(id: string): boolean;
   /** The owner's live page list (contract: Live page list): `changed` hears every page's content
    * revision, once known and again whenever the list moves, over one held read per tab and no page
    * connection. A content revision moves only when the page's own content does, not on another
