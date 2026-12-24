@@ -8,7 +8,7 @@
     8858
   ],
   "start": [
-    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
   ],
   "need": [
     "I want to try out how the sign-up of Pebble would feel: type a mail address, press a button, see 'Check your inbox'. No real program, just so that I can click through it.",

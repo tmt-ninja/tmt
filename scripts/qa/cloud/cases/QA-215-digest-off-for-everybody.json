@@ -8,7 +8,7 @@
     8858
   ],
   "start": [
-    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
     "Tobi has ten minutes, Ada one hour."
   ],
   "prepare": [

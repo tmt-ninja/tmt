@@ -8,7 +8,7 @@
     8858
   ],
   "start": [
-    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
   ],
   "need": [
     "We have to pick a payment provider for Orchard: Stripe (2.9 %, two days of work), Adyen (2.2 %, two weeks), or invoices by hand (free, slow). I want to look at it tonight and tell you which one.",

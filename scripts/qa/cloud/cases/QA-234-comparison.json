@@ -8,7 +8,7 @@
     8858
   ],
   "start": [
-    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
   ],
   "need": [
     "Compare three laptops for the Willow office for me: Air 1.2 kg, 18 h, 1200 euro; Pro 1.6 kg, 22 h, 2100 euro; Book 1.4 kg, 12 h, 900 euro. For reading later, nothing to decide.",

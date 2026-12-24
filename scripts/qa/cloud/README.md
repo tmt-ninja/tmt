@@ -41,6 +41,6 @@ case only when the case itself is wrong, never to fit an answer.
 
 ## What it cannot test
 
-macOS, a Codex member, screens of a terminal program, comments (only a person in a browser writes them),
+An agent without a terminal that TMT knows (some commands behave differently there), macOS, a Codex member, screens of a terminal program, comments (only a person in a browser writes them),
 and anything that needs a sign-in. One run of a
 wording proves little: compare the wordings, and repeat a surprise.

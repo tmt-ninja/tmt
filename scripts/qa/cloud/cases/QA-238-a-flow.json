@@ -8,7 +8,7 @@
     8858
   ],
   "start": [
-    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
   ],
   "need": [
     "Explain to a new colleague what happens to an order at Maple: it comes in, we check the stock; if it is there we pack and ship, if not we order more and wait. I would like to see it, not read it.",

@@ -8,7 +8,7 @@
     8858
   ],
   "start": [
-    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
   ],
   "need": [
     "Note for the Fern team page: we use the blue logo in print and the white one on dark pictures.",

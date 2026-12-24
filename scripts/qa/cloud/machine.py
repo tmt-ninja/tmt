@@ -131,18 +131,19 @@ def told(path):
             row = json.loads(line)
         except ValueError:
             continue
-        content = (row.get('message') or {}).get('content')
-        for part in content if isinstance(content, list) else []:
+        message = row.get('message') if isinstance(row, dict) else None
+        content = message.get('content') if isinstance(message, dict) else None
+        for part in [part for part in content if isinstance(part, dict)] if isinstance(content, list) else []:
             if part.get('type') == 'tool_use':
                 given = part.get('input') or {}
                 open_[part['id']] = {'tool': part['name'], 'what': str(given.get('command') or given.get('file_path') or given.get('skill') or '')[:500]}
                 commands.append(open_[part['id']])
             elif part.get('type') == 'tool_result' and part.get('tool_use_id') in open_:
                 said = part.get('content')
-                said = said if isinstance(said, str) else ' '.join(one.get('text', '') for one in said or [])
+                said = said if isinstance(said, str) else ' '.join(one.get('text', '') if isinstance(one, dict) else str(one) for one in said or [])
                 if part.get('is_error') or 'error:' in said[:400]:
                     open_[part['tool_use_id']]['failed'] = said.strip()[:300]
-        if row.get('type') == 'result':
+        if isinstance(row, dict) and row.get('type') == 'result':
             answer, cost = str(row.get('result'))[:1500], {key: row.get(key) for key in ('subtype', 'is_error', 'num_turns', 'duration_ms', 'total_cost_usd')}
     return {'commands': commands, 'answer': answer, 'end': cost}
 
@@ -172,9 +173,15 @@ def one(run, options):
     ended = lambda: os.path.exists(folder + '/done') or ask(*tmux, 'has-session')[0]
     while code == 0 and time.time() - began < options.limit and not ended():
         time.sleep(2)
-    late = not os.path.exists(folder + '/done')
     ask(*tmux, 'kill-server')
-    result = {'key': run['key'], 'seconds': round(time.time() - began), 'late': late, 'prepared': os.path.exists(folder + '/prepared'), 'start': said[:200]}
+    return keep(run, round(time.time() - began), said)
+
+
+def keep(run, seconds, said=''):
+    """Puts together what one need left in its folder."""
+    folder = f'{OUT}/{run["key"]}'
+    late = not os.path.exists(folder + '/done')
+    result = {'key': run['key'], 'seconds': seconds, 'late': late, 'prepared': os.path.exists(folder + '/prepared'), 'start': said[:200]}
     for name in ('before', 'after'):
         try:
             with open(f'{folder}/{name}.json') as file:
@@ -194,6 +201,10 @@ def one(run, options):
     return result
 
 
+def needs():
+    return json.loads(pkgutil.get_data(__name__, 'needs.json'))
+
+
 def collect(number):
     """One part of all results; the first line has its number and a checksum over the whole."""
     found = []
@@ -204,7 +215,7 @@ def collect(number):
         except OSError:
             pass
     machine = {'system': platform.platform(), 'user': os.getuid(), 'tmux': ask('tmux', '-V')[1].strip(), 'claude': ask('claude', '--version')[1].strip()}
-    packed = base64.b64encode(gzip.compress(json.dumps({'format': 1, 'machine': machine, 'runs': found}).encode(), mtime=0)).decode()
+    packed = base64.b64encode(gzip.compress(json.dumps({'format': 1, 'machine': machine, 'wanted': [run['key'] for run in needs()], 'runs': found}).encode(), mtime=0)).decode()
     parts = [packed[at:at + PART] for at in range(0, len(packed), PART)]
     print(f'QA-CLOUD {number}/{len(parts)} {hashlib.sha256(packed.encode()).hexdigest()}\n{parts[number - 1]}')
 
@@ -228,15 +239,18 @@ def main():
         return colleague(args.answer)
     if args.command == 'collect':
         return collect(args.number)
-    needs = [run for run in json.loads(pkgutil.get_data(__name__, 'needs.json')) if not os.path.exists(f'{OUT}/{run["key"]}')]
+    for run in needs():  # A start that ended early left these; what they have is kept.
+        if os.path.exists(f'{OUT}/{run["key"]}') and not os.path.exists(f'{OUT}/{run["key"]}/result.json'):
+            keep(run, 0, 'the script ended before this need')
+    left = [run for run in needs() if not os.path.exists(f'{OUT}/{run["key"]}')]
     os.makedirs(OUT, 0o700, exist_ok=True)
     with open(OUT + '/private-tmux.sh', 'wb') as file:
         file.write(pkgutil.get_data(__name__, 'private-tmux.sh'))
-    for run in [run for run in needs if run['shared']]:
+    for run in [run for run in left if run['shared']]:
         one(run, args)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        list(pool.map(lambda run: one(run, args), [run for run in needs if not run['shared'] and not run['last']]))
-    for run in [run for run in needs if run['last']]:  # It changes the installation that the others use.
+        list(pool.map(lambda run: one(run, args), [run for run in left if not run['shared'] and not run['last']]))
+    for run in [run for run in left if run['last']]:  # It changes the installation that the others use.
         one(run, args)
     print('All needs have ended.')
 

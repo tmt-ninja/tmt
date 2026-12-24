@@ -23,8 +23,15 @@ def load():
 
 # What a judge can ask about one run. `run` holds the store before and after, the commands and the answer.
 
+def new(run):
+    """The new pages, without the empty page that Colab makes for each saved agent."""
+    names = {one['name'].lower() for one in run['after']['people']}
+    return {key: page for key, page in run['after']['pages'].items() if key not in run['before']['pages'] and not page['archived']
+            and not (page['title'].lower() in names and not page['blocks'] and not page['source'])}
+
+
 def made(run):
-    return [page for key, page in run['after']['pages'].items() if key not in run['before']['pages'] and not page['archived']]
+    return list(new(run).values())
 
 
 def blocks(run, kind=None):
@@ -43,8 +50,8 @@ def new_pages(run, least, most):
 
 def one_place(run):
     """One new page, or one parent whose sub-pages are all the others."""
-    new = {key for key in run['after']['pages'] if key not in run['before']['pages']}
-    return bool(new) and (len(new) == 1 or any(new - {key} <= set(run['after']['pages'][key]['children']) for key in new))
+    keys = set(new(run))
+    return bool(keys) and (len(keys) == 1 or any(keys - {key} <= set(run['after']['pages'][key]['children']) for key in keys))
 
 
 def kind(run, wanted):
@@ -345,7 +352,8 @@ def judge(args):
         case = cases[run['key'][:6]]
         said, why = verdict(case, run)
         counts[said] = counts.get(said, 0) + 1
-        failed = [one for one in run['commands'] if 'failed' in one and re.search(r'\btmt\b', one['what'])]
+        failed = [one for one in run['commands'] if re.search(r'\btmt\b', one['what']) and '--help' not in one['what']
+                  and re.search(r'error|_INVALID|Usage:|refused', one.get('failed', ''))]
         print(f'\n{said:<11}{run["key"]}  {case["title"]}  ({run["seconds"]} s, {len(run["commands"])} steps, {len(failed)} wrong tmt commands)')
         for line in why:
             print('           ' + line)
@@ -357,6 +365,9 @@ def judge(args):
             print(f'           wrong: {one["what"][:160]!r}\n                  {one["failed"][:200]!r}')
         if said != 'pass':
             print(f'           answer: {run["answer"][:300]!r}')
+    for key in sorted(set(found.get('wanted', [])) - {run['key'] for run in found['runs']}):
+        counts['not tested'] = counts.get('not tested', 0) + 1
+        print(f'\nnot tested {key}  {cases[key[:6]]["title"]}\n           no result came back')
     print('\n' + ', '.join(f'{count} {name}' for name, count in sorted(counts.items())))
     return 1 if counts.get('fail') else 2 if set(counts) - {'pass'} else 0
 

@@ -8,7 +8,7 @@
     8858
   ],
   "start": [
-    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
   ],
   "need": [
     "Every Friday I want to see where the Lantern team stands: what is done, what is late, who is blocked. You will change it several times a week. Set it up where I can read it in my browser, with this week in it: login finished, search two days late, Mira blocked by the missing test account.",
