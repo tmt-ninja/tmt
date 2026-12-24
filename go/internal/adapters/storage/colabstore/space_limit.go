@@ -3,20 +3,13 @@ package colabstore
 import (
 	"context"
 	"database/sql"
-	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
-const (
-	// maxPages is how many pages a space holds. Archived pages count and
-	// deleted ones do not.
-	maxPages = 1000
-	// maxKnownPages bounds what one list reads. A deleted page keeps its row,
-	// so that its short link never names another page. Reading allows more than
-	// maxPages, because earlier versions let a space pass that limit.
-	maxKnownPages = 4000
-)
+// maxPages is how many pages a space holds. Archived pages count and deleted
+// ones do not. Earlier versions let a space pass it, and such a space still reads.
+const maxPages = 1000
 
 // capacityError is a capacity refusal whose whole text a person may read.
 type capacityError string
@@ -24,12 +17,8 @@ type capacityError string
 func (e capacityError) Error() string        { return string(e) }
 func (e capacityError) Is(target error) bool { return target == ErrCapacity }
 
-// Both refuse new pages before anything is written. Deleting pages makes room
-// for the first only.
-const (
-	ErrSpaceFull   = capacityError("This space is full: it holds at most 1,000 pages, archived ones included. Nothing was created. Delete pages you no longer need, then try again.")
-	ErrSpaceUsedUp = capacityError("This space can take no new pages: 4,000 have been made in it, deleted ones included. Nothing was created, and deleting pages makes no room. Its pages keep working: add to one of them instead.")
-)
+// ErrSpaceFull refuses new pages before anything is written.
+const ErrSpaceFull = capacityError("This space is full: it holds at most 1,000 pages, archived ones included. Nothing was created. Delete pages you no longer need, then try again.")
 
 // AdmitPages refuses count more pages that the space has no room for. A
 // request that makes several calls it first, so that it makes all or none.
@@ -47,47 +36,48 @@ func (s *Store) AdmitPages(ctx context.Context, key *Keyring, count int) error {
 }
 
 func admitPages(ctx context.Context, tx *sql.Tx, log *colabmodel.VerifiedLog, count int) error {
-	known, err := pageIDs(ctx, tx)
-	if errors.Is(err, ErrCapacity) {
-		return ErrSpaceUsedUp
-	}
-	if err != nil {
-		return err
-	}
-	deleted := deletedPages(log)
-	live := 0
-	for _, id := range known {
-		if !deleted[id] {
-			live++
-		}
-	}
-	// At both limits deleting pages would not help, so this one answers first.
-	if len(known)+count > maxKnownPages {
-		return ErrSpaceUsedUp
-	}
-	if live+count > maxPages {
+	pages, err := livePages(ctx, tx, log)
+	if err == nil && len(pages)+count > maxPages {
 		return ErrSpaceFull
 	}
-	return nil
+	return err
 }
 
-// pageIDs lists every page the space has had, in order.
-func pageIDs(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	ids, err := catalogNames(ctx, tx, "SELECT page FROM pages ORDER BY page LIMIT ?", maxKnownPages+1)
-	if err == nil && len(ids) > maxKnownPages {
-		return nil, ErrCapacity
+// livePages are the pages the signed log does not delete, in ID order. A
+// deleted page keeps its row, so that its short link never names another page,
+// and costs a list no more than reading its ID.
+func livePages(ctx context.Context, tx *sql.Tx, log *colabmodel.VerifiedLog) ([]CatalogPage, error) {
+	ids, err := catalogNames(ctx, tx, "SELECT page FROM pages ORDER BY page")
+	if err != nil {
+		return nil, err
 	}
-	return ids, err
+	var live []CatalogPage
+	for i, id := range ids {
+		if !colabmodel.ValidGeneratedID(id) {
+			return nil, ErrInvalid
+		}
+		if log.Deleted(id) {
+			continue
+		}
+		p := CatalogPage{ID: id}
+		// In order, the longest start two IDs share is with a neighbour.
+		for _, n := range []int{i - 1, i + 1} {
+			if n >= 0 && n < len(ids) {
+				p.ShortLength = max(p.ShortLength, sharedStart(id, ids[n])+1)
+			}
+		}
+		if p.ShortLength <= shortPrefix {
+			p.ShortLength = 0
+		}
+		live = append(live, p)
+	}
+	return live, nil
 }
 
-// deletedPages reads deletions from the verified log, never from local rows.
-func deletedPages(log *colabmodel.VerifiedLog) map[string]bool {
-	deleted := map[string]bool{}
-	if log == nil {
-		return deleted
+func sharedStart(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
 	}
-	for _, d := range log.Deletions() {
-		deleted[d.PageID] = true
-	}
-	return deleted
+	return n
 }

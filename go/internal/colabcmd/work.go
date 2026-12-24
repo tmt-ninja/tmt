@@ -72,7 +72,7 @@ func readParent(ctx context.Context, o *page.Owner, selector string, list bool) 
 			if p.catalog, err = r.Catalog(ctx); err != nil {
 				return err
 			}
-			if p.id, err = resolvePage(p.catalog, selector); err != nil {
+			if p.id, err = onePage(ctx, r, selector); err != nil {
 				return err
 			}
 			p.reads[p.id] = readPage(ctx, r, p.id)
@@ -145,7 +145,18 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 		child := key.(string)
 		row, known := rows[child]
 		item := object{"pageId": child, "archived": row.Archived, "state": nil, "title": nil}
-		if number := catalog.Number(child); number != "" {
+		number := row.WorkNumber
+		if !known {
+			// A deleted page keeps its number, and the list does not name it.
+			named, err := o.Store.NamedPages(ctx, o.Key, child)
+			if err != nil {
+				return err
+			}
+			if len(named.Pages) == 1 {
+				number = named.Pages[0].WorkNumber
+			}
+		}
+		if number != "" {
 			item["workNumber"] = number
 		}
 		if known {
@@ -319,11 +330,8 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 	var id string
 	resolved := map[string]string{}
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
-		if id, err = resolvePage(catalog, selector); err != nil {
+		var err error
+		if id, err = resolvePage(ctx, o, selector); err != nil {
 			return err
 		}
 		for _, name := range []string{"child", "--before"} {
@@ -334,7 +342,7 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 			if named == "" {
 				continue
 			}
-			full, err := resolvePage(catalog, named)
+			full, err := resolvePage(ctx, o, named)
 			if err != nil {
 				return fmt.Errorf("%w: %s is not a page of this space, or cannot be read now", serve.ErrLinkRefused, named)
 			}
@@ -427,10 +435,8 @@ func (c *command) reclaim(ctx context.Context, selector string, args []string) e
 	}
 	var id string
 	if err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err == nil {
-			id, err = resolvePage(catalog, selector)
-		}
+		var err error
+		id, err = resolvePage(ctx, o, selector)
 		return err
 	}); err != nil {
 		return err

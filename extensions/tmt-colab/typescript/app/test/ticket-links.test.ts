@@ -44,14 +44,10 @@ describe('block ticket links', () => {
   });
 
   test('a deleted page still makes a short prefix ambiguous', () => {
-    const first = { pageId: '123456780000', deleted: false as const };
-    const deleted = { pageId: '123456780001', deleted: true as const };
-    expect(
-      ticketPageByPrefix({ title: '', pages: [], pageIds: [first, deleted] }, '12345678'),
-    ).toBeUndefined();
-    expect(
-      ticketPageByPrefix({ title: '', pages: [], pageIds: [first, deleted] }, '123456780000'),
-    ).toBe(first.pageId);
+    // 123456780001 was deleted: the owner tells it by how much of the ID the live page needs.
+    const page = { id: '123456780000', title: '', sharing: 'private' as const, shortLength: 12 };
+    expect(ticketPageByPrefix({ title: '', pages: [page] }, '12345678')).toBeUndefined();
+    expect(ticketPageByPrefix({ title: '', pages: [page] }, '123456780000')).toBe(page.id);
     expect(ticketPageByPrefix({ title: '', pages: [] }, '12345678')).toBeUndefined();
   });
 

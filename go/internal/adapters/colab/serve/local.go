@@ -223,8 +223,6 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 			switch refusal.Code {
 			case spaceFull:
 				return "", nil, colabstore.ErrSpaceFull
-			case spaceUsedUp:
-				return "", nil, colabstore.ErrSpaceUsedUp
 			case "STOPPED":
 				return "", nil, colabstore.ErrUnsigned
 			case "CAPACITY":

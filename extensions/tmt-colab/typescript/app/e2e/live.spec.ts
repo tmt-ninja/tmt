@@ -182,7 +182,6 @@ async function wire(
         revision: String(head.head.revision),
         projects: [],
         projectPins: { names: [], automatic: true },
-        pageIds: [{ pageId: v.page, deleted: false }],
         pages: [
           {
             pageId: v.page,

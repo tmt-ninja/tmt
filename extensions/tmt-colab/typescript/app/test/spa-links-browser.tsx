@@ -57,7 +57,6 @@ export function mountAt(url: string, body?: string, pageSource = source, workNum
     return {
       ...home,
       pages: home.pages.map((page) => ({ ...page, workNumber })),
-      pageIds: [{ pageId, deleted: false }],
     };
   };
   root = createRoot(host);

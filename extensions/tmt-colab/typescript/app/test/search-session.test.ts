@@ -22,7 +22,7 @@ function admitted(title: string) {
   const close = vi.fn();
   const value: Admitted = {
     space: 'space',
-    pageIds: [],
+    pages: [],
     close,
     transport: {
       spaceHome: async () => ({ title, pages: [] }),

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { previewTransport } from './local-pages.js';
 import { PageMenu as BrowserMenu } from './page-menu.js';
 import { useEditLockLayer } from './edit-lock-layer.js';
+import { ShellNotices } from './shell-notices.js';
 import { ShellPage } from './shell-page.js';
 import { PageStateMenu, PageWorkBand, showsComputedStatus } from './work-band-live.js';
 import {
@@ -72,6 +73,9 @@ import {
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
 import { registeredDoors } from '@tmt/remote-client/registered-doors';
 import {
+  type ListedPage,
+  listedPage,
+  listedPages,
   pageHandle,
   pageSelector,
   shortLocation,
@@ -778,22 +782,10 @@ function composerConnection(state: ConnectionState): ComposerConnectionPresentat
   };
 }
 
-type KnownPages = readonly { pageId: string; deleted: boolean; workNumber?: string }[];
-/** The catalog the short-URL history resolves against: every ID, with each listed page's number. */
-function knownPagesOf(home: SpaceHome): KnownPages {
-  const numbers = new Map(home.pages.map((page) => [page.id, page.workNumber]));
-  return (home.pageIds ?? home.pages.map((page) => ({ pageId: page.id, deleted: false }))).map(
-    (row) => {
-      const number = numbers.get(row.pageId);
-      return number ? { ...row, workNumber: number } : row;
-    },
-  );
-}
+type KnownPages = readonly ListedPage[];
 /** The live page a work number names, in any letter case. */
-function numberedPage(pages: KnownPages, selector: string): string | undefined {
-  const number = workNumber(selector);
-  return number && pages.find((row) => row.workNumber === number && !row.deleted)?.pageId;
-}
+const numberedPage = (pages: KnownPages, selector: string) =>
+  workNumber(selector) && listedPage(pages, selector);
 type AppContext = {
   transport: PageTransport;
   space?: string;
@@ -1031,7 +1023,7 @@ const root = createRootRouteWithContext<AppContext>()({
         view
       );
     return inHost(
-      <>
+      <ShellNotices>
         <AppHeader
           title={
             listFailure
@@ -1090,7 +1082,7 @@ const root = createRootRouteWithContext<AppContext>()({
             </NoticeCard>
           )}
         </main>
-      </>,
+      </ShellNotices>,
     );
   },
   notFoundComponent: () => (
@@ -1115,13 +1107,16 @@ async function loadSpaceHome(context: AppContext, refreshingList: boolean) {
   try {
     loaded = await context.transport.spaceHome();
   } catch (error) {
-    if (!isOrdinaryListReadFailure(error)) throw error;
+    if (!isOrdinaryListReadFailure(error)) {
+      void buildWatch.check(true);
+      throw error;
+    }
     // Replacing the list with the retry view would discard the dialog's pending acknowledgment.
     if (refreshingList && context.managedList.current) return context.managedList.current;
     throw new HomeReadFailure(error);
   }
   const home = withoutDesignSystems(loaded);
-  context.rememberPages?.(knownPagesOf(home));
+  context.rememberPages?.(listedPages(home));
   // A quick switcher opened later shows this list at once and refreshes it. Home reads the list as
   // remembered, so a page the owner is refolding keeps its last summary there too (#7314).
   rememberPages(context.transport, context.space, home.pages);
@@ -1403,33 +1398,31 @@ const shortPage = createRoute({
     const selector = pageSelector(params.prefix);
     if (!selector) throw new Error('Page unavailable');
     const home = await context.transport.spaceHome();
-    const known = knownPagesOf(home);
+    const known = listedPages(home);
     context.rememberPages?.(known);
     // A number that opens nothing still shows the window's other tabs, by title (#8723).
     rememberPages(context.transport, context.space, home.pages);
-    // A work number (#7677) names a listed page exactly, from the signed-in owner's own catalog; an
-    // unknown number reads as an unknown ID does.
-    const number = workNumber(selector);
-    const pages = (
-      number
-        ? known.filter((page) => page.workNumber === number)
-        : known.filter((page) => page.pageId.startsWith(selector))
-    ).map((row) => ({
-      id: row.pageId,
-      deleted: row.deleted,
-      title: row.deleted
-        ? ''
-        : (home.pages.find((page) => page.id === row.pageId)?.title ?? text.unknownPageTitle),
-      archived: row.deleted ? false : home.pages.find((page) => page.id === row.pageId)?.archived,
-    }));
+    const listed = listedPage(known, selector);
+    if (listed) throw openShortPage(listed, location);
+    // The list has no deleted pages, so the owner says what else the selector names.
+    const named = await context.transport.namedPages?.(selector);
+    const pages = (named?.pages ?? []).map(({ pageId: id, deleted }) => {
+      const page = home.pages.find((page) => page.id === id);
+      return {
+        id,
+        deleted,
+        title: deleted ? '' : (page?.title ?? text.unknownPageTitle),
+        archived: page?.archived,
+      };
+    });
     if (pages.length === 0) throw new Error('Page unavailable');
     if (pages.length === 1 && !pages[0].deleted) throw openShortPage(pages[0].id, location);
-    return { pages, prefix: params.prefix };
+    return { pages, more: !!named?.more, prefix: params.prefix };
   },
   component: ShortPageChoice,
 });
 function ShortPageChoice() {
-  const { pages, prefix } = shortPage.useLoaderData();
+  const { pages, more, prefix } = shortPage.useLoaderData();
   const search = shortPage.useSearch();
   const deleted = pages.length === 1 && pages[0].deleted;
   return (
@@ -1450,7 +1443,10 @@ function ShortPageChoice() {
       {deleted ? (
         <p>Its owner deleted it. Ask them for a new link if you still need it.</p>
       ) : (
-        <p>More than one page matches {prefix}. Choose the page you want to open.</p>
+        <p>
+          More than one page matches {prefix}. Choose the page you want to open.
+          {more && ' There are more than these: use more of the ID to find one of them.'}
+        </p>
       )}
       <ul className="short-page-options">
         {pages.map((page) => (
@@ -5727,7 +5723,7 @@ function shellHistory(pages: () => KnownPages) {
   const createHref = (path: string) =>
     path
       .replace(/^\/colab\/pages\/([^/?#]+)(?=[?#]|$)/, (route, id: string) => {
-        const number = pages().find((row) => row.pageId === id && !row.deleted)?.workNumber;
+        const number = pages().find((row) => row.pageId === id)?.workNumber;
         return number ? shortLocation(number, true) : route;
       })
       .replace(/^\/colab\/short\/([^/?#]+)(?=[?#]|$)/, (route, selector: string) => {
@@ -5818,19 +5814,8 @@ export function shellLocation() {
       history.replaceState(history.state, '', address);
   }
 }
-export function createAppRouter(
-  transport: PageTransport,
-  space?: string,
-  pageIds: KnownPages = [],
-) {
-  let knownPages: KnownPages = pageIds;
-  // The pages a short location names: by work number, or by ID prefix.
-  const named = (selector: string) => {
-    const number = workNumber(selector);
-    return knownPages.filter((row) =>
-      number ? row.workNumber === number : row.pageId.startsWith(selector),
-    );
-  };
+export function createAppRouter(transport: PageTransport, space?: string, pages: KnownPages = []) {
+  let knownPages = pages;
   // An owner link to another space opens the blocked view, never a page of this one.
   if (inShell() && space && linkSpace !== undefined && linkSpace !== space)
     window.history.replaceState(window.history.state, '', '/colab/blocked');
@@ -5849,14 +5834,14 @@ export function createAppRouter(
             if (publicEntry()) {
               try {
                 const target = entryOpenTarget();
-                const matches = named(prefix);
+                const page = listedPage(knownPages, prefix);
                 const params = new URLSearchParams(location.search);
                 path = !prefix
                   ? params.get('work') === 'list'
                     ? WORK_LIST_PATH
                     : WORK_HOME_PATH
-                  : matches.length === 1 && !matches[0].deleted
-                    ? `/pages/${matches[0].pageId}`
+                  : page
+                    ? `/pages/${page}`
                     : `/short/${prefix}`;
                 if (path === WORK_HOME_PATH) {
                   params.delete('work');
@@ -5911,18 +5896,16 @@ export function createAppRouter(
             const id = route.replace(/^\/(?:pages|short)\//, '');
             if (route === '/' || !pageSelector(id)) return '/colab/';
             const current = location.pathname.startsWith('/p/') ? location.pathname.slice(3) : '';
-            const matches = named(current);
             // The address keeps the selector it was opened by; otherwise it names the page by its
             // work number, else its shortest unique prefix (#7677).
             const target = route.startsWith('/pages/')
-              ? pageSelector(current) === current &&
-                matches.length === 1 &&
-                matches[0].pageId === id
+              ? pageSelector(current) === current && listedPage(knownPages, current) === id
                 ? current
                 : pageHandle(
-                    id,
-                    knownPages.map((row) => row.pageId),
-                    knownPages.find((row) => row.pageId === id)?.workNumber,
+                    knownPages.find((row) => row.pageId === id) ?? {
+                      pageId: id,
+                      shortLength: id.length,
+                    },
                   )
               : id;
             const tail = hint
@@ -5968,7 +5951,7 @@ export function createAppRouter(
         if (workNumber && !knownPages.some((row) => row.pageId === id && row.workNumber))
           knownPages = [
             ...knownPages.filter((row) => row.pageId !== id),
-            { pageId: id, deleted: false, workNumber },
+            { ...knownPages.find((row) => row.pageId === id), pageId: id, workNumber },
           ];
       },
       numberedPage: (selector) => numberedPage(knownPages, selector),

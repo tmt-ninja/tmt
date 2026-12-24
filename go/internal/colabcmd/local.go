@@ -38,11 +38,19 @@ func (c *command) local(ctx context.Context, args []string) error {
 	}
 
 	if len(args) > 1 && (args[0] == "ls" || args[0] == "list") && slices.Contains(args[1:], "--deleted") {
+		var after uint64
+		if len(args) == 4 && args[2] == "--after" {
+			var ok bool
+			if after, ok = colabmodel.Decimal(args[3], true); !ok {
+				return errInputInvalid
+			}
+			args = args[:2]
+		}
 		if !c.json || len(args) != 2 {
 			return errInputInvalid
 		}
 		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-			out, err := o.Store.DeletedPages(ctx, o.Key)
+			out, err := o.Store.DeletedPages(ctx, o.Key, after)
 			if err != nil {
 				return err
 			}
@@ -217,7 +225,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
 			return errUsage
 		}
-		id, err := resolvePage(catalog, args[1])
+		id, err := resolvePage(ctx, o, args[1])
 		if err != nil {
 			return err
 		}
@@ -310,11 +318,8 @@ func (c *command) expandPageID(ctx context.Context, selector string) (string, er
 func (c *command) pageID(ctx context.Context, selector string) (string, error) {
 	var id string
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
-		id, err = resolvePage(catalog, selector)
+		var err error
+		id, err = resolvePage(ctx, o, selector)
 		return err
 	})
 	return id, err
@@ -795,7 +800,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 		return c.print(out)
 	})
 	if c.newSpace(err) {
-		return c.print(colabstore.Catalog{Revision: "0", All: []colabstore.PageID{}, Pages: []colabstore.CatalogPage{}, Projects: []string{}, Pins: colabstore.ProjectPins{Names: []string{}}})
+		return c.print(colabstore.Catalog{Revision: "0", Pages: []colabstore.CatalogPage{}, Projects: []string{}, Pins: colabstore.ProjectPins{Names: []string{}}})
 	}
 	return err
 }
@@ -859,7 +864,7 @@ func (c *command) pin(ctx context.Context, selector string, pin bool) error {
 			return err
 		}
 		space = catalog.Space
-		id, err = resolvePage(catalog, selector)
+		id, err = resolvePage(ctx, o, selector)
 		if err != nil {
 			return err
 		}

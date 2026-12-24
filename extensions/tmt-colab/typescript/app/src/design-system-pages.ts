@@ -69,7 +69,6 @@ export function withoutDesignSystems(home: SpaceHome): SpaceHome {
   return {
     ...home,
     pages: home.pages.filter((page) => !hidden.has(page.id)),
-    ...(home.pageIds && { pageIds: home.pageIds.filter((row) => !hidden.has(row.pageId)) }),
     ...(home.projects && { projects: home.projects.filter((name) => name !== DESIGN_PROJECT) }),
     ...(home.projectPins && {
       projectPins: {

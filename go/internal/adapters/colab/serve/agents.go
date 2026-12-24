@@ -121,11 +121,6 @@ func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 			return err
 		}
 		space = c.Space
-		for _, p := range c.All {
-			if p.Deleted {
-				existing[p.ID] = "deleted"
-			}
-		}
 		for _, p := range c.Pages {
 			if p.Archived {
 				existing[p.ID] = "archived"
@@ -142,6 +137,19 @@ func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 			}
 			if team := str(m["team"]); team != "" && teams[team] == "" {
 				teams[team] = p.ID
+			}
+		}
+		for _, a := range agents {
+			id := newPageID(space, workID("agent-page", space, a.ID))
+			if existing[id] != "" {
+				continue
+			}
+			named, err := o.Store.NamedPages(ctx, o.Key, id)
+			if err != nil {
+				return err
+			}
+			if len(named.Pages) > 0 {
+				existing[id] = "deleted"
 			}
 		}
 		return nil

@@ -55,11 +55,13 @@ export interface PageView extends Projection {
   readonly agentActivity?: ActivityObservation;
   readonly messageStates?: MessageStates;
 }
-import type { PageActivity, PageId, ProjectPins } from './bootstrap.js';
+import type { NamedPages, PageActivity, ProjectPins } from './bootstrap.js';
 import type { DraftStore } from './draft-store.js';
 import type { RetentionInfo } from './expiry.js';
 export interface PageSummary extends Partial<RetentionInfo> {
   readonly workNumber?: string;
+  /** How much of its ID is its own, when the usual 8 characters are not (`ListedPage`). */
+  readonly shortLength?: number;
   readonly state?: PageView['state'];
   readonly progress?: PageView['progress'];
   readonly stateError?: 'page-unavailable';
@@ -235,7 +237,6 @@ export interface SpaceHome {
   readonly projectOrdersOmitted?: readonly string[];
   readonly projectOrders?: import('./bootstrap.js').Bootstrap['projectOrders'];
   readonly pages: readonly PageSummary[];
-  readonly pageIds?: readonly PageId[];
 }
 
 /** Shared across a bounded group of read-only page folds, including failed reads. */
@@ -290,6 +291,9 @@ export interface PageTransport {
   readonly management?: ManagementPort;
   /** The space's page list. A `signal` that aborts ends the read: a reader that leaves cancels it. */
   spaceHome(signal?: AbortSignal): Promise<SpaceHome>;
+  /** The pages an ID prefix or a work number names, deleted ones included: for a selector that
+   * names no listed page for certain. */
+  namedPages?(selector: string, signal?: AbortSignal): Promise<NamedPages>;
   /** Owner-only (#6474): the last observed activity of the named page owners, one bounded batch. */
   workActivity?(
     owners: readonly string[],

@@ -184,18 +184,16 @@ func (s *Server) removePageFiles(ctx context.Context, page string) string {
 	return "unknown"
 }
 
-// deletedPolicy reads a page's deletion from the owner's verified catalog.
+// deletedPolicy reads a page's deletion from the owner's verified log.
 func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.Policy, error) {
-	catalog, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	named, err := s.owner.Store.NamedPages(ctx, s.owner.Key, page)
 	if err != nil {
 		return objectchannel.Policy{}, err
 	}
-	for _, p := range catalog.All {
-		if p.ID == page {
-			return objectchannel.Policy{Space: s.Space(), Deleted: p.Deleted}, nil
-		}
+	if len(named.Pages) != 1 || named.Pages[0].ID != page {
+		return objectchannel.Policy{}, colabstore.ErrDenied
 	}
-	return objectchannel.Policy{}, colabstore.ErrDenied
+	return objectchannel.Policy{Space: s.Space(), Deleted: named.Pages[0].Deleted}, nil
 }
 
 func (s *Server) commitManagement(ctx context.Context, raw []byte, device string) (any, error) {

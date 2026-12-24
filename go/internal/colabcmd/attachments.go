@@ -64,7 +64,7 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if id, err = resolvePage(catalog, selector); err != nil {
+		if id, err = resolvePage(ctx, o, selector); err != nil {
 			return err
 		}
 		// An archived page refuses before anything is staged.
@@ -219,11 +219,8 @@ func (c *command) attachmentRead(ctx context.Context, selector, attachment strin
 	}
 	var id string
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
-		id, err = resolvePage(catalog, selector)
+		var err error
+		id, err = resolvePage(ctx, o, selector)
 		return err
 	})
 	if err != nil {

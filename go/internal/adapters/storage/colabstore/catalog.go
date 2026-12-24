@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,11 +14,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
-type PageID struct {
+// ListedID is one entry of Catalog.PageIDs.
+type ListedID struct {
 	ID      string `json:"pageId"`
 	Deleted bool   `json:"deleted"`
-	// WorkNumber stays owner-side: the app reads numbers from Pages rows.
-	WorkNumber string `json:"-"`
 }
 type ProjectPins struct {
 	Names     []string `json:"names"`
@@ -41,7 +41,11 @@ type CatalogPage struct {
 	Reclaimed  *int64 `json:"historyReclaimedAtMs,omitempty"`
 	WorkNumber string `json:"workNumber,omitempty"`
 
-	ID        string  `json:"pageId"`
+	ID string `json:"pageId"`
+	// ShortLength is how much of the ID names this page and no other one the
+	// space has had. It is left out when the usual 8 characters do.
+	ShortLength int `json:"shortLength,omitempty"`
+
 	Epoch     string  `json:"epoch"`
 	Sharing   string  `json:"sharing"`
 	History   string  `json:"history"`
@@ -50,16 +54,19 @@ type CatalogPage struct {
 	Updated   *int64  `json:"lastUpdateAtMs"`
 }
 type Catalog struct {
-	StatementHash string        `json:"-"`
-	Token         string        `json:"listToken"`
-	All           []PageID      `json:"pageIds"`
-	Space         string        `json:"spaceId"`
-	Owner         string        `json:"ownerKey"`
-	Revision      string        `json:"revision"`
-	IDs           []string      `json:"-"`
-	Pages         []CatalogPage `json:"pages"`
-	Projects      []string      `json:"projects"`
-	Pins          ProjectPins   `json:"projectPins"`
+	StatementHash string `json:"-"`
+	Token         string `json:"listToken"`
+	// PageIDs repeats the IDs of Pages, in ID order. An app loaded before
+	// #8678 refuses a list without them, and could then not tell its reader to
+	// reload. This app does not read them.
+	PageIDs  []ListedID    `json:"pageIds"`
+	Space    string        `json:"spaceId"`
+	Owner    string        `json:"ownerKey"`
+	Revision string        `json:"revision"`
+	IDs      []string      `json:"-"`
+	Pages    []CatalogPage `json:"pages"`
+	Projects []string      `json:"projects"`
+	Pins     ProjectPins   `json:"projectPins"`
 }
 
 func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
@@ -73,7 +80,7 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 
 func catalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 	var err error
-	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, All: []PageID{}, Pins: ProjectPins{Names: []string{}}}
+	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, PageIDs: []ListedID{}, Pins: ProjectPins{Names: []string{}}}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
 		return nil, err
@@ -107,14 +114,17 @@ func catalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 			return nil, err
 		}
 	}
-	deleted := deletedPages(membership)
+	live, err := livePages(ctx, tx, membership)
+	if err != nil {
+		return nil, err
+	}
 	pins := map[string]int64{}
 	recent := map[string]int64{}
 	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,p.last_activity_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
 FROM pages p
 LEFT JOIN page_titles t ON t.page=p.page AND length(CAST(t.title AS BLOB))<=512
 LEFT JOIN page_pins pin ON pin.page=p.page LEFT JOIN work_numbers w ON w.item=p.page
-ORDER BY p.page LIMIT ?`, maxKnownPages+1)
+WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 	if err != nil {
 		return nil, err
 	}
@@ -126,16 +136,15 @@ ORDER BY p.page LIMIT ?`, maxKnownPages+1)
 		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Activity, &pin, &p.WorkNumber, &at, &title, &p.Reclaimed); err != nil {
 			return nil, err
 		}
-		if !colabmodel.ValidGeneratedID(p.ID) {
-			return nil, ErrInvalid
-		}
-		if len(c.All) >= maxKnownPages {
-			return nil, ErrCapacity
-		}
-		c.All = append(c.All, PageID{ID: p.ID, Deleted: deleted[p.ID], WorkNumber: p.WorkNumber})
-		if deleted[p.ID] {
+		if membership.Deleted(p.ID) {
 			continue
 		}
+		// The signed log and the rows name the same pages, both in ID order.
+		if len(live) == 0 || live[0].ID != p.ID {
+			return nil, ErrInvalid
+		}
+		p.ShortLength, live = live[0].ShortLength, live[1:]
+		c.PageIDs = append(c.PageIDs, ListedID{ID: p.ID})
 		a, err := membership.Fold(p.ID)
 		if err != nil {
 			return nil, err
@@ -192,6 +201,9 @@ ORDER BY p.page LIMIT ?`, maxKnownPages+1)
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(live) != 0 {
+		return nil, ErrInvalid
 	}
 	if c.Pins.Automatic {
 		for name := range recent {
@@ -363,41 +375,6 @@ func measureUsage(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*
 	return u, p, nil
 }
 
-// Number is a page's work number, or "" when none was issued.
-func (c *Catalog) Number(id string) string {
-	if c != nil {
-		for _, entry := range c.All {
-			if entry.ID == id {
-				return entry.WorkNumber
-			}
-		}
-	}
-	return ""
-}
-
-// ShortID considers the complete history, including archived and deleted pages.
-func (c *Catalog) ShortID(id string) string {
-	if c == nil {
-		return id
-	}
-	known := false
-	length := 8
-	for _, entry := range c.All {
-		other := entry.ID
-		if other == id {
-			known = true
-			continue
-		}
-		for length < len(id) && strings.HasPrefix(other, id[:length]) {
-			length++
-		}
-	}
-	if !known || len(id) < length {
-		return id
-	}
-	return id[:length]
-}
-
 func catalogNames(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -428,11 +405,17 @@ type DeletedListing struct {
 	Space   string                     `json:"spaceId"`
 	Head    colabmodel.PublicationHead `json:"membershipHead"`
 	Deleted []DeletedPage              `json:"deleted"`
+	// Next is the revision to read on after, when there are more.
+	Next string `json:"next,omitempty"`
 }
 
-// DeletedPages takes the order and revision from the verified log. Local
-// audit data can annotate an existing tombstone, never create one.
-func (s *Store) DeletedPages(ctx context.Context, key *Keyring) (*DeletedListing, error) {
+// MaxDeletedPages bounds one read of the deleted pages.
+const MaxDeletedPages = 1000
+
+// DeletedPages reads the deletions after a revision, up to MaxDeletedPages. It
+// takes their order and revision from the verified log. Local audit data can
+// annotate an existing tombstone, never create one.
+func (s *Store) DeletedPages(ctx context.Context, key *Keyring, after uint64) (*DeletedListing, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -443,7 +426,12 @@ func (s *Store) DeletedPages(ctx context.Context, key *Keyring) (*DeletedListing
 		return nil, err
 	}
 	head := log.Head()
-	deleted, err := readDeletions(ctx, tx, log.Deletions())
+	signed, next := log.Deletions(after, MaxDeletedPages), ""
+	if len(signed) > MaxDeletedPages {
+		signed = signed[:MaxDeletedPages]
+		next = signed[MaxDeletedPages-1].Revision
+	}
+	deleted, err := readDeletions(ctx, tx, signed)
 	if err != nil {
 		return nil, err
 	}
@@ -454,36 +442,28 @@ func (s *Store) DeletedPages(ctx context.Context, key *Keyring) (*DeletedListing
 			StatementHash: b64(head.Hash[:]),
 		},
 		Deleted: deleted,
+		Next:    next,
 	}
 	return result, tx.Commit()
 }
 
 func readDeletions(ctx context.Context, tx *sql.Tx, signed []colabmodel.Deletion) ([]DeletedPage, error) {
 	deleted := make([]DeletedPage, len(signed))
-	index := make(map[string]int, len(signed))
 	for i, d := range signed {
-		index[d.PageID] = i
 		deleted[i].Deletion = d
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT page,revision,at_ms,actor_kind,actor FROM page_deletions")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, rev string
+		var rev string
 		var at int64
 		var by DeleteActor
-		if err := rows.Scan(&id, &rev, &at, &by.Kind, &by.ID); err != nil {
+		err := tx.QueryRowContext(ctx, "SELECT revision,at_ms,actor_kind,actor FROM page_deletions WHERE page=?", d.PageID).Scan(&rev, &at, &by.Kind, &by.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
 			return nil, err
 		}
-		if i, ok := index[id]; ok && deleted[i].Revision == rev {
-			deleted[i].At = &at
-			deleted[i].By = &by
+		if rev == d.Revision {
+			deleted[i].At, deleted[i].By = &at, &by
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	return deleted, nil
 }
