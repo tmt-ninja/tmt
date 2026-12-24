@@ -76,10 +76,8 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&a)
 		h.open[parts[1]] = append(h.open[parts[1]], a["id"].(string))
 		w.WriteHeader(204)
-	case what == "DELETE addresses":
-		for id := range h.open {
-			h.open[id] = slices.DeleteFunc(h.open[id], func(a string) bool { return a == parts[1] })
-		}
+	case what == "DELETE pages" && len(parts) == 4:
+		h.open[parts[1]] = slices.DeleteFunc(h.open[parts[1]], func(a string) bool { return a == parts[3] })
 		w.WriteHeader(204)
 	case h.pages[parts[1]] == nil && r.Method == "DELETE":
 		w.WriteHeader(204)
