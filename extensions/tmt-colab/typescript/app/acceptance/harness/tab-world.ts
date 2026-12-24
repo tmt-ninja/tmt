@@ -172,7 +172,7 @@ export async function buildTabWorld(world, { fewComments = false, large: onlyLar
     pages[name].what = `${count} text blocks`;
   };
   if (onlyLarge) {
-    for (const n of [1, 2]) {
+    if(process.env.FRAMES_ONLY==='yes')for (const n of [1, 2]) {
       const id = await create(`Large${n}`);
       const { ops } = large(n);
       for (let from = 0; from < ops.length; from += 250) {
