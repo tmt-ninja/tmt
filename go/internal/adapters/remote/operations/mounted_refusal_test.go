@@ -108,7 +108,7 @@ func loopbackWithCore(t *testing.T, kind string, limit int, core *coreFixture) *
 		ops.management = h.ops.management
 		h.ops = ops
 	}
-	dir, err := os.MkdirTemp("/tmp", "m6-")
+	dir, err := os.MkdirTemp("", "m6-")
 	if err != nil {
 		t.Fatal(err)
 	}

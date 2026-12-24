@@ -643,7 +643,7 @@ func TestNamedTalkReportsTransportPreparationFailure(t *testing.T) {
 // Native reports a confirmed tmux connect denial separately only when
 // transport failed before input (talk_command.rs:249–256,536–551,588–590).
 func TestTalkReportsTransportSocketDenialBeforeInput(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "tmt-talk-transport-")
+	dir, err := os.MkdirTemp("", "tmt-talk-transport-")
 	if err != nil {
 		t.Fatal(err)
 	}

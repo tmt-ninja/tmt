@@ -12,11 +12,12 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
+	"github.com/tmt-ninja/tmt/go/test/testend"
 )
 
 type guardNamespace struct {
 	root, marker string
-	owned        bool
+	run          *testend.Run // nil in a re-executed child, whose parent owns it
 }
 
 var privateGuard = sync.OnceValues(func() (guardNamespace, error) {
@@ -26,23 +27,21 @@ var privateGuard = sync.OnceValues(func() (guardNamespace, error) {
 		}
 		return guardNamespace{root: filepath.Dir(marker), marker: marker}, nil
 	}
-	root, err := os.MkdirTemp("", "tmt-go-tmux-namespace-")
+	const name = "host-refusals"
+	run, err := testend.Begin(invoke.TmuxGuardEnv, name)
 	if err != nil {
 		return guardNamespace{}, err
 	}
-	// Record which process created this namespace, so a namespace left
-	// behind by a process that never ran its guard's cleanup can be traced.
-	_ = os.WriteFile(filepath.Join(root, "creator"), []byte(fmt.Sprintf("%s pid=%d ppid=%d\n", os.Args[0], os.Getpid(), os.Getppid())), 0o600)
-	marker := filepath.Join(root, "host-refusals")
+	root, marker := run.Folder, filepath.Join(run.Folder, name)
 	dirs := []string{filepath.Dir(HostDefaultSocket()), "/tmp/tmux-" + strconv.Itoa(os.Getuid())}
 	if socket, _, _ := strings.Cut(os.Getenv("TMUX"), ","); filepath.IsAbs(socket) {
 		dirs = append(dirs, filepath.Dir(socket))
 	}
 	if err := invoke.InitTmuxGuard(marker, dirs); err != nil {
-		_ = os.RemoveAll(root)
-		return guardNamespace{}, err
+		_, endErr := run.End()
+		return guardNamespace{}, errors.Join(err, endErr)
 	}
-	return guardNamespace{root: root, marker: marker, owned: true}, nil
+	return guardNamespace{root: root, marker: marker, run: run}, nil
 })
 
 // GuardEnv returns the fields to include in a child environment built from
@@ -100,12 +99,22 @@ func BeginGuard() (func() error, error) {
 	if err := errors.Join(os.Setenv("TMUX_TMPDIR", guard.root), os.Setenv(invoke.TmuxGuardEnv, guard.marker)); err != nil {
 		return nil, err
 	}
-	return func() error {
-		err := invoke.CheckTmuxGuardMarker(guard.marker)
-		if guard.owned {
-			err = errors.Join(err, os.RemoveAll(guard.root))
+	if guard.run != nil {
+		// Every temporary folder of the run lies in its own.
+		if err := os.Setenv("TMPDIR", guard.root); err != nil {
+			return nil, err
 		}
-		return errors.Join(err, providerblock.Cleanup())
+	}
+	return func() error {
+		err := errors.Join(invoke.CheckTmuxGuardMarker(guard.marker), providerblock.Cleanup())
+		if guard.run == nil {
+			return err
+		}
+		left, endErr := guard.run.End()
+		if left != "" {
+			fmt.Fprintf(os.Stderr, "ended what the tests had left running:\n%s", left)
+		}
+		return errors.Join(err, endErr)
 	}, nil
 }
 

@@ -75,7 +75,7 @@ func forEachLiveAPIRuntime(t *testing.T, test func(t *testing.T, w *liveAPIWorld
 		// Terminal sockets sit at <root>/pty/term_<32 hex>.sock, so the
 		// sandbox is short (unix socket paths are length-limited); tmux
 		// and process cwds report physical paths.
-		short, err := os.MkdirTemp("/tmp", "tmtapi-")
+		short, err := os.MkdirTemp("", "tmtapi-")
 		if err != nil {
 			t.Fatal(err)
 		}

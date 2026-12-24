@@ -31,7 +31,7 @@ import (
 func TestResumeInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-hr-")
+	bin, err := os.MkdirTemp("", "g2-hr-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestHerdrPaneRunnerPublishesExitStatus(t *testing.T) {
 func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-hc-")
+	bin, err := os.MkdirTemp("", "g2-hc-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
 func TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-hr-")
+	bin, err := os.MkdirTemp("", "g2-hr-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 // not declare conditionalPublish (legacy).
 func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string, plan []herdrStep, legacy bool) []string {
 	t.Helper()
-	world, err := os.MkdirTemp("/tmp", "g2-hw-")
+	world, err := os.MkdirTemp("", "g2-hw-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +472,7 @@ func herdrActiveBinding(t *testing.T, ctx context.Context, root home.Root) strin
 func TestResumeMoveIntoHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-hm-")
+	bin, err := os.MkdirTemp("", "g2-hm-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +587,7 @@ func psOutput(home string, args ...string) (string, error) {
 func TestResumeMoveBetweenEveryHost(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-mv-")
+	bin, err := os.MkdirTemp("", "g2-mv-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,9 +47,7 @@ import (
 func TestExternalHostPaneReadsMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	// The private Unix channel socket must fit on both supported OSes.
-	t.Setenv("TMPDIR", "/tmp")
-	world, err := os.MkdirTemp("/tmp", "g1-check-")
+	world, err := os.MkdirTemp("", "g1-check-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,7 @@ func check(t *testing.T, err error) {
 
 func paired(t *testing.T) (*client.Client, *objecthub.Service) {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "c4-")
+	root, err := os.MkdirTemp("", "c4-")
 	check(t, err)
 	t.Cleanup(func() { check(t, os.RemoveAll(root)) })
 	store, err := remotestore.OpenServing(t.Context(), root)

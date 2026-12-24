@@ -25,7 +25,7 @@ func TestApprovalStreamsOneFrozenDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.MkdirTemp("/tmp", "approve-")
+	root, err := os.MkdirTemp("", "approve-")
 	if err != nil {
 		t.Fatal(err)
 	}

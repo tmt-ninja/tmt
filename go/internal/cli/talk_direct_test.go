@@ -147,7 +147,7 @@ func TestDirectTalkPinsDefaultPaneLookup(t *testing.T) {
 
 // The real command paths are exercised through a fake tmux and process reader.
 func TestDirectTalkReportsNativeTmuxFailures(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "tmt-talk-")
+	dir, err := os.MkdirTemp("", "tmt-talk-")
 	if err != nil {
 		t.Fatal(err)
 	}

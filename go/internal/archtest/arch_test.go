@@ -408,7 +408,7 @@ func TestLayerRules(t *testing.T) {
 			if imp == "unsafe" || imp == "syscall" || strings.HasPrefix(imp, "golang.org/x/sys") {
 				generatedWire := imp == "unsafe" && under(f.pkg, "internal/wire/gen") && !f.test
 				if !under(f.pkg, "internal/sys") && !(imp == "unsafe" && f.pkg == sqliteOpenPackage) && !generatedWire &&
-					!(f.test && under(f.pkg, "test")) {
+					!(f.test && under(f.pkg, "test")) && f.pkg != "test/testend" {
 					fail("unsafe requires internal/sys or sqliteopen; syscall and x/sys require internal/sys")
 				}
 			}
@@ -1097,6 +1097,8 @@ func nonCoreTestReexec(f file, args []ast.Expr) bool {
 		return value == "-test.run=^TestExecReplacesProcess$"
 	case sqliteOpenPackage + "/open_test.go":
 		return value == "-test.run=^TestStockVFSProcess$"
+	case "test/testend/testend_test.go":
+		return value == "-test.run=^TestAStoppedTestLeavesNothing$"
 	case "internal/adapters/tmux/host_guard_regression_test.go":
 		return value == "-test.run=^TestInheritedHostTmuxIsDroppedAndRefusedBeforeSpawn$"
 	default:

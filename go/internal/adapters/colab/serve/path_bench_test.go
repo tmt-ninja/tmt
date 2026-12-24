@@ -105,7 +105,7 @@ var watchStores = sync.OnceFunc(func() {
 
 func openBench(b *testing.B, fixture string) *benchServe {
 	b.Helper()
-	root, err := os.MkdirTemp("/tmp", "cb-")
+	root, err := os.MkdirTemp("", "cb-")
 	must(b, err)
 	b.Cleanup(func() { must(b, os.RemoveAll(root)) })
 	copyRoot(b, fixture, root)
@@ -435,7 +435,7 @@ func benchFixture(b *testing.B, spec benchPage) string {
 	if _, err := os.Stat(root); err == nil {
 		return root
 	}
-	work, err := os.MkdirTemp("/tmp", "cb-")
+	work, err := os.MkdirTemp("", "cb-")
 	must(b, err)
 	defer os.RemoveAll(work)
 	buildBench(b, work, func(b *testing.B, s *benchServe) {

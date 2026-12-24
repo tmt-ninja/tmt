@@ -40,7 +40,7 @@ func newPiFixture(t *testing.T, reply func(piFrame) string, hello string) *piFix
 	}
 	self := core.ProcessIncarnation{PID: uint64(seen.Incarnation.PID), StartIdentity: seen.Incarnation.Start}
 	// Unix socket paths are short; keep the root under a short private temp dir.
-	dir, err := os.MkdirTemp("/tmp", "pi")
+	dir, err := os.MkdirTemp("", "pi")
 	if err != nil {
 		t.Fatal(err)
 	}

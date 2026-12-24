@@ -146,7 +146,10 @@ exits remain failures. These checks share the existing launch deadline.
 ## Native sandbox lifecycle
 
 `go/test/clitest` guards isolated Go process environments and direct-child
-lifetime. TypeScript `test/support/cli-process.ts` registers each sandbox run and
+lifetime. `go/test/testend` ends what a Go test process starts, however that
+process ends: a keeper process waits for it, ends the run's programs and removes
+the run's folder, which is `TMPDIR` (`/tmp/tmt*`, short enough for sockets). A
+test makes its folders with `t.TempDir()` or `os.MkdirTemp("", …)`. TypeScript `test/support/cli-process.ts` registers each sandbox run and
 uses `go/bin/fixtures/runtime-caller-fixture` to reparent before CLI spawn,
 without a product guard override. A PID-1-adopted supervisor starts a second CLI
 group; its bootstrap reports the PID and waits for the harness's ownership

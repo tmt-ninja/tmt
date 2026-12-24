@@ -70,7 +70,7 @@ func TestChannelByNameReportsATmuxErrorAsNative(t *testing.T) {
 			if tc.denied {
 				// A socket address has a short limit, so this one lives in
 				// its own short directory, removed entry by entry.
-				short, err := os.MkdirTemp("/tmp", "tmt-denied-")
+				short, err := os.MkdirTemp("", "tmt-denied-")
 				if err != nil {
 					t.Fatal(err)
 				}

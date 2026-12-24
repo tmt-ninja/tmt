@@ -716,7 +716,7 @@ func TestDirectCheckReportsPermissionDeniedOnPrivateSocket(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Fatal("the private socket permission fixture requires a non-root effective UID")
 	}
-	dir, err := os.MkdirTemp("/tmp", "tmt-check-")
+	dir, err := os.MkdirTemp("", "tmt-check-")
 	if err != nil {
 		t.Fatal(err)
 	}

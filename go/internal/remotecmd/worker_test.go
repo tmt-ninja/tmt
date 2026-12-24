@@ -29,7 +29,7 @@ func TestPrivateWorkerHandoff(t *testing.T) {
 	}
 	for _, mode := range []string{"duplicate", "unsafe-diagnostic", "cancel", "lost-ack"} {
 		t.Run(mode, func(t *testing.T) {
-			root, err := os.MkdirTemp("/tmp", "worker-")
+			root, err := os.MkdirTemp("", "worker-")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -110,7 +110,7 @@ func TestHerdrFixtureKeepsMarkerOnIncompleteRefresh(t *testing.T) {
 func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-hb-")
+	bin, err := os.MkdirTemp("", "g2-hb-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", ru
 func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g3-hpi-")
+	bin, err := os.MkdirTemp("", "g3-hpi-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
 func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g3-hcx-")
+	bin, err := os.MkdirTemp("", "g3-hcx-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
 func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g3-hag-")
+	bin, err := os.MkdirTemp("", "g3-hag-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func herdrDigestRow(t *testing.T, ctx context.Context, db *sql.DB, query string)
 func TestRunPlainProgramInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-hp-")
+	bin, err := os.MkdirTemp("", "g2-hp-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +511,7 @@ const (
 func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string, launch herdrLaunch, mode herdrMarkerMode) string {
 	t.Helper()
 	staleMarker := mode == herdrStaleMarker
-	world, err := os.MkdirTemp("/tmp", "g2-hr-")
+	world, err := os.MkdirTemp("", "g2-hr-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -817,7 +817,7 @@ func herdrBindingRow(t *testing.T, ctx context.Context, root home.Root) string {
 func TestRunHostTmuxFromHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-ht-")
+	bin, err := os.MkdirTemp("", "g2-ht-")
 	if err != nil {
 		t.Fatal(err)
 	}

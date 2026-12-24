@@ -278,7 +278,7 @@ func TestClaudeRejectsUntrustedEnrollmentEntry(t *testing.T) {
 
 func fixtureEnrollment(t *testing.T) ClaudeEnrollment {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "tmt-go-channel-")
+	root, err := os.MkdirTemp("", "tmt-go-channel-")
 	if err != nil {
 		t.Fatal(err)
 	}

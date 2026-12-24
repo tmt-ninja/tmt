@@ -19,7 +19,7 @@ import (
 // reports the stopped program running: a remove right after it reads that report
 // while the launcher is still exiting, and could not tell what it saw (#8865).
 func TestStopWaitsForTheBuiltInSupervisorToRecordTheEnd(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "tmt-stop-") // socket paths are short
+	dir, err := os.MkdirTemp("", "tmt-stop-") // socket paths are short
 	if err != nil {
 		t.Fatal(err)
 	}

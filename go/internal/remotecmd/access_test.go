@@ -48,7 +48,7 @@ func (w accessWorld) refused(code string, args ...string) {
 func TestExecutableRemoteOff(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	root, err := os.MkdirTemp("/tmp", "off-")
+	root, err := os.MkdirTemp("", "off-")
 	if err != nil {
 		t.Fatal(err)
 	}

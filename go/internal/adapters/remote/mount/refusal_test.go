@@ -41,7 +41,7 @@ type fixture struct {
 
 func setup(t *testing.T, config Config) *fixture {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "r6-")
+	root, err := os.MkdirTemp("", "r6-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -65,7 +65,7 @@ func (e entryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	root, err := os.MkdirTemp("/tmp", "two-")
+	root, err := os.MkdirTemp("", "two-")
 	if err != nil {
 		t.Fatal(err)
 	}

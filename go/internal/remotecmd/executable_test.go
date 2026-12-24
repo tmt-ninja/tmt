@@ -98,7 +98,7 @@ func TestExecutableHelpAndVersionUseNoState(t *testing.T) {
 
 func verifyLifecycle(t *testing.T, ctx context.Context, exe string) {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "door-")
+	root, err := os.MkdirTemp("", "door-")
 	if err != nil {
 		t.Fatal(err)
 	}

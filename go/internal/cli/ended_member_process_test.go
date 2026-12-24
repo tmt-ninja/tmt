@@ -20,8 +20,6 @@ import (
 // host, whose fake agent runs. Everything that starts from it ends with the test.
 func newBuiltInWorld(t *testing.T, name string) *restartWorld {
 	t.Helper()
-	// A built-in terminal's socket path has at most 100 bytes.
-	t.Setenv("TMPDIR", "/tmp")
 	dir, err := os.MkdirTemp("", "tmt-end-")
 	if err != nil {
 		t.Fatal(err)

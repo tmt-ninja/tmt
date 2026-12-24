@@ -1286,7 +1286,6 @@ func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
 
 func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scenario string, adopt bool) string {
 	t.Helper()
-	t.Setenv("TMPDIR", "/tmp")
 	world, err := os.MkdirTemp("", "g1-ai-")
 	if err != nil {
 		t.Fatal(err)
@@ -2178,8 +2177,6 @@ func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
 
 func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope, fake, scenario string) string {
 	t.Helper()
-	// Keep Unix socket paths within the native limit on macOS as well.
-	t.Setenv("TMPDIR", "/tmp")
 	world, err := os.MkdirTemp("", "g1-ap-")
 	if err != nil {
 		t.Fatal(err)

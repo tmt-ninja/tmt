@@ -27,7 +27,7 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 	}
 	withScaleTeamIn(t, shortWorld, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		// A socket path is short, so it is not under the world's root.
-		short, err := os.MkdirTemp("/tmp", "tmt-rex-")
+		short, err := os.MkdirTemp("", "tmt-rex-")
 		if err != nil {
 			t.Fatal(err)
 		}

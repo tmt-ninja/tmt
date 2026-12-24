@@ -241,7 +241,7 @@ func TestSnapshotServerIDReadsBackCompletedInitialization(t *testing.T) {
 		{name: "socket permission denied", setExit: 1, denied: true, calls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, err := os.MkdirTemp("/tmp", "tmt-sid-")
+			dir, err := os.MkdirTemp("", "tmt-sid-")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -631,7 +631,7 @@ func TestTwoFirstCommandsAgreeOnOneServerID(t *testing.T) {
 // gone; a denied, unanswered, live or non-socket path stays unknown (#7841).
 func TestSocketServerGoneOnlyOnMissingOrRefusingSocket(t *testing.T) {
 	t.Parallel()
-	dir, err := os.MkdirTemp("/tmp", "tmt-gone-")
+	dir, err := os.MkdirTemp("", "tmt-gone-")
 	if err != nil {
 		t.Fatal(err)
 	}

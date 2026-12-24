@@ -51,7 +51,7 @@ func code(t *testing.T, err error, want string) {
 	}
 }
 func root(t *testing.T) string {
-	p, err := os.MkdirTemp("/tmp", "rc-")
+	p, err := os.MkdirTemp("", "rc-")
 	check(t, err)
 	t.Cleanup(func() {
 		if err := os.RemoveAll(p); err != nil {

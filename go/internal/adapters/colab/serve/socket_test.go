@@ -68,7 +68,7 @@ func start(t *testing.T) *fixture { return startWithCore(t, "") }
 
 func startWithCore(t testing.TB, core string) *fixture {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "cs-")
+	root, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	exe, err := os.Executable()

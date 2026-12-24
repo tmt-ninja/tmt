@@ -16,9 +16,6 @@ import (
 // message carries its identity, and the reply its Digest holds reaches it
 // on the next Digest flush while it is idle, not on a turn nobody starts.
 func TestPTYFirstSend(t *testing.T) {
-	// The built-in host's AF_UNIX names live under the state root: keep
-	// the test path short enough for them (104 bytes on macOS).
-	t.Setenv("TMPDIR", "/tmp")
 	for _, provider := range []string{"agy", "claude", "codex"} {
 		t.Run(provider, func(t *testing.T) {
 			runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {

@@ -75,7 +75,7 @@ type tailnetWorld struct {
 func newTailnetWorld(t *testing.T) *tailnetWorld {
 	t.Helper()
 	// Unix socket paths are short; t.TempDir is too long on macOS.
-	root, err := os.MkdirTemp("/tmp", "tmt-net-")
+	root, err := os.MkdirTemp("", "tmt-net-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -63,7 +63,7 @@ func newInstallation(t *testing.T) *installation {
 	}
 	// Releases are hard links of this binary, so they stay on its volume. A
 	// socket needs the short path of the space.
-	w := &installation{t: t, prefix: folder(filepath.Dir(exe), "prefix-"), root: folder("/tmp", "cu-"), home: t.TempDir()}
+	w := &installation{t: t, prefix: folder(filepath.Dir(exe), "prefix-"), root: folder("", "cu-"), home: t.TempDir()}
 	for _, dir := range []string{"bin", "lib/tmt-colab/releases"} {
 		if err := os.MkdirAll(filepath.Join(w.prefix, dir), 0o700); err != nil {
 			t.Fatal(err)

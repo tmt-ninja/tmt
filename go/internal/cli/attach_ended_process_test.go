@@ -134,9 +134,6 @@ func (w *restartWorld) system(path string, args ...string) string {
 }
 
 func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
-	// Built-in terminals are Unix sockets under the root. TMPDIR=/tmp keeps
-	// their path short enough (104 bytes on macOS).
-	t.Setenv("TMPDIR", "/tmp")
 	bin := t.TempDir()
 	tmt := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
@@ -145,7 +142,7 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 	run := func(name string, body func(*testing.T, *restartWorld)) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			world, err := os.MkdirTemp("/tmp", "tmt-ae-")
+			world, err := os.MkdirTemp("", "tmt-ae-")
 			if err != nil {
 				t.Fatal(err)
 			}

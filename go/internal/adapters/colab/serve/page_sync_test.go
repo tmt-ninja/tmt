@@ -420,7 +420,7 @@ func TestARemovedDeviceIsCutOffWhileItTypes(t *testing.T) {
 // now.
 func (f *fixture) crashed(t *testing.T) string {
 	t.Helper()
-	base, err := os.MkdirTemp("/tmp", "cs-")
+	base, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	root := filepath.Join(base, "data")
 	t.Cleanup(func() { must(t, os.RemoveAll(base)) })

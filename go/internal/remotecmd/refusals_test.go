@@ -19,7 +19,7 @@ import (
 func TestExecutableStartsRemoteOrSaysTheNextCommand(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	root, err := os.MkdirTemp("/tmp", "say-")
+	root, err := os.MkdirTemp("", "say-")
 	if err != nil {
 		t.Fatal(err)
 	}
