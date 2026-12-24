@@ -88,34 +88,74 @@ export function structuredQuoteLine(
   return [...range.getClientRects()].find((rect) => rect.width > 0 && rect.height > 0)?.top;
 }
 
+/** What changed on the page since its comment controls were placed. */
+export interface CommentPlacesChange {
+  /** The blocks whose own drawing changed. */
+  blocks: ReadonlySet<string>;
+  /** The blocks whose action made room for a marker, from the placing before. */
+  moved: ReadonlySet<string>;
+}
+
 /** Position cosmetic controls in the reserved lane. Measure first, then write offsets. An offset is
  * written on the control that reads it: on the block it would be inherited, and every element of
- * every block would be styled again whenever the page's width changes (#9128). */
+ * every block would be styled again whenever the page's width changes (#9128).
+ *
+ * Every offset is from the control's own block, so a block that only moves with the text above it
+ * keeps its own. After a `change` at the same width, only the changed blocks, those with comments
+ * and the ones beside a marker are measured: a key does not measure the whole page (#9184).
+ * Returns the blocks whose action makes room for a marker. */
 export function placeStructuredComments(
   documentBox: HTMLElement,
   annotations: ReadonlyMap<string, readonly StructuredAnnotation[]> | undefined,
   textOf: (id: string) => string | undefined,
-) {
+  change?: CommentPlacesChange,
+): ReadonlySet<string> {
+  const all = documentBox.querySelectorAll<HTMLElement>('[data-block-id]');
+  const boxes = new Map<number, DOMRect>();
+  const boxOf = (at: number) => {
+    const box = boxes.get(at) ?? all[at]!.getBoundingClientRect();
+    boxes.set(at, box);
+    return box;
+  };
+  const markers: { node: HTMLElement; row: number; top: number }[] = [];
+  const rows = new Set<number>();
+  all.forEach((row, at) => {
+    const id = row.dataset.blockId!;
+    const noted = annotations?.get(id);
+    if (change && !noted && !change.blocks.has(id) && !change.moved.has(id)) return;
+    rows.add(at);
+    const buttons = row.querySelectorAll<HTMLElement>(
+      ':scope > .structured-annotation-markers > [data-structured-marker]',
+    );
+    const text = buttons.length ? textOf(id) : undefined;
+    for (const node of buttons) {
+      const quote = noted?.find((item) => item.id === node.dataset.structuredMarker)?.quote;
+      const top = text && quote ? structuredQuoteLine(row, text, quote) : undefined;
+      markers.push({ node, row: at, top: Math.max(boxOf(at).top, top ?? -Infinity) });
+    }
+  });
+  let next = -Infinity;
+  for (const marker of markers.sort((a, b) => a.top - b.top)) {
+    marker.top = Math.max(marker.top, next);
+    next = marker.top + FRAME_MARKER_TARGET;
+    // The blocks beside it, up and down the page: their actions may have to make room.
+    for (let at = marker.row - 1; at >= 0; at--) {
+      if (boxOf(at).top <= marker.top - FRAME_MARKER_TARGET) break;
+      rows.add(at);
+    }
+    for (let at = marker.row + 1; at < all.length && boxOf(at).top < next; at++) rows.add(at);
+  }
   const viewport = documentBox.getBoundingClientRect();
   const rtl = getComputedStyle(documentBox).direction === 'rtl';
-  const markers: { node: HTMLElement; rowTop: number; top: number }[] = [];
-  const rows = [...documentBox.querySelectorAll<HTMLElement>('[data-block-id]')].flatMap((row) => {
-    const id = row.dataset.blockId!;
+  const placed = [...rows].flatMap((at) => {
+    const row = all[at]!;
     const lane = row.querySelector<HTMLElement>(':scope > .structured-annotation-markers');
-    const buttons = lane?.querySelectorAll<HTMLElement>(':scope > [data-structured-marker]') ?? [];
     const action = row.querySelector<HTMLElement>(':scope > .structured-comment-action');
-    if (!buttons.length && !action) return [];
-    const box = row.getBoundingClientRect();
-    const text = textOf(id);
-    for (const node of buttons) {
-      const quote = annotations
-        ?.get(id)
-        ?.find((item) => item.id === node.dataset.structuredMarker)?.quote;
-      const top = text && quote ? structuredQuoteLine(row, text, quote) : undefined;
-      markers.push({ node, rowTop: box.top, top: Math.max(box.top, top ?? box.top) });
-    }
+    if (!lane && !action) return [];
+    const box = boxOf(at);
     return [
       {
+        id: row.dataset.blockId!,
         lane,
         action,
         top: box.top,
@@ -131,14 +171,11 @@ export function placeStructuredComments(
       },
     ];
   });
-  let next = -Infinity;
-  for (const marker of markers.sort((a, b) => a.top - b.top)) {
-    marker.top = Math.max(marker.top, next);
-    next = marker.top + FRAME_MARKER_TARGET;
-    marker.node.style.setProperty('--colab-comment-top', `${marker.top - marker.rowTop}px`);
-  }
+  for (const { node, row, top } of markers)
+    node.style.setProperty('--colab-comment-top', `${top - boxOf(row).top}px`);
+  const moved = new Set<string>();
   let firstMarker = 0;
-  for (const { lane, action, top, inline, bridge } of rows.sort((a, b) => a.top - b.top)) {
+  for (const { id, lane, action, top, inline, bridge } of placed.sort((a, b) => a.top - b.top)) {
     lane?.style.setProperty('--colab-comment-inline', `${inline}px`);
     if (!action) continue;
     action.style.setProperty('--colab-comment-inline', `${inline}px`);
@@ -150,9 +187,11 @@ export function placeStructuredComments(
       if (marker.top >= place + FRAME_MARKER_TARGET) break;
       place = Math.max(place, marker.top + FRAME_MARKER_TARGET);
     }
+    if (place > top) moved.add(id);
     action.style.setProperty('--colab-comment-top', `${place - top}px`);
     action.style.setProperty('--colab-comment-bridge', `${bridge}px`);
   }
+  return moved;
 }
 
 export const OUTLINE_STRIP_WIDTH = 40;

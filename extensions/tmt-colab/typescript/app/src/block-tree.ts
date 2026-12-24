@@ -137,6 +137,17 @@ export class BlockTree {
     }
     return false;
   }
+  /** Whether `other` draws the very same records under `id`: a card's blocks, a table's rows. */
+  samePart(other: BlockTree, id: string): boolean {
+    const same = (a: readonly BlockRecord[], b: readonly BlockRecord[]) =>
+      a.length === b.length && a.every((block, index) => block === b[index]);
+    const children = this.children(id);
+    return (
+      same(this.rows(id), other.rows(id)) &&
+      same(children, other.children(id)) &&
+      children.every((block) => this.samePart(other, block.id))
+    );
+  }
   /** Every drawn block in reading order (depth first), as selection and keyboard moves walk it. */
   flat(parent: Parent = PAGE_PARENT): BlockRecord[] {
     return this.children(parent).flatMap((block) => [block, ...this.flat(block.id)]);
