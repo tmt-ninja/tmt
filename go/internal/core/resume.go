@@ -1,5 +1,7 @@
 package core
 
+import "reflect"
+
 // ResumeRuntimeMode is a stored provider-owned mode identifier.
 type ResumeRuntimeMode string
 
@@ -54,6 +56,28 @@ type ResumeSnapshot struct {
 	ReplayPreset     *ResumeLaunchPreset
 	ResumeModel      *string
 	Fence            ResumeFence
+}
+
+// SameConversation reports whether a start that was checked with s can go on
+// with now: the same conversation and the same choices for its start, and no
+// other start of it has begun. Only what the agent did last can differ, as its
+// hooks still write that when it has just ended. As for the fence, the launch
+// preset is no part of it. The binding is the caller's.
+func (s ResumeSnapshot) SameConversation(now ResumeSnapshot) bool {
+	if s.Selected != nil && now.Selected != nil {
+		before, after := *s.Selected, *now.Selected
+		if after.PendingAtMs != nil && !reflect.DeepEqual(before.PendingAtMs, after.PendingAtMs) {
+			return false
+		}
+		for _, session := range []*ResumeSession{&before, &after} {
+			session.State, session.StaleAtMs, session.PendingAtMs, session.HasMatchingPreset = nil, nil, nil, false
+		}
+		s.Selected, now.Selected = &before, &after
+	}
+	for _, member := range []*ResumeSnapshot{&s, &now} {
+		member.PriorBinding, member.LaunchPreset, member.ReplayPreset, member.Fence = nil, nil, nil, ResumeFence{}
+	}
+	return reflect.DeepEqual(s, now)
 }
 
 // PurgedResumeSession identifies the forgotten session for one diagnostic.

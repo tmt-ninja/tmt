@@ -1120,7 +1120,8 @@ func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) e
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(current, selected.freshResume) {
+	if current == nil || !selected.freshResume.SameConversation(*current) ||
+		!reflect.DeepEqual(current.PriorBinding, selected.freshResume.PriorBinding) {
 		return resumeConflict()
 	}
 	return nil
