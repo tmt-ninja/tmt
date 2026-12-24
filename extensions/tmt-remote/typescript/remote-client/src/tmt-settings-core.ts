@@ -162,7 +162,7 @@ class SettingRow {
     delete this.status.dataset.state;
     const { changed, invalid, defaultLabel } = this.setting;
     if (invalid) this.status.textContent = `Default used: ${defaultLabel}`;
-    else this.status.textContent = changed ? `Default ${defaultLabel}` : '';
+    else this.status.textContent = changed ? `Default: ${defaultLabel}` : '';
   }
 
   private describe(): void {
@@ -180,7 +180,7 @@ class SettingRow {
         'blocked',
       );
     if (setting.inactive) line(setting.inactive, 'waiting');
-    line(`Default ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
+    line(`Default: ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
     if (setting.caution) line(setting.caution);
     if (this.control) {
       if (setting.changed || setting.invalid) {

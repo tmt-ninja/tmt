@@ -517,6 +517,30 @@
   .tmt-settings-value-side {
     display: contents;
   }
+  /* A value that is only shown goes under the name when one line cannot hold both. */
+  .tmt-settings-value:where(:not([data-kind='number'], [data-kind='switch'])) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .tmt-settings-value > .tmt-settings-value-head {
+    flex: 1 1 8rem;
+  }
+  .tmt-settings-value-side > .tmt-settings-value-now {
+    max-width: calc(100% - 1rem - var(--tmt-ui-space-s));
+    margin-inline-start: auto;
+  }
+  .tmt-settings-value > :is(.tmt-settings-value-summary, .tmt-settings-value-body) {
+    flex: 0 0 100%;
+    box-sizing: border-box;
+    order: 1;
+  }
+  .tmt-settings-value > .tmt-settings-value-body {
+    order: 3;
+  }
+  .tmt-settings-value-side > .tmt-settings-value-status {
+    margin-inline-start: auto;
+    order: 2;
+  }
   .tmt-settings-value-body {
     padding-block: 0 var(--tmt-ui-space-s);
   }

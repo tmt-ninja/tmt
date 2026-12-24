@@ -56,16 +56,17 @@ for (const width of [1440, 390])
       await expect(service).toContainText('so the default is used');
       await row(page, 'preambleEvery').locator('.tmt-settings-value-head').click();
       await expect(row(page, 'preambleEvery')).toContainText('Has no effect while');
-      // On a phone a long value goes under its sentence; a short one stays beside it.
+      // On a phone a long value goes under its name; a short one stays beside it.
       const gap = async (key: string) => {
-        const text = (await row(page, key).locator('.tmt-settings-value-name').boundingBox())!;
-        const value = (await row(page, key).locator('.tmt-settings-value-side').boundingBox())!;
+        const text = (await row(page, key).locator('.tmt-settings-value-head').boundingBox())!;
+        const value = (await row(page, key).locator('.tmt-settings-value-now').boundingBox())!;
         return value.y - (text.y + text.height);
       };
       const under = expect(await gap('user.name'));
-      if (width === 390) under.toBeGreaterThan(0);
+      if (width === 390) under.toBeGreaterThanOrEqual(0);
       else under.toBeLessThan(0);
       expect(await gap('notifications.typingQuietMs')).toBeLessThan(0);
+      expect(await gap('theme.base')).toBeLessThan(0);
       await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
       await capture(page, `strained-${width}-${theme}`);
     });

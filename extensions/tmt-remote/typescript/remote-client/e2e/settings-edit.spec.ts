@@ -49,7 +49,7 @@ for (const width of [1440, 390])
       expect(await tops(page)).toEqual(before);
       await capture(page, `edit-saved-${width}-${theme}`);
       await expect(status(page, 'notifications.replyBatchWindowMs')).toHaveText(
-        'Default 5 seconds',
+        'Default: 5 seconds',
       );
       expect(await tops(page)).toEqual(before);
       await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
