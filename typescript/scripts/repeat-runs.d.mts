@@ -2,7 +2,7 @@ import type { Selection } from './repeat-select.mjs';
 export const RUNS: number;
 export const QUEUE_LIMIT: number;
 export interface Command {
-  build: 'nativecompat' | 'standalone';
+  build: 'nativecompat' | 'standalone' | 'nativecompat,colabshare';
   once: boolean;
   label: string;
   program: string;
@@ -10,8 +10,13 @@ export interface Command {
   cwd: string;
   env: Record<string, string | undefined>;
   report?: string;
-  ran: (output: string) => string[];
+  ran: (output: string) => { missing: string[]; skipped: string[] };
   text: (output: string) => string;
+}
+/** `unbuilt` names the tests that no known build has. */
+export interface Work {
+  list: Command[];
+  unbuilt: string[];
 }
 export function waitingJobs(api: (route: string) => any, now: number): number;
 export function describePlan(
@@ -24,9 +29,9 @@ export function commands(
   env: Record<string, string | undefined>,
   temp: string,
   execute: (command: Command) => { status: number; output: string; errors: string }
-): Command[];
+): Work;
 export function repeat(
-  list: Command[],
+  work: Work,
   ports: {
     execute: (command: Command) => { status: number; output: string; errors: string };
     load: () => () => void;

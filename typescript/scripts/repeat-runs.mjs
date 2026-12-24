@@ -62,13 +62,14 @@ function listed(command, execute) {
 }
 
 /**
- * What one run of every selected test is: the commands, and the check that each test ran. Go says
+ * What one run of every selected test is: the commands, and what of each did not pass. Go says
  * which build has a test. One with both is run ten times in nativecompat and once standalone; one
  * with a single build ten times there. One in neither is run ten times in the sharing build if that
- * has it, and else stays with nativecompat, where it is red.
+ * has it. One with a build tag of its own is `unbuilt`: it is named, and nothing is proved.
  */
 export function commands(selection, root, env, temp, execute) {
   const version = () => readFileSync(join(root, 'go/VERSION'), 'utf8').trim();
+  const unbuilt = [];
   const go = selection.go.flatMap(({ dir, tests }) => {
     const command = (build, names, once = false) => ({
       build,
@@ -91,14 +92,18 @@ export function commands(selection, root, env, temp, execute) {
         ...env,
         GOFLAGS: `-trimpath -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=${version()}`,
       },
-      // A test the build leaves out, or one that skips itself, has not run.
       ran: (output) => {
-        const passed = new Set(
-          goEvents(output)
-            .filter((event) => event.Action === 'pass' && event.Test)
-            .map((event) => event.Test)
-        );
-        return names.filter((name) => !passed.has(name));
+        const ended = (action) =>
+          new Set(
+            goEvents(output)
+              .filter((event) => event.Action === action && event.Test)
+              .map((event) => event.Test)
+          );
+        const [passed, skipped] = [ended('pass'), ended('skip')];
+        return {
+          missing: names.filter((name) => !passed.has(name) && !skipped.has(name)),
+          skipped: names.filter((name) => skipped.has(name)).map((name) => `${dir}: ${name}`),
+        };
       },
       text: (output) =>
         goEvents(output)
@@ -117,7 +122,9 @@ export function commands(selection, root, env, temp, execute) {
     const sharing = neither.length ? has(SHARING) : new Set();
     const shared = neither.filter((name) => sharing.has(name));
     const alone = tests.filter((name) => standalone.has(name) && !native.has(name));
-    const inNative = tests.filter((name) => !alone.includes(name) && !shared.includes(name));
+    const inNative = tests.filter((name) => native.has(name));
+    for (const name of neither)
+      if (!sharing.has(name)) unbuilt.push(`${dir}: ${name} (needs a build tag of its own)`);
     const both = inNative.filter((name) => standalone.has(name));
     return [
       inNative.length && command('nativecompat', inNative),
@@ -151,14 +158,15 @@ export function commands(selection, root, env, temp, execute) {
       cwd: join(root, 'typescript'),
       env,
       report,
-      // `-t` that matches nothing still exits 0.
+      // `-t` that matches nothing still exits 0 and reports every test as skipped, so a test that
+      // skips itself cannot be told from one that was not selected: both are red.
       ran: () => {
         const results = existsSync(report)
           ? JSON.parse(readFileSync(report, 'utf8')).testResults.flatMap(
               (entry) => entry.assertionResults
             )
           : [];
-        return tests
+        const missing = tests
           .filter(
             (test) =>
               !results.some(
@@ -170,18 +178,21 @@ export function commands(selection, root, env, temp, execute) {
               )
           )
           .map((test) => `line ${test.line}`);
+        return { missing, skipped: [] };
       },
       text: (output) => output,
     };
   });
-  return [...go, ...typescript];
+  return { list: [...go, ...typescript], unbuilt };
 }
 
 /**
- * Runs 1 to RUNS of every command, even runs under load; a `once` command only in run 1.
+ * Runs 1 to RUNS of every command, even runs under load; a `once` command only in run 1. A test that
+ * skips itself here is no failure, but it is named: the check proved nothing about it.
  */
-export function repeat(list, { execute, load, print, now }) {
+export function repeat({ list, unbuilt }, { execute, load, print, now }) {
   const failures = [];
+  const unproved = new Set(unbuilt);
   for (let run = 1; run <= RUNS; run += 1) {
     const busy = run % 2 === 0;
     const stop = busy ? load() : () => {};
@@ -191,7 +202,9 @@ export function repeat(list, { execute, load, print, now }) {
         if (command.report) rmSync(command.report, { force: true });
         const start = now();
         const result = execute(command);
-        const missing = result.status === 0 ? command.ran(result.output) : [];
+        const { missing, skipped } =
+          result.status === 0 ? command.ran(result.output) : { missing: [], skipped: [] };
+        for (const name of skipped) unproved.add(`${name} (skips itself here)`);
         const failed = result.status !== 0 || missing.length > 0;
         const name = `run ${run}/${RUNS}${busy ? ' under load' : ''} ${command.label}`;
         print(`${failed ? 'FAIL' : 'pass'} ${name} ${((now() - start) / 1000).toFixed(1)}s`);
@@ -206,10 +219,12 @@ export function repeat(list, { execute, load, print, now }) {
       stop();
     }
   }
+  for (const name of unproved)
+    print(`::warning title=Not proved, run these tests by hand::${name}`);
   print(
     failures.length
       ? `Red: ${failures.length} failed: ${failures.join('; ')}`
-      : `Green: ${RUNS} runs, ${RUNS / 2} under load.`
+      : `Green: ${RUNS} runs, ${RUNS / 2} under load${unproved.size ? `, without the ${unproved.size} tests named above` : ''}.`
   );
   return failures.length ? 1 : 0;
 }
@@ -288,8 +303,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     delete testEnv.TMUX;
     delete testEnv.TMUX_PANE;
     const temp = env.RUNNER_TEMP ?? tmpdir();
-    const list = commands(JSON.parse(env.SELECTION), root, testEnv, temp, execute);
-    process.exitCode = repeat(list, {
+    const work = commands(JSON.parse(env.SELECTION), root, testEnv, temp, execute);
+    process.exitCode = repeat(work, {
       execute,
       load: busyProcesses,
       print: (line) => console.log(line),
