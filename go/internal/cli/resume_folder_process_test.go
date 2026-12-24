@@ -162,7 +162,10 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 			again(starts)
 			return w.member("worker").Pane
 		}
-		w.run(0, "stop", "worker", "--close")
+		w.run(0, "stop", "worker")
+		supervisor, _, _ := w.builtInProcesses()
+		w.system("/bin/kill", "-TERM", supervisor)
+		w.until("the terminal closed", func() bool { left, _, _ := w.builtInProcesses(); return left == "" })
 		opened := back(2)
 		if opened == place {
 			t.Error("the closed terminal was kept")
