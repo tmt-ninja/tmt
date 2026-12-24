@@ -151,7 +151,7 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       await expect(pill(page)).toContainText('desk');
       await expect(page.getByRole('button', { name: /^New page/ })).toHaveCount(0);
       await pill(page).tap();
-      const menu = page.locator('.tmt-ui-shell-rail');
+      const menu = page.getByRole('navigation', { name: 'TMT', exact: true });
       await expect(menu.getByRole('link', { name: 'Work', exact: true })).toBeVisible();
       for (const name of ['Home', 'Remote', 'Digest', 'TMT settings', 'Work settings'])
         await expect(menu.getByRole('link', { name, exact: true }), name).toHaveCount(0);
@@ -214,10 +214,12 @@ test('a refused file or a machine that went silent does not leave the phone with
   await withWorld(
     async (world) => {
       const { context, between, path, block, stored } = await phone(world);
-      await (await pair(world, context)).close();
+      const paired = await pair(world, context);
+      await expect(pill(paired)).toContainText('desk', { timeout: 30_000 });
 
       // Safari that was closed and opened again gets the last visit's files refused once.
       const page = await context.newPage();
+      await paired.close();
       const refused: string[] = [];
       await page.route(/\/colab-module\.(js|css)$/, (route) => {
         const file = new URL(route.request().url()).pathname.split('/').pop()!;
