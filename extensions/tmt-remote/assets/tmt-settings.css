@@ -308,7 +308,9 @@
   display: flex;
   color: var(--tmt-ui-color-secondary);
 }
-.tmt-settings-value[open] > summary > .tmt-settings-value-chevron {
+:is(.tmt-settings-value, .tmt-settings-advanced)[open]
+  > summary
+  > .tmt-settings-value-chevron {
   transform: rotate(180deg);
 }
 .tmt-settings-value-body {
@@ -320,17 +322,29 @@
   margin: 0;
 }
 .tmt-settings-advanced > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--tmt-ui-space-m);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--tmt-ui-space-m);
   list-style: none;
   cursor: pointer;
+}
+.tmt-settings-advanced > summary > .tmt-settings-fact {
+  font-weight: 400;
 }
 .tmt-settings-advanced:not([open]) {
   padding-bottom: var(--tmt-ui-space-xl);
 }
 @media (max-width: 760px) {
+  .tmt-settings-advanced > summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tmt-settings-advanced > summary > .tmt-settings-fact {
+    grid-row: 2;
+  }
+  .tmt-settings-advanced > summary > .tmt-settings-value-chevron {
+    grid-area: 1 / 2 / span 2;
+  }
   .tmt-settings-value-head {
     gap: var(--tmt-ui-space-m);
   }

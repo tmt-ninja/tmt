@@ -32,6 +32,13 @@ function valueText(setting: CoreSetting): HTMLElement {
   return value;
 }
 
+function chevron(): HTMLElement {
+  const mark = element('span', 'tmt-settings-value-chevron');
+  mark.setAttribute('aria-hidden', 'true');
+  mark.append(createIcon('chevron-down'));
+  return mark;
+}
+
 function settingRow(setting: CoreSetting): HTMLElement {
   const row = element('details', 'tmt-settings-value');
   row.dataset.key = setting.key;
@@ -45,10 +52,7 @@ function settingRow(setting: CoreSetting): HTMLElement {
   now.append(valueText(setting));
   if (setting.changed && !setting.invalid)
     now.append(element('span', 'tmt-settings-fact', `Default ${setting.defaultLabel}`));
-  const mark = element('span', 'tmt-settings-value-chevron');
-  mark.setAttribute('aria-hidden', 'true');
-  mark.append(createIcon('chevron-down'));
-  head.append(name, now, mark);
+  head.append(name, now, chevron());
 
   const body = element('div', 'tmt-settings-value-body');
   const line = (text: string, tone?: 'waiting' | 'blocked') => {
@@ -124,6 +128,7 @@ export function coreSettingsView(part: Part<CoreSettingGroup>): HTMLElement[] {
     title.append(
       element('span', undefined, group.title),
       element('span', 'tmt-settings-fact', `${rows.length} settings that few people change`),
+      chevron(),
     );
     fold.append(title, ...rows.map(({ node }) => node));
     return { card: fold as HTMLElement, rows, fold };

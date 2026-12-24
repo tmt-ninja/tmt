@@ -9782,6 +9782,12 @@ function valueText(setting) {
 	value.append(element$1("span", void 0, setting.valueLabel));
 	return value;
 }
+function chevron() {
+	const mark = element$1("span", "tmt-settings-value-chevron");
+	mark.setAttribute("aria-hidden", "true");
+	mark.append(createIcon("chevron-down"));
+	return mark;
+}
 function settingRow(setting) {
 	const row = element$1("details", "tmt-settings-value");
 	row.dataset.key = setting.key;
@@ -9791,10 +9797,7 @@ function settingRow(setting) {
 	const now = element$1("span", "tmt-settings-value-side");
 	now.append(valueText(setting));
 	if (setting.changed && !setting.invalid) now.append(element$1("span", "tmt-settings-fact", `Default ${setting.defaultLabel}`));
-	const mark = element$1("span", "tmt-settings-value-chevron");
-	mark.setAttribute("aria-hidden", "true");
-	mark.append(createIcon("chevron-down"));
-	head.append(name, now, mark);
+	head.append(name, now, chevron());
 	const body = element$1("div", "tmt-settings-value-body");
 	const line = (text, tone) => {
 		const node = element$1("p", "tmt-settings-help", text);
@@ -9857,7 +9860,7 @@ function coreSettingsView(part) {
 		}
 		const fold = element$1("details", `${browserUiClasses.card} tmt-settings-card tmt-settings-advanced`);
 		const title = element$1("summary", browserUiClasses.cardTitle);
-		title.append(element$1("span", void 0, group.title), element$1("span", "tmt-settings-fact", `${rows.length} settings that few people change`));
+		title.append(element$1("span", void 0, group.title), element$1("span", "tmt-settings-fact", `${rows.length} settings that few people change`), chevron());
 		fold.append(title, ...rows.map(({ node }) => node));
 		return {
 			card: fold,
