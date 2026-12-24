@@ -295,7 +295,7 @@ func (a *boardApp) runOperationChoice(item *rowAction) {
 			case held != nil:
 				a.say(a.heldText(request.identity, held) + " Nothing was ended.")
 			case err != nil:
-				a.say(err.Message)
+				a.say(err.advised())
 			}
 			a.refreshWanted = true
 		}

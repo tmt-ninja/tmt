@@ -303,7 +303,7 @@ func (a *boardApp) sendRestarts(b *restartBatch) {
 		for _, row := range rows {
 			request := restartRequest{identity: row.id, model: b.model, effort: b.effort, fresh: b.fresh, whenIdle: true}
 			if _, err := request.send(core); err != nil {
-				refused = append(refused, row.name+": "+err.Message)
+				refused = append(refused, row.name+": "+err.advised())
 			}
 		}
 		return func(a *boardApp) {

@@ -110,7 +110,7 @@ func restartTMT(t *testing.T) (*Core, func() []string) {
 	core := fakeTMT(t, `for id; do :; done
 [ "$1" = restart ] || exit 9
 printf '%s\n' "$*" >> '`+log+`'
-if [ "$id" = '`+restartMemberID(4)+`' ]; then printf '%s\n' '{"error":{"code":"RUNTIME_CONFLICT","message":"shared agent"}}'; exit 5; fi
+if [ "$id" = '`+restartMemberID(4)+`' ]; then printf '%s\n' '{"error":{"code":"RUNTIME_CONFLICT","message":"shared agent","suggestion":"Run: tmt ls"}}'; exit 5; fi
 printf '{"identity":{"id":"%s","name":"x"},"operation":{}}\n' "$id"`)
 	return core, func() []string {
 		raw, _ := os.ReadFile(log)
@@ -169,7 +169,7 @@ func TestActionsOfferWhatARestartNeeds(t *testing.T) {
 	app.menu = nil
 	app.chooseRowAction(entry)
 	runJobs(t, app, core)
-	if got := sent(); len(got) != 1 || got[0] != "restart --when-idle --json -- "+restartMemberID(4) || app.notice == nil || app.notice.text != "shared agent" {
+	if got := sent(); len(got) != 1 || got[0] != "restart --when-idle --json -- "+restartMemberID(4) || app.notice == nil || app.notice.text != "shared agent. Run: tmt ls" {
 		t.Fatalf("%q, notice %v", got, app.notice)
 	}
 }
@@ -213,7 +213,7 @@ func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
 	if got := sent(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("sent %q", got)
 	}
-	if app.notice == nil || app.notice.text != "✕ Not restarted · builder: shared agent" {
+	if app.notice == nil || app.notice.text != "✕ Not restarted · builder: shared agent. Run: tmt ls" {
 		t.Fatalf("notice %v", app.notice)
 	}
 }
@@ -248,16 +248,7 @@ func TestEditSavesARestartAndCloses(t *testing.T) {
 		if !strings.Contains(screen, label) {
 			t.Fatalf("%s: no %q\n%s", scene, label, screen)
 		}
-		row := `{"id":"` + sceneMember + `","name":"worker",` + Encode(app.references.agents[sceneMember].parameters)[1:]
-		log := filepath.Join(t.TempDir(), "restarts")
-		room := app.newMember.edit.target.source
-		core := fakeTMT(t, `case "$1" in
-room) printf '%s\n' '{"room":{"id":"`+room.id+`","name":"`+roomName(room.name)+`","revision":`+strconv.FormatUint(room.revision, 10)+`,"retired":false}}' ;;
-ls) printf '%s\n' '{"identities":[`+row+`]}' ;;
-resume) printf '%s\n' '{"identity":"worker","launch":{"executable":"codex","effort":"medium","associated":true},"remembered":["codex"]}' ;;
-restart) printf '%s\n' "$*" > '`+log+`'; printf '%s\n' '{"identity":{"id":"`+sceneMember+`"},"operation":{}}' ;;
-*) exit 9 ;;
-esac`)
+		core, log := editTMT(t, app, `printf '%s\n' '{"identity":{"id":"`+sceneMember+`"},"operation":{}}'`)
 		app.jobs = nil
 		app.memberEditChoose(0, true)
 		runJobs(t, app, core)
@@ -273,6 +264,37 @@ esac`)
 			t.Errorf("%s: sent %q, want %q; form %q", scene, got, want, result)
 		}
 	}
+}
+
+func TestEditShowsWhatCoreAdvisesAfterARefusal(t *testing.T) {
+	app := editCase(t, "edit-member-form", boardLooks()[0].look)
+	screenOf(app, 100, 36)
+	core, _ := editTMT(t, app, `printf '%s\n' '{"error":{"code":"START_OPTIONS_MISSING","message":"worker was not started.",`+
+		`"suggestion":"To start it like this, run: tmt restart --accept-missing-options -- worker"}}'; exit 5`)
+	app.jobs = nil
+	app.memberEditChoose(0, true)
+	runJobs(t, app, core)
+	screen := strings.Join(strings.Fields(strings.ReplaceAll(screenOf(app, 100, 36), "│", " ")), " ")
+	if !strings.Contains(screen, "✕ Not restarted · worker was not started. To start it like this, run: tmt restart") ||
+		!strings.Contains(screen, "--accept-missing-options -- worker") {
+		t.Fatal(screen)
+	}
+}
+
+// editTMT answers what a save from Edit agent asks; log has the restart.
+func editTMT(t *testing.T, app *boardApp, restart string) (core *Core, log string) {
+	t.Helper()
+	row := `{"id":"` + sceneMember + `","name":"worker",` + Encode(app.references.agents[sceneMember].parameters)[1:]
+	log = filepath.Join(t.TempDir(), "restarts")
+	room := app.newMember.edit.target.source
+	core = fakeTMT(t, `case "$1" in
+room) printf '%s\n' '{"room":{"id":"`+room.id+`","name":"`+roomName(room.name)+`","revision":`+strconv.FormatUint(room.revision, 10)+`,"retired":false}}' ;;
+ls) printf '%s\n' '{"identities":[`+row+`]}' ;;
+resume) printf '%s\n' '{"identity":"worker","launch":{"executable":"codex","effort":"medium","associated":true},"remembered":["codex"]}' ;;
+restart) printf '%s\n' "$*" > '`+log+`'; `+restart+` ;;
+*) exit 9 ;;
+esac`)
+	return core, log
 }
 
 func TestEditGivesTheMembersOwnToolItsSettingsBack(t *testing.T) {
