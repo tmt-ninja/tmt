@@ -4840,7 +4840,7 @@ function OpenPage({
               canProjects={!!transport.management}
               canArchive={!!transport.management && !archived && !liveError}
               canMove={
-                !!transport.management &&
+                !transport.elsewhere &&
                 !!snapshot.binding?.work &&
                 !!snapshot.binding.canWork?.() &&
                 !archived &&
@@ -4849,13 +4849,13 @@ function OpenPage({
               canAddSubpage={
                 !design &&
                 !hierarchy.hasSubpages &&
-                !!transport.management &&
+                !transport.elsewhere &&
                 !!snapshot.binding?.work &&
                 !!snapshot.binding.canWork?.() &&
                 !archived &&
                 !liveError
               }
-              canSetTeam={!!transport.management && canRename && view.pageType !== 'shell'}
+              canSetTeam={!transport.elsewhere && canRename && view.pageType !== 'shell'}
               canSetPageState={
                 !design &&
                 !!snapshot.binding?.canWork?.() &&
