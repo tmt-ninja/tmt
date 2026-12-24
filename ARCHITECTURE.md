@@ -115,7 +115,7 @@ restate it. The directory listing is the contract index.
 ## Domain and state ownership
 
 Core's SQLite store owns identities, bindings, requests and finals, jobs and
-orchestration; one adapter holds the connection and every write goes through a Core
+orchestration, including process groups for check recovery. One adapter holds the connection and every write goes through a Core
 service. An extension owns only its `<dataRoot>/<extension>` area and its disposable
 caches, reaches Core state through the public interfaces above, and never writes Core
 storage. A verified provider hook may admit a first session only through the existing

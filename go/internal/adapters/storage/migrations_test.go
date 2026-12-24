@@ -97,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "117"},
+		{"SELECT COUNT(*) FROM _migrations", "118"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -115,6 +115,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 115", "record when a scheduled job was last changed"},
 		{"SELECT name FROM _migrations WHERE version = 116", "remember a start whose identity text was not delivered"},
 		{"SELECT name FROM _migrations WHERE version = 117", "keep the start options of a member"},
+		{"SELECT name FROM _migrations WHERE version = 118", "record the program that a check run started"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -377,6 +378,23 @@ func TestJobChangeMigrationKeepsJobs(t *testing.T) {
 	}
 	if _, err := conn.ExecContext(t.Context(), "UPDATE orchestration_jobs SET changed_ms=0"); err == nil {
 		t.Fatal("an impossible time was stored")
+	}
+}
+
+func TestCheckProcessMigrationKeepsRuns(t *testing.T) {
+	parallelStorageFixture(t)
+	conn := predecessor(t, 117)
+	execMigrationTest(t, conn, `INSERT INTO orchestration_jobs(id,revision,message,schedule,pause_by,pause_ms) VALUES('job',3,'send','{}','person',1);
+		INSERT INTO orchestration_job_runs(job_id,revision,slot_ms,observed_slot_ms,manual,recorded_ms,outcome) VALUES('job',3,1,1,0,1,'running')`)
+	if err := migrateThrough(t.Context(), conn, 118); err != nil {
+		t.Fatal(err)
+	}
+	var kept bool
+	if err := conn.QueryRowContext(t.Context(), "SELECT outcome='running' AND process_group IS NULL FROM orchestration_job_runs").Scan(&kept); err != nil || !kept {
+		t.Fatalf("the run changed: %t, %v", kept, err)
+	}
+	if _, err := conn.ExecContext(t.Context(), "UPDATE orchestration_job_runs SET process_group=1"); err == nil {
+		t.Fatal("an impossible group was stored")
 	}
 }
 
@@ -648,7 +666,7 @@ func TestHookFlusherRequiresCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 117, found 116") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 118, found 117") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}

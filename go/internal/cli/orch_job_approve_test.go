@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/check"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -255,14 +256,92 @@ func TestAFinishedAlertSurvivesAStoppingClock(t *testing.T) {
 	defer store.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	runs := w.app.checkRuns(root, store)
-	runs.runner.Process = extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-		defer cancel()
-		return process.Runner{}.Run(ctx, spec)
-	})
+	programs := runs.programs
+	runs.programs = func(runID uint64) ports.Process {
+		return extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			defer cancel()
+			return programs(runID).Run(ctx, spec)
+		})
+	}
 	before := w.requests()
 	_, settled, err := runs.execute(ctx, core.CheckClaimInput{JobID: job["id"].(string), Revision: uint64(job["revision"].(float64)), SlotMs: wallClock{}.NowMs(), Manual: true})
 	if err != nil || settled == nil || settled.Result.Status != core.CheckAlert || w.requests() != before+1 {
 		t.Fatalf("settled = %+v, %v", settled, err)
+	}
+}
+
+type laterClock struct{ byMs int64 }
+
+func (c laterClock) NowMs() int64 { return wallClock{}.NowMs() + c.byMs }
+
+// A killed clock cannot end the program of its check. Only while that program
+// works does the next clock pause the job.
+func TestAKilledClockLeavesNoSecondCheckProgram(t *testing.T) {
+	for name, works := range map[string]bool{"the program still works": true, "the program ended": false} {
+		t.Run(name, func(t *testing.T) {
+			w := newCheckWorld(t)
+			job := w.define([]string{"add"}, map[string]any{"probe": map[string]any{"lang": "sh", "code": "exec sleep 60", "timeoutMs": 30000}})["job"].(map[string]any)
+			w.terminal(0, "j1\n", "orch", "job", "approve", "j1")
+			root := home.Root{Dir: w.root, Database: home.DatabaseIn(w.root), Config: filepath.Join(w.root, "config.json")}
+			store, err := storage.Open(t.Context(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			// The run that the killed clock would have settled itself never is.
+			runs := w.app.checkRuns(root, store)
+			claim, err := runs.service.ClaimCheck(t.Context(), core.CheckClaimInput{JobID: job["id"].(string), Revision: uint64(job["revision"].(float64)),
+				SlotMs: wallClock{}.NowMs(), Manual: true, RetentionDays: 1})
+			if err != nil || claim.Outcome != core.CheckClaimed {
+				t.Fatalf("claim = %+v, %v", claim, err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			recorded := 0
+			ended := make(chan struct{})
+			runner := runs.runner
+			runner.Process = runs.programs(claim.RunID)
+			go func() {
+				defer close(ended)
+				runner.Run(ctx, check.Check{Definition: claim.Check, Path: claim.ProbePath})
+			}()
+			defer func() {
+				cancel()
+				<-ended
+				if recorded > 0 && !process.GroupGone(recorded) {
+					t.Errorf("group %d survived test cleanup", recorded)
+				}
+			}()
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			waitForPrivateFake(t, t.Context(), func() (bool, error) {
+				err := db.QueryRowContext(t.Context(), "SELECT COALESCE(process_group,0) FROM orchestration_job_runs WHERE id=?", claim.RunID).Scan(&recorded)
+				return recorded > 0, err
+			})
+			if !works {
+				cancel()
+				<-ended
+			}
+			runs.service = storage.NewRequestService(store, laterClock{core.CheckRunLimitMs + 1000})
+			if err := runs.Interrupt(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			var code string
+			var paused bool
+			if err := db.QueryRowContext(t.Context(), "SELECT error_code,(SELECT pause_by IS NOT NULL FROM orchestration_jobs WHERE id=job_id) FROM orchestration_job_runs WHERE id=?",
+				claim.RunID).Scan(&code, &paused); err != nil {
+				t.Fatal(err)
+			}
+			want := core.CheckInterrupted
+			if works {
+				want = core.CheckCleanupUnconfirmed
+			}
+			if code != string(want) || paused != works {
+				t.Fatalf("settled as %s, paused %t; want %s", code, paused, want)
+			}
+		})
 	}
 }
 

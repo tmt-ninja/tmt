@@ -21,9 +21,12 @@ import (
 // Runner executes bounded foreground captures in invocation-owned groups.
 type Runner struct {
 	underSupervisor bool
-	// ReapWait is how long a killed child may take to end before its cleanup
-	// counts as unconfirmed; 0 is one second.
+	// ReapWait bounds reaping a killed child or waiting for a recorded group
+	// after its leader exits. Zero means one second.
 	ReapWait time.Duration
+	// RecordGroup receives zero before launch and the child's group ID after
+	// launch. A recording error prevents launch or stops the started child.
+	RecordGroup func(context.Context, int) error
 }
 
 // SupervisedProbes keeps bounded leaf probes inside a worker's outer owned
@@ -104,6 +107,30 @@ var ErrChildCleanupUnconfirmed = errors.New("child cleanup unconfirmed")
 // ErrChildNotStarted classifies an operating-system refusal to start a child.
 var ErrChildNotStarted = errors.New("child did not start")
 
+// GroupGone reports that no process is left in the group that pid led.
+func GroupGone(pid int) bool { return pid > 0 && sys.ChildGroupGone(pid) }
+
+// After reaping the leader, only observe the group. Its ID may be reused.
+func waitGroupGone(group int, within time.Duration) bool {
+	if GroupGone(group) {
+		return true
+	}
+	deadline := time.NewTimer(within)
+	defer deadline.Stop()
+	retry := time.NewTicker(25 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		select {
+		case <-deadline.C:
+			return GroupGone(group)
+		case <-retry.C:
+			if GroupGone(group) {
+				return true
+			}
+		}
+	}
+}
+
 // ExecPermissionErrno identifies the exact OS permission cause, if present.
 func ExecPermissionErrno(err error) string {
 	return sys.ExecPermissionErrno(err)
@@ -183,12 +210,25 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 	if err := ctx.Err(); err != nil {
 		return ports.Bounded{}, err
 	}
+	if r.RecordGroup != nil && !r.underSupervisor {
+		if err := r.RecordGroup(ctx, 0); err != nil {
+			return ports.Bounded{}, fmt.Errorf("%w: %w", ErrChildNotStarted, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return ports.Bounded{}, err
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return ports.Bounded{}, fmt.Errorf("start child: %w: %w", ErrChildNotStarted, err)
 	}
 	_ = stdin.Close()
 	_ = childOut.Close()
 	_ = childErr.Close()
+	if r.RecordGroup != nil && !r.underSupervisor {
+		if err := r.RecordGroup(ctx, cmd.Process.Pid); err != nil {
+			return ports.Bounded{}, r.stop(cmd.Process, err)
+		}
+	}
 
 	var inputDone <-chan struct{}
 	if input != nil {
@@ -229,6 +269,7 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 		}
 	}
 
+	group := cmd.Process.Pid // WaitChildResult releases the process handle.
 	value, signaled, err := sys.WaitChildResult(ctx, cmd.Process)
 	result.ExitCode = value
 	if signaled {
@@ -241,6 +282,11 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 		// A failed wait no longer proves ownership of the numeric group ID.
 		_ = cmd.Process.Release()
 		return ports.Bounded{}, fmt.Errorf("%w: wait for child: %w", ErrChildCleanupUnconfirmed, err)
+	}
+	// A completed leader may have left a descendant with closed streams.
+	// Do not let a later step overwrite evidence for that group.
+	if r.RecordGroup != nil && !r.underSupervisor && !waitGroupGone(group, cmp.Or(r.ReapWait, time.Second)) {
+		return ports.Bounded{}, ErrChildCleanupUnconfirmed
 	}
 	return result, nil
 }

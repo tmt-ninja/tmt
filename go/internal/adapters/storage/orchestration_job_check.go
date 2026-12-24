@@ -255,6 +255,9 @@ func claimCheck(r records, grants checkGrants, in core.CheckClaimInput, now uint
 	if job.Revision != in.Revision {
 		return claim, jobWriteConflict()
 	}
+	if in.Manual && job.Pause != nil && job.Pause.By == core.CheckPausedBy {
+		return core.CheckClaim{Outcome: core.CheckPaused}, nil
+	}
 	if !in.Manual {
 		var recorded bool
 		if err := r.one("SELECT EXISTS(SELECT 1 FROM orchestration_job_runs WHERE job_id=? AND observed_slot_ms=? AND manual=0)",
@@ -395,9 +398,24 @@ func (s *RequestService) SettleCheck(ctx context.Context, in core.CheckSettleInp
 	return settled, err
 }
 
-// InterruptChecks settles runs whose process is gone. They are not run again:
-// a model may already have been paid for.
-func (s *RequestService) InterruptChecks(ctx context.Context, retentionDays uint64) ([]core.CheckSettled, error) {
+// RecordCheckProcess clears the previous group before launch (zero) and
+// records the new group after launch. A settled run cannot start another step.
+func (s *RequestService) RecordCheckProcess(ctx context.Context, runID uint64, group int) error {
+	return s.store.transact(ctx, false, func(r records) error {
+		var id uint64
+		err := r.one("UPDATE orchestration_job_runs SET process_group=NULLIF(?,0) WHERE id=? AND outcome='running' RETURNING id",
+			group, runID).Scan(&id)
+		if isNoRows(err) {
+			return requestFailure("ORCH_CHECK_SETTLED", "This check run already ended.", 5)
+		}
+		return err
+	})
+}
+
+// InterruptChecks never replays an unfinished run: a model may already have
+// been paid for. Check the current group under the same writer that settles
+// the run so a later step cannot replace the group between those operations.
+func (s *RequestService) InterruptChecks(ctx context.Context, retentionDays uint64, groupGone func(int) bool) ([]core.CheckSettled, error) {
 	now, err := requestNow(s.clock)
 	if err != nil {
 		return nil, err
@@ -413,8 +431,27 @@ func (s *RequestService) InterruptChecks(ctx context.Context, retentionDays uint
 	}
 	var all []core.CheckSettled
 	for _, id := range stale {
-		settled, err := s.SettleCheck(ctx, core.CheckSettleInput{RunID: id, RetentionDays: retentionDays, Evidence: core.CheckEvidence{Started: true}, // it may have been paid for
-			Result: core.CheckFailed(core.CheckInterrupted, "The run stopped before it finished. It is not run again.")})
+		var settled core.CheckSettled
+		err := s.settleTransaction(ctx, func(r records, settle checkSettler) (err error) {
+			var group int
+			err = r.one("SELECT COALESCE(process_group,0) FROM orchestration_job_runs WHERE id=? AND outcome='running'", id).Scan(&group)
+			if isNoRows(err) {
+				return requestFailure("ORCH_CHECK_SETTLED", "This check run already ended.", 5)
+			}
+			if err != nil {
+				return err
+			}
+			result := core.CheckFailed(core.CheckInterrupted, "The run stopped before it finished. It is not run again.")
+			switch {
+			case group == 0:
+				result = core.CheckFailed(core.CheckCleanupUnconfirmed, "The clock stopped before it recorded the program's process group.")
+			case !groupGone(group):
+				result = core.CheckFailed(core.CheckCleanupUnconfirmed, fmt.Sprintf("TMT could not confirm that process group %d stopped.", group))
+			}
+			settled, err = settle.run(r, core.CheckSettleInput{RunID: id, RetentionDays: retentionDays,
+				Evidence: core.CheckEvidence{Started: true}, Result: result})
+			return err
+		})
 		var failure *core.RequestFailure
 		if errors.As(err, &failure) && failure.Code == "ORCH_CHECK_SETTLED" {
 			continue
