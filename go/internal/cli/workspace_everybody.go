@@ -429,23 +429,36 @@ func (m missingMember) line() string {
 // namedOthers bounds the names on one line; the JSON document holds them all.
 const namedOthers = 10
 
-// othersText names each member whose pane is lost, and the rest in one line for each reason.
+// othersGroups are the reasons whose members share one line and one command.
+var othersGroups = []struct {
+	reason, text, next string
+	anew               bool
+}{
+	{"pane_without_agent", "In an open pane, but without a running agent", "To bring one back, run " + flavor.Binary + " resume <name>", false},
+	{"no_pane", "In no pane now, and not named in the saved workspace", "To bring one back, run " + flavor.Binary + " resume <name>", false},
+	{"no_session", "In no pane now, and without a recorded conversation", "To start one anew, run " + flavor.Binary + " resume --new <name>", true},
+}
+
+// othersText names every member: in the line of its group, or else, for any
+// other reason or command, in a line of its own.
 func othersText(others []missingMember) string {
 	var text strings.Builder
-	idle := make(map[string][]string)
+	grouped := make([][]string, len(othersGroups))
 	for _, member := range others {
-		if member.Host != nil && (member.Reason != "pane_without_agent" || member.anew) {
-			text.WriteString(member.line())
-		} else {
-			idle[member.Reason] = append(idle[member.Reason], clistyle.Escape(member.Name))
+		group := -1
+		for i, kind := range othersGroups {
+			if kind.reason == member.Reason && kind.anew == member.anew {
+				group = i
+			}
 		}
+		if group < 0 {
+			text.WriteString(member.line())
+			continue
+		}
+		grouped[group] = append(grouped[group], clistyle.Escape(member.Name))
 	}
-	for _, kind := range []struct{ reason, text, next string }{
-		{"pane_without_agent", "In an open pane, but without a running agent", "To bring one back, run " + flavor.Binary + " resume <name>"},
-		{"no_pane", "In no pane now, and not named in the saved workspace", "To bring one back, run " + flavor.Binary + " resume <name>"},
-		{"no_session", "In no pane now, and without a recorded conversation", "To start one anew, run " + flavor.Binary + " resume --new <name>"},
-	} {
-		names, more := idle[kind.reason], ""
+	for i, kind := range othersGroups {
+		names, more := grouped[i], ""
 		if len(names) == 0 {
 			continue
 		}
@@ -587,8 +600,10 @@ func (r everybodyReport) Human(w io.Writer) error {
 	switch {
 	case r.unchecked != "":
 		fmt.Fprintf(&text, "Could not check who runs now: %s. Run %s ls.\n", clistyle.Escape(strings.TrimRight(r.unchecked, ".")), flavor.Binary)
-	case len(r.saved) == 0:
+	case len(r.saved) == 0 && len(r.others) == 0:
 		fmt.Fprintf(&text, "Every saved member runs (%d).\n", total)
+	case len(r.saved) == 0:
+		fmt.Fprintf(&text, "All %d members of the opened workspaces run.\n", total)
 	default:
 		fmt.Fprintf(&text, "Not running, %d of %d saved members:\n", len(r.saved), total)
 		for _, member := range r.saved {

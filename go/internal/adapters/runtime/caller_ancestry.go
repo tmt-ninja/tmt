@@ -131,40 +131,43 @@ func (o Observer) ChildCommands(ctx context.Context, pid int) ([]string, error) 
 	return commands, nil
 }
 
-// OnlyProcess reports whether pid is a process of one of these names and nothing
-// else that runs has it as its parent or shares its terminal. An agent whose
-// launcher was killed keeps the terminal, but no longer the parent.
-func (o Observer) OnlyProcess(ctx context.Context, pid int, named func(command string) bool) (bool, error) {
+// OtherInTerminal names a process, with its command, that runs in the terminal
+// of pid or below pid and is not harmless; pid itself counts too. It answers ""
+// when there is none. An agent whose launcher was killed keeps the terminal, but
+// no longer the parent. A pid that is gone or has no terminal is an error.
+func (o Observer) OtherInTerminal(ctx context.Context, pid int, harmless func(command string) bool) (string, error) {
 	if !validPID(pid) {
-		return false, nil
+		return "", errCallerAncestry
 	}
 	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,tty=,stat=,comm=")
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if got.ExitCode != 0 {
-		return false, errCallerAncestry
+		return "", errCallerAncestry
 	}
-	var terminal string
-	type other struct {
-		parent   string
-		terminal string
-	}
-	var others []other
+	root, terminal := strconv.Itoa(pid), ""
+	var rows [][]string
 	for line := range strings.Lines(string(got.Stdout)) {
 		fields := strings.Fields(line)
 		if len(fields) < 5 || strings.HasPrefix(fields[3], "Z") {
 			continue
 		}
-		if fields[0] != strconv.Itoa(pid) {
-			others = append(others, other{parent: fields[1], terminal: fields[2]})
-		} else if named(filepath.Base(strings.Join(fields[4:], " "))) && !strings.HasPrefix(fields[2], "?") && fields[2] != "-" {
+		rows = append(rows, fields)
+		if fields[0] == root && !strings.HasPrefix(fields[2], "?") && fields[2] != "-" {
 			terminal = fields[2]
 		}
 	}
-	return terminal != "" && !slices.ContainsFunc(others, func(o other) bool {
-		return o.terminal == terminal || o.parent == strconv.Itoa(pid)
-	}), nil
+	if terminal == "" {
+		return "", errCallerAncestry
+	}
+	for _, fields := range rows {
+		command := filepath.Base(strings.Join(fields[4:], " "))
+		if (fields[1] == root || fields[2] == terminal) && !harmless(command) {
+			return fmt.Sprintf("%s (process %s)", command, fields[0]), nil
+		}
+	}
+	return "", nil
 }
 
 func (table CallerProcessTable) Ancestry(processID int) ([]int, error) {

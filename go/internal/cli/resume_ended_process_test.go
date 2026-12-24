@@ -125,6 +125,9 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		session := w.starts()[0].Session
 		w.quit("worker", first)
 		w.backAtShell(first)
+		// Some systems open each pane with a shell in a shell.
+		w.say(first, "clear; /bin/sh -c 'echo nested; exec /bin/sh'")
+		w.shows(first, "nested\n")
 		forget(t, w)
 		second := w.terminal()
 		w.say(second, "clear; "+w.tmt+" resume -- worker; echo status $?")
@@ -135,6 +138,23 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		if again := w.runsIn("worker", second, 2); again.Session != session {
 			t.Errorf("started %s, want its own conversation %s", again.Session, session)
 		}
+	})
+	run("not beside another program until it ends", func(t *testing.T, w *restartWorld) {
+		first := w.start("worker", "claude")
+		w.quit("worker", first)
+		w.backAtShell(first)
+		forget(t, w)
+		w.say(first, "sleep 300 &")
+		second := w.terminal()
+		w.say(second, "clear; "+w.tmt+" resume worker; echo status $?")
+		w.until("answered", func() bool { return endStatus.MatchString(w.screen(second)) })
+		screen := w.screen(second)
+		w.say(first, "kill %1")
+		if !strings.Contains(screen, "status 1") || !strings.Contains(screen, "sleep (process ") || len(w.starts()) != 1 {
+			t.Fatalf("not refused with the program that runs there:\n%s", screen)
+		}
+		w.say(second, "clear; "+w.tmt+" resume worker")
+		w.runsIn("worker", second, 2)
 	})
 	run("not beside an agent that was not recorded", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")

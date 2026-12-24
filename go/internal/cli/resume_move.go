@@ -10,11 +10,13 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/verifiedstop"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -390,16 +392,19 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 	if old.Session.Runtime == nil && evidence == core.BindingActive {
 		// Its start failed before an agent was recorded (#9137). A start that
 		// comes later shows its launch when the binding is taken over.
-		only, err := onlyShell(ctx, old)
+		other, err := beyondShells(ctx, old)
 		if err != nil {
 			failure := moveRefusal("PROCESS_ERROR", fmt.Sprintf(
-				"The computer did not tell in time what runs in %s's old pane %s, so nothing was stopped.", snapshot.Identity.Name, old.PaneID))
+				"The computer did not tell what runs in %s's old pane %s, so nothing was stopped.", snapshot.Identity.Name, old.PaneID))
 			failure.Suggestion = "Run the same command again: " + resumeCommand(snapshot.Identity.Name)
 			return moveSource{}, failure
 		}
-		if only {
+		if other == "" {
 			return moveSource{old: old, evidence: evidence}, nil
 		}
+		return moveSource{}, moveByHand("RESUME_UNAVAILABLE", snapshot, old,
+			"TMT did not record which process runs %s's remembered session in pane %s, and "+
+				strings.ReplaceAll(clistyle.Escape(other), "%", "%%")+" runs there, so nothing was stopped.")
 	}
 	if old.Session.Runtime == nil || old.Session.Runtime.PID == 0 || old.Session.Runtime.PID > math.MaxInt32 {
 		return moveSource{}, moveByHand("RESUME_UNAVAILABLE", snapshot, old,
@@ -445,15 +450,27 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 	return source, nil
 }
 
-// onlyShell proves that no agent runs in the pane of a member without a
-// recorded one: its terminal holds a shell and nothing else.
-func onlyShell(ctx context.Context, old core.Binding) (bool, error) {
+// beyondShells names what runs beside shells in the pane of a member without a
+// recorded agent, or answers "": then no agent runs there. What an agent that
+// ended leaves behind, such as its last hook, has a moment to end too.
+func beyondShells(ctx context.Context, old core.Binding) (other string, err error) {
 	if old.PanePID == 0 || old.PanePID > math.MaxInt32 {
-		return false, nil
+		return "", errors.New("the pane has no process")
 	}
+	observer := runtime.Observer{Process: process.Runner{}}
 	ctx, cancel := context.WithTimeout(ctx, tmux.RequiredCallerTimeout)
 	defer cancel()
-	return runtime.Observer{Process: process.Runner{}}.OnlyProcess(ctx, int(old.PanePID), bindingShell)
+	for end := time.Now().Add(settleLaunchLimit); ; {
+		other, err = observer.OtherInTerminal(ctx, int(old.PanePID), bindingShell)
+		if err != nil || other == "" || time.Now().After(end) {
+			return other, err
+		}
+		select {
+		case <-ctx.Done():
+			return other, nil
+		case <-time.After(endingAgentPoll):
+		}
+	}
 }
 
 // movableProcess is the driver's RuntimeLifecycle::movable_process: only a
