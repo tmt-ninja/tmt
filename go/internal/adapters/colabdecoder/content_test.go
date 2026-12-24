@@ -27,6 +27,9 @@ func TestContentBaselineAndEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := owner.SetDeadline(time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	initial := object{"html": "first", "meta": object{"title": "Page", "originalAuthor": "creator", "publisherAgent": "creator"}}
 	baseline, err := owner.Baseline(initial, nil)
 	if err != nil {
@@ -60,10 +63,7 @@ func TestContentHistoryRebuildKeepsPendingForeignStructsAndDeleteSetsMergeOnly(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := NewOwner(newChildFixture(t, "").program)
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := contentOwner(t, newChildFixture(t, ""))
 	for _, row := range []struct{ name, html string }{{"source: rebuild keeps pending structs raw", "ello! world"}, {"delete-only: rebuild keeps the delete set raw", "ello"}} {
 		req, err := readRequest(stringsReader(rows[row.name].Frame))
 		if err != nil {

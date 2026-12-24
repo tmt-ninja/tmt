@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,7 +32,7 @@ const Children = 2
 
 // Owner runs decoder children for one page owner; callers beyond Children wait
 // their turn. A child that may have survived its invocation blocks every later
-// one.
+// one until it has ended.
 type Owner struct {
 	program  string
 	memo     memo
@@ -39,10 +40,10 @@ type Owner struct {
 	open     openPages
 	children chan struct{}
 
-	mu       sync.Mutex
-	deadline time.Duration
-	blocked  bool
-	reading  map[[32]byte]chan struct{} // plain reads being decoded, closed when done
+	mu          sync.Mutex
+	deadline    time.Duration
+	unconfirmed []func() bool              // earlier children that may still run; each tells whether it has ended
+	reading     map[[32]byte]chan struct{} // plain reads being decoded, closed when done
 }
 
 // NewOwner owns the decoder child at an absolute program path.
@@ -172,10 +173,7 @@ func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) 
 func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, error) {
 	o.children <- struct{}{}
 	defer func() { <-o.children }()
-	o.mu.Lock()
-	blocked, deadline := o.blocked, o.deadline
-	o.mu.Unlock()
-	if blocked {
+	if o.fenced() {
 		return nil, ErrCleanupBlocked
 	}
 	if len(input) > MaxFrameBytes {
@@ -183,21 +181,40 @@ func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, 
 	}
 	output, failure := invoke.Run(invoke.Request{
 		Program: o.program, Args: append([]string{"__decoder"}, command...), Input: input,
-		Deadline: time.Now().Add(deadline), MaxStreamBytes: MaxFrameBytes,
+		Deadline: time.Now().Add(o.budget()), MaxStreamBytes: MaxFrameBytes,
 		Launch: invoke.LaunchOptions{Environment: invoke.Environment{Kind: invoke.ClearAllowlist}},
 	}, stop)
 	if failure != nil {
-		if failure.Cleanup != invoke.CleanupNotStarted && failure.Cleanup != invoke.CleanupConfirmed {
-			o.mu.Lock()
-			o.blocked = true
-			o.mu.Unlock()
-		}
+		o.fence(failure)
 		return nil, failure
 	}
 	if !output.Status.Success() {
 		return nil, ErrRejected
 	}
 	return output.Stdout, nil
+}
+
+// fence starts no child while an earlier one may still run.
+func (o *Owner) fence(failure *invoke.Error) {
+	if failure.Cleanup == invoke.CleanupNotStarted || failure.Cleanup == invoke.CleanupConfirmed {
+		return
+	}
+	ended := failure.Ended
+	if ended == nil { // nobody can tell any more
+		ended = func() bool { return false }
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.unconfirmed = append(o.unconfirmed, ended)
+}
+
+// fenced asks again after every child that was not seen to end. A slow machine
+// may have ended it since, and then the owner is open again.
+func (o *Owner) fenced() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.unconfirmed = slices.DeleteFunc(o.unconfirmed, func(ended func() bool) bool { return ended() })
+	return len(o.unconfirmed) > 0
 }
 
 // wireBatch is the native frame: members in the native order, the false

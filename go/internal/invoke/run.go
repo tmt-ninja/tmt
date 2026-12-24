@@ -147,6 +147,10 @@ type Error struct {
 	Cause      error
 	Cleanup    CleanupState
 	CleanupErr error
+	// Ended is set when a killed child took longer than the cleanup budget to
+	// end. It reaps that child if it has ended by now and reports whether its
+	// cleanup is confirmed after all. One caller at a time may ask.
+	Ended func() bool
 }
 
 func (e *Error) Error() string {
@@ -199,7 +203,7 @@ func Run(request Request, stop func() bool) (*Output, *Error) {
 	}
 	output, err := c.observe(request.Input, request.Deadline, request.MaxStreamBytes, stopped)
 	if err != nil {
-		err.Cleanup, err.CleanupErr = c.cleanup()
+		c.cleanup(err, cleanup)
 		return nil, err
 	}
 	return output, nil
@@ -419,37 +423,51 @@ func (c *child) observe(input []byte, deadline time.Time, limit int, stopped fun
 	}
 }
 
-// cleanup kills an owned group, reaps its leader within one second and
-// confirms the group is gone; an inherited group is the caller's.
-func (c *child) cleanup() (CleanupState, error) {
+// cleanup kills an owned group and confirms its end within the budget; an
+// inherited group is the caller's. It records on failed what it could confirm,
+// and failed.Ended can still confirm what a slow machine ends later.
+func (c *child) cleanup(failed *Error, budget time.Duration) {
 	_ = c.stdin.Close()
 	_ = c.stdout.Close()
 	_ = c.stderr.Close()
 	if c.reaped {
-		return CleanupConfirmed, nil
+		failed.Cleanup = CleanupConfirmed
+		return
 	}
 	pid := c.cmd.Process.Pid
 	if c.group == InheritCallerGroup {
 		_ = c.cmd.Process.Release()
-		return CleanupCallerOwned, nil
+		failed.Cleanup = CleanupCallerOwned
+		return
 	}
 	killErr := sys.KillChildGroup(pid)
-	ctx, cancel := context.WithTimeout(context.Background(), cleanup)
-	_, _, waitErr := sys.WaitChildResult(ctx, c.cmd.Process)
-	cancel()
-	if waitErr != nil {
-		_ = c.cmd.Process.Release()
-		if errors.Is(waitErr, context.DeadlineExceeded) {
-			return CleanupUnconfirmed, errors.New("child could not be reaped")
-		}
-		return CleanupUnconfirmed, waitErr
+	if err := c.confirmEnd(pid, killErr, budget); err != nil {
+		failed.Cleanup, failed.CleanupErr = CleanupUnconfirmed, err
+		failed.Ended = func() bool { return c.confirmEnd(pid, killErr, pulse) == nil }
+		return
 	}
-	c.reaped = true
-	if killErr != nil {
-		if errors.Is(killErr, fs.ErrPermission) && sys.ChildGroupGone(pid) {
-			return CleanupConfirmed, nil
+	failed.Cleanup = CleanupConfirmed
+}
+
+// confirmEnd reaps the leader of a killed group and judges the group. Darwin
+// denies a signal to a group that has only zombies, and still shows such a
+// group for some milliseconds after its leader was reaped.
+func (c *child) confirmEnd(pid int, killErr error, budget time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	if !c.reaped {
+		if _, _, err := sys.WaitChildResult(ctx, c.cmd.Process); errors.Is(err, context.DeadlineExceeded) {
+			return errors.New("child could not be reaped")
+		} else if err != nil {
+			return err
 		}
-		return CleanupUnconfirmed, killErr
+		c.reaped = true
 	}
-	return CleanupConfirmed, nil
+	for killErr != nil && !(errors.Is(killErr, fs.ErrPermission) && sys.ChildGroupGone(pid)) {
+		if !errors.Is(killErr, fs.ErrPermission) || ctx.Err() != nil {
+			return killErr
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return nil
 }
