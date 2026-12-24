@@ -471,16 +471,28 @@ func (c *command) shareWorkspace(ctx context.Context, args []string) error {
 			return errInputInvalid
 		}
 		name := args[0]
-		change := (*shares.Workspaces).Remove
-		if verb == "default" {
-			change = (*shares.Workspaces).SetDefault
-		} else {
+		if verb != "default" {
 			verb = "remove"
 		}
 		if err := c.personOnly("share workspace " + verb + " " + shellWord(name)); err != nil {
 			return err
 		}
-		return c.changeWorkspaces(ctx, func(w *shares.Workspaces) error { return change(w, name) })
+		if verb == "default" {
+			return c.changeWorkspaces(ctx, func(w *shares.Workspaces) error { return w.SetDefault(name) })
+		}
+		var open []string // pages whose earlier sharing nobody here can end any more
+		list, err := shares.Change(ctx, c.root, func(w *shares.Workspaces) error {
+			for _, p := range w.Unconfirmed {
+				if p.Workspace == name && !slices.Contains(open, p.ID) {
+					open = append(open, p.ID)
+				}
+			}
+			return w.Remove(name)
+		})
+		if err != nil {
+			return workspaceRefusal(err)
+		}
+		return c.printWorkspaces(list, open...)
 	}
 	return errInputInvalid
 }
@@ -529,14 +541,24 @@ func (c *command) changeWorkspaces(ctx context.Context, change func(*shares.Work
 	return c.printWorkspaces(list)
 }
 
-// printWorkspaces never shows a key.
-func (c *command) printWorkspaces(list shares.Workspaces) error {
+// printWorkspaces never shows a key. unconfirmed are pages that a removed
+// workspace may still show.
+func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string) error {
 	rows := []object{}
 	for _, w := range list.List {
 		rows = append(rows, object{"name": w.Name, "address": w.Address, "default": w.Name == list.Default})
 	}
 	if c.json {
-		return c.print(object{"workspaces": rows})
+		out := object{"workspaces": rows}
+		if len(unconfirmed) > 0 {
+			out["unconfirmed"] = unconfirmed
+		}
+		return c.print(out)
+	}
+	if len(unconfirmed) > 0 {
+		if _, err := fmt.Fprintf(c.out, "The workspace is removed. Its service never said that the sharing of these pages has ended, so their old addresses may stay open, and it can no longer be ended from here: %s\n", strings.Join(unconfirmed, ", ")); err != nil {
+			return err
+		}
 	}
 	if len(rows) == 0 {
 		_, err := fmt.Fprintln(c.out, "There are no share workspaces yet. Add one with tmt colab share workspace add NAME ADDRESS --key-file FILE.")

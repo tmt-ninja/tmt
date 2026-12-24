@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -189,7 +190,14 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 		t.Fatal(got)
 	}
 	run("block", "insert", id, "--type", "paragraph", "--text", "Mine.")
-	run("share", "workspace", "remove", "home")
+	c.json = false
+	c.out.(*bytes.Buffer).Reset()
+	if err := c.local(t.Context(), []string{"share", "workspace", "remove", "home"}); err != nil {
+		t.Fatal(err)
+	}
+	if text := c.out.(*bytes.Buffer).String(); !strings.Contains(text, "may stay open") || !strings.Contains(text, id) {
+		t.Error(text)
+	}
 }
 
 func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
@@ -245,7 +253,7 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, _ = shareServiceIn(t, c.exe, folder, port)
+	service, end = shareServiceIn(t, c.exe, folder, port)
 	open := func() int {
 		t.Helper()
 		address, secret, _ := strings.Cut(oneURL, "#")
@@ -272,6 +280,12 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	}
 	has(say("share", "stop", two), "nobody can open its addresses any more")
 	has(say("share", "ls"), "No page is shared.")
+	run("share", "start", one, "--yes")
+	end()
+	run("share", "stop", one, "--keep-local", "--yes")
+	if got := run("share", "workspace", "remove", "home"); !slices.Equal(got["unconfirmed"].([]any), []any{one}) {
+		t.Error(got)
+	}
 	run("page", "read", one)
 	has(c.out.(*bytes.Buffer).String(), "Mine.")
 }
