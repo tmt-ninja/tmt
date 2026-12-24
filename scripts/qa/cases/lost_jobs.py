@@ -1,4 +1,4 @@
-"""QA-132: no scheduled job is lost when many are due together, over a sleep, or after a stop and a start."""
+"""QA-159: no scheduled job is lost when many are due together, over a sleep, or after a stop and a start."""
 import json, os, signal, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import NotTested, main, until
