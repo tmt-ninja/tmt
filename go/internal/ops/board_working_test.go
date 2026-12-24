@@ -255,7 +255,7 @@ func TestAgentsRowNamesTheRunningTool(t *testing.T) {
 	}
 }
 
-// The status line is pinned to the transcript area's last row, right above
+// The status line is pinned to the row between the transcript and
 // the composer band, on a long transcript too, and stays while scrolled back.
 func TestWorkingStatusLineIsPinnedAboveTheComposer(t *testing.T) {
 	a, b := workingSceneTurns(t, &workingTool{name: "Bash", startedAtMS: nowMS()}, 25)
@@ -269,7 +269,7 @@ func TestWorkingStatusLineIsPinnedAboveTheComposer(t *testing.T) {
 		return -1
 	}
 	status := statusRow()
-	if status < 0 || a.inputBand == nil || int(a.inputBand.Y) != status+2 {
+	if status < 0 || a.inputBand == nil || int(a.inputBand.Y) != status+1 {
 		t.Fatalf("status row %d, composer band %+v", status, a.inputBand)
 	}
 	a.scrollPane(PaneReplies, scrollStep{pages: -1})
@@ -479,7 +479,7 @@ func TestWorkingBoundariesRespectResetsAndUnrelatedPages(t *testing.T) {
 	if len(s.beforeInput) > 0 {
 		t.Fatal("a page with no overlap invented an order")
 	}
-	s.splitUpdates(workingBoundary{sequence: 3})
+	s.splitUpdates(workingBoundary{sequence: 3}, nil)
 	if s.beforeInput["step"].sequence != 3 {
 		t.Fatal("missing boundary")
 	}
@@ -487,7 +487,7 @@ func TestWorkingBoundariesRespectResetsAndUnrelatedPages(t *testing.T) {
 	if len(s.beforeInput) > 0 {
 		t.Fatal("failed send retained a split")
 	}
-	s.splitUpdates(workingBoundary{sequence: 5})
+	s.splitUpdates(workingBoundary{sequence: 5}, nil)
 	v.items = nil
 	a.workingChanged(sceneMember, v, true)
 	if len(s.beforeInput) > 0 {

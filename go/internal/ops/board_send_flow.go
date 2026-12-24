@@ -276,7 +276,7 @@ func (a *boardApp) beginOutgoingRun(input *boardInput, text string, run *uint64)
 		leadIn, session.tail = session.tail, nil
 	}
 	if run == nil {
-		session.splitUpdates(workingBoundary{sequence: ticket.sequence})
+		session.splitUpdates(workingBoundary{sequence: ticket.sequence}, nil)
 	}
 	session.outgoing = append(session.outgoing, &outgoingEntry{ticket: ticket, startedMS: nowMS(), leadIn: leadIn})
 	session.trimOutgoing()

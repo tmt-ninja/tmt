@@ -148,12 +148,25 @@ local activity never override that line. A `not_sent` request that can still go 
 only one that cannot failed (`✕`). The ordered send worker also observes the
 accepted request once through `requests.show`. Missing state keeps the legacy
 local label. The same `messageState.canSendNow` of the newest own message drives the Send now
-chip on the conversation's footer row, with `Ctrl-S` (an authored binding wins outside the
+chip below the last message, or at the right end of the row above the composer when the chat fills its pane, with `Ctrl-S` (an authored binding wins outside the
 editor): one `tmt send-now` per press as the person, the chip disabled until Core answers, and
 the notice is Core's sentence or the re-read state label, never local wording.
 That one `requests.show` answer also updates the message above it (`observeSent`), and a
 conversation read already under way is dropped as older. A held reply ends its message's
 delivery state and action (`settleAnswered`), whichever read brought it first.
+
+The text of the chat moves only for something new to read, once, by its own rows, and never
+back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). Four rules keep this:
+
+- What comes and goes takes no row from the chat. The working status line and a full chat's Send now
+  chip share the empty row above the composer.
+- A message of this session keeps its card, header and state line from the send to the answer. One
+  that Core has not committed yet stays at the end.
+- With "You + agent", messages between agents take the place of the empty row between two shown
+  messages, and none after the last one. Notes and the last text of a turn that others asked for stay out.
+- A note waits for the read that brings its message. A turn's last text stays until its answer is
+  there and then goes in the same frame. Rows that still leave the end become empty rows, which the
+  next content fills.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
 conversation stream and canonical response bodies together. `conversation::committed`

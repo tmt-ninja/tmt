@@ -93,6 +93,7 @@ func (a *boardApp) applyAnswerRead(read answerRead, observation paneObservation)
 			session.splitAppendedUpdates(session.paneOutput.page.timeline, observation.page.timeline)
 		}
 		session.paneOutput = observation
+		session.settleDraft()
 	}
 	session.paneFailure = failure
 	session.paneRebuild = false
@@ -101,6 +102,10 @@ func (a *boardApp) applyAnswerRead(read answerRead, observation paneObservation)
 	}
 	session.stale = session.stale || changed
 	session.paneFresh = true
+	session.inputsRead()
+	if view := a.working.views[read.key.agent]; view != nil {
+		a.workingDraft(read.key.agent, view) // the next turn's, once this one has its answer
+	}
 }
 
 // transcriptContext gathers the transcript's acquired metadata; unknown

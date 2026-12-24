@@ -1,0 +1,262 @@
+package ops
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// chatFilm draws the board after everything that happens in a turn and
+// counts by how many rows the text that was there moved (#9071).
+type chatFilm struct {
+	t         *testing.T
+	app       *boardApp
+	size      [2]uint16
+	entries   []any
+	responses []any
+	view      workingView
+	rows      map[string]int
+	screen    []string
+}
+
+// chatText is the text whose place counts: a long answer, and what the turn
+// itself shows.
+var chatText = regexp.MustCompile(`known row \d\d|note-\w+|question-\w+|the answer-\w+`)
+
+func newChatFilm(t *testing.T, size [2]uint16, only bool, back int) *chatFilm {
+	frozenNowMS = oracleNow
+	t.Cleanup(func() { frozenNowMS = 0 })
+	f := &chatFilm{t: t, size: size, view: workingView{available: true, token: "1.0"}}
+	var known []string
+	for row := range 70 {
+		known = append(known, fmt.Sprintf("known row %02d  ", row))
+	}
+	f.entries = []any{f.input("known", "first", timelineViewer, "Ben", "Tell me all rows.")}
+	f.responses = nil
+	f.answer("first", strings.Join(known, "\n"))
+	f.app = timelineSetup(t, boardLooks()[0].look, f.document(), false)
+	for _, session := range f.app.conversation.sessions {
+		session.sent = nil
+	}
+	f.phase(PhaseIdle)
+	f.app.working.views = map[string]*workingView{}
+	if only {
+		f.app.toggleOnlyUs()
+	}
+	f.draw()
+	if back > 0 {
+		f.app.scrollPane(PaneReplies, scrollStep{lines: -back})
+	}
+	f.draw()
+	if len(f.rows) < 5 {
+		t.Fatalf("the known rows are not in view:\n%s", strings.Join(f.screen, "\n"))
+	}
+	return f
+}
+
+func (f *chatFilm) input(request, batch, sender, name, text string) *Object {
+	entry := incidentInput(request, sender, name, text)
+	entry.Set("inputBatchId", batch)
+	return entry
+}
+
+func (f *chatFilm) document() *Object {
+	return Obj("identityId", sceneMember, "entries", slices.Clone(f.entries), "responses", slices.Clone(f.responses),
+		"coverage", Obj("olderDropped", false), "capture", Obj("enabled", true))
+}
+
+// answer commits the answer of a batch.
+func (f *chatFilm) answer(batch, text string) {
+	f.entries = append(f.entries, Obj("entryId", "final-"+batch, "inputBatchId", batch, "kind", "final", "responseId", "rsp-"+batch,
+		"availability", "retained", "acknowledgements", []any{}, "acknowledgementsTruncated", false))
+	f.responses = append(f.responses, timelineResponse("rsp-"+batch, text, frozenNowMS))
+}
+
+func (f *chatFilm) read() { applyTimeline(f.t, f.app, f.document()) }
+
+func (f *chatFilm) phase(phase Phase) {
+	since := frozenNowMS
+	f.app.snapshot().Roster.Members[sceneMember].Activity = ObservedActivity{Phase: phase, SinceMS: &since}
+}
+
+// works is one answer of working.read.
+func (f *chatFilm) works(batch, draft string, tool *workingTool, notes ...string) {
+	for _, note := range notes {
+		f.view.items = append(f.view.items, workingItem{id: note, batch: &batch, text: note + " says what comes next."})
+	}
+	f.view.draft, f.view.tool = draft, tool
+	view := f.view
+	f.app.working.views[sceneMember] = &view
+	f.app.workingChanged(sceneMember, &view, len(notes) > 0)
+	f.app.workingDraft(sceneMember, &view)
+}
+
+// draw paints a frame and says by how many rows each known text moved.
+func (f *chatFilm) draw() []int {
+	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, f.size[0], f.size[1]))
+	f.app.renderFrame(buffer)
+	f.screen = frameText(buffer)
+	rows, moved := map[string]int{}, []int{}
+	for y, line := range f.screen {
+		for _, text := range chatText.FindAllString(line, -1) {
+			if _, twice := rows[text]; twice {
+				f.t.Errorf("%q is on the screen twice:\n%s", text, strings.Join(f.screen, "\n"))
+			}
+			rows[text] = y
+			if before, was := f.rows[text]; was && !slices.Contains(moved, y-before) {
+				moved = append(moved, y-before)
+			}
+		}
+	}
+	f.rows = rows
+	return moved
+}
+
+// step is one thing that happens, and the rows that it may add.
+func (f *chatFilm) step(name string, rows int, do func()) {
+	f.t.Helper()
+	frozenNowMS += 700
+	do()
+	first, again := f.draw(), f.draw()
+	if !slices.Equal(first, []int{-rows}) || !slices.Equal(again, []int{0}) {
+		f.t.Errorf("%s: the text moved %v rows, then %v, want %d:\n%s", name, first, again, -rows, strings.Join(f.screen, "\n"))
+	}
+}
+
+func (f *chatFilm) shows(what string, want bool) {
+	f.t.Helper()
+	if strings.Contains(strings.Join(f.screen, "\n"), what) != want {
+		f.t.Errorf("%q on the screen: want %t:\n%s", what, want, strings.Join(f.screen, "\n"))
+	}
+}
+
+func chatFilms(t *testing.T, run func(t *testing.T, size [2]uint16, only bool)) {
+	for _, size := range [][2]uint16{{160, 44}, {80, 60}} {
+		for _, only := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%dx%d filter %t", size[0], size[1], only), func(t *testing.T) { run(t, size, only) })
+		}
+	}
+}
+
+// A message takes its place at once and keeps it in every state until the
+// answer; each new thing moves the text once, by its own rows.
+func TestChatMovesOnlyForWhatIsNew(t *testing.T) {
+	bash := &workingTool{name: "Bash", startedAtMS: oracleNow}
+	chatFilms(t, func(t *testing.T, size [2]uint16, only bool) {
+		f := newChatFilm(t, size, only, 0)
+		var ticket sendTicket
+		f.step("send", 4, func() { ticket = beginSend(t, f.app, "question-one", frozenNowMS) })
+		f.step("delivered", 0, func() {
+			f.app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: delivered("one")}, what: "Message", to: "tmt-infra-lead"})
+		})
+		f.step("the turn starts", 0, func() { f.phase(PhaseWorking); f.works("batch", "", nil) })
+		f.shows("working", true)
+		f.step("a note before its message", 0, func() { f.works("batch", "", bash, "note-one") })
+		f.step("the message is committed", 3, func() {
+			f.entries = append(f.entries, f.input("one", "batch", timelineViewer, "Ben", "question-one"))
+			f.read()
+		})
+		f.step("between two tools", 0, func() { f.works("batch", "", nil) })
+		f.step("the second note", 1, func() { f.works("batch", "", bash, "note-two") })
+		f.step("another agent writes", map[bool]int{false: 3, true: 0}[only], func() {
+			f.entries = append(f.entries, f.input("other", "batch", timelineOther, "core-1", "do this too"))
+			f.read()
+		})
+		// Below the other message, the updates have a heading of their own.
+		f.step("the answer as a draft", map[bool]int{false: 3, true: 1}[only], func() { f.works("batch", "the answer-one", nil) })
+		f.step("the turn ends", 0, func() { f.phase(PhaseIdle); f.works("batch", "the answer-one", nil) })
+		// The heading of the answer comes above it, and the answer itself is
+		// the same text on another row; everything before it stays or goes up.
+		frozenNowMS += 700
+		f.answer("batch", "the answer-one\n\nwith more")
+		f.read()
+		for _, moved := range f.draw() {
+			if moved > 0 {
+				t.Errorf("the answer moved the text down by %d:\n%s", moved, strings.Join(f.screen, "\n"))
+			}
+		}
+		f.step("later", 0, func() { f.works("batch", "the answer-one", nil) })
+	})
+}
+
+// What two other agents do moves nothing when the viewer left it out, at the
+// bottom and further up.
+func TestChatStaysWhileOtherAgentsTalk(t *testing.T) {
+	for _, size := range [][2]uint16{{160, 44}, {80, 60}} {
+		for _, back := range []int{0, 12} {
+			t.Run(fmt.Sprintf("%dx%d back %d", size[0], size[1], back), func(t *testing.T) {
+				f := newChatFilm(t, size, true, back)
+				for _, batch := range []string{"one", "two"} {
+					f.step("the turn starts", 0, func() { f.phase(PhaseWorking); f.works(batch, "", nil) })
+					f.step("a draft", 0, func() { f.works(batch, "note-"+batch+" says", nil) })
+					f.step("a note", 0, func() { f.works(batch, "", nil, "note-"+batch) })
+					f.step("their message", 0, func() {
+						f.entries = append(f.entries, f.input(batch, batch, timelineOther, "core-1", "question-"+batch))
+						f.read()
+					})
+					f.step("the last text", 0, func() { f.works(batch, "the answer-"+batch, nil) })
+					f.step("the turn ends", 0, func() { f.phase(PhaseIdle); f.works(batch, "the answer-"+batch, nil) })
+					f.step("their answer", 0, func() { f.answer(batch, "the answer-"+batch); f.read() })
+					f.shows("the answer-"+batch, false)
+				}
+				f.shows("4 hidden", true)
+			})
+		}
+	}
+}
+
+// The reader further up keeps the row, whatever comes below.
+func TestChatFurtherUpStays(t *testing.T) {
+	chatFilms(t, func(t *testing.T, size [2]uint16, only bool) {
+		f := newChatFilm(t, size, only, 25)
+		f.step("their turn", 0, func() {
+			f.phase(PhaseWorking)
+			f.entries = append(f.entries, f.input("one", "batch", timelineOther, "core-1", "question-one"))
+			f.read()
+			f.works("batch", "the answer-one", nil, "note-one")
+		})
+		f.step("their answer", 0, func() { f.phase(PhaseIdle); f.answer("batch", "the answer-one"); f.read(); f.works("batch", "", nil) })
+	})
+}
+
+// Two messages wait while the agent works for another agent. They keep their
+// order, their place and their cards when Core commits all three at once.
+func TestChatKeepsTwoMessagesForABusyAgent(t *testing.T) {
+	bash := &workingTool{name: "Bash", startedAtMS: oracleNow}
+	chatFilms(t, func(t *testing.T, size [2]uint16, only bool) {
+		f := newChatFilm(t, size, only, 0)
+		f.step("another agent's turn", 0, func() { f.phase(PhaseWorking); f.works("batch", "", bash) })
+		for _, name := range []string{"one", "two"} {
+			var ticket sendTicket
+			f.step("send "+name, 4, func() { ticket = beginSend(t, f.app, "question-"+name, frozenNowMS) })
+			f.step("delivered "+name, 0, func() {
+				f.app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: delivered(name)}, what: "Message", to: "tmt-infra-lead"})
+			})
+		}
+		order := func() {
+			t.Helper()
+			one, two := f.rows["question-one"], f.rows["question-two"]
+			if one == 0 || two != one+4 {
+				t.Errorf("the two messages are at rows %d and %d:\n%s", one, two, strings.Join(f.screen, "\n"))
+			}
+		}
+		order()
+		// The other agent's message was there first and goes above both.
+		frozenNowMS += 700
+		f.entries = append(f.entries, f.input("other", "batch", timelineOther, "core-1", "do this first"),
+			f.input("one", "batch", timelineViewer, "Ben", "question-one"), f.input("two", "batch", timelineViewer, "Ben", "question-two"))
+		f.read()
+		for _, moved := range f.draw() {
+			if moved > 0 || only && moved != 0 {
+				t.Errorf("the commit moved the text by %d:\n%s", moved, strings.Join(f.screen, "\n"))
+			}
+		}
+		order()
+		f.step("a note", 3, func() { f.works("batch", "", bash, "note-one") })
+		order()
+	})
+}

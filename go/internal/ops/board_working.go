@@ -171,7 +171,8 @@ type workingBoundary struct {
 	request  string
 }
 
-func (s *convSession) splitUpdates(at workingBoundary) {
+// of is the batch that begins there, whose own notes stay below it.
+func (s *convSession) splitUpdates(at workingBoundary, of *string) {
 	if s.rendered == nil || len(s.rendered.liveNotes) == 0 || s.working == nil {
 		return
 	}
@@ -179,7 +180,7 @@ func (s *convSession) splitUpdates(at workingBoundary) {
 		s.beforeInput = make(map[string]workingBoundary)
 	}
 	for _, item := range s.working.items {
-		if _, placed := s.beforeInput[item.id]; !placed && slices.Contains(s.rendered.liveNotes, item.id) {
+		if slices.Contains(s.rendered.liveNotes, item.id) && !(of != nil && sameOptional(item.batch, of)) {
 			s.beforeInput[item.id] = at
 		}
 	}
@@ -206,14 +207,25 @@ func (s *convSession) splitAppendedUpdates(old, next *timelinePage) {
 	}
 	last := old.entries[len(old.entries)-1].id
 	idx := slices.IndexFunc(next.entries, func(e timelineEntry) bool { return e.id == last })
-	if idx < 0 || idx+1 >= len(next.entries) {
+	if idx < 0 {
 		return
 	}
-	e := next.entries[idx+1]
+	appended := next.entries[idx+1:]
+	for len(appended) > 0 && s.leavesOutInput(appended[0]) {
+		appended = appended[1:]
+	}
+	if len(appended) == 0 {
+		return
+	}
+	e := appended[0]
 	if e.kind != timelineInputKind || slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.pending() || send.requestIs(e.input.request) }) {
 		return
 	}
-	s.splitUpdates(workingBoundary{request: e.input.request})
+	of := e.batch
+	if slices.ContainsFunc(old.entries, inBatch(of)) {
+		of = nil // it joined a turn that runs
+	}
+	s.splitUpdates(workingBoundary{request: e.input.request}, of)
 }
 
 func (s *convSession) paintBeforeInput(p *convPaint, at workingBoundary) bool {
@@ -249,7 +261,7 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	}
 	var notes []workingItem
 	for _, item := range s.working.items {
-		if p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
+		if s.leavesOutNote(p.turns, item) || p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
 			continue
 		}
 		if p.paintedNotes == nil {
@@ -262,7 +274,10 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 		notes = append(notes, item)
 	}
 	live := batch == nil && before == (workingBoundary{})
-	if live && s.draft != "" {
+	// The text being written comes on top of the tail: it takes no note away
+	// that would return with the answer.
+	settled := len(notes)
+	if live && s.draft != "" && !p.turns.leavesOutDraft() {
 		// Text the agent has written since its last step. It becomes an update
 		// or its answer; until then it is shown as what it is.
 		notes = append(notes, workingItem{id: "draft", text: s.draft})
@@ -270,10 +285,10 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	if len(notes) == 0 {
 		return
 	}
-	p.separate()
+	p.gap()
 	start := 0
 	if !s.allUpdates {
-		start = max(0, len(notes)-workingNotesShown)
+		start = max(0, settled-workingNotesShown)
 	}
 	anchor := "updates live"
 	title := "Updates"
@@ -295,10 +310,10 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	if len(notes) > 1 {
 		label += "  " + itoa(len(notes))
 	}
-	if len(notes) > workingNotesShown {
+	if settled > workingNotesShown {
 		label = "▾ " + label + "   Fold"
 		if start > 0 {
-			label = "▸ " + title + "  ·  latest " + itoa(workingNotesShown) + " of " + itoa(len(notes)) + "   Show all"
+			label = "▸ " + title + "  ·  latest " + itoa(workingNotesShown) + " of " + itoa(settled) + "   Show all"
 		}
 		p.updateRows = append(p.updateRows, len(p.lines))
 	}
@@ -485,6 +500,7 @@ func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
 		}
 		session.working = view
 		if items {
+			session.awaitInputs()
 			for id := range session.beforeInput {
 				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
 					delete(session.beforeInput, id)
@@ -502,7 +518,8 @@ func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
 }
 
 // workingDraft shows the text being written only during a turn: when the
-// turn ends that text is the answer, which the transcript brings itself.
+// turn ends that text is the answer, which the transcript brings itself and
+// which takes the draft's place.
 func (a *boardApp) workingDraft(id string, view *workingView) {
 	draft := ""
 	if snapshot := a.snapshot(); snapshot != nil && view.available {
@@ -511,9 +528,13 @@ func (a *boardApp) workingDraft(id string, view *workingView) {
 		}
 	}
 	for key, session := range a.conversation.sessions {
-		if key.agent == id && session.draft != draft {
-			session.draft, session.stale = draft, true
+		if key.agent != id {
+			continue
 		}
+		if shown := session.draftOf(view, draft, nowMS()); session.draft != shown {
+			session.draft, session.stale = shown, true
+		}
+		session.settleDraft()
 	}
 }
 
@@ -762,6 +783,7 @@ func (a *boardApp) toggleUpdates(y *uint16) bool {
 		session.resumeUpdates = false
 	}
 	session.allUpdates = !session.allUpdates
+	session.giveBack()
 	session.stale = true
 	c.selection = nil
 	c.progressHit = nil
