@@ -1,7 +1,8 @@
-import { createContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { createContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ACTIVITY_READ_INTERVAL_MS } from './ask-attempt.js';
 import { ReadRefusedError, SessionEndedError } from './ask-remote.js';
-import type { AgentDestination, AgentDirectoryObservation } from './live-ask.js';
+import type { AskBinding } from './ask-panel.js';
+import type { AgentDestination } from './live-ask.js';
 
 /** What a composer knows about the agents it can ask. `ready` with no agents is a real answer;
  * `loading` and `failed` are not, and the composer must not offer an Ask for either. A failure
@@ -111,23 +112,17 @@ const directoryStore = (source: DirectorySource) => {
 const noSubscription = () => () => {};
 const loading = () => LOADING;
 
-/** `shown` false: the list is read ahead for later, and its answer draws nothing here.
- *
- * Discovery belongs to the binding. A new binding (Reconnect replaced the Ask facade) has its own
+/** Discovery belongs to the binding. A new binding (Reconnect replaced the Ask facade) has its own
  * store, which shows `loading` in the same render, so no list from the old binding can enable an
  * Ask. Composers of one binding share its read (#7087). */
-export function useAgentDirectory(
-  binding: DirectorySource | undefined,
-  shown = true,
-): {
+export function useAgentDirectory(binding: DirectorySource | undefined): {
   directory: AgentDirectory;
   retry(): void;
 } {
   const store = binding ? directoryStore(binding) : undefined;
-  const watched = shown ? store : undefined;
-  const snapshot = watched?.snapshot ?? loading;
-  const directory = useSyncExternalStore(watched?.subscribe ?? noSubscription, snapshot, snapshot);
-  useEffect(() => store?.mounted(), [store, shown]);
+  const snapshot = store?.snapshot ?? loading;
+  const directory = useSyncExternalStore(store?.subscribe ?? noSubscription, snapshot, snapshot);
+  useEffect(() => store?.mounted(), [store]);
   return { directory, retry: () => store?.retry() };
 }
 
@@ -144,11 +139,12 @@ export const AgentPresentation = createContext<readonly AgentDestination[]>([]);
 /** Page/binding, admission and new-operation changes invalidate the previous read immediately.
  * No polling, retained driver history, recovery or Ask admission occurs here. */
 export function useAgentPresentation(
-  binding: { observeDestinations?(): Promise<AgentDirectoryObservation> } | undefined,
+  binding: Pick<AskBinding, 'observeDestinations'> | undefined,
   page: string,
   admitted: boolean,
   operations: string,
 ): readonly AgentDestination[] {
+  const previous = useRef<{ page: string; operations: string } | undefined>(undefined);
   const [settled, setSettled] = useState<{
     binding: unknown;
     page: string;
@@ -170,7 +166,9 @@ export function useAgentPresentation(
     const settle = (agents: AgentDestination[]) => {
       if (active) setSettled({ binding, page, operations, agents });
     };
-    void binding.observeDestinations().then(
+    const changed = previous.current?.page === page && previous.current.operations !== operations;
+    previous.current = { page, operations };
+    void binding.observeDestinations(changed ? undefined : 'presentation').then(
       (observation) => settle(observation.kind === 'ready' ? observation.destinations : []),
       () => settle([]),
     );

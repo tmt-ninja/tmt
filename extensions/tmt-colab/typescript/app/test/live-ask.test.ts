@@ -6,7 +6,12 @@ import { DirectoryStore } from '../src/agent-directory.js';
 import { decodeAsk } from '../src/ask-records.js';
 import type { CommentContext } from '../src/thread-store.js';
 import { LiveAsk, pageAsks, type LiveAskOptions } from '../src/live-ask.js';
-import { ReadRefusedError, SessionEndedError, SessionEvictedError } from '../src/ask-remote.js';
+import {
+  ReadRefusedError,
+  SessionEndedError,
+  SessionEvictedError,
+  sessionAgentList,
+} from '../src/ask-remote.js';
 import { destination, id, pageLink, RemoteDouble } from './ask-fixtures.js';
 const records = new Map<string, unknown>();
 vi.mock('../src/storage.js', () => ({
@@ -388,6 +393,65 @@ it('unavailable recipients and rejected status admission never enter the Remote 
   expect(superseded.own).toEqual({});
   superseded.ask.close();
 });
+it('page presence shares session rows but never admits Ask or hides a manual recheck', async () => {
+  const first = await fixture();
+  const next = await fixture();
+  const rows = await first.remote.listAgents();
+  const read = vi.fn(async () => rows);
+  const list = sessionAgentList(read, () => true);
+  first.remote.listAgents = next.remote.listAgents = list;
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    const shown = () => next.ask.observeDestinations('presentation');
+    expect(await first.ask.observeDestinations('presentation')).toMatchObject({ kind: 'ready' });
+    clock.mockReturnValue(2999);
+    expect(await shown()).toMatchObject({ kind: 'ready', destinations: [{ presence: 'active' }] });
+    expect(read).toHaveBeenCalledTimes(1);
+    await expect(next.ask.prepare(next.input)).rejects.toThrow();
+    clock.mockReturnValue(3000);
+    await shown();
+    expect(read).toHaveBeenCalledTimes(2);
+    read.mockResolvedValueOnce([]);
+    expect(await next.ask.observeDestinations()).toMatchObject({ kind: 'ready', destinations: [] });
+    expect(await shown()).toMatchObject({ kind: 'ready', destinations: [] });
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(await next.ask.destinations()).toHaveLength(1);
+    expect(read).toHaveBeenCalledTimes(4);
+    next.deny();
+    await expect(shown()).rejects.toThrow('Denied');
+  } finally {
+    clock.mockRestore();
+    first.ask.close();
+    next.ask.close();
+  }
+});
+
+it('a session shares pending reads and rejects its late answer after replacement', async () => {
+  let current = true;
+  const rows = await new RemoteDouble().listAgents();
+  let finish!: () => void;
+  const read = vi.fn(
+    () =>
+      new Promise<typeof rows>((resolve) => {
+        finish = () => resolve(rows);
+      }),
+  );
+  const list = sessionAgentList(read, () => current);
+  const one = list('presentation');
+  const two = list();
+  expect(read).toHaveBeenCalledOnce();
+  current = false;
+  finish();
+  await expect(one).rejects.toThrow();
+  await expect(two).rejects.toThrow();
+  await expect(list('presentation')).rejects.toThrow();
+  const replacement = sessionAgentList(
+    async () => [],
+    () => true,
+  );
+  expect(await replacement('presentation')).toEqual([]);
+});
+
 it('Chat joining a pending page presence read becomes ready on that one directory response', async () => {
   const f = await fixture();
   const rows = await f.remote.listAgents();

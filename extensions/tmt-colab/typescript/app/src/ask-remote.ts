@@ -185,7 +185,7 @@ export interface RemoteContext {
 }
 export interface RemoteClient {
   context(): Promise<RemoteContext>;
-  listAgents(): Promise<RemoteAgent[]>;
+  listAgents(use?: 'presentation'): Promise<RemoteAgent[]>;
   send(input: SendInput): Promise<SendState>;
   operation(operationId: string): Promise<SendState>;
   result(requestId: string): Promise<ResultState>;
@@ -198,6 +198,34 @@ export interface RemoteClient {
   /** Core answers each send once; a repeat is refused with `TERMINAL_SEND_NOT_OPEN`. */
   answerTerminalSend?(sendId: string, allow: boolean): Promise<TerminalSend>;
 }
+/** The mounted session owns one read across all its pages. Only passive display can reuse
+ * completed rows. A fresh request supersedes them even when the request fails. */
+export function sessionAgentList(
+  read: () => Promise<RemoteAgent[]>,
+  current: () => boolean,
+): RemoteClient['listAgents'] {
+  let recent: { rows: RemoteAgent[]; at: number } | undefined;
+  let pending: Promise<RemoteAgent[]> | undefined;
+  return async (use) => {
+    requireValue(current());
+    if (use === 'presentation' && recent && performance.now() - recent.at < 3000)
+      return recent.rows;
+    if (!pending) {
+      recent = undefined;
+      pending = read()
+        .then((rows) => {
+          requireValue(current());
+          recent = { rows, at: performance.now() };
+          return rows;
+        })
+        .finally(() => {
+          pending = undefined;
+        });
+    }
+    return pending;
+  };
+}
+
 /** The served Remote SDK owns credentials, sequence and response verification.
  * Colab consumes its public helper; it never signs raw Remote envelopes. */
 export interface OperationsSdk {

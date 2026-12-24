@@ -1,6 +1,6 @@
 import { readReadingDetails, readWorkActivity, readWorkFacts } from './reading-details.js';
 import { RemotePresence } from './remote-presence.js';
-import { createRemoteClient, type RemoteClient } from './ask-remote.js';
+import { createRemoteClient, sessionAgentList, type RemoteClient } from './ask-remote.js';
 import {
   ManagementClient,
   ManagementError,
@@ -166,7 +166,10 @@ export async function mountedTransport(
       const port = await createRemoteClient(mount, undefined, registration.remoteSession);
       remote = {
         context: () => owned(() => port.context()),
-        listAgents: () => owned(() => port.listAgents()),
+        listAgents: sessionAgentList(
+          () => port.listAgents(),
+          () => !lifetime.signal.aborted && current.remote === remote && !replacement,
+        ),
         send: (input) => owned(() => port.send(input)),
         operation: (id) => owned(() => port.operation(id)),
         result: (id) => owned(() => port.result(id)),

@@ -710,8 +710,8 @@ export function useBlockEditing(
   }>();
   const mentionRef = useRef(mentionAt);
   mentionRef.current = mentionAt;
-  // Only the open menu shows the agents, so their list draws the page only then.
-  const { directory } = useAgentDirectory(agentSource, !!mentionAt);
+  // Opening a block page alone needs no Ask admission for the closed @ menu.
+  const { directory } = useAgentDirectory(mentionAt && !mentionAt.topic ? agentSource : undefined);
   const agents = useMemo(
     () => [
       ...(creator ? [creator] : []),

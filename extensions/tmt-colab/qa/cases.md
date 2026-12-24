@@ -662,6 +662,22 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Document tabs
 
+### QA-067 Switch pages without exhausting the device's call budget
+
+- **Kind:** performance
+- **Severity:** high
+- **Steps:**
+  1. In one paired browser window, open two block pages and two HTML pages as Colab tabs. Include
+     a page with 600 blocks and an HTML page using the built-in design system.
+  2. Switch tabs once a second for a minute, then three times a second for a minute. Repeat with
+     two windows on the same device. Count signed calls to `/append` across both windows.
+  3. Open another page by its address. Start an agent, open Agents, stop the agent and choose
+     Recheck status.
+- **Expected:** Every page opens. The device stays below 120 calls per minute. Agents shows the
+  running agent and Recheck shows it offline. No reload or new pairing is needed.
+- **Automated by:** `acceptance/agent-status.spec.ts` covers switching and agent changes.
+- **Origin:** #9123
+
 ### QA-050 Switch between tabs while pages load slowly
 
 - **Kind:** functional
