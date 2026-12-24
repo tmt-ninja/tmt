@@ -2732,6 +2732,7 @@ p.question-history,
   flex-wrap: wrap;
   align-items: end;
   gap: var(--tmt-ui-space-s);
+  margin-block: var(--tmt-ui-space-m) var(--tmt-ui-space-s);
 }
 .page-shared {
   display: flex;

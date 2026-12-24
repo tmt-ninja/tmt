@@ -127,6 +127,7 @@ export const text = {
     listClosed: 'Only the page’s owner sees this list.',
     opening: 'Opening shared page…',
     openingBody: 'Checking your link and loading the page.',
+    tab: 'Shared page · tmt',
     viewing: 'View only',
     notSaved: 'Not saved yet',
     disk: 'The computer that has this page has no room to store it. What you typed is kept here and sent again.',

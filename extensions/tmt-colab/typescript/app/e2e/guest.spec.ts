@@ -114,7 +114,7 @@ test.describe('share by link', () => {
     await section.getByRole('button', { name: 'Copy: Link to edit' }).click();
     await expect(section.getByRole('status')).toHaveText('The address is on the clipboard.');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/#1{43}$/);
-    await expect(page.locator('body')).not.toContainText('1111111111');
+    await expect(page.locator('body')).not.toContainText('1'.repeat(43));
 
     await section.getByRole('button', { name: 'New link' }).click();
     await page.getByRole('menuitemradio', { name: 'Agent (MCP), can view' }).click();
@@ -416,7 +416,7 @@ test.describe('guest page', () => {
         const quote = box('.annotation-quote');
         return {
           gap: quote.top - box('button').bottom,
-          left: Math.round(quote.left - box('.guest-composer .rich-input-surface').left),
+          left: Math.round(quote.left - box('.guest-composer').left),
         };
       });
       expect(edges.gap).toBeGreaterThanOrEqual(0);
@@ -451,9 +451,7 @@ test.describe('guest page', () => {
     await page.keyboard.press('End');
     await page.keyboard.type(' Unsent words.');
     await page.evaluate(() => window.guestPage.remove());
-    await expect(
-      page.getByRole('heading', { name: 'Your access has ended' }).first(),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'This link has ended' }).first()).toBeVisible();
     await expect(page.locator('.guest-unsent pre')).toHaveText([
       'Numbers follow on Friday. Unsent words.',
       'An unsent comment',

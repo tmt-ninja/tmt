@@ -134,6 +134,9 @@
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-caption-size);
 }
+.guest-name button {
+  font-size: inherit;
+}
 .guest-unsent pre {
   max-height: 40dvh;
   margin: 8px 0 0;
