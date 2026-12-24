@@ -336,6 +336,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.pageStoreStopped() {
 			status["pageStoreStopped"] = true
 		}
+		if sharingBuilt {
+			status["sharing"] = true
+		}
 		respond(w, 200, status)
 		return
 	}

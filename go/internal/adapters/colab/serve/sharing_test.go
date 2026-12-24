@@ -378,3 +378,10 @@ func TestMoreTextThanOneChangeHoldsComesHomeInANewPage(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestABuildThatSharesSaysSo(t *testing.T) {
+	f := typedFixture(t)
+	if raw := f.request(t, "GET", "/api/serve-release", nil, device(t, 4), 200); !strings.Contains(string(raw), `"sharing":true`) {
+		t.Fatal(string(raw))
+	}
+}
