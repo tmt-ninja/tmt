@@ -221,7 +221,13 @@ Object.assign(window, { shareCalls });
 const shareAddresses = (addresses: readonly ShareAddress[]) =>
   (shareState = { ...shareState, shared: { ...shareState.shared!, addresses } });
 const sharePort: SharePort = {
-  read: async () => shareState,
+  read: async () => {
+    const now = shareState;
+    // It answers from the second time on.
+    if (shares === 'away' && now.shared)
+      shareState = { ...now, shared: { ...now.shared, reachable: true } };
+    return now;
+  },
   start: async (_page, workspace) => {
     shareCalls.push(`start ${workspace}`);
     if (shares === 'refused') throw new ShareRefused();

@@ -106,6 +106,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       if (!signal.aborted) setBusy(false);
     }
   }
+  const again = () => void run(() => port.read(pageId, life.current!.signal));
   const copy = (address: ShareAddress) =>
     run(async () => {
       const url = await port.copy(pageId, address.id);
@@ -137,12 +138,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       <h3 id={heading}>{text.share.heading}</h3>
       {error && <p role="alert">{error}</p>}
       {!view && error && (
-        <button
-          onClick={() => {
-            setError('');
-            void read(life.current!.signal);
-          }}
-        >
+        <button disabled={busy} onClick={again}>
           {text.share.again}
         </button>
       )}
@@ -215,7 +211,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
                 : text.share.closed(shared.workspace)}
           </p>
           {!shared.reachable && (
-            <button disabled={busy} onClick={() => void read(life.current!.signal)}>
+            <button disabled={busy} onClick={again}>
               {text.share.again}
             </button>
           )}

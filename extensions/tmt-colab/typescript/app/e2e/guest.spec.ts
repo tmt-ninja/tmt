@@ -223,6 +223,10 @@ test.describe('share by link', () => {
     await expect(links(page)).toContainText('--keep-local');
     await expect(links(page).getByRole('button', { name: 'Stop sharing…' })).toBeDisabled();
     await expect(links(page).getByRole('button', { name: 'End: Link to edit' })).toBeDisabled();
+    await links(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(links(page).getByRole('button', { name: 'Stop sharing…' })).toBeEnabled();
+    // The button is gone, and the focus stays in the dialog, so that Escape closes it.
+    await expect(links(page)).toBeFocused();
     await shares(page, 'closed');
     await expect(links(page)).toContainText('The shared page is still in Home.');
     await expect(links(page).getByRole('button', { name: 'Stop sharing…' })).toBeEnabled();
