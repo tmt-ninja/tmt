@@ -148,8 +148,12 @@ func TestAPersonPicksTheFullerWorkspaceWithoutFlags(t *testing.T) {
 		w.tmux("send-keys", "-t", "=0:0", "Enter")
 		step("(most complete)", "Enter")
 		step("22 members will start", "Enter")
-		step("exit=0", "")
+		step("\nexit=", "")
 		shown := screen()
+		// The anchor never had an agent. A save that holds it says so with exit 1.
+		if want := map[bool]string{true: "\nexit=1", false: "\nexit=0"}[strings.Contains(shown, "anchor (tmux)")]; !strings.Contains(shown, want) {
+			t.Errorf("the restore did not end with %q", want)
+		}
 		t.Logf("the person saw:\n%s", shown)
 		for _, want := range []string{"37 panes  (most complete)", "1  everybody, each where they were", "you are here", "member-00: resumed"} {
 			if !strings.Contains(shown, want) {

@@ -101,7 +101,7 @@
 }
 
 /* The panel: Chat and comments as tabs, beside the rail. From 761 to 1279px it lies over the page
-   and the end of its bar, so it stands level with the bar and after it; floating layers, which come
+   beside its bar, so it stands level with the bar and after it; floating layers, which come
    later still, open over both. */
 .tmt-side-panel {
   position: fixed;
@@ -226,6 +226,15 @@
 @media (min-width: 1280px) {
   .tmt-ui-shell[data-side-rail][data-side-panel] {
     padding-inline-end: calc(var(--tmt-side-panel-end) + var(--tmt-ui-side-panel-width));
+  }
+}
+/* Narrower the panel lies over the page, not over its bar: the bar's tabs and actions end before it
+   and stay in reach. */
+@media (min-width: 761px) and (max-width: 1279px) {
+  .tmt-ui-shell[data-side-rail][data-side-panel] > .tmt-ui-shell-content > .tmt-ui-shell-bar {
+    padding-inline-end: calc(
+      var(--tmt-side-panel-end) - var(--tmt-ui-side-rail-width) + var(--tmt-ui-side-panel-width)
+    );
   }
 }
 /* Notifications stand toward the page, clear of the rail, so they never cover the page tools. */
@@ -375,6 +384,16 @@
 @container tmt-ds-scope (min-width: 1280px) {
   [data-tmt-ds-scope] .tmt-ui-shell[data-side-rail][data-side-panel] {
     padding-inline-end: calc(var(--tmt-side-panel-end) + var(--tmt-ui-side-panel-width));
+  }
+}
+@container tmt-ds-scope (min-width: 761px) and (max-width: 1279px) {
+  [data-tmt-ds-scope]
+    .tmt-ui-shell[data-side-rail][data-side-panel]
+    > .tmt-ui-shell-content
+    > .tmt-ui-shell-bar {
+    padding-inline-end: calc(
+      var(--tmt-side-panel-end) - var(--tmt-ui-side-rail-width) + var(--tmt-ui-side-panel-width)
+    );
   }
 }
 @container tmt-ds-scope (max-width: 760px) {

@@ -172,10 +172,11 @@ Historical IDs are correspondence keys, never live targets. Floating panes (tmux
 are set aside by `parse_saved_layout` before the strict tiled checks; restore applies
 the tiled tree only and reports each float skipped.
 
-The built-in tmux adapter owns a finite creation budget (20 s plus 0.5 s per pane, at
-most two minutes, set by the CLI) and native server-incarnation fencing. `inspect_live`
-classifies each live session once (already open, fresh
-default, or in use) and the planner turns that into skip, merge into the fresh session, or
+The built-in tmux adapter bounds each command (`WorkspaceRestoreTimeout`), never the whole
+restore, and owns native server-incarnation fencing. Creating a session, window or pane marks it in
+the same tmux call, so a restore that ends anywhere is found again. `inspect_live`
+classifies each live session once (already open, unfinished, fresh
+default, or in use) and the planner turns that into skip, complete, merge into the fresh session, or
 create beside it; `openSession` says which saved sessions are open, and those keep their windows
 and panes. Every refusal names its cause and next step; none is a bare "evidence" error.
 New sessions use only returned native IDs;
@@ -199,7 +200,8 @@ remain refused unchanged.
 The command prints one created/skipped/partial summary, or one version 1 JSON
 result with session actions, recorded/native window and pane mappings, failures
 and retained bootstrap IDs. Partial failure returns exit 1, retains created
-resources and goes on with the next session unless the server is lost; reruns skip open sessions.
+resources and goes on with the next pane, window or session unless the server is lost; reruns skip open
+sessions and complete unfinished ones. See [time and interruption](../../../../contracts/workspace-v1.md#time-and-interruption).
 
 A session containing only windows already created by this invocation needs a
 bootstrap `/bin/sh -i` shell. Its exact startup command is rechecked, and it may
@@ -207,7 +209,7 @@ be removed only after all required links succeed and fresh native PID/start, pan
 ordinary-shell and foreground evidence agree.
 A server-side guard also requires the same server/pane/PID, an unattached session,
 one unshared bootstrap pane, another linked window and no TMT runtime markers.
-Failed linking retains and reports the bootstrap and leaves the session part restored.
+Failed linking retains and reports the bootstrap and leaves the session unfinished; the next restore completes it.
 A refused or unprovable removal after every link succeeded (a client attached to the
 session, a user hook that split its window, a changed shell) keeps the bootstrap, leaves
 the session `created` and whole, sets `retainedBootstrap` and `retainedReason` (the
@@ -221,10 +223,8 @@ No pre-existing pane, window or session is removed or overwritten.
 that tmux saved, run the same layout phase,
 then starts eligible panes through this executable's ordinary `tmt resume -- <name>`
 or generic external dispatch with the recorded literal TMT argv. Core adds no
-provider launch path or board grammar. A pane is revived when its window belongs to at
-least one session restored whole (`created` or `merged`); a pane whose sessions are all
-`partial` or `not_attempted` waits as `skipped (session "<name>" incomplete)`, so one
-refused session never holds back the others. A member of an already open session that does
+provider launch path or board grammar. A pane that opened is revived, whatever else failed
+in its session; a member whose pane did not open is `needs_you` with its command. A member of an already open session that does
 not run is started only in its own pane from an earlier restore (`@tmt.workspace-pane`),
 proven idle by `IdlePane`. Shared panes and repeated identities start at most once.
 

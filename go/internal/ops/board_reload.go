@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -27,6 +28,12 @@ const (
 	reloadIdle = time.Second
 	// reloadWaiting starts the note a held reload shows (boardApp.reloadWaiting).
 	reloadWaiting = "reload waiting"
+	// A second upgrade can be under way when the board ends: the restart waits
+	// this long for a launcher that runs.
+	reloadRestart = 10 * time.Second
+	// carriedField names the newest field of the resume. A program without
+	// this word is older and would lose what the newer fields carry.
+	carriedField = "terminalSettings"
 )
 
 // reloadedNotice is shown by the board a reload started.
@@ -130,13 +137,21 @@ type reloadWatch struct {
 	now bool
 	// uncarried: the Talk drafts could not be written for the next process.
 	uncarried bool
+	// older: the program that a due reload starts does not know the drafts and
+	// the terminal's modes; judged is the file that this was read from.
+	older  bool
+	judged *reloadFingerprint
+	// restartFor bounds the wait for a launcher that runs; drafts: the resume
+	// has some.
+	restartFor time.Duration
+	drafts     bool
 	// noted: the reload became due since the last frame.
 	noted bool
 }
 
 func startReloadWatch(argv []string, nowMS uint64) reloadWatch {
 	launcher := resolveLauncher(argv, invoke.Getenv("PATH"))
-	watch := reloadWatch{launcher: launcher, startedMS: nowMS, idle: reloadIdle, directory: reloadDirectory()}
+	watch := reloadWatch{launcher: launcher, startedMS: nowMS, idle: reloadIdle, directory: reloadDirectory(), restartFor: reloadRestart}
 	if launcher != nil {
 		watch.baseline = launcher.fingerprint()
 	}
@@ -163,6 +178,40 @@ func (w *reloadWatch) poll(now time.Time) bool {
 	}
 	w.noted = w.reason != reloadNone
 	return w.noted
+}
+
+// judge reads, again after each change, whether the program that a due
+// reload starts is an older one.
+func (w *reloadWatch) judge(now time.Time) {
+	if !w.pending() || w.judged != nil && now.Sub(w.checked) < reloadCheckEvery {
+		return
+	}
+	w.checked = now
+	if current := w.launcher.fingerprint(); current != nil && (w.judged == nil || *w.judged != *current) {
+		w.judged, w.older = current, !fileContains(current.target, carriedField)
+	}
+}
+
+// fileContains reads path in parts; false when it cannot be read.
+func fileContains(path, word string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	buffer, kept := make([]byte, 1<<20), 0
+	for {
+		n, err := file.Read(buffer[kept:])
+		if bytes.Contains(buffer[:kept+n], []byte(word)) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		end := kept + n
+		kept = min(end, len(word)-1)
+		copy(buffer, buffer[end-kept:end])
+	}
 }
 
 // takeNoted is true once after a reload became due.
@@ -193,10 +242,11 @@ func (w *reloadWatch) requested() bool {
 // drafts would be lost with it.
 func (w *reloadWatch) carry(resume *boardResume, nowMS uint64) bool {
 	err := errors.New("There is no cache directory.")
+	w.drafts = len(resume.drafts) != 0
 	if w.directory != "" {
 		err = resume.write(w.directory, os.Getpid(), nowMS)
 	}
-	return err == nil || len(resume.drafts) == 0
+	return err == nil || !w.drafts
 }
 
 // restart replaces the process, which reads what carry wrote; it returns
@@ -205,11 +255,22 @@ func (w *reloadWatch) restart(exec func(*reloadLauncher) error) *SquadError {
 	if w.launcher == nil {
 		return newError("SQUAD_RELOAD_FAILED", "The board has no command to restart.")
 	}
+	started := time.Now()
 	err := exec(w.launcher)
-	if w.directory != "" {
-		_ = os.Remove(resumePath(w.directory, os.Getpid()))
+	for err != nil && time.Since(started) < w.restartFor {
+		time.Sleep(100 * time.Millisecond)
+		err = exec(w.launcher)
 	}
-	return newError("SQUAD_RELOAD_FAILED", "The board could not restart ("+w.launcher.program+"): "+rustIOError(err))
+	kept := ""
+	if w.directory != "" {
+		path := resumePath(w.directory, os.Getpid())
+		if _, missing := os.Stat(path); w.drafts && missing == nil {
+			kept = ". Your unsent messages are in " + path
+		} else {
+			_ = os.Remove(path)
+		}
+	}
+	return newError("SQUAD_RELOAD_FAILED", "The board could not restart ("+w.launcher.program+"): "+rustIOError(err)+kept)
 }
 
 // execLauncher replaces this process with the launcher, as Command::exec:

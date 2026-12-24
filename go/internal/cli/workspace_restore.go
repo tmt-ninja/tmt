@@ -132,6 +132,7 @@ type restoreDocument struct {
 	Fallbacks  []workspace.RestoreFallback      `json:"fallbacks"`
 	Failures   []string                         `json:"failures"`
 	Revival    *[]workspace.RestoreOmission     `json:"revival,omitempty"`
+	Stopped    bool                             `json:"stopped,omitempty"`
 	Truncated  bool                             `json:"truncated,omitempty"`
 	Report     json.RawMessage                  `json:"report,omitempty"`
 }
@@ -147,6 +148,9 @@ func (r workspaceRestoreReport) JSON() any {
 }
 func (r workspaceRestoreReport) HumanStream() output.Stream { return output.Stdout }
 func (r workspaceRestoreReport) ExitStatus() int {
+	if r.Stopped {
+		return restoreStopped
+	}
 	if r.Status == "partial" {
 		return 1
 	}
@@ -169,6 +173,9 @@ func (r workspaceRestoreReport) Human(w io.Writer) error {
 	}
 	if n := counts["merged-beside"]; n != 0 {
 		fmt.Fprintf(&text, ", %d added to the fresh default session", n)
+	}
+	if n := counts["completed"] + counts["completed-beside"]; n != 0 {
+		fmt.Fprintf(&text, ", %d completed that an earlier restore had left unfinished", n)
 	}
 	fmt.Fprintf(&text, ", %d already open", counts["skip_existing"])
 	if r.Status == "partial" {
@@ -210,6 +217,9 @@ func (r workspaceRestoreReport) Human(w io.Writer) error {
 	if r.Status == "partial" && r.Report != nil {
 		fmt.Fprintf(&text, "  Full report: %s\n", *r.Report)
 	}
+	if r.Stopped && r.named == nil {
+		text.WriteString(restoreStoppedText)
+	}
 	_, err := io.WriteString(w, text.String())
 	return err
 }
@@ -230,6 +240,11 @@ func (app application) restorePrepared(ctx context.Context, root home.Root, inv 
 	if err != nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
+	ctx, end, failure := beginRestore(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	defer end()
 	var executable string
 	if !inv.has("layout-only") {
 		// Native workspace_restore_command.rs execute: core_executable::selected.
@@ -305,7 +320,7 @@ func (r *workspaceRestoreReport) settle(write func(document any) (string, error)
 	}
 	document := &restoreDocument{Version: r.Version, Socket: r.Socket, Name: r.Name, Generation: r.Generation,
 		Digest: r.Digest, LayoutOnly: r.LayoutOnly, Status: r.Status, Sessions: r.Sessions, Windows: &r.Windows,
-		Panes: &r.Panes, Fallbacks: r.Fallbacks, Failures: r.Failures, Revival: &revival}
+		Panes: &r.Panes, Fallbacks: r.Fallbacks, Failures: r.Failures, Revival: &revival, Stopped: r.Stopped}
 	data, err := restoreJSON(document)
 	if err == nil && len(data) > maxRestoreReportBytes {
 		document.Windows, document.Panes, document.Revival, document.Truncated = nil, nil, nil, true

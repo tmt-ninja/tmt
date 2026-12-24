@@ -31,7 +31,8 @@ export type RichInputCoreProps<Edit extends RichInputEdit> = {
   disabled: boolean;
   edit: Edit;
   onChange(edit: Edit): void;
-  autoFocus?: boolean;
+  /** A stable function decides at the moment the input would take the focus. */
+  autoFocus?: boolean | (() => boolean);
   resetKey?: string | number;
   document: RichInputDocument<Edit>;
   /** The host's surface: a RichInputControl or its own editable markup. */
@@ -64,13 +65,15 @@ function EditingLifetime<Edit extends RichInputEdit>(props: RichInputCoreProps<E
   const current = useRef(props);
   current.current = props;
   const reset = useRef(props.resetKey);
+  const { autoFocus } = props;
   useEffect(() => {
-    if (!props.autoFocus) return;
+    if (!autoFocus) return;
     // Inline editors can mount before Lexical attaches the editable root.
     return editor.registerRootListener((root) => {
-      if (root) editor.focus(() => root.focus({ preventScroll: true }));
+      if (root && (typeof autoFocus !== 'function' || autoFocus()))
+        editor.focus(() => root.focus({ preventScroll: true }));
     });
-  }, [editor, props.autoFocus]);
+  }, [editor, autoFocus]);
   const wasDisabled = useRef(props.disabled);
   useEffect(() => {
     const completed = wasDisabled.current && !props.disabled;

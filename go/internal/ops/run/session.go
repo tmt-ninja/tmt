@@ -110,8 +110,9 @@ func UI(core *ops.Core, options ops.BoardOptions, streams ops.Streams) (int, *op
 	defer tty.leave()
 	board, status, err := terminalSession(core, launch, tty, streams, trace)
 	// A reload keeps the raw mode: in the shell's mode a key typed before the
-	// next board is there could end it or arrive as another key.
-	if board == nil || !board.Restarting() {
+	// next board is there could end it or arrive as another key. An older board
+	// would keep the raw mode for the shell.
+	if board == nil || !board.Restarting() || board.RestartsOlder() {
 		tty.leave()
 	} else {
 		// The next board asks for its own keyboard mode.
@@ -136,6 +137,10 @@ func UI(core *ops.Core, options ops.BoardOptions, streams ops.Streams) (int, *op
 		return 1, unreadErr
 	}
 	if err := board.Restart(); err != nil {
+		if board.Restarting() {
+			// Keys for a member's terminal are no commands for the shell.
+			_ = sys.DropTerminalInput(tty.in)
+		}
 		return 1, err
 	}
 	return status, nil

@@ -97,6 +97,10 @@ type BindingRepo interface {
 	// has not recorded its agent yet.
 	FindStartingLaunch(bindingID core.BindingID, nowMs uint64) (*core.ProcessIncarnation, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
+	// OweStartText marks, in the write that admits a start, that the session
+	// observed on this process has not received its identity text. A start only
+	// staged for a launch changes nothing; that launch's admission owes its text.
+	OweStartText(core.BindingID, core.ProcessIncarnation) error
 	ObserveClaudeLifecycle(ClaudeLifecycleObservation) (bool, error)
 	// RecoverRuntime commits a proved replacement only while the prior
 	// identity, binding and preferred driver still match.

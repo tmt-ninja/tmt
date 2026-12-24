@@ -368,6 +368,11 @@ func TestMain(m *testing.M) {
 	if gate := os.Getenv(noticeWorkerGateEnv); gate != "" {
 		os.Exit(runGatedNoticeCLI(gate, os.Args[1:]))
 	}
+	// slowStartTools installs this binary under the CLI's name. Under that name
+	// it never runs the tests.
+	if filepath.Base(os.Args[0]) == flavor.Binary {
+		os.Exit(runSlowStartHookCLI(os.Getenv(slowStartHookEnv), os.Args[1:]))
+	}
 	// In-package rows read the grammar without parsing first.
 	ensureGrammar()
 	blockPublishedExtensionTransportForTests()
