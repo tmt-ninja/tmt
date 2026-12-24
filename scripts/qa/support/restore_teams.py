@@ -159,7 +159,9 @@ def answered(w, asked):
                 w.type(pane, '')
                 waiting.discard(pane)
         time.sleep(.05)
-    return '\n'.join(w.screen(pane) for pane, _ in asked)
+    said = '\n'.join(w.screen(pane) for pane, _ in asked)
+    w.look(said)
+    return said
 
 
 def together(w):
