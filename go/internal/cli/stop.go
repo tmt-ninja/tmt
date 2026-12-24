@@ -294,6 +294,9 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 			return pty.CloseVerifiedMember(ctx, fence.root, identity, expected)
 		})
 		if err == nil {
+			// A remove that follows must find the terminal gone. Not decisive: the
+			// close was granted.
+			_ = pty.AwaitClosed(ctx, binding)
 			stopped.Pane = "closed"
 			return stopped
 		}

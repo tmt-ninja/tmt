@@ -13,10 +13,13 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -87,7 +90,8 @@ func removeByAPI(t *testing.T) builtinRemoval {
 
 // The board's Close and delete: identity.stop closes the ended member's
 // terminal, so its supervisor is gone when identity.remove follows. That is a
-// lost endpoint, and the remove applies without waiting for a reconcile.
+// lost endpoint, and the remove applies without waiting for a reconcile. A shell
+// that a person opened there after the agent ended goes with the terminal.
 func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -99,31 +103,65 @@ func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 	launcher := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
-	var stopped string
-	remove := removeByAPI(t)
-	result := removeBuiltinOutcomeVia(t, ctx, launcher, flavor.EnvHome, bin, "claude-session-ended",
-		func(ctx context.Context, root home.Root, runInput func(context.Context, []byte, ...string) (int, string)) (string, int, string) {
-			db, err := sql.Open("sqlite", piSnapshotDSN(root))
-			if err != nil {
-				t.Fatal(err)
+	for _, shell := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shell opened there %t", shell), func(t *testing.T) {
+			var stopped string
+			remove := removeByAPI(t)
+			result := removeBuiltinOutcomeVia(t, ctx, launcher, flavor.EnvHome, bin, "claude-session-ended",
+				func(ctx context.Context, root home.Root, runInput func(context.Context, []byte, ...string) (int, string)) (string, int, string) {
+					db, err := sql.Open("sqlite", piSnapshotDSN(root))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var id string
+					err = db.QueryRowContext(ctx, `SELECT id FROM identities WHERE name='Member' AND retired_at_ms IS NULL`).Scan(&id)
+					_ = db.Close()
+					if err != nil {
+						t.Fatalf("member id: %v", err)
+					}
+					if shell {
+						openSlowShell(t, ctx, root)
+					}
+					frame, _ := json.Marshal(map[string]any{"version": 1, "operation": "identity.stop",
+						"input": map[string]any{"identityId": id, "expectedName": "Member", "close": true}})
+					_, stopped = runInput(ctx, append(frame, '\n'), "api")
+					return remove(ctx, root, runInput)
+				})
+			if !strings.Contains(stopped, `"outcome":"already-ended"`) || !strings.Contains(stopped, `"pane":"closed"`) {
+				t.Fatalf("identity.stop = %s", stopped)
 			}
-			var id string
-			err = db.QueryRowContext(ctx, `SELECT id FROM identities WHERE name='Member' AND retired_at_ms IS NULL`).Scan(&id)
-			_ = db.Close()
-			if err != nil {
-				t.Fatalf("member id: %v", err)
+			want := `api=0 {"outcome":"removed","identityId":"<id>","name":"Member"} identities=0 bindings=0 socket=gone`
+			if !strings.Contains(result, want) {
+				t.Fatalf("identity.remove after stop = %s; missing %q", result, want)
 			}
-			frame, _ := json.Marshal(map[string]any{"version": 1, "operation": "identity.stop",
-				"input": map[string]any{"identityId": id, "expectedName": "Member", "close": true}})
-			_, stopped = runInput(ctx, append(frame, '\n'), "api")
-			return remove(ctx, root, runInput)
 		})
-	if !strings.Contains(stopped, `"outcome":"already-ended"`) || !strings.Contains(stopped, `"pane":"closed"`) {
-		t.Fatalf("identity.stop = %s", stopped)
 	}
-	want := `api=0 {"outcome":"removed","identityId":"<id>","name":"Member"} identities=0 bindings=0 socket=gone`
-	if !strings.Contains(result, want) {
-		t.Fatalf("identity.remove after stop = %s; missing %q", result, want)
+}
+
+// openSlowShell opens a person's shell in the ended member's terminal. Its
+// program ignores the hangup, so the closed terminal needs its whole grace to end.
+func openSlowShell(t *testing.T, ctx context.Context, root home.Root) {
+	t.Helper()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	entry := readPrivatePTYEntry(t, ctx, store)
+	ready := filepath.Join(root.Dir, "slow-shell")
+	if _, err := pty.RelaunchTerminal(ctx, root, *entry.identity, *entry.binding, ptyprotocol.RelaunchShell,
+		[]string{"/bin/sh", "-c", `trap '' HUP; : > "$1"; while :; do /bin/sleep 1; done`, "sh", ready}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the shell did not start")
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
 }
 
