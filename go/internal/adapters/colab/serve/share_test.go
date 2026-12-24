@@ -653,6 +653,46 @@ func TestAPageTakesCommentsBeyondWhatItHoldsUncombined(t *testing.T) {
 	}
 }
 
+func TestACommentIsTakenWhileOthersChangeThePage(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	a := must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t)
+	done := make(chan struct{})
+	var editors sync.WaitGroup
+	for e := range 3 {
+		editors.Go(func() {
+			agent := s.visit(a)
+			for n := 0; ; n++ {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				p, err := agent.Read(t.Context())
+				if err == nil {
+					_, _, err = agent.Edit(t.Context(), p.Revision, insert(object{"id": id(6000 + 100*e + n%100), "type": "paragraph", "text": fmt.Sprint(n)}).Edit)
+				}
+				if n < 100 && err != nil {
+					t.Error("edit", n, err)
+				}
+				time.Sleep(20 * time.Millisecond) // agents that work, not a flood
+			}
+		})
+	}
+	agent := s.visit(a)
+	const comments = 60
+	for n := range comments {
+		if err := agent.Comment(t.Context(), id(1000+n), pageops.Written{Block: id(typedBlock), Text: fmt.Sprint("Comment ", n)}); err != nil {
+			t.Error("comment", n, err)
+		}
+	}
+	close(done)
+	editors.Wait()
+	if n := len(s.read(200).Threads); n != comments {
+		t.Fatal(n)
+	}
+}
+
 func TestTheDoorIsAClosedList(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()

@@ -440,6 +440,7 @@ func (s *Server) guestComment(ctx context.Context, who visitor, name, operation 
 		return err
 	}
 	defer clear(w.Seed[:])
+	defer s.pause(who.page)()
 	v, err := s.owner.ReadToWrite(ctx, who.page)
 	if err != nil {
 		return err
