@@ -46,9 +46,13 @@ export function useBlockRange(
   onSelect: ((focus: string, anchor?: string) => boolean) | undefined,
   /** Letters in a block were marked. */
   onLetters?: () => void,
+  /** A drag over blocks ended: the browser took the focus for the letters under it. */
+  onEnd?: (page: Element | null) => void,
 ) {
   const letters = useRef(onLetters);
   letters.current = onLetters;
+  const ended = useRef(onEnd);
+  ended.current = onEnd;
   const select = useRef(onSelect);
   select.current = onSelect;
   /** Where the mouse went down: in a block, or beside the text (no `id`), where the block it is
@@ -102,6 +106,7 @@ export function useBlockRange(
       if (!frame) frame = requestAnimationFrame(scroll);
     };
     const end = () => {
+      if (press.current?.over) ended.current?.(root());
       press.current = undefined;
       cancelAnimationFrame(frame);
       frame = 0;

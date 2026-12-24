@@ -340,6 +340,7 @@ export function LiveStructuredPage({
     hover,
     closeMenu,
     selected,
+    waiting: waitingEditor,
     selectionFocus,
     selectionStill,
     selectionRequest,
@@ -587,6 +588,7 @@ export function LiveStructuredPage({
       onHover={hover}
       onCloseMenu={closeMenu}
       selected={selected}
+      waiting={editable ? waitingEditor : undefined}
       selectionFocus={selectionFocus}
       selectionStill={selectionStill}
       selectionRequest={selectionRequest}

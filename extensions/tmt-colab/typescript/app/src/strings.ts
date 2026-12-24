@@ -253,6 +253,8 @@ export const text = {
     saving: 'Saving your change…',
     pasteTooLarge: (blocks: number) =>
       `That paste would make more than ${blocks} blocks, so it went in as plain text.`,
+    /** The label of the editor that waits while blocks are selected. */
+    typeOver: (blocks: number) => `${blocks} blocks selected. Type to replace them`,
     pasteTooMany: (blocks: number) =>
       `That paste would make more than ${blocks} blocks, so nothing was pasted.`,
     blockFull:

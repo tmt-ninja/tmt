@@ -225,6 +225,8 @@ IDs are never reused. A removed case leaves a gap.
       with a color and a green highlight. Paste them. Copy two blocks and paste them over three
       others, undo once.
   13. With blocks selected press Escape, then Down and Enter.
+  14. With Zhuyin or Pinyin, select three blocks and type a word from its first key, then undo once.
+      Repeat, but press Escape in the middle of the word.
 - **Expected:** Each press moves the caret one drawn line or to the next block, near the same
   horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
   word is composed the arrows belong to the input method. Letters are selected inside one block and
@@ -238,7 +240,7 @@ IDs are never reused. A removed case leaves a gap.
   a text in a closed card is never selected by itself. In step 11 the word ends the selection of the
   blocks and Delete removes none of them; each drag selects whole blocks. In step 12 all of it comes
   back as it was, the cut's notice names what a paste does not bring back, and the pasted blocks take
-  the place of the three. In step 13 the keys go on from the last block. A guest's change that would
+  the place of the three. In step 13 the keys go on from the last block. In step 14 the word takes the place of the blocks, with every key in it; after Escape the blocks are there and still selected. A guest's change that would
   remove the question is refused with the reason and changes nothing.
 
 ### QA-010 Recover from a refused Chat send
