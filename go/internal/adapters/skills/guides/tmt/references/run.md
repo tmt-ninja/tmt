@@ -167,7 +167,7 @@ TMT opened it; a pane you created, or one whose origin is unknown, stays open an
 command says so. `resume`, `mv`, `rm` and `stop` also take the saved identity UUID.
 
 `{{binary}} rm <name>` refuses `AGENT_RUNNING` (exit 5) while the member's recorded agent is
-alive, suspended or unobservable, and removes nothing: run `tmt stop <name>` first. A person on
+alive, suspended or unobservable, and removes nothing: run `{{binary}} stop <name>` first. A person on
 their own terminal is asked once whether to delete the member anyway, which stops nothing; the question
 says where the agent may still run. The same goes for programs in the shell of its terminal, which
 would end with it. An agent or script never gets past the refusal: it hands the printed

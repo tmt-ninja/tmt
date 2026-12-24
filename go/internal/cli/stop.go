@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strings"
 	"time"
 
@@ -272,16 +273,28 @@ func (f *stopAPIFence) mayEnd(name core.Name, programs, seen []string, err error
 
 // keptShellPrograms are the programs in the shell that a person has in a
 // built-in terminal after the member's agent ended there, and what a yes about
-// them covers.
+// them covers. A terminal whose supervisor or socket is gone cannot be closed, so
+// nothing there would end. Any other failed read is an error: what runs there
+// would end unasked.
 func keptShellPrograms(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (programs, seen []string, err error) {
 	if binding.Server.Host != "pty" {
 		return nil, nil, nil
 	}
-	if state, err := pty.ReadTerminalState(ctx, root, identity, binding); err != nil || !state.Shell || state.Ended != nil {
-		return nil, nil, nil // No such shell; the close itself proves the terminal.
-	}
 	read, err := pty.ReadTerminalPrograms(ctx, root, identity, binding)
-	return read.Jobs, read.Seen, err
+	switch {
+	case err != nil:
+		var failure *pty.HostFailure
+		if errors.As(err, &failure) && errors.Is(failure.IO, os.ErrNotExist) {
+			return nil, nil, nil
+		}
+		if probe, _, _ := pty.ProbeMember(ctx, root, binding); probe.State == core.EndpointProbeDead {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	case read.Ended || !read.Kept && !read.Silent:
+		return nil, nil, nil
+	}
+	return read.Jobs, read.Seen, nil
 }
 
 // settleStopped records the end of an agent whose process is proven gone and

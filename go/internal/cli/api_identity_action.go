@@ -75,22 +75,23 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 			if !action.Remove || fault != nil && len(fault.Programs) != 0 { // A remove would end them too.
 				return stopped, fault
 			}
-			return removeStoppedAPI(ctx, root, binder, *identity, binding, result, fault)
+			return removeStoppedAPI(ctx, root, binder, *identity, binding, result, fault, action.Seen)
 		}
 		if action.Anyway != nil {
 			return removeAnywayAPI(ctx, binder, *identity, *action.Anyway, result)
 		}
-		return removeIdentityAPI(ctx, root, binder, *identity, binding, result)
+		return removeIdentityAPI(ctx, root, binder, *identity, binding, result, nil)
 	}
 }
 
 // removeStoppedAPI removes the member right after its stop, in the same call, so
 // that nobody who goes away in between leaves a member that is only stopped. The
 // remove decides by its own proof: it also takes out one whose agent ended
-// although the stop could not say so. A refusal keeps the stop's reason. A member
+// although the stop could not say so. A refusal keeps the stop's reason, unless
+// only the programs in the member's shell are left to ask about. A member
 // that got another terminal or agent meanwhile stays.
 func removeStoppedAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
-	asked *core.Binding, result *identityActionResult, stopFault *api.Fault,
+	asked *core.Binding, result *identityActionResult, stopFault *api.Fault, seen []string,
 ) (any, *api.Fault) {
 	var binding *core.Binding
 	if err := binder.store.Read(ctx, func(tx ports.StoreTx) error {
@@ -104,11 +105,15 @@ func removeStoppedAPI(ctx context.Context, root home.Root, binder bindingCLI, id
 		return nil, &api.Fault{Code: "IDENTITY_CONFLICT", Message: fmt.Sprintf("%s got another agent or terminal meanwhile. Nothing was removed.", identity.Name)}
 	}
 	left := result.TerminalsLeft
-	removed, fault := removeIdentityAPI(ctx, root, binder, identity, binding, result)
+	removed, fault := removeIdentityAPI(ctx, root, binder, identity, binding, result, seen)
 	if result.TerminalsLeft == nil {
 		result.TerminalsLeft = left
 	}
 	if fault != nil && stopFault != nil {
+		if len(fault.Programs) != 0 {
+			fault.Signalled = stopFault.Signalled
+			return nil, fault
+		}
 		stopFault.Agent = fault.Agent
 		return nil, stopFault
 	}
@@ -256,7 +261,7 @@ func lifecycleBindingEvidence(ctx context.Context, root home.Root, binder bindin
 }
 
 func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
-	binding *core.Binding, result *identityActionResult,
+	binding *core.Binding, result *identityActionResult, seen []string,
 ) (any, *api.Fault) {
 	cleanupCtx := ctx
 	// A host that does not answer uses up its own time, not that of the rest.
@@ -282,6 +287,13 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 		cancel()
 		if failure != nil {
 			return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agentOf(*binding)}
+		}
+		if active { // The remove closes this terminal.
+			yes := &stopAPIFence{seen: seen}
+			programs, now, err := keptShellPrograms(cleanupCtx, root, identity, *binding)
+			if failure := yes.mayEnd(identity.Name, programs, now, err); failure != nil {
+				return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Programs: yes.programs, Seen: yes.seen}
+			}
 		}
 	}
 	// Native remove_by_id clears an active marker through the binding's own

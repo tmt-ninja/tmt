@@ -42,30 +42,6 @@ func removeAnywayAPI(ctx context.Context, binder bindingCLI, identity core.Ident
 // out, for a start that comes late finds no identity and no restore lists it.
 // A refusal names the agent that a person can be asked about again.
 func (b bindingCLI) removeAnyway(ctx context.Context, identity core.Identity, asked api.IdentityAnyway) (*api.IdentityAgent, *output.Failure) {
-	var binding *core.Binding
-	// allowed holds while the member still has the agent of the question and
-	// nobody starts another one.
-	allowed := func(tx ports.StoreTx) error {
-		var err error
-		if binding, err = tx.Bindings().FindByIdentity(identity.ID); err != nil {
-			return err
-		}
-		if binding == nil || !agentOf(*binding).Same(api.IdentityAgent{BindingID: asked.BindingID, Process: asked.Process, ProcessStart: asked.ProcessStart}) {
-			return bindingFailure("IDENTITY_CONFLICT", fmt.Sprintf("%s got another agent or terminal meanwhile. Nothing was removed.", identity.Name), 5)
-		}
-		starting, err := tx.Bindings().FindStartingLaunch(binding.ID, b.now())
-		if err != nil {
-			return err
-		}
-		operation, err := readOperation(tx, identity.ID)
-		if err != nil {
-			return err
-		}
-		if processAlive(ctx, starting) || operation != nil && operation.Working() && processAlive(ctx, operation.Worker) {
-			return bindingFailure("MEMBER_STARTING", fmt.Sprintf("%s is being started. Nothing was removed; delete it once the start has ended.", identity.Name), 5)
-		}
-		return nil
-	}
 	refused := func(err error) *output.Failure {
 		var failure *output.Failure
 		if errors.As(err, &failure) {
@@ -73,25 +49,19 @@ func (b bindingCLI) removeAnyway(ctx context.Context, identity core.Identity, as
 		}
 		return bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
 	}
-	if asked.Close {
-		if err := b.store.Read(ctx, allowed); err != nil {
-			return nil, refused(err)
-		}
-		if binding.Server.Host != "pty" || pty.CloseRemovedMember(ctx, b.root, *binding) != nil {
-			return agentOf(*binding), bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's terminal did not close. Nothing was removed.", identity.Name), 5)
-		}
-	}
-	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
-		if err := allowed(tx); err != nil {
-			return err
-		}
-		changed, err := tx.Identities().Retire(identity, binding, true, b.now())
-		if err == nil && !changed {
-			err = bindingFailure("IDENTITY_CONFLICT", fmt.Sprintf("%s changed meanwhile. Nothing was removed.", identity.Name), 5)
-		}
+	var binding *core.Binding
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		binding, err = b.askedAbout(ctx, tx, identity, asked)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
+		return nil, refused(err)
+	}
+	agent := agentOf(*binding)
+	if asked.Close && (binding.Server.Host != "pty" || pty.CloseRemovedMember(ctx, b.root, *binding) != nil) {
+		return agent, bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's terminal did not close. Nothing was removed.", identity.Name), 5)
+	}
+	if err := b.retireAsked(ctx, identity, asked); err != nil {
 		return nil, refused(err)
 	}
 	if !asked.Close {
@@ -99,7 +69,61 @@ func (b bindingCLI) removeAnyway(ctx context.Context, identity core.Identity, as
 		// which names no member any more.
 		_, _ = b.clearHostMarker(ctx, *binding, identity)
 	}
-	return agentOf(*binding), nil
+	return agent, nil
+}
+
+// askedAbout is the member's binding while it still has the agent of the
+// question and nobody starts another one.
+func (b bindingCLI) askedAbout(ctx context.Context, tx ports.StoreTx, identity core.Identity, asked api.IdentityAnyway) (*core.Binding, error) {
+	binding, err := tx.Bindings().FindByIdentity(identity.ID)
+	if err != nil {
+		return nil, err
+	}
+	if binding == nil || !agentOf(*binding).Same(api.IdentityAgent{BindingID: asked.BindingID, Process: asked.Process, ProcessStart: asked.ProcessStart}) {
+		return nil, bindingFailure("IDENTITY_CONFLICT", fmt.Sprintf("%s got another agent or terminal meanwhile. Nothing was removed.", identity.Name), 5)
+	}
+	starting, err := tx.Bindings().FindStartingLaunch(binding.ID, b.now())
+	if err != nil {
+		return nil, err
+	}
+	operation, err := readOperation(tx, identity.ID)
+	if err != nil {
+		return nil, err
+	}
+	if processAlive(ctx, starting) || operation != nil && operation.Working() && processAlive(ctx, operation.Worker) {
+		return nil, bindingFailure("MEMBER_STARTING", fmt.Sprintf("%s is being started. Nothing was removed; delete it once the start has ended.", identity.Name), 5)
+	}
+	return binding, nil
+}
+
+// retireAsked takes the member out while it is still the one of the question.
+// Once its terminal has closed (asked.Close), any command that lists members
+// drops the lost binding, and a temporary member with it: that is the end of the
+// same agent, not a change.
+func (b bindingCLI) retireAsked(ctx context.Context, identity core.Identity, asked api.IdentityAnyway) error {
+	return b.store.Write(ctx, func(tx ports.StoreTx) error {
+		var binding *core.Binding
+		if asked.Close {
+			current, err := tx.Identities().FindByID(identity.ID)
+			if err != nil || current == nil {
+				return err
+			}
+			if binding, err = tx.Bindings().FindByIdentity(identity.ID); err != nil {
+				return err
+			}
+		}
+		if !asked.Close || binding != nil {
+			var err error
+			if binding, err = b.askedAbout(ctx, tx, identity, asked); err != nil {
+				return err
+			}
+		}
+		changed, err := tx.Identities().Retire(identity, binding, true, b.now())
+		if err == nil && !changed {
+			err = bindingFailure("IDENTITY_CONFLICT", fmt.Sprintf("%s changed meanwhile. Nothing was removed.", identity.Name), 5)
+		}
+		return err
+	})
 }
 
 // agentPlace is where a person finds the agent.
@@ -134,10 +158,13 @@ func (b bindingCLI) askAnyway(ctx context.Context, identity core.Identity, bindi
 
 // askShellPrograms asks once about programs in the shell that a person has in
 // the terminal of an ended member, for a remove closes that terminal.
-func (b bindingCLI) askShellPrograms(ctx context.Context, identity core.Identity, binding core.Binding) *output.Failure {
+func (b bindingCLI) askShellPrograms(ctx context.Context, identity core.Identity, binding core.Binding, active bool) *output.Failure {
 	yes := &stopAPIFence{}
 	check := func() *output.Failure {
 		programs, seen, err := keptShellPrograms(ctx, b.root, identity, binding)
+		if !active && errors.Is(err, pty.ErrTerminalUnverified) {
+			err = nil // The terminal does not name this member any more.
+		}
 		return yes.mayEnd(identity.Name, programs, seen, err)
 	}
 	refusal := check()

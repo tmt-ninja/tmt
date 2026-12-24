@@ -224,7 +224,7 @@ func TestRemoveMarkerMismatchedBindingLikeNative(t *testing.T) {
 	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, cli.recordedProbe(t.Context(), *entry.binding)); state != core.BindingMarkerMismatch {
 		t.Fatalf("cleared marker evidence = %v, want marker mismatch", state)
 	}
-	result, fault := removeIdentityAPI(t.Context(), root, cli, *entry.identity, entry.binding, &identityActionResult{})
+	result, fault := removeIdentityAPI(t.Context(), root, cli, *entry.identity, entry.binding, &identityActionResult{}, nil)
 	if outcome, _ := result.(*identityActionResult); fault != nil || outcome == nil || outcome.Outcome != "removed" {
 		t.Fatalf("API remove on a cleared marker = %+v, %+v", result, fault)
 	}

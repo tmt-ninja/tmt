@@ -104,7 +104,7 @@ func TestDeletingAMember(t *testing.T) {
 		if sent := requests(); strings.Contains(sent, "identity.stop") || !strings.Contains(sent, `"anyway":{"bindingId":"33333333-3333-4333-8333-333333333333","process":4242,"processStart":"s1"}`) {
 			t.Fatalf("requests %s", sent)
 		}
-		if app.notice == nil || app.notice.text != "worker was removed. Its agent may still run in tmux pane %7 (process 4242); TMT no longer controls it." {
+		if app.notice == nil || app.notice.text != "Removed worker. Its agent may still run in tmux pane %7 (process 4242)." {
 			t.Fatalf("notice %+v", app.notice)
 		}
 	})

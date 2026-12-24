@@ -1641,7 +1641,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			if agent, failure = b.askAnyway(ctx, identity, *binding, failure); failure != nil {
 				return failure
 			}
-		} else if failure := b.askShellPrograms(ctx, identity, *binding); failure != nil {
+		} else if failure := b.askShellPrograms(ctx, identity, *binding, active); failure != nil {
 			return failure
 		}
 	}

@@ -127,13 +127,23 @@ func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 						"input": map[string]any{"identityId": id, "expectedName": "Member", "close": true, "remove": shell == busyShell}})
 					status, out := runInput(ctx, append(frame, '\n'), "api")
 					if stopped = out; shell == busyShell {
-						return "api", status, out
+						if status == 0 {
+							return "api", status, out
+						}
+						everyDeleteAsksAbout(t, ctx, root, runInput, frame, "sleep")
+						readBehindASilentTerminal(t, ctx, root, "sleep")
 					}
 					return remove(ctx, root, runInput)
 				})
 			if shell == busyShell {
-				if !strings.Contains(stopped, `"programs":["sleep"],"seen":["`) || !strings.Contains(result, "identities=1 bindings=1 socket=kept") {
-					t.Fatalf("a delete over a running program = %s", result)
+				// The result is that of an identity.remove without a stop.
+				for _, refusal := range []string{stopped, result} {
+					if !strings.Contains(refusal, `"programs":["sleep"],"seen":["`) {
+						t.Fatalf("a delete over a running program = %s", refusal)
+					}
+				}
+				if !strings.Contains(result, "identities=1 bindings=1 socket=kept") {
+					t.Fatalf("a refused delete left %s", result)
 				}
 				return
 			}
@@ -178,6 +188,47 @@ func openShell(t *testing.T, ctx context.Context, root home.Root, script string)
 			t.Fatal("the shell did not start")
 		case <-time.After(25 * time.Millisecond):
 		}
+	}
+}
+
+// everyDeleteAsksAbout sends the stop and remove of a member that TMT cannot
+// stop, for no launcher or conversation proves its agent: what is left is the
+// remove, and that names the program too.
+func everyDeleteAsksAbout(t *testing.T, ctx context.Context, root home.Root,
+	runInput func(context.Context, []byte, ...string) (int, string), frame []byte, program string,
+) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+root.Database+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `UPDATE bindings SET observed_provider_session_id=NULL, launch_owner_pid=NULL, launch_owner_start_identity=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	_, out := runInput(ctx, append(frame, '\n'), "api")
+	t.Logf("a delete whose stop is refused: %s", out)
+	if !strings.Contains(out, `"signalled":false`) || !strings.Contains(out, `"programs":["`+program+`"]`) {
+		t.Fatalf("a delete whose stop was refused = %s", out)
+	}
+}
+
+// readBehindASilentTerminal reads the program although the supervisor does not
+// answer: a read that gives up would let it end without a question.
+func readBehindASilentTerminal(t *testing.T, ctx context.Context, root home.Root, program string) {
+	t.Helper()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	entry := readPrivatePTYEntry(t, ctx, store)
+	supervisor := int(entry.binding.Server.PID)
+	suspendForTest(t, ctx, root, supervisor)
+	defer signalForTest(t, context.WithoutCancel(ctx), root, "-CONT", supervisor)
+	programs, seen, err := keptShellPrograms(ctx, root, *entry.identity, *entry.binding)
+	if err != nil || len(programs) != 1 || programs[0] != program || len(seen) == 0 {
+		t.Fatalf("behind a silent terminal: %v, %v, %v", programs, seen, err)
 	}
 }
 
@@ -268,12 +319,7 @@ func TestAPIDeleteEndsWhatTheMemberRuns(t *testing.T) {
 // kernel shows it.
 func suspendForTest(t *testing.T, ctx context.Context, root home.Root, pid int) {
 	t.Helper()
-	out, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: "/bin/kill", Args: []string{"-STOP", strconv.Itoa(pid)},
-		Env: append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(filepath.Dir(root.Dir), "home"),
-			flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath), Timeout: 5 * time.Second, MaxOut: 1 << 10})
-	if err != nil || out.ExitCode != 0 {
-		t.Fatalf("suspend %d: exit %d, %q (%v)", pid, out.ExitCode, out.Stderr, err)
-	}
+	signalForTest(t, ctx, root, "-STOP", pid)
 	for {
 		seen, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
 		if err == nil && seen.State == runtime.Suspended {
@@ -284,5 +330,16 @@ func suspendForTest(t *testing.T, ctx context.Context, root home.Root, pid int) 
 			t.Fatalf("suspended agent = %+v, %v", seen, err)
 		case <-time.After(25 * time.Millisecond):
 		}
+	}
+}
+
+// signalForTest signals one process of the test's own world.
+func signalForTest(t *testing.T, ctx context.Context, root home.Root, signal string, pid int) {
+	t.Helper()
+	out, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: "/bin/kill", Args: []string{signal, strconv.Itoa(pid)},
+		Env: append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(filepath.Dir(root.Dir), "home"),
+			flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath), Timeout: 5 * time.Second, MaxOut: 1 << 10})
+	if err != nil || out.ExitCode != 0 {
+		t.Fatalf("%s %d: exit %d, %q (%v)", signal, pid, out.ExitCode, out.Stderr, err)
 	}
 }

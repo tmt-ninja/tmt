@@ -5,12 +5,14 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -174,5 +176,36 @@ func TestDeleteAnyway(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Whoever lists members between the close of the terminal and the remove drops
+// the lost binding, and a temporary member with it. The delete still ends.
+func TestDeleteAfterItsTerminalClosed(t *testing.T) {
+	ctx := t.Context()
+	_, store := bindingCommandWorld(t)
+	cli := newBindingCLI(store, func(string) (string, bool) { return "", false })
+	identity := core.Identity{ID: "60000000-0000-4000-8000-000000000011", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(identity, 1000) }); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := cli.findEntry(ctx, "Worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity = *entry.identity
+	asked := api.IdentityAnyway{BindingID: "33333333-3333-4333-8333-333333333333", Process: 4242, ProcessStart: "s1"}
+	var failure *output.Failure
+	if err := cli.retireAsked(ctx, identity, asked); !errors.As(err, &failure) || failure.Code != "IDENTITY_CONFLICT" {
+		t.Fatalf("no terminal closed: %v", err)
+	}
+	asked.Close = true
+	for range 2 { // The second time somebody else has taken the member out.
+		if err := cli.retireAsked(ctx, identity, asked); err != nil {
+			t.Fatal(err)
+		}
+		if entry, err := cli.findEntry(ctx, "Worker"); err != nil || entry.identity != nil {
+			t.Fatalf("the member is still there: %+v, %v", entry, err)
+		}
 	}
 }
