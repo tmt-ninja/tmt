@@ -618,11 +618,11 @@ export async function mountedTransport(
           );
         });
       },
-      workActivity(owners, signal) {
-        return owned(() =>
-          readWorkActivity(mount, owners, AbortSignal.any([signal, lifetime.signal])),
-        );
-      },
+      // Both name agents or look up pull requests: only this machine's browser is answered.
+      workActivity: local
+        ? (owners, signal) =>
+            owned(() => readWorkActivity(mount, owners, AbortSignal.any([signal, lifetime.signal])))
+        : undefined,
       namedPages(selector, signal) {
         return owned(() =>
           namedPages(
@@ -632,11 +632,12 @@ export async function mountedTransport(
           ),
         );
       },
-      workFacts(pageId, signal, options) {
-        return owned(() =>
-          readWorkFacts(mount, pageId, AbortSignal.any([signal, lifetime.signal]), options),
-        );
-      },
+      workFacts: local
+        ? (pageId, signal, options) =>
+            owned(() =>
+              readWorkFacts(mount, pageId, AbortSignal.any([signal, lifetime.signal]), options),
+            )
+        : undefined,
       readingDetails(id, signal) {
         // A new shell opening joins the previous aborted request before starting its read.
         const request = detailReads.then(() =>

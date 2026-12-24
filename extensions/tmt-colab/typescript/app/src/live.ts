@@ -641,6 +641,8 @@ export class Live implements PageBinding {
   }
   #refreshWorkFacts() {
     if (this.#closed || this.#error || !this.canWork() || pageHidden()) return;
+    // The network entry refuses this read: only the machine's own browser asks for it (#8762).
+    if (this.mount.protocol === 'https:') return;
     if (this.#workFactsRequest) {
       this.#workFactsDirty = true;
       return;
