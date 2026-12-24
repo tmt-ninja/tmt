@@ -1,4 +1,5 @@
 export interface WatchRun {
+  head_sha?: string;
   id: number;
   run_attempt: number;
   workflow_id: number;
@@ -29,6 +30,7 @@ export interface WatchAlert {
   lastFailure: number;
   count: number;
   runUrl: string;
+  sha?: string;
   runId?: number;
   attempt?: number;
   pending: boolean;

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Main runs the full Colab suite once per batch of merges (#8829). The quiet signal is main's own
-// CI: a push cancels the previous main run (ci.yml), so a head whose CI finished without being
-// cancelled saw no merge for as long as CI takes. Nothing is stored: the tested commits are read
-// back from the release-pinned Colab runs, so a delayed or lost event loses no merge. A batch run
-// is the same dispatch a release cut makes, and a cut reuses it (release-cut-live.mjs).
+// CI: the newest push run has finished and is the head's, so no merge came while it waited and
+// ran. A push no longer cancels the run before it (#9007), so an older finished run says nothing.
+// Nothing is stored: the tested commits are read back from the release-pinned Colab runs, so a
+// delayed or lost event loses no merge. A batch run is the same dispatch a release cut makes, and
+// a cut reuses it (release-cut-live.mjs).
 //   node colab-batch.mjs   (GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF; run on a full main checkout)
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -40,10 +41,9 @@ export function decideColabBatch({ history, runs, pushes, affects, now }) {
   const base = history[untested.length].sha;
   const head = history[0].sha;
   if (!affects(base, head)) return wait('no untested merge affects the Colab browser suites');
-  const [newest] = pushes
-    .filter((run) => run.head_sha === head)
-    .sort((left, right) => right.id - left.id);
-  const quiet = newest?.status === 'completed' && newest.conclusion !== 'cancelled';
+  const [newest] = [...pushes].sort((left, right) => right.id - left.id);
+  const quiet =
+    newest?.head_sha === head && newest.status === 'completed' && newest.conclusion !== 'cancelled';
   const dispatch = (reason) => ({ action: 'dispatch', sha: head, reason });
   if (quiet) return dispatch('main is quiet: the head has a finished CI run');
   // Oldest first, stopping at the first merge that needs the suites.
