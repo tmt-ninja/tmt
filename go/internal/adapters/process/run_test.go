@@ -21,6 +21,51 @@ func shell(script string) ports.ProcessSpec {
 	}
 }
 
+func TestRecordedGroupAfterLeaderExit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		helper string
+		wait   time.Duration
+		stays  bool
+	}{
+		{"helper finishes", "sleep 0.2 && echo done > finished", 5 * time.Second, false},
+		{"helper stays", "i=0; while [ ! -f release ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done", 100 * time.Millisecond, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The helper inherits the group but none of the leader's streams.
+			spec := shell("( " + tc.helper + " ) </dev/null >/dev/null 2>&1 & printf ok; exit 7")
+			spec.Dir = t.TempDir()
+			var group int
+			runner := Runner{ReapWait: tc.wait, RecordGroup: func(_ context.Context, id int) error {
+				group = id
+				return nil
+			}}
+			defer func() {
+				if err := os.WriteFile(filepath.Join(spec.Dir, "release"), nil, 0600); err != nil {
+					t.Error(err)
+				}
+				if group > 0 && !waitGroupGone(group, 5*time.Second) {
+					t.Errorf("group %d survived test cleanup", group)
+				}
+			}()
+			got, err := runner.Run(t.Context(), spec)
+			if group <= 0 {
+				t.Fatalf("no group recorded: %v", err)
+			}
+			if tc.stays {
+				if !errors.Is(err, ErrChildCleanupUnconfirmed) || GroupGone(group) {
+					t.Fatalf("surviving helper: %+v, %v", got, err)
+				}
+				return
+			}
+			mark, readErr := os.ReadFile(filepath.Join(spec.Dir, "finished"))
+			if err != nil || got.ExitCode != 7 || string(got.Stdout) != "ok" || !GroupGone(group) || readErr != nil || string(mark) != "done\n" {
+				t.Fatalf("finished helper: %+v, %v, marker %q, %v", got, err, mark, readErr)
+			}
+		})
+	}
+}
+
 func TestRecordingFailureStopsTheGroup(t *testing.T) {
 	failure := errors.New("record failed")
 	var groups []int
