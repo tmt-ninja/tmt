@@ -2737,12 +2737,15 @@ p.question-history,
   gap: var(--tmt-ui-space-s);
   margin-block: var(--tmt-ui-space-m) var(--tmt-ui-space-s);
 }
+/* In the shell's notices row, as .page-unsent. */
 .page-shared {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--tmt-ui-space-xs);
-  margin: 0;
+  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  min-height: var(--tmt-ui-control-size);
+  padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-l);
+  font-size: var(--tmt-ui-caption-size);
 }
 .guest-invite {
   display: flex;
