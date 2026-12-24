@@ -88,7 +88,7 @@ describe('copied blocks (#9057)', () => {
     const history = new BlockHistory();
     history.replaced(tree, ops, fresh);
     history.typing(fresh, { op: 'text', id: 'new', set: 'abc', base: 'a' }, false);
-    const back = history.undo()!;
+    const back = history.undo(tree)!;
     expect(
       back
         .filter(({ op }) => op === 'restore')
@@ -97,10 +97,50 @@ describe('copied blocks (#9057)', () => {
     ).toEqual(['done', 'item']);
     expect(back.filter(({ op }) => op === 'delete').map(({ id }) => id)).toEqual(['new']);
     expect(history.canUndo()).toBe(false);
-    expect(history.redo()).toEqual([{ ...ops[0], text: 'abc' }, ...ops.slice(1)]);
+    expect(history.redo(tree)).toEqual([{ ...ops[0], text: 'abc' }, ...ops.slice(1)]);
     // After a pause the typing is a step of its own.
     history.typing(fresh, { op: 'text', id: 'new', set: 'abcd', base: 'abc' }, true);
-    expect(history.undo()).toHaveLength(1);
+    expect(history.undo(tree)).toHaveLength(1);
     expect(history.canUndo()).toBe(true);
+  });
+
+  it('undo and redo of a replacement leave marks and the words of another writer whole', () => {
+    // As the page sends a step: an insert whose block is a tombstone comes back instead.
+    const sent = (blocks: readonly BlockRecord[], ops: readonly BlockOp[]) =>
+      applyOps(
+        blocks,
+        ops.map((op): BlockOp =>
+          op.op === 'insert' && blocks.some(({ id, deleted }) => id === op.id && deleted)
+            ? { op: 'restore', id: op.id }
+            : op,
+        ),
+      );
+    const bold = [{ from: 1, to: 3, mark: 'bold' as const }];
+    const marked = [
+      block('one', 'B', { text: 'first', marks: bold }),
+      block('two', 'C', { text: 'second', marks: bold }),
+    ];
+    const before = new BlockTree(marked);
+    const ops: BlockOp[] = [
+      insertBlock(before, { id: 'new', type: 'paragraph', after: 'one', text: 'm' }),
+      ...deleteBlocks(before, ['one', 'two']),
+    ];
+    const history = new BlockHistory();
+    const fresh = block('new', '', { text: 'm' });
+    history.replaced(before, ops, fresh);
+    history.typing(fresh, { op: 'text', id: 'new', set: 'mine', base: 'm' }, false);
+    const theirs = sent(sent(marked, ops), [
+      { op: 'text', id: 'new', set: 'Theirs and mine', base: 'm', overlap: 'both' },
+    ]);
+    expect(new BlockTree(theirs).children().map(({ text }) => text)).toEqual(['Theirs and mine']);
+
+    const undone = sent(theirs, history.undo(new BlockTree(theirs))!);
+    const back = new BlockTree(undone).children();
+    expect(back.map(({ text, marks }) => ({ text, marks }))).toEqual([
+      { text: 'first', marks: bold },
+      { text: 'second', marks: bold },
+    ]);
+    const again = sent(undone, history.redo(new BlockTree(undone))!);
+    expect(new BlockTree(again).children().map(({ text }) => text)).toEqual(['Theirs and mine']);
   });
 });
