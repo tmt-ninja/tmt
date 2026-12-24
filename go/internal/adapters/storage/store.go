@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -53,9 +54,9 @@ func (e *BusyError) Error() string   { return "storage is busy" }
 func (e *BusyError) Unwrap() error   { return e.cause }
 func (e *BusyError) Retryable() bool { return true }
 
-// Native deadline diagnostics use a private, per-run Unix socket. The runtime
-// also copies its fatal dump there because an extension can capture Core's
-// stderr. Never send SQL, paths or command data in a phase marker.
+// Native deadline diagnostics use a private, per-run Unix socket. A deadline's
+// stacks, and the runtime's own fatal dump, are copied there because an extension
+// can capture Core's stderr. Never send SQL, paths or command data in a phase marker.
 var debugStorage = sync.OnceValue(func() func(string) {
 	path := os.Getenv("TMT_TEST_STORAGE_TRACE")
 	if path == "" || os.Getenv("TMT_TEST_ROOT") == "" {
@@ -77,6 +78,7 @@ var debugStorage = sync.OnceValue(func() func(string) {
 		_ = debug.SetCrashOutput(file, debug.CrashOptions{})
 		_ = file.Close()
 	}
+	process.DumpStacksOnQuit(conn)
 	var count atomic.Uint32
 	return func(phase string) {
 		if count.Add(1) <= 256 {

@@ -573,7 +573,11 @@ it.each(['direct', 'nested'])(
           expect(report.traceback.processes).toEqual([
             expect.objectContaining({
               phase: expect.stringMatching(/^migrate \d+\/\d+$/),
-              frames: expect.arrayContaining([expect.stringContaining('storage.migrationWriter')]),
+              // Down to the command: a stack that ends early does not say how TMT got there (#8915).
+              frames: expect.arrayContaining([
+                expect.stringContaining('storage.migrationWriter'),
+                expect.stringMatching(/^g1 cli\./),
+              ]),
             }),
           ]);
           if (mode === 'direct') {
