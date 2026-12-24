@@ -245,9 +245,8 @@
     {
       "name": "midreboot",
       "runs": 5,
-      "what": "a restore on a busy computer stops in the middle, then the whole computer restarts (#8948, #8959)",
+      "what": "a provider cannot start during the restore, the person works on with the others, then the whole computer restarts (#8959)",
       "open": [
-        8948,
         8959
       ]
     },
