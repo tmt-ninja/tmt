@@ -82,7 +82,8 @@ func (app application) startEnded(ctx context.Context, root home.Root, entry bin
 	}
 	args := pty.RelaunchArguments(entry.identity.ID, !resume)
 	if resume {
-		// The person asks for it here, also after a start that failed at once.
+		// The person asks for it here: the agent itself says when it has no such
+		// conversation, and the question comes back.
 		args = slices.Insert(args, 1, "--retry")
 	}
 	_, err = app.launchBuiltIn(ctx, root, executable, args, string(entry.identity.ID), string(entry.identity.Name), *dir, resume, stderr)

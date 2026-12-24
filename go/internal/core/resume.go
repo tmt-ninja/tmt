@@ -66,7 +66,6 @@ type PurgedResumeSession struct {
 // ResumePlan is the CLI's resolved policy for one exact resume.
 // Nil Channel uses legacy admission. False selects plain delivery and true requires a channel.
 type ResumePlan struct {
-	Retry   bool
 	Channel *bool
 }
 

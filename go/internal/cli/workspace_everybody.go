@@ -309,11 +309,8 @@ func newMissingMember(row bindingPresence) missingMember {
 		return missing
 	}
 	flag := ""
-	switch {
-	case row.resume == nil:
+	if row.resume == nil {
 		flag = "--new "
-	case row.resume.StaleAtMs != nil:
-		flag = "--retry "
 	}
 	next := flavor.Binary + " resume " + flag + "-- " + core.CommandWord(missing.Name)
 	missing.NextStep = &next

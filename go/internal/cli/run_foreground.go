@@ -488,14 +488,10 @@ observeLaunch:
 		if settleErr != nil {
 			_ = warn(stderr, "could not settle the remembered resume after exit; inspect identity status before retrying")
 		} else if markedStale {
-			name := string(entry.identity.Name)
-			word := core.CommandWord(name)
-			if strings.HasPrefix(name, "-") {
-				word = "-- " + word
-			}
-			_ = warn(stderr, fmt.Sprintf("%s exited before confirming %s's resumed session; marked it stale.", intent.Driver, name))
-			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "forget it with "+flavor.Binary+" resume --forget "+word+
-				", or try once more with "+flavor.Binary+" resume --retry "+word)
+			name := entry.identity.Name
+			_ = warn(stderr, fmt.Sprintf("%s did not start: %s ended with exit status %d before it opened the conversation. The conversation is kept.",
+				name, intent.Driver, status))
+			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "when the cause is fixed, run: "+resumeCommand(name))
 		}
 	}
 	if admissionFailure != nil {

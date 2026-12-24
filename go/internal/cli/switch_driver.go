@@ -19,14 +19,13 @@ import (
 // remedies. A nil model or effort was not given.
 type switchRequest struct {
 	name          string
-	retry         bool
 	model, effort *string
 	channel       channelMode
 }
 
 // switchRequestFrom is the RunRequest a resume --driver invocation carries.
 func switchRequestFrom(inv invocation) switchRequest {
-	request := switchRequest{retry: inv.has("retry"), channel: requestedChannelMode(inv)}
+	request := switchRequest{channel: requestedChannelMode(inv)}
 	if len(inv.operands) > 0 {
 		request.name = inv.operands[0]
 	}
@@ -47,9 +46,6 @@ func switchRerun(request switchRequest, driver *string) string {
 		selection = "--driver " + core.CommandWord(*driver)
 	}
 	var options string
-	if request.retry {
-		options += " --retry"
-	}
 	for _, option := range []struct {
 		flag  string
 		value *string
@@ -90,30 +86,26 @@ const noAgentLaunched = " No new agent was launched."
 // moveLaunchFailure is native move_session::launch_failure: the effect
 // sentence, and the exact command to retry once the refusal is resolved.
 func moveLaunchFailure(failure *output.Failure, name string, effect launchEffect) *output.Failure {
-	word := core.CommandWord(name)
-	var command string
+	command := flavor.Binary + " resume -- " + core.CommandWord(name)
 	switch effect {
 	case effectNotLaunched:
 		if !strings.HasSuffix(failure.Message, noAgentLaunched) {
 			failure.Message += noAgentLaunched
 		}
-		if failure.Suggestion != "" {
-			return failure // The refusal names its own next step.
+		if failure.Suggestion == "" {
+			failure.Suggestion = "After resolving this refusal, run the same command again."
 		}
-		command = flavor.Binary + " resume --move -- " + word
+		return failure // A refusal may name its own next step.
 	case effectOldStopped:
 		failure.Message += " The old agent was stopped. No new agent was launched."
-		failure.Suggestion = "To resume in this pane, run: " + flavor.Binary + " resume -- " + word
+		failure.Suggestion = "To resume in this pane, run: " + command
 		return failure
 	case effectOldEnded:
 		failure.Message += " The old agent has ended. No new agent was launched."
-		command = flavor.Binary + " resume --move -- " + word
 	case effectBoundHere:
 		failure.Message += " The identity is now bound here. No new agent was launched."
-		command = flavor.Binary + " resume -- " + word
 	case effectLaunched:
 		failure.Message += " A new agent was launched; inspect its pane before trying again."
-		command = flavor.Binary + " resume -- " + word
 	}
 	failure.Suggestion = "After resolving this refusal, retry: " + command
 	return failure
@@ -146,13 +138,6 @@ func switchChannelRefusal(request switchRequest, driver *string) *output.Failure
 		Message:    "This driver's message-channel launch cannot accept initial handoff input. No agent was stopped or launched.",
 		Status:     1,
 		Suggestion: switchChannelRetry(request, driver)}
-}
-
-// switchStaleSuggestion is native resume.rs select_command's remedy for a
-// stale record of the driver being switched to: retry that record once more.
-func switchStaleSuggestion(request switchRequest, driver string) string {
-	request.retry = true
-	return "To try the selected driver's session once more, run: " + switchRetry(request, driver)
 }
 
 // initialHandoffMessage is native lifecycle initial_message: the built-in

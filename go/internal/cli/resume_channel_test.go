@@ -80,12 +80,12 @@ func TestResumePlanChannelPolicyMatchesNative(t *testing.T) {
 	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex, "pi"} {
 		snapshot := &core.ResumeSnapshot{PreferredDriver: &driver,
 			Selected: &core.ResumeSession{Driver: driver, Channel: &saved}}
-		if _, failure := resolveResumePlan(root, snapshot, false, channelRequired); failure == nil || failure.Code != "CHANNEL_DISABLED" ||
+		if _, failure := resolveResumePlan(root, snapshot, channelRequired); failure == nil || failure.Code != "CHANNEL_DISABLED" ||
 			failure.Message != "Message channels require experimental.channel=true." {
 			t.Fatalf("%s explicit channel while disabled = %v", driver, failure)
 		}
 		for _, requested := range []channelMode{channelDefault, channelDisabled} {
-			if plan, failure := resolveResumePlan(root, snapshot, false, requested); failure != nil || plan.Channel == nil || *plan.Channel {
+			if plan, failure := resolveResumePlan(root, snapshot, requested); failure != nil || plan.Channel == nil || *plan.Channel {
 				t.Fatalf("%s %v while disabled = %+v, %v", driver, requested, plan, failure)
 			}
 		}
@@ -110,7 +110,7 @@ func TestResumePlanChannelPolicyMatchesNative(t *testing.T) {
 		preferred := tc.preferred
 		snapshot := &core.ResumeSnapshot{PreferredDriver: &preferred,
 			Selected: &core.ResumeSession{Driver: "pi", Channel: tc.saved}}
-		plan, failure := resolveResumePlan(root, snapshot, false, tc.requested)
+		plan, failure := resolveResumePlan(root, snapshot, tc.requested)
 		if failure != nil || plan.Channel == nil || *plan.Channel != tc.want {
 			t.Fatalf("%+v = %+v, %v", tc, plan, failure)
 		}

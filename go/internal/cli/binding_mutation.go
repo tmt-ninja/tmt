@@ -1114,7 +1114,7 @@ func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) e
 		return nil
 	}
 	if selected.freshResume == nil {
-		return verifyBindingResume(tx, selected.resume, selected.resumePlan)
+		return verifyBindingResume(tx, selected.resume)
 	}
 	current, err := tx.Bindings().ReadResume(selected.freshResume.Identity.ID)
 	if err != nil {
@@ -1126,11 +1126,11 @@ func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) e
 	return nil
 }
 
-func verifyBindingResume(tx ports.StoreTx, expected *core.ResumeSnapshot, plan core.ResumePlan) error {
+func verifyBindingResume(tx ports.StoreTx, expected *core.ResumeSnapshot) error {
 	if expected == nil {
 		return nil
 	}
-	err := tx.Bindings().VerifyResume(*expected, plan)
+	err := tx.Bindings().VerifyResume(*expected)
 	var failure *core.RequestFailure
 	if errors.As(err, &failure) {
 		return &output.Failure{Code: failure.Code, Message: failure.Message, Status: failure.Status,
