@@ -194,7 +194,7 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
         timeout: 30_000,
       });
       const { remote } = world.binaries;
-      const { members } = json(world, remote, 'members', 'list') as {
+      const { members } = json(world, remote, 'members') as {
         members: { memberId: string }[];
       };
       const { machines } = json(

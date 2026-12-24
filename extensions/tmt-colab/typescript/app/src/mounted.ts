@@ -465,7 +465,8 @@ export async function mountedTransport(
         return current;
       })
         .catch((error: unknown) => {
-          if (!lifetime.signal.aborted && pairingEnded(error)) access.end(error);
+          if (!lifetime.signal.aborted && !readmitSignal.aborted && pairingEnded(error))
+            access.end(error);
           throw error;
         })
         .finally(() => {

@@ -174,7 +174,14 @@ for (const [failure, sentence, pairingRequired, label] of [
     const refused = ['denied', 'mismatch', 'missing', 'revoked', 'expired'].includes(failure);
     await expect(card).toHaveAttribute('data-tone', refused ? 'blocked' : 'muted');
     await expect(card).toContainText(refused ? 'failed' : text.notConnected);
-    await expect(card.getByRole('link', { name: text.retry, exact: true })).toBeVisible();
+    // Without a pairing no other view of the space opens: only a new document helps (#8762).
+    await expect(card.getByRole('link', { name: text.retry, exact: true })).toHaveCount(
+      pairingRequired ? 0 : 1,
+    );
+    if (pairingRequired) {
+      await expect(card.getByRole('button', { name: text.reload, exact: true })).toBeVisible();
+      await expect(page.locator('#chrome-fixture')).not.toContainText('Release notes');
+    }
     if (label) await expect(card.locator('[data-failure-reference]')).toHaveText(label);
     if (!pairingRequired) {
       await expect(card).not.toContainText(text.pairCommand);
