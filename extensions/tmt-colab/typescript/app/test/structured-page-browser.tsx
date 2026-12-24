@@ -1476,6 +1476,7 @@ export function mount(
       closeMenu,
       selected,
       selectionFocus,
+      selectionStill,
       selectionRequest,
       selectStop,
       selectRange,
@@ -1532,6 +1533,7 @@ export function mount(
           tree={tree}
           admittedBlocks={view.records}
           hasEarlier={options.earlier}
+          todoNumbers={content === 'keys' ? { task: 'W-4' } : undefined}
           editing={editing}
           onFocus={focus}
           onTyped={typed}
@@ -1591,6 +1593,7 @@ export function mount(
           onCloseMenu={closeMenu}
           selected={selected}
           selectionFocus={selectionFocus}
+          selectionStill={selectionStill}
           selectionRequest={selectionRequest}
           onSelectStop={selectStop}
           onSelectRange={selectRange}

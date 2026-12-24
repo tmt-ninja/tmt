@@ -72,6 +72,13 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
   margin-inline-end: var(--tmt-ui-space-s);
   white-space: nowrap;
 }
+/* The editor is a box of its own: beside a floated number its first line starts where the text at
+   rest does. */
+.tmt-block-todo-number:has(~ .tmt-block-editor-text) {
+  float: left;
+  /* The space at rest, and the one between two words. */
+  margin-inline-end: calc(var(--tmt-ui-space-s) + 0.32em);
+}
 .tmt-block-ghost-line {
   min-width: 0;
   overflow: hidden;
