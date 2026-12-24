@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 type RemoteUpgradeStatus uint8
@@ -229,6 +230,9 @@ func decodeRemoteUpgradeRestart(body []byte) string {
 	switch extensionReceiptText(fields["outcome"]) {
 	case "restarted":
 		if fields["reason"].Kind() == 'n' {
+			if origin := extensionReceiptText(fields["networkOrigin"]); remoteprotocol.NetworkOrigin(origin) {
+				return remoteUpgradeRestartedHint + " Its network entry is open again at " + origin + "."
+			}
 			return remoteUpgradeRestartedHint
 		}
 	case "not-running":

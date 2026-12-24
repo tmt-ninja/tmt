@@ -43,6 +43,8 @@ credentials, query, fragment or explicit default port.
 - `--tls proxy --proxy-peers <cidrs>` accepts plaintext only from listed direct
   peer addresses. Restrict the backend to the TLS terminator, preserve Host and
   Origin, and disable request body logging. Forwarding headers confer no authority.
+  For a `*.ts.net` origin in front of a loopback listener, `serve` prints the `tailscale serve`
+  command that a person runs and the one that takes it back. Remote runs no Tailscale command.
 
 Host must equal the public authority. POST and upgrades require the exact Origin,
 including on CLI requests. Reject foreign and null origins. No cross-origin API
@@ -101,9 +103,9 @@ answers or upgrades, also for mounts added after startup. Colab stays on the loo
 build with the `networkcolab` tag, which no release step may name, adds the owner's mount for the
 browser proof and the security review of #8762:
 
-- It serves `/colab/…`, the redirect `/p/<id>`, `/sdk/shell.js` and `<prefix>/x/colab/`. The home, Remote,
+- It serves `/colab/…`, a redirect from `/` to it, the redirect `/p/<id>`, `/sdk/shell.js` and `<prefix>/x/colab/`. The home, Remote,
   settings, Digest and reader routes, the owner reads and diagnostics stay 404.
-- The first three carry no authority. Every request to the mount, including assets, file reads and
+- All but the mount carry no authority. Every request to the mount, including assets, file reads and
   the WebSocket, needs a live session of a remote owner: role `owner`, kind person, a `browser`, and
   `confirmed:true`. All others get 404 before Colab hears of the request. Headers of a proxy never count.
 - The shell read lists the Colab module for such a browser, and no module for any other owner.
@@ -1604,7 +1606,7 @@ signals a process by PID and never starts or migrates stopped state. A concurren
 make shutdown unconfirmed; stop does not send another request to shut down that successor.
 
 `tmt remote restart --json --no-open` performs one background-only restart. Its fixed result
-is `{outcome,reason}`: `restarted` or `not-running` with `reason:null`; `deferred` with
+is `{outcome,reason,networkOrigin?}`: `restarted` or `not-running` with `reason:null`; `deferred` with
 `busy`, `foreground` or `legacy`; or `unconfirmed` with `candidate`, `startup` or `unknown`.
 Expected lifecycle refusals exit 0 with that typed result; malformed or lost replies are never
 restart success. Ordinary status stays unchanged. An absent/stopped owner starts nothing.
@@ -1626,6 +1628,14 @@ Unavailable observations cannot admit a restart.
 There is no new admission fence: work arriving in the narrow check-to-stop race can be interrupted
 as by ordinary stop. Normal pairing/approval cancellation remains unchanged.
 
+A restart keeps the network entry of the run it replaces, with the same listener, origin, TLS mode and
+proxy peers, and names its origin in `networkOrigin` and in the human result, also after an upgrade.
+The snapshot carries this binding, with the paths of a certificate and key and never their content; a
+launcher that does not know it stops nothing. A device that waits for its four words and the sessions
+of that entry also defer the restart. Nothing else opens the entry again: after `stop`, `off` or a
+reboot Remote starts with the loopback entry only, and `stop`, `off` and the next start print the whole
+`tmt remote serve` command. That record of the last binding serves this message only.
+
 After confirmed lease/socket cleanup, one replacement worker starts on the exact old endpoint,
 with the same home/key/grants and trusted mounts, and a fresh window/sessions/cookies. There is
 no port fallback, retry, PID signalling, successor stop or rollback promise after cutoff. Stop
@@ -1637,7 +1647,7 @@ Core captures one pre-upgrade running observation through the verified existing 
 Only actual replacement of a previously observed running Remote calls the captured replacement
 with exactly `restart --json --no-open`, outside the installation lock with the captured Core
 executable and secret-stripped environment. Initial installs, no-ops and stopped doors have no
-restart outcome or hint. Success reports `Remote upgraded and restarted in the background.`;
+restart outcome or hint. Success reports `Remote upgraded and restarted in the background.`, with the origin of a kept network entry;
 deferred/failed/unknown outcomes retain the existing manual restart hints. In a whole `tmt upgrade`,
 that one restart runs after every other planned extension is activated, also when one of them failed,
 and Remote's progress row stays open until it returns. A parent human upgrade
@@ -2266,7 +2276,8 @@ admission remain unchanged.
 The composed answer is `{version:1, modules:[{extension, module?, rail, menu, settings,
 needsYou?, home?, homePage?, entry?, rootAppFamily?}], machineName?, role?}`.
 The optional `machineName` is the configured Remote display name, with the shared
-same nonblank, control-free, 64 UTF-8 byte bound. The optional `role` is the admitted
+same nonblank, control-free, 64 UTF-8 byte bound. The network entry always sends it: without a
+configured name it is the first label of the public origin's host. The optional `role` is the admitted
 browser's current member role (`owner` or `user`), read at the session recheck.
 Unknown fields are omitted individually. Both are display data confined to the
 admitted shell answer. Public pairing and bootstrap responses carry neither field.

@@ -6,6 +6,8 @@ import (
 	"encoding/json/v2"
 
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -113,6 +115,11 @@ func (s *Site) Admit(r *http.Request) (int, *Reply) {
 	p := r.RequestURI
 	if n := s.Routes.invites; n != nil {
 		switch p {
+		case "/":
+			if !s.cfg.OwnerOnly || r.Method != "GET" || Upgrade(r) {
+				return s.Routes.Admit(r)
+			}
+			return 0, &Reply{Status: http.StatusFound, Header: [][2]string{{"location", "/colab/"}}}
 		case n.Prefix + "/join":
 			if r.Method != "GET" || Upgrade(r) || foreign(r, n.Origin) {
 				return 0, Empty(403)
@@ -178,6 +185,19 @@ func (s *Site) Admit(r *http.Request) (int, *Reply) {
 	}
 	return s.Routes.Admit(r)
 }
+
+// hostLabel is the first label of an origin's host name, or a whole address.
+func hostLabel(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return origin
+	}
+	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return u.Hostname()
+	}
+	label, _, _ := strings.Cut(u.Hostname(), ".")
+	return label
+}
 func respond(w http.ResponseWriter, reply *Reply) {
 	for _, field := range reply.Header {
 		w.Header().Add(field[0], field[1])
@@ -216,6 +236,9 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				if name, ok := remotestore.ReadSettingsOrDefault(s.cfg.Root).RemoteName(); ok {
 					v["machineName"] = name
+				} else if n := s.Routes.invites; n != nil {
+					// On another device the page always says which machine it shows.
+					v["machineName"] = hostLabel(n.Origin)
 				}
 				if sessions, ok := s.cfg.Sessions.(*session.Sessions); ok {
 					if role := sessions.BrowserRole(ctx, a.Context); role != "" {

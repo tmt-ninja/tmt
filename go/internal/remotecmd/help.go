@@ -69,7 +69,7 @@ var commandHelp = map[string]clistyle.HelpSpec{
 		"Uses the same shutdown path as Ctrl-C/SIGTERM. Keeps pairings and grants.\nWaits at most 40 seconds for the lifecycle lease after acknowledgment; never signals a PID.",
 		"stop --json", "Stop through the owner-only control socket and wait for cleanup"),
 	"restart": remoteHelp("restart", "[OPTIONS]", "Restart an idle background Remote at the same endpoint",
-		"Foreground, legacy and busy services are left running. Uses the existing stop and startup bounds; never signals a discovered PID or retries an uncertain restart.",
+		"Foreground, legacy and busy services are left running. An open network entry is opened again as it was. Uses the existing stop and startup bounds; never signals a discovered PID or retries an uncertain restart.",
 		"restart --json --no-open", "Let Remote admit and perform one restart",
 		clistyle.HelpOption{Long: "no-open", Description: "Keep browser opening suppressed"}),
 	"status": remoteHelp("status", "[OPTIONS]", "Inspect the running door address without changing Remote state",

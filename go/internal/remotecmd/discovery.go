@@ -52,6 +52,7 @@ func discover(command string, projection control.Projection, asJSON bool, out *o
 	ctx := context.Background()
 	term := clistyle.OutputTerminal(out, asJSON, nil)
 	if command == "stop" {
+		entry := openEntry(ctx, client)
 		stopped, err := client.Stop(ctx)
 		if err != nil {
 			return err
@@ -65,7 +66,10 @@ func discover(command string, projection control.Projection, asJSON bool, out *o
 			if asJSON {
 				return writeJSON(out, map[string]bool{"stopped": true})
 			}
-			return clistyle.WriteSuccess(out, term, "Stopped Remote; paired devices are kept")
+			if err := clistyle.WriteSuccess(out, term, "Stopped Remote; paired devices are kept"); err != nil {
+				return err
+			}
+			return reopenStep(out, entry)
 		}
 	} else {
 		live, err := client.Status(ctx, projection)

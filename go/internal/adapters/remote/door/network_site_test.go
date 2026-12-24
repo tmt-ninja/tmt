@@ -65,13 +65,17 @@ func TestNetworkEntryRoutesColabForTheOwnerOnly(t *testing.T) {
 			t.Errorf("%s = %d without and %d with the mount", path, a, b)
 		}
 	}
-	for _, path := range []string{"/", "/settings", "/remote/", "/remote/members", "/digest", "/read/abcd", "/remote/pair", "/sdk/pair-offer", "/sdk/settings-v1.js", "/design",
+	for _, path := range []string{"/settings", "/remote/", "/remote/members", "/digest", "/read/abcd", "/remote/pair", "/sdk/pair-offer", "/sdk/settings-v1.js", "/design",
 		prefix + "/x/-/diagnostics", prefix + "/x/-/limits", prefix + "/x/-/digest/24h", prefix + "/x/other/"} {
 		for _, method := range []string{"GET", "POST"} {
 			if got := call(on, method, path, "").Code; got != 404 {
 				t.Errorf("%s %s = %d", method, path, got)
 			}
 		}
+	}
+	// A person types the bare address: it leads to the only thing here.
+	if a, b, c := call(off, "GET", "/", ""), call(on, "GET", "/", ""), call(on, "POST", "/", ""); a.Code != 404 || b.Code != 302 || b.Header().Get("Location") != "/colab/" || c.Code != 404 {
+		t.Errorf("/ = %d, %d to %q, POST %d", a.Code, b.Code, b.Header().Get("Location"), c.Code)
 	}
 	lookup := func(s *Site, path string) string {
 		return call(s, "POST", "/sdk/mount", `{"path":"`+path+`"}`).Body.String()
@@ -95,8 +99,9 @@ func TestNetworkEntryRoutesColabForTheOwnerOnly(t *testing.T) {
 				Extension string `json:"extension"`
 				Module    string `json:"module"`
 			} `json:"modules"`
+			MachineName string `json:"machineName"`
 		}
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || v.MachineName != "desk" {
 			t.Fatalf("shell = %d %s", w.Code, w.Body)
 		}
 		names := []string{}
@@ -112,6 +117,16 @@ func TestNetworkEntryRoutesColabForTheOwnerOnly(t *testing.T) {
 		row.site.shell.source = describedColab{root}
 		if got := strings.Join(modules(row.site), " "); got != row.want {
 			t.Errorf("%s: modules = %q", name, got)
+		}
+	}
+}
+
+// The page on another device always names the machine that it shows.
+func TestTheNetworkEntryAlwaysNamesTheMachine(t *testing.T) {
+	for origin, want := range map[string]string{"https://desk.tail-example.ts.net:8443": "desk", "https://desk": "desk",
+		"https://192.0.2.7:8443": "192.0.2.7", "https://[2001:db8::7]": "2001:db8::7"} {
+		if got := hostLabel(origin); got != want {
+			t.Errorf("%s = %q", origin, got)
 		}
 	}
 }

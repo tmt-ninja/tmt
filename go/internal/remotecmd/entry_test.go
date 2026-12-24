@@ -204,11 +204,44 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if after, err := os.ReadFile(filepath.Join(root, "calls")); err != nil || string(after) != string(calls) {
 		t.Errorf("a refused request reached Core: %s, %v", after[min(len(after), len(calls)):], err)
 	}
+
+	// A restart, as an upgrade makes it, keeps the entry of the run that it
+	// replaces: the same port, and a paired device signs in again by itself.
+	if got := checkDocument(t, w.run(true, "restart", "--json")); got.text("outcome") != "restarted" || got.text("networkOrigin") != entryOrigin {
+		t.Fatalf("restart = %v", got)
+	}
+	if again := checkDocument(t, w.run(true, "status", "--json")); string(again["origins"]) != string(status["origins"]) {
+		t.Fatalf("status after the restart = %v", again)
+	}
+	if got := ask("network.status", `{}`); !strings.Contains(got, `"memberId"`) {
+		t.Fatalf("network.status after the restart = %s", got)
+	}
+	if got := w.run(true, "restart"); !strings.Contains(got, "Its network entry is open again at "+entryOrigin) {
+		t.Fatalf("restart = %s", got)
+	}
 	w.run(true, "members", "remove-machine", device.Client, "--json")
 	if _, err := device.open(ctx); err == nil {
 		t.Fatal("a revoked device opened a session")
 	}
 
+	// After a stop nothing opens the entry by itself; a person gets the command.
+	reopen := "tmt remote serve --background --listen " + backend + " --proxy-peers 127.0.0.1/32 --public-origin " + entryOrigin + " --tls proxy"
+	if got := w.run(true, "stop"); !strings.Contains(got, reopen) {
+		t.Fatalf("stop = %s", got)
+	}
+	if got := w.run(true, "serve", "--background"); !strings.Contains(got, reopen) || strings.Contains(got, "Network entry ready") {
+		t.Fatalf("a plain start = %s", got)
+	}
+	if got := w.run(true, "restart", "--json"); strings.Contains(got, "networkOrigin") {
+		t.Fatalf("restart without an entry = %s", got)
+	}
+	if got := string(checkDocument(t, w.run(true, "status", "--json"))["origins"]); got != "" {
+		t.Fatalf("a start or a restart opened the entry again: %s", got)
+	}
+	if conn, err := net.DialTimeout("tcp4", backend, time.Second); err == nil {
+		conn.Close()
+		t.Fatal("the port of the entry is open")
+	}
 	w.run(true, "stop", "--json")
 	for _, host := range []string{loopback, backend} {
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {

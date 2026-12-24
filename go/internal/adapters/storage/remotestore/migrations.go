@@ -162,6 +162,7 @@ var remoteMigrations = [...]struct {
 // row so a rollback can still start and pair loopback devices.
 const networkSchema = `
 CREATE TABLE IF NOT EXISTS network_binding(singleton INTEGER PRIMARY KEY CHECK(singleton=1),origin TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS network_entry(singleton INTEGER PRIMARY KEY CHECK(singleton=1),binding TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS network_members(
  remote_id TEXT NOT NULL, member_id TEXT PRIMARY KEY,
  kind TEXT NOT NULL CHECK(kind IN ('person','agent')), owner_member_id TEXT REFERENCES network_members(member_id),

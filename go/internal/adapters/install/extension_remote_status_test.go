@@ -228,6 +228,8 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 		err              error
 		probe            bool
 	}{
+		{name: "an entry kept", body: `{"outcome":"restarted","reason":null,"networkOrigin":"https://desk.example"}`, want: remoteUpgradeRestartedHint + " Its network entry is open again at https://desk.example."},
+		{name: "no origin", body: `{"outcome":"restarted","reason":null,"networkOrigin":"https://desk.example/\u001b[2J"}`, want: remoteUpgradeRestartedHint},
 		{name: "stopped concurrently", body: `{"outcome":"not-running","reason":null}`},
 		{name: "busy", body: `{"outcome":"deferred","reason":"busy","extra":[]}`, want: remoteUpgradeRunningHint},
 		{name: "foreground", body: `{"outcome":"deferred","reason":"foreground"}`, want: remoteUpgradeRunningHint},

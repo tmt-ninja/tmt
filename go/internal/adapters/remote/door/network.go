@@ -14,8 +14,14 @@ import (
 
 // NetworkBinding selects one trusted TLS boundary for a single public origin.
 type NetworkBinding struct {
-	Listen, PublicOrigin, TLS, Cert, Key, ProxyPeers string
-	ChangeOrigin                                     bool
+	Listen       string `json:"listen"`
+	PublicOrigin string `json:"publicOrigin"`
+	TLS          string `json:"tls"`
+	Cert         string `json:"cert,omitzero"`
+	Key          string `json:"key,omitzero"`
+	ProxyPeers   string `json:"proxyPeers,omitzero"`
+	// ChangeOrigin is one person's choice for one start and is never kept.
+	ChangeOrigin bool `json:"-"`
 }
 
 const PreAuthSlots = 8

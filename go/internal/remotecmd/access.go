@@ -61,6 +61,7 @@ func (c command) turnOff(ctx context.Context) error {
 			return err
 		}
 	}
+	entry := openEntry(ctx, c.client)
 	stopped, err := c.client.Stop(ctx)
 	if err == nil && stopped {
 		deadline, cancel := context.WithTimeout(ctx, control.StopWait)
@@ -80,6 +81,8 @@ func (c command) turnOff(ctx context.Context) error {
 	if err := clistyle.WriteSuccess(c.out, c.terminal(), message); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(c.out, "Turn it on again in a terminal: tmt remote on")
-	return err
+	if _, err = fmt.Fprintln(c.out, "Turn it on again in a terminal: tmt remote on"); err != nil {
+		return err
+	}
+	return reopenStep(c.out, entry)
 }

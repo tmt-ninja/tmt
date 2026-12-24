@@ -290,7 +290,7 @@ func (c command) execute() error {
 	root, err := discoveryRoot()
 	if err != nil {
 		if c.name == "restart" {
-			return c.restartResult("unconfirmed", "unknown")
+			return c.restartResult("unconfirmed", "unknown", nil)
 		}
 		return err
 	}

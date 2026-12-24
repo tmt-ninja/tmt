@@ -166,11 +166,21 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			if stop.Load() {
 				return &handshake.Cancelled
 			}
+			restart := &control.RestartView{Background: h != nil, Registrations: mount.Registrations()}
+			var lastEntry *door.NetworkBinding
+			if network != nil {
+				if restart.Network, err = network.kept(); err != nil {
+					return err
+				}
+				restart.NetworkSessions = network.sessions
+			} else if lastEntry, err = rememberedEntry(ctx, store); err != nil {
+				return err
+			}
 			server, err := control.Bind(store, control.Config{
 				Origin: origin, Prefix: prefix, Invites: invites, Pairing: pair, Sessions: sessions,
 				Devices: devices, Approval: approval, Stop: stop, Objects: hub,
 				Diagnostics: site.Diagnostics.Snapshot, ValidTarget: door.ValidOpen,
-				Restart: &control.RestartView{Background: h != nil, Registrations: mount.Registrations()},
+				Restart: restart,
 			})
 			if err != nil {
 				return err
@@ -192,9 +202,12 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				if stop.Load() {
 					return &handshake.Cancelled
 				}
-				ready := descriptor{Address: origin + prefix, Binding: "loopback-http", Machine: machine.ID, Profile: "local-v1", Calls: 2, State: "ready", Window: window}
+				ready := descriptor{Address: origin + prefix, Binding: "loopback-http", Machine: machine.ID, Profile: "local-v1", Calls: 2, State: "ready", Window: window, LastEntry: lastEntry}
 				if network != nil {
 					if err := network.start(ctx, store, stop); err != nil {
+						return err
+					}
+					if err := rememberEntry(ctx, store, restart.Network); err != nil {
 						return err
 					}
 					ready.NetworkAddress = network.door.Origin + prefix
