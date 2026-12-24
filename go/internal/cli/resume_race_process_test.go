@@ -42,10 +42,10 @@ func (w *restartWorld) backAtShell(pane string) {
 	w.shows(pane, "shell-2")
 }
 
-// losesTo resumes worker in pane, which must refuse and name the way to winner.
-func (w *restartWorld) losesTo(pane, winner, text string, starts int) {
+// losesTo resumes worker in pane with these options, which must refuse and name the way to winner.
+func (w *restartWorld) losesTo(pane, winner, text string, starts int, options string) {
 	w.t.Helper()
-	w.say(pane, "clear; "+w.tmt+" resume worker; echo status $?")
+	w.say(pane, "clear; "+w.tmt+" resume worker"+options+"; echo status $?")
 	var screen string
 	w.until("answered in "+pane, func() bool {
 		screen = w.screen(pane)
@@ -62,47 +62,51 @@ func (w *restartWorld) losesTo(pane, winner, text string, starts int) {
 
 // raceBesideTheOldPane: the member's own pane starts it while another pane,
 // which found it ended too, takes its binding over (#9035).
-func raceBesideTheOldPane(t *testing.T, w *restartWorld) {
-	first := w.start("worker", "claude")
-	w.quit("worker", first)
-	w.backAtShell(first)
-	second := w.terminal()
-	// This process stands for the launcher in the first pane: it runs, and its
-	// agent is not recorded yet.
-	self, err := runtime.Observer{Process: process.Runner{}}.Observe(w.ctx, os.Getpid())
-	if err != nil {
-		t.Fatal(err)
-	}
-	drop := w.between("INSERT ON binding_reservations", fmt.Sprintf(`
+func raceBesideTheOldPane(options string) func(*testing.T, *restartWorld) {
+	return func(t *testing.T, w *restartWorld) {
+		first := w.start("worker", "claude")
+		w.quit("worker", first)
+		w.backAtShell(first)
+		second := w.terminal()
+		// This process stands for the launcher in the first pane: it runs, and its
+		// agent is not recorded yet.
+		self, err := runtime.Observer{Process: process.Runner{}}.Observe(w.ctx, os.Getpid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		drop := w.between("INSERT ON binding_reservations", fmt.Sprintf(`
 		INSERT INTO launch_observations (binding_id, owner_pid, owner_start, driver, created_at_ms, expires_at_ms, preferences_fingerprint)
 		VALUES (NEW.old_binding_id, %d, '%s', 'claude', NEW.created_at_ms, NEW.created_at_ms + 3600000, '%s')`,
-		os.Getpid(), self.Incarnation.Start, strings.Repeat("0", 64)))
-	w.losesTo(second, first, "Another command is starting worker in tmux pane ", 1)
-	drop()
-	if _, err := w.database().ExecContext(w.ctx, "DELETE FROM launch_observations WHERE owner_pid = ?", os.Getpid()); err != nil {
-		t.Fatal(err)
+			os.Getpid(), self.Incarnation.Start, strings.Repeat("0", 64)))
+		w.losesTo(second, first, "Another command is starting worker in tmux pane ", 1, options)
+		drop()
+		if _, err := w.database().ExecContext(w.ctx, "DELETE FROM launch_observations WHERE owner_pid = ?", os.Getpid()); err != nil {
+			t.Fatal(err)
+		}
+		// The one that lost left nothing behind: the member resumes in that pane.
+		w.say(second, "clear; "+w.tmt+" resume worker")
+		w.runsIn("worker", second, 2)
 	}
-	// The one that lost left nothing behind: the member resumes in that pane.
-	w.say(second, "clear; "+w.tmt+" resume worker")
-	w.runsIn("worker", second, 2)
 }
 
 // raceInTheOldPane: another pane takes the member over after the member's own
 // pane has checked it and before it begins the launch.
-func raceInTheOldPane(t *testing.T, w *restartWorld) {
-	first := w.start("worker", "claude")
-	w.quit("worker", first)
-	w.backAtShell(first)
-	second := w.terminal()
-	pid := strings.TrimSpace(w.server.Run("display-message", "-p", "-t", second, "#{pane_pid}"))
-	drop := w.between("UPDATE OF last_verified_at ON bindings", fmt.Sprintf(`
+func raceInTheOldPane(options string) func(*testing.T, *restartWorld) {
+	return func(t *testing.T, w *restartWorld) {
+		first := w.start("worker", "claude")
+		w.quit("worker", first)
+		w.backAtShell(first)
+		second := w.terminal()
+		pid := strings.TrimSpace(w.server.Run("display-message", "-p", "-t", second, "#{pane_pid}"))
+		drop := w.between("UPDATE OF last_verified_at ON bindings", fmt.Sprintf(`
 		DELETE FROM bindings WHERE id = NEW.id;
 		INSERT INTO bindings (id, identity_id, transport, server_id, socket_path, server_pid, server_start_time,
 			pane_id, pane_pid, bound_at, last_verified_at)
 		VALUES ('%s', NEW.identity_id, NEW.transport, NEW.server_id, NEW.socket_path, NEW.server_pid, NEW.server_start_time,
 			'%s', %s, NEW.bound_at, NEW.last_verified_at)`, talkUUID(), second, pid))
-	w.losesTo(first, second, "Another command is starting worker in tmux pane ", 1)
-	drop()
+		w.losesTo(first, second, "Another command is starting worker in tmux pane ", 1, options)
+		drop()
+	}
 }
 
 // raceNeverStops: a plain resume found the agent ended, and the member runs

@@ -58,6 +58,8 @@ type startOptionsPlan struct {
 	record       *core.StartOptions
 	// missing names what a person agreed to start without, "" for nothing.
 	missing string
+	// folder is where an exact resume starts.
+	folder conversationFolder
 }
 
 // give puts the options into the command line of the start.
@@ -591,6 +593,22 @@ func (app application) checkResumeOptions(ctx context.Context, root home.Root, s
 	if err != nil {
 		return nil, bindingFailure("RUN_LAUNCH_FAILED", "Could not resolve the working directory. No agent was launched.", 1)
 	}
+	var folder conversationFolder
+	if !inv.has("new") {
+		exact, err := exactConversation(ctx, store, snapshot, driver)
+		if err != nil {
+			return nil, startOptionsUnavailable()
+		}
+		if exact != nil {
+			var failure *output.Failure
+			if folder, failure = app.findConversationFolder(ctx, root, store, exact, dir); failure != nil {
+				return nil, failure
+			}
+			if folder.path != "" {
+				dir = folder.path
+			}
+		}
+	}
 	start := memberStart{id: snapshot.Identity.ID, driver: driver, profile: snapshot.Profile(), dir: dir,
 		accept: inv.has(acceptMissingOptions), unattended: unattended, again: resumeAgain(inv, string(snapshot.Identity.Name))}
 	if inv.has("operation") {
@@ -605,10 +623,14 @@ func (app application) checkResumeOptions(ctx context.Context, root home.Root, s
 		}
 	}
 	plan, failure := app.checkStartOptions(ctx, root, store, start, stderr)
-	if failure == nil && plan.missing != "" && start.accepted == "" {
+	if failure != nil {
+		return nil, failure
+	}
+	plan.folder = folder
+	if plan.missing != "" && start.accepted == "" {
 		inv.options[acceptMissingOptions] = ""
 	}
-	return plan, failure
+	return plan, nil
 }
 
 // resumeAgain is the same resume with a person's agreement.
@@ -654,21 +676,22 @@ func inBuiltIn(app application) bool {
 }
 
 // checkBuiltInStart asks before a built-in terminal opens. The command that runs
-// in the terminal checks once more, and cannot ask there.
-func (app application) checkBuiltInStart(ctx context.Context, root home.Root, inv invocation, resume bool, name string, stderr io.Writer) *output.Failure {
+// in the terminal checks once more, and cannot ask there. folder is where the
+// terminal opens, or "" for the current folder.
+func (app application) checkBuiltInStart(ctx context.Context, root home.Root, inv invocation, resume bool, name string, stderr io.Writer) (folder string, _ *output.Failure) {
 	if !resume {
 		typed := len(inv.operands) > 1
 		selected, autoNamed, failure := app.selectRunCommand(ctx, root, inv)
 		if failure != nil || autoNamed {
-			return nil // a new member, or the command in the terminal says why not
+			return "", nil // a new member, or the command in the terminal says why not
 		}
 		plan, failure := app.checkRunOptions(ctx, root, selected, typed, false, stderr)
 		if failure == nil && plan != nil && plan.missing != "" {
 			inv.options[acceptMissingOptions] = ""
 		}
-		return failure
+		return "", failure
 	}
-	return app.withLaunchStore(ctx, root, func(store ports.Store) *output.Failure {
+	failure := app.withLaunchStore(ctx, root, func(store ports.Store) *output.Failure {
 		snapshot, failure := readResumeSnapshot(ctx, store, identitySelection{explicit: &name}, false)
 		if failure != nil {
 			return nil // the command in the terminal says why not
@@ -680,9 +703,14 @@ func (app application) checkBuiltInStart(ctx context.Context, root home.Root, in
 		if driver == nil || !freshRelaunchable(*driver) {
 			return nil
 		}
-		_, failure = app.checkResumeOptions(ctx, root, store, inv, snapshot, *driver, false, stderr)
+		plan, failure := app.checkResumeOptions(ctx, root, store, inv, snapshot, *driver, false, stderr)
+		if failure == nil && plan.folder.path != "" {
+			folder = plan.folder.path
+			_, _ = fmt.Fprintln(stderr, startsInText(snapshot.Identity.Name, folder))
+		}
 		return failure
 	})
+	return folder, failure
 }
 
 // checkRestartOptions checks what a restart is about to start: when it is asked
@@ -695,6 +723,17 @@ func (app application) checkRestartOptions(ctx context.Context, root home.Root, 
 		return nil, failure
 	}
 	app.providers = providers
+	if !operation.Fresh {
+		exact, err := exactConversation(ctx, app.store, &view.resume, operation.Driver)
+		if err != nil {
+			return nil, startOptionsUnavailable()
+		}
+		if exact != nil {
+			if _, failure := app.findConversationFolder(ctx, root, app.store, exact, ""); failure != nil {
+				return nil, failure
+			}
+		}
+	}
 	again := flavor.Binary + " restart --" + acceptMissingOptions
 	if operation.Driver != operation.From {
 		again += " --driver " + core.CommandWord(string(operation.Driver))

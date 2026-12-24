@@ -5,7 +5,8 @@
 // session starts, silent leaves a handoff unanswered, slow holds its answer to
 // one while the file exists, work holds the turn a "work" prompt starts while
 // the file exists, still leaves the prompt it was started with alone, contexts
-// logs every text a hook answers. Every start, turn and end is a line in
+// logs every text a hook answers, folders keeps a Claude conversation with the
+// folder it began in and finds it only there. Every start, turn and end is a line in
 // TMT_FAKE_AGENT/log.jsonl, and the words of every start are a line in
 // TMT_FAKE_AGENT/given.jsonl. What a hook says on stderr, such as a spent
 // budget, is in TMT_FAKE_AGENT/hooks.log.
@@ -263,6 +264,16 @@ func (a *agent) codexHooks() {
 // remember writes the transcript a later resume looks for.
 func (a *agent) remember() error {
 	dir, file := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "fake"), a.session+".jsonl"
+	if a.name == "claude" && a.is("folders") {
+		folder, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir = filepath.Join(filepath.Dir(dir), regexp.MustCompile("[^A-Za-z0-9]").ReplaceAllString(folder, "-"))
+		if _, err := os.Stat(filepath.Join(dir, file)); a.resumed && err != nil {
+			return fmt.Errorf("No conversation found with session ID: %s", a.session)
+		}
+	}
 	if a.name == "codex" {
 		if a.resumed {
 			return nil

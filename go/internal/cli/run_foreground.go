@@ -114,6 +114,14 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if plan.options == nil {
 		return refuse(startOptionsUnavailable())
 	}
+	if err := plan.options.folder.enter(&plan.command); err != nil {
+		return refuse(bindingFailure("LAUNCH_FAILED", fmt.Sprintf("Could not enter the folder %s. No agent was launched.",
+			core.CommandWord(plan.options.folder.path)), 1))
+	}
+	if folder := plan.options.folder.path; folder != "" && !builtin {
+		// For a built-in terminal the command that opens it says so.
+		_, _ = fmt.Fprintln(stderr, startsInText(entry.identity.Name, folder))
+	}
 	app.refreshForegroundPane(ctx, root, entry, stderr)
 	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume, plan.binding.resume)
 	command, intent, hooksInstalled := prepared.Spec, prepared.Intent, prepared.HooksInstalled
@@ -583,7 +591,11 @@ observeLaunch:
 			name := entry.identity.Name
 			_ = warn(stderr, fmt.Sprintf("%s did not start: %s ended with exit status %d before it opened the conversation. The conversation is kept.",
 				name, intent.Driver, status))
-			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "when the cause is fixed, run: "+resumeCommand(name))
+			hint := "when the cause is fixed, run: " + resumeCommand(name)
+			if plan.options.folder.elsewhere {
+				hint = "Claude finds this conversation only from the folder it began in, and that is not this one. Go to that folder, then run: " + resumeCommand(name)
+			}
+			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), hint)
 		}
 	}
 	if admissionFailure != nil {
