@@ -197,6 +197,21 @@ test.describe('share by link', () => {
     await expect(links(page).getByRole('listitem')).toHaveCount(2);
   });
 
+  test('says why it could not stop, and stops the next time', async ({ page }) => {
+    const stop = async () => {
+      await links(page).getByRole('button', { name: 'Stop sharing…' }).click();
+      await links(page).getByRole('button', { name: 'Stop sharing', exact: true }).click();
+    };
+    await shares(page, 'stop-full');
+    await stop();
+    await expect(links(page).getByRole('alert')).toContainText('Delete pages with files');
+    await shares(page, 'stop-slow');
+    await stop();
+    await expect(links(page).getByRole('alert')).toContainText('Nothing is lost');
+    await stop();
+    await expect(links(page).getByText('Sharing has stopped.')).toBeVisible();
+  });
+
   test('changes nothing while the workspace is away, and offers a stop again', async ({ page }) => {
     await shares(page, 'away');
     await expect(links(page)).toContainText('Home does not answer.');

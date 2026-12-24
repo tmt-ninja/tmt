@@ -18,6 +18,13 @@ const kindOf = ({ client, right }: Omit<ShareAddress, 'id'>) => `${client} ${rig
 const pageHref = (id: string) =>
   new URL(`/colab/pages/${encodeURIComponent(id)}`, location.href).href;
 
+/** The refusals that a person can do something about. */
+const REASONS: Record<string, string> = {
+  COLAB_SHARE_TOO_LARGE: text.share.tooLarge,
+  COLAB_SHARE_UNFINISHED: text.share.unfinished,
+  COLAB_SHARE_NO_ROOM: text.share.noRoom,
+};
+
 /** The links and addresses that a page is shared by, in its Share dialog (#8980). */
 export function ShareSection({ port, pageId }: { port: SharePort; pageId: string }) {
   const [view, setView] = useState<ShareView>();
@@ -77,9 +84,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       setError(
         !(failure instanceof ShareRefused)
           ? text.share.unknown
-          : failure.code === 'COLAB_SHARE_TOO_LARGE'
-            ? text.share.tooLarge
-            : text.share.refused,
+          : (REASONS[failure.code ?? ''] ?? text.share.refused),
       );
       setAsking(undefined);
       // It may have been done all the same: show what is there now.

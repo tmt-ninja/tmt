@@ -185,7 +185,7 @@ const address = (n: number, right: 'edit' | 'view', name?: string): ShareAddress
 });
 let shareState: ShareView = {
   shared:
-    shares === 'shared' || shares === 'away' || shares === 'closed'
+    shares === 'shared' || shares === 'away' || shares === 'closed' || shares?.startsWith('stop-')
       ? {
           workspace: 'Home',
           reachable: shares !== 'away',
@@ -247,6 +247,9 @@ const sharePort: SharePort = {
   },
   stop: async () => {
     shareCalls.push('stop');
+    if (shares === 'stop-slow' && shareCalls.length === 1)
+      throw new ShareRefused('COLAB_SHARE_UNFINISHED');
+    if (shares === 'stop-full') throw new ShareRefused('COLAB_SHARE_NO_ROOM');
     shareState = { ...shareState, shared: null };
     return {
       view: shareState,

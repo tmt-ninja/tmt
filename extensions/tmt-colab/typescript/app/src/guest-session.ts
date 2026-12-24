@@ -444,8 +444,7 @@ export class GuestSession {
       this.#fileIds.delete(input);
       return this.#upload(input, until, false);
     }
-    if (code === 'FILES_FULL')
-      throw new BlockFileRefused(text.guest.filesFull(attachment.DOCUMENT_ATTACHMENTS));
+    if (code === 'FILES_FULL') throw new BlockFileRefused(text.guest.filesFull);
     if (code === 'SHARE_DISK') throw new BlockFileRefused(text.guest.fileDisk);
     throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
   }

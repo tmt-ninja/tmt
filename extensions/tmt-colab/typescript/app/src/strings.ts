@@ -87,6 +87,10 @@ export const text = {
       of > 1 ? `Open comments ${number}` : 'Open comments',
     tooLarge:
       'This page is too large to share, and nothing was changed. Move a part of it to another page and share that.',
+    unfinished:
+      'Stopping takes longer than usual. Nothing is lost. Stop sharing again, and it goes on.',
+    noRoom:
+      'The files of the shared page do not fit into Colab on this computer. Delete pages with files, then stop sharing again. Until then the text and the files stay in the workspace.',
     keep: 'Keep',
     again: 'Try again',
     unread: 'Whether this page is shared could not be read.',
@@ -125,8 +129,8 @@ export const text = {
     unread: 'The people on this page could not be loaded.',
     again: 'Try again',
     noFilesNow: 'Files cannot be added to this page now, so nothing was added.',
-    filesFull: (limit: number) =>
-      `This page can hold ${limit} files, and it has no place left for that, so nothing was added. The person who shared it can make room: stop sharing, then share it again.`,
+    filesFull:
+      'This page has no room for more files, so nothing was added. The person who shared it can make room: stop sharing, then share it again.',
     fileDisk:
       'The computer that has this page has no room for the file. Try again later, or tell the person who shared it.',
     moveOnly: 'You can move this block, but not copy or delete it.',

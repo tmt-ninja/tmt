@@ -265,7 +265,7 @@ describe('a tab’s connection to a shared page (#8980)', () => {
       bytes: 3,
     });
     expect(sent[3]!.id).not.toBe(sent[0]!.id);
-    await expect(upload()).rejects.toThrow('128 files');
+    await expect(upload()).rejects.toThrow('no room for more files');
 
     const before = socket!.sent.length;
     const shown = files.addToBlocks!([], [{ op: 'delete', id: BLOCK! }]);

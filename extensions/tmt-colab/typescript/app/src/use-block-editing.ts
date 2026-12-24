@@ -1980,7 +1980,7 @@ export function useBlockEditing(
       if (!fitsAttachments(files.count() + adding.current, picked.length))
         return notice(
           guest
-            ? strings.guest.filesFull(attachment.DOCUMENT_ATTACHMENTS)
+            ? strings.guest.filesFull
             : strings.blockFiles.full(attachment.DOCUMENT_ATTACHMENTS),
         );
       // Each file holds its place under the cap until it is refused, its upload fails or its
