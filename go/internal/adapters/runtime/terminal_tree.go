@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // TerminalProcess is one process on a built-in terminal.
@@ -59,9 +60,15 @@ func (o Observer) ProgramTree(ctx context.Context, head Incarnation) ([]Terminal
 	return tree, err
 }
 
+// treeBudget bounds the one read of the whole process table. It starts ps,
+// which takes 0.4 s on a quiet Mac and seconds on a busy one.
+const treeBudget = 10 * time.Second
+
 // liveTree reads the process table once and adds the start of each process
 // that build takes from it.
 func (o Observer) liveTree(ctx context.Context, build func(processTable) ([]TerminalProcess, error)) ([]TerminalProcess, error) {
+	ctx, cancel := context.WithTimeout(ctx, treeBudget)
+	defer cancel()
 	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tpgid=,tty=,comm=")
 	if err != nil {
 		return nil, err

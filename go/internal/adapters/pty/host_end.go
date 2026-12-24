@@ -22,9 +22,6 @@ const (
 	// killAllowance what the kernel may take after the kill.
 	hangupAllowance = 2 * time.Second
 	killAllowance   = 5 * time.Second
-	// treeBudget bounds the one read of the whole process table. It starts ps,
-	// which takes 0.4 s on a quiet Mac and seconds on a busy one.
-	treeBudget = 10 * time.Second
 )
 
 // TerminalPrograms is what runs in a member's built-in terminal.
@@ -103,8 +100,6 @@ func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Ide
 }
 
 func readTree(ctx context.Context, observer runtime.Observer, supervisor int) ([]runtime.TerminalProcess, error) {
-	ctx, cancel := context.WithTimeout(ctx, treeBudget)
-	defer cancel()
 	tree, err := observer.TerminalTree(ctx, supervisor)
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = ErrHostBusy
