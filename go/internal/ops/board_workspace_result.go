@@ -1,7 +1,9 @@
 package ops
 
 import (
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -17,6 +19,85 @@ func membershipNotApplied(code string) bool {
 		return true
 	}
 	return false
+}
+
+// Only the board's result needs the follow-up observation. Keep the original
+// completion flag, per-step results and any Core refusal intact.
+func applyBoardMembership(core *Core, op *workspaceOperation, leads *LeadsPreview) (Outcome, *SquadError) {
+	config, err := LoadConfig(core)
+	if err != nil {
+		return Outcome{}, err
+	}
+	outcome, err := applyWorkspace(core, config, op, leads)
+	if outcome.Complete || err != nil && (err.Cancelled || membershipNotApplied(err.Code)) {
+		return outcome, err
+	}
+	if checked := membershipAfterFailure(core, op); checked != "" {
+		if outcome.Document == nil {
+			outcome.Document = Obj()
+		}
+		outcome.Document.Set("observedMembership", checked)
+	}
+	return outcome, err
+}
+
+// Read both links in one snapshot after an interrupted change. Membership
+// alone cannot confirm the timers, lead rights or metadata that go with it.
+func membershipAfterFailure(core *Core, op *workspaceOperation) string {
+	switch op.kind {
+	case "add", "remove", "assign":
+	default:
+		return ""
+	}
+	if op.room == nil || op.member == nil || !uuidLike(*op.member) {
+		return ""
+	}
+	listed, failure := core.APIWithin("board.rooms", Obj(), 3*time.Second)
+	if failure != nil {
+		return "Could not check squad membership."
+	}
+	rooms, _ := Arr(Path(listed, "rooms"))
+	describe := func(target *roomTarget) string {
+		unknown := singleLine(target.name) + " (not confirmed)"
+		var match any
+		for _, room := range rooms {
+			if Path(room, "id") == target.id {
+				if match != nil {
+					return unknown
+				}
+				match = room
+			}
+		}
+		full, _ := Str(Path(match, "name"))
+		name, ok := strings.CutPrefix(full, roomName(""))
+		if !ok || !validSquadName(name) || !roomAdmitted(Squad{Name: name, RoomID: target.id}, match) {
+			return unknown
+		}
+		ids, _ := Arr(Path(match, "memberIds"))
+		if slices.Contains(ids, any(*op.member)) {
+			return "in " + name
+		}
+		return "outside " + name
+	}
+	state := describe(op.room)
+	if op.source != nil && op.source.id != op.room.id {
+		state = describe(op.source) + " · " + state
+	}
+	return "Now " + state + "."
+}
+
+func observedMembershipText(document any, err *SquadError) string {
+	checked, ok := Str(Path(document, "observedMembership"))
+	if !ok {
+		return ""
+	}
+	reason := "Some steps could not be confirmed."
+	if err != nil {
+		reason = err.Message
+	} else if failure, ok := Str(Path(document, "failed", "error", "message")); ok {
+		reason = failure
+	}
+	return checked + " " + reason
 }
 
 // operationResultLines are the per-item facts in a document.
@@ -131,7 +212,17 @@ func (a *boardApp) finishedWorkspace(document any, complete bool, err *SquadErro
 	said, answered := Str(Path(leads, "message"))
 	who, named := Str(Path(document, "lead", "name"))
 	squad, _ := Str(Path(document, "squad"))
+	checked := observedMembershipText(document, err)
 	switch {
+	case checked != "":
+		a.refreshWanted = true
+		message = checked
+		if results := operationResults(document); results != "" {
+			message += "\n" + results
+		}
+		if repair, ok := Str(Path(document, "repair")); ok {
+			message += "\n" + repair
+		}
 	case err == nil && answered && Path(document, "changed") == true && complete:
 		message = squad + " has no lead."
 		if named {

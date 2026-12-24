@@ -498,12 +498,13 @@ func (a *boardApp) reviewMembership(m *boardMoving) {
 func (a *boardApp) commitMembership(m *boardMoving, op *workspaceOperation) {
 	m.applying = true
 	a.submit("Applying workspace operation…", func(core *Core) func(a *boardApp) {
-		config, err := LoadConfig(core)
-		var outcome Outcome
-		if err == nil {
-			outcome, err = applyWorkspace(core, config, op, nil)
+		outcome, err := applyBoardMembership(core, op, nil)
+		return func(a *boardApp) {
+			if a.moving != m {
+				return
+			}
+			a.finishedMembershipMove(outcome, err)
 		}
-		return func(a *boardApp) { a.finishedMembershipMove(outcome, err) }
 	})
 }
 
@@ -529,6 +530,11 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 		return
 	}
 	a.moving = nil
+	if checked := observedMembershipText(outcome.Document, err); checked != "" {
+		a.refreshWanted = true
+		a.say(m.name + " · " + checked)
+		return
+	}
 	if err == nil && outcome.Complete && !m.alsoJoin {
 		a.forgetPlace(m.source, m.member)
 	}
@@ -542,8 +548,7 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 	switch {
 	case err != nil:
 		lead := "Unknown"
-		switch err.Code {
-		case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_ALREADY_MEMBER", "SQUAD_NOT_MEMBER", "NAME_NOT_FOUND", "IDENTITY_NAME_CONFLICT", "ORCH_NOT_PERMITTED", "SQUAD_LEADS_PREVIEW_CHANGED":
+		if membershipNotApplied(err.Code) {
 			lead = "Not applied"
 		}
 		a.say(lead + ": " + err.Message)

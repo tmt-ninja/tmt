@@ -190,17 +190,9 @@ func (a *boardApp) workspaceConfirm() {
 			return func(a *boardApp) { a.finishedMemberRename(request, outcome, name, changed, err) }
 		}
 		op := change.membership
-		config, err := LoadConfig(core)
-		var outcome Outcome
-		if err == nil {
-			outcome, err = applyWorkspace(core, config, op, change.leads)
-		}
+		outcome, err := applyBoardMembership(core, op, change.leads)
 		return func(a *boardApp) {
-			if err != nil {
-				a.finishedWorkspace(nil, false, err)
-				return
-			}
-			a.finishedWorkspace(outcome.Document, outcome.Complete, nil)
+			a.finishedWorkspace(outcome.Document, outcome.Complete, err)
 		}
 	})
 }

@@ -40,7 +40,10 @@ case "$1:$2:$3" in
       *) cat "$root/roster" ;;
     esac ;;
   whoami:*) printf '%s\n' '{"bound":false}' ;;
-  room:list:*) printf '%s\n' '{"rooms":[{"id":"room","name":"squad-p"}]}' ;;
+  room:list:*)
+    if [ -e "$root/rooms" ]; then cat "$root/rooms"; else
+      printf '%s\n' '{"rooms":[{"id":"room","name":"squad-p"}]}'
+    fi ;;
   ls:*) printf '%s\n' '{"identities":[]}' ;;
   config:*) printf '{"paths":{"global":"%s"}}\n' "$root/config.toml" ;;
   room:show:*) cat "$root/room" ;;
@@ -58,7 +61,9 @@ case "$1:$2:$3" in
   identity:meta:rm)
     rm -f "$root/$6-$4"
     printf '%s\n' '{}' ;;
-  room:join:*|room:leave:*) printf '%s\n' '{}' ;;
+  room:join:*|room:leave:*)
+    if [ -e "$root/lost-reply" ]; then exit 1; fi
+    printf '%s\n' '{}' ;;
   *) exit 2 ;;
 esac`
 	return &memberFixture{root: root, core: fakeTMT(t, script), squad: &Squad{Name: "p", RoomID: "room"}}

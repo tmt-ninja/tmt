@@ -135,6 +135,61 @@ esac`)
 	}
 }
 
+func TestBoardChecksInterruptedMembershipWithoutReplay(t *testing.T) {
+	const oldRoom = `{"id":"source","name":"squad-product","revision":4,"retired":false,"memberIds":[]}`
+	const newRoom = `{"id":"room","name":"squad-renamed","revision":5,"retired":false,"memberIds":["` + departWorker + `"]}`
+	for _, which := range []string{"add", "move", "incomplete", "duplicate", "replacement", "unavailable"} {
+		t.Run(which, func(t *testing.T) {
+			f := newMemberFixture(t)
+			rooms := oldRoom + "," + newRoom
+			want := "Now outside product · in renamed."
+			switch which {
+			case "add":
+				f.put(t, "room", `{"room":{"id":"room","name":"squad-p","revision":4,"retired":false}}`)
+				f.put(t, departWorker+"-metadata", `{"metadata":{}}`)
+				f.put(t, "lost-reply", "")
+				want = "Now in renamed."
+			case "incomplete":
+				rooms = strings.Replace(rooms, "memberIds", "unavailable", 1)
+				want = "product (not confirmed) · in renamed"
+			case "duplicate":
+				rooms += "," + newRoom
+				want = "outside product · p (not confirmed)"
+			case "replacement":
+				rooms = strings.Replace(rooms, `"id":"room"`, `"id":"other"`, 1)
+				want = "outside product · p (not confirmed)"
+			case "unavailable":
+				rooms = "invalid"
+				want = "Could not check squad membership."
+			}
+			f.put(t, "rooms", `{"rooms":[`+rooms+`]}`)
+			app := sceneBoard(t, boardLooks()[0].look)
+			op := &workspaceOperation{kind: "add", room: &roomTarget{"room", "p", 4}, member: ptr(departWorker)}
+			if which == "add" {
+				app.form = &workspaceDraft{kind: kindAdd, stage: stageReview, operation: &workspaceChange{membership: op}}
+				app.form.controls[buttonApply] = &tui.Rect{Width: 1, Height: 1}
+				app.workspaceConfirm()
+			} else {
+				op.kind, op.source, op.moveMember = "assign", &roomTarget{"source", "product", 3}, true
+				app.moving = &boardMoving{member: departWorker, name: "worker"}
+				app.commitMembership(app.moving, op)
+			}
+			runJobs(t, app, f.core)
+			calls := f.calls()
+			if app.notice == nil || !strings.Contains(app.notice.text, want) || !app.refreshWanted || strings.Count(calls, "room list") != 1 || strings.Contains(calls, "room leave") {
+				t.Fatalf("want %q, got %+v\n%s", want, app.notice, calls)
+			}
+			if which == "add" {
+				if app.form.stage != stageResult || !strings.Contains(app.form.result, want) || !strings.Contains(app.form.result, "Unknown or not applied") || strings.Count(calls, "room join") != 1 {
+					t.Fatal(app.form.result, calls)
+				}
+			} else if app.moving != nil || strings.Contains(calls, "room join") {
+				t.Fatal("move replayed", calls)
+			}
+		})
+	}
+}
+
 func TestWorkspaceAlreadyInSquad(t *testing.T) {
 	t.Run("left before same-room move", func(t *testing.T) {
 		f := newMemberFixture(t, rosterMember("other", Obj()))
