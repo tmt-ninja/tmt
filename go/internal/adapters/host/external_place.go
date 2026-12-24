@@ -24,6 +24,15 @@ func (r ExternalLayoutReader) RunInUnusedShell(ctx context.Context, socket, serv
 		return ports.DeliveryNotStarted, ErrPaneInUse
 	}
 	shell, err := r.unusedShell(ctx, socket, serverID, pane)
+	// Right after a restart of the server the shells still run their start files.
+	for errors.Is(err, ErrPaneInUse) && shell.PID != 0 && sys.ShellStarting(ctx, shell.PID) {
+		select {
+		case <-ctx.Done():
+			return ports.DeliveryNotStarted, ctx.Err()
+		case <-time.After(startingShellPoll):
+		}
+		shell, err = r.unusedShell(ctx, socket, serverID, pane)
+	}
 	if err != nil {
 		return ports.DeliveryNotStarted, err
 	}
@@ -42,6 +51,9 @@ func (r ExternalLayoutReader) RunInUnusedShell(ctx context.Context, socket, serv
 // inPlaceSubmitDelay lets a shell take the pasted line before its Enter.
 const inPlaceSubmitDelay = 100 * time.Millisecond
 
+const startingShellPoll = 200 * time.Millisecond
+
+// unusedShell answers the shell also with ErrPaneInUse, when there is a process.
 func (r ExternalLayoutReader) unusedShell(ctx context.Context, socket, serverID, pane string) (runtime.Incarnation, error) {
 	none := runtime.Incarnation{}
 	found, err := r.Read(ctx, socket)
@@ -52,8 +64,12 @@ func (r ExternalLayoutReader) unusedShell(ctx context.Context, socket, serverID,
 		return none, ErrPaneInUse
 	}
 	row, exists := found.Panes[pane]
-	if !exists || row.Incarnation == nil || !core.ShellCommand(row.Command) || !sys.TerminalUnused(ctx, int(row.PID)) {
+	if !exists || row.Incarnation == nil {
 		return none, ErrPaneInUse
 	}
-	return runtime.Incarnation{PID: int(row.PID), Start: *row.Incarnation}, nil
+	shell := runtime.Incarnation{PID: int(row.PID), Start: *row.Incarnation}
+	if !core.ShellCommand(row.Command) || !sys.TerminalUnused(ctx, shell.PID) {
+		return shell, ErrPaneInUse
+	}
+	return shell, nil
 }

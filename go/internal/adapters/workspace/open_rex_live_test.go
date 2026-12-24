@@ -299,6 +299,56 @@ func TestWorkspaceOpensInRexAfterACrashBesideWhatIsInUse(t *testing.T) {
 	})
 }
 
+// Start files take as long as they like, and some ask the terminal a question.
+func TestWorkspaceOpensInRexInShellsWithSlowStartFiles(t *testing.T) {
+	withRexTeam(t, func(t *testing.T, r rexTeam) {
+		r.open("first", "started", "opened")
+		places := memberPlaces(t, r.restoreWorld)
+		r.stop()
+		userHome := filepath.Join(r.root, "home")
+		script := `if [[ -o interactive ]]; then
+  n=$(( 16#${REX_BLOCK[-2,-1]} )); d=(2 3 3 6); d=$d[$(( n % 4 + 1 ))]; ask=$(( n / 4 % 2 ))
+  sleep $d
+  if (( ask )); then printf '\e[6n'; IFS= read -rs -t 2 -d R answer; fi
+  print -r -- "$REX_BLOCK $d $ask" >> "$HOME/started-shells"
+fi
+`
+		if err := os.WriteFile(filepath.Join(userHome, ".zshrc"), []byte(script), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r.start()
+		var back openedTeam
+		began := time.Now()
+		res := r.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &back, "workspace", "restore")
+		t.Logf("the restore took %s, exit %d", time.Since(began).Round(time.Millisecond), res.ExitCode)
+		raw, err := os.ReadFile(filepath.Join(userHome, "started-shells"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]string{}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			block, kind, _ := strings.Cut(line, " ")
+			kinds[block] = kind
+		}
+		seen := 0
+		for _, pane := range back.Panes {
+			was := places[pane.Name]
+			if was == "" {
+				continue
+			}
+			seen++
+			// Nobody can tell the first read of a slower shell from a person's text.
+			kind := kinds[rexBlock(was)]
+			if own := kind[0] != '6'; pane.Status != "started" || (was == pane.Native) != own {
+				t.Errorf("seconds and question %q: own pane %t, %s, %s", kind, was == pane.Native, pane.Status, pane.Message)
+			}
+		}
+		if seen != scaleMembers || res.ExitCode != 0 {
+			t.Fatalf("exit %d, %d members: %s", res.ExitCode, seen, res.Stdout)
+		}
+	})
+}
+
 // memberPlaces is the pane of every member that runs.
 func memberPlaces(t *testing.T, w *restoreWorld) map[string]string {
 	t.Helper()

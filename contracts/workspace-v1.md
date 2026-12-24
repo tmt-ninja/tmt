@@ -287,13 +287,15 @@ a member in that pane, when all of this holds right before the text goes in:
 2. The member's last binding names the same pane of the same server run as the snapshot.
 3. No other member's binding names it.
 4. The member runs nowhere.
-5. A plain shell is in front, and nobody has typed since it began.
+5. A plain shell is in front and shows its prompt, and nobody has typed since it began.
 
 Whatever is not proved counts as not true, and the member then starts in a new tab; the result says which of the two it was.
 Nothing is typed into a pane in doubt. Plain panes that are there already are not opened a second time.
 
-"Nobody has typed" is read from the access time of the terminal. A shell reads its terminal by itself while it starts, so
-input in its first 4 seconds is not seen. Linux moves the access time at most every 8 seconds, so there up to 12 seconds can stay unseen.
+A shell shows its prompt once the terminal reads single keys; while its start files run, the restore waits for that, until the
+shell is 4 seconds old. "Nobody has typed" is read from the access time of the terminal. A shell reads its terminal by itself
+when it first shows its prompt, and that looks the same as text of a person. So input in its first 4 seconds is not seen, and a
+shell whose start files take longer counts as used: its member starts in a new tab. Linux moves the access time at most every 8 seconds, so there up to 12 seconds can stay unseen.
 
 A binding of an earlier server run does not hold its pane once the recorded server, shell, agent and launcher have provably ended,
 each by process number and start time. One that cannot be read counts as running, and the start is refused with `NAME_ALREADY_ACTIVE`.

@@ -132,7 +132,7 @@ func TestTerminalUnused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "/bin/sh", "-c", "read first; read second")
+	command := exec.CommandContext(t.Context(), "/bin/sh", "-c", `read start; stty -icanon min 1; echo prompt; read first; read second`)
 	CommandOnPTY(command, slave)
 	err = command.Start()
 	_ = slave.Close()
@@ -149,6 +149,12 @@ func TestTerminalUnused(t *testing.T) {
 	pid := command.Process.Pid
 	until := time.Now().Add(shellReadyWithin + 9*time.Second)
 	unused := func() bool { return TerminalUnused(t.Context(), pid) }
+	if unused() || !ShellStarting(t.Context(), pid) {
+		t.Fatal("a shell that still reads its start files counts as one at its prompt")
+	}
+	if _, err := master.WriteString("go\n"); err != nil {
+		t.Fatal(err)
+	}
 	for !unused() {
 		if time.Now().After(until) {
 			t.Fatal("a new terminal counts as used")
@@ -158,7 +164,7 @@ func TestTerminalUnused(t *testing.T) {
 	for time.Now().Before(until) {
 		time.Sleep(until.Sub(time.Now()))
 	}
-	if !unused() {
+	if !unused() || ShellStarting(t.Context(), pid) {
 		t.Fatal("a terminal where nobody typed counts as used")
 	}
 	if _, err := master.WriteString("half a line\n"); err != nil {

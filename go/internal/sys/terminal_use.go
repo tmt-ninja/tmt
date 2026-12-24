@@ -11,9 +11,22 @@ import (
 // start files ask the terminal what it can do, and the answers count as input.
 const shellReadyWithin = 4 * time.Second
 
-// TerminalUnused reports that this process is in front of its terminal and that
-// nobody has typed there since it began. Any doubt answers false.
+// ShellStarting reports that a process is so new that its start files may still
+// run.
+func ShellStarting(ctx context.Context, pid int) bool {
+	starts, native := ReadProcessStarts(ctx, []int{pid})
+	return native && len(starts) == 1 && time.Since(startedAt(starts[0])) < shellReadyWithin
+}
+
+func startedAt(start ProcessStart) time.Time {
+	return time.Unix(int64(start.Seconds), int64(start.Micros)*1000)
+}
+
+// TerminalUnused reports that this shell shows its prompt and that nobody has
+// typed there since it began. Any doubt answers false.
 //
+// A shell reads single keys at its prompt and leaves the terminal in line mode
+// while its start files run. A shell that edits no line, as dash, never counts.
 // The access time of a terminal moves when its program reads input. Linux hides
 // a read that follows another within the same eight seconds, so what is typed in
 // the first twelve seconds of a shell can stay unseen there.
@@ -23,14 +36,23 @@ func TerminalUnused(ctx context.Context, pid int) bool {
 		return false
 	}
 	path := terminalPath(starts[0].Terminal)
-	if path == "" || !TerminalForeground(path, pid) {
+	if path == "" || !TerminalForeground(path, pid) || !readsKeys(path) {
 		return false
 	}
 	var stat unix.Stat_t
 	if err := unix.Lstat(path, &stat); err != nil {
 		return false
 	}
-	started := time.Unix(int64(starts[0].Seconds), int64(starts[0].Micros)*1000)
 	read := time.Unix(stat.Atim.Unix())
-	return !read.After(started.Add(shellReadyWithin))
+	return !read.After(startedAt(starts[0]).Add(shellReadyWithin))
+}
+
+func readsKeys(path string) bool {
+	descriptor, err := unix.Open(path, unix.O_RDONLY|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(descriptor)
+	mode, err := unix.IoctlGetTermios(descriptor, terminalRequest)
+	return err == nil && mode.Lflag&unix.ICANON == 0
 }
