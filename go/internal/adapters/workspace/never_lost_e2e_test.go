@@ -22,11 +22,7 @@ func TestWorkspaceCaptureKeepsARenamedOrUnmarkedMemberAndNamesAnUnsavedOne(t *te
 		w.nameCaptured(restoreRun{}, &bound, "First Name")
 		saved := func(label string) map[string]any {
 			t.Helper()
-			resetCaptureAttempt(t, filepath.Dir(w.snapshotPath()))
-			report, err := w.captureAPI(w.ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			report := w.captureThatRan(t)
 			for _, pane := range asMaps(w.readSnapshot()["panes"]) {
 				if pane["id"] == w.pane {
 					if identity, _ := pane["identity"].(map[string]any); identity["id"] == bound.ID {
