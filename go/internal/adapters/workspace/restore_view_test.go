@@ -15,12 +15,19 @@ func TestWorkspaceRestoreKnowsASessionThatLivesOnInAView(t *testing.T) {
 			withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
 				w.nameCaptured(restoreRun{}, nil, "Kept")
 				view := flavor.Binary + "-view-one"
+				var recorded any
 				capture := func(when string) {
 					if when == moment {
-						w.requireOK(w.run(restoreRun{}, "unbind"), "an event that saves")
+						if when != "before" { // The first name has saved that.
+							w.nameCaptured(restoreRun{}, nil, "Kept")
+						}
 						saved := w.readSnapshot()
 						if sessions := asMaps(saved["sessions"]); len(sessions) != 1 || sessions[0]["name"] != "e2e" || len(asMaps(saved["panes"])) != 1 {
 							t.Fatalf("saved %s: %v", when, saved)
+						}
+						recorded = asMaps(saved["sessions"])[0]["id"]
+						if live := w.tmuxTrim("list-sessions", "-F", "#{session_id}"); recorded != live {
+							t.Fatalf("saved %s: session %v, want %s", when, recorded, live)
 						}
 					}
 				}
@@ -35,7 +42,7 @@ func TestWorkspaceRestoreKnowsASessionThatLivesOnInAView(t *testing.T) {
 				var result layoutRestore
 				res := w.runJSON(restoreRun{outside: true}, &result, "workspace", "restore", "--layout-only", "--socket", w.socket)
 				w.requireOK(res, "restore")
-				if len(result.Sessions) != 1 || result.Sessions[0].Action != "skip_existing" {
+				if len(result.Sessions) != 1 || result.Sessions[0].Recorded != recorded || result.Sessions[0].Action != "skip_existing" {
 					t.Fatalf("restore = %s", res.Stdout)
 				}
 				if now := w.tmux("list-panes", "-a", "-F", "#{session_name} #{pane_id} #{pane_pid}"); now != panes {
