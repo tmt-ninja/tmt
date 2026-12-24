@@ -2705,6 +2705,9 @@ p.question-history,
   border: var(--tmt-ui-notice-border-width) solid var(--tmt-ui-surface-rule);
 }
 /* The person a page is shared with (#8764). */
+.share-links:focus {
+  outline: none;
+}
 .share-addresses {
   display: grid;
   gap: var(--tmt-ui-space-s);

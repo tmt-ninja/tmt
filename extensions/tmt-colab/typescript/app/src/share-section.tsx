@@ -26,6 +26,17 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const [stopped, setStopped] = useState<{ saved?: string }>();
   const life = useRef<AbortController | undefined>(undefined);
   const heading = useId();
+  const section = useRef<HTMLElement>(null);
+  /** What had the focus when a request began: a disabled control drops it, and Escape with it. */
+  const held = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const from = held.current;
+    if (busy || !from) return;
+    held.current = null;
+    if (document.activeElement !== document.body) return;
+    if (from.isConnected) from.focus();
+    if (document.activeElement === document.body) section.current?.focus();
+  }, [busy]);
 
   async function read(signal: AbortSignal) {
     try {
@@ -44,6 +55,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
 
   async function run(action: () => Promise<ShareView | undefined>) {
     const { signal } = life.current!;
+    held.current = document.activeElement as HTMLElement | null;
     setBusy(true);
     setError('');
     setCopied('');
@@ -83,7 +95,13 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
     workspace === undefined ? one.default : one.name === workspace,
   );
   return (
-    <section className="share-links" aria-labelledby={heading} aria-busy={busy || undefined}>
+    <section
+      className="share-links"
+      ref={section}
+      tabIndex={-1}
+      aria-labelledby={heading}
+      aria-busy={busy || undefined}
+    >
       <h3 id={heading}>{text.share.heading}</h3>
       {error && <p role="alert">{error}</p>}
       {!view && error && (

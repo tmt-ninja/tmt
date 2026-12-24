@@ -100,8 +100,13 @@ test.describe('share dialog', () => {
 });
 
 test.describe('share by link', () => {
-  test('shares, copies a link, adds an agent, ends a link and stops', async ({ page, context }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  test('shares, copies a link, adds an agent, ends a link and stops', async ({ page }) => {
+    // A clipboard of this page alone: the real one can be the computer's.
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (text: string) => Object.assign(window, { copied: text }) },
+      }),
+    );
     await shares(page, 'none');
     const section = links(page);
     await expect(section).toContainText('1 page, 3 pictures, 2 files, 14 MB');
@@ -113,7 +118,11 @@ test.describe('share by link', () => {
     // No address is on the screen before or after it is copied.
     await section.getByRole('button', { name: 'Copy: Link to edit' }).click();
     await expect(section.getByRole('status')).toHaveText('The address is on the clipboard.');
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/#1{43}$/);
+    // The button was off during the request; the focus is there again, so that Escape closes.
+    await expect(section.getByRole('button', { name: 'Copy: Link to edit' })).toBeFocused();
+    expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toMatch(
+      /#1{43}$/,
+    );
     await expect(page.locator('body')).not.toContainText('1'.repeat(43));
 
     await section.getByRole('button', { name: 'New link' }).click();
@@ -138,6 +147,7 @@ test.describe('share by link', () => {
       /\/colab\/pages\/5{8}-/,
     );
     await expect(section.getByRole('button', { name: 'Share page' })).toBeVisible();
+    await expect(section).toBeFocused();
     expect(await shareCalls(page)).toEqual([
       'start Work',
       'copy',
