@@ -7456,3 +7456,76 @@ for (const [width, theme] of [
     expect(afterResendConfirm).toEqual(beforeResend);
     expect(await shifts()).toEqual({ cls: 0, total: 0 });
   });
+
+for (const dir of ['ltr', 'rtl'] as const)
+  test(`the comment lane stays at the ${dir} document edge across nested rows and resizing (#9143)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(fixturePage);
+    await page.evaluate(async (direction) => {
+      document.documentElement.dir = direction;
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('layout', { commentLane: true });
+    }, dir);
+    const doc = page.locator('#structured-page-fixture [data-comment-lane]');
+    const row = (id: string) => doc.locator(`[data-block-id="${id}"]`);
+    const nested = row('plain-p');
+    const action = (id: string) => row(id).locator(':scope > .structured-comment-action button');
+    const marker = (id: string) => doc.locator(`[data-structured-marker="${id}"]`);
+    const aligned = async () => {
+      const box = (await doc.boundingBox())!;
+      const edge = dir === 'ltr' ? box.x + box.width - 24 : box.x;
+      for (const id of ['prose', 'in-p', 'plain-p'])
+        await expect.poll(async () => (await action(id).boundingBox())?.x).toBeCloseTo(edge, 0);
+      for (const id of ['quote', 'first', 'second'])
+        await expect.poll(async () => (await marker(id).boundingBox())?.x).toBeCloseTo(edge, 0);
+      const first = (await marker('first').boundingBox())!;
+      expect(first.y).toBeCloseTo((await nested.boundingBox())!.y, 0);
+      expect((await marker('second').boundingBox())!.y).toBeCloseTo(first.y + 24, 0);
+      expect((await action('plain-p').boundingBox())!.y).toBeCloseTo(first.y + 48, 0);
+      expect((await marker('quote').boundingBox())!.y).toBeGreaterThan(
+        (await row('prose').boundingBox())!.y + 20,
+      );
+    };
+    await expect(nested).toBeVisible();
+    await nested.hover();
+    await expect(action('plain-p')).toBeVisible();
+    const box = (await doc.boundingBox())!;
+    const target = (await action('plain-p').boundingBox())!;
+    expect(target.x).toBeCloseTo(dir === 'ltr' ? box.x + box.width - 24 : box.x, 0);
+    await page.mouse.move(target.x + 12, target.y + 12, { steps: 32 });
+    await expect(nested.locator(':scope > .structured-comment-action')).toHaveAttribute(
+      'data-shown',
+      'true',
+    );
+    await page.evaluate(() => window.showMarkers(true));
+    await expect(marker('second')).toBeVisible();
+    for (const width of [1440, 390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((phone) => window.stopEdits(phone), width === 390);
+      if (width === 390) await expect(nested).toHaveAttribute('data-readonly', '');
+      else await nested.hover();
+      await aligned();
+      if (captureForReview) {
+        for (const id of ['plain-p', 'prose']) {
+          await row(id).evaluate((el) =>
+            el.scrollIntoView({ block: 'center', behavior: 'instant' }),
+          );
+          if (width === 1440) await row(id).hover();
+          await page.screenshot({
+            path: capturePath(`9143-${dir}-${width}-${id}.png`),
+            animations: 'disabled',
+          });
+        }
+      }
+    }
+    await page.evaluate(() => window.showMarkers(false));
+    await expect(marker('first')).toHaveCount(0);
+    await nested.hover();
+    await expect
+      .poll(async () => (await action('plain-p').boundingBox())!.y)
+      .toBeCloseTo((await nested.boundingBox())!.y, 0);
+    await action('plain-p').focus();
+    await expect(action('plain-p')).toBeFocused();
+  });

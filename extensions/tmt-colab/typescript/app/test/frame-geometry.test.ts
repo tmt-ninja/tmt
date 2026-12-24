@@ -8,6 +8,7 @@ import {
   OUTLINE_PINNED_COLUMN,
   OUTLINE_STRIP_WIDTH,
   centeredScrollTop,
+  commentActionTop,
   htmlOutlineStripFits,
   pinnedOutlineFits,
   pinnedOutlineMinWidth,
@@ -108,4 +109,11 @@ it('derives the pinned inline outline room rule and self-scroll math from named 
     moreTop: false,
     moreBottom: false,
   });
+});
+
+it('fits the comment action in the first clear slot, including fractional row positions', () => {
+  expect(commentActionTop(12.5, [])).toBe(12.5);
+  expect(commentActionTop(24, [0, 48])).toBe(24);
+  expect(commentActionTop(23.5, [0, 47.5, 96])).toBe(71.5);
+  expect(commentActionTop(10, [10, 34, 58, 130])).toBe(82);
 });

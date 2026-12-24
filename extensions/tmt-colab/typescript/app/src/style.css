@@ -631,6 +631,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: inherit;
 }
 .tmt-block-doc[data-comment-lane] {
+  /* Every row, including a narrow paragraph inside a card, shares this document edge. */
+  anchor-name: --comment-lane;
+  anchor-scope: --comment-lane;
   /* Keep the narrow editing handle inside the text edge. */
   --tmt-block-handle-end: 8px;
 }
@@ -640,7 +643,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .structured-annotation-markers,
 .structured-comment-action {
   position: absolute;
-  inset-inline-start: var(--colab-comment-inline, calc(100% - 8px + var(--colab-comment-gap)));
+  inset-inline-end: anchor(--comment-lane end);
+  inline-size: var(--colab-comment-target);
   z-index: 1;
 }
 .structured-annotation-markers {
@@ -665,12 +669,15 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   pointer-events: auto;
 }
 /* Keep the pointer in the row on the way to its action, including from a nested card. */
+.tmt-block:has(> .structured-comment-action[data-shown]) {
+  anchor-name: --comment-row;
+}
 .structured-comment-action[data-shown]::before {
   content: '';
   position: absolute;
   inset-block: 0;
   inset-inline-end: 100%;
-  inline-size: var(--colab-comment-bridge, 0px);
+  inset-inline-start: anchor(--comment-row end);
 }
 @media (max-width: 900px) {
   .structured-comment-action {

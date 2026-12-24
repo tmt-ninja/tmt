@@ -557,6 +557,7 @@ declare global {
     reconnectWithKey(key: string): void;
     /** The page stops taking edits (`true`, archived) and takes them again (`false`) (#6820). */
     stopEdits(stop: boolean): void;
+    showMarkers(show: boolean): void;
     releaseDraftSave(): void;
     /** The serve's marks on a block's text now. */
     serveMarks(id: string): readonly Mark[] | undefined;
@@ -674,6 +675,8 @@ export function mount(
     discussionPending?: boolean;
     /** The page can ask agents, and this many Asks fail before anything is sent (#8111). */
     failAsks?: number;
+    /** Show the page's comment actions, with an optional stack of open threads. */
+    commentLane?: boolean;
     copyBlockLink?: boolean;
     /** The block menu offers earlier texts (#8101). */
     earlier?: boolean;
@@ -1339,6 +1342,8 @@ export function mount(
       if (!held) for (const key of afterReconnect.splice(0)) key();
     }, [held]);
     const [blocked, setBlocked] = useState(false);
+    const [markers, showMarkers] = useState(false);
+    window.showMarkers = showMarkers;
     useEffect(() => {
       blockedListeners.add(setBlocked);
       return () => void blockedListeners.delete(setBlocked);
@@ -1446,6 +1451,31 @@ export function mount(
         <StructuredPage
           tree={tree}
           admittedBlocks={view.records}
+          {...(options.commentLane && {
+            onAnnotateBlock: () => undefined,
+            annotations: markers
+              ? new Map([
+                  [
+                    'prose',
+                    [
+                      {
+                        id: 'quote',
+                        ordinal: 1,
+                        open: true,
+                        quote: { exact: '兩邊改到同一段文字', prefix: '', suffix: '' },
+                      },
+                    ],
+                  ],
+                  [
+                    'plain-p',
+                    [
+                      { id: 'first', ordinal: 2, open: true },
+                      { id: 'second', ordinal: 3, open: true },
+                    ],
+                  ],
+                ])
+              : undefined,
+          })}
           hasEarlier={options.earlier}
           editing={editing}
           onFocus={focus}

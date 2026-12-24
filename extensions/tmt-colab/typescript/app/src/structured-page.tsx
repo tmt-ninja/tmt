@@ -1,6 +1,5 @@
 import { markBlockArrival } from './reply-block-references.js';
 import {
-  FRAME_MARKER_GAP,
   FRAME_MARKER_LANE,
   FRAME_MARKER_TARGET,
   placeStructuredComments,
@@ -586,47 +585,34 @@ export function StructuredPage(props: StructuredPageProps) {
     };
   }, [focus]);
   if (!props.selectionFocus) focus.applied = undefined;
-  const commentInput = useRef({ tree: props.tree, annotations: props.annotations });
-  commentInput.current = { tree: props.tree, annotations: props.annotations };
+  // The lane is CSS. Only open markers need a quote measurement or can displace an action.
+  const anchors = annotationKey(props.annotations);
+  const commentInput = useRef(props.annotations);
+  commentInput.current = props.annotations;
+  const tree = props.tree;
   useLayoutEffect(() => {
     const documentBox = root.current;
-    if (!documentBox) return;
+    const annotations = commentInput.current;
+    if (!documentBox || !anchors || !annotations) return;
     const layout = () => {
-      const { annotations, tree } = commentInput.current;
       placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
     };
-    let frame = 0;
-    const schedule = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        layout();
-      });
-    };
-    const resize = new ResizeObserver(schedule);
-    // A block's text or a new row places its markers before the frame paints, not a frame later.
-    // Placing writes only styles, which this observer does not watch.
+    const resize = new ResizeObserver(layout);
     const mutations = new MutationObserver(layout);
     resize.observe(documentBox);
     mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
-    documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
+    documentBox.ownerDocument.fonts.addEventListener('loadingdone', layout);
     layout();
     return () => {
-      cancelAnimationFrame(frame);
       resize.disconnect();
       mutations.disconnect();
-      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
+      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', layout);
+      for (const action of documentBox.querySelectorAll<HTMLElement>(
+        '.structured-comment-action[style]',
+      ))
+        action.style.removeProperty('--colab-comment-top');
     };
-  }, []);
-  // A new or resolved comment, or text an agent changed, moves the markers before the frame paints.
-  // The host builds its anchors anew on every render, so the markers follow what the anchors say:
-  // placing them reads layout, which a render that changed nothing must not pay for.
-  const anchors = annotationKey(props.annotations);
-  useLayoutEffect(() => {
-    const documentBox = root.current;
-    const { annotations, tree } = commentInput.current;
-    if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
-  }, [anchors, props.tree]);
+  }, [anchors, tree]);
   const [commentTooltipHost, setCommentTooltipHost] = useState<HTMLDivElement | null>(null);
   const pointer: Pointer = {
     hovered,
@@ -680,7 +666,6 @@ export function StructuredPage(props: StructuredPageProps) {
         style={
           {
             '--colab-comment-lane': `${FRAME_MARKER_LANE}px`,
-            '--colab-comment-gap': `${FRAME_MARKER_GAP}px`,
             '--colab-comment-target': `${FRAME_MARKER_TARGET}px`,
           } as CSSProperties
         }
@@ -2601,6 +2586,6 @@ function annotationKey(
   let key = '';
   for (const [block, list] of annotations ?? [])
     for (const { id, ordinal, open, quote } of list)
-      key += `${block} ${id} ${ordinal} ${open ? 1 : 0} ${quote ? JSON.stringify(quote) : ''}\n`;
+      if (open) key += `${block} ${id} ${ordinal} ${quote ? JSON.stringify(quote) : ''}\n`;
   return key;
 }
