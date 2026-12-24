@@ -188,10 +188,14 @@ export function useQuestionLayer({
     if (!id || !opened.has(id)) return;
     focusPanel.current = undefined;
     const group = groups.find((group) => group.id === id);
-    const target = panels.current
-      .get(id)
-      ?.querySelector<HTMLElement>(`[id="question-panel-${group && selected(group)}"]`);
+    const host = panels.current.get(id);
+    const panelId = `question-panel-${group && selected(group)}`;
+    const target = host?.querySelector<HTMLElement>(`[id="${panelId}"]`);
     if (navigationFocus.current === id) navigationFocus.current = undefined;
+    if (target?.hidden) {
+      host?.querySelector<HTMLElement>(`.question-fold[aria-controls="${panelId}"]`)?.focus();
+      return;
+    }
     if (!focusNeedsYouTarget(target ?? undefined)) target?.focus({ preventScroll: true });
   }, [opened, active, groups, selected]);
   /** Opens an admitted question's disclosure, including a group ID's current member. */

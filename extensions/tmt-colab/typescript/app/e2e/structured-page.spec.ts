@@ -7769,9 +7769,14 @@ for (const width of [1440, 390])
         .locator('.question-discuss-panel')
         .getByRole('combobox', { name: 'Message' });
       await input.fill('Will this fit on a phone?');
-      await card.locator('.tmt-block-question-fold').click();
+      await card.getByRole('button', { name: 'Collapse 先做哪個區塊？' }).click();
       await expect(input).toBeHidden();
-      await card.locator('.tmt-block-question-fold').click();
+      const expand = card.getByRole('button', { name: 'Expand 先做哪個區塊？' });
+      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      await card.focus();
+      await page.keyboard.press('Enter');
+      await expect(expand).toBeFocused();
+      await page.keyboard.press('Enter');
       await expect(input).toContainText('Will this fit on a phone?');
       await expect(image).toBeChecked();
       const panel = card.locator('.question-discuss-panel');

@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp, Pencil, Plus, X } from 'lucide-react';
 import {
+  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
@@ -313,27 +314,24 @@ export function QuestionBlock({
                 <Pencil size={14} aria-hidden="true" />
               </Button>
             )}
-          </div>
-          <h3 className="tmt-block-question-heading">
-            {renderDiscussion && !expanded ? (
+            {renderDiscussion && !expanded && (
               <button
                 type="button"
                 className="tmt-block-question-fold"
+                aria-label={(folded ? 'Expand ' : 'Collapse ') + title}
                 aria-controls={id + '-body'}
                 aria-expanded={!folded}
                 onClick={() => setFolded(!folded)}
               >
-                {title}
                 {folded ? (
                   <ChevronDown size={16} aria-hidden="true" />
                 ) : (
                   <ChevronUp size={16} aria-hidden="true" />
                 )}
               </button>
-            ) : (
-              title
             )}
-          </h3>
+          </div>
+          <h3 className="tmt-block-question-heading">{title}</h3>
           {folded && (
             <div className="tmt-block-question-summary">
               {inPlaceAnswered
@@ -366,7 +364,7 @@ export function QuestionBlock({
                   data-discuss={choiceAction ? true : undefined}
                 >
                   {choices.map((choice, index) => (
-                    <div className="tmt-block-question-option" key={`${choice}-${index}`}>
+                    <Fragment key={`${choice}-${index}`}>
                       <label className="tmt-ui-choice">
                         <input
                           type={kind === 'multiple' ? 'checkbox' : 'radio'}
@@ -386,7 +384,7 @@ export function QuestionBlock({
                         )}
                       </label>
                       {choiceAction?.(choice)}
-                    </div>
+                    </Fragment>
                   ))}
                   {otherAllowed && (
                     <label className="tmt-ui-choice">

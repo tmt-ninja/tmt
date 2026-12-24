@@ -40,6 +40,14 @@ test('registered questions count separately and menu navigation only scrolls and
       .getByRole('region', { name: 'First heading?', exact: true })
       .getByLabel('Your answer', { exact: true }),
   ).toBeFocused();
+  await page.getByRole('button', { name: 'Collapse First heading?', exact: true }).click();
+  await openNeedsYou(page, trigger);
+  await page.getByRole('menuitem', { name: 'First heading? · Agent 1' }).click();
+  const expand = page.getByRole('button', { name: 'Expand First heading?', exact: true });
+  await expect(expand).toBeFocused();
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expand.press('Enter');
+  await expect(page.getByRole('region', { name: 'First heading?', exact: true })).toBeVisible();
   expect(await run(page, 'proof')).toEqual(before);
   expect(await run(page, 'discussionProof')).toEqual(threads);
   await openNeedsYou(page, trigger, 'Enter');

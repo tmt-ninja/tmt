@@ -927,6 +927,7 @@ a.tmt-block-mention:focus-visible {
    its author wrote. The title then sits close above it. */
 .tmt-block-question
   .tmt-block-question-heading:has(+ .tmt-block-question-body > .tmt-block-question-description),
+.tmt-block-question .tmt-block-question-heading:has(+ .tmt-block-question-description),
 .tmt-block-question[data-editing] .tmt-block-question-heading {
   margin-bottom: var(--tmt-ui-space-xs);
 }
@@ -1012,22 +1013,15 @@ a.tmt-block-mention:focus-visible {
   flex-wrap: wrap;
   gap: var(--tmt-ui-space-s);
 }
-.tmt-block-question-option {
-  display: contents;
-}
 .tmt-block-question-choices[data-discuss] {
-  flex-direction: column;
-  align-items: stretch;
-}
-.tmt-block-question-choices[data-discuss] .tmt-block-question-option {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--tmt-ui-space-xs);
-  min-width: 0;
+  column-gap: var(--tmt-ui-space-xs);
 }
 .tmt-block-question-choices[data-discuss] label {
+  grid-column: 1;
   min-width: 0;
-  flex: 1;
   overflow-wrap: anywhere;
 }
 .tmt-block-question-choices[data-discuss] label:has(:checked) {
@@ -1035,22 +1029,20 @@ a.tmt-block-mention:focus-visible {
   background: var(--tmt-ui-surface-selection);
 }
 .tmt-block-question-fold {
-  display: flex;
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--tmt-ui-space-s);
-  width: 100%;
-  text-align: start;
-  font: inherit;
+  justify-content: center;
+  margin-inline-start: auto;
+  padding: var(--tmt-ui-space-xs);
   background: none;
   color: inherit;
   border: 0;
-  padding: 0;
+  border-radius: var(--tmt-ui-radius-card);
   cursor: pointer;
-  overflow-wrap: anywhere;
 }
-.tmt-block-question-fold > svg {
-  flex: none;
+.tmt-block-question-fold:hover {
+  background: var(--tmt-ui-surface-hover);
 }
 .tmt-block-question-summary {
   overflow: hidden;

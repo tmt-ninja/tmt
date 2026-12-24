@@ -108,9 +108,11 @@ export function unansweredQuestions(
 export function focusNeedsYouTarget(target: HTMLElement | undefined): boolean {
   if (!target || !target.isConnected || !target.getClientRects().length) return false;
   target.scrollIntoView({ block: 'center', behavior: 'instant' });
+  // A question's disclosure comes before its answer. Only focus that button when the
+  // answer is folded away. An open question still takes you straight to the answer.
   const action = [
     ...target.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), a[href]',
+      'button:not(:disabled, .tmt-block-question-fold[aria-expanded="true"]), input:not(:disabled), textarea:not(:disabled), a[href]',
     ),
   ].find((node) => node.getClientRects().length);
   if (!action) target.tabIndex = -1;
