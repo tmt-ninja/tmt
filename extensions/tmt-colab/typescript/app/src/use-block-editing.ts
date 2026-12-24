@@ -683,6 +683,13 @@ export function useBlockEditing(
   /** ⌘Z and ⌘⇧Z while typing, which is defined after the keys that reach it. */
   const replayRef = useRef<(direction: 'undo' | 'redo') => void>(() => {});
   const [selection, setSelection] = useState<BlockSelection>();
+  // A selected block the page no longer draws leaves the selection, in the drawing that takes it
+  // away: later, it would undo a selection that a quick next key made (⌘X ⌘V ⌘Z ⌘Z).
+  const [settledTree, setSettledTree] = useState(tree);
+  if (settledTree !== tree) {
+    setSettledTree(tree);
+    setSelection(settleSelection(tree, selection));
+  }
   const [toast, setToast] = useState<DeleteToast>();
   /** Batches waiting longer than `SAVE_SLOW_MS`; while any does, the status line says so. */
   const [slow, setSlow] = useState(0);
@@ -1229,13 +1236,6 @@ export function useBlockEditing(
     noticeRef.current(strings.blockDelete.remote);
   }, [pageTree, tree, blockMenu, selection, drafts]);
 
-  // A selected block the page no longer draws leaves the selection.
-  useEffect(() => {
-    // The tree as it is when this applies: a paste between the drawing and this effect selected
-    // blocks that `tree` does not have yet.
-    setSelection((now) => settleSelection(treeRef.current, now));
-  }, [tree]);
-
   // The page's text for the focused block moved: merge it into what the editor shows.
   useEffect(() => {
     const current = sync.current;
@@ -1391,11 +1391,17 @@ export function useBlockEditing(
       const current = sync.current;
       const root = event.currentTarget;
       const page = root.closest('[data-slot="block-doc"]');
-      if (!direction || !current || !page || event.altKey || event.ctrlKey || event.metaKey)
-        return false;
+      // The word and paragraph keys (Option on a Mac, Ctrl elsewhere) are the browser's inside the
+      // text; at its end they go on like the plain arrow, or an empty paragraph would hold them.
+      // With Shift they stay in the text: on selected blocks ⌥⇧↑ and ⌥⇧↓ move the block.
+      const far = MAC ? event.altKey : event.ctrlKey;
+      if (!direction || !current || !page || event.metaKey) return false;
+      if (MAC ? event.ctrlKey : event.altKey) return false;
+      if (far && event.shiftKey) return false;
       if (!event.shiftKey && range.from !== range.to) return false;
       const upright = direction === 'up' || direction === 'down';
-      if (!upright && at !== (direction === 'left' ? 0 : [...text].length)) return false;
+      const back = direction === 'left' || direction === 'up';
+      if ((far || !upright) && at !== (back ? 0 : [...text].length)) return false;
       const { id, cell } = current;
       const kept = column.current;
       const x =
@@ -1471,7 +1477,7 @@ export function useBlockEditing(
       }
       const formatKey = formatKeyOf(event);
       if (formatKey || event.key === 'Enter') return true;
-      if (event.altKey || event.metaKey || event.ctrlKey) return false;
+      if ((event.altKey || event.metaKey || event.ctrlKey) && !(event.key in ARROWS)) return false;
       current.typed(text);
       if (event.key === 'Escape') {
         leave();
@@ -2280,7 +2286,12 @@ export function useBlockEditing(
         return true;
       }
       const collapsed = range.from === range.to;
-      if (current?.id !== id || event.altKey || event.metaKey || event.ctrlKey) return false;
+      if (current?.id !== id) return false;
+      if (event.altKey || event.metaKey || event.ctrlKey) {
+        if (!(event.key in ARROWS)) return false;
+        current.typed(text);
+        return walk(event, text, at, range);
+      }
       if (event.key === 'Tab' && block && (block.type === 'list' || block.type === 'todo')) {
         current.typed(text);
         void indent(current, event.shiftKey ? -1 : 1);
@@ -3005,9 +3016,8 @@ export function useBlockEditing(
         direction &&
         selection.caretX !== undefined &&
         !event.shiftKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
         !event.metaKey &&
+        !(MAC ? event.ctrlKey : event.altKey) &&
         target instanceof HTMLElement &&
         target.dataset.blockId === selection.focus
       ) {

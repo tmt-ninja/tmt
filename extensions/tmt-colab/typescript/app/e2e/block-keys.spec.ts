@@ -114,6 +114,20 @@ test('Left and Right leave a text at its ends', async ({ page }) => {
   expect(await where(page)).toMatchObject({ id: 'short', at: 2 });
 });
 
+test('the word keys go on at the end of a text, and stay in it with Shift', async ({ page }) => {
+  const word = process.platform === 'darwin' ? 'Alt' : 'Control';
+  await mount(page);
+  await block(page, 'blank').click();
+  await press(page, `${word}+ArrowRight`);
+  expect(await at(page)).toBe('blank2');
+  await press(page, `${word}+ArrowLeft`, 2);
+  expect(await at(page)).toBe('short');
+  await press(page, `${word}+ArrowLeft`);
+  expect(await at(page), 'a word inside the text').toBe('short');
+  await press(page, `${word}+Shift+ArrowLeft`, 3);
+  expect(await at(page)).toBe('short');
+});
+
 test('a table is walked by row and column', async ({ page }) => {
   await mount(page);
   await page.getByText('two', { exact: true }).click();
