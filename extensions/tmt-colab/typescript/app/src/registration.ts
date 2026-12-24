@@ -159,7 +159,12 @@ export async function register(
       ? sdk.reopenSession(readmit.previous, { retry: 'bounded', signal: readmit.signal })
       : sdk.reopenSession()
   ).catch((error: unknown) => {
-    throw sessionLimit(error) ?? (readmit ? reopenFailure(error) : error);
+    const limit = sessionLimit(error);
+    if (limit) throw limit;
+    const failure = reopenFailure(error);
+    if (readmit || (failure instanceof ReopenFailedError && failure.reason === 'unconfirmed'))
+      throw failure;
+    throw error;
   });
   const sync = new URL('sync', mount);
   sync.protocol = sync.protocol === 'https:' ? 'wss:' : 'ws:';

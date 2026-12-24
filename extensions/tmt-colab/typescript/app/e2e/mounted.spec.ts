@@ -177,7 +177,12 @@ async function fixture(
     route.fulfill({
       contentType: 'text/javascript',
       body: `
-    export async function reopenSession() {sessionStorage.setItem('test:reopens',String(Number(sessionStorage.getItem('test:reopens')??0)+1));}
+    export async function reopenSession(previous, options) {
+      const attempt = Number(sessionStorage.getItem('test:reopens') ?? 0) + 1;
+      sessionStorage.setItem('test:reopens', String(attempt));
+      if (attempt <= Number(sessionStorage.getItem('test:refusals')) && options?.signal)
+        throw Object.assign(new Error(), { name: 'ReopenSessionError', reason: 'unconfirmed' });
+    }
     export function transportUrl(_session,url){return String(url);}
     export async function certifyKey(purpose, bytes) {
       return {publicKey:btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,''),
@@ -359,6 +364,29 @@ for (const width of [1440, 390]) {
     await page.reload();
     await expect(pinnedTitles).toHaveText(['First owner pin', 'Second owner pin']);
     await expect(page.locator('.page-list-table [data-page-id]')).toHaveCount(3);
+  });
+}
+
+for (const refusals of [1, 2]) {
+  test(`unconfirmed admission retries once after a minute with ${refusals} refusal(s)`, async ({
+    page,
+  }) => {
+    await fixture(page);
+    await page.clock.install();
+    await page.addInitScript(
+      (count) => sessionStorage.setItem('test:refusals', String(count)),
+      refusals,
+    );
+    const attempts = () => page.evaluate(() => Number(sessionStorage.getItem('test:reopens')));
+    await page.goto(mount);
+    await expect(page.getByRole('alert')).toContainText(text.registrationRetry);
+    await page.clock.fastForward(50_000);
+    expect(await attempts()).toBe(1);
+    await page.clock.fastForward(10_000);
+    if (refusals === 1) await expect(workLanding(page)).toBeVisible();
+    else await expect(page.getByRole('alert')).toContainText(text.registrationFailed);
+    await page.clock.fastForward(120_000);
+    expect(await attempts()).toBe(2);
   });
 }
 
