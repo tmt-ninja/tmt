@@ -685,9 +685,11 @@ evaluator reports cost afterwards, so one run can exceed its bound.
 waiting first, so they delay no message, timer or Digest work. A check starts only
 if its timeouts fit in the rest of the minute; the others are counted as `deferred`.
 The host never runs more than two checks at once. A slot runs once: a
-run that TMT did not finish is recorded as `interrupted` and is not repeated. When
-TMT cannot confirm that a process stopped (`cleanup_unconfirmed`), it pauses the job
-and tells the owner, so that no second process starts. After
+run that TMT did not finish is never repeated. The next clock records it as
+`interrupted` only if it can confirm the program's entire process group is gone.
+If the group is unknown or may still exist, TMT records `cleanup_unconfirmed`,
+pauses the job and tells the owner. Confirm the program stopped and resume the job
+before sending it manually or letting the clock run it again. After
 a gap without a clock, or a sleep of the computer, a check runs once, for its newest passed slot. Other slots
 that never ran become one `missed` record; those that a hold on the owner kept back get it when the hold ends. `tmt orch job send` runs a check now
 without using a slot.

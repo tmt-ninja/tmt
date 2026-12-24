@@ -21,6 +21,23 @@ func shell(script string) ports.ProcessSpec {
 	}
 }
 
+func TestRecordingFailureStopsTheGroup(t *testing.T) {
+	failure := errors.New("record failed")
+	var groups []int
+	runner := Runner{RecordGroup: func(_ context.Context, group int) error {
+		groups = append(groups, group)
+		if group != 0 {
+			return failure
+		}
+		return nil
+	}}
+	_, err := runner.Run(t.Context(), shell("exec sleep 60"))
+	if !errors.Is(err, failure) || errors.Is(err, ErrChildCleanupUnconfirmed) ||
+		len(groups) != 2 || groups[0] != 0 || !GroupGone(groups[1]) {
+		t.Fatalf("recorded groups %v, cleanup: %v", groups, err)
+	}
+}
+
 func TestChildInputBeforeStart(t *testing.T) {
 	for _, size := range []int{0, 65, 512, 513} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {

@@ -119,6 +119,7 @@ var migrationNames = [...]string{
 	"record when a scheduled job was last changed",
 	"remember a start whose identity text was not delivered",
 	"keep the start options of a member",
+	"record the program that a check run started",
 }
 
 const SchemaVersion = len(migrationNames)

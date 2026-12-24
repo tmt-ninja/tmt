@@ -396,6 +396,9 @@ func (app application) sendCheck(ctx context.Context, root home.Root, store *sto
 		return checkControlFailure(err)
 	}
 	if settled == nil {
+		if claim.Outcome == core.CheckPaused {
+			return bindingFailure("ORCH_CHECK_BUSY", "A previous check may still be running. Confirm it stopped, then resume the job before sending it.", 5)
+		}
 		return bindingFailure("ORCH_CHECK_BUSY", "This check, or too many others, are running now ("+string(claim.Outcome)+"). Try again in a minute.", 5)
 	}
 	report := checkSendReport{SchemaVersion: 1, JobID: preview.JobID, RunID: settled.RunID, Result: settled.Result, display: preview.DisplayID}

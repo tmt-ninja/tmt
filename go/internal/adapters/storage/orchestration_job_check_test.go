@@ -188,13 +188,16 @@ func TestCheckSlotRunsOnceEvenAfterACrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	crashed := f.claim(core.CheckClaimed)
+	if err := f.service.RecordCheckProcess(t.Context(), crashed.RunID, 4321); err != nil {
+		t.Fatal(err)
+	}
 	f.claim(core.CheckRecorded)
-	if stale, err := f.service.InterruptChecks(t.Context(), 1); err != nil || len(stale) != 0 {
+	if stale, err := f.service.InterruptChecks(t.Context(), 1, func(group int) bool { return group == 4321 }); err != nil || len(stale) != 0 {
 		t.Fatalf("a live run was interrupted: %+v, %v", stale, err)
 	}
 	slot := f.clock.ms
 	f.clock.ms += core.CheckRunLimitMs + 1
-	stale, err := f.service.InterruptChecks(t.Context(), 1)
+	stale, err := f.service.InterruptChecks(t.Context(), 1, func(group int) bool { return group == 4321 })
 	if err != nil || len(stale) != 1 || stale[0].RunID != crashed.RunID || stale[0].Result.Error.Code != core.CheckInterrupted || stale[0].Acceptance == nil {
 		t.Fatalf("interrupted = %+v, %v", stale, err)
 	}
@@ -208,6 +211,40 @@ func TestCheckSlotRunsOnceEvenAfterACrash(t *testing.T) {
 	}
 	if f.count("SELECT COUNT(*) FROM orchestration_job_runs WHERE id=? AND cost_micro_usd IS NULL AND reserved_micro_usd=10000", crashed.RunID) != 1 {
 		t.Fatal("an interrupted run lost its reservation")
+	}
+}
+
+func TestUnconfirmedGroupBlocksTheNextCheck(t *testing.T) {
+	for _, group := range []int{4321, 0} {
+		name := "group still present"
+		if group == 0 {
+			name = "lost during next launch"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newCheckFixture(t, false)
+			run := f.claim(core.CheckClaimed)
+			for _, id := range []int{1234, group} {
+				if err := f.service.RecordCheckProcess(t.Context(), run.RunID, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.clock.ms += core.CheckRunLimitMs + 1
+			settled, err := f.service.InterruptChecks(t.Context(), 1, func(id int) bool { return id != 4321 })
+			if err != nil || len(settled) != 1 || settled[0].Result.Error.Code != core.CheckCleanupUnconfirmed ||
+				settled[0].Acceptance == nil || !strings.Contains(settled[0].Acceptance.Wake.Message, "tmt orch job resume") {
+				t.Fatalf("settled = %+v, %v", settled, err)
+			}
+			f.job.Revision++
+			f.claim(core.CheckPaused)
+			manual, err := f.service.ClaimCheck(t.Context(), core.CheckClaimInput{JobID: f.job.ID, Revision: f.job.Revision, SlotMs: f.clock.ms, Manual: true, RetentionDays: 1})
+			if err != nil || manual.Outcome != core.CheckPaused {
+				t.Fatalf("manual run = %+v, %v", manual, err)
+			}
+			var failure *core.RequestFailure
+			if err := f.service.RecordCheckProcess(t.Context(), run.RunID, 0); !errors.As(err, &failure) || failure.Code != "ORCH_CHECK_SETTLED" {
+				t.Fatalf("a program of an ended run = %v", err)
+			}
+		})
 	}
 }
 

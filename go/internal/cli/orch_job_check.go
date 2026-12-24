@@ -10,23 +10,31 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // checkRuns claims, runs and settles check jobs, and wakes the owner when a
 // result was sent. The clock and `orch job send` share it.
 type checkRuns struct {
-	app     application
-	root    home.Root
-	store   *storage.Storage
-	service *storage.RequestService
-	runner  check.Runner
+	app      application
+	root     home.Root
+	store    *storage.Storage
+	service  *storage.RequestService
+	runner   check.Runner
+	programs func(runID uint64) ports.Process
 }
 
 func (app application) checkRuns(root home.Root, store *storage.Storage) checkRuns {
-	runner := evaluatorRunner(root)
-	// A slow end on a loaded computer must not pause the job.
-	runner.Process = process.Runner{ReapWait: tick.ChildReapWait}
-	return checkRuns{app: app, root: root, store: store, service: storage.NewRequestService(store, wallClock{}), runner: runner}
+	service := storage.NewRequestService(store, wallClock{})
+	return checkRuns{app: app, root: root, store: store, service: service, runner: evaluatorRunner(root),
+		programs: func(runID uint64) ports.Process {
+			return process.Runner{
+				ReapWait: tick.ChildReapWait,
+				RecordGroup: func(ctx context.Context, group int) error {
+					return service.RecordCheckProcess(ctx, runID, group)
+				},
+			}
+		}}
 }
 
 func (c checkRuns) LastSlot(ctx context.Context, jobID string, revision uint64) (*int64, error) {
@@ -42,7 +50,7 @@ func (c checkRuns) Interrupt(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	settled, err := c.service.InterruptChecks(ctx, settings.RetentionDays)
+	settled, err := c.service.InterruptChecks(ctx, settings.RetentionDays, process.GroupGone)
 	for _, run := range settled {
 		c.wake(ctx, run, settings.PasteDelay)
 	}
@@ -77,7 +85,9 @@ func (c checkRuns) execute(ctx context.Context, in core.CheckClaimInput) (core.C
 				run.Evaluator.BuiltIn = builtInOrGone(e.Name)
 			}
 		}
-		outcome := c.runner.Run(ctx, run)
+		runner := c.runner
+		runner.Process = c.programs(claim.RunID)
+		outcome := runner.Run(ctx, run)
 		// A stopping clock still records what the run did and cost.
 		saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

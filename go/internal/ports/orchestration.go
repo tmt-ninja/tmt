@@ -52,7 +52,9 @@ type OrchCheckRunner interface {
 	SettleCheck(context.Context, core.CheckSettleInput) (core.CheckSettled, error)
 	LastCheckSlot(ctx context.Context, jobID string, revision uint64) (*int64, error)
 	MissChecks(ctx context.Context, jobID string, revision uint64, from, through int64) error
-	InterruptChecks(ctx context.Context, retentionDays uint64) ([]core.CheckSettled, error)
+	RecordCheckProcess(ctx context.Context, runID uint64, group int) error
+	// groupGone must be a nonblocking observation under the settlement writer.
+	InterruptChecks(ctx context.Context, retentionDays uint64, groupGone func(int) bool) ([]core.CheckSettled, error)
 }
 
 type OrchTalkResumer interface {
