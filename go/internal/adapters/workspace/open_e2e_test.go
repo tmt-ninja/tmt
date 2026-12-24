@@ -141,7 +141,8 @@ func TestAPersonPicksTheFullerWorkspaceWithoutFlags(t *testing.T) {
 				w.tmux("send-keys", "-t", "=0:0", answer)
 			}
 		}
-		w.tmux("send-keys", "-t", "=0:0", shellWord(w.rt.executable)+" workspace restore; echo exit=$?", "Enter")
+		// The typed line, which wraps by the length of its path, never has "exit=".
+		w.tmux("send-keys", "-t", "=0:0", shellWord(w.rt.executable)+` workspace restore; echo ex""it=$?`, "Enter")
 		step("had ended before the last save", "")
 		step("4  another saved workspace", "4")
 		w.tmux("send-keys", "-t", "=0:0", "Enter")
