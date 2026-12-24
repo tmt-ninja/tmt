@@ -6,6 +6,7 @@
  */
 import DOMPurify from 'dompurify';
 import mermaid from 'mermaid';
+import { inOwnDocument } from './diagram-document.js';
 import { EXTERNAL_DIAGRAM_STYLE } from './diagram-paint.js';
 import {
   DIAGRAM_EDGES,
@@ -19,6 +20,8 @@ export interface DiagramTheme {
   /** Mermaid theme variables, each a colour Mermaid can compute with (`rgb(...)`). */
   variables: Readonly<Record<string, string>>;
   fontFamily: string;
+  /** The page's own font, as CSS `font`: what a drawing inherits where Mermaid names none. */
+  font: string;
 }
 
 export type Drawn = { svg: string } | { error: DiagramError };
@@ -60,12 +63,39 @@ function labelBacking(colour: string | undefined): string {
 /** A Gantt chart's drawn width in px. */
 const GANTT_WIDTH = 720;
 
-let queue: Promise<unknown> = Promise.resolve();
+const waiting: { away(): number; draw(): Promise<void> }[] = [];
+let drawing = false;
+
+/** Draws what waits, the nearest to the screen first, each in a task of its own so the page can
+ * show itself and answer between two. */
+async function drawWaiting() {
+  if (drawing) return;
+  drawing = true;
+  while (waiting.length) {
+    await new Promise<void>((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        resolve();
+      };
+      port2.postMessage(null);
+    });
+    const away = waiting.map((job) => job.away());
+    await waiting.splice(away.indexOf(Math.min(...away)), 1)[0]!.draw();
+  }
+  drawing = false;
+}
 
 /** The diagram drawn as clean SVG markup, or Mermaid's reason it cannot be. One at a time: Mermaid's
- * settings are global. */
-export function drawDiagram(id: string, source: string, theme: DiagramTheme): Promise<Drawn> {
-  const next = queue.then(async (): Promise<Drawn> => {
+ * settings are global. `away` says how far from the screen the drawing belongs, when its turn is
+ * decided. */
+export function drawDiagram(
+  id: string,
+  source: string,
+  theme: DiagramTheme,
+  away: () => number = () => 0,
+): Promise<Drawn> {
+  const draw = async (): Promise<Drawn> => {
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
@@ -100,14 +130,16 @@ export function drawDiagram(id: string, source: string, theme: DiagramTheme): Pr
       secure: SECURE,
     });
     try {
-      const { svg } = await mermaid.render(id, source);
+      const { svg } = await inOwnDocument(theme.font, () => mermaid.render(id, source));
       return { svg: clean(svg) };
     } catch (error) {
       return { error: diagramError(error) };
     }
+  };
+  return new Promise((resolve, reject) => {
+    waiting.push({ away, draw: () => draw().then(resolve, reject) });
+    void drawWaiting();
   });
-  queue = next.catch(() => {});
-  return next;
 }
 
 /** The SVG with nothing that can run, link or load: no script, link, image, foreign HTML or use,
