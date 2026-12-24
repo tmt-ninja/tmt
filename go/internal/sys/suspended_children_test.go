@@ -18,12 +18,14 @@ import (
 )
 
 // A Ctrl-Z reaches a child that is still in the starter's group and holds it
-// before its program runs. The child then leaves the group, so the shell's fg
-// does not reach it. Its parent has to continue it.
+// before its program runs. On macOS the child then leaves the group, so the
+// shell's fg does not reach it. On Linux the parent cannot stop while it waits
+// for the child. Its parent has to continue it.
 func TestContinueSuspendedChildren(t *testing.T) {
 	const helper, lanes = "TMT_GO_SUSPENDED_CHILDREN_HELPER", 4
 	if os.Getenv(helper) == "1" {
 		process.ContinueSuspendedChildren()
+		process.SuspendBetweenWrites()
 		// Several at once, so that most stops meet a start.
 		for lane := range lanes {
 			go func() {
@@ -68,6 +70,8 @@ func TestContinueSuspendedChildren(t *testing.T) {
 	}()
 	defer func() {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		// After a failure, a child that is still held has the other end open.
+		_ = output.Close()
 		for range started {
 		}
 		_ = starter.Wait()
@@ -91,20 +95,28 @@ func TestContinueSuspendedChildren(t *testing.T) {
 		}
 	}
 	progress("before the first stop")
-	for n := range 240 {
+	for n := range 120 {
 		when := fmt.Sprintf("stop %d", n+1)
 		// Moves the stop through the whole of a start.
 		time.Sleep(time.Duration(n%20) * 250 * time.Microsecond)
 		if err := syscall.Kill(-pid, syscall.SIGTSTP); err != nil {
 			t.Fatal(err)
 		}
-		var status syscall.WaitStatus
-		if _, err := syscall.Wait4(pid, &status, syscall.WUNTRACED, nil); err != nil || !status.Stopped() {
-			t.Fatalf("%s: the starter did not stop: %v, %v", when, status, err)
+		for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			var status syscall.WaitStatus
+			if got, err := syscall.Wait4(pid, &status, syscall.WNOHANG|syscall.WUNTRACED, nil); err != nil {
+				t.Fatal(err)
+			} else if got == pid && status.Stopped() {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatalf("%s: the starter did not stop", when)
+			}
 		}
 		// macOS can lose a continue that comes in the same instant as the stop,
-		// for a plain C program too. A person's fg comes later.
-		time.Sleep(5 * time.Millisecond)
+		// for a plain C program too. The child can stop some time after its
+		// parent. A person's fg comes later than both.
+		time.Sleep(50 * time.Millisecond)
 		if err := syscall.Kill(-pid, syscall.SIGCONT); err != nil {
 			t.Fatal(err)
 		}

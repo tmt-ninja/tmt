@@ -53,22 +53,27 @@ func CatchSuspend(requests chan<- os.Signal) bool {
 // SuspendWhenFree stops this process as an uncaught Ctrl-Z does, once nothing
 // holds it, and returns after it was continued. No new hold begins meanwhile.
 // Unlike SIGSTOP, the kernel drops this stop when no shell could continue it.
-func SuspendWhenFree(requests chan<- os.Signal) {
+//
+// It also waits for each program that is being started, and calls ready when
+// nothing is left to wait for. Until then ContinueHeldStarts has to run beside it.
+func SuspendWhenFree(requests chan<- os.Signal, ready func()) {
 	suspension.Lock()
 	defer suspension.Unlock()
 	for suspension.held > 0 {
 		suspension.free.Wait()
 	}
+	// Go holds this lock while it starts a program. On Linux the process cannot
+	// stop in that time. A program started below would ignore Ctrl-Z for good.
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	ready()
 	continued := make(chan os.Signal, 1)
 	signal.Notify(continued, ContinueSignal)
 	defer signal.Stop(continued)
 	// Go keeps its handler for a signal that was caught once, and then drops it.
 	// Ignore takes the handler away, so that the next Notify installs it again.
-	// No program starts in between: it would ignore Ctrl-Z for good.
-	syscall.ForkLock.RLock()
 	signal.Ignore(syscall.SIGTSTP)
 	_, err := signalAction(syscall.SIGTSTP, true)
-	syscall.ForkLock.RUnlock()
 	defer signal.Notify(requests, syscall.SIGTSTP)
 	if err != nil || syscall.Kill(os.Getpid(), syscall.SIGTSTP) != nil {
 		return
