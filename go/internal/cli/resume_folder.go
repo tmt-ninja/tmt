@@ -33,7 +33,7 @@ type conversationFolder struct {
 func (app application) findConversationFolder(ctx context.Context, root home.Root, store ports.Store, snapshot *core.ResumeSnapshot, here string,
 ) (found conversationFolder, _ *output.Failure) {
 	session := snapshot.Selected
-	if session == nil || session.Driver != core.DriverClaude {
+	if session == nil || session.Driver != core.DriverClaude || snapshot.Identity.ID == "" {
 		return found, nil
 	}
 	if preset := snapshot.ReplayPreset; preset != nil && filepath.Base(preset.Executable) != string(session.Driver) {

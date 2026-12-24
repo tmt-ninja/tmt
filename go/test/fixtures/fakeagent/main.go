@@ -265,7 +265,7 @@ func (a *agent) codexHooks() {
 func (a *agent) remember() error {
 	dir, file := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "fake"), a.session+".jsonl"
 	if a.name == "claude" && a.is("folders") {
-		folder, err := os.Getwd()
+		folder, err := workingFolder()
 		if err != nil {
 			return err
 		}
@@ -294,6 +294,15 @@ func (a *agent) remember() error {
 	return os.WriteFile(filepath.Join(dir, file), []byte("{}\n"), 0o600)
 }
 
+// workingFolder is the real path, as the providers see it, and not $PWD.
+func workingFolder() (string, error) {
+	folder, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(folder)
+}
+
 func (a *agent) run(args []string) error {
 	a.model = map[string]string{"claude": "claude-opus-5-6", "codex": "gpt-6.3-astra", "agy": "Gemini 2.5 Pro (High)", "pi": "gemini-next"}[a.name]
 	a.arguments(args)
@@ -304,7 +313,7 @@ func (a *agent) run(args []string) error {
 	if a.session == "" {
 		a.session = newID()
 	}
-	folder, _ := os.Getwd()
+	folder, _ := workingFolder()
 	given, err := json.Marshal(map[string]any{"name": a.name, "folder": folder, "args": args})
 	if err != nil {
 		return err
