@@ -19,6 +19,7 @@ import { text } from '../src/strings.js';
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
+import { sidePanelAtRest } from '../test/page-actions.js';
 import { expectNewWindow, selectBlockByFocus, textEnd } from './harness/structured-page.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -1485,6 +1486,7 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
     await commentsClose(page, 'discussion').click();
     await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
     // The same drag quotes the selected text at phone width.
+    await sidePanelAtRest(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await dragAcross('release before');
     await page.getByRole('button', { name: 'Annotate', exact: true }).click();

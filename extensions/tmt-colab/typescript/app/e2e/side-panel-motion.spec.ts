@@ -30,7 +30,9 @@ const slow = (page: Page) =>
   );
 /** Puts every movement at `part` of its time; 1 ends it. */
 const seek = (page: Page, part: number) =>
-  page.evaluate((part) => {
+  page.evaluate(async (part) => {
+    // A movement that is turned round starts again in the next frame.
+    await new Promise(requestAnimationFrame);
     for (const animation of document.getAnimations()) {
       const { duration } = animation.effect!.getTiming();
       if (Number(duration) < 60_000) continue;

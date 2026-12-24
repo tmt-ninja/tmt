@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { backToComments, discussionThread, openCard } from '../test/comments-region.js';
-import { pageAction } from '../test/page-actions.js';
+import { pageAction, sidePanelAtRest } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, run } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
@@ -614,6 +614,7 @@ test('the collapsed desktop board uses one centered column for all block types a
                 commentLeft: edges(
                   node.querySelector(':scope > .structured-comment-action button')!,
                 ).left,
+                inherited: style.getPropertyValue('--colab-comment-inline'),
               },
             ];
           }),
@@ -675,6 +676,8 @@ test('the collapsed desktop board uses one centered column for all block types a
         near(box.left, content.left, `${type} left`);
         near(box.right, content.right, `${type} right`);
         near(box.commentLeft, content.right + 4, `${type} comment lane start`);
+        // On the block it would style everything inside again with each change of width (#9128).
+        expect(box.inherited, `${type} passes no lane offset to what it holds`).toBe('');
       }
       // The title, icon and blocks start at the same reading gutter.
       expect(titleRow.left).toBe(content.left);
@@ -1019,6 +1022,7 @@ for (const width of [1440, 390])
         .getByRole('button', { name: /^Comments/ })
         .click();
       await expect(page.locator('.tmt-side-panel[aria-label="Page panel"]')).toBeVisible();
+      await sidePanelAtRest(page);
       await page.getByRole('button', { name: 'Image 1: open viewer' }).press('Enter');
       const viewer = page.getByRole('dialog', { name: 'Release sketch' });
       await expect(viewer).toBeVisible();
