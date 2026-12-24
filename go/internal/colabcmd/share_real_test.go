@@ -7,7 +7,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -15,34 +17,23 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 )
 
-// until runs a server until the test ends.
-func until(t *testing.T, run func(context.Context) error) {
+// shareServiceAt runs a share service with a folder of its own.
+func shareServiceAt(t *testing.T, exe string, port int) (*serve.ShareService, func()) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	})
-}
-
-func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
-	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
-	run("block", "insert", id, "--type", "paragraph", "--text", "Start.")
-
 	app, err := serve.ReadApp(fstest.MapFS{"index.html": {Data: []byte("<head></head>")}, "renderer.html": {Data: []byte("r")}, "mockup-renderer.html": {Data: []byte("m")}, "reader.html": {Data: []byte("<head></head>")}, "assets/app.js": {Data: []byte("a")}, "assets/recovery.js": {Data: []byte("r")}, "assets/app.css": {Data: []byte("body{}")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := serve.OpenShare(t.Context(), filepath.Join(t.TempDir(), "share"), c.exe, 0, app)
+	service, err := serve.OpenShare(t.Context(), filepath.Join(t.TempDir(), "share"), exe, port, app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	until(t, service.Run)
+	return service, until(t, service.Run)
+}
+
+// colabRuns has the command's own Colab served.
+func colabRuns(t *testing.T, c *command) {
+	t.Helper()
 	s, err := serve.Bind(t.Context(), c.root, c.exe, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +42,31 @@ func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 		context.AfterFunc(ctx, s.Stop)
 		return s.Run(context.Background(), "attached")
 	})
+}
+
+// until runs a server until end, or until the test ends.
+func until(t *testing.T, run func(context.Context) error) (end func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+	end = sync.OnceFunc(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(end)
+	return end
+}
+
+func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	run("block", "insert", id, "--type", "paragraph", "--text", "Start.")
+
+	service, _ := shareServiceAt(t, c.exe, 0)
+	colabRuns(t, c)
 	refuse := func(code, want string, args ...string) {
 		t.Helper()
 		err := c.local(t.Context(), args)
@@ -115,5 +131,47 @@ func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 	if list, err := shares.Read(c.root); err != nil || len(list.Pages) != 0 {
 		t.Fatal(list.Pages, err)
 	}
+	run("share", "workspace", "remove", "home")
+}
+
+func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	first, end := shareServiceAt(t, c.exe, 0)
+	colabRuns(t, c)
+	c.person = func() bool { return true }
+	run("share", "workspace", "add", "home", first.Address(), "--key-file", first.KeyPath())
+	run("share", "start", id, "--yes")
+	refuse := func(code, want string, args ...string) {
+		t.Helper()
+		err := c.local(t.Context(), args)
+		if err == nil {
+			t.Fatalf("%v was not refused", args)
+		}
+		if got, text := c.refusal(args, err); got != code || !strings.Contains(text, want) {
+			t.Errorf("%v: %s: %s", args, got, text)
+		}
+	}
+	refuse("COLAB_SHARE_STILL_THERE", "Run tmt colab share stop "+id+",", "share", "stop", id, "--keep-local", "--yes")
+	refuse("COLAB_INPUT_INVALID", "--keep-local", "share", "stop", id, "--yes")
+	port := first.Address()[strings.LastIndex(first.Address(), ":")+1:]
+	end()
+	refuse("COLAB_SHARE_UNREACHABLE", "share stop "+id+" --keep-local", "share", "stop", id)
+
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shareServiceAt(t, c.exe, n) // the same address, with another key
+	refuse("COLAB_SHARE_LOST", "share stop "+id+" --keep-local", "share", "stop", id)
+	c.person = func() bool { return false }
+	refuse("HUMAN_REQUIRED", "tmt colab share stop "+id+" --keep-local --yes", "share", "stop", id, "--keep-local", "--yes")
+	c.person = func() bool { return true }
+	refuse("COLAB_CONFIRMATION_REQUIRED", "all that was written since the page was shared", "share", "stop", id, "--keep-local")
+	refuse("COLAB_SHARED", "share stop "+id, "block", "insert", id, "--type", "paragraph", "--text", "No.")
+	if got := run("share", "stop", id, "--keep-local", "--yes"); got["keptLocal"] != true {
+		t.Fatal(got)
+	}
+	run("block", "insert", id, "--type", "paragraph", "--text", "Mine.")
 	run("share", "workspace", "remove", "home")
 }

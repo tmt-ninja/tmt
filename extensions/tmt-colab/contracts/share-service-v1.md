@@ -142,7 +142,11 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 
 - **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The text comes back as one
   change of the same page, followed by a list of the comments made meanwhile.
-- After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and the same request can be made again.
+- **A service that is gone** must not keep the local page closed. `share.stop` with `{keepLocal:true, confirmed:true}`, in the command
+  `share stop PAGE --keep-local --yes`, opens it with the text from before the sharing. It is refused with `COLAB_SHARE_STILL_THERE` when the service
+  answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`.
+- After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
+  but a page that `share.start` left closed needs `share.stop` first. Each start makes a new page ID and a new address.
 
 ### Errors
 
