@@ -516,6 +516,25 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The form explains that the answer stays on the page. Both devices show the same
   answer. One comment belongs to the question and names the answering device. No Ask is sent.
 
+### QA-068 Discuss a mockup choice before sending an answer
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. In the built app, open a page with a three-screen mockup and a question addressed to an
+     agent. Use a slow connection. Give one screen a long name and leave another unnamed.
+  2. Move forward and back, expand the long name and open the second screen at full size.
+  3. Select the first option. Open the discussion beside the second, type a message, then
+     collapse and reopen the question. Send the message and wait for the agent to reply.
+  4. Choose Use in draft, send the answer and reopen the page. Repeat at phone width with
+     reduced motion.
+- **Expected:** Each screen fills the available preview width without showing its neighbor.
+  Slow openings show a stepped ring on the page, on the mockup skeleton and in the working
+  agent's pill. With reduced motion the rings stay still. Both drafts survive folding.
+  The agent receives the discussion with the second option quoted while the first stays
+  selected. Use in draft changes the selection. Only the final Send records an answer, and
+  reopening shows that answer and the discussion.
+
 ### QA-012 Confirm a fast answer without a busy flash
 
 - **Kind:** performance

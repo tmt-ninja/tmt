@@ -60,7 +60,11 @@ owns record fields, limits, revision semantics and trust boundaries.
   answers; `question-layer.tsx` associates verified ordinary annotations by the
   renderer's existing normal quote resolver. `components/question-group-card.tsx`
   owns drafts and visible recipient chips, delegates explicit Send to `sendAnswers`,
-  and supplies controlled `QuestionCard` panels. Each current answer is presented once
+  and supplies controlled `QuestionCard` panels. For both HTML and structured questions,
+  `components/question-discussion.tsx` keeps a separate annotation draft mounted while
+  the question is folded. Discuss sends an ordinary anchored comment without a
+  `questionId`. A choice label is plain text in that comment. Use in draft updates the
+  local answer selection and leaves submission to the reader. Each current answer is presented once
   with its existing comment actions and Ask status; the underlying record stays unchanged. Shared replies/retries resolve from
   verified comments and Ask records, with the canonical thread rendering the reply.
   Send includes the immutable registered `questionId` on each ordinary answer comment before
