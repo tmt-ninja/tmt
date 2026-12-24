@@ -1,4 +1,5 @@
 import { usePageFact } from './page-facts.js';
+import { shallowSame, useSteady, useSteadyHandlers } from './steady.js';
 import { markBlockArrival } from './reply-block-references.js';
 import {
   FRAME_MARKER_GAP,
@@ -15,6 +16,7 @@ import {
   Component,
   createContext,
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -86,11 +88,12 @@ import {
   type TableColumnEdit,
   type TableRowAction,
   newColumnId,
+  ROW_TYPE,
   tableColumns,
   TEXT_TYPES,
 } from './block-model.js';
 import { PageMenu } from './page-menu.js';
-import { indentOf, listNumber, type QuestionDraft, type QuestionEdit } from './block-ops.js';
+import { indentOf, listNumbers, type QuestionDraft, type QuestionEdit } from './block-ops.js';
 import { mockupStarts } from './mockup-start-queue.js';
 import { mockupLayout, mockupScreens, pageViewSpec, workBundleProps } from './block-parts.js';
 import {
@@ -416,6 +419,116 @@ const typesInto = (event: React.KeyboardEvent) =>
   event.target instanceof HTMLElement &&
   (event.target.isContentEditable || event.target.matches('input, textarea'));
 
+/** What the blocks call from events. The rest of the page's functions are asked while drawing. */
+const BLOCK_HANDLERS = [
+  'onAction',
+  'onAddRow',
+  'onAuthor',
+  'onCellKey',
+  'onChecked',
+  'onCloseBlockMenu',
+  'onCloseMenu',
+  'onColumnAction',
+  'onCopyTopicReference',
+  'onDiscardDraft',
+  'onDownloadFile',
+  'onDraftChange',
+  'onFocus',
+  'onFocusCell',
+  'onForget',
+  'onFull',
+  'onHover',
+  'onHoverAction',
+  'onHoverMention',
+  'onInsertAfter',
+  'onKeepDraft',
+  'onKey',
+  'onLink',
+  'onOpenAnnotation',
+  'onOpenBlockMenu',
+  'onPasteStructure',
+  'onPasteUrl',
+  'onPick',
+  'onPickMention',
+  'onQuestionEdit',
+  'onRestore',
+  'onRowAction',
+  'onSelectBlock',
+  'onSelectStop',
+  'onSetLink',
+  'onTellDiagram',
+  'onTurnIntoQuestion',
+  'onTyped',
+  'textFits',
+] as const satisfies readonly (keyof StructuredPageProps)[];
+
+/** What every block may need and no single block changes: it lasts while nothing in it differs. */
+type BlockPage = Pick<
+  StructuredPageProps,
+  | (typeof BLOCK_HANDLERS)[number]
+  | 'blockPageHref'
+  | 'drafts'
+  | 'guest'
+  | 'hasEarlier'
+  | 'mountMockup'
+  | 'readonly'
+  | 'recoveryHeld'
+  | 'references'
+  | 'topicCodes'
+  | 'uploads'
+> &
+  Pick<Pointer, 'startDrag' | 'wasDrag' | 'focus'>;
+
+/** What is on one block at a time, or on a few. A block is handed only what is on it or inside it
+ * (`stateIn`), so a key, a menu or the pointer draws that block and leaves the others (#9184). */
+type BlockState = Pick<
+  StructuredPageProps,
+  | 'authoring'
+  | 'blockMenu'
+  | 'canCopyBlockLink'
+  | 'editing'
+  | 'mention'
+  | 'menu'
+  | 'restored'
+  | 'selected'
+  | 'selectionFocus'
+  | 'selectionStill'
+  | 'turning'
+  | 'waiting'
+> &
+  Pick<Pointer, 'hovered' | 'drag'>;
+
+function stateIn(state: BlockState, tree: BlockTree, block: string): BlockState {
+  const inside = (id: string | undefined) => {
+    if (id === undefined) return false;
+    const found = tree.get(id);
+    return tree.within(found?.type === 'row' ? found.parent : id, block);
+  };
+  const on = <T extends { id: string }>(value: T | undefined) =>
+    inside(value?.id) ? value : undefined;
+  const at = (id: string | undefined) => (inside(id) ? id : undefined);
+  const restored = state.restored?.filter((draft) => inside(draft.cell?.table ?? draft.id));
+  return {
+    authoring: at(state.authoring),
+    blockMenu: on(state.blockMenu),
+    // Which blocks have a link changes with the page; only an open menu asks.
+    canCopyBlockLink: on(state.blockMenu) && state.canCopyBlockLink,
+    drag: state.drag,
+    editing: on(state.editing),
+    hovered: at(state.hovered),
+    mention: on(state.mention),
+    menu: on(state.menu),
+    restored: restored?.length ? restored : undefined,
+    selected: state.selected?.some(inside) ? state.selected : undefined,
+    selectionFocus: at(state.selectionFocus),
+    selectionStill: inside(state.selectionFocus) && state.selectionStill,
+    turning: at(state.turning),
+    // A selected block leaves the focus to it, and a card draws it after a block inside.
+    waiting:
+      inside(state.selectionFocus) || inside(state.waiting?.after) ? state.waiting : undefined,
+  };
+}
+
 /** The page's pointer state that the blocks draw: the hovered block and a drag in progress. */
 interface Pointer {
   hovered?: string;
@@ -496,6 +609,7 @@ export function StructuredPage(props: StructuredPageProps) {
     for (const next of records) {
       if (next.deleted) continue;
       const prior = before.tree.get(next.id);
+      if (next === prior) continue;
       if (
         prior &&
         next.type === prior.type &&
@@ -661,13 +775,6 @@ export function StructuredPage(props: StructuredPageProps) {
     getSelection()?.removeAllRanges();
     page.addEventListener('blur', () => page.removeAttribute('tabindex'), { once: true });
   });
-  const pointer: Pointer = {
-    hovered,
-    drag,
-    startDrag: start,
-    wasDrag,
-    focus,
-  };
   const act = (action: BlockMenuAction, id: string) => {
     if (action !== 'comment') {
       props.onAction?.(action, id);
@@ -731,6 +838,45 @@ export function StructuredPage(props: StructuredPageProps) {
     pageClipboard(event);
     event.preventDefault();
     event.stopPropagation();
+  };
+  const handled = useSteadyHandlers({ ...props, onAction: act }, BLOCK_HANDLERS);
+  const page: BlockPage = useSteady(
+    {
+      ...(Object.fromEntries(BLOCK_HANDLERS.map((name) => [name, handled[name]])) as Pick<
+        StructuredPageProps,
+        (typeof BLOCK_HANDLERS)[number]
+      >),
+      blockPageHref: props.blockPageHref,
+      drafts: props.drafts,
+      focus,
+      guest: props.guest,
+      hasEarlier: props.hasEarlier,
+      mountMockup: props.mountMockup,
+      readonly: props.readonly,
+      recoveryHeld: props.recoveryHeld,
+      references: props.references,
+      startDrag: start,
+      topicCodes: props.topicCodes,
+      uploads: props.uploads,
+      wasDrag,
+    },
+    shallowSame,
+  );
+  const state: BlockState = {
+    authoring: props.authoring,
+    blockMenu: props.blockMenu,
+    canCopyBlockLink: props.canCopyBlockLink,
+    drag,
+    editing: props.editing,
+    hovered,
+    mention: props.mention,
+    menu: props.menu,
+    restored: props.restored,
+    selected: props.selected,
+    selectionFocus: props.selectionFocus,
+    selectionStill: props.selectionStill,
+    turning: props.turning,
+    waiting: props.waiting,
   };
   return (
     <CommentTooltips>
@@ -853,7 +999,7 @@ export function StructuredPage(props: StructuredPageProps) {
         )}
         {topics.length > 0 && <TopicSurfaces topics={topics} />}
         <BlockImages>
-          <Blocks {...props} parent={PAGE_PARENT} pointer={pointer} onAction={act} />
+          <Blocks tree={props.tree} parent={PAGE_PARENT} page={page} state={state} />
         </BlockImages>
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
           <BlockDropLine />
@@ -910,45 +1056,84 @@ function CommentPlaces({
   const annotations = usePageFact('annotations');
   const commentInput = useRef({ tree, annotations });
   commentInput.current = { tree, annotations };
+  const moved = useRef<ReadonlySet<string>>(new Set());
+  /** Places the controls of every block, or after a change of `blocks` alone only what it moves. */
+  const place = useCallback((documentBox: HTMLElement | null, blocks?: ReadonlySet<string>) => {
+    const { annotations, tree } = commentInput.current;
+    if (!documentBox) return;
+    moved.current = placeStructuredComments(
+      documentBox,
+      annotations,
+      (id) => tree.get(id)?.text,
+      blocks && { blocks, moved: moved.current },
+    );
+  }, []);
   useLayoutEffect(() => {
     const documentBox = root.current;
     if (!documentBox) return;
-    const layout = () => {
-      const { annotations, tree } = commentInput.current;
-      placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
-    };
     let frame = 0;
-    const schedule = () => {
+    let whole = false;
+    const schedule = (all: boolean) => {
+      whole ||= all;
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        layout();
+        place(documentBox, whole ? undefined : new Set());
+        whole = false;
       });
     };
-    const resize = new ResizeObserver(schedule);
+    let width: number | undefined;
+    const resize = new ResizeObserver(([entry]) => {
+      const now = entry!.contentRect.width;
+      // A page that only grew or shrank keeps each block's own offsets, but for those at a marker.
+      schedule(now !== width);
+      width = now;
+    });
     // A block's text or a new row places its markers before the frame paints, not a frame later.
     // Placing writes only styles, which this observer does not watch.
-    const mutations = new MutationObserver(layout);
+    const mutations = new MutationObserver((records) => {
+      const blocks = new Set<string>();
+      for (const { target, addedNodes } of records) {
+        const element = target instanceof Element ? target : target.parentElement;
+        const id = element?.closest<HTMLElement>('[data-block-id]')?.dataset.blockId;
+        if (id) blocks.add(id);
+        for (const node of addedNodes) {
+          if (!(node instanceof HTMLElement)) continue;
+          if (node.dataset.blockId) blocks.add(node.dataset.blockId);
+          for (const row of node.querySelectorAll<HTMLElement>('[data-block-id]'))
+            blocks.add(row.dataset.blockId!);
+        }
+      }
+      place(documentBox, blocks);
+    });
+    const fonts = () => schedule(true);
     resize.observe(documentBox);
     mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
-    documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
-    layout();
+    documentBox.ownerDocument.fonts.addEventListener('loadingdone', fonts);
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
       mutations.disconnect();
-      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
+      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', fonts);
     };
-  }, [root]);
-  // A new or resolved comment, or text an agent changed, moves the markers before the frame paints.
-  // The host builds its anchors anew on every render, so the markers follow what the anchors say:
-  // placing them reads layout, which a render that changed nothing must not pay for.
+  }, [root, place]);
+  // A new or resolved comment moves the markers before the frame paints. The host builds its
+  // anchors anew when the page changes, so the markers follow what the anchors say: placing them
+  // reads layout, which a render that changed nothing must not pay for.
   const anchors = annotationKey(annotations);
+  useLayoutEffect(() => place(root.current), [anchors, place, root]);
+  // So does text that an agent changed, or a block that moved or was indented.
+  const placedTree = useRef(tree);
   useLayoutEffect(() => {
-    const documentBox = root.current;
-    const { annotations, tree } = commentInput.current;
-    if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
-  }, [anchors, tree, root]);
+    const before = placedTree.current;
+    placedTree.current = tree;
+    if (before === tree) return;
+    const blocks = new Set<string>();
+    for (const block of tree.records())
+      if (before.get(block.id) !== block)
+        blocks.add(block.type === ROW_TYPE ? block.parent : block.id);
+    place(root.current, blocks);
+  }, [tree, place, root]);
   return null;
 }
 
@@ -1079,10 +1264,15 @@ function EmptyDocument({
 function Blocks({
   tree,
   parent,
-  pointer,
-  ...rest
-}: StructuredPageProps & { parent: string; pointer: Pointer }): ReactNode {
-  const drag = pointer.drag;
+  page,
+  state,
+}: {
+  tree: BlockTree;
+  parent: string;
+  page: BlockPage;
+  state: BlockState;
+}): ReactNode {
+  const drag = state.drag;
   const scope = useId();
   const siblings = tree.children(parent);
   const itemId = (id: string) => `${scope}-list-item-${id}`;
@@ -1097,6 +1287,7 @@ function Blocks({
           })),
         )
       : undefined;
+  const numbers = listNumbers(siblings);
   const lists = new Map<string, string[]>();
   const indents = new Map<string, number>();
   let run: string[] | undefined;
@@ -1114,7 +1305,7 @@ function Blocks({
   }
   // The editor that waits for typing over the selected blocks is drawn as the paragraph it becomes,
   // in its place: a composition does not outlive a move to another one (#9186).
-  const { waiting } = rest;
+  const { waiting } = state;
   const first = waiting && siblings.findIndex(({ id }) => id === waiting.after);
   const drawn =
     waiting && first !== undefined && first >= 0
@@ -1141,23 +1332,92 @@ function Blocks({
       />
     ),
     drag?.target?.lineBefore === block.id && <BlockDropLine key={`drop-${block.id}`} />,
-    <Block
+    <PageBlock
       key={block.id}
-      data-block-id={waits(block.id) ? undefined : block.id}
-      data-waiting={waits(block.id) ? (waiting!.composing ? 'shown' : '') : undefined}
+      block={block}
+      tree={tree}
+      page={page}
+      state={waits(block.id) ? { waiting } : stateIn(state, tree, block.id)}
+      standsFor={waits(block.id) ? siblings[first!]!.type : undefined}
+      depth={parent === PAGE_PARENT ? 0 : 1}
+      number={numbers.get(block.id)}
+      topic={topics?.get(block.id)}
       {...(indents.has(block.id) && {
-        id: itemId(block.id),
-        role: 'listitem',
-        'aria-level': indents.get(block.id),
+        listItem: itemId(block.id),
+        listLevel: indents.get(block.id),
       })}
+    />,
+  ]);
+}
+
+interface PageBlockProps {
+  block: BlockRecord;
+  tree: BlockTree;
+  page: BlockPage;
+  /** Of the page's state, what is on this block or inside it. */
+  state: BlockState;
+  depth: 0 | 1;
+  /** For the editor that waits: the type of the block before it. */
+  standsFor?: BlockRecord['type'];
+  /** A numbered item's number. */
+  number?: number;
+  /** Its place in a topic's surface. */
+  topic?: string;
+  /** A list item's element ID, which its list owns, and its level. */
+  listItem?: string;
+  listLevel?: number;
+}
+
+/** Whether a block draws the same, so its drawing is left alone (#9184). The tree is new with every
+ * change of the page: here only the part under the block counts. */
+function drawsTheSame(
+  { tree: treeBefore, state: stateBefore, ...before }: PageBlockProps,
+  { tree, state, ...now }: PageBlockProps,
+): boolean {
+  return (
+    // The selected block takes a focus back that a drawing of the page took (`FocusRestore`), and
+    // an open menu or a restored draft asks the whole page.
+    state.selectionFocus === undefined &&
+    !state.blockMenu &&
+    !state.restored &&
+    shallowSame(before, now) &&
+    shallowSame(stateBefore, state) &&
+    (tree === treeBefore || tree.samePart(treeBefore, now.block.id))
+  );
+}
+
+/** One block of the page with everything on it. */
+const PageBlock = memo(function PageBlock({
+  block,
+  tree,
+  page,
+  state,
+  standsFor,
+  depth,
+  number,
+  topic,
+  listItem,
+  listLevel,
+}: PageBlockProps) {
+  const { focus, startDrag, wasDrag, ...shared } = page;
+  const { drag, hovered, ...own } = state;
+  const rest = { ...shared, ...own };
+  const { waiting } = rest;
+  const waits = waiting?.id === block.id;
+  const pointer: Pointer = { hovered, drag, startDrag, wasDrag, focus };
+  return (
+    <Block
+      data-block-id={waits ? undefined : block.id}
+      data-waiting={waits ? (waiting.composing ? 'shown' : '') : undefined}
+      {...(listItem && { id: listItem, role: 'listitem', 'aria-level': listLevel })}
       data-block-file-failure={JSON.stringify(rest.uploads?.get(block.id)?.diagnostic)}
       data-deleted-draft={rest.drafts?.has(block.id) || undefined}
-      data-topic={topics?.get(block.id)}
-      label={waits(block.id) ? '' : blockLabel(block)}
+      data-topic={topic}
+      label={waits ? '' : blockLabel(block)}
       // Out of sight it stands for the block before it, so the space between two blocks stays.
-      kind={KIND[waits(block.id) && !waiting!.composing ? siblings[first!]!.type : block.type]}
+      kind={KIND[waits && !waiting.composing ? standsFor! : block.type]}
       level={block.type === 'heading' ? headingLevel(block) : undefined}
-      depth={parent === PAGE_PARENT ? 0 : 1}
+      depth={depth}
       selected={
         rest.editing?.id === block.id ||
         rest.selected?.includes(block.id) ||
@@ -1170,7 +1430,7 @@ function Blocks({
           ? SURFACE.has(block.type)
             ? 'surface'
             : ''
-          : waits(block.id) && !waiting!.composing
+          : waits && !waiting.composing
             ? ''
             : undefined
       }
@@ -1290,6 +1550,9 @@ function Blocks({
       <Content
         block={block}
         {...rest}
+        page={page}
+        state={state}
+        number={number}
         pointer={pointer}
         tree={tree}
         {...(rest.drafts?.has(block.id) && {
@@ -1300,9 +1563,9 @@ function Blocks({
           onSetLink: undefined,
           onPasteStructure: undefined,
         })}
-        {...(waits(block.id) && {
+        {...(waits && {
           editing: { id: block.id, text: '', caret: 0, version: 0 },
-          onTyped: waiting!.onTyped,
+          onTyped: waiting.onTyped,
           onKey: undefined,
           onPasteUrl: undefined,
           onSetLink: undefined,
@@ -1377,9 +1640,9 @@ function Blocks({
           onCloseMenu={rest.onCloseMenu}
         />
       )}
-    </Block>,
-  ]);
-}
+    </Block>
+  );
+}, drawsTheSame);
 
 /** The numbers of a block's open comments. */
 function CommentMarkers({ block, onOpen }: { block: string; onOpen?(id: string): void }) {
@@ -2649,8 +2912,15 @@ function Content({
   editing,
   onTyped,
   onKey,
+  number,
+  page,
+  state,
   ...rest
-}: StructuredPageProps & { block: BlockRecord; pointer: Pointer }): ReactNode {
+}: Omit<BlockPage, 'startDrag' | 'wasDrag' | 'focus'> &
+  Omit<BlockState, 'drag' | 'hovered'> &
+  Pick<PageBlockProps, 'block' | 'tree' | 'number' | 'page' | 'state'> & {
+    pointer: Pointer;
+  }): ReactNode {
   // Only the block being typed in shows its placeholder: an empty block at rest reads as space. A
   // page that takes no edits draws what it holds: typing that has not landed waits, kept, unshown
   // (#6820).
@@ -2752,7 +3022,7 @@ function Content({
       return (
         <ListItemBlock
           marker={numbered ? 'number' : 'bullet'}
-          number={numbered ? listNumber(tree, block.id) : undefined}
+          number={number}
           indent={indentOf(block)}
         >
           {text}
@@ -2786,14 +3056,7 @@ function Content({
           collapsible={block.props.collapsible === true}
           collapsed={block.props.collapsed === true}
         >
-          <Blocks
-            tree={tree}
-            parent={block.id}
-            editing={editing}
-            onTyped={onTyped}
-            onKey={onKey}
-            {...rest}
-          />
+          <Blocks tree={tree} parent={block.id} page={page} state={state} />
           {rest.pointer.drag?.target?.parent === block.id &&
             !rest.pointer.drag.target.lineBefore && <BlockDropLine />}
         </CardBlock>

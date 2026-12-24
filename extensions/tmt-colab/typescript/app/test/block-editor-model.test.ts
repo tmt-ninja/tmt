@@ -21,7 +21,7 @@ import {
   indentBlock,
   inverseOps,
   joinBlock,
-  listNumber,
+  listNumbers,
   moveBlock,
   newQuestionProps,
   nudgeBlocks,
@@ -1225,7 +1225,8 @@ describe('list numbering and indent (#6005)', () => {
       block('p', 'a8'),
       item('f', 'a9', 'number'),
     ]);
-    expect(['a', 'b', 'b1', 'b2', 'c', 'e', 'f'].map((id) => listNumber(tree, id))).toEqual([
+    const numbers = listNumbers(tree.children());
+    expect(['a', 'b', 'b1', 'b2', 'c', 'e', 'f'].map((id) => numbers.get(id))).toEqual([
       1, 2, 1, 2, 3, 1, 1,
     ]);
   });
