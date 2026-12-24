@@ -102,12 +102,7 @@ import {
 } from './structured-question.js';
 import { blockAnswerChoices } from './question-form.js';
 import { ParentPageView, type ParentPageViewSource } from './parent-page-view.js';
-import {
-  BlockImagesContext,
-  StructuredImages,
-  useBlockImageSession,
-  type BlockImageSource,
-} from './block-images.js';
+import { BlockImages, StructuredImages, type BlockImageSource } from './block-images.js';
 import type { Theme } from './theme.js';
 import { Button, Input } from '@tmt/browser-ui/ui';
 import { BLOCK_CELL_BYTES, richType } from './blocks.js';
@@ -444,7 +439,6 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  * block draws as static content except the focused text block, which holds the one editor.
  */
 export function StructuredPage(props: StructuredPageProps) {
-  const blockImages = useBlockImageSession(props.imageSource);
   const root = useRef<HTMLDivElement>(null);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
@@ -760,9 +754,9 @@ export function StructuredPage(props: StructuredPageProps) {
           />
         )}
         {topics.length > 0 && <TopicSurfaces topics={topics} />}
-        <BlockImagesContext.Provider value={blockImages}>
+        <BlockImages source={props.imageSource}>
           <Blocks {...props} parent={PAGE_PARENT} pointer={pointer} onAction={act} />
-        </BlockImagesContext.Provider>
+        </BlockImages>
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
           <BlockDropLine />
         )}
