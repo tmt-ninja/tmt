@@ -94,7 +94,7 @@ driver that runs past its operation's deadline.
 |---|---|---|
 | `capabilities` | 1 s | 4 KiB |
 | `caller`, `server`, `resolve-target`, `publish`, `clear`, `focus` | 1 s | 4 KiB |
-| `snapshot`, `probe`, `capture` | 2 s | 1 MiB |
+| `snapshot`, `probe`, `capture`, `layout` | 2 s | 1 MiB |
 | `input`, `prompt`, `name-agent` | 2 s | 4 KiB |
 
 Requests are at most 1 MiB.
@@ -286,6 +286,44 @@ A `Pane`:
   template a user edited so that it leaves no mark gives a pane `--close` leaves
   open, with a next step.
 - **Text:** all text is free of control characters.
+
+### `layout`
+
+Optional. Reads how the panes of one server are arranged, and changes nothing.
+
+- **Request:** `{"socket"}`.
+- **Answer:** `{"serverId": "…" | null, "sessions": [Session]}`, in the order a person sees.
+
+A `Session`:
+
+```json
+{"id": "s1", "name": "work", "detached": ["rex_04"], "windows": [
+  {"id": "w1", "name": "team", "active": true, "focused": "rex_01", "zoomed": false,
+   "root": {"split": "columns", "ratio": 0.37, "first": {"pane": "rex_01"}, "second": {"pane": "rex_02"}},
+   "floating": ["rex_03"]}]}
+```
+
+- **`root`:** a tree. A cell is one pane, or a split of exactly two cells. `columns` puts `first`
+  left, `rows` puts it on top. `ratio` is the share of `first`, more than 0 and less than 1. A
+  tree is at most 64 splits deep. `root` is `null` for a window with only floating panes.
+- **`floating`:** panes that lie over the tree, frontmost first.
+- **`focused`:** a pane of this window, or `null`. `zoomed` says that it fills the window. At
+  most one window of a session is `active`.
+- **`detached`:** optional. Panes that run in this session and in no window.
+- **Whole or an error.** A driver that cannot read a part, or whose answer would pass the bound,
+  answers with an error and never with less than there is: a save made from a short answer
+  would lose members. A pane that is no terminal is left out, and its split with it; a window
+  without a terminal is left out too. Neither makes the answer a short one.
+- **One place.** Core refuses an answer in which a session, window or pane ID appears twice, in
+  a tree, among the floating panes or among the detached ones. There are at most 4096 of each.
+- **IDs and names.** Pane IDs follow the declared syntax. Other IDs are 1–64 of `0-9`, `a-z`,
+  `_` and `-`. Names are display text of at most 256 bytes without control characters; they
+  may be empty and need not differ.
+- **`serverId`:** a driver gives it only when its host promises both: the ID is the same after a
+  restart of the server, and a pane then has the same ID as before, which no other pane ever
+  gets. Core may then use a saved pane ID after a restart. Without it, a pane ID from before a
+  restart means nothing. Another `serverId` on the same socket is another server: saved
+  pane IDs mean nothing there, and the saved members stay owed.
 
 ### `probe`
 
