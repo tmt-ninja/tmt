@@ -37,15 +37,6 @@ func TerminalStarting(err error) bool {
 	return errors.As(err, &failure) && failure.Reason == startingReason
 }
 
-// ErrHostBusy: the supervisor answered, and this computer took too long to tell
-// which processes run there.
-var ErrHostBusy = errors.New("the computer took too long to read the terminal's processes")
-
-func terminalUnread(err error) bool {
-	var failure *HostFailure
-	return errors.Is(err, ErrHostBusy) || errors.As(err, &failure) && errors.Is(failure.IO, ErrHostBusy)
-}
-
 // TerminalSilent reports that a supervisor did not answer within its time.
 func TerminalSilent(err error) bool {
 	var failure *HostFailure
@@ -82,26 +73,8 @@ func openTerminalState(ctx context.Context, root home.Root, identity core.Identi
 		return nil, TerminalState{}, ErrTerminalUnverified
 	}
 	return inspectMember(ctx, root, binding, runningOnly, func(ctx context.Context, answer ptyprotocol.ControlReply) (core.EndpointProbe, error) {
-		reads := &timedReads{Process: runner}
-		probe, err := verifyTerminal(ctx, identity, binding, answer, reads)
-		if err != nil && reads.late {
-			err = &HostFailure{IO: ErrHostBusy} // The supervisor did answer.
-		}
-		return probe, err
+		return verifyTerminal(ctx, identity, binding, answer, runner)
 	})
-}
-
-// timedReads notes that a process read came too late. The proofs above it
-// answer only "unverified" for that.
-type timedReads struct {
-	ports.Process
-	late bool
-}
-
-func (r *timedReads) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-	bounded, err := r.Process.Run(ctx, spec)
-	r.late = r.late || errors.Is(err, context.DeadlineExceeded)
-	return bounded, err
 }
 
 // SnapshotMember is native PtyDriver::snapshot (host/pty.rs:545-636) of a

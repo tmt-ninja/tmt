@@ -22,9 +22,9 @@ const (
 	// killAllowance what the kernel may take after the kill.
 	hangupAllowance = 2 * time.Second
 	killAllowance   = 5 * time.Second
-	// programsBudget bounds the four process reads that tell what runs in a
-	// terminal. A busy computer takes longer than terminalBudget for them.
-	programsBudget = 10 * time.Second
+	// treeBudget bounds the one read of the whole process table. It starts ps,
+	// which takes 0.4 s on a quiet Mac and seconds on a busy one.
+	treeBudget = 10 * time.Second
 )
 
 // TerminalPrograms is what runs in a member's built-in terminal.
@@ -40,6 +40,10 @@ type TerminalPrograms struct {
 	Inside bool
 	tree   []runtime.TerminalProcess
 }
+
+// ErrHostBusy: this computer took too long to list its processes. That is no
+// silent supervisor, which a person may agree to end.
+var ErrHostBusy = errors.New("this computer is too busy to list its processes")
 
 // ErrCallerInside: a process cannot end the terminal it runs in.
 var ErrCallerInside = errors.New("this command runs in that terminal")
@@ -60,15 +64,8 @@ func terminalStopper() verifiedstop.Stopper {
 // the terminal it opened are the member's.
 func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (TerminalPrograms, error) {
 	var programs TerminalPrograms
-	read, cancel := context.WithTimeout(ctx, programsBudget)
-	defer cancel()
-	member, state, err := openTerminalState(read, root, identity, binding, false, process.Runner{})
-	for terminalUnread(err) && read.Err() == nil {
-		member, state, err = openTerminalState(read, root, identity, binding, false, process.Runner{})
-	}
+	member, state, err := openTerminalState(ctx, root, identity, binding, false, process.Runner{})
 	switch {
-	case terminalUnread(err) || err != nil && read.Err() != nil:
-		return programs, ErrHostBusy
 	case TerminalSilent(err):
 		programs.Silent = true
 	case err != nil:
@@ -79,19 +76,12 @@ func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Ide
 			return programs, nil
 		}
 	}
-	late := func(err error) error {
-		if err != nil && read.Err() != nil {
-			return ErrHostBusy
-		}
-		return err
+	if err := liveSupervisor(ctx, binding); err != nil {
+		return programs, err
 	}
-	if err := liveSupervisor(read, binding); err != nil {
-		return programs, late(err)
-	}
-	observer := runtime.Observer{Process: process.Runner{}}
-	tree, err := observer.TerminalTree(read, int(binding.Server.PID))
+	tree, err := readTree(ctx, runtime.Observer{Process: process.Runner{}}, int(binding.Server.PID))
 	if err != nil {
-		return programs, late(err)
+		return programs, err
 	}
 	if !programs.Silent && (len(tree) == 0 || !programs.Kept && uint64(tree[0].PID) != binding.PanePID) {
 		return programs, ErrTerminalUnverified
@@ -99,7 +89,17 @@ func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Ide
 	programs.tree, programs.Jobs = tree, runtime.JobNames(tree)
 	programs.Inside = slices.ContainsFunc(tree, func(process runtime.TerminalProcess) bool { return process.PID == os.Getpid() })
 	// The tree hangs from the same supervisor before and after it was read.
-	return programs, late(liveSupervisor(read, binding))
+	return programs, liveSupervisor(ctx, binding)
+}
+
+func readTree(ctx context.Context, observer runtime.Observer, supervisor int) ([]runtime.TerminalProcess, error) {
+	ctx, cancel := context.WithTimeout(ctx, treeBudget)
+	defer cancel()
+	tree, err := observer.TerminalTree(ctx, supervisor)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = ErrHostBusy
+	}
+	return tree, err
 }
 
 func liveSupervisor(ctx context.Context, binding core.Binding) error {
@@ -124,10 +124,6 @@ func liveSupervisor(ctx context.Context, binding core.Binding) error {
 // the member's binding is unchanged.
 func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, force bool) error {
 	programs, err := ReadTerminalPrograms(ctx, root, identity, binding)
-	if err == nil && programs.Silent {
-		// It answered before; on a busy computer one answer can come too late.
-		programs, err = ReadTerminalPrograms(ctx, root, identity, binding)
-	}
 	switch {
 	case err != nil:
 		return err
@@ -142,11 +138,11 @@ func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Ident
 	}
 	stopper, first := terminalStopper(), programs.tree[0].Incarnation
 	// A paused program answers no hangup; the end below still ends it.
-	if err := hangUp(ctx, stopper, first); err != nil && !errors.Is(err, verifiedstop.ErrUnverified) {
+	if _, err := stopper.Send(ctx, first, verifiedstop.Hangup); err != nil && !errors.Is(err, verifiedstop.ErrUnverified) {
 		return err
 	}
 	if !waitTerminalEnded(ctx, root, identity, binding, hangupAllowance) {
-		if err := endProcess(ctx, stopper, first); err != nil {
+		if err := stopper.End(ctx, first); err != nil {
 			return err
 		}
 		if !waitTerminalEnded(ctx, root, identity, binding, killAllowance) {
@@ -154,22 +150,6 @@ func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Ident
 		}
 	}
 	return endLeftBehind(ctx, stopper, programs.tree[1:])
-}
-
-// hangUp and endProcess prove the process right before the signal. Without a
-// limit of its own that read gets 1 s, which a busy host exceeds, and an end
-// would stop halfway.
-func hangUp(ctx context.Context, stopper verifiedstop.Stopper, process runtime.Incarnation) error {
-	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
-	defer cancel()
-	_, err := stopper.Send(ctx, process, verifiedstop.Hangup)
-	return err
-}
-
-func endProcess(ctx context.Context, stopper verifiedstop.Stopper, process runtime.Incarnation) error {
-	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
-	defer cancel()
-	return stopper.End(ctx, process)
 }
 
 func waitTerminalEnded(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, allowance time.Duration) bool {
@@ -194,7 +174,7 @@ func endLeftBehind(ctx context.Context, stopper verifiedstop.Stopper, tree []run
 		if process.Left {
 			continue // It chose to outlive the terminal.
 		}
-		failed = errors.Join(failed, endProcess(ctx, stopper, process.Incarnation))
+		failed = errors.Join(failed, stopper.End(ctx, process.Incarnation))
 	}
 	return failed
 }
@@ -216,7 +196,7 @@ func EndSilentTerminal(ctx context.Context, root home.Root, identity core.Identi
 	}
 	stopper := terminalStopper()
 	supervisor := runtime.Incarnation{PID: int(binding.Server.PID), Start: binding.Server.StartTime}
-	if err := endProcess(ctx, stopper, supervisor); err != nil {
+	if err := stopper.End(ctx, supervisor); err != nil {
 		return err
 	}
 	if err := stopper.WaitExit(ctx, supervisor, killAllowance); err != nil {

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
@@ -40,13 +42,12 @@ func TestTerminalStateAndResumeUseExactPrivateMember(t *testing.T) {
 	if err != nil || !paused.Paused {
 		t.Fatalf("member changed after wrong-binding resume: %+v, %v", paused, err)
 	}
-	// The supervisor answers and the process reads come too late: that is a
-	// busy computer, not a silent terminal, which a person may end (#9080).
-	late := causeRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
-		return ports.Bounded{}, context.DeadlineExceeded
-	})
-	if _, _, err := openTerminalState(t.Context(), root, identity, binding, false, late); !terminalUnread(err) || TerminalSilent(err) {
-		t.Fatalf("a late process read = %v", err)
+	// A read of a running member starts no program: the runner that it hands on
+	// still offers the native reads (#9080).
+	if member, _, err := openTerminalState(t.Context(), root, identity, binding, false, nativeOnly{}); err != nil {
+		t.Fatalf("a native read = %v", err)
+	} else {
+		_ = member.Close()
 	}
 	for range 2 {
 		if err := ResumeTerminal(t.Context(), root, identity, binding); err != nil {
@@ -76,6 +77,24 @@ func TestTerminalStateAndResumeUseExactPrivateMember(t *testing.T) {
 	requireTerminalProbe(t, shell.Probe, binding, identity, false)
 	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("end\r")})
 	waitRelaunchExit(t, client, 0)
+}
+
+// nativeOnly has the native reads of the product's runner and starts nothing.
+type nativeOnly struct{ process.Runner }
+
+func (nativeOnly) Run(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+	return ports.Bounded{}, errors.New("a program was started for a native read")
+}
+
+// A process table that comes too late is a busy computer, not a silent
+// terminal, which a person may agree to end (#9080).
+func TestALateProcessTableIsNoSilentTerminal(t *testing.T) {
+	late := causeRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		return ports.Bounded{}, context.DeadlineExceeded
+	})
+	if _, err := readTree(t.Context(), runtime.Observer{Process: late}, 1); !errors.Is(err, ErrHostBusy) || TerminalSilent(err) {
+		t.Fatalf("a late process table = %v", err)
+	}
 }
 
 func requireTerminalProbe(t *testing.T, probe core.EndpointProbe, binding core.Binding, identity core.Identity, running bool) {
