@@ -15,6 +15,11 @@ export interface KeptPage {
   readonly asks: VerifiedAsks;
 }
 
+function release({ state, texts }: KeptPage) {
+  state.fold.close();
+  texts.close();
+}
+
 /** The pages this window left, so that going back to one reads only what changed (#8815). It
  * grants nothing: the next connection proves its owner, epoch and stream positions first, as after
  * a lost connection, and reads the page from the start when it cannot. Memory is the only limit;
@@ -23,19 +28,28 @@ export class KeptPages {
   #pages = new Map<string, KeptPage>();
   #leaving = new Map<string, Promise<void>>();
   #closed = false;
-  /** A page that was left while its last change was on its way: it is kept, or not, once `done`. */
-  leaving(pageId: string, done: Promise<void>) {
-    this.#leaving.set(pageId, done);
-    void done.finally(() => {
-      if (this.#leaving.get(pageId) === done) this.#leaving.delete(pageId);
+  /** A page that was left while its last change was on its way is kept, or not, once that is
+   * answered. A later leave of the same page counts instead, whichever is done first. */
+  leaving(pageId: string, page: Promise<KeptPage | undefined>) {
+    const done = page.then((page) => {
+      const latest = this.#leaving.get(pageId) === done;
+      if (latest) this.#leaving.delete(pageId);
+      if (page && latest) this.keep(pageId, page);
+      else if (page) release(page);
     });
+    this.#leaving.set(pageId, done);
   }
-  /** Until the page is no longer being left. */
-  async left(pageId: string): Promise<void> {
-    await this.#leaving.get(pageId);
+  /** Until the page is no longer being left, or the reader gives up waiting. */
+  async left(pageId: string, signal?: AbortSignal): Promise<void> {
+    const given = new Promise<void>((resolve) =>
+      signal?.addEventListener('abort', () => resolve(), { once: true }),
+    );
+    for (let done; !signal?.aborted && (done = this.#leaving.get(pageId));)
+      await Promise.race([done, given]);
   }
   /** Takes over both; the caller holds `texts` for it. */
   keep(pageId: string, page: KeptPage) {
+    this.#leaving.delete(pageId);
     this.drop(pageId);
     this.#pages.set(pageId, page);
     if (this.#closed) return this.clear();
@@ -63,8 +77,7 @@ export class KeptPages {
   }
   drop(pageId: string) {
     const page = this.take(pageId);
-    page?.state.fold.close();
-    page?.texts.close();
+    if (page) release(page);
   }
   clear() {
     for (const pageId of this.#pages.keys()) this.drop(pageId);
