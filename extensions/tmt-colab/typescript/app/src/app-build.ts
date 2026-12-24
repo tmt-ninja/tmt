@@ -50,6 +50,8 @@ export interface ServeRelease {
   restartFailed?: true;
   /** The page store takes no new pages until the owner looks (#8101). */
   pageStoreStopped?: true;
+  /** This build can share a page by address (#8980). */
+  sharing?: true;
 }
 const RELEASE_VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
 
@@ -57,9 +59,12 @@ const RELEASE_VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
 export function parseServeRelease(value: unknown): ServeRelease | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const keys = Object.keys(value);
-  const { running, installed, restartFailed, pageStoreStopped } = value as Record<string, unknown>;
+  const { running, installed, restartFailed, pageStoreStopped, sharing } = value as Record<
+    string,
+    unknown
+  >;
   const known = keys.every((key) =>
-    ['running', 'installed', 'restartFailed', 'pageStoreStopped'].includes(key),
+    ['running', 'installed', 'restartFailed', 'pageStoreStopped', 'sharing'].includes(key),
   );
   const plain = (v: unknown): v is string => typeof v === 'string' && RELEASE_VERSION.test(v);
   if (
@@ -67,7 +72,8 @@ export function parseServeRelease(value: unknown): ServeRelease | null {
     !plain(running) ||
     (keys.includes('installed') && !plain(installed)) ||
     (keys.includes('restartFailed') && (restartFailed !== true || !plain(installed))) ||
-    (keys.includes('pageStoreStopped') && pageStoreStopped !== true)
+    (keys.includes('pageStoreStopped') && pageStoreStopped !== true) ||
+    (keys.includes('sharing') && sharing !== true)
   )
     return null;
   return {
@@ -75,6 +81,7 @@ export function parseServeRelease(value: unknown): ServeRelease | null {
     ...(keys.includes('installed') ? { installed: installed as string } : {}),
     ...(restartFailed === true ? { restartFailed } : {}),
     ...(pageStoreStopped === true ? { pageStoreStopped } : {}),
+    ...(sharing === true ? { sharing } : {}),
   };
 }
 
@@ -118,6 +125,7 @@ export function createBuildWatch(
   let stale = false;
   let older: ServeRelease | null = null;
   let stopped = false;
+  let sharing = false;
   let checking = false;
   let last = -Infinity;
   const listeners = new Set<() => void>();
@@ -126,6 +134,7 @@ export function createBuildWatch(
     /** The serve is older than the installed release; reloading cannot fix this. */
     serveOlder: () => older,
     pageStoreStopped: () => stopped,
+    sharing: () => sharing,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -140,9 +149,13 @@ export function createBuildWatch(
         const release = (await sources.release?.().catch(() => null)) ?? null;
         stale = !!loaded && !!served && isNewerBuild(loaded, served);
         if (release?.installed && release.installed !== release.running) older = release;
-        const was = stopped;
-        if (release) stopped = release.pageStoreStopped === true;
-        if (stale || older || stopped !== was) listeners.forEach((listener) => listener());
+        const was = [stopped, sharing];
+        if (release) {
+          stopped = release.pageStoreStopped === true;
+          sharing = release.sharing === true;
+        }
+        if (stale || older || stopped !== was[0] || sharing !== was[1])
+          listeners.forEach((listener) => listener());
       } catch {
         // An unreachable server is not an upgrade.
       } finally {
@@ -165,4 +178,9 @@ export function useServeOlder(watch = buildWatch): ServeRelease | null {
 
 export function usePageStoreStopped(watch = buildWatch): boolean {
   return useSyncExternalStore(watch.subscribe, watch.pageStoreStopped);
+}
+
+/** Whether this Colab can share a page by address. */
+export function useSharing(watch = buildWatch): boolean {
+  return useSyncExternalStore(watch.subscribe, watch.sharing);
 }

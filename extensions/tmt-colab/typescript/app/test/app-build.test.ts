@@ -297,6 +297,14 @@ it('a module without a stamp (the dev server) stays quiet', async () => {
   expect(requests).not.toContain(mountEntry);
 });
 
+it('says that this Colab can share a page, once it was read', async () => {
+  const w = releaseWatch(async () => parseServeRelease({ running: '57', sharing: true }));
+  expect(w.instance.sharing()).toBe(false);
+  await w.instance.check();
+  expect([w.instance.sharing(), w.notified()]).toEqual([true, 1]);
+  expect(parseServeRelease({ running: '57', sharing: false })).toBeNull();
+});
+
 it('says that the page store stopped, until it is on again', async () => {
   const w = releaseWatch(async () => ({ running: '57', pageStoreStopped: true }));
   expect(parseServeRelease({ running: '57', pageStoreStopped: true })).toEqual({

@@ -787,9 +787,7 @@ it('signs the initial binding and preserves the created ID when only the link fa
   }
 });
 
-it('shares only where the Colab says that it can, and tells a refusal from no answer', async () => {
-  expect((await fixture()).client.shares).toBeUndefined();
-  vi.stubGlobal('document', { querySelector: () => ({}) });
+it('shares a page, and tells a refusal from no answer', async () => {
   const address = '44444444-4444-4444-8444-444444444444';
   try {
     const { shares } = (await fixture()).client;
@@ -810,12 +808,12 @@ it('shares only where the Colab says that it can, and tells a refusal from no an
       return new Response(JSON.stringify({ operationId, ...more }));
     });
     const scout = { right: 'view', client: 'mcp', name: 'Scout' } as const;
-    expect(await shares!.add(v.page, scout)).toEqual(view);
+    expect(await shares.add(v.page, scout)).toEqual(view);
     expect(asked).toEqual(scout);
     more = { share: view };
-    expect(await shares!.stop(v.page)).toEqual({ view, saved: undefined });
+    expect(await shares.stop(v.page)).toEqual({ view, saved: undefined });
     more = { url: 'https://elsewhere.example/#x' };
-    await expect(shares!.copy(v.page, address)).rejects.toThrow();
+    await expect(shares.copy(v.page, address)).rejects.toThrow();
 
     for (const [status, code, refused] of [
       [409, 'COLAB_SHARE_REFUSED', true],
@@ -823,7 +821,7 @@ it('shares only where the Colab says that it can, and tells a refusal from no an
       [503, 'COLAB_SHARE_UNREACHABLE', false],
     ] as const) {
       vi.stubGlobal('fetch', async () => new Response(code, { status }));
-      const failure = await shares!.start(v.page, 'Home').catch((error: unknown) => error);
+      const failure = await shares.start(v.page, 'Home').catch((error: unknown) => error);
       expect([code, failure instanceof ShareRefused]).toEqual([code, refused]);
     }
   } finally {

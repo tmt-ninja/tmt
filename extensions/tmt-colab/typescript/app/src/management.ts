@@ -553,28 +553,25 @@ export class ManagementClient implements ManagementPort {
     remove: async (page, memberId) =>
       guestView((await this.guest(page, 'guest.remove', { memberId })).guest),
   };
-  /** Only where this Colab was built to share (#8980): it says so in its page. */
-  readonly shares?: SharePort = globalThis.document?.querySelector('meta[name="tmt-colab-share"]')
-    ? {
-        read: async (page) => shareView((await this.share(page, 'share.read', {})).share),
-        start: async (page, workspace) =>
-          shareView((await this.share(page, 'share.start', { workspace })).share),
-        add: async (page, address) =>
-          shareView((await this.share(page, 'share.address', address)).share),
-        copy: async (page, address) => {
-          const { url } = await this.share(page, 'share.copy', { address }, ['url']);
-          requireValue(typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):/.test(url));
-          return url;
-        },
-        end: async (page, address) =>
-          shareView((await this.share(page, 'share.end', { address })).share),
-        stop: async (page) => {
-          const { share, saved } = await this.share(page, 'share.stop', {});
-          if (saved !== undefined) generatedId(saved);
-          return { view: shareView(share), saved };
-        },
-      }
-    : undefined;
+  readonly shares: SharePort = {
+    read: async (page) => shareView((await this.share(page, 'share.read', {})).share),
+    start: async (page, workspace) =>
+      shareView((await this.share(page, 'share.start', { workspace })).share),
+    add: async (page, address) =>
+      shareView((await this.share(page, 'share.address', address)).share),
+    copy: async (page, address) => {
+      const { url } = await this.share(page, 'share.copy', { address }, ['url']);
+      requireValue(typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):/.test(url));
+      return url;
+    },
+    end: async (page, address) =>
+      shareView((await this.share(page, 'share.end', { address })).share),
+    stop: async (page) => {
+      const { share, saved } = await this.share(page, 'share.stop', {});
+      if (saved !== undefined) generatedId(saved);
+      return { view: shareView(share), saved };
+    },
+  };
   constructor(
     readonly mount: URL,
     readonly registration: Registration,

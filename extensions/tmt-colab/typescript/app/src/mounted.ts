@@ -21,6 +21,8 @@ import { clearRecovery, recoverSession } from './session-recovery.js';
 import { text } from './strings.js';
 import { LocalDraftStore } from './draft-store.js';
 import { blockDraftStore } from './block-drafts.js';
+import type { SharePort } from './share-port.js';
+import { buildWatch } from './app-build.js';
 import { TitleCache } from './title-cache.js';
 import { Admission } from './admission.js';
 import { Connection } from './connection.js';
@@ -286,7 +288,20 @@ export async function mountedTransport(
       return read(managementClient);
     }
   }
+  const shares: SharePort = {
+    read: (id) => managed(managementClient, () => managementClient.shares.read(id)),
+    start: (id, name) => managed(managementClient, () => managementClient.shares.start(id, name)),
+    add: (id, address) => managed(managementClient, () => managementClient.shares.add(id, address)),
+    copy: (id, address) =>
+      managed(managementClient, () => managementClient.shares.copy(id, address)),
+    end: (id, address) => managed(managementClient, () => managementClient.shares.end(id, address)),
+    stop: (id) => managed(managementClient, () => managementClient.shares.stop(id)),
+  };
   const management: ManagementPort = {
+    /** Only where this Colab was built to share (#8980). */
+    get shares() {
+      return buildWatch.sharing() ? shares : undefined;
+    },
     storage: {
       read(id, signal) {
         const client = managementClient;

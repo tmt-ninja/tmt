@@ -239,7 +239,7 @@ import type { ConnectionState, EndedAction } from './connection-model.js';
 import { useConnection } from './use-connection.js';
 import { RetentionHint } from './retention-hint.js';
 import { terminalFailure } from './terminal-failure.js';
-import { buildWatch, usePageStoreStopped } from './app-build.js';
+import { buildWatch, usePageStoreStopped, useSharing } from './app-build.js';
 import { SessionEvictedError } from './ask-remote.js';
 import { SessionLimitError } from './session-limit-error.js';
 import { SessionLimitBody } from './session-limit.js';
@@ -2339,6 +2339,8 @@ function OpenPage({
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
   const [state, setState] = useState<RenderState | 'loading'>('loading');
+  // The Colab tells after the page opened that it can share.
+  useSharing();
   // Read again when the Share dialog closes.
   const shared = useShared(transport.management?.shares, snapshot.id, panel !== 'manage');
   // Metadata admission precedes the body renderer's readiness. The icon tile belongs to the
