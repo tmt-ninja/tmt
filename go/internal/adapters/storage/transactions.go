@@ -209,8 +209,6 @@ func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions)
 	if !readOnly {
 		storagePhase("write")
 		defer storagePhase("write-end")
-		// Stopped in here, this process would keep the store locked.
-		defer sys.HoldSuspend()()
 	}
 	// modernc uses plain BEGIN for ReadOnly even with _txlock=immediate.
 	failed := func(phase string, err error) error {
@@ -220,9 +218,19 @@ func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions)
 		return err
 	}
 	var tx *sql.Tx
+	release := func() {}
+	defer func() { release() }()
 	// A transaction that never began has read and written nothing.
 	if err := patiently(ctx, func() (err error) {
-		tx, err = begin(ctx, &sql.TxOptions{ReadOnly: readOnly})
+		if !readOnly {
+			// Stopped in the write, this process would keep the store locked. A
+			// Ctrl-Z counts again between two tries.
+			release = sys.HoldSuspend()
+		}
+		if tx, err = begin(ctx, &sql.TxOptions{ReadOnly: readOnly}); err != nil {
+			release()
+			release = func() {}
+		}
 		return err
 	}); err != nil {
 		return failed("begin", err)
