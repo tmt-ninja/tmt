@@ -40,6 +40,7 @@ func Run(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("Create", func(t *testing.T) { checkCreate(t, fresh(t)) })
 	t.Run("Batch", func(t *testing.T) { checkBatch(t, fresh(t)) })
 	t.Run("Guest", func(t *testing.T) { checkGuest(t, fresh(t)) })
+	t.Run("UnnamedGuest", func(t *testing.T) { checkUnnamedGuest(t, fresh(t)) })
 	t.Run("Ownership", func(t *testing.T) { checkOwnership(t, fresh(t).Store, fresh(t).Store) })
 }
 
@@ -312,6 +313,30 @@ func checkBatch(t *testing.T, f Fixture) {
 	p = load(t, s, page)
 	if p.Revision != 3 || len(p.Changes) != 0 || !reflect.DeepEqual(p.Parts, last.Parts) {
 		t.Fatal("unexpected state after expiry")
+	}
+}
+
+func checkUnnamedGuest(t *testing.T, f Fixture) {
+	ctx := t.Context()
+	must(t, f.Create(ctx, page, now, parts("One"), nil))
+	p := load(t, f, page)
+	guest, device := f.Invite(page)
+	must(t, f.Know(ctx, p, "tab", device, guest, now))
+	who := colabpage.Who{Guest: "20000000-0000-4000-8000-000000000007"}
+	removed := trash("block-0", now+colabpage.KeptFor, "One")
+	removed.Who = who
+	store(t, f, p, now, colabpage.Step{
+		Writer: "tab", Guest: guest,
+		From:  colabpage.Writer{Device: device, Number: 1, Revision: 2, Hash: p.Hash(block("One"))},
+		Parts: map[string][]byte{"block-0": nil},
+		Trash: map[string]*colabpage.Trashed{"block-0": removed},
+	})
+	must(t, f.Close())
+	again := f.Reopen()
+	rows, err := again.Trash(ctx, load(t, again, page), now)
+	must(t, err)
+	if got := rows["block-0"]; got == nil || got.Who != who {
+		t.Fatalf("deleted block after reopening: %+v, want visitor %+v", got, who)
 	}
 }
 
