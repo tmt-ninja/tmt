@@ -22,6 +22,7 @@ import {
 import { PageListFeed, type PageListCoordination } from './page-list-feed.js';
 import { AdmissionRefusedError, register, remoteSdk } from './registration.js';
 import { classify } from './connection-state.js';
+import { KeptPages } from './kept-pages.js';
 import { Live, type LiveSession, type LiveSessionOwner } from './live.js';
 import { exactKeys, requireValue } from '@tmt/colab-client';
 import { jsonResponse, verifyRegistration } from './registration.js';
@@ -188,6 +189,8 @@ export async function mountedTransport(
   );
   // The feed's read, lock and channel end with this transport, even while followers still listen.
   lifetime.signal.addEventListener('abort', () => pageListFeed.close(), { once: true });
+  const kept = new KeptPages();
+  lifetime.signal.addEventListener('abort', () => kept.close(), { once: true });
   const remotePresence = new RemotePresence(() => {
     const session = current.registration.remoteSession;
     const readManagement = pairedSdk.management;
@@ -413,6 +416,7 @@ export async function mountedTransport(
         titleGeneration.abort();
         titleGeneration = new AbortController();
         current = admitted;
+        kept.clear();
         remotePresence.invalidate();
         managementClient = new ManagementClient(mount, next, locate);
         return current;
@@ -755,6 +759,7 @@ export async function mountedTransport(
             },
           },
           before instanceof Live ? before : undefined,
+          kept,
         );
         try {
           return await live.snapshot();
