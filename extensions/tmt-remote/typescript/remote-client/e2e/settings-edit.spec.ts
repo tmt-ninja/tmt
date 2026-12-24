@@ -73,7 +73,7 @@ for (const width of [1440, 390])
       await expect(field).toHaveValue('2');
       await field.fill('90');
       await field.press('Enter');
-      await expect(typing).toContainText('This is outside the limits. From 0 to 60 seconds.');
+      await expect(typing).toContainText('This is outside the limits. From 0 to 30 seconds.');
       await expect(field).toBeFocused();
       await capture(page, `edit-other-${width}-${theme}`);
       await field.fill('1.5');
