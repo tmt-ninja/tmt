@@ -7,6 +7,7 @@ package rex
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,15 +16,10 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
-	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/storagetest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 type liveRex struct {
@@ -449,38 +445,34 @@ func TestLiveOnePublisherWins(t *testing.T) {
 
 func TestLiveRunInRexSession(t *testing.T) {
 	bin := t.TempDir()
-	exe := filepath.Join(bin, flavor.Binary)
-	var flags []string
-	if flavor.NativeCompatible {
-		flags = append(flags, "-tags=nativecompat")
-	}
-	if err := clitest.LinkBuild(t.Context(), exe, "../../../cmd/tmt", flags...); err != nil {
+	exe := filepath.Join(bin, "tmt")
+	if err := clitest.LinkBuild(t.Context(), exe, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
 		t.Fatal(err)
 	}
-	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "tmt-state"))
+	state := t.TempDir()
 	t.Setenv("TMPDIR", "/tmp")
-	tmuxtest.TraceWrapper(t, bin)
-	server := tmuxtest.StartDefault(t)
+	server := clitest.StartHostTmux(t, bin)
 	path := os.Getenv("PATH")
 	r := startRex(t)
 	t.Setenv("PATH", filepath.Dir(r.command)+":"+path)
 	// Both the template and the driver use the private server. Its panes
 	// have a clean PATH, so give the driver the same private client there.
+	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 	driver := filepath.Join(bin, "tmt-driver-rex")
 	for file, script := range map[string]string{
-		filepath.Join(bin, "rex"): "client=" + core.CommandWord(r.command) + "\nserver=" + core.CommandWord(serverURL(r.socket)) + `
+		filepath.Join(bin, "rex"): "client=" + quote(r.command) + "\nserver=" + quote(serverURL(r.socket)) + `
 case " $* " in
   *" --server $server "*) exec "$client" "$@" ;;
   *" --server "*) exit 97 ;;
   *) exec "$client" --server "$server" "$@" ;;
 esac`,
-		driver: "export PATH=" + core.CommandWord(bin+":/usr/bin:/bin") + "\nexport REX_SERVER=" + core.CommandWord(serverURL(r.socket)) + "\nexec " + core.CommandWord(exe) + " \"$@\"",
+		driver: "export PATH=" + quote(bin+":/usr/bin:/bin") + "\nexport REX_SERVER=" + quote(serverURL(r.socket)) + "\nexec " + quote(exe) + " \"$@\"",
 	} {
 		if err := os.WriteFile(file, []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	env := append(clitest.HostGuardEnv(), "HOME="+r.home, flavor.EnvHome+"="+root.Dir, "PATH="+bin+":/usr/bin:/bin")
+	env := append(clitest.HostGuardEnv(), "HOME="+r.home, "TMT_HOME="+state, "PATH="+bin+":/usr/bin:/bin")
 	run := func(status int, args ...string) []byte {
 		t.Helper()
 		got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: exe, Args: args, Dir: r.home, Env: env,
@@ -499,35 +491,66 @@ esac`,
 	// Close only our own panes and observe both processes before removing state.
 	stop := func(name string) {
 		t.Helper()
-		rows, err := storage.ReadWorkspaceMember(t.Context(), root, name)
-		if err != nil || len(rows) != 1 || rows[0].Binding == nil {
-			t.Fatalf("binding for %s: %v, %v", name, rows, err)
+		record, err := os.ReadFile(filepath.Join(r.home, name+".pids"))
+		var child, launcher int
+		if err != nil {
+			t.Fatal(err)
 		}
-		session := rows[0].Binding.Session
-		if session.Runtime == nil || session.LaunchOwner == nil {
-			t.Fatalf("missing running processes for %s", name)
+		if _, err := fmt.Sscan(string(record), &child, &launcher); err != nil {
+			t.Fatal(err)
+		}
+		pids := []int{child, launcher}
+		starts, ok := sys.ReadProcessStarts(t.Context(), pids)
+		if !ok || len(starts) != 2 || starts[0].Parent != launcher || starts[1].State == 'X' || starts[1].State == 'Z' {
+			t.Fatalf("missing live child and launcher for %s: %v", name, starts)
 		}
 		out := run(0, "stop", name, "--close", "--json")
 		var stopped struct{ Outcome, Pane string }
 		if json.Unmarshal(out, &stopped) != nil || stopped.Outcome != "stopped" || stopped.Pane != "closed" {
 			t.Fatalf("stop %s: %s", name, out)
 		}
-		observer := runtime.Observer{Process: process.Runner{}}
 		r.wait(name+" and its launcher to exit", func() bool {
-			for _, p := range []*core.ProcessIncarnation{session.Runtime, session.LaunchOwner} {
-				seen, err := observer.Observe(t.Context(), int(p.PID))
-				if err != nil || seen.Match(runtime.Incarnation{PID: int(p.PID), Start: p.StartIdentity}) != runtime.Gone {
+			now, ok := sys.ReadProcessStarts(t.Context(), pids)
+			if !ok || len(now) != len(starts) {
+				return false
+			}
+			for i, observed := range now {
+				if observed.State != 'X' && observed.SameStart(starts[i]) {
 					return false
 				}
 			}
 			return true
 		})
 	}
-	args := []string{"run", "--json", "--host", "rex", "--session", "Team", "--save", "Worker", "/bin/cat"}
+	// The program reports its own PID and parent before blocking on input. Verify them
+	// through the OS independently of the store the CLI uses for stop.
+	const program = `printf '%s %s\n' "$$" "$PPID" > "$1" && read -r line`
+	args := []string{"run", "--json", "--host", "rex", "--session", "Team", "--save", "Worker",
+		"/bin/sh", "-c", program, "fixture", filepath.Join(r.home, "Worker.pids")}
 	if out := run(3, args...); !bytes.Contains(out, []byte("driver install rex")) {
 		t.Fatalf("unapproved: %s", out)
 	}
 	run(0, "driver", "install", driver, "--yes", "--json")
+	// Verify the installed driver's view after the guard session closes.
+	// The actual start below is issued exactly once, even on a slow host.
+	r.wait("the approved driver to see the private Rex server", func() bool {
+		data := run(0, "discover", "--host", "rex", "--json")
+		var seen struct {
+			Sources []struct{ Host, Socket, Status string }
+		}
+		if err := json.Unmarshal(data, &seen); err != nil || len(seen.Sources) != 1 || seen.Sources[0].Host != "rex" {
+			t.Fatalf("unexpected discovery: %s (%v)", data, err)
+		}
+		source := seen.Sources[0]
+		if source.Status != "ok" {
+			t.Logf("private driver not ready: %s", data)
+			return false
+		}
+		if source.Socket != r.socket {
+			t.Fatalf("unexpected Rex socket %q", source.Socket)
+		}
+		return true
+	})
 	out := run(0, args...)
 	var report struct{ Member, Host, Session, Pane, Status string }
 	if err := json.Unmarshal(out, &report); err != nil || report.Member != "Worker" || report.Host != "rex" ||
@@ -547,13 +570,13 @@ esac`,
 	cross := func(host, name string) string {
 		t.Helper()
 		file := filepath.Join(r.home, name+".json")
-		script := `"$1" run --host "$2" --session Team --save --json "$3" /bin/cat > "$4.tmp" 2>&1; mv "$4.tmp" "$4"`
-		argv := []string{"/bin/sh", "-c", script, "launch", exe, host, name, file}
+		script := `"$1" run --host "$2" --session Team --save --json "$3" /bin/sh -c "$5" fixture "$6" > "$4.tmp" 2>&1; mv "$4.tmp" "$4"`
+		argv := []string{"/bin/sh", "-c", script, "launch", exe, host, name, file, program, filepath.Join(r.home, name+".pids")}
 		if host == "rex" {
 			params := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
 			server.Run(append(append(params, "--"), argv...)...)
 		} else {
-			launch := []string{"/usr/bin/env", flavor.EnvHome + "=" + root.Dir, "PATH=" + bin + ":/usr/bin:/bin",
+			launch := []string{"/usr/bin/env", "TMT_HOME=" + state, "PATH=" + bin + ":/usr/bin:/bin",
 				"TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(server.Socket))}
 			r.pane("Team", append(launch, argv...)...)
 		}
