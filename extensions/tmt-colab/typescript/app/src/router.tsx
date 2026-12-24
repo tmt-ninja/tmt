@@ -516,9 +516,14 @@ function SelectionAnnotation({
   );
   useEffect(() => {
     const size = 34;
+    // Nothing selected: nothing to place, and no layout to ask for.
+    if (!rectangle) {
+      setPosition(null);
+      return;
+    }
     const place = () => {
       const frame = (structured ? host : host?.querySelector('iframe'))?.getBoundingClientRect();
-      if (!frame || !rectangle) {
+      if (!frame) {
         setPosition(null);
         return;
       }

@@ -17,6 +17,7 @@ import type { QuoteSelector } from './thread-records.js';
 import type { DocumentImageInput } from './document-images.js';
 import { toolbarInset } from './toolbar-inset.js';
 import type { PageSnapshot, PageTransport, PageView } from './transport.js';
+import { trial } from './zz-trial.js';
 
 type RendererOptions = Parameters<typeof mountRenderer>[2];
 
@@ -195,6 +196,15 @@ export function usePageRenderer({
     if (endedError) {
       host.current?.replaceChildren();
       setState('failed');
+      return () => controller.abort();
+    }
+    // A page of blocks is drawn by React: it needs no author frame, so it mounts none.
+    if (view.pageType === 'blocks' && trial('empty-frame')) {
+      host.current?.replaceChildren();
+      resetPageLinks();
+      setResolved([]);
+      setAnchorsChecked(false);
+      setState('ready');
       return () => controller.abort();
     }
     setState('loading');

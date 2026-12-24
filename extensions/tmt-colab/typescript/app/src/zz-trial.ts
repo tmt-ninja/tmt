@@ -6,7 +6,7 @@ const off = (() => {
     return [];
   }
 })();
-export const trial = (part: 'frame' | 'screen' | 'pass') => !off.includes(part);
+export const trial = (part: 'frame' | 'screen' | 'pass' | 'empty-frame') => !off.includes(part);
 
 /** What the person had on screen when they left a page: how many of its blocks reach down to there. */
 export const seenBlocks = new Map<string, number>();
