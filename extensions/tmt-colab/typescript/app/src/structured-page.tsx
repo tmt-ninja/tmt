@@ -109,6 +109,7 @@ import {
 import type { Theme } from './theme.js';
 import { Button, Input } from '@tmt/browser-ui/ui';
 import { BLOCK_CELL_BYTES, richType } from './blocks.js';
+import { drawnText } from './block-caret.js';
 import { BlockTextEditor, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
@@ -249,7 +250,7 @@ export interface StructuredPageProps {
   /** A key in the focused cell (Tab, Shift+Tab, Esc); true when the page took it. */
   textFits?(value: string): boolean;
   onFull?(cell?: boolean): void;
-  onCellKey?(event: KeyboardEvent, text: string): boolean;
+  onCellKey?(event: KeyboardEvent, text: string, caret: number, range: TextRange): boolean;
   /** An empty table's Add a row. */
   onAddRow?(table: string): void;
   /** A row menu's choice: a new row above or below, or the row removed. */
@@ -321,6 +322,8 @@ export interface StructuredPageProps {
   selected?: readonly string[];
   selectionFocus?: string;
   onSelectBlock?(id: string): void;
+  /** A click on a block without a text of its own, at this x. */
+  onSelectStop?(id: string, x: number): void;
   /** Changes only when something selects a block on purpose (a menu action, a key, a click), not
    * on a render the page's other changes cause. */
   selectionRequest?: object;
@@ -1016,7 +1019,7 @@ function Blocks({
         // The handle, a menu and a control in the block (a to-do's checkbox) take their own click.
         if (
           target.closest(
-            '[data-slot="block-handle"], [data-slot="block-menu"], input, button, a[href], summary',
+            '[data-slot="block-handle"], [data-slot="block-menu"], input, textarea, button, a[href], summary',
           )
         )
           return;
@@ -1037,6 +1040,9 @@ function Blocks({
           return;
         if (!rest.readonly && TEXT_TYPES.has(block.type))
           rest.onFocus?.(block.id, clickedAt(event, block.text));
+        // A card's own text blocks and a table's cells take their clicks themselves.
+        else if (!TEXT_TYPES.has(block.type) && block.type !== 'card' && block.type !== 'table')
+          rest.onSelectStop?.(block.id, event.clientX);
       }}
     >
       {rest.annotations?.get(block.id)?.some((item) => item.open) && (
@@ -1216,14 +1222,6 @@ function DragGhost({
     </BlockGhost>
   );
 }
-
-/** The text `node` draws: its text, with a line break element as the line feed it stands for. */
-const drawnText = (node: Node): string =>
-  node.nodeType === Node.TEXT_NODE
-    ? (node as Text).data
-    : node.nodeName === 'BR'
-      ? '\n'
-      : [...node.childNodes].map(drawnText).join('');
 
 /**
  * Where a click landed in a block's drawn text, as a scalar offset (#6742): the browser's caret at
@@ -2202,21 +2200,22 @@ function Table({
           columns.map((column) => {
             const value = row.cells?.[column.id] ?? '';
             return !readonly && editing?.id === row.id && editing.column === column.id ? (
-              <BlockTextEditor
-                key={column.id}
-                textFits={textFits}
-                references={references}
-                maxBytes={BLOCK_CELL_BYTES}
-                onFull={() => onFull?.(true)}
-                label={strings.blockTable.cell(column.name, index + 1)}
-                text={editing.text}
-                caret={editing.caret}
-                version={editing.version}
-                from={editing.from}
-                draw={editing.draw}
-                onTyped={(text, caret) => onTyped?.(row.id, text, caret)}
-                onKey={(event, text) => onCellKey?.(event, text) ?? false}
-              />
+              <div key={column.id} data-cell-row={row.id} data-cell-column={column.id}>
+                <BlockTextEditor
+                  textFits={textFits}
+                  references={references}
+                  maxBytes={BLOCK_CELL_BYTES}
+                  onFull={() => onFull?.(true)}
+                  label={strings.blockTable.cell(column.name, index + 1)}
+                  text={editing.text}
+                  caret={editing.caret}
+                  version={editing.version}
+                  from={editing.from}
+                  draw={editing.draw}
+                  onTyped={(text, caret) => onTyped?.(row.id, text, caret)}
+                  onKey={(event, text, at, range) => onCellKey?.(event, text, at, range) ?? false}
+                />
+              </div>
             ) : (
               // A line feed in a cell draws as a line break, as in a block's text and the export.
               <span key={column.id} data-cell-row={row.id} data-cell-column={column.id}>

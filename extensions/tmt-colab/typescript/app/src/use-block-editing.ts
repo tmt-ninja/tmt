@@ -58,6 +58,19 @@ import {
   type QuestionDraft,
   type TurnInto,
 } from './block-ops.js';
+import {
+  caretX,
+  type Direction,
+  drawnBlocks,
+  entry,
+  lineStep,
+  nextStop,
+  placeCaret,
+  revealCaret,
+  type Stop,
+  stops,
+  textElement,
+} from './block-caret.js';
 import { PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
@@ -270,6 +283,13 @@ export function guestMay(tree: BlockTree, id: string): GuestMay {
     ? 'move'
     : 'edit';
 }
+
+const ARROWS: Readonly<Record<string, Direction | undefined>> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+};
 
 /** How long the status line after a delete stays. */
 export const TOAST_MS = 6000;
@@ -1293,7 +1313,7 @@ export function useBlockEditing(
   /** The person focused a table cell: its text is edited as a block's is, and goes out as
    * `set-cell`. */
   const focusCell = useCallback(
-    (table: string, row: string, column: string) => {
+    (table: string, row: string, column: string, at?: number) => {
       setSelection(undefined);
       const current = sync.current;
       if (current?.id === row && current.cell?.column === column) return;
@@ -1301,9 +1321,80 @@ export function useBlockEditing(
       const text = drawnText(treeRef.current, { id: row, cell: { table, column } });
       if (text === undefined) return;
       const next = returning(row, column) ?? edit(row, text, { table, column });
-      open(next, [...next.text].length);
+      const end = [...next.text].length;
+      open(next, at === undefined ? end : Math.min(at, end));
     },
     [edit, open, returning, leave],
+  );
+  /** Typing ends and `next` is selected instead; what was typed goes out as it would on blur. */
+  const selectInstead = useCallback(
+    (next: BlockSelection) => {
+      leave();
+      sync.current = undefined;
+      setEditing(undefined);
+      setMenuAt(undefined);
+      setSelection(next);
+    },
+    [leave],
+  );
+  /** The x that ↑ and ↓ keep over lines and blocks (#9057), with the place they left the caret at:
+   * a caret found anywhere else (a click, typing, ←) starts from its own x. */
+  const column = useRef<{ x: number; id: string; column?: string; at: number } | undefined>(
+    undefined,
+  );
+  /** The caret goes on to `stop`: into its text, or onto a block that has none. */
+  const enter = useCallback(
+    (stop: Stop, direction: Direction, x: number) => {
+      if (stop.kind === 'block') {
+        selectInstead({ ...selectBlock(stop.id), caretX: x });
+        return;
+      }
+      const cell = stop.kind === 'cell' ? { table: stop.id, column: stop.column } : undefined;
+      const id = stop.kind === 'cell' ? stop.row : stop.id;
+      const text = drawnText(treeRef.current, { id, cell }) ?? '';
+      const element = text ? textElement(stop.element, text) : stop.element;
+      const at = !text ? 0 : element ? entry(element, direction, x) : undefined;
+      if (cell) focusCell(cell.table, id, cell.column, at);
+      else focus(id, at);
+      column.current =
+        at !== undefined && (direction === 'up' || direction === 'down')
+          ? { x, id, column: cell?.column, at }
+          : undefined;
+    },
+    [focus, focusCell, selectInstead],
+  );
+  /** An arrow key in a text (#9057): ↑ and ↓ go by drawn line and then to the next block, ← and →
+   * leave at the text's ends. False leaves the key to the browser. */
+  const walk = useCallback(
+    (event: KeyboardEvent, text: string, at: number, range: TextRange): boolean => {
+      const direction = ARROWS[event.key];
+      const current = sync.current;
+      const root = event.currentTarget;
+      const page = root.closest('[data-slot="block-doc"]');
+      if (!direction || !current || !page || event.shiftKey || range.from !== range.to)
+        return false;
+      const upright = direction === 'up' || direction === 'down';
+      if (!upright && at !== (direction === 'left' ? 0 : [...text].length)) return false;
+      const { id, cell } = current;
+      const kept = column.current;
+      const x =
+        upright && kept?.id === id && kept.column === cell?.column && kept.at === at
+          ? kept.x
+          : (caretX(root) ?? root.getBoundingClientRect().left);
+      const line = upright ? lineStep(root, direction, x) : undefined;
+      if (line !== undefined) {
+        placeCaret(root, line);
+        revealCaret(root);
+        column.current = { x, id, column: cell?.column, at: line };
+        return true;
+      }
+      const from = cell ? { id: cell.table, row: id, column: cell.column } : { id };
+      const next = nextStop(stops(page, treeRef.current), from, direction, x);
+      if (!next) return false;
+      enter(next, direction, x);
+      return true;
+    },
+    [enter],
   );
   /** A new empty row after `after` (last when absent), its first cell focused: one gesture. */
   const addRowTo = useCallback(
@@ -1333,7 +1424,7 @@ export function useBlockEditing(
    * table's cells, and Tab in the last cell adds a row; Esc selects the table. A cell is plain
    * text, so the format keys and Enter do nothing. */
   const cellKey = useCallback(
-    (event: KeyboardEvent, text: string): boolean => {
+    (event: KeyboardEvent, text: string, at: number, range: TextRange): boolean => {
       const current = sync.current;
       if (!current?.cell) return false;
       const { table, column } = current.cell;
@@ -1356,19 +1447,19 @@ export function useBlockEditing(
         setSelection(selectBlock(table));
         return true;
       }
-      if (event.key !== 'Tab') return false;
+      if (event.key !== 'Tab') return walk(event, text, at, range);
       const tree = treeRef.current;
       const columns = tableColumns(tree.get(table)?.props ?? {}).map((c) => c.id);
       const rows = tree.rows(table).map((r) => r.id);
-      const at = rows.indexOf(current.id) * columns.length + columns.indexOf(column);
-      const next = at + (event.shiftKey ? -1 : 1);
+      const from = rows.indexOf(current.id) * columns.length + columns.indexOf(column);
+      const next = from + (event.shiftKey ? -1 : 1);
       if (next >= rows.length * columns.length) void addRowTo(table, rows.at(-1));
-      else if (next >= 0 && at >= 0)
+      else if (next >= 0 && from >= 0)
         focusCell(table, rows[Math.floor(next / columns.length)]!, columns[next % columns.length]!);
       // Tab never leaves the table, even at its first cell.
       return true;
     },
-    [focusCell, addRowTo, settle, leave],
+    [focusCell, addRowTo, settle, leave, walk],
   );
 
   /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. */
@@ -2222,6 +2313,7 @@ export function useBlockEditing(
       )
         // The slash is typed as usual; what follows it filters the menu.
         setMenuAt({ id, query: '/' });
+      if (event.key in ARROWS) return walk(event, text, at, range);
       if (
         (event.key === ' ' || event.key === '`') &&
         collapsed &&
@@ -2316,6 +2408,7 @@ export function useBlockEditing(
       mentionRows,
       pickMention,
       closePage,
+      walk,
     ],
   );
 
@@ -2641,13 +2734,14 @@ export function useBlockEditing(
   /** Leave editing before the focused block starts taking selection and menu keys. */
   const selectForKeyboard = useCallback(
     (id: string) => {
-      leave();
-      sync.current = undefined;
-      setEditing(undefined);
-      setMenuAt(undefined);
-      setSelection(selectBlock(id));
+      selectInstead(selectBlock(id));
     },
-    [leave],
+    [selectInstead],
+  );
+  /** A click on a block that has no text: the caret stands on it. */
+  const selectStop = useCallback(
+    (id: string, x: number) => selectInstead({ ...selectBlock(id), caretX: x }),
+    [selectInstead],
   );
   const openBlockMenu = useCallback(
     (id: string) => {
@@ -2749,14 +2843,23 @@ export function useBlockEditing(
       const action = blockKeyAction(event, selecting);
       if (!selection || !selecting) return false;
       const tree = treeRef.current;
-      // A native disclosure can change without a page write. Read the visible order from
-      // the document so a closed card's descendants cannot take keyboard selection.
-      const ids = Array.from(
-        event.currentTarget.querySelectorAll<HTMLElement>(
-          '[data-block-id]:not(details[data-slot="card-block"]:not([open]) *)',
-        ),
-        (block) => block.dataset.blockId!,
-      ).filter((id) => tree.visible(id));
+      const ids = drawnBlocks(event.currentTarget, tree).map((block) => block.dataset.blockId!);
+      const direction = ARROWS[event.key];
+      if (
+        direction &&
+        selection.caretX !== undefined &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        target instanceof HTMLElement &&
+        target.dataset.blockId === selection.focus
+      ) {
+        const from = { id: selection.focus };
+        const next = nextStop(stops(event.currentTarget, tree), from, direction, selection.caretX);
+        if (next) enter(next, direction, selection.caretX);
+        return true;
+      }
       if (
         event.key === 'Tab' &&
         !event.altKey &&
@@ -2844,6 +2947,7 @@ export function useBlockEditing(
       hasEarlier,
       gesture,
       guest,
+      enter,
     ],
   );
   const selected = useMemo(() => selectedIds(tree, selection), [tree, selection]);
@@ -2949,6 +3053,7 @@ export function useBlockEditing(
     selected,
     selectionFocus: selection?.focus,
     selectForKeyboard,
+    selectStop,
     selectionRequest: selection,
     pageKey,
     blockMenu,
