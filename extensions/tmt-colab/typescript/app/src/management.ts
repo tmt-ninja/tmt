@@ -807,10 +807,17 @@ export class ManagementClient implements ManagementPort {
   ): Promise<Record<string, any>> {
     try {
       const answer = await this.signed(page, operation, payload, crypto.randomUUID(), 30_000);
-      exactKeys(answer, ['operationId', ...keys, ...('saved' in answer ? ['saved'] : [])]);
+      exactKeys(answer, [
+        'operationId',
+        ...keys,
+        ...['saved', 'address'].filter((key) => key in answer),
+      ]);
       return answer;
     } catch (error) {
-      if (error instanceof ManagementError && !['UNKNOWN', 'UNAVAILABLE'].includes(error.code))
+      if (
+        error instanceof ManagementError &&
+        !['UNKNOWN', 'UNAVAILABLE', 'COLAB_SHARE_UNREACHABLE'].includes(error.code)
+      )
         throw new ShareRefused(error.code);
       throw error;
     }
@@ -935,6 +942,15 @@ export class ManagementClient implements ManagementPort {
           PROJECT_PREFIX_ISSUED: 409,
           CAPACITY: 503,
           UNAVAILABLE: 503,
+          COLAB_SHARE_EXISTS: 409,
+          COLAB_SHARE_NONE: 409,
+          COLAB_SHARE_REFUSED: 409,
+          COLAB_SHARE_FILE_MISSING: 409,
+          COLAB_SHARE_BLOCKS_ONLY: 409,
+          COLAB_SHARE_ADDRESS_UNKNOWN: 404,
+          COLAB_SHARE_WORKSPACE_UNKNOWN: 404,
+          COLAB_SHARE_UNREACHABLE: 503,
+          COLAB_SHARED: 409,
         };
         requireValue(
           typeof v.code === 'string' &&

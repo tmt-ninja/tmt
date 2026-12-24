@@ -13,6 +13,7 @@ import {
   type Pending,
   type Selection,
 } from '../src/management.js';
+import { ShareRefused } from '../src/share-port.js';
 import { text } from '../src/strings.js';
 import type { Registration } from '../src/registration.js';
 import type { Bootstrap, PageInfo } from '../src/bootstrap.js';
@@ -783,5 +784,49 @@ it('signs the initial binding and preserves the created ID when only the link fa
     vi.stubGlobal('fetch', async () => new Response(code, { status: 409 }));
     await expect(client.newPage({ ...fields, operationId })).rejects.toMatchObject({ code });
     expect(text.templates.createRefused(code)).toContain('Nothing was created');
+  }
+});
+
+it('shares only where the Colab says that it can, and tells a refusal from no answer', async () => {
+  expect((await fixture()).client.shares).toBeUndefined();
+  vi.stubGlobal('document', { querySelector: () => ({}) });
+  const address = '44444444-4444-4444-8444-444444444444';
+  try {
+    const { shares } = (await fixture()).client;
+    const view = {
+      shared: {
+        workspace: 'Home',
+        reachable: true,
+        addresses: [{ id: address, right: 'view', client: 'mcp', name: 'Scout' }],
+      },
+      workspaces: [{ name: 'Home', address: 'http://127.0.0.1:7444', default: true }],
+    };
+    let more: object = { share: view, address };
+    let asked: unknown;
+    vi.stubGlobal('fetch', async (_url: URL, { body }: { body: string }) => {
+      const { request, payload } = JSON.parse(body) as Record<string, string>;
+      asked = JSON.parse(c.decodeText(c.binary(payload!, 1024)));
+      const operationId = c.decodeText(c.fields(c.binary(request!, 1024), 11)[5]!);
+      return new Response(JSON.stringify({ operationId, ...more }));
+    });
+    const scout = { right: 'view', client: 'mcp', name: 'Scout' } as const;
+    expect(await shares!.add(v.page, scout)).toEqual(view);
+    expect(asked).toEqual(scout);
+    more = { share: view };
+    expect(await shares!.stop(v.page)).toEqual({ view, saved: undefined });
+    more = { url: 'https://elsewhere.example/#x' };
+    await expect(shares!.copy(v.page, address)).rejects.toThrow();
+
+    for (const [status, code, refused] of [
+      [409, 'COLAB_SHARE_REFUSED', true],
+      [404, 'COLAB_SHARE_WORKSPACE_UNKNOWN', true],
+      [503, 'COLAB_SHARE_UNREACHABLE', false],
+    ] as const) {
+      vi.stubGlobal('fetch', async () => new Response(code, { status }));
+      const failure = await shares!.start(v.page, 'Home').catch((error: unknown) => error);
+      expect([code, failure instanceof ShareRefused]).toEqual([code, refused]);
+    }
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

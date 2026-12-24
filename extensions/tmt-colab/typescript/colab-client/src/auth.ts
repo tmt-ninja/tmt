@@ -39,6 +39,12 @@ const UNREVISIONED_OPERATIONS = [
   'page.kind',
   'page.new',
   'template.default',
+  'share.read',
+  'share.start',
+  'share.address',
+  'share.copy',
+  'share.end',
+  'share.stop',
 ];
 /** The page a space-level request names: the frame binds one page and a project change, a new page
  * or the default template has none. Only those requests may name it. */
