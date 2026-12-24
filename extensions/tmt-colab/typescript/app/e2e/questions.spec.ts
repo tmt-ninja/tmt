@@ -860,3 +860,42 @@ test('an answer appears once with its edit and Ask retry actions', async ({ page
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
   expect((await run(page, 'discussionProof'))[0].comments).toHaveLength(1);
 });
+
+for (const width of [1440, 390])
+  test(`a question or a group that is the first thing on a column page is shown and answered, ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await run(page, 'mount', { layout: 'column' });
+    for (const [method, tag] of [
+      ['question', 'tmt-question'],
+      ['questionGroup', 'tmt-questions'],
+    ] as const) {
+      await run(page, method, {});
+      const { source } = await run(page, 'questionDismissProof');
+      const block = new RegExp(`<${tag} .*</${tag}>`).exec(source)![0];
+      for (const after of ['<p id="after-question">The page continues here.</p>', '']) {
+        await run(page, 'authored', block + after);
+        const slot = page.locator('[data-inline-slot]');
+        await expect(slot).toHaveCount(1);
+        await expect(slot).toBeVisible();
+        const frame = page.locator('iframe').first();
+        // At the top of the page, and what follows starts below the card.
+        await expect
+          .poll(async () => (await slot.boundingBox())!.y - (await frame.boundingBox())!.y)
+          .toBeGreaterThanOrEqual(0);
+        if (after)
+          await expect
+            .poll(async () => {
+              const card = (await slot.boundingBox())!;
+              const next = (await frame.contentFrame().locator('#after-question').boundingBox())!;
+              return next.y - (card.y + card.height);
+            })
+            .toBeGreaterThanOrEqual(0);
+      }
+      await page.getByLabel('Keep it', { exact: true }).check();
+      await page.getByRole('button', { name: /^Send/ }).first().click();
+      await expect.poll(async () => (await run(page, 'discussionProof')).length).toBe(1);
+    }
+  });
