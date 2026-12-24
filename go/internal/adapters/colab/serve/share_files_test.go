@@ -260,7 +260,7 @@ func TestFilesCommentsAndTypingShareAPage(t *testing.T) {
 		files[id(3000+n)] = []byte(fmt.Sprint("old ", n))
 		blocks[id(4000+n)] = object{"type": "image", "parent": "root", "pos": fmt.Sprintf("b%05d5", n), "props": fileProps(id(3000 + n))}
 	}
-	if code, raw := s.post(sharedPageID, object{"title": "Plan", "blocks": blocks, "addresses": []givenAddress{givenLink(editLink, true, "browser", ""), givenLink(viewLink, false, "browser", "")}}, files); code != 204 {
+	if code, raw := s.post(sharedPageID, object{"title": "Plan", "blocks": blocks, "addresses": []sharepage.GivenAddress{givenLink(editLink, true, "browser", ""), givenLink(viewLink, false, "browser", "")}}, files); code != 204 {
 		t.Fatal(code, string(raw))
 	}
 	browser := must2(s.addresses().OpenAddress(t.Context(), id(editLink)))(t)

@@ -1,0 +1,347 @@
+import { upload, download } from './files.mjs';
+import { Bridge } from './bridge.mjs';
+import { Index, allowance, daily, index } from './limits.mjs';
+import { sockets, send, close, authenticate, message as handleSocket } from './tabs.mjs';
+export { Index };
+
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+// build.sh supplies policy and rendererPolicy from the native app.
+const MiB = 1 << 20;
+const encoder = new TextEncoder();
+function configured(env) {
+  const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+  return (
+    typeof env.HOST === 'string' &&
+    new RegExp('^' + label + '\\.' + label + '\\.workers\\.dev$').test(env.HOST) &&
+    typeof env.OWNER_SHA256 === 'string' &&
+    /^[a-f0-9]{64}$/.test(env.OWNER_SHA256) &&
+    (env.CLOSED === 'true' || env.CLOSED === 'false')
+  );
+}
+function headers(type) {
+  return {
+    'Content-Type': type,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': policy,
+  };
+}
+function refuse(status, code) {
+  return Response.json({ code }, { status, headers: headers('application/json') });
+}
+function bearer(req) {
+  return /^Bearer ([^ ,]{1,256})$/.exec(req.headers.get('Authorization'))?.[1] ?? '';
+}
+async function hash(bytes) {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).toHex();
+}
+async function owner(req, env) {
+  const key = bearer(req);
+  if (!key || !/^[0-9a-f]{64}$/.test(env.OWNER_SHA256)) return false;
+  const digest = await hash(encoder.encode(key));
+  return crypto.subtle.timingSafeEqual(encoder.encode(digest), encoder.encode(env.OWNER_SHA256));
+}
+function route(path, method) {
+  const [, first, second, id, what, last, ...extra] = path.split('/');
+  if (extra.length) return;
+  if (first === 'owner' && second === 'pages') {
+    if (id === undefined && method === 'GET') return { op: 'pages' };
+    if (!uuid.test(id)) return;
+    if (what === undefined)
+      return { id, op: { GET: 'read', POST: 'publish', DELETE: 'remove' }[method] };
+    if (what === 'files' && uuid.test(last))
+      return { id, file: last, op: { GET: 'file', PUT: 'stage' }[method] };
+    if (what === 'addresses') {
+      if (method === 'DELETE' && (last === undefined || uuid.test(last)))
+        return { id, op: 'end', address: last ?? '' };
+      if (method === 'POST' && last === undefined) return { id, op: 'add' };
+    }
+  }
+  if (first === 'mcp' && uuid.test(second) && id === undefined && method === 'POST')
+    return { id: second, op: 'mcp' };
+  if (first === 'api' && second === 'guest' && uuid.test(id)) {
+    if (what === undefined && method === 'GET') return { id, op: 'check' };
+    if (what === 'files' && uuid.test(last) && method === 'GET')
+      return { id, op: 'download', file: last };
+    if (what === 'files' && uuid.test(last) && method === 'PUT')
+      return { id, file: last, op: 'upload' };
+  }
+}
+async function app(env, url) {
+  const entry = uuid.test(url.pathname.slice(1));
+  if (!entry && !/^\/(assets\/[\w.-]+|(?:mockup-)?renderer\.html)$/.test(url.pathname))
+    return refuse(404, 'NOT_FOUND');
+  const asset = await env.ASSETS.fetch(
+    new URL(entry ? '/index.html' : url.pathname, url.origin).href
+  );
+  if (!asset.ok) return refuse(404, 'NOT_FOUND');
+  const body = entry
+    ? (await asset.text()).replace('</head>', '<meta name="tmt-colab-guest" content=""></head>')
+    : asset.body;
+  const h = headers(asset.headers.get('Content-Type') ?? 'application/octet-stream');
+  if (url.pathname === '/renderer.html' || url.pathname === '/mockup-renderer.html')
+    h['Content-Security-Policy'] = rendererPolicy;
+  return new Response(body, { headers: h });
+}
+const recovery = new Set(['pages', 'read', 'file', 'remove', 'end', 'list']);
+async function request(req, env) {
+  if (!configured(env)) return refuse(503, 'UNAVAILABLE');
+  const url = new URL(req.url),
+    origin = req.headers.get('Origin');
+  if (
+    url.origin !== 'https://' + env.HOST ||
+    req.headers.get('Host') !== env.HOST ||
+    url.search ||
+    url.hash
+  )
+    return refuse(400, 'INVALID');
+  const isOwner = url.pathname.startsWith('/owner/');
+  if (origin !== null && (isOwner || origin !== url.origin || url.pathname.startsWith('/mcp/')))
+    return refuse(403, 'INVALID');
+  if (!isOwner && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
+  if (!isOwner || !(await owner(req, env))) {
+    if (
+      !(await env.GATE.limit({ key: req.headers.get('CF-Connecting-IP') ?? 'anonymous' })).success
+    )
+      return refuse(429, 'BUSY');
+    if (isOwner) return refuse(401, 'SHARE_KEY');
+  }
+  const r = route(url.pathname, req.method);
+  if (!r?.op) return !isOwner && req.method === 'GET' ? app(env, url) : refuse(404, 'NOT_FOUND');
+  if (!recovery.has(r.op) && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
+  if (r.op === 'pages') return index(env, 'pages');
+  const h = new Headers(req.headers);
+  h.delete('Authorization');
+  h.delete('X-Colab-List');
+  if (!isOwner) h.set('Authorization', 'Bearer ' + bearer(req));
+  return env.PAGE.get(env.PAGE.idFromName(r.id)).fetch(new Request(req, { headers: h }));
+}
+export default {
+  async fetch(req, env) {
+    try {
+      return await request(req, env);
+    } catch {
+      return refuse(503, 'UNAVAILABLE');
+    }
+  },
+};
+
+async function body(req, max, recheck) {
+  if (Number(req.headers.get('Content-Length')) > max) throw refuse(413, 'CAPACITY');
+  if (!req.body) throw refuse(400, 'INVALID');
+  const expected = Number(req.headers.get('Content-Length'));
+  const data = new Uint8Array(expected > 0 ? expected : max);
+  const reader = req.body.getReader({ mode: 'byob' });
+  let length = 0;
+  const timer = setTimeout(() => reader.cancel().catch(() => {}), 30000);
+  const until = Date.now() + 30000;
+  try {
+    for (;;) {
+      const { value, done } = await reader.readAtLeast(65536, new Uint8Array(65536));
+      recheck();
+      if (Date.now() >= until) throw refuse(408, 'INVALID');
+      if (done) break;
+      if (length + value.length > data.length) {
+        void reader.cancel();
+        throw refuse(413, 'CAPACITY');
+      }
+      data.set(value, length);
+      length += value.length;
+      value.buffer.transfer(0);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return data.subarray(0, length);
+}
+async function input(req, r, recheck) {
+  const type = req.headers.get('Content-Type') ?? '';
+  const arg = {
+    ...r,
+    secret: bearer(req),
+    type,
+    protocol: req.headers.get('MCP-Protocol-Version') ?? '',
+  };
+  switch (r.op) {
+    case 'mcp':
+    case 'add':
+    case 'publish': {
+      const bytes = await body(req, { mcp: 4 * MiB, publish: 5 * MiB, add: 4096 }[r.op], recheck);
+      if (r.op === 'publish') arg.hash = await hash(bytes);
+      try {
+        arg.body = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      } catch {
+        throw refuse(400, 'INVALID');
+      } finally {
+        bytes.buffer.transfer(0);
+      }
+      break;
+    }
+  }
+  return arg;
+}
+function response(result) {
+  const { status, body, threads } = result;
+
+  const text =
+    threads && body && !result.address ? body.slice(0, -1) + ',"threads":' + threads + '}' : body;
+  return new Response(status === 204 ? null : text, {
+    status,
+    headers: headers('application/json'),
+  });
+}
+
+export class Page {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.busy = new Map();
+    this.generation = 0;
+    this.suspended();
+  }
+  suspended() {
+    if (!configured(this.env) || this.env.CLOSED === 'true') {
+      close(this.ctx);
+      return true;
+    }
+    return false;
+  }
+  // Bound a live page independently of the edge IP gate. Only validated
+  // address IDs enter the per-minute counters.
+  admit(address) {
+    const minute = Math.floor(Date.now() / 60000);
+    if (this.minute !== minute) {
+      this.minute = minute;
+      this.count = 0;
+      this.hits = new Map();
+    }
+    if (++this.count > 600) return false;
+    const n = (this.hits.get(address) ?? 0) + 1;
+    this.hits.set(address, n);
+    return n <= 180;
+  }
+  async fetch(req) {
+    this.suspended();
+    if (!configured(this.env)) return refuse(503, 'UNAVAILABLE');
+    const r = route(new URL(req.url).pathname, req.method);
+    if (!r?.op || !this.ctx.id.equals(this.env.PAGE.idFromName(r.id)))
+      return refuse(404, 'NOT_FOUND');
+    if (req.headers.get('X-Colab-List') === '1' && r.op === 'read') r.op = 'list';
+    if (this.env.CLOSED === 'true' && !recovery.has(r.op)) return refuse(503, 'SHARE_CLOSED');
+    const db = new Bridge(this.ctx.storage);
+    const guest = ['mcp', 'check', 'download', 'upload'].includes(r.op);
+    const ws = r.op === 'check' && req.headers.get('Upgrade') === 'websocket';
+    if (guest && !db.live()) return refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
+    if (ws) {
+      if (
+        req.headers.get('Origin') !== 'https://' + this.env.HOST ||
+        req.headers.get('Sec-WebSocket-Protocol') !== 'colab-guest-v1'
+      )
+        return refuse(403, 'INVALID');
+      return sockets(this, r.id);
+    }
+    let key = recovery.has(r.op) ? 'recovery' : 'owner';
+    if (guest) {
+      const check = authenticate(db, r.id, bearer(req), r.op === 'mcp');
+      if (!check) return refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
+      if (!check.edit && r.op === 'upload') return refuse(403, 'SHARE_VIEW_ONLY');
+      key = check.address;
+      if (!this.admit(key)) return refuse(429, 'BUSY');
+    }
+    const n = this.busy.get(key) ?? 0;
+    if (n >= 3 || (guest && this.busy.size >= 12)) return refuse(503, 'BUSY');
+    const large = r.op === 'mcp' || r.op === 'publish';
+    if (large && this.reading) return refuse(503, 'BUSY');
+    if (large) this.reading = true;
+    this.busy.set(key, n + 1);
+    try {
+      const generation = this.generation;
+      const recheck = () => {
+        if (this.env.CLOSED === 'true' && !recovery.has(r.op)) throw refuse(503, 'SHARE_CLOSED');
+        if (
+          guest &&
+          !db.rows(
+            'SELECT 1 FROM addresses WHERE id=? AND kind=? AND ended=0',
+            key,
+            r.op === 'mcp' ? 'mcp' : 'browser'
+          ).length
+        )
+          throw refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
+      };
+      const arg = await input(req, r, recheck);
+      recheck();
+      if (!recovery.has(r.op) && !(await allowance(this, r.op))) return daily();
+      if (r.op === 'upload' || r.op === 'stage') {
+        try {
+          return await upload(this, db, r, req, arg.secret, refuse);
+        } finally {
+          this.charge(db);
+        }
+      }
+      if (r.op === 'publish') {
+        if (this.uploading) return refuse(503, 'BUSY');
+        return await this.ctx.blockConcurrencyWhile(async () => {
+          if (generation !== this.generation) return refuse(409, 'SHARE_EXISTS');
+          const noted = await index(this.env, 'note/' + r.id);
+          if (!noted.ok) return noted;
+          if (!db.live()) await this.ctx.storage.setAlarm(Date.now() + 86400000);
+          db.expire();
+          return this.finish(db, r, arg);
+        });
+      }
+      return this.finish(db, r, arg);
+    } catch (error) {
+      return error instanceof Response ? error : refuse(503, 'UNAVAILABLE');
+    } finally {
+      if (large) this.reading = false;
+      const left = this.busy.get(key) - 1;
+      if (left) this.busy.set(key, left);
+      else this.busy.delete(key);
+    }
+  }
+  finish(db, r, arg) {
+    try {
+      if (!recovery.has(r.op)) db.credit = this.credit;
+      const result = db.run(r.id, r.op, arg);
+      if (result.status === 429) return daily();
+      if (result.status === 204 && r.op === 'remove') this.generation++;
+      if (result.status === 204 && (r.op === 'end' || r.op === 'remove'))
+        close(this.ctx, r.address);
+      if (result.change || result.commented) send(this, db, r.id, result);
+      if (result.object) return download(this, db, r, result, headers);
+      return response(result);
+    } finally {
+      if (!recovery.has(r.op) && r.op !== 'stage' && r.op !== 'upload') this.charge(db);
+    }
+  }
+  charge(db) {
+    this.credit.read -= db.read;
+    this.credit.write -= db.written;
+  }
+  async alarm() {
+    this.suspended();
+    const db = new Bridge(this.ctx.storage);
+    db.expire();
+    if (db.live()) {
+      if (!this.uploading) db.discard();
+      const id = db.rows('SELECT id FROM page')[0][0];
+      const result = db.run(id, 'expire', {});
+      if (result.status !== 204) throw Error('Expiry failed');
+      await this.ctx.storage.setAlarm(Date.now() + 86400000);
+    } else if (db.has('publication')) {
+      const at = db.rows('SELECT expires FROM publication WHERE receipt IS NULL')[0];
+      if (at) await this.ctx.storage.setAlarm(at[0]);
+    }
+  }
+  webSocketMessage(ws, message) {
+    if (this.suspended()) return;
+    return handleSocket(this, ws, message);
+  }
+  webSocketClose(ws) {
+    if (!this.suspended()) ws.close();
+  }
+  webSocketError(ws) {
+    if (!this.suspended()) ws.close(1011);
+  }
+}

@@ -59,7 +59,7 @@ class Socket {
   static all: Socket[] = [];
   sent: Record<string, any>[] = [];
   onopen?: () => void;
-  onclose?: () => void;
+  onclose?: (event?: Pick<CloseEvent, 'code' | 'reason'>) => void;
   onmessage?: (event: { data: string }) => void;
   constructor(
     readonly url: URL,
@@ -131,6 +131,42 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     session.close();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('shows a daily refusal received on the socket without reopening the socket', async () => {
+    vi.setSystemTime(new Date('2026-12-25T15:00:00Z'));
+    await start();
+    Socket.all[0]!.open();
+    const page = ready().page;
+    Socket.all[0]!.onclose!({ code: 1013, reason: 'SHARE_DAILY_LIMIT' });
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(ready()).toMatchObject({ held: true, daily: true, page });
+    expect(Socket.all).toHaveLength(1);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('holds the current page through the daily limit and waits for Retry-After', async () => {
+    await start();
+    Socket.all[0]!.open();
+    const page = ready().page;
+    const daily = vi.fn(async () =>
+      Response.json(
+        { code: 'SHARE_DAILY_LIMIT' },
+        {
+          status: 429,
+          headers: { 'Retry-After': '240' },
+        },
+      ),
+    );
+    vi.stubGlobal('fetch', daily);
+    Socket.all[0]!.close();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ready()).toMatchObject({ held: true, daily: true, page });
+    await vi.advanceTimersByTimeAsync(230_000);
+    expect(daily).toHaveBeenCalledTimes(1);
+    expect(Socket.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(daily).toHaveBeenCalledTimes(2);
   });
 
   it('asks for the page of its address, and shows the one that the serve sends with its comments', async () => {
@@ -219,6 +255,31 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     expect(Socket.all[1]!.sent[2]).toEqual(first);
     Socket.all[1]!.hear('commented', { operation: first.operation });
     expect(await made).toEqual({ writer: GUEST, id: first.operation });
+  });
+
+  it('streams the bytes with their digest when the service offers it', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ right: 'edit', stream: true }));
+    await start();
+    Socket.all[0]!.open();
+    const files = ready().session.binding.files!;
+    const input = { filename: 'test file', mediaType: 'text/plain', bytes: bytes('abc') };
+    const put = vi.fn(
+      async (_url: URL, _options: RequestInit) => new Response(null, { status: 200 }),
+    );
+    vi.stubGlobal('fetch', put);
+    const done = await files.attachments.upload(input, files.target(), () => {});
+    const [url, options] = put.mock.calls[0]!;
+    expect(url.pathname).toBe(
+      '/r/x/x/colab/api/guest/' + PAGE + '/files/' + done.original.descriptor.attachmentId,
+    );
+    expect(options).toMatchObject({
+      method: 'PUT',
+      body: input.bytes,
+      headers: {
+        'X-Colab-Name': 'test%20file',
+        'X-Content-SHA256': 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      },
+    });
   });
 
   it('adds a file under one ID, however often it is sent, and then its block', async () => {

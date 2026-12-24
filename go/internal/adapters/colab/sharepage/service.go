@@ -61,7 +61,7 @@ type Host interface {
 
 // Service has the pages.
 type Service struct {
-	Files Files
+	Files Files // nil when the store takes its own files with the page
 	Pages *pageowner.Set
 	host  Host
 	store Store
@@ -86,11 +86,9 @@ type Publication struct {
 	Addresses   []colabpage.Address
 }
 
-// Publish makes a page with its files and addresses, all of it or nothing. The
-// same request again is no error, whatever people did on the page meanwhile.
-func (s *Service) Publish(ctx context.Context, p Publication, now time.Time) error {
+func (p Publication) content(ids []string) (colabschema.PageState, error) {
 	if len(p.Addresses) == 0 {
-		return ErrInvalid
+		return colabschema.PageState{}, ErrInvalid
 	}
 	meta := map[string]any{"title": p.Title, "pageType": "blocks"}
 	if p.Icon != nil {
@@ -98,14 +96,24 @@ func (s *Service) Publish(ctx context.Context, p Publication, now time.Time) err
 	}
 	content := colabschema.PageState{Meta: meta, Blocks: p.Blocks}
 	if err := colabschema.ValidateContent(map[string]any{"html": "", "meta": meta, "blocks": p.Blocks}); err != nil {
-		return errors.Join(ErrInvalid, err)
+		return colabschema.PageState{}, errors.Join(ErrInvalid, err)
 	}
+	if !colabschema.ShowsExactly(p.Blocks, ids) { // also when an ID comes twice
+		return colabschema.PageState{}, ErrInvalid
+	}
+	return content, nil
+}
+
+// Publish makes a page with its files and addresses, all of it or nothing. The
+// same request again is no error, whatever people did on the page meanwhile.
+func (s *Service) Publish(ctx context.Context, p Publication, now time.Time) error {
 	var ids []string
 	for _, f := range p.Files {
 		ids = append(ids, f.ID)
 	}
-	if !colabschema.ShowsExactly(p.Blocks, ids) { // also when an ID comes twice
-		return ErrInvalid
+	content, err := p.content(ids)
+	if err != nil {
+		return err
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
@@ -119,7 +127,7 @@ func (s *Service) Publish(ctx context.Context, p Publication, now time.Time) err
 	list, stored, err := s.sealAll(fresh, p.Files)
 	if err == nil {
 		if len(list) > 0 {
-			meta["attachments"] = list
+			content.Meta["attachments"] = list
 		}
 		err = s.Pages.Publish(ctx, fresh, content, p.Hashes, p.Addresses, now)
 	}
@@ -250,6 +258,9 @@ func (s *Service) Remove(ctx context.Context, id string) error {
 	}
 	if err = s.Pages.Take(ctx, id); err != nil {
 		return err
+	}
+	if s.Files == nil {
+		return nil
 	}
 	for _, d := range listed {
 		if err = s.Files.Delete(d.ObjectID); err != nil {
