@@ -1,3 +1,4 @@
+import { visit } from './visited.js';
 import { gatePageViewSource, watchPageView } from './page-view-source.js';
 import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js';
 import type { PageRouting } from './page-routing.js';
@@ -65,10 +66,6 @@ export interface RendererLayers {
 }
 
 const NO_PLACES: ReadonlyMap<string, SelectionRect> = new Map();
-
-/** How high the frame of each page this window showed was. The page opened again starts at that
- * height, so the place it was left at is there before its frame has measured itself (#9038). */
-const frameHeights = new Map<string, number>();
 
 /**
  * The page's frame: mounts the renderer for the page and layout, tears it down and mounts it again
@@ -211,7 +208,7 @@ export function usePageRenderer({
   const { onSlots, onQuestions, onReadings, onEditLocks } = layers;
   // The window is placed right after this commit, before the effect below has put in the frame.
   useLayoutEffect(() => {
-    const height = frameHeights.get(snapshot.id);
+    const height = visit(snapshot.id).frameHeight;
     if (height) host.current?.style.setProperty('min-height', `${height}px`);
   }, [host, snapshot.id]);
   useEffect(() => {
@@ -239,7 +236,7 @@ export function usePageRenderer({
     frameSource.current = latestSource.current;
     void mountRenderer(host.current!, latestSource.current, {
       signal: controller.signal,
-      startHeight: frameHeights.get(snapshot.id),
+      startHeight: visit(snapshot.id).frameHeight,
       layout: view.layout,
       sheet: !framedLayout(view.layout),
       onAnchorPlaces: setAnchorPlaces,
@@ -318,7 +315,7 @@ export function usePageRenderer({
       // Retire messages before replacing the frame, retaining its layout and the
       // parent's frozen selection. Unmount removes the host itself.
       const height = Number.parseFloat(box?.querySelector('iframe')?.style.height ?? '');
-      if (height) frameHeights.set(snapshot.id, height);
+      if (height) visit(snapshot.id).frameHeight = height;
       renderer.current?.release();
       resetPageLinks();
       controller.abort();

@@ -1,4 +1,4 @@
-import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, webkit, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { OwnedProcess } from './process.js';
@@ -329,7 +329,7 @@ export async function pairBrowser(
   ]);
   const offer = await pair.event((value) => typeof value.link === 'string');
   const context =
-    options.reuse?.context ?? (await chromium.launchPersistentContext(profile, { headless: true }));
+    options.reuse?.context ?? (await (process.env.PROBE_WEBKIT ? webkit : chromium).launchPersistentContext(profile, { headless: true }));
   if (!options.reuse) {
     world.onFailure(() => attachOwnPublications(context));
     world.onDispose((stage) => closeContext(context, stage));

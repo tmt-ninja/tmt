@@ -1,7 +1,7 @@
+import { visit } from './visited.js';
 import { usePageFact } from './page-facts.js';
 import { markBlockArrival } from './reply-block-references.js';
 import {
-  FRAME_MARKER_GAP,
   FRAME_MARKER_LANE,
   FRAME_MARKER_TARGET,
   placeStructuredComments,
@@ -196,6 +196,7 @@ function RecoveryNotice({
   );
 }
 export interface StructuredPageProps {
+  sizePage?: string;
   restored?: readonly RecoveryDraft[];
   onRestore?(draft: RecoveryDraft): void;
   onForget?(draft: RecoveryDraft): void;
@@ -425,6 +426,28 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  */
 export function StructuredPage(props: StructuredPageProps) {
   const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const id=props.sizePage, doc=root.current;
+    if (!id || !doc) return;
+    const record=visit(id);
+    const skipped=new WeakSet<Element>();
+    const state=(e:Event)=>{
+      const target=e.target as Element;
+      if ((e as Event & {skipped:boolean}).skipped) skipped.add(target);
+      else skipped.delete(target);
+    };
+    doc.addEventListener('contentvisibilityautostatechange',state,true);
+    const sizes=new ResizeObserver(entries=>{
+      for (const entry of entries) {
+        const row=entry.target as HTMLElement;
+        if (!skipped.has(row) && entry.contentRect.height>0)
+          record.heights.set(row.dataset.blockId!,entry.contentRect.height);
+      }
+    });
+    for(const row of doc.querySelectorAll(':scope > .tmt-block-doc-body > [data-block-id]'))sizes.observe(row);
+    return ()=>{ sizes.disconnect();doc.removeEventListener('contentvisibilityautostatechange',state,true); };
+  },[props.sizePage,props.tree]);
+
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
   const previous = useRef({
@@ -617,7 +640,6 @@ export function StructuredPage(props: StructuredPageProps) {
         style={
           {
             '--colab-comment-lane': `${FRAME_MARKER_LANE}px`,
-            '--colab-comment-gap': `${FRAME_MARKER_GAP}px`,
             '--colab-comment-target': `${FRAME_MARKER_TARGET}px`,
           } as CSSProperties
         }
@@ -753,46 +775,32 @@ function CommentPlaces({
   tree: BlockTree;
 }) {
   const annotations = usePageFact('annotations');
-  const commentInput = useRef({ tree, annotations });
-  commentInput.current = { tree, annotations };
+  // The lane is CSS. Only open markers need a quote measurement or can displace an action.
+  const anchors = annotationKey(annotations);
+  const commentInput = useRef(annotations);
+  commentInput.current = annotations;
   useLayoutEffect(() => {
     const documentBox = root.current;
-    if (!documentBox) return;
+    const annotations = commentInput.current;
+    if (!documentBox || !anchors || !annotations) return;
     const layout = () => {
-      const { annotations, tree } = commentInput.current;
       placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
     };
-    let frame = 0;
-    const schedule = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        layout();
-      });
-    };
-    const resize = new ResizeObserver(schedule);
-    // A block's text or a new row places its markers before the frame paints, not a frame later.
-    // Placing writes only styles, which this observer does not watch.
+    const resize = new ResizeObserver(layout);
     const mutations = new MutationObserver(layout);
     resize.observe(documentBox);
     mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
-    documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
+    documentBox.ownerDocument.fonts.addEventListener('loadingdone', layout);
     layout();
     return () => {
-      cancelAnimationFrame(frame);
       resize.disconnect();
       mutations.disconnect();
-      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
+      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', layout);
+      for (const action of documentBox.querySelectorAll<HTMLElement>(
+        '.structured-comment-action[style]',
+      ))
+        action.style.removeProperty('--colab-comment-top');
     };
-  }, [root]);
-  // A new or resolved comment, or text an agent changed, moves the markers before the frame paints.
-  // The host builds its anchors anew on every render, so the markers follow what the anchors say:
-  // placing them reads layout, which a render that changed nothing must not pay for.
-  const anchors = annotationKey(annotations);
-  useLayoutEffect(() => {
-    const documentBox = root.current;
-    const { annotations, tree } = commentInput.current;
-    if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
   }, [anchors, tree, root]);
   return null;
 }
@@ -942,6 +950,9 @@ function Blocks({
     <Block
       key={block.id}
       data-block-id={block.id}
+      style={parent===PAGE_PARENT && rest.sizePage ? {
+        containIntrinsicBlockSize: 'auto '+(visit(rest.sizePage).heights.get(block.id) ?? 72)+'px'
+      } : undefined}
       {...(indents.has(block.id) && {
         id: itemId(block.id),
         role: 'listitem',
@@ -2655,6 +2666,6 @@ function annotationKey(
   let key = '';
   for (const [block, list] of annotations ?? [])
     for (const { id, ordinal, open, quote } of list)
-      key += `${block} ${id} ${ordinal} ${open ? 1 : 0} ${quote ? JSON.stringify(quote) : ''}\n`;
+      if (open) key += `${block} ${id} ${ordinal} ${quote ? JSON.stringify(quote) : ''}\n`;
   return key;
 }

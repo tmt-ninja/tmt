@@ -88,70 +88,50 @@ export function structuredQuoteLine(
   return [...range.getClientRects()].find((rect) => rect.width > 0 && rect.height > 0)?.top;
 }
 
-/** Position cosmetic controls in the reserved lane. Measure first, then write offsets. An offset is
- * written on the control that reads it: on the block it would be inherited, and every element of
- * every block would be styled again whenever the page's width changes (#9128). */
+/** Starting at a row's top, find the first free button-sized space among the sorted markers. */
+export function commentActionTop(top: number, markers: readonly number[], first = 0) {
+  for (let i = first; i < markers.length; i++) {
+    const marker = markers[i]!;
+    if (marker >= top + FRAME_MARKER_TARGET) break;
+    top = Math.max(top, marker + FRAME_MARKER_TARGET);
+  }
+  return top;
+}
+
+/** CSS owns the lane. Read the rows before writing any quote or collision offsets. */
 export function placeStructuredComments(
   documentBox: HTMLElement,
-  annotations: ReadonlyMap<string, readonly StructuredAnnotation[]> | undefined,
+  annotations: ReadonlyMap<string, readonly StructuredAnnotation[]>,
   textOf: (id: string) => string | undefined,
 ) {
-  const viewport = documentBox.getBoundingClientRect();
-  const rtl = getComputedStyle(documentBox).direction === 'rtl';
-  const markers: { node: HTMLElement; rowTop: number; top: number }[] = [];
-  const rows = [...documentBox.querySelectorAll<HTMLElement>('[data-block-id]')].flatMap((row) => {
-    const id = row.dataset.blockId!;
-    const lane = row.querySelector<HTMLElement>(':scope > .structured-annotation-markers');
-    const buttons = lane?.querySelectorAll<HTMLElement>(':scope > [data-structured-marker]') ?? [];
-    const action = row.querySelector<HTMLElement>(':scope > .structured-comment-action');
-    if (!buttons.length && !action) return [];
-    const box = row.getBoundingClientRect();
-    const text = textOf(id);
-    for (const node of buttons) {
+  const markers = [...documentBox.querySelectorAll<HTMLElement>('[data-structured-marker]')].map(
+    (node) => {
+      const row = node.closest<HTMLElement>('[data-block-id]')!;
+      const id = row.dataset.blockId!;
       const quote = annotations
-        ?.get(id)
+        .get(id)
         ?.find((item) => item.id === node.dataset.structuredMarker)?.quote;
+      const text = quote && textOf(id);
       const top = text && quote ? structuredQuoteLine(row, text, quote) : undefined;
-      markers.push({ node, rowTop: box.top, top: Math.max(box.top, top ?? box.top) });
-    }
-    return [
-      {
-        lane,
-        action,
-        top: box.top,
-        inline: rtl
-          ? box.right - viewport.left - FRAME_MARKER_TARGET
-          : viewport.right - FRAME_MARKER_TARGET - box.left,
-        bridge: Math.max(
-          0,
-          rtl
-            ? box.left - viewport.left - FRAME_MARKER_TARGET
-            : viewport.right - FRAME_MARKER_TARGET - box.right,
-        ),
-      },
-    ];
-  });
-  let next = -Infinity;
-  for (const marker of markers.sort((a, b) => a.top - b.top)) {
-    marker.top = Math.max(marker.top, next);
-    next = marker.top + FRAME_MARKER_TARGET;
-    marker.node.style.setProperty('--colab-comment-top', `${marker.top - marker.rowTop}px`);
+      const rowTop = row.getBoundingClientRect().top;
+      return { node, rowTop, top: Math.max(rowTop, top ?? rowTop) };
+    },
+  );
+  const actions = [...documentBox.querySelectorAll<HTMLElement>('.structured-comment-action')].map(
+    (node) => ({ node, top: node.parentElement!.getBoundingClientRect().top }),
+  );
+  const occupied: number[] = [];
+  for (const { node, rowTop, top } of markers.sort((a, b) => a.top - b.top)) {
+    const place = Math.max(top, (occupied.at(-1) ?? -Infinity) + FRAME_MARKER_TARGET);
+    occupied.push(place);
+    node.style.setProperty('--colab-comment-top', `${place - rowTop}px`);
   }
-  let firstMarker = 0;
-  for (const { lane, action, top, inline, bridge } of rows.sort((a, b) => a.top - b.top)) {
-    lane?.style.setProperty('--colab-comment-inline', `${inline}px`);
-    if (!action) continue;
-    action.style.setProperty('--colab-comment-inline', `${inline}px`);
-    while (firstMarker < markers.length && markers[firstMarker]!.top + FRAME_MARKER_TARGET <= top)
-      firstMarker++;
-    let place = top;
-    for (let i = firstMarker; i < markers.length; i++) {
-      const marker = markers[i]!;
-      if (marker.top >= place + FRAME_MARKER_TARGET) break;
-      place = Math.max(place, marker.top + FRAME_MARKER_TARGET);
-    }
-    action.style.setProperty('--colab-comment-top', `${place - top}px`);
-    action.style.setProperty('--colab-comment-bridge', `${bridge}px`);
+  let first = 0;
+  for (const { node, top } of actions.sort((a, b) => a.top - b.top)) {
+    while (first < occupied.length && occupied[first]! + FRAME_MARKER_TARGET <= top) first++;
+    const offset = commentActionTop(top, occupied, first) - top;
+    if (offset) node.style.setProperty('--colab-comment-top', `${offset}px`);
+    else node.style.removeProperty('--colab-comment-top');
   }
 }
 
