@@ -1,7 +1,18 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { addFiles, block, draws, Service, typeAtEnd, visitor } from './service.js';
+import {
+  addFiles,
+  block,
+  draws,
+  paragraphs,
+  pasteAfter,
+  Service,
+  shown,
+  typeAtEnd,
+  visitor,
+  whole,
+} from './service.js';
 
 const [INTRO, SECOND, HTML] = [randomUUID(), randomUUID(), randomUUID()];
 /** Code on the page that looks for the address in every place a frame can name. */
@@ -56,6 +67,15 @@ class Published extends Service {
     );
     await this.owner('POST', `pages/${this.page}`, form);
     return { edit, view };
+  }
+  /** The text of each block, as whoever shares takes it home. */
+  async texts(): Promise<string[]> {
+    const { blocks } = (await this.owner('GET', `pages/${this.page}`)) as {
+      blocks: Record<string, { deleted?: number; text?: { s: string } }>;
+    };
+    return Object.values(blocks)
+      .filter(({ deleted }) => deleted === undefined)
+      .map(({ text }) => text?.s ?? '');
   }
 }
 
@@ -139,6 +159,78 @@ test('a visitor adds a picture and a file, which others see and download after a
   await bar.getByRole('button', { name: 'Download' }).click();
   expect(readFileSync(await (await saved).path(), 'utf8')).toBe('From Sam.');
 });
+
+// Large pastes on both pages (#9118): one frame takes 64 KiB, and more goes in parts.
+// Each paragraph brings its ID and place too, so many of them are more than their letters.
+const count = 70;
+for (const kb of [50, 55, 60, 70, 120, 400, 600])
+  test(`a paste of ${kb} KB is whole for everybody, also through a cut in it`, async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const { edit } = await service.publish();
+    const [sam, kim] = await Promise.all([visitor(browser, edit.url), visitor(browser, edit.url)]);
+    let cut = false;
+    let cuts = 0;
+    await sam.context().routeWebSocket(/\/api\/guest\//, (tab) => {
+      const server = tab.connectToServer();
+      let ended = false;
+      tab.onMessage((message) => {
+        const frame = JSON.parse(String(message)) as { type: string; index?: number };
+        const large = String(message).length > 32 * 1024;
+        if (cut && frame.type === 'page-change' && (frame.index ?? Number(large)) > 0) {
+          // The service has the first part, if there are any, and gets no other. The new line
+          // before the paste goes through.
+          cut = false;
+          cuts++;
+          ended = true;
+          void server.close();
+          void tab.close();
+        }
+        if (!ended) server.send(message);
+      });
+      server.onMessage((message) => tab.send(message));
+    });
+    await sam.reload();
+    for (const page of [sam, kim]) await expect(block(page, SECOND)).toContainText('More.');
+    const wanted = paragraphs(kb, count);
+    const everybody = async (parts: number, words: string) => {
+      for (const [who, texts] of [
+        ['Sam', () => shown(sam)],
+        ['Kim', () => shown(kim)],
+        ['whoever shares', () => service.texts()],
+      ] as const) {
+        await expect
+          .poll(async () => whole(await texts(), wanted), { message: who, timeout: 40_000 })
+          .toBe(parts);
+        await expect
+          .poll(async () => (await texts()).filter((text) => text.includes('Part ')).length, {
+            message: `${who}, nothing else of it`,
+          })
+          .toBe(parts);
+        await expect.poll(texts, { message: who, timeout: 10_000 }).toContain(words);
+      }
+    };
+
+    cut = true;
+    await pasteAfter(sam, INTRO, wanted);
+    await expect.poll(() => cuts).toBe(1);
+    await typeAtEnd(kim, SECOND, ' Kim.');
+    await everybody(count, 'More. Kim.');
+    await expect(sam.getByRole('button', { name: /retry/i })).toHaveCount(0);
+    // One Undo takes the paste back, and nothing of Kim's.
+    await sam.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+    await everybody(0, 'More. Kim.');
+
+    await pasteAfter(sam, INTRO, wanted);
+    await everybody(count, 'More. Kim.');
+    await service.kill();
+    await service.start();
+    await sam.reload();
+    await everybody(count, 'More. Kim.');
+    await service.owner('DELETE', `pages/${service.page}/addresses`);
+    expect(whole(await service.texts(), wanted)).toBe(count);
+  });
 
 test('what was typed without a line survives a closed tab', async ({ browser }) => {
   const { edit } = await service.publish();

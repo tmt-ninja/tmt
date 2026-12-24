@@ -385,6 +385,95 @@ func TestATableHasALimitOfRowsWithItsDeletedOnes(t *testing.T) {
 	}
 }
 
+// A tab sends the marks of the blocks that a paste makes with them, 256
+// operations at a time, in one change.
+func TestAPasteBringsItsMarksInSeveralBatches(t *testing.T) {
+	const blocks = 200
+	var ops []any
+	for n := range blocks {
+		id := testID(100 + n)
+		ops = append(ops, fieldsMap{"op": "insert", "id": id, "type": "paragraph", "text": "a bold word"})
+		for at := range 3 {
+			ops = append(ops, fieldsMap{"op": "text", "id": id, "format": fieldsMap{"from": number(uint64(at * 3)), "to": number(uint64(at*3 + 2)), "mark": "bold", "value": true}})
+		}
+	}
+	var change []PageOp
+	for batch := range slices.Chunk(ops, BlockBatchOps) {
+		change = append(change, PageOp{Edit: fieldsMap{"kind": "blocks", "action": "block.batch", "body": fieldsMap{"ops": batch}}})
+	}
+	p := newSmallOwner(PageState{Meta: fieldsMap{"title": "Page", "pageType": "blocks"}, Blocks: fieldsMap{}})
+	if _, err := p.change("w", PageChange{Number: 1, Base: p.revision, Ops: change}, fieldsMap{"writerId": testID(1), "timeMs": number(1)}); err != nil {
+		t.Fatal(err)
+	}
+	for n := range blocks {
+		if marks := obj(obj(p.page.Blocks[testID(100+n)])["text"])["marks"].([]any); len(marks) != 3 {
+			t.Fatal(n, marks)
+		}
+	}
+}
+
+// Marks in a row on one text are set at once. The page is the same as with a
+// batch for each, and a wrong one is named by its number.
+func TestMarksInARowAreTheSameAsOneByOne(t *testing.T) {
+	r := rand.New(rand.NewSource(9118))
+	who := fieldsMap{"writerId": testID(1), "timeMs": number(1)}
+	edit := func(ops ...any) PageOp {
+		return PageOp{Edit: fieldsMap{"kind": "blocks", "action": "block.batch", "body": fieldsMap{"ops": ops}}}
+	}
+	mark := func(id string, from, to int, name string, value any) any {
+		return fieldsMap{"op": "text", "id": id, "format": fieldsMap{"from": number(uint64(from)), "to": number(uint64(to)), "mark": name, "value": value}}
+	}
+	start := func() *smallOwner {
+		p := newSmallOwner(PageState{Meta: fieldsMap{"title": "Page", "pageType": "blocks"}, Blocks: fieldsMap{}})
+		insert := func(n int) any {
+			return fieldsMap{"op": "insert", "id": testID(n), "type": "paragraph", "text": "Ein Wört und 日本 mehr"}
+		}
+		if _, err := p.change("w", PageChange{Number: 1, Base: p.revision, Ops: []PageOp{edit(insert(2), insert(3))}}, who); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for run := range 200 {
+		var ops []any
+		var single []PageOp
+		for range 2 + r.Intn(30) {
+			from := r.Intn(20)
+			name, value := "bold", any(r.Intn(3) > 0)
+			if r.Intn(3) == 0 {
+				name, value = "link", []any{nil, "https://a.example", "https://b.example"}[r.Intn(3)]
+			}
+			op := mark(testID(2+r.Intn(5)/4), from, from+1+r.Intn(20-from), name, value)
+			ops, single = append(ops, op), append(single, edit(op))
+		}
+		a, b := start(), start()
+		one, err := a.change("w", PageChange{Number: 2, Base: a.revision, Ops: []PageOp{edit(ops...)}}, who)
+		if err != nil {
+			t.Fatal(run, err)
+		}
+		if _, err = b.change("w", PageChange{Number: 2, Base: b.revision, Ops: single}, who); err != nil {
+			t.Fatal(run, err)
+		}
+		if asJSON(t, a.page) != asJSON(t, b.page) || len(one.Ops) > 2 {
+			t.Fatalf("run %d:\n%s\n%s", run, asJSON(t, a.page), asJSON(t, b.page))
+		}
+	}
+	p := start()
+	good := mark(testID(2), 0, 3, "bold", true)
+	_, err := p.change("w", PageChange{Number: 2, Base: p.revision, Ops: []PageOp{edit(good, good, mark(testID(2), 0, 99, "bold", true), good)}}, who)
+	if refused := (*BlockRefused)(nil); !errors.As(err, &refused) || refused.Operation != 3 {
+		t.Fatal(err)
+	}
+	// Several batches of one change have the limit of one together.
+	many := make([]any, BlockBatchOps/2+1)
+	for n := range many {
+		many[n] = good
+	}
+	_, err = p.change("w", PageChange{Number: 2, Base: p.revision, Ops: []PageOp{edit(many...), edit(many...)}}, who)
+	if refused := (*BlockRefused)(nil); !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" {
+		t.Fatal(err)
+	}
+}
+
 func withoutPos(blocks fieldsMap) fieldsMap {
 	out := fieldsMap{}
 	for id, b := range blocks {

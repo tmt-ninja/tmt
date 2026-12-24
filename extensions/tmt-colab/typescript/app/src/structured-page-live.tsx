@@ -375,7 +375,7 @@ export function LiveStructuredPage({
     agents,
     mentionPages,
     recovery,
-    binding?.blocksFit?.bind(binding),
+    binding?.blocksOver?.bind(binding),
     !write && held,
     !editable,
     !!onAnnotateBlock,

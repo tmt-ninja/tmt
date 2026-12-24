@@ -47,7 +47,7 @@ import {
   TEXT_FLUSH_MS,
   TEXT_MAX_WAIT_MS,
 } from './block-text-sync.js';
-import type { OrderedTexts } from './page-channel.js';
+import { WHOLE_CHANGE_BYTES, type OrderedTexts, type TooLarge } from './page-channel.js';
 import { marked, replaceText, typedMarks } from './block-marks.js';
 import {
   indentBlock,
@@ -421,9 +421,11 @@ function refusalOf(key: number, ops: BlockOp[], error: unknown): Refusal {
           ? strings.blockEdit.stale
           : error.code === 'COLAB_GUEST'
             ? strings.guest.refused
-            : error.message
-              ? strings.blockEdit.refused(error.message)
-              : strings.blockEdit.failed,
+            : error.message === strings.saveRefusals.COLAB_CAPACITY
+              ? strings.blockEdit.pageFull
+              : error.message
+                ? strings.blockEdit.refused(error.message)
+                : strings.blockEdit.failed,
     };
   if (error instanceof SaveNotApplied)
     return { key, ops, retryable: true, message: strings.blockEdit.notApplied };
@@ -510,6 +512,20 @@ function sentTexts(ops: readonly BlockOp[]): SentText[] {
   );
 }
 
+/** No draft holds what this change adds: the text of new blocks, or more than one frame takes. */
+const hasNoDraft = (ops: readonly BlockOp[]) =>
+  ops.some((op) => op.op === 'insert' && op.text) ||
+  byteLength(JSON.stringify(ops)) > WHOLE_CHANGE_BYTES;
+
+/** The browser asks before it leaves the page until `landed`. */
+function askBeforeLeaving(landed: Promise<unknown>) {
+  // One listener for each change, so that the last of them to land takes the question away.
+  const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+  window.addEventListener('beforeunload', ask);
+  const done = () => window.removeEventListener('beforeunload', ask);
+  landed.then(done, done);
+}
+
 /** A promise that somebody else resolves. */
 function signal() {
   let resolve = () => {};
@@ -548,7 +564,7 @@ export function useBlockEditing(
   /** Other pages an @ can name, under the page list's authority (#6208); absent without it. */
   pages?: MentionPages,
   recovery?: BlockDraftSession,
-  fits?: (ops: readonly BlockOp[]) => boolean,
+  over?: (ops: readonly BlockOp[]) => TooLarge | undefined,
   /** The page is reconnecting (#6795): typed text waits for it, anything else is refused at once. */
   held = false,
   /** The page takes no edits now (archived, ended): it is drawn as it holds, without this tab's
@@ -575,6 +591,7 @@ export function useBlockEditing(
   const [uploads, setUploads] = useState<ReadonlyMap<string, BlockUpload>>(new Map());
   const [failedFirstText, setFailedFirstText] = useState<string>();
   const batchKey = useRef(0);
+  const fits = useMemo(() => over && ((ops: readonly BlockOp[]) => !over(ops)), [over]);
   /** The page as the serve shows it: what the focused block's text merges with. */
   const pageTree = useMemo(() => new BlockTree(records), [records]);
   const pageRef = useRef(pageTree);
@@ -856,6 +873,7 @@ export function useBlockEditing(
         () => {},
         () => {},
       );
+      if (hasNoDraft(ops)) askBeforeLeaving(sent);
       let late = false;
       const slowTimer = setTimeout(() => {
         late = true;
@@ -1389,8 +1407,9 @@ export function useBlockEditing(
         text,
         base: current.base,
       });
-      if (fits && !fits(ops)) {
-        noticeRef.current(strings.blockEdit.blockFull);
+      const tooBig = over?.(ops);
+      if (tooBig) {
+        noticeRef.current(strings.blockEdit.tooLarge(tooBig));
         if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
         return;
       }
@@ -1421,7 +1440,7 @@ export function useBlockEditing(
         }
       }
     },
-    [edit, open, out, flush, fits, recovery, ready],
+    [edit, open, out, flush, over, recovery, ready],
   );
 
   /** Backspace at the start: the text joins the end of the text block before it, focused at the
@@ -1752,7 +1771,11 @@ export function useBlockEditing(
    * goes into the focused block as typing does; more splits it, focused at the end of the paste. */
   const pasteInto = useCallback(
     async (current: BlockTextSync, range: TextRange, blocks: readonly PastedBlock[]) => {
-      if (!(await ready()) || sync.current !== current) return;
+      // It waits for the change before it, which takes long on a bad connection.
+      const turn = ready();
+      askBeforeLeaving(turn);
+      if (!(await turn)) return;
+      if (sync.current !== current) return noticeRef.current(strings.blockEdit.pasteMoved);
       const before = treeRef.current;
       const block = before.get(current.id);
       if (!block) return;
@@ -1801,6 +1824,12 @@ export function useBlockEditing(
         blocks,
         ids,
       );
+      const tooBig = over?.(ops);
+      if (tooBig) {
+        noticeRef.current(strings.blockEdit.pasteTooBig(tooBig));
+        if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+        return;
+      }
       history.current.record(before, ops);
       if (focus === current.id) {
         // One block into an empty paragraph, which turned into it in place.
@@ -1823,7 +1852,7 @@ export function useBlockEditing(
         }
       }
     },
-    [edit, open, out, flush, turnFocused, typedOps, ready],
+    [edit, open, out, flush, over, turnFocused, typedOps, ready],
   );
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
    * own paste. A paste too large to make blocks of goes in as plain text, with a notice. */
@@ -2362,10 +2391,11 @@ export function useBlockEditing(
       // A step a question cannot take back (its first description) stays taken, so the next ⌘Z
       // goes on to the step before it.
       if (questionRefused(ops)) return;
-      if (fits && !fits(ops)) {
+      const tooBig = over?.(ops);
+      if (tooBig) {
         if (direction === 'undo') history.current.redo(tree);
         else history.current.undo(tree);
-        noticeRef.current(strings.blockEdit.blockFull);
+        noticeRef.current(strings.blockEdit.tooLarge(tooBig));
         return;
       }
       for (const op of ops) {
@@ -2414,7 +2444,7 @@ export function useBlockEditing(
         setSelection({ anchor: restored[0]!, focus: restored[restored.length - 1]! });
       void out(undefined, ops);
     },
-    [edit, out, fits, open, questionRefused],
+    [edit, out, over, open, questionRefused],
   );
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);

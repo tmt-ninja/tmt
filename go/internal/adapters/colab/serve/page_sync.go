@@ -41,6 +41,9 @@ type pageJoined struct {
 	Page     *colabschema.PageState      `json:"page,omitempty"`
 	Missed   []colabschema.AppliedChange `json:"missed,omitempty"`
 	Earlier  bool                        `json:"earlier,omitempty"` // it may ask for what left the page
+	// ChangeBytes is the most that a change may take in parts, for a tab that may
+	// change the page. A tab sends a change whole to a serve that does not say it.
+	ChangeBytes int `json:"changeBytes,omitempty"`
 }
 
 type joinedPage struct {
@@ -49,6 +52,7 @@ type joinedPage struct {
 }
 
 func (p *peer) leavePage() {
+	p.parts.drop()
 	if p.joined.sub != nil {
 		p.joined.page.Leave(p.joined.sub)
 		p.joined = joinedPage{}
@@ -90,7 +94,11 @@ func (p *peer) joinPage(ctx context.Context, f frame) error {
 		}
 	}
 	p.joined.page = owner
-	if err = p.sendWhole(f.scope, "page-joined", pageJoined{true, joined.Revision, joined.Last, joined.Known, joined.Page, joined.Missed, p.reader == ""}); err != nil {
+	answer := pageJoined{Stored: true, Revision: joined.Revision, Last: joined.Last, Known: joined.Known, Page: joined.Page, Missed: joined.Missed}
+	if p.reader == "" {
+		answer.Earlier, answer.ChangeBytes = true, changeBytes
+	}
+	if err = p.sendWhole(f.scope, "page-joined", answer); err != nil {
 		return err
 	}
 	sub := p.joined.sub
@@ -112,11 +120,18 @@ func (p *peer) joinPage(ctx context.Context, f frame) error {
 // changePage makes a tab's change. Its answer is the change itself, in order
 // with everyone's, or a refusal that leaves the number free.
 func (p *peer) changePage(ctx context.Context, f frame) error {
-	if p.joined.sub == nil || p.scope != f.scope || !p.server.admit() {
+	if p.joined.sub == nil || p.scope != f.scope {
+		return colabstore.ErrDenied
+	}
+	raw, err := p.parts.take(f.Change, f.Index, f.Count, f.Bytes, p.end)
+	if err != nil || raw == nil {
+		return err
+	}
+	if !p.server.admit() {
 		return colabstore.ErrDenied
 	}
 	defer p.server.admitted.Done()
-	c, err := pageChange(f.Change)
+	c, err := pageChange(raw)
 	if err != nil {
 		return err
 	}

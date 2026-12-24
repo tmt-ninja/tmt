@@ -26,6 +26,13 @@ const (
 	blockRow           = "row"
 )
 
+// BlockBatchBytes and BlockBatchOps are the most that one batch may hold: as
+// much text as a page, and each of its blocks with some marks.
+const (
+	BlockBatchBytes = blockDocumentBytes
+	BlockBatchOps   = 8192
+)
+
 type propCheck func(any) bool
 
 type blockType struct {

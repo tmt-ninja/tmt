@@ -30,6 +30,12 @@ const content = (text: string): PageContent => ({
   blocks: { [ID]: paragraph(text, 'V'), [OTHER]: paragraph('other', 'W') } as never,
 });
 
+const insert = (id: string) =>
+  ({ op: 'insert', id, type: 'paragraph', parent: 'root', after: ID, text: 'pasted' }) as BlockOp;
+
+const bold = (id: string, from: number, to: number) =>
+  ({ op: 'text', id, format: { from, to, mark: 'bold', value: true } }) as BlockOp;
+
 /** The order that the serve's page owner keeps, with the same rules. */
 class Owner {
   page: PageContent;
@@ -67,8 +73,21 @@ class Owner {
     for (const theirs of this.log.filter(({ revision }) => revision > base))
       for (const op of theirs.ops) ({ ops } = rebase(ops, op, tab.writer < (theirs.writer ?? '')));
     const made = ops.flatMap((op): AppliedOp[] => {
+      if (op.format) return [{ id: op.id!, format: op.format }];
       if (op.text) return op.text.length ? [{ id: op.id!, text: op.text }] : [];
-      const [set] = (op.edit!.body as { ops: { id: string; set: string; base: string }[] }).ops;
+      const [set, ...marks] = (
+        op.edit!.body as {
+          ops: { op: string; id: string; set: string; base: string; format?: PageOp['format'] }[];
+        }
+      ).ops;
+      if (set!.op === 'insert') {
+        expect(this.page.blocks[set!.id]).toBeUndefined();
+        return [
+          { id: set!.id, put: paragraph('pasted', 'X') },
+          ...marks.map(({ id, format }) => ({ id, format: format! })),
+        ];
+      }
+      expect(marks).toEqual([]);
       const now = this.page.blocks[set!.id]!.text!.s;
       const { text } = textMerge.merge(set!.base, now, set!.set, 'both');
       return [
@@ -113,6 +132,7 @@ class Tab {
         const sync = this.sync;
         if (sync) this.show(sync.remote(this.channel.text(ID)!, this.caret));
       },
+      busy: () => false,
       writable: () => this.writable,
       lost: () => {
         throw new Error('A change had no answer');
@@ -283,6 +303,35 @@ describe('a page of the page store in a tab', () => {
     expect([owner.page.blocks[ID]!.text!.s, a!.drawn]).toEqual(['>one!?', '>one!?']);
   });
 
+  it('sends a paste again when the page came whole after a dropped connection', async () => {
+    for (const reached of [false, true]) {
+      const owner = new Owner('one');
+      const [a, b] = await open(owner, 2);
+      a!.type(3, 0, '!');
+      const typed = a!.sync!.flush()!;
+      const pasted = a!.send([typed, insert(NEW)], a!.sync);
+      const next = a!.send([{ op: 'delete', id: OTHER } as BlockOp]);
+      await turn();
+      if (reached) a!.step(true);
+      a!.drop();
+      b!.type(0, 0, '>');
+      b!.flush();
+      await turn();
+      b!.step(true);
+      owner.log = [];
+      a!.connect();
+      a!.step(true);
+      a!.step(false);
+      expect(a!.up).toHaveLength(reached ? 0 : 1);
+      a!.writable = false;
+      await settle([a!, b!]);
+      expect(await pasted).toBe(true);
+      expect(await next).toBe(false);
+      expect(owner.page.blocks[NEW]!.text!.s).toBe('pasted');
+      expect([owner.page.blocks[ID]!.text!.s, a!.drawn]).toEqual(['>one!', '>one!']);
+    }
+  });
+
   it('keeps refused typing in the editor, and the next change goes out', async () => {
     const owner = new Owner('one');
     const [a] = await open(owner, 1);
@@ -432,6 +481,34 @@ describe('a page of the page store in a tab', () => {
     expect(owner.page.blocks[ID]!.text!.s).toBe('A text!?');
   });
 
+  it('keeps the marks of a paste that goes out again to a page that came whole', async () => {
+    const owner = new Owner('Hello world');
+    const [mine, other] = await open(owner, 2);
+    // A paste into a paragraph and a new one after it, each with a bold word, and then typing in
+    // the new one.
+    const ops = [
+      { op: 'text', id: ID, set: 'Hello big world', base: 'Hello world', overlap: 'both' },
+      bold(ID, 6, 9),
+      insert(NEW),
+      bold(NEW, 0, 4),
+    ] as BlockOp[];
+    const pasted = mine!.channel.change(ops);
+    const after = mine!.channel.change([bold(NEW, 4, 6)]);
+    mine!.drop();
+    other!.type(0, 0, 'Oh! ');
+    other!.flush();
+    await settle([other!]);
+    owner.log = [];
+    mine!.connect();
+    await settle([mine!, other!]);
+    await Promise.all([pasted, after]);
+    expect(owner.page.blocks[ID]!.text).toMatchObject({
+      s: 'Oh! Hello big world',
+      marks: [{ from: 10, to: 13, mark: 'bold' }],
+    });
+    expect(owner.page.blocks[NEW]!.text!.marks).toMatchObject([{ from: 0, to: 6 }]);
+  });
+
   it('never loses or repeats a letter, whatever the order of events', async () => {
     let seed = 11;
     const next = (below: number) => {
@@ -444,6 +521,7 @@ describe('a page of the page store in a tab', () => {
       const tabs = await open(owner, 2 + next(2));
       let letter = 0x4e00;
       const typed: string[] = [];
+      const pasted: string[] = [];
       for (let step = 0; step < 120; step++) {
         const tab = tabs[next(tabs.length)]!;
         const what = next(20);
@@ -464,7 +542,12 @@ describe('a page of the page store in a tab', () => {
           sync.put([...from.slice(0, at), put, ...from.slice(at)].join(''));
           tab.show({ text: sync.text, caret: at + 1, dropped: false, from: '' });
           sync.flush();
-          void tab.send([sync.operation(sync.text, base)], sync);
+          const ops = [sync.operation(sync.text, base)];
+          if (next(2)) {
+            pasted.push(crypto.randomUUID());
+            ops.push(insert(pasted.at(-1)!), bold(pasted.at(-1)!, 0, 4));
+          }
+          void tab.send(ops, sync);
         } else if (what < 12) tab.draw();
         else if (what < 18) tab.step(next(2) === 0);
         else if (what === 18 && next(4) === 0) {
@@ -479,6 +562,9 @@ describe('a page of the page store in a tab', () => {
       await settle(tabs);
       const text = owner.page.blocks[ID]!.text!.s;
       const context = `run ${run}`;
+      expect(Object.keys(owner.page.blocks).sort(), context).toEqual([ID, OTHER, ...pasted].sort());
+      for (const id of pasted)
+        expect(owner.page.blocks[id]!.text!.marks, context).toMatchObject([{ from: 0, to: 4 }]);
       for (const tab of tabs) {
         expect([tab.drawn, tab.sync!.text, tab.channel.text(ID)], context).toEqual([
           text,

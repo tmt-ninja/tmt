@@ -1,4 +1,6 @@
 /** English chrome catalog; page content and fixture text are not UI strings. */
+import type { TooLarge } from './page-channel.js';
+
 /** A size in binary units, short: 18 bytes, 1.2 KiB, 2.5 MiB. */
 export function binarySize(bytes: number): string {
   if (bytes < 1024) return `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`;
@@ -16,6 +18,16 @@ function humanSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`;
   const [value, unit] = bytes >= 1024 * 1024 ? [bytes / (1024 * 1024), 'MB'] : [bytes / 1024, 'KB'];
   return `${value.toFixed(1).replace(/\.0$/, '')} ${unit}`;
+}
+
+/** Why a change cannot go out, and what works. */
+function tooLarge({ size, most, page, count, store }: TooLarge): string {
+  if (page)
+    return `It takes ${humanSize(size)} and the page has room for ${humanSize(most)}. Use a smaller part, or continue in a new page.`;
+  const what = count
+    ? `It has ${size} blocks and formats and one change here can take ${most}.`
+    : `It takes ${humanSize(size)} and one change here can take ${humanSize(most)}.`;
+  return `${what} Use smaller parts${store ? ', or ask the owner to turn on the page store (tmt colab settings)' : ''}.`;
 }
 
 /** Where an edit conflicts: near a quoted line when it holds text, else at its line number. */
@@ -228,6 +240,9 @@ export const text = {
     retry: 'Retry',
     stale: 'The page kept changing, so your last change was not saved.',
     refused: (reason: string) => `Your last change was not saved: ${reason}`,
+    /** The serve's own words are for the CLI; what a page of blocks holds is in the contract. */
+    pageFull:
+      'This change was not saved, because the page is full. A page holds 4 MB, 2,048 blocks and 512 rows in a table, and what was deleted in the last seven days still counts. Continue in a new page.',
     notApplied: 'Your last change was not applied.',
     unknown:
       'Your last change may not have been saved. Reload the page to check before you make it again.',
@@ -237,6 +252,11 @@ export const text = {
     saving: 'Saving your change…',
     pasteTooLarge: (blocks: number) =>
       `That paste would make more than ${blocks} blocks, so it went in as plain text.`,
+    pasteMoved:
+      'Nothing was pasted, because you went on in another place before the page was ready. Paste it again.',
+    /** A change that cannot be sent, whatever made it. */
+    tooLarge: (over: TooLarge) => `This change was not made. ${tooLarge(over)}`,
+    pasteTooBig: (over: TooLarge) => `Nothing was pasted. ${tooLarge(over)}`,
     blockFull:
       'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt colab block text.',
     cellFull: 'This cell is full. Move part of the text to another cell.',

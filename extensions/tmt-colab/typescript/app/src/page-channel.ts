@@ -1,19 +1,30 @@
-import { binary, concat, decodeText, exactKeys, requireValue } from '@tmt/colab-client';
+import {
+  binary,
+  concat,
+  decodeText,
+  encodeBinary,
+  exactKeys,
+  requireValue,
+  text as bytesOf,
+} from '@tmt/colab-client';
 import type { BlockOp } from './block-model.js';
-import type { BlockEntry, RichText } from './blocks.js';
+import { BLOCK_DOCUMENT_BYTES, type BlockEntry, type RichText } from './blocks.js';
 import {
   admitPage,
   applyChange,
+  applyText,
   projectionOf,
   rebase,
   type AppliedChange,
   type AppliedOp,
+  typedChange,
   type Delta,
   type PageContent,
   type PageOp,
 } from './page-change.js';
 import type { Projection } from './fold-protocol.js';
-import { SaveNotApplied, SaveRefused } from './save.js';
+import { BLOCK_BATCH_OPS, SaveNotApplied, SaveRefused } from './save.js';
+import { text as strings } from './strings.js';
 import type { PageView } from './transport.js';
 
 /**
@@ -85,6 +96,37 @@ export interface TypedChange {
  * whole text where the page is not in the page store. */
 export const typedChanges = new WeakMap<BlockOp, TypedChange>();
 
+/** A text as its sender has it, with what it was made from: the serve merges it. */
+const wholeText = (id: string, base: string, set: string): PageOp => ({
+  edit: {
+    kind: 'blocks',
+    action: 'block.batch',
+    body: { ops: [{ op: 'text', id, set, base, overlap: 'both' }] },
+  },
+});
+
+/** The operations as a change carries them: at most 256 parts, each one operation or a batch of at
+ * most 256. A mark goes alone, so that it moves with what others type meanwhile, unless they are too
+ * many for that. On a block that the change itself makes nobody else types: its marks go with it. */
+function parts(
+  ops: readonly BlockOp[],
+  typed: (op: BlockOp) => boolean,
+  marks = true,
+): BlockOp[][] {
+  const own = new Set<string>();
+  const list: BlockOp[][] = [];
+  let batch: BlockOp[] | undefined;
+  for (const op of ops) {
+    if (op.op === 'insert' || op.op === 'restore') own.add(op.id);
+    if (typed(op) || (marks && op.op === 'text' && 'format' in op && !own.has(op.id))) {
+      batch = undefined;
+      list.push([op]);
+    } else if (batch && batch.length < BLOCK_BATCH_OPS) batch.push(op);
+    else list.push((batch = [op]));
+  }
+  return marks && list.length > BLOCK_BATCH_OPS ? parts(ops, typed, false) : list;
+}
+
 interface Waiting {
   /** The operations, always moved to the page's revision here. */
   ops: readonly PageOp[];
@@ -99,14 +141,38 @@ export interface PageLine {
   send(type: string, fields: Record<string, unknown>): void;
   /** The page's content moved. */
   shown(): void;
+  /** So much waits to leave this device that the next part has to wait too. */
+  busy(): boolean;
   /** Whether this tab may change the page now; not an archived one. */
   writable(): boolean;
   /** The answer to a change did not come: this connection ends, and the next one tells. */
   lost(): void;
 }
 
-/** How long the answer to a change may take, as for a save. */
+/** How long the answer to a change may take, as for a save. A change in parts starts it again with
+ * each of them. */
 const ANSWER_MS = 30_000;
+
+/** A change up to this size goes out whole: one frame holds 64 KiB, with what names the change. */
+export const WHOLE_CHANGE_BYTES = 63 * 1024;
+/** What a change takes besides its operations, with room to spare. */
+const CHANGE_ENVELOPE_BYTES = 256;
+/** The serve takes parts of exactly this size, and a smaller last one. */
+const PART_BYTES = 32 * 1024;
+/** The serve takes so many operations in one change, as in one batch of an agent. */
+const CHANGE_OPS = 8192;
+
+/** A change that cannot go out: its size, and what one change may take. `page` says that the page
+ * is what has no room, and `most` is then what is left of it; `store` that the page would take more
+ * in the page store. */
+export interface TooLarge {
+  /** Both are numbers of blocks and formats, not of bytes. */
+  readonly count?: true;
+  readonly size: number;
+  readonly most: number;
+  readonly page?: true;
+  readonly store?: true;
+}
 
 /** The share service could store nothing: its disk is full or read-only (#8980). What was refused
  * is right, so it stays here and goes out again. */
@@ -163,6 +229,9 @@ export class PageChannel implements OrderedTexts {
 
   /** The change on its way was refused for a full disk, and waits to go out again. */
   full = false;
+  /** The most that a change may take in parts. A serve from before this does not say it, and takes
+   * a change only whole. */
+  #parted = 0;
 
   /** A link reader gets the page and sends nothing. */
   constructor(readonly reader = false) {}
@@ -343,6 +412,7 @@ export class PageChannel implements OrderedTexts {
       return;
     }
     this.#line = line;
+    this.#parted = Number.isSafeInteger(joined.changeBytes) ? (joined.changeBytes as number) : 0;
     if (joined.earlier === true) this.#earlier = this.#offerEarlier();
     this.#fresh = false;
     const last = (joined.last as number | undefined) ?? 0;
@@ -351,20 +421,54 @@ export class PageChannel implements OrderedTexts {
     this.#number = last;
     for (const change of (joined.missed as AppliedChange[] | undefined) ?? []) this.#take(change);
     if (joined.page) {
+      const before = this.#forgotten ? undefined : this.#page;
       this.#page = admitPage(joined.page);
       this.#revision = joined.revision as number;
       this.#forgotten = false;
       if (this.#watched && this.text(this.#watched.id) !== undefined)
         this.#watched.watcher.replaced();
       if (stored) this.#settle();
-      // What was not stored has lost its place: its sender decides again.
-      this.#fail(new SaveNotApplied(''));
+      // Typing that was not stored has lost its place, and its sender decides again. What names its
+      // blocks, as a paste does, goes out again (#9118).
+      const waiting = [...(this.#sent ? [this.#sent] : []), ...this.#queue];
+      const made = new Set<string>();
+      const kept = waiting.filter((one) => before && this.#replace(one, before, made));
+      this.#sent = undefined;
+      this.#queue = kept;
+      for (const one of kept) one.number = undefined;
+      for (const one of waiting) if (!kept.includes(one)) this.#drop(one, new SaveNotApplied(''));
     }
     requireValue(this.#revision === joined.revision);
     // It was not stored, and goes out again from this revision.
     if (this.#sent) this.#sent.number = undefined;
     line.shown();
     this.#online();
+  }
+
+  /** Moves a change to a page that came whole. A place in a text is known by the text around it
+   * then, so a typed text in it goes out as a whole one, which the serve merges, and a mark moves
+   * with what changed. Nobody else knows a block that waits here to be `made`. */
+  #replace(waiting: Waiting, before: PageContent, made: Set<string>): boolean {
+    const own = new Set(made);
+    for (const { edit } of waiting.ops)
+      for (const op of (edit?.body as { ops?: readonly BlockOp[] } | undefined)?.ops ?? [])
+        if (op.op === 'insert') own.add(op.id);
+    const known = ({ id }: PageOp) => id !== undefined && own.has(id);
+    if (!waiting.ops.some((op) => op.edit || known(op))) return false;
+    let { ops } = waiting;
+    for (const id of new Set(ops.flatMap(({ id }) => id ?? []))) {
+      const [was, now] = [before.blocks[id]?.text?.s, this.text(id)];
+      if (own.has(id)) continue;
+      if (was === undefined || now === undefined || ops.some((op) => op.id === id && op.cell))
+        return false;
+      const moved = rebase(ops, { id, text: typedChange(was, now) }, false).ops;
+      ops = ops.map((op, at) =>
+        op.id !== id ? op : op.text ? wholeText(id, was, applyText(was, op.text)) : moved[at]!,
+      );
+    }
+    waiting.ops = ops;
+    for (const id of own) made.add(id);
+    return true;
   }
 
   #take(change: AppliedChange) {
@@ -445,41 +549,98 @@ export class PageChannel implements OrderedTexts {
     const sent = this.#sent;
     if (!sent || sent.number !== undefined) return;
     sent.number = this.#number + 1;
-    const line = this.#line;
+    void this.#send(this.#line, sent);
+  }
+
+  /** Every change leaves the page here. A large one goes in parts, which the serve puts together
+   * and stores as the one change it is. */
+  async #send(line: PageLine, sent: Waiting) {
+    const { number } = sent;
+    const change = { number, base: this.#revision, ops: sent.ops };
+    const raw = bytesOf(JSON.stringify(change));
+    const count = raw.length <= WHOLE_CHANGE_BYTES ? 0 : Math.ceil(raw.length / PART_BYTES);
+    let index = 0;
+    try {
+      const over = this.#overMost(raw.length);
+      if (over) throw new SaveRefused('COLAB_CAPACITY', strings.blockEdit.tooLarge(over));
+      do {
+        this.#expect(line);
+        while (line.busy()) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          // It goes out again on another connection, or its answer is here.
+          if (this.#line !== line || this.#sent !== sent || sent.number !== number) return;
+        }
+        const from = index * PART_BYTES;
+        line.send(
+          'page-change',
+          count
+            ? { index, count, bytes: encodeBinary(raw.slice(from, from + PART_BYTES)) }
+            : { change },
+        );
+      } while (++index < count);
+      this.#expect(line);
+    } catch (error) {
+      // The serve has a part of it: only the end of the connection takes that back.
+      if (index > 0) return line.lost();
+      // Nothing of it left, so it is refused and what was changed after it goes on.
+      clearTimeout(this.#answer);
+      this.#sent = undefined;
+      this.#drop(sent, error instanceof SaveRefused ? error : new SaveNotApplied(''));
+      this.#next();
+    }
+  }
+  #expect(line: PageLine) {
+    clearTimeout(this.#answer);
     this.#answer = setTimeout(() => line.lost(), ANSWER_MS);
-    this.#line.send('page-change', {
-      change: { number: sent.number, base: this.#revision, ops: sent.ops },
-    });
+  }
+  #overMost(size: number): TooLarge | undefined {
+    const most = Math.max(WHOLE_CHANGE_BYTES, this.#parted);
+    return size > most ? { size, most } : undefined;
+  }
+
+  /** Why a change of these blocks cannot go out, before anything shows it. */
+  tooLarge(ops: readonly BlockOp[]): TooLarge | undefined {
+    const size = bytesOf(JSON.stringify(ops)).length + CHANGE_ENVELOPE_BYTES;
+    if (ops.length > CHANGE_OPS) return { size: ops.length, most: CHANGE_OPS, count: true };
+    const over = this.#overMost(size);
+    // What is small, or takes something away, is for the serve to judge: it counts what is deleted.
+    if (over || size <= WHOLE_CHANGE_BYTES || !ops.some(({ op }) => op === 'insert')) return over;
+    const page = bytesOf(JSON.stringify(this.#page?.blocks ?? {})).length;
+    const most = Math.max(0, BLOCK_DOCUMENT_BYTES - page);
+    return size > most ? { size, most, page: true } : undefined;
   }
 
   /** Makes one change. It resolves once the page shows it. */
   change(ops: readonly BlockOp[]): Promise<void> {
     const typed: TypedChange[] = [];
     const list: PageOp[] = [];
-    let batch: BlockOp[] | undefined;
-    for (const op of ops) {
-      // Nobody told a text that is not watched here what changed since: it goes out whole.
+    // Nobody told a text that is not watched here what changed since: it goes out whole.
+    const knownOf = (op: BlockOp) => {
       const typedIn = typedChanges.get(op);
-      const known =
-        typedIn && this.watches(typedIn.watcher) ? typedIn : this.#watched?.watcher.sending(op);
+      return typedIn && this.watches(typedIn.watcher)
+        ? typedIn
+        : this.#watched?.watcher.sending(op);
+    };
+    for (const batch of parts(ops, (op) => knownOf(op) !== undefined)) {
+      const op = batch[0]!;
+      const known = knownOf(op);
       const text = op.op === 'text' ? op : undefined;
-      if (known || (text && 'format' in text)) batch = undefined;
       if (known && text) {
         typed.push(known);
-        list.push({ id: text.id, text: known.change });
-      } else if (text && 'format' in text) list.push({ id: text.id, format: text.format });
-      else if (batch) batch.push(op);
-      else
-        list.push({
-          edit: { kind: 'blocks', action: 'block.batch', body: { ops: (batch = [op]) } },
-        });
+        // The page came whole since: see `#replace`.
+        if (known.lost && 'set' in text) list.push(wholeText(text.id, text.base!, text.set));
+        else list.push({ id: text.id, text: known.change });
+      } else if (text && 'format' in text && batch.length === 1)
+        list.push({ id: text.id, format: text.format });
+      else list.push({ edit: { kind: 'blocks', action: 'block.batch', body: { ops: batch } } });
     }
     return new Promise((resolve, reject) => {
       const waiting: Waiting = { ops: list, typed, resolve, reject };
-      if (this.#closed || !this.#page || this.reader || typed.some(({ lost }) => lost))
+      const only = !ops.some(({ op }) => op !== 'text');
+      if (this.#closed || !this.#page || this.reader || (only && typed.some(({ lost }) => lost)))
         return this.#drop(waiting, new SaveNotApplied(''));
-      for (const { since } of typed)
-        for (const { change, first } of since) {
+      for (const { since, lost } of typed)
+        for (const { change, first } of lost ? [] : since) {
           const { id } = list.find(({ text }) => text)!;
           ({ ops: waiting.ops } = rebase(waiting.ops, { id: id!, text: change }, first));
         }

@@ -55,32 +55,34 @@ func between(a, b string) string {
 	return midpoint(a, b)
 }
 func place(blocks fieldsMap, id, parent string, op fieldsMap) string {
-	var ids []string
+	type sibling struct{ pos, id string }
+	order := func(a, b sibling) int { return cmp.Or(cmp.Compare(a.pos, b.pos), cmp.Compare(a.id, b.id)) }
+	at := func(k string) sibling { return sibling{stringOf(obj(blocks[k])["pos"]), k} }
+	after, found := op["after"]
+	var from sibling // the zero value is before every block
+	if found && after != nil {
+		from = at(stringOf(after))
+		if from.id == id || blocks[from.id] == nil || obj(blocks[from.id])["parent"] != parent {
+			return ""
+		}
+	}
+	var next, last sibling
 	for k, v := range blocks {
-		if k != id && obj(v)["parent"] == parent {
-			ids = append(ids, k)
+		if k == id || obj(v)["parent"] != parent {
+			continue
+		}
+		b := at(k)
+		if order(b, last) > 0 {
+			last = b
+		}
+		if order(b, from) > 0 && (next.id == "" || order(b, next) < 0) {
+			next = b
 		}
 	}
-	pos := func(k string) string { return stringOf(obj(blocks[k])["pos"]) }
-	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(pos(a), pos(b)), cmp.Compare(a, b)) })
-	index := len(ids)
-	if after, found := op["after"]; found {
-		index = 0
-		if after != nil {
-			index = slices.Index(ids, stringOf(after)) + 1
-			if index == 0 {
-				return ""
-			}
-		}
+	if !found {
+		from, next = last, sibling{}
 	}
-	var a, b string
-	if index > 0 {
-		a = pos(ids[index-1])
-	}
-	if index < len(ids) {
-		b = pos(ids[index])
-	}
-	return between(a, b)
+	return between(from.pos, next.pos)
 }
 func plain(s string) fieldsMap { return fieldsMap{"s": s, "marks": []any{}} }
 
@@ -112,39 +114,10 @@ func (r *BlockReceipt) note(id string, op fieldsMap) {
 func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap, [][2]int, error) {
 	current := stringOf(value["s"])
 	if has(op, "format") {
-		text := []rune(current)
-		attrs := markAttrs(value, len(text))
-		format := obj(op["format"])
-		if len(format) != 4 || !hasAll(format, "from", "to", "mark", "value") || hasAny(op, "replace", "set", "base", "overlap") {
+		length := utf8.RuneCountInString(current)
+		attrs := markAttrs(value, length)
+		if hasAny(op, "replace", "set", "base", "overlap") || !setMark(attrs, length, obj(op["format"])) {
 			return nil, nil, ErrInvalid
-		}
-		name := stringOf(format["mark"])
-		kind := slices.Index(marks, name)
-		start, ok := jsonUint(format["from"])
-		end, valid := jsonUint(format["to"])
-		if !ok || !valid || start >= end || end > uint64(len(text)) || kind < 0 {
-			return nil, nil, ErrInvalid
-		}
-		val := ""
-		if IsFlagMark(name) {
-			enabled, ok := format["value"].(bool)
-			if !ok {
-				return nil, nil, ErrInvalid
-			}
-			if enabled {
-				val = "true"
-			}
-		} else if format["value"] != nil {
-			val = stringOf(format["value"])
-			if !ValidMarkValue(name, val) {
-				return nil, nil, ErrInvalid
-			}
-		}
-		if attrs[kind] == nil {
-			attrs[kind] = make([]string, len(text))
-		}
-		for j := start; j < end; j++ {
-			attrs[kind][j] = val
 		}
 		return markedText(current, attrs), nil, nil
 	}
@@ -184,6 +157,67 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 		shift += n - (h.To - h.From)
 	}
 	return spliceText(value, hunks), written, nil
+}
+
+// setMark sets one mark on the characters of a text, or takes it away.
+func setMark(attrs [][]string, length int, format fieldsMap) bool {
+	name := stringOf(format["mark"])
+	kind := slices.Index(marks, name)
+	start, ok := jsonUint(format["from"])
+	end, valid := jsonUint(format["to"])
+	if len(format) != 4 || !hasAll(format, "from", "to", "mark", "value") || !ok || !valid || start >= end || end > uint64(length) || kind < 0 {
+		return false
+	}
+	val := ""
+	if IsFlagMark(name) {
+		enabled, ok := format["value"].(bool)
+		if !ok {
+			return false
+		}
+		if enabled {
+			val = "true"
+		}
+	} else if format["value"] != nil {
+		if val = stringOf(format["value"]); !ValidMarkValue(name, val) {
+			return false
+		}
+	}
+	if attrs[kind] == nil {
+		attrs[kind] = make([]string, length)
+	}
+	for j := start; j < end; j++ {
+		attrs[kind][j] = val
+	}
+	return true
+}
+
+// setMarks applies the operations that ops starts with, as long as each only
+// sets a mark on the text of the same block, and returns how many they were. A
+// long text is read and checked once for all of them.
+func setMarks(blocks fieldsMap, ops []any, receipt *BlockReceipt) (int, error) {
+	id := stringOf(obj(ops[0])["id"])
+	count := 0
+	for _, raw := range ops {
+		if op := obj(raw); len(op) != 3 || op["op"] != "text" || op["id"] != id || !has(op, "format") {
+			break
+		}
+		count++
+	}
+	block := maps.Clone(obj(blocks[id]))
+	if count < 2 || !RichBlock(stringOf(block["type"])) {
+		return 0, nil
+	}
+	text := obj(block["text"])
+	length := utf8.RuneCountInString(stringOf(text["s"]))
+	attrs := markAttrs(text, length)
+	for n, raw := range ops[:count] {
+		if !setMark(attrs, length, obj(obj(raw)["format"])) {
+			return n, ErrInvalid
+		}
+		receipt.note(id, obj(raw))
+	}
+	block["text"] = markedText(stringOf(text["s"]), attrs)
+	return count, putBlock(blocks, id, block, titlePoints(block))
 }
 
 // markAttrs is each mark's value at every character, nil for a mark the text
@@ -242,25 +276,42 @@ func tooManyBlocks(n int) error {
 	return &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the page would hold %d blocks, deleted ones included; the limit is %d", n, maxBlocks)}
 }
 
-var errBlockLimit = &BlockRefused{Code: "COLAB_INPUT_INVALID", Reason: "the page's blocks would be over a limit: 4 MiB in all, where each mark on a text counts for more than its text, or 512 rows in a table; remove formatting or split the page"}
+func tooManyOps(n int) error {
+	return &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("it has %d operations and the limit is %d; send them in several batches", n, BlockBatchOps)}
+}
+
+var errBlockLimit = &BlockRefused{Code: "COLAB_CAPACITY", Reason: "the page's blocks would be over a limit: 4 MiB in all, with what was deleted in the last seven days, where each mark on a text counts for more than its text, or 512 rows in a table; remove formatting or split the page"}
 
 // changeBlocks applies a batch of block operations. Each changed block is
 // checked in its place; the limits of the whole page are the caller's.
 func changeBlocks(base, body, attr fieldsMap, receipt *BlockReceipt) (fieldsMap, error) {
 	ops, ok := body["ops"].([]any)
-	if !ok || !shape(body, "ops", "attachments") || len(ops) == 0 && len(obj(body["attachments"])) == 0 || len(ops) > 256 || !projectionWithinBytes(body, 1<<20) || !validProjectionMillis(attr["timeMs"]) {
+	if !ok || !shape(body, "ops", "attachments") || len(ops) == 0 && len(obj(body["attachments"])) == 0 || !validProjectionMillis(attr["timeMs"]) {
 		return nil, ErrInvalid
+	}
+	if len(ops) > BlockBatchOps {
+		return nil, tooManyOps(len(ops))
+	}
+	if !projectionWithinBytes(body, BlockBatchBytes) {
+		return nil, &BlockRefused{Code: "COLAB_CAPACITY", Reason: "it is larger than 4 MiB, which is all that a page holds; send less text, or put a part of it on another page"}
 	}
 	if receipt != nil {
 		*receipt = BlockReceipt{Ops: []map[string]string{}, Dropped: []map[string]any{}}
 	}
 	blocks := maps.Clone(base)
 	persistTopicCodes(blocks)
-	for i, raw := range ops {
-		op := obj(raw)
-		if err := applyBlockOp(blocks, op, attr, receipt); err != nil {
-			return nil, refuseOp(i+1, op, err)
+	for i := 0; i < len(ops); {
+		done, err := setMarks(blocks, ops[i:], receipt)
+		if done == 0 && err == nil {
+			err = applyBlockOp(blocks, obj(ops[i]), attr, receipt)
+			done = 1
+		} else if err != nil {
+			i += min(done, len(ops)-i-1)
 		}
+		if err != nil {
+			return nil, refuseOp(i+1, obj(ops[i]), err)
+		}
+		i += done
 	}
 	persistTopicCodes(blocks)
 	return blocks, nil

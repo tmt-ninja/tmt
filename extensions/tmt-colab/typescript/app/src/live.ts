@@ -51,7 +51,7 @@ import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
 import type { KeptPage, KeptPages } from './kept-pages.js';
-import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
+import { blocksOverFrame, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { PageChannel } from './page-channel.js';
 import { Writer, type OwnCompaction } from './writer.js';
 import {
@@ -1554,8 +1554,9 @@ export class Live implements PageBinding {
     return this.texts.earlier;
   }
 
-  blocksFit(ops: readonly BlockOp[]) {
-    return blockFrameFits(
+  blocksOver(ops: readonly BlockOp[]) {
+    if (this.texts.page) return this.texts.tooLarge(ops);
+    return blocksOverFrame(
       { space: this.bootstrap.space, page: this.page.pageId, epoch: this.page.epoch },
       ops,
     );

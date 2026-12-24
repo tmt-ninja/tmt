@@ -483,8 +483,95 @@ func TestAWriteBackSplitsTheMarksOfOneText(t *testing.T) {
 	if d, _, err = contentDoc(inputs); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = changeContent(d, inputs, before, next, updateBytes-1024); err != ErrRejected {
-		t.Fatal("an edit is still one update", err)
+	// An edit is one update while that may hold it, and several only above.
+	if updates, err = changeContent(d, inputs, before, next, updateBytes-1024); err != nil || len(updates) < 2 {
+		t.Fatal(len(updates), err)
+	}
+}
+
+// A browser takes each update of a large change by itself and stops at a page
+// that is not valid (#9118).
+func TestThePageIsValidAfterEachUpdateOfALargeChange(t *testing.T) {
+	random := rand.New(rand.NewPCG(9, 118))
+	id := func(n int) string { return fmt.Sprintf("%08x-0000-4000-8000-000000000000", n*2654435761&0xffffffff) }
+	some := func(n int, marks bool) object {
+		text := object{"s": strings.Repeat("ab", n), "marks": []any{}}
+		if marks {
+			list := []any{}
+			for at := 0; at < n; at += 3 {
+				list = append(list, object{"from": json.Number(strconv.Itoa(2 * at)), "to": json.Number(strconv.Itoa(2*at + 1)), "mark": "bold"})
+			}
+			text["marks"] = list
+		}
+		return text
+	}
+	page := func(most int) object {
+		blocks := object{}
+		var cards, tables []string
+		for n := range 24 {
+			if random.IntN(4) == 0 {
+				continue
+			}
+			b := object{"type": "paragraph", "parent": "root", "pos": "V", "props": object{}}
+			kind := random.IntN(6)
+			if len(cards) > 0 && random.IntN(2) == 0 && kind > 0 {
+				b["parent"] = cards[random.IntN(len(cards))]
+			}
+			switch {
+			case n < 8 && kind == 0:
+				b["type"] = "card"
+				cards = append(cards, id(n))
+			case n >= 8 && n < 12 && kind < 3: // a card never becomes a table
+				b["type"], b["props"] = "table", object{"columns": []any{object{"id": "a", "name": "A"}, object{"id": "b", "name": "B"}}}
+				tables = append(tables, id(n))
+			case n >= 16 && len(tables) > 0:
+				b["type"], b["parent"] = "row", tables[random.IntN(len(tables))]
+				b["cells"] = object{"a": some(random.IntN(most), random.IntN(2) == 0), "b": some(random.IntN(most), false)}
+			case kind == 5:
+				b["type"], b["text"] = "code", some(random.IntN(most), false)
+			default:
+				b["text"] = some(random.IntN(most), random.IntN(2) == 0)
+			}
+			blocks[id(n)] = b
+		}
+		// What was a row cannot be anything else.
+		for n := 16; n < 24; n++ {
+			if b := asObject(blocks[id(n)]); b != nil && b["type"] != "row" {
+				delete(blocks, id(n))
+			}
+		}
+		return object{"html": "", "meta": object{"title": "Page", "pageType": "blocks"}, "blocks": blocks}
+	}
+	several := 0
+	for run := range 60 {
+		before, next := page(200), page(900)
+		if colabschema.ValidateContent(before) != nil || colabschema.ValidateContent(next) != nil {
+			t.Fatal("the test makes a page that is not valid", run)
+		}
+		d, empty, err := contentDoc(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputs, err := changeContent(d, nil, empty, before, updateBytes-1024)
+		if err != nil {
+			t.Fatal(run, err)
+		}
+		updates, err := changeInSteps(d, inputs, before, next, 2048)
+		if err != nil {
+			t.Fatal(run, err)
+		}
+		if len(updates) > 2 {
+			several++
+		}
+		for n, update := range updates {
+			inputs = append(inputs, update)
+			if _, view, err := contentDoc(inputs); err != nil || colabschema.ValidateContent(view) != nil {
+				t.Fatalf("run %d: the page is not valid after update %d of %d: %v", run, n+1, len(updates), err)
+			}
+		}
+	}
+	if several < 40 {
+		t.Fatal("too few changes in several updates", several)
 	}
 }
 

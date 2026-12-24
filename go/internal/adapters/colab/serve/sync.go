@@ -97,6 +97,9 @@ func parseFrame(raw []byte) (frame, error) {
 	if !ok {
 		return f, colabstore.ErrInvalid
 	}
+	if _, part := fields["index"]; part && f.Type == "page-change" {
+		names = "index count bytes"
+	}
 	keys := strings.Fields(names)
 	if _, present := fields["hunks"]; present {
 		if f.Type != "save" || len(f.Hunks) == 0 || len(f.Hunks) > 64 {
@@ -167,6 +170,7 @@ type peer struct {
 	acks           chan frame
 	gone           <-chan struct{} // the read loop ended
 	partial        *transfer
+	parts          changeParts // of the document lane
 	commitPosition bool
 	pageStore      bool       // it can join a page of the page store
 	reader         string     // a reader session's principal; such a peer only reads

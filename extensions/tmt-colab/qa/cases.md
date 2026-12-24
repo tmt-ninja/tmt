@@ -184,6 +184,28 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The link and the bold stay on the words they were on. In step 3 the first tab's
   words go and the second tab's stay. Both tabs show the same after the reload.
 
+### QA-064 Paste a long document at once
+
+- **Kind:** functional
+- **Severity:** high
+- **Covers:** #9118, #9069. Text of 70 KB or more in one paste stopped the page, and all of it was lost.
+- **Setup:** `tmt colab settings page-store on`. It is off by default, and without it one paste holds 64 KB:
+  see step 7.
+- **Steps:**
+  1. Make text of paragraphs of 5,000 characters, with an empty line between them: 50, 70, 120 and 600 KB.
+  2. Open a page on two devices. Type a few words, then paste the 50 KB below them. Go on typing at once
+     on the other device. Do the same with 70, 120 and 600 KB on a page of their own.
+  3. After each paste press Undo once, then Redo. Load the page again.
+  4. Paste 600 KB on a slow connection. Turn the network off while "Saving your change…" shows, then on.
+  5. Paste it once more and load the page again before it is saved. Leave when the browser asks.
+  6. Send one `tmt colab block batch` of ten paragraphs with 45 KB each, then one of more than 4 MiB.
+  7. In a space with the page store off, type a few words, paste 70 KB, and type on.
+- **Expected:** Each paste is there whole and once: for both people, for `tmt colab page read` and after
+  loading. One Undo takes it back and nothing else. The words typed before and meanwhile stay. After
+  step 4 the paste is there once. After step 5 all of it is there or nothing, never a part. The batch of
+  450 KB is taken, and the last one is refused with the limit and what to do. The page never stops. In
+  step 7 nothing is pasted, a notice says the size, what fits and what to do, and all typed words are saved.
+
 ### QA-027 Type for a long time without a pause
 
 - **Kind:** functional
@@ -222,7 +244,7 @@ IDs are never reused. A removed case leaves a gap.
 ### QA-052 Answer a question that is the first thing on a page
 
 - **Kind:** functional
-- **Severity:** critical
+- **Severity:** high
 - **Steps:**
   1. Create an HTML page with `--layout column` whose first content is a question, with a paragraph
      after it. Create a second page that starts with a group of two questions.
@@ -857,7 +879,7 @@ IDs are never reused. A removed case leaves a gap.
 ### QA-048 Close a page while an answer is on its way
 
 - **Kind:** functional
-- **Severity:** critical
+- **Severity:** high
 - **Steps:**
   1. Open a page with two questions in a paired browser, one page of blocks and one HTML page. Stop
      the network of that browser, for example with Offline in its developer tools.
@@ -879,7 +901,7 @@ IDs are never reused. A removed case leaves a gap.
 ### QA-051 Edit a page as an agent after many changes in a browser
 
 - **Kind:** functional
-- **Severity:** critical
+- **Severity:** high
 - **Steps:**
   1. Open one page in a paired browser. Make 300 changes in it: comments, replies and answers, and
      some typing.

@@ -14,6 +14,9 @@ import (
 // MostOps is how many operations one batch takes.
 const MostOps = 256
 
+// MostBytes is the most that one batch may take as JSON.
+const MostBytes = 1 << 20
+
 // readBytes is how much of a page one answer holds, as JSON. More than that does
 // not fit into what an agent can take in at once.
 const readBytes = 60_000
@@ -162,7 +165,7 @@ func Edit(ctx context.Context, v Visit, ops []any) (*Edited, error) {
 	if !v.Edits() {
 		return nil, ErrViewOnly
 	}
-	if len(ops) == 0 || len(ops) > MostOps {
+	if raw, err := json.Marshal(ops); err != nil || len(ops) == 0 || len(ops) > MostOps || len(raw) > MostBytes {
 		return nil, colabmodel.ErrInvalid
 	}
 	if err := Complete(ops, true); err != nil {

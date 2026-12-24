@@ -148,6 +148,15 @@ func ApplyChange(p PageState, trash map[string]any, ops []PageOp, attribution ma
 	if len(ops) == 0 || len(ops) > 256 || !validProjectionAttribution(attribution) {
 		return PageResult{}, ErrInvalid
 	}
+	// A change may bring several batches, and together they are one.
+	count := 0
+	for _, op := range ops {
+		batch, _ := obj(op.Edit["body"])["ops"].([]any)
+		count += len(batch)
+	}
+	if count > BlockBatchOps {
+		return PageResult{}, tooManyOps(count)
+	}
 	before := p
 	before.Blocks = maps.Clone(p.Blocks)
 	maps.Copy(before.Blocks, trash)
