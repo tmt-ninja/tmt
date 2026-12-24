@@ -2287,6 +2287,7 @@ export const text = {
   openTooLargeAfter: ' and open the copy as a new page.',
   openTooLargeLabel: 'Page too large',
   blocked: 'Preview stopped',
+  deviceUnpaired: 'This device is not paired',
   /** Colab crashed inside the TMT web app: the rest of the app keeps working. */
   crashTitle: 'Work stopped',
   crashBody: 'Work hit an error and stopped. The rest of TMT is unaffected.',

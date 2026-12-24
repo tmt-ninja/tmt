@@ -177,6 +177,24 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       await page.getByRole('button', { name: /^Chat/ }).tap();
       await expect(page.getByText('Write a comment below.')).toBeVisible();
       await expect(page.getByText(/@ to ask/)).toHaveCount(0);
+
+      // Removed on the machine, the open page says so, and a reload shows nothing of it.
+      const { remote } = world.binaries;
+      const { members } = json(world, remote, 'members', 'list') as {
+        members: { memberId: string }[];
+      };
+      const { machines } = json(
+        world,
+        remote,
+        ...['members', 'machines', members[0]!.memberId],
+      ) as { machines: { clientId: string }[] };
+      json(world, remote, 'members', 'remove-machine', machines[0]!.clientId);
+      await expect(page.getByRole('heading', { name: 'This device is not paired' })).toBeVisible({
+        timeout: 30_000,
+      });
+      await page.reload();
+      await expect(page.locator('.tmt-ui-shell-main')).toContainText('is not paired');
+      await expect(page.locator('[data-block-id]')).toHaveCount(0);
     },
     undefined,
     { networkColab: true },
@@ -224,7 +242,7 @@ test('a refused file or a machine that went silent does not leave the phone with
       // Nothing closes the connection of a computer that sleeps: the page says it by itself.
       between.goSilent();
       const sign = page.locator('.colab-topbar-phone-title');
-      await expect(sign).toHaveText('◐Reconnecting…', { timeout: 45_000 });
+      await expect(sign).toHaveText('Reconnecting…', { timeout: 45_000 });
       between.comeBack();
       await expect(sign).toHaveCount(0, { timeout: 45_000 });
       await text.tap();
