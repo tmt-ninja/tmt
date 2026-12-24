@@ -13,6 +13,9 @@ on:
     - cron: '37 2 * * 0,2-6'
   workflow_dispatch:
     inputs:
+      tab_trial:
+        type: boolean
+        default: false
       release_cut:
         description: Exact main commit requested by the release cut
         required: false
@@ -29,7 +32,7 @@ jobs:
   changes:
     name: Select affected Colab browser checks
     # Adding the acceptance label reads the selection too, so a selected head never runs twice.
-    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
+    if: (inputs.tab_trial != true || inputs.release_cut != '' || github.event_name != 'workflow_dispatch') && github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
     concurrency:
       group: colab-browser-changes-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && '-label' || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -222,7 +225,7 @@ jobs:
 
   colab-webkit-macos:
     name: Colab WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut && (inputs.tab_trial != true || inputs.release_cut != '' || github.event_name != 'workflow_dispatch'))
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -359,7 +362,7 @@ jobs:
     name: Colab real executables (built once)
     needs: changes
     if: >-
-      !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
+      !cancelled() && (inputs.tab_trial != true || inputs.release_cut != '' || github.event_name != 'workflow_dispatch') && (!inputs.release_cut || needs.changes.result == 'success') && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
@@ -670,3 +673,44 @@ jobs:
     permissions:
       issues: write
     uses: ./.github/workflows/report-scheduled-failure.yml
+
+  tab-trial:
+    if: github.event_name == 'workflow_dispatch' && inputs.tab_trial && !inputs.release_cut
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      GOFLAGS: -trimpath
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/setup-go-toolchain
+        with: { go-mod: go/go.mod }
+      - working-directory: typescript
+        run: |
+          pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+          pnpm --filter @tmt/colab-app --fail-if-no-match build
+          pnpm --filter @tmt/colab-app exec playwright install --with-deps chromium
+      - run: |
+          command -v tmux || sudo apt-get install -y tmux
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          sh go/scripts/build-cli.sh go/bin/tmt
+          cd go
+          go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote
+          go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote
+          go build -trimpath -o bin/examples/serve-proxy-fixture ./test/fixtures/serve-proxy-fixture
+      - working-directory: extensions/tmt-colab/typescript/app
+        run: |
+          mkdir -p "$RUNNER_TEMP/walk"
+          export COLAB_CAPTURE_DIR="$RUNNER_TEMP/walk"
+          sha256sum ../../../../go/bin/tmt-colab
+          env -u TMUX -u TMUX_PANE pnpm exec playwright test --config playwright.acceptance.config.ts --project=acceptance --workers=1 --trace off --reporter=list tab-place.spec.ts -g QA-074
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tab-trial
+          path: ${{ runner.temp }}/walk/*.json
+          retention-days: 2
