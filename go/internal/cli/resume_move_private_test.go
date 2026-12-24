@@ -59,7 +59,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval",
+	modes := []string{"move", "same", "marker", "pane-process", "stale", "other-session", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval",
 		"move-driver", "move-unbound", "move-driver-same", "starting", "starting-plain"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
@@ -97,9 +97,10 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		// The old attachment changed while the handoff waited: no stop.
 		"handoff-changed": {"move=5 ", "The old attachment changed during handoff; no stop was requested. No new agent was launched",
 			"pane=A", "markerA=owned", "replied=true", "codex=none"},
-		// Another identity's marker in the old pane: its ownership cannot be
-		// verified, and the marker is never cleared.
-		"foreign": {"move=5 ", "The tmux host could not confirm that pane ", "is still Worker's, so its agent was not stopped. Exit the agent there. No new agent was launched", "pane=A", "markerA=foreign"},
+		// Another identity's marker in the old pane: the pane is no longer
+		// Worker's, and the marker is never cleared.
+		"foreign": {"move=5 ", "recorded for Worker, now carries the mark of another member, 'Worker', so no agent was stopped there. No new agent was launched",
+			"Clear the old record with: <tmt> ls; then run: <tmt> resume -- Worker", "pane=A", "paneA=alive", "markerA=foreign"},
 		// The member is here already, so there is nothing to move: it resumes.
 		"same":   {"move=0 ", "pane=A resumed=true", "markerA=owned"},
 		"marker": {"move=5 ", "This pane already belongs to another member. Nothing was changed. Run the command in another pane. No new agent was launched", "pane=A"},
@@ -109,7 +110,10 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		"starting-plain": {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus -- Worker pane=A", "markerA=owned"},
 		"pane-process": {"move=5 ", "Worker's agent is the only process of pane ", "It was not stopped. Exit it there. No new agent was launched",
 			"pane=A", "paneA=alive"},
-		"stale": {"move=1 ", "TMT did not record which process runs Worker's remembered session in pane ", "so nothing was stopped. No new agent was launched", "unbind; then run here: ", "pane=A", "markerA=owned"},
+		// The old binding names another session than the remembered one. That
+		// refuses a stop, but an agent that has ended needs none.
+		"stale":         {"move=0 ", "pane=B resumed=true", "markerA=none"},
+		"other-session": {"move=5 ", "Worker is already running in tmux pane ", "runs another session than the one that TMT remembers, so it was not stopped", "pane=A", "markerA=owned"},
 	}
 	for mode, parts := range want {
 		got := results["go"][mode]
@@ -120,7 +124,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		}
 		// move-unbound falls through to the ordinary bind, which resumes here
 		// (native move_session.rs:114-115 then bind_existing_identity).
-		if mode != "move" && mode != "move-unbound" && mode != "same" && strings.Contains(got, "resumed=true") {
+		if mode != "move" && mode != "move-unbound" && mode != "same" && mode != "stale" && strings.Contains(got, "resumed=true") {
 			t.Fatalf("Go resume --move %s launched: %s", mode, got)
 		}
 	}
@@ -346,6 +350,9 @@ IFS= read -r keep
 	movedFile := steps + ".move"
 	switch mode {
 	case "move", "marker", "switch", "talk-blank", "talk-approval", "move-driver":
+		release("b")
+	case "other-session":
+		edit(`UPDATE bindings SET observed_provider_session_id = '66666666-6666-4666-8666-666666666666'`)
 		release("b")
 	case "pty-refused-move", "pty-refused-switch":
 		// The member host cannot start: its socket directory is a file.

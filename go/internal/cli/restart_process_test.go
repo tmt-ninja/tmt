@@ -237,7 +237,7 @@ func (w *restartWorld) mode(name string, on bool) {
 // agent has reported itself.
 func (w *restartWorld) start(name, tool string) string {
 	w.t.Helper()
-	pane := strings.TrimSpace(w.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, "-c", w.dir, "-e", "PATH="+w.path, "/bin/sh"))
+	pane := w.shell()
 	w.say(pane, w.tmt+" run --save --effort medium "+name+" "+tool)
 	if tool == "codex" {
 		// Codex reports its session in its first turn.
@@ -414,7 +414,13 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("two went %q", got)
 		}
 	})
-	run("a refused stop changes nothing", func(t *testing.T, w *restartWorld) {
+	run("an agent that ends after the stop's limit is still replaced", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("claude-late", true)
+		check(t, w, w.restart("worker", "--effort", "high"), pane,
+			fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "high"})
+	})
+	run("an agent that does not stop keeps running", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		w.mode("claude-stubborn", true)
 		member := w.restart("worker", "--effort", "high")
@@ -424,7 +430,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 				ignored++
 			}
 		}
-		if member.Operation.State != "failed" || member.Operation.Reason != "worker did not stop, so nothing changed." ||
+		if member.Operation.State != "failed" || member.Operation.Reason != "worker was asked to stop, but still runs. Once it has ended, bring it back in its pane with: "+flavor.Binary+" resume --effort high -- worker" ||
 			member.Pane != pane || member.RunningDriver != "claude" || len(w.starts()) != 1 || ignored != 1 {
 			t.Fatalf("member %+v operation %+v, %d TERM, starts %+v", member, member.Operation, ignored, w.starts())
 		}

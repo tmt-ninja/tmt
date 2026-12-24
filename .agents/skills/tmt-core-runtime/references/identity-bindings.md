@@ -385,6 +385,9 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   binding reconciliation: live or stopped evidence names the old pane and the command that goes to it
   from the caller; unknown evidence refuses with a look-at-the-pane next step.
   Only conclusive exit or a different native process incarnation permits continuing.
+  Every resume of a remembered session, `--driver` and `--move` too, also checks the processes that
+  no binding names: the one of the session's last hook, and the one that a removed binding recorded
+  (metadata `resume.detached`, for each session that the member can still resume).
   Fresh launches keep their existing degraded-evidence policy.
 - Before an exact resume without `--retry` or `--move`, the session's first-party driver probes
   for its transcript by exact UUID only (`runtime::session_presence`): Claude

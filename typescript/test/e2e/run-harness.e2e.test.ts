@@ -253,7 +253,20 @@ exec /opt/tmt-tests/claude "$@"
       const after = durableState(fixture);
       expect(after.identities).toEqual(before.identities);
       expect(after.profiles).toEqual(before.profiles);
-      expect(after.metadata).toEqual(before.metadata);
+      // The binding that went keeps its agent process, for the next resume to check.
+      expect(after.metadata).toEqual([
+        {
+          identity_id: original.identity_id,
+          key: 'resume.detached',
+          value: JSON.stringify({
+            [session]: {
+              pid: Number(original.runtime_pid),
+              start: original.runtime_start_identity,
+            },
+          }),
+        },
+        ...before.metadata,
+      ]);
       expect(after.bindings).toHaveLength(1);
       expect(after.bindings[0]).toMatchObject({
         identity_id: original.identity_id,
