@@ -94,12 +94,21 @@ export function bindAnswers(
       { digest, prompt: prompt ?? undefined },
     ]),
   );
-  for (const thread of threads)
-    for (const comment of thread.comments) {
-      if (!comment.deviceAuthor || !comment.questionId) continue;
-      const key = `${comment.ref.writer}:${comment.ref.id}`;
-      comment.formBinding = bound.get(key) ?? (asked.has(key) ? 'superseded' : undefined);
-    }
+  return threads.map((thread) => {
+    if (!thread.comments.some((comment) => comment.deviceAuthor && comment.questionId))
+      return thread;
+    return {
+      ...thread,
+      comments: thread.comments.map((comment): CommentView => {
+        if (!comment.deviceAuthor || !comment.questionId) return comment;
+        const key = `${comment.ref.writer}:${comment.ref.id}`;
+        return {
+          ...comment,
+          formBinding: bound.get(key) ?? (asked.has(key) ? 'superseded' : undefined),
+        };
+      }),
+    };
+  });
 }
 
 /** How an answer comment begins: `Answer to “<title>”: `, from round 2 on with the round after the

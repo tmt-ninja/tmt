@@ -404,6 +404,69 @@ it('admits only complete canonical creation preferences without inferring missin
     expect(() => validateProjection({ source: '', title: '', creationRecipient: bad })).toThrow();
   }
 });
+it('checks the signed baseline separately from the single final answer after checkpoints', async () => {
+  const vector = JSON.parse(
+    readFileSync(new URL('../../../contracts/vectors/baseline-v1.json', import.meta.url), 'utf8'),
+  )[0];
+  const decode = (value: string) => new Uint8Array(Buffer.from(value, 'base64url'));
+  const baseline = {
+    source: vector.source,
+    title: vector.title,
+    update: decode(vector.update),
+    sourceDigest: decode(vector.sourceDigest),
+    commitment: decode(vector.commitment),
+  };
+  const writer = '40000000-0000-4000-8000-000000000001';
+  const opening = {
+    baseline,
+    checkpoints: [
+      { namespace: 'content' as const, writer, update: pageUpdate('changed', baseline.update) },
+      { namespace: 'own' as const, writer, update: new Uint8Array([0, 0]) },
+    ],
+  };
+  vi.resetModules();
+  const surface = {
+    onmessage: null as unknown as (event: { data: unknown }) => Promise<void>,
+    postMessage: vi.fn(),
+  };
+  vi.stubGlobal('self', surface);
+  try {
+    await import('../src/fold.worker.js');
+    surface.postMessage.mockClear();
+    const worker = stalledWorker();
+    const fold = new Fold(worker as unknown as Worker);
+    const pending = fold.run({ type: 'apply', updates: [] }, false, opening);
+    expect(worker.postMessage).toHaveBeenCalledOnce();
+    const data = worker.postMessage.mock.calls[0]![0];
+    expect(data.prefix.baseline).not.toHaveProperty('source');
+    await surface.onmessage({ data });
+    expect(surface.postMessage).toHaveBeenCalledOnce();
+    const reply = surface.postMessage.mock.calls[0]![0];
+    expect(reply.baseline).toEqual({ source: vector.source, title: vector.title });
+    worker.onmessage!({ data: reply });
+    await expect(pending).resolves.toMatchObject({
+      source: 'changed',
+      own: { [writer]: { threads: {} } },
+    });
+    for (const proof of [
+      undefined,
+      { ...reply.baseline, source: 'wrong' },
+      { ...reply.baseline, title: 'wrong' },
+    ]) {
+      const bad = stalledWorker();
+      const other = new Fold(bad as unknown as Worker);
+      const rejected = other.run({ type: 'apply', updates: [] }, false, opening);
+      bad.onmessage!({ data: { ...reply, baseline: proof } });
+      await expect(rejected).rejects.toThrow('Decoder failed or exceeded its time budget');
+      await expect(other.run({ type: 'apply', updates: [] })).rejects.toThrow('invalid output');
+      expect(bad.terminate).toHaveBeenCalledOnce();
+    }
+    fold.close();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('the actual Worker preserves both independent baseline encodings through source edits and a rename', async () => {
   const vectors = JSON.parse(
     readFileSync(new URL('../../../contracts/vectors/baseline-v1.json', import.meta.url), 'utf8'),
