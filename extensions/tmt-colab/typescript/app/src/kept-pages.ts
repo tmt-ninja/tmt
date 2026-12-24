@@ -1,7 +1,10 @@
 import type { RetainedFold } from './connection.js';
+import { STATE_BYTES } from './fold-protocol.js';
 
 /** Each kept page holds its decoder's Worker and the page's text in memory. */
 const KEPT = 3;
+/** For all of them together: what one page may hold at most. */
+const KEPT_BYTES = STATE_BYTES;
 const KEPT_MS = 5 * 60_000;
 
 /** The applied state of the pages this window left last, so that going back to one reads only what
@@ -16,9 +19,20 @@ export class KeptPages {
     const timer = setTimeout(() => this.drop(pageId), KEPT_MS);
     this.#pages.set(pageId, { state, timer });
     for (const oldest of this.#pages.keys()) {
-      if (this.#pages.size <= KEPT) break;
+      if (this.#pages.size <= KEPT && this.#bytes() <= KEPT_BYTES) break;
       this.drop(oldest);
     }
+  }
+  #bytes() {
+    let bytes = 0;
+    for (const { state } of this.#pages.values()) bytes += state.bytes;
+    return bytes;
+  }
+  /** A page that is gone from the verified list, or has a new key, is not kept any longer. */
+  only(pages: readonly { pageId: string; epoch: string }[]) {
+    for (const [pageId, { state }] of this.#pages)
+      if (!pages.some((page) => page.pageId === pageId && page.epoch === state.objects.epoch))
+        this.drop(pageId);
   }
   /** Hands the state over: whoever takes it closes it. */
   take(pageId: string): RetainedFold | null {
