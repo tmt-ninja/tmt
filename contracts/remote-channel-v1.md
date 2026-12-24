@@ -1067,7 +1067,8 @@ end the caller Session after a committed effect; lost acknowledgment must not be
 Freeze each mutation's identity/input and recover unknown outcomes read-only without automatic
 resend or a replacement operation ID.
 
-Browser management never changes core settings, provider settings, drivers, extension installs or
+Browser management changes Core settings only through the one closed exception in
+[Core settings](#core-settings). It never changes any other core setting, provider settings, drivers, extension installs or
 argv, and never approves, rejects, cancels or releases held operations. `tmt remote approve` and
 held-operation cancellation remain terminal-only. There is no generic config/command endpoint,
 and designation alone cannot widen agent or extension authority; explicit device talk or
@@ -1324,6 +1325,57 @@ proof of permanent grant loss or committed revoke. Expiry, local revoke, re-pair
 retain existing refusal semantics. Designation loss with a still-live grant permits only ordinary
 own-receipt reading. No historical/revoked-key admission, capture-based capability, new nonce
 framework, agent/held-work recovery exception or general recovery route exists.
+
+#### Core settings
+
+Two fixed operations on the same signed `POST /append` channel show Core's settings and change a
+closed list of them. They add no scope, grant, ceremony or generic config or command endpoint.
+
+| Operation            | Exact input                                         | Result                |
+| -------------------- | --------------------------------------------------- | --------------------- |
+| `core.settings.show` | `{}`                                                | Core settings view    |
+| `core.settings.set`  | `{key,seen:scalar,value:scalar\|null}`              | Core settings outcome |
+
+**Who.** Both need a live Session of a `browser` grant for the loopback door's exact origin;
+another device gets `REMOTE_SCOPE_DENIED`. A change also needs the current designated owner browser
+and otherwise refuses with `REMOTE_MANAGEMENT_READ_ONLY`. The designation, the live grant and the
+Session are checked again in the fence that holds while Core writes. Which entry a request came in
+through is decided by the listener that accepted it: the network entry has its own Sessions and no
+application operations, so the designated key is refused there. Host, Origin, headers and cookies
+decide nothing. A loopback connection is not proof of a person at this machine: a browser behind the
+owner's own SSH tunnel also arrives there, which is allowed. The guarantee is that only the browser
+that the owner chose as owner browser can change a setting.
+
+**What.** Remote owns the closed list; Core's catalog cannot extend it:
+`notes.compactionReminder`, `notifications.replyBatchWindowMs`, `notifications.typingQuietMs`,
+`preambleMode`, `preambleEvery`, `pasteEnterDelayMs`, `ui.paneBadge` and `exchange.retentionDays`.
+Any other key refuses with `REMOTE_SCOPE_DENIED` before Core is asked. All other settings are shown only.
+
+A scalar is `true`, `false`, a whole number from 0 to 2^53-1, or a string of 1 to 64 UTF-8 bytes
+without control characters. `seen` is the value that the person saw. `value:null` means back to the
+default. The payload bound is the management bound of 1024 bytes.
+
+**How.** Inside the fence Remote reads `tmt config ls --json`, compares `seen` with the value it
+lists, runs `tmt config set --json --global -- <key> <value>` or
+`tmt config rm --json --global -- <key>`, and reads the list again, all under one Core call deadline.
+Core's own writer validates and publishes; Remote never opens the settings file. The audit row holds
+the operation and the digest of the signed intent, not the key or the value.
+
+The view is exactly `{groups,writable:[key],readOnlyReason:null|"local_cli_required"}`. `groups` is the
+settings payload of [Owner browser reads](#owner-browser-reads). `writable` is the part of the closed
+list that this Core lists; for a browser that is not designated it is empty and the reason is
+`local_cli_required`. It describes the present and authorizes no later effect.
+
+An outcome is one of:
+
+- `{state:"saved",groups}`: Core wrote it; `groups` is what holds now;
+- `{state:"stale",groups}`: the value was no longer the one in `seen`; nothing was written;
+- `{state:"refused",reason:"invalid_value"|"core_refused"|"core_unavailable"}`: nothing was written.
+  Core's message stays on the machine, because it can name a local path;
+- `{state:"unknown"}`: the write may have happened.
+
+There is no held intent and no stored receipt. After `unknown`, or when no answer arrives, the client
+reads `core.settings.show` and shows what holds; it never sends the change again by itself.
 
 #### Remote settings page
 

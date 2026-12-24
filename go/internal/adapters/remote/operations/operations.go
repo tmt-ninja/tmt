@@ -88,6 +88,9 @@ func (o *Operations) Append(ctx context.Context, permit *session.Permit) ([]byte
 	if operation == "capabilities" {
 		return o.capabilities(ctx, permit)
 	}
+	if strings.HasPrefix(operation, "core.settings.") {
+		return o.coreSettings(ctx, permit)
+	}
 	if strings.HasPrefix(operation, "terminalSends.") {
 		return o.terminalSends(ctx, permit)
 	}
@@ -118,6 +121,9 @@ func (o *Operations) capabilities(ctx context.Context, permit *session.Permit) (
 			"remote.devices.rename", "remote.devices.revoke", "remote.devices.talk", "remote.management.operation",
 			"remote.members.list", "remote.members.summary", "remote.members.machines", "remote.members.rename",
 			"remote.members.sending", "remote.members.revoke", "remote.name.set")
+	}
+	if permit.OwnerBrowser() {
+		supported = append(supported, "core.settings.show", "core.settings.set")
 	}
 	type limits struct {
 		InputBytes                     int `json:"inputBytes"`

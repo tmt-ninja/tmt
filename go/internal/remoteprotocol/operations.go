@@ -41,6 +41,10 @@ var Operations = []Operation{
 	{"remote.members.sending", ClassEffect, ""},
 	{"remote.members.revoke", ClassEffect, ""},
 	{"remote.name.set", ClassEffect, ""},
+	// Core's own settings, for the owner browser alone; the operation owner
+	// checks that and its closed list before Core is asked to change one.
+	{"core.settings.show", ClassRead, ""},
+	{"core.settings.set", ClassEffect, ""},
 	{"agents.list", ClassRead, "agents.read"},
 	{"identities.status", ClassRead, "status.read"},
 	{"check", ClassRead, "check.read"},

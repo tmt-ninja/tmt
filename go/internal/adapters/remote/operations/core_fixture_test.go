@@ -162,6 +162,10 @@ func fakeCore(root string, args []string) int {
 	if len(args) == 1 && args[0] == "api" && exists("api-fixtures") {
 		return seededAPI(root, record)
 	}
+	if args[0] == "config" {
+		record(map[string]any{"operation": "config " + args[1], "argv": args})
+		return fakeConfig(root, args, fail)
+	}
 	switch args[0] {
 	case "list", "check", "identity":
 		record(map[string]any{"operation": args[0], "argv": args})

@@ -1,9 +1,15 @@
-package door
+// Package coresettings is what a browser gets to see of Core's settings, and
+// the closed list of those that the owner browser may change.
+package coresettings
 
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 )
+
+// CatalogBytes bounds what Core may print for its settings.
+const CatalogBytes = 256 << 10
 
 type settingChoice struct {
 	Value jsontext.Value `json:"value"`
@@ -41,36 +47,70 @@ type catalogSetting struct {
 	FilePath     string          `json:"filePath,omitempty"`
 }
 
-type browserSetting struct {
+// Setting is one row of Groups.
+type Setting struct {
 	catalogSetting
 	// Invalid stands for Core's `problem`, whose text names a local path.
 	Invalid bool `json:"invalid,omitzero"`
 }
 
-type settingGroup[S any] struct {
+type section[S any] struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Advanced bool   `json:"advanced"`
 	Settings []S    `json:"settings"`
 }
 
-func browserSettings(raw jsontext.Value) ([]settingGroup[browserSetting], bool) {
-	var groups []settingGroup[struct {
+// Groups is Core's settings catalog as a browser gets it.
+type Groups []section[Setting]
+
+// Project reads the groups of `tmt config ls --json`; false when they are not a
+// catalog.
+func Project(raw jsontext.Value) (Groups, bool) {
+	var groups []section[struct {
 		catalogSetting
 		Problem string `json:"problem"`
 	}]
 	if json.Unmarshal(raw, &groups) != nil || len(groups) == 0 {
 		return nil, false
 	}
-	shown := make([]settingGroup[browserSetting], len(groups))
+	shown := make(Groups, len(groups))
 	for i, group := range groups {
-		shown[i] = settingGroup[browserSetting]{ID: group.ID, Title: group.Title, Advanced: group.Advanced, Settings: []browserSetting{}}
+		shown[i] = section[Setting]{ID: group.ID, Title: group.Title, Advanced: group.Advanced, Settings: []Setting{}}
 		for _, setting := range group.Settings {
 			if setting.Key == "" || len(setting.Default) == 0 || len(setting.Value) == 0 {
 				return nil, false
 			}
-			shown[i].Settings = append(shown[i].Settings, browserSetting{setting.catalogSetting, setting.Problem != ""})
+			shown[i].Settings = append(shown[i].Settings, Setting{setting.catalogSetting, setting.Problem != ""})
 		}
 	}
 	return shown, true
+}
+
+// Setting finds one setting by its key.
+func (g Groups) Setting(key string) (Setting, bool) {
+	for _, group := range g {
+		for _, setting := range group.Settings {
+			if setting.Key == key {
+				return setting, true
+			}
+		}
+	}
+	return Setting{}, false
+}
+
+// writable is the closed list of settings that the owner browser may change
+// (contracts/remote-channel-v1.md, Core settings). It belongs to Remote and not
+// to Core's catalog, so a new Core setting never becomes writable by itself.
+var writable = []string{
+	"notes.compactionReminder", "notifications.replyBatchWindowMs", "notifications.typingQuietMs",
+	"preambleMode", "preambleEvery", "pasteEnterDelayMs", "ui.paneBadge", "exchange.retentionDays",
+}
+
+// Writable reports whether key is on the closed list.
+func Writable(key string) bool { return slices.Contains(writable, key) }
+
+// WritableKeys are the keys of the closed list that this Core lists.
+func (g Groups) WritableKeys() []string {
+	return slices.DeleteFunc(slices.Clone(writable), func(key string) bool { _, ok := g.Setting(key); return !ok })
 }

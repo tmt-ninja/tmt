@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/coresettings"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
@@ -18,7 +19,7 @@ const (
 	commandBytes = 2 << 20
 	digestBytes  = 1 << 20
 	limitsBytes  = 512 << 10
-	configBytes  = 256 << 10
+	configBytes  = coresettings.CatalogBytes
 )
 
 // readTarget is one fixed read; the zero value is limits.
@@ -148,7 +149,7 @@ func (t readTarget) answer(out *invoke.Output) []byte {
 	limit := digestBytes
 	if t.config {
 		limit = configBytes
-		groups, ok := browserSettings(report["groups"])
+		groups, ok := coresettings.Project(report["groups"])
 		if !ok {
 			return unavailable("read_failed")
 		}
