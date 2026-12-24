@@ -611,6 +611,72 @@ describe('heavy slots', () => {
     expect(await finish(a)).toBe(0);
   });
 
+  it.each([
+    ['behind the last waiter', [], ['b', 'c', 'a']],
+    ['behind the next one when it is alone in its rank', ['--rank', '1'], ['b', 'a', 'c']],
+  ])('a run that does not get a calm host steps back %s', async (_name, rank, served) => {
+    executable('gate', `[ "$2" != --calm ] || [ ! -f "${root}/busy" ] || exit 1\necho GO`);
+    executable('busy', '');
+    env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '0.2';
+    // All three stand in line before the first of them asks the gate.
+    const first = held('first');
+    await first.saw('started');
+    const log = path.join(root, 'order');
+    const calm = slot('a', ['sh', '-c', `echo a >>"${log}"`], ['--calm', ...rank]);
+    await calm.saw('waiting, 1 ahead');
+    // Whoever is let pass makes the host calm.
+    const next = (seat: string) =>
+      slot(seat, ['sh', '-c', `echo ${seat} >>"${log}"; rm -f "${root}/busy"`]);
+    const b = next('b');
+    await b.saw('waiting, 2 ahead');
+    const c = next('c');
+    await c.saw('waiting, 3 ahead');
+    expect(await finish(first)).toBe(0);
+    for (const run of [calm, b, c]) expect(await run.exit, run.out()).toBe(0);
+    expect(calm.out()).toContain('letting the next run pass');
+    expect(order()).toEqual(['start first', 'end first', ...served]);
+  });
+
+  it('lets others pass a calm run at once during a turn of the heavy line', async () => {
+    executable('gate', `[ "$2" != --calm ] || [ ! -f "${root}/busy" ] || exit 1\necho GO`);
+    const two = await twoHeld();
+    const waiter = heavyHeld('waiter');
+    await waiter.saw('no heavy place free');
+    executable('busy', '');
+    env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '1';
+    env.TMT_BROWSER_SLOT_TURN = '600';
+    const calm = slot('calm', ['true'], ['--calm']);
+    await calm.saw('the heavy line gets a turn (round 1 of 3)');
+    const other = slot('other', ['true']);
+    // The turn lasts 600 s, so only stepping back lets this one run.
+    expect(await other.exit, other.out()).toBe(0);
+    expect(calm.out()).not.toContain('round 2 of 3');
+    rmSync(path.join(root, 'busy'));
+    expect(await calm.exit, calm.out()).toBe(0);
+    for (const run of two) expect(await finish(run)).toBe(0);
+    await waiter.saw('started');
+    expect(await finish(waiter)).toBe(0);
+  });
+
+  it('gives a benchmark a heavy place only when no other job waits', async () => {
+    const [a, b] = await twoHeld();
+    const tree = path.join(root, 'bb5-opus-med', 'go');
+    mkdirSync(tree, { recursive: true });
+    const args = ['--heavy', '--', ...HELD, 'bench', path.join(root, 'order')];
+    const bench = start('bench', script, args, tree);
+    await bench.saw('no heavy place free');
+    const later = heavyHeld('later');
+    await later.saw('no heavy place free');
+    expect(await finish(a)).toBe(0);
+    await later.saw('started');
+    expect(bench.out()).not.toContain('started');
+    expect(await finish(b)).toBe(0);
+    await bench.saw('started');
+    for (const run of [later, bench]) expect(await finish(run)).toBe(0);
+  });
+
   it('refuses a browser run after the third wait, and logs no run', async () => {
     env.TMT_BROWSER_SLOT_GATE_WAIT = '0';
     const two = await twoHeld();

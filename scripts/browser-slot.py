@@ -20,6 +20,8 @@ stopped and the exit code is 76: run it with --heavy instead.
 --rank puts a call before the ones that wait without it: 1 before 2, and 2 before the
 rest, in the order they came within a rank. It stops no running job and skips no gate.
 tmt-infra-lead says which seats use it and until when. The logs name the rank.
+A heavy job started below a benchmark's directory (bb<number>-...) gets a place only
+when no other heavy job waits.
 
 Either kind gets GOMAXPROCS=3 unless one is set, and a call below a process that
 holds a place passes through. Exit 75: no place in time, the command did not run;
@@ -41,8 +43,10 @@ keeps the slot closed while anything its run started is still alive.
 While it waits at that gate no heavy or quick place is given out: the running jobs
 end, the host calms down, the browser runs, and the line goes on in its order.
 After 10 minutes without passing, the lines get a turn of up to 10 minutes, which
-ends early when nothing waits; then the browser run holds them back again. It is
-refused after the third such 10 minutes. It asks the gate during the turns too.
+ends early when nothing waits, and the browser run steps back in its own line: behind
+the last waiter of its rank, or behind the next one if it is alone there. With nobody
+to let pass it stays and asks on. It is refused after the third such 10 minutes.
+During a turn a --calm run lets the others pass at once, for a turn is never calm.
 
 The gate wants load1 below the number of cores, and below 8 with --calm, which a
 run that measures time or smoothness passes. A run that failed after starting at
@@ -92,6 +96,7 @@ BROWSER = re.compile(
 )
 RUNNER = re.compile(r"((playwright(-core)?|@playwright/test)/cli\.js|(^|/)playwright) test( |$)")
 DOORS = ("tmt-remote", "tmt-colab")
+BENCHMARK = re.compile(r"/bb\d+-")
 HIGHEST_PLACE = 4
 BASE_PLACES = ("1", "2")
 EXTRA_PLACES = tuple(str(number) for number in range(3, HIGHEST_PLACE + 1))
@@ -168,19 +173,48 @@ def locked(handle):
         return False
 
 
-def take_ticket(root, record, rank=None):
-    """A new last place in line, or in its rank. The returned handle holds the ticket while it is open."""
-    with mutex(root):
-        counter = root / "sequence"
-        number = int(counter.read_text() if counter.exists() else 0) + 1
-        counter.write_text(str(number))
-        # "!" sorts before every digit, so a ranked ticket stands before the others.
-        path = root / "tickets" / (f"!{rank}-{number:012d}" if rank else f"{number:012d}")
-        handle = open(path, "w+")
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        handle.write(json.dumps(record))
-        handle.flush()
+def rank_prefix(rank):
+    # "!" sorts before every digit, so a ranked ticket stands before the others.
+    return f"!{rank}-" if rank else ""
+
+
+def new_ticket(root, record, prefix):
+    """The returned handle holds the ticket while it is open. Call under the mutex."""
+    counter = root / "sequence"
+    number = int(counter.read_text() if counter.exists() else 0) + 1
+    counter.write_text(str(number))
+    path = root / "tickets" / f"{prefix}{number:012d}"
+    handle = open(path, "w+")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    handle.write(json.dumps(record))
+    handle.flush()
     return path, handle
+
+
+def take_ticket(root, record, prefix=""):
+    """A new last place among the tickets with this prefix."""
+    with mutex(root):
+        return new_ticket(root, record, prefix)
+
+
+def step_back(root, mine, handle, record, rank):
+    """A ticket behind the last waiter of this rank, or behind the next waiter, in place of `mine`."""
+    with mutex(root):
+        others = [path for path in queued(root) if path != mine]
+        if not others:
+            return mine, handle
+        same = [path for path in others if path.name.startswith(rank_prefix(rank) or tuple("0123456789"))]
+        # "+" sorts before every digit: right after that ticket, before the one that follows it.
+        ticket = new_ticket(root, record, f"{(same or others[:1])[-1].name}+")
+        mine.unlink()
+        # A new file, not a new name: the waiters wait for this lock.
+        handle.close()
+    return ticket
+
+
+def others_wait(root, mine):
+    with mutex(root):
+        return any(path != mine for path in queued(root))
 
 
 def holding(entry):
@@ -400,41 +434,47 @@ def jobs_wait():
     return False
 
 
-def gate(calm):
+def gate(calm, root, ticket, rounds):
+    """(whether the host-health gate passed, rounds used); not passed means: let the next run pass."""
     script = os.environ.get("TMT_HOST_HEALTH") or GATE
     if not os.access(script, os.X_OK):
         raise Refused(f"no executable host-health gate at {script}; check TMT_HOST_HEALTH")
     hold = float(os.environ.get("TMT_BROWSER_SLOT_GATE_WAIT", GATE_WAIT_SECONDS))
     turn = float(os.environ.get("TMT_BROWSER_SLOT_TURN", HEAVY_TURN_SECONDS))
-    rounds, turning, until = 1, False, time.time() + hold
-    waiting = None
+    # The turn of the heavy line outlives the run that gave it.
+    turn_end = root / "heavy-turn"
+    waiting = until = None
     try:
         while True:
             options = ["--gate", "--calm"] if calm else ["--gate"]
             result = subprocess.run([script, *options], capture_output=True, text=True, errors="replace")
             verdict = (result.stdout + result.stderr).strip()
             if result.returncode == 0:
-                break
+                say(f"host-health: {verdict}")
+                return True, rounds
             # 1 is the gate's WAIT; anything else is a broken gate and will not clear.
-            over = time.time() >= until
-            if result.returncode != 1 or (over and not turning and rounds == GATE_ROUNDS):
+            over = until is not None and time.time() >= until
+            if result.returncode != 1 or (over and rounds == GATE_ROUNDS):
                 raise Refused(f"the host-health gate refused: {verdict}")
-            if turning and (over or not jobs_wait()):
-                rounds, turning, until = rounds + 1, False, time.time() + hold
-            elif over and not turning:
-                turning, until = True, time.time() + turn
+            if over:
                 say(f"not calm yet: the heavy line gets a turn (round {rounds} of {GATE_ROUNDS})")
-            if not turning:
-                waiting = waiting or hold_back_heavy()
-            elif waiting:
+                write_json(turn_end, time.time() + turn)
+                rounds, until = rounds + 1, None
+                if others_wait(root, ticket):
+                    return False, rounds
+            turning = time.time() < (read_json(turn_end) or 0) and jobs_wait()
+            if turning and waiting:
                 waiting.close()
                 waiting = None
+            elif not turning and not waiting:
+                waiting, until = hold_back_heavy(), time.time() + hold
             say(f"host busy, keeping the place: {verdict}")
             time.sleep(poll(GATE_POLL_SECONDS))
+            if turning and calm and others_wait(root, ticket):
+                return False, rounds
     finally:
         if waiting:
             waiting.close()
-    say(f"host-health: {verdict}")
 
 
 def worktree():
@@ -689,7 +729,9 @@ def acquire(root, command, deadline, quick, rank):
     queue = queue_dir(root / ("quick-queue" if quick else "queue"))
     kind = "quick" if quick else "heavy"
     record = {"pid": os.getpid(), "worktree": os.getcwd(), "command": command}
-    ticket, handle = take_ticket(queue, record, rank)
+    # "~" sorts after every digit: a benchmark stands behind whoever comes.
+    last = not quick and BENCHMARK.search(os.getcwd())
+    ticket, handle = take_ticket(queue, record, "~" if last else rank_prefix(rank))
     try:
         first = lambda entry: f"pid {entry.get('pid')} is next for a {kind} place"
         announced = None
@@ -944,7 +986,7 @@ def main():
         "fingerprint": print_id,
     }
     asked = time.time()
-    ticket, handle = take_ticket(root, record, args.rank)
+    ticket, handle = take_ticket(root, record, rank_prefix(args.rank))
     started = None
 
     def claim():
@@ -954,10 +996,15 @@ def main():
         handle.flush()
 
     try:
-        wait_for_turn(root, ticket, claim=claim)
-        wait_while_paused(root)
-        clear_previous(root)
-        gate(args.calm)
+        passed, rounds = False, 1
+        while not passed:
+            wait_for_turn(root, ticket, claim=claim)
+            wait_while_paused(root)
+            clear_previous(root)
+            passed, rounds = gate(args.calm, root, ticket, rounds)
+            if not passed:
+                say("letting the next run pass")
+                ticket, handle = step_back(root, ticket, handle, record, args.rank)
         rows = processes()
         mine = own_line(rows)
         others = {pid: cmd for pid, _, _, cmd in rows if pid not in mine and is_browser(cmd)}
