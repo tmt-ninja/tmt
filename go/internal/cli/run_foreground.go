@@ -33,6 +33,16 @@ import (
 
 const foregroundStartupBudget = 3 * time.Second
 
+// A computer that is too busy to prove and record a running agent within
+// foregroundStartupBudget gets more tries, further apart and each with more
+// time. Without the record the member counts as not running, while its agent
+// works in the pane (#9066).
+const (
+	foregroundRecordWithin = 5 * time.Minute
+	foregroundRecordBudget = 10 * time.Second
+	foregroundRecordEvery  = time.Second
+)
+
 func (app application) launchForeground(ctx context.Context, root home.Root, store ports.Store,
 	entry bindingEntry, plan runPlan, stdout, stderr io.Writer,
 ) int {
@@ -234,6 +244,16 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	var ownedForeground core.ProcessIncarnation
 	if directChannel || plainDirect || piDirect || intent.Resume != nil && npmLauncher == nil && inspectionErr == nil {
 		owned, _ = observer.ObserveOwnedChild(startup, child.Process)
+		for until := time.Now().Add(foregroundRecordBudget); plainOwned && owned.State == runtime.Unknown &&
+			ctx.Err() == nil && time.Now().Before(until); {
+			// Nothing may wait on the child before it was seen once.
+			again, stop := context.WithDeadline(ctx, until)
+			owned, _ = observer.ObserveOwnedChild(again, child.Process)
+			stop()
+			if owned.State == runtime.Unknown {
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
 		if owned.Incarnation.Valid() && owned.Incarnation.PID == child.Process.Pid {
 			ownedForeground = core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
 		}
@@ -285,8 +305,21 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}()
 	}
 	// An invalid npm shim still runs, without any path to direct admission.
+	// undecided says that the last try ended without an answer: it ran out of
+	// time or met a busy store. Only such a launch is tried again.
+	undecided := (plainOwned || piDirect) && !plan.admissionOff
+	var undecidedErr error
+	recordUntil := time.Now().Add(foregroundRecordWithin)
 observeLaunch:
-	for inspectionErr == nil && startup.Err() == nil && admitted == nil {
+	for inspectionErr == nil && admitted == nil {
+		if startup.Err() != nil {
+			if !undecided || ctx.Err() != nil || !time.Now().Before(recordUntil) {
+				break
+			}
+			cancel()
+			startup, cancel = context.WithTimeout(ctx, foregroundRecordBudget)
+			tick.Reset(foregroundRecordEvery)
+		}
 		select {
 		case waited = <-exited:
 			waitDone = true
@@ -305,9 +338,11 @@ observeLaunch:
 			}
 			probe, probeErr := probeBinding(startup, pane)
 			state, observed := core.EvaluateBinding(*entry.identity, entry.binding, probe)
+			undecided = probeErr != nil
 			if probeErr == nil && state == core.BindingActive && observed.Incarnation != nil &&
 				*observed.Incarnation == *entry.binding.PaneIncarnation {
 				current, err := observer.Observe(startup, child.Process.Pid)
+				undecided = err != nil || current.State == runtime.Unknown
 				if err == nil && current.Match(owned.Incarnation) == runtime.Alive {
 					main = ownedForeground
 				}
@@ -361,6 +396,23 @@ observeLaunch:
 				break
 			}
 			admitted, err = app.admitHookLaunchWithChannel(admitCtx, root, intent, main, thread, plan.channelChoice)
+			if admitted == nil && (piDirect || plainOwned) {
+				if admissionUndecided(err) {
+					undecided, undecidedErr = true, err
+					select {
+					case waited = <-exited:
+						waitDone = true
+						break observeLaunch
+					case <-startup.Done():
+					case <-tick.C:
+					}
+					continue
+				}
+				if undecidedErr != nil {
+					// The write that seemed to fail may have been committed.
+					admitted = recordedLaunch(ctx, store, entry.identity.ID, intent.Owner, main)
+				}
+			}
 			if plan.resume != nil && admitted == nil {
 				admissionFailure = resumeAdmissionFailure(err)
 			}
@@ -376,6 +428,9 @@ observeLaunch:
 	}
 	cancel()
 	tick.Stop()
+	if !waitDone && admitted == nil && admissionFailure == nil && undecidedErr != nil && plan.resume != nil {
+		admissionFailure = resumeAdmissionFailure(undecidedErr)
+	}
 	if !waitDone && admitted == nil && admissionFailure == nil {
 		// Native observes the unreaped child before anything waits on it
 		// (child.observe_runtime, run.rs:868-900), so a command that exits at
@@ -558,6 +613,31 @@ func ownedChildIsForeground(intent hookLaunchIntent, leased, npm bool) bool {
 		return intent.Resume == nil || intent.Expected.Server.Host == "tmux"
 	}
 	return false
+}
+
+// admissionUndecided says that recording a running agent failed for a reason
+// that can pass, not because another command changed the member.
+func admissionUndecided(err error) bool {
+	var typed *core.RequestFailure
+	return err != nil && !errors.As(err, &typed) && !errors.Is(err, errHookLaunchChanged)
+}
+
+// recordedLaunch reads back whether this launch's exact agent is recorded as
+// running.
+func recordedLaunch(ctx context.Context, store ports.Store, id core.IdentityID, owner, child core.ProcessIncarnation) *core.Binding {
+	var current *core.Binding
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		current, err = tx.Bindings().FindByIdentity(id)
+		return err
+	}); err != nil || current == nil {
+		return nil
+	}
+	if session := current.Session; session.RuntimeState == "running" && session.Runtime != nil && *session.Runtime == child &&
+		session.LaunchOwner != nil && *session.LaunchOwner == owner {
+		return current
+	}
+	return nil
 }
 
 func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hookLaunchIntent,
