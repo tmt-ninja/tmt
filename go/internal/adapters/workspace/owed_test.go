@@ -355,7 +355,7 @@ func TestTakingOutWaitsForTheCaptureUnderWay(t *testing.T) {
 func TestARemovalThatIsNotWrittenIsReported(t *testing.T) {
 	w := newOwedWorld(t)
 	w.save(owedServerA, "a", "b")
-	if err := os.WriteFile(w.file("generations.json"), []byte("{"), 0600); err != nil {
+	if err := os.Chmod(w.file("generations.json"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	var kept *TakenOutError

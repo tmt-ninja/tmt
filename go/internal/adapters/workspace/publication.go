@@ -26,6 +26,9 @@ const (
 	hourlyGenerations = 12
 	dailyGenerations  = 7
 	hourMs            = 60 * 60 * 1000
+	// damagedGenerations stay in the index beside them, so that a repaired file
+	// counts again.
+	damagedGenerations = 10
 )
 
 // PublishRecorded commits a new capture to an existing socket store. The
@@ -51,7 +54,7 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 	if err != nil {
 		return false, err
 	}
-	if previous != nil {
+	if previous != nil && !store.damaged() {
 		sameCapture := previous.Snapshot
 		sameCapture.CapturedAtMs, sameCapture.Listed = snapshot.CapturedAtMs, true
 		old, err := EncodeSnapshot(sameCapture)
@@ -64,13 +67,9 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 		}
 	}
 	if catalogue != nil {
-		// Native publish_with (generations.rs :203-211): only a changed
-		// snapshot's publication checks the retained generations and reads
-		// the protected one, so an unchanged capture spends none of its
-		// budget on them.
-		if err := store.verifyRetained(catalogue); err != nil {
-			return false, err
-		}
+		// Only a changed snapshot's publication reads the retained
+		// generations, so an unchanged capture spends none of its budget on them.
+		store.checkRetained(catalogue)
 	}
 	if catalogue == nil {
 		catalogue = &Catalogue{}
@@ -150,9 +149,7 @@ func KeepRecordedNames(ctx context.Context, root home.Root, socket string) error
 		_, err = store.commitCapture(document.Snapshot, &original, nil)
 		return err
 	}
-	if err := store.verifyRetained(catalogue); err != nil {
-		return err
-	}
+	store.checkRetained(catalogue)
 	body, err := EncodeSnapshot(document.Snapshot)
 	if err != nil {
 		return err
@@ -179,7 +176,7 @@ func KeepRecordedNames(ctx context.Context, root home.Root, socket string) error
 	if last := catalogue.Entries[len(catalogue.Entries)-1]; last.ID != entry.ID {
 		return nil // A later save of this socket stays the latest one.
 	}
-	return store.publishFile("latest.json", body, publishReplace)
+	return store.publishLatest(body)
 }
 
 // follow puts a generation right behind the one it completes, with the same
@@ -269,65 +266,62 @@ func (s *publicationStore) commitCatalogue(catalogue *Catalogue) error {
 	if err != nil {
 		return err
 	}
-	return s.publishFile("generations.json", index, publishReplace)
+	if s.damagedIndex || catalogue.Rebuilt {
+		if err := s.setAside(indexFile); err != nil {
+			return err
+		}
+		s.damagedIndex, catalogue.Rebuilt = false, false
+	}
+	return s.publishFile(indexFile, index, publishReplace)
 }
 
-// previous refuses unreadable legacy bytes even when the index is usable. The
-// latest committed generation wins over the legacy projection after a crash.
-// It reads what native read_previous reads (workspace.rs :477-509):
-// latest.json, the index and the latest generation; verifyRetained has the
-// rest, for a publication.
-func (s *publicationStore) previous(socket string) (*Document, *Catalogue, error) {
-	s.socket = socket
-	legacy, err := acquireSnapshot(s.directory, socket, "latest.json")
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, err
+func (s *publicationStore) publishLatest(body []byte) error {
+	if s.damagedLatest {
+		if err := s.setAside(latestFile); err != nil {
+			return err
+		}
+		s.damagedLatest = false
 	}
-	hasLegacy := err == nil
-	catalogue, err := readCatalogue(s.directory)
-	if err != nil {
+	return s.publishFile(latestFile, body, publishReplace)
+}
+
+// previous is the newest saved workspace that can be read: the latest committed
+// generation wins over the legacy projection after a crash. It reads only
+// latest.json, the index and the latest generation, and remembers what is
+// damaged; checkRetained has the rest, for a publication.
+func (s *publicationStore) previous(socket string) (*Document, *Catalogue, error) {
+	return previousDocument(s, func(name string) (Document, error) { return acquireSnapshot(s.directory, socket, name) },
+		func(catalogue *Catalogue, entry Generation) (Document, error) {
+			return acquireGeneration(s.directory, socket, catalogue, entry)
+		})
+}
+
+func previousDocument[D any](s *publicationStore, legacy func(name string) (D, error),
+	generation func(*Catalogue, Generation) (D, error),
+) (previous *D, catalogue *Catalogue, _ error) {
+	latest, err := legacy(latestFile)
+	if err == nil {
+		previous = &latest
+	}
+	s.damagedLatest = err != nil && !errors.Is(err, fs.ErrNotExist)
+	catalogue, err = readCatalogue(s.directory)
+	s.damagedIndex = errors.Is(err, errCatalogue) || catalogue != nil && catalogue.Rebuilt
+	if err != nil && !s.damagedIndex {
 		return nil, nil, err
 	}
 	if catalogue == nil {
-		if hasLegacy {
-			return &legacy, nil, nil
-		}
-		return nil, nil, nil
+		return previous, nil, nil
 	}
-	last := catalogue.Entries[len(catalogue.Entries)-1]
-	document, err := acquireGeneration(s.directory, socket, catalogue, last)
-	return &document, catalogue, err
+	found, damaged := newestReadable(catalogue, func(entry Generation) (D, error) { return generation(catalogue, entry) })
+	if s.damagedNewest = damaged; found != nil {
+		previous = found
+	}
+	return previous, catalogue, nil
 }
 
-// verifyRetained never lets a publication replace a missing or foreign
-// retained generation or forget a damaged pin: every retained file is a
-// private regular file and the protected generation, when it is not the
-// latest one previous has verified, reads back as its index entry.
-func (s *publicationStore) verifyRetained(catalogue *Catalogue) error {
-	if err := s.verifyRetainedFiles(catalogue); err != nil {
-		return err
-	}
-	last := catalogue.Entries[len(catalogue.Entries)-1]
-	if catalogue.Protected != nil && *catalogue.Protected != last.ID {
-		protected, _ := catalogue.Find(*catalogue.Protected)
-		if _, err := acquireGeneration(s.directory, s.socket, catalogue, protected); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *publicationStore) verifyRetainedFiles(catalogue *Catalogue) error {
-	for _, entry := range catalogue.Entries {
-		info, err := s.root.Lstat("auto-" + entry.ID[2:] + ".json")
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() || !privateOwned(info) {
-			return errCatalogue
-		}
-	}
-	return nil
+// damaged says that a save is due although nothing changed.
+func (s *publicationStore) damaged() bool {
+	return s.damagedLatest || s.damagedIndex || s.damagedNewest
 }
 
 func (s *publicationStore) retain(body []byte, capturedAtMs uint64, panes, agents int) (Generation, error) {
@@ -340,10 +334,11 @@ func (s *publicationStore) retain(body []byte, capturedAtMs uint64, panes, agent
 		if readErr != nil {
 			return Generation{}, readErr
 		}
-		if !bytes.Equal(existing, body) {
-			return Generation{}, errCatalogue
+		if err = nil; !bytes.Equal(existing, body) {
+			if err = s.setAside(name); err == nil {
+				err = s.publishFile(name, body, publishImmutable)
+			}
 		}
-		err = nil
 	}
 	return entry, err
 }
@@ -352,7 +347,7 @@ func (s *publicationStore) commitGeneration(catalogue *Catalogue, body []byte, r
 	if err := s.commitCatalogue(catalogue); err != nil {
 		return false, err
 	}
-	if err := s.publishFile("latest.json", body, publishReplace); err != nil {
+	if err := s.publishLatest(body); err != nil {
 		return false, err
 	}
 	if err := s.prune(catalogue, readDigest); err != nil {
@@ -382,7 +377,17 @@ func (c *Catalogue) retain() {
 	if c.Protected != nil {
 		kept[*c.Protected] = true
 	}
-	for _, entry := range c.Entries[max(len(c.Entries)-recentGenerations, 0):] {
+	// A damaged one takes no place from a good one.
+	entries := slices.DeleteFunc(slices.Clone(c.Entries), func(entry Generation) bool { return entry.unreadable })
+	damaged := 0
+	for _, entry := range slices.Backward(c.Entries) {
+		if entry.unreadable && damaged < damagedGenerations &&
+			entry.CapturedAtMs+dailyGenerations*24*hourMs > c.Entries[len(c.Entries)-1].CapturedAtMs {
+			kept[entry.ID] = true
+			damaged++
+		}
+	}
+	for _, entry := range entries[max(len(entries)-recentGenerations, 0):] {
 		kept[entry.ID] = true
 	}
 	for _, rule := range []struct {
@@ -390,8 +395,7 @@ func (c *Catalogue) retain() {
 		count int
 	}{{hourMs, hourlyGenerations}, {24 * hourMs, dailyGenerations}} {
 		fullest := make(map[uint64]Generation)
-		for index := len(c.Entries) - 1; index >= 0; index-- {
-			entry := c.Entries[index]
+		for _, entry := range slices.Backward(entries) {
 			best, seen := fullest[entry.CapturedAtMs/rule.span]
 			if !seen && len(fullest) == rule.count {
 				continue
@@ -443,9 +447,8 @@ type publicationStore struct {
 	directory *os.File
 	root      *os.Root
 	lock      *os.File
-	// socket is the one previous read with; verifyRetained reads the
-	// protected generation under the same check.
-	socket string
+	// What previous could not read. The next save writes it again.
+	damagedLatest, damagedIndex, damagedNewest bool
 }
 
 func ensureWorkspaceStore(root home.Root, key string) error {

@@ -14,7 +14,8 @@ in one process. An event's failed capture leaves the mark too. A mark makes the 
 capture due at once, one time: a hook or clock that answers it and fails does not put it
 back, so the ordinary period applies again. The 200 ms capture budget bounds observing the host, not reading
 the settings, the lock or the previous snapshot. The directory and documents must be owned by the user and
-private; symlinks, malformed documents and uncertain ownership are refused.
+private. An index that is a symlink or not private is refused. A file with damaged content is not used, and
+[stops nothing else](#damaged-files).
 
 The existing snapshot codec remains version 1, bounded to 1 MiB and the existing
 pane limit. It records capture time, the exact socket and native server
@@ -35,13 +36,28 @@ published without replacement; the directory is then synced. Only complete
 immutable bytes may enter the index. The index is staged, file-synced, renamed
 and directory-synced before the complete legacy `latest.json` projection is
 updated and pruning begins. A crash may leave an unreferenced generation or an
-old legacy projection, but the committed index names complete documents. A
-reader does not fall back from an invalid index to uncertain legacy bytes.
+old legacy projection, but the committed index names complete documents.
 Foreign files, symlinks and unverified fragments are preserved.
 
 Canonical recovery content excludes capture time when checking for change. An
 unchanged capture does not replace a generation, index, legacy projection or
 recovery staging file, and preserves their bytes, inodes and timestamps.
+
+## Damaged files
+
+One damaged file stops neither a later save nor a restore, and no readable file is deleted for it.
+
+- A save goes on from the newest generation that can be read. It also saves when nothing changed, if `latest.json`, the index or the
+  newest generation is damaged.
+- A damaged or missing generation keeps its place in the index for a week, at most ten of them, so a repaired file counts again. It takes no
+  place from a readable one in the retention, and the protection moves to a readable one.
+- A damaged `latest.json` or `generations.json` is renamed to `<name>.damaged-<digest>` before the save writes a new one.
+- A damaged index is made again from the generations whose bytes match their name, in the order of their time. The list of
+  owed members decides which one is protected; without that list it is the one with the most agents. Without any readable
+  generation the index stays an error for readers, and a save starts a new one.
+- `ls` lists the usable files and names the others in `damaged` (`file`, `problem` as `unreadable` or `missing`, and
+  `capturedAtMs` and `agents` when the index knows them). A plain restore says when it had to do without the index (`damagedIndexes`). A
+  server of which nothing can be read is a part that failed, never "nothing was saved".
 
 ## Capture triggers and public backstop
 
@@ -178,8 +194,7 @@ index list latest first. Each JSON entry includes `name`, `generation`, `digest`
 generation selector. `ls` and `save` also compare the members of all hosts that TMT records in a pane, and not as ended, with the
 snapshot a plain restore opens on their host. `unsaved` names each one it does not hold: `name`, `host`, `resumable`
 and `reason` (`not_in_snapshot`, `no_snapshot`, `snapshot_unreadable`, `host_not_saved`). It is absent when nobody is
-missing; `unsavedUnknown` says why the comparison failed. Invalid recognized documents fail rather than appearing
-usable. No list or preview captures, initializes or repairs storage; like every
+missing; `unsavedUnknown` says why the comparison failed. No list or preview captures, initializes or repairs storage; like every
 command that opens the TMT store, they first bring an older store to
 the running version, so a restore may be the first command after an upgrade. If the
 store cannot be opened, nothing is restored and the answer says why.
@@ -466,7 +481,7 @@ for a call to another host. A call without an answer in time counts as failed, b
 never repeated in the same restore; the next one finds it by its mark. The wait for started members ends when for 30 seconds
 none of them was newly seen, settled or changed what it waits for.
 
-Only one restore opens something at a time in a data directory; another one opens nothing and returns
+Only one restore opens something at a time in a data directory, from its first host to its last; another one opens nothing and returns
 `WORKSPACE_RESTORE_RUNNING` (exit 1). The first Ctrl-C or SIGTERM finishes the call under way and begins nothing new. The
 report then says what is open and names each member that was not started with its command, the document has `stopped: true`, and the exit
 status is 130. A second one ends the program at once. After either, and after a restore that was killed, a later restore completes the same sessions.

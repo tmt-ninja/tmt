@@ -82,7 +82,7 @@ func TestWorkspacePublicationPreservesProtectedGenerationAcrossRepeatedShrink(t 
 	}
 }
 
-func TestWorkspacePublicationRefusesCorruptProjectionAndKeepsForeignFiles(t *testing.T) {
+func TestWorkspacePublicationReplacesACorruptProjectionAndKeepsForeignFiles(t *testing.T) {
 	root, socket, store := namedFixture(t)
 	snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, 1, 1))
 	if err != nil {
@@ -91,21 +91,18 @@ func TestWorkspacePublicationRefusesCorruptProjectionAndKeepsForeignFiles(t *tes
 	if published, err := PublishRecorded(root, snapshot); !published || err != nil {
 		t.Fatalf("first capture: %t, %v", published, err)
 	}
-	indexPath, latest := filepath.Join(store, "generations.json"), filepath.Join(store, "latest.json")
-	index, err := os.ReadFile(indexPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	latest := filepath.Join(store, "latest.json")
 	if err := os.WriteFile(latest, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	snapshot.Windows[0].Name = "new"
-	if published, err := PublishRecorded(root, snapshot); published || err == nil {
-		t.Fatalf("overwrote malformed legacy projection: %t, %v", published, err)
+	if published, err := PublishRecorded(root, snapshot); !published || err != nil {
+		t.Fatalf("a malformed legacy projection stopped the save: %t, %v", published, err)
 	}
-	if got, err := os.ReadFile(indexPath); err != nil || !bytes.Equal(got, index) {
-		t.Fatalf("failed publication changed index: %v", err)
+	if kept, err := filepath.Glob(latest + setAsideMark + "*"); err != nil || len(kept) != 1 {
+		t.Fatalf("the malformed projection was not kept: %q, %v", kept, err)
 	}
+	snapshot.Windows[0].Name = "newer"
 	if err := os.Remove(latest); err != nil {
 		t.Fatal(err)
 	}

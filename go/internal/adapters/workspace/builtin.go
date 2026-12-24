@@ -94,6 +94,8 @@ type BuiltinDocument struct {
 	baseline *Generation
 	// unreadable is the preferred generation, when this one stands in for it.
 	unreadable *Generation
+	// rebuilt says that the index is damaged.
+	rebuilt bool
 }
 
 func readBuiltinDocument(store *os.File, name string) (BuiltinDocument, error) {
@@ -219,6 +221,7 @@ func acquireBuiltin(root home.Root, selector, expect string) (BuiltinDocument, e
 			document.snapshot, _ = document.snapshot.only(func(id string) bool { return owed.owes(id, false) })
 		}
 	}
+	document.rebuilt = catalogue != nil && catalogue.Rebuilt
 	if catalogue != nil && catalogue.Protected != nil {
 		baseline, _ := catalogue.Find(*catalogue.Protected)
 		if document.unreadable == nil || document.unreadable.ID != baseline.ID {

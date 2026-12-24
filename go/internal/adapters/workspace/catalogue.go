@@ -30,12 +30,17 @@ type Generation struct {
 	Panes        uint16 `json:"panes"`
 	Agents       uint16 `json:"agents"`
 	Shrink       bool   `json:"shrink"`
+	// unreadable says that a save found its file damaged or missing.
+	unreadable bool
 }
 
 // Catalogue keeps durable publication order, including across wall-clock rollback.
 type Catalogue struct {
 	Entries   []Generation
 	Protected *string
+	// Rebuilt says that the index is damaged and that this one was made from
+	// the saved files.
+	Rebuilt bool
 }
 
 // Find selects one committed generation. It never substitutes another generation.
@@ -113,8 +118,8 @@ func acquireDefault[D any](c Catalogue, read func(Generation) (D, error)) (docum
 }
 
 // ReadCatalogue acquires the committed index for an exact socket. Only an
-// absent store or index yields nil, so callers cannot treat an invalid index
-// as permission to fall back to legacy recovery bytes.
+// absent store or index yields nil. A damaged index is made again from the
+// saved files that can be read; without any it is an error.
 func ReadCatalogue(root home.Root, socket string) (*Catalogue, error) {
 	store, err := openSocketStore(root, socket)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -158,14 +163,18 @@ func openWorkspaceDirectory(root home.Root) (*os.File, error) {
 }
 
 func readCatalogue(store *os.File) (*Catalogue, error) {
-	data, err := readPrivateDocument(store, "generations.json", errCatalogue)
+	data, err := readPrivateDocument(store, indexFile, errCatalogue)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return decodeCatalogue(data)
+	catalogue, err := decodeCatalogue(data)
+	if err != nil {
+		return rebuildCatalogue(store)
+	}
+	return catalogue, nil
 }
 
 func readPrivateDocument(store *os.File, name string, invalid error) ([]byte, error) {
@@ -249,7 +258,8 @@ func decodeCatalogue(data []byte) (*Catalogue, error) {
 			return nil, errCatalogue
 		}
 		seen[entry.ID] = struct{}{}
-		catalogue.Entries = append(catalogue.Entries, Generation{entry.ID, *entry.CapturedAtMs, *entry.Panes, *entry.Agents, *entry.Shrink})
+		catalogue.Entries = append(catalogue.Entries, Generation{ID: entry.ID,
+			CapturedAtMs: *entry.CapturedAtMs, Panes: *entry.Panes, Agents: *entry.Agents, Shrink: *entry.Shrink})
 	}
 	if catalogue.Protected != nil {
 		if _, found := seen[*catalogue.Protected]; !found {

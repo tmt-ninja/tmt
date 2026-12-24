@@ -27,9 +27,19 @@ func interruptRestore(ctx context.Context) (context.Context, context.CancelFunc)
 	return ctx, stop
 }
 
+// restoreHeld marks the context of a restore that holds the lock.
+type restoreHeld struct{}
+
 // beginRestore starts the part of a restore that opens something. Every
 // question is answered by then, and only one restore at a time gets here.
+//
+// A restore of several hosts holds the lock for all of them, and its context
+// tells the restore of each host so.
 func beginRestore(ctx context.Context, root home.Root) (context.Context, func(), *output.Failure) {
+	if ctx.Value(restoreHeld{}) != nil {
+		ctx, stop := interruptRestore(ctx)
+		return ctx, stop, nil
+	}
 	release, err := workspace.LockRestore(root)
 	if errors.Is(err, workspace.ErrRestoreRunning) {
 		return nil, nil, bindingFailure("WORKSPACE_RESTORE_RUNNING", "Another restore is still running, and it brings back the same members, so this one opened nothing. "+
@@ -38,6 +48,6 @@ func beginRestore(ctx context.Context, root home.Root) (context.Context, func(),
 	if err != nil {
 		return nil, nil, bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Nothing was restored: "+err.Error(), 1)
 	}
-	ctx, stop := interruptRestore(ctx)
+	ctx, stop := interruptRestore(context.WithValue(ctx, restoreHeld{}, true))
 	return ctx, func() { stop(); release() }, nil
 }

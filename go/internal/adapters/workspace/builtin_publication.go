@@ -85,9 +85,9 @@ func (s *publicationStore) forgetBuiltinMember(id core.IdentityID, nowMs uint64)
 	if err != nil {
 		return false, err
 	}
-	baseline, err := s.builtinBaseline(latest, catalogue)
-	if err != nil || catalogue == nil || catalogue.Protected == nil || baseline == nil {
-		return false, err
+	baseline := s.builtinBaseline(latest, catalogue)
+	if catalogue == nil || catalogue.Protected == nil || baseline == nil {
+		return false, nil
 	}
 	snapshot := baseline.snapshot
 	members := slices.DeleteFunc(slices.Clone(snapshot.Members), func(member BuiltinMember) bool {
@@ -120,47 +120,32 @@ func (s *publicationStore) forgetBuiltinMember(id core.IdentityID, nowMs uint64)
 }
 
 func (s *publicationStore) builtinPrevious() (latest *BuiltinDocument, catalogue *Catalogue, err error) {
-	legacy, err := readBuiltinDocument(s.directory, "latest.json")
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, err
-	}
-	if err == nil {
-		latest = &legacy
-	}
-	catalogue, err = readCatalogue(s.directory)
-	if err != nil || catalogue == nil {
-		return latest, catalogue, err
-	}
-	last := catalogue.Entries[len(catalogue.Entries)-1]
-	document, err := readBuiltinSelection(s.directory, "auto-"+last.ID[2:]+".json", catalogue, &last)
-	if err != nil {
-		return nil, nil, err
-	}
-	return &document, catalogue, nil
+	return previousDocument(s, func(name string) (BuiltinDocument, error) { return readBuiltinDocument(s.directory, name) },
+		func(catalogue *Catalogue, entry Generation) (BuiltinDocument, error) {
+			return readBuiltinSelection(s.directory, entry.file(), catalogue, &entry)
+		})
 }
 
-// builtinBaseline is what native publish_with checks for a publication
-// (generations.rs :203-213): every retained file is a private regular file,
-// and the protected generation reads back as its index entry. The baseline
-// is the protected generation, else the latest; without an index it is the
-// legacy document.
-func (s *publicationStore) builtinBaseline(latest *BuiltinDocument, catalogue *Catalogue) (*BuiltinDocument, error) {
+// builtinBaseline is the protected generation, else the latest; without an
+// index it is the legacy document. A protected one that is damaged gives none:
+// an older one in its place could bring back a member that was stopped since,
+// and the list of owed members holds everybody.
+func (s *publicationStore) builtinBaseline(latest *BuiltinDocument, catalogue *Catalogue) *BuiltinDocument {
 	if catalogue == nil {
-		return latest, nil
+		return latest
 	}
-	if err := s.verifyRetainedFiles(catalogue); err != nil {
-		return nil, err
+	if !s.checkRetained(catalogue) {
+		return nil
 	}
-	last := catalogue.Entries[len(catalogue.Entries)-1]
-	if catalogue.Protected != nil && *catalogue.Protected != last.ID {
-		entry, _ := catalogue.Find(*catalogue.Protected)
-		document, err := readBuiltinSelection(s.directory, "auto-"+entry.ID[2:]+".json", catalogue, &entry)
-		if err != nil {
-			return nil, err
-		}
-		return &document, nil
+	if catalogue.Protected == nil {
+		return latest
 	}
-	return latest, nil
+	entry, _ := catalogue.Find(*catalogue.Protected)
+	document, err := readBuiltinSelection(s.directory, entry.file(), catalogue, &entry)
+	if err != nil {
+		return nil
+	}
+	return &document
 }
 
 func (s *publicationStore) commitBuiltin(snapshot BuiltinSnapshot, previous *BuiltinDocument, catalogue *Catalogue) (bool, error) {
@@ -169,7 +154,7 @@ func (s *publicationStore) commitBuiltin(snapshot BuiltinSnapshot, previous *Bui
 	if err != nil {
 		return false, err
 	}
-	if previous != nil {
+	if previous != nil && !s.damaged() {
 		sameTime := previous.snapshot
 		sameTime.CapturedAtMs, sameTime.Listed = snapshot.CapturedAtMs, true
 		old, err := EncodeBuiltin(sameTime)
@@ -184,10 +169,7 @@ func (s *publicationStore) commitBuiltin(snapshot BuiltinSnapshot, previous *Bui
 	// Only a changed snapshot's publication checks the retained
 	// generations and reads the baseline (native publish_with), so an
 	// unchanged capture spends none of its budget on them.
-	protected, err := s.builtinBaseline(previous, catalogue)
-	if err != nil {
-		return false, err
-	}
+	protected := s.builtinBaseline(previous, catalogue)
 	if catalogue == nil {
 		catalogue = &Catalogue{}
 		if previous != nil {
@@ -212,7 +194,7 @@ func (s *publicationStore) commitBuiltin(snapshot BuiltinSnapshot, previous *Bui
 		return false, err
 	}
 	owed, _, _ := loadOwed(s.directory, catalogue, builtinOwed)
-	catalogue.appendJudged(entry, shrink)
+	catalogue.appendJudged(entry, shrink || protected == nil && owed.misses(seen))
 	published, err := s.commitGeneration(catalogue, body, func(name string) (string, error) {
 		document, err := readBuiltinDocument(s.directory, name)
 		return document.entry.Digest, err

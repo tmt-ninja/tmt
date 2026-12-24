@@ -27,6 +27,9 @@ type Document struct {
 	RequiresConfirmation bool
 	// Unreadable is the preferred generation, when this one stands in for it.
 	Unreadable *Generation
+	// IndexRebuilt says that the index is damaged, so the saved files alone
+	// led to this one.
+	IndexRebuilt bool
 	// Rest says that this holds only windows of members that the opened
 	// generation lacks. They join the session of their name.
 	Rest bool
@@ -207,6 +210,7 @@ func acquireSnapshot(store *os.File, socket, filename string) (Document, error) 
 }
 
 func setBaseline(document *Document, catalogue *Catalogue, confirmed bool) {
+	document.IndexRebuilt = catalogue != nil && catalogue.Rebuilt
 	if catalogue == nil || catalogue.Protected == nil {
 		return
 	}

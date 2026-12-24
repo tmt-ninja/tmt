@@ -180,11 +180,15 @@ func TestAcquirePinsNativeBytesAndProtectedShrinkSelection(t *testing.T) {
 		t.Fatalf("changed exact generation bytes: %v", err)
 	}
 	write("generations.json", []byte(`{"version":1,"protected":null,"entries":[]}`))
-	if _, err := Acquire(root, socket, "", ""); !errors.Is(err, errCatalogue) {
-		t.Fatalf("invalid committed index fell back to valid legacy bytes: %v", err)
+	found, err := Acquire(root, socket, "", "")
+	if err != nil || !found.IndexRebuilt || found.Digest != richID[2:] {
+		t.Fatalf("an invalid index hid the good file: %+v, %v", found, err)
 	}
-	if _, err := Inventory(root, socket); !errors.Is(err, errCatalogue) {
-		t.Fatalf("inventory fell back from invalid committed index: %v", err)
+	if err := os.Remove(filepath.Join(store, "auto-"+richID[2:]+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Acquire(root, socket, "", ""); !errors.Is(err, errCatalogue) {
+		t.Fatalf("without a good file the invalid index fell back to legacy bytes: %v", err)
 	}
 }
 

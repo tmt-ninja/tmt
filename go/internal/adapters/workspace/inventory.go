@@ -27,7 +27,8 @@ type SnapshotEntry struct {
 }
 
 // Inventory reads one exact socket's recovery entries in reverse publication
-// order, followed by named entries. Every entry is decoded and verified.
+// order, followed by named entries. Every entry is decoded and verified; a
+// damaged one is left out, and DamagedFiles names it.
 func Inventory(root home.Root, socket string) ([]SnapshotEntry, error) {
 	store, err := openSocketStore(root, socket)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -65,27 +66,21 @@ func inventoryStore(store *os.File, read func(string, *Catalogue, *Generation) (
 	if catalogue != nil {
 		for index := len(catalogue.Entries) - 1; index >= 0; index-- {
 			entry := &catalogue.Entries[index]
-			doc, err := read("auto-"+entry.ID[2:]+".json", catalogue, entry)
+			doc, err := read(entry.file(), catalogue, entry)
 			if err != nil {
-				return nil, err
+				continue // DamagedFiles names it.
 			}
 			result = append(result, doc)
 		}
 	} else {
-		doc, err := read("latest.json", nil, nil)
-		if err == nil {
+		if doc, err := read(latestFile, nil, nil); err == nil {
 			result = append(result, doc)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
 		}
 	}
 	for _, name := range names {
 		doc, err := read("saved-"+name+".json", nil, nil)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // A concurrent removal is equivalent to absence.
-		}
 		if err != nil {
-			return nil, err
+			continue // Removed meanwhile, or DamagedFiles names it.
 		}
 		doc.Name = &name
 		result = append(result, doc)
@@ -160,27 +155,32 @@ func RecordedSockets(root home.Root) []string {
 	return result
 }
 
+// recordedSocket reads the server's socket from any saved file, so that damage
+// to the index or to another file does not hide the server.
 func recordedSocket(directory *os.File, key string) string {
 	store, err := openPrivateDirectory(directory, key)
 	if err != nil {
 		return ""
 	}
 	defer store.Close()
-	catalogue, err := readCatalogue(store)
-	var doc Document
-	if err == nil && catalogue != nil {
-		// Any generation names the socket, so a bad file does not hide the server.
+	names := []string{}
+	if catalogue, err := readCatalogue(store); err == nil && catalogue != nil {
 		for _, entry := range slices.Backward(catalogue.Entries) {
-			if doc, err = acquireGeneration(store, "", catalogue, entry); err == nil {
-				break
+			names = append(names, entry.file())
+		}
+	}
+	names = append(names, latestFile)
+	found := func(names []string) string {
+		for _, name := range names {
+			if doc, err := acquireSnapshot(store, "", name); err == nil && digestHex([]byte(doc.Snapshot.Server.Socket)) == key {
+				return doc.Snapshot.Server.Socket
 			}
 		}
-	} else if err == nil {
-		doc, err = acquireSnapshot(store, "", "latest.json")
-	}
-	socket := doc.Snapshot.Server.Socket
-	if err != nil || digestHex([]byte(socket)) != key {
 		return ""
 	}
-	return socket
+	if socket := found(names); socket != "" {
+		return socket
+	}
+	all, _ := storeNames(store)
+	return found(slices.DeleteFunc(all, func(name string) bool { return !strings.HasPrefix(name, "auto-") }))
 }
