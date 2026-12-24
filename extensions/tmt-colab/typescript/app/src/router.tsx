@@ -4090,7 +4090,8 @@ function OpenPage({
             recoveryRequired && !archived ? (
               <>
                 <span data-mark>◐</span>
-                {blockPage ? text.reconnectingKept : text.reconnecting}
+                {/* Beside the machine's name there is room for the short words only (#8762). */}
+                {blockPage && !transport.elsewhere ? text.reconnectingKept : text.reconnecting}
               </>
             ) : undefined
           }
