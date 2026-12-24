@@ -223,11 +223,13 @@ started too; the result names them (`endedBefore`) with the command that takes t
 So the newest generation opens first, with one exception. When it lacks an owed member and comes from another run of the
 tmux server than the protected one, as after a crash, the protected one opens first: it holds the plain windows and the
 board of the whole team, and from any other generation only the windows with owed members open. A member that both hold
-opens in its place of the protected one. Windows without a member that only the newest generation holds then stay closed.
-The end of the restore says how many, and of which generation (`windowsNotOpened`: `host`, `socket`, `generation`,
-`capturedAtMs`, `windows`). That generation is not kept for it: the captures that
-follow a restore can prune it at once. To know that a window was already brought back, a capture records the saved pane that a
-restore opened a pane for (`standsFor`), which older releases ignore. About a generation of such a release nothing is said.
+opens in its place of the protected one. Windows without a member that only the newest generation holds open last, in the live session of their name. The restore reads
+them before it opens anything, because the captures that follow it can prune that generation at once. One that is open already, or
+that an earlier restore opened, does not open again; in another host than tmux none opens. When a restore ends before they are open, its last line is
+the command that opens that whole generation by its ID, as a later plain restore may not know them any more. A window with a plain pane beside a
+member who opens elsewhere stays closed, and the end of the restore says how many, and of which generation (`windowsNotOpened`:
+`host`, `socket`, `generation`, `capturedAtMs`, `windows`). To know that a window was already brought back, a capture records the saved pane that a
+restore opened a pane for (`standsFor`), which older releases ignore. From a generation of such a release no such window opens.
 
 When the file of that choice cannot be read, the
 next readable generation with agents stands in for it and a restore without options says so. If no generation has agent annotations,

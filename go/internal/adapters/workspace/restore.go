@@ -120,7 +120,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 		revival = prepareRevival(snapshot, records, executable)
 		skipRunningMembers(ctx, revival, records, running)
-		if r.document.Rest {
+		if r.document.Rest && r.document.PlainOf == "" {
 			// A window without anybody to start would only be an empty shell.
 			snapshot, _ = snapshot.only(func(id string) bool {
 				return slices.ContainsFunc(revival, func(row preparedRevival) bool {
@@ -148,6 +148,9 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 			fresh[session.Name] = *session.Fresh
 		}
 		live = append(live, row)
+	}
+	if r.document.PlainOf != "" {
+		snapshot = snapshot.notOpenYet(host.Process() == snapshot.Server.Process, host.Marked)
 	}
 	sessions, err := planRestoreSessions(snapshot, live, host.Process() == snapshot.Server.Process, r.document.Rest)
 	if err != nil {

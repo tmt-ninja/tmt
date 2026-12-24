@@ -39,7 +39,7 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 
 		var ended []string
 		withoutAgent := func() bool { return false } // the member stopped last is named, with its way back
-		left := 0                                    // plain windows of the new team that only its own save holds
+		left := 0                                    // windows that stay closed
 		restore := func() []string {
 			t.Helper()
 			var restored restoredEverybody
@@ -79,14 +79,18 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 		if !slices.Equal(ended, team.members[8:21]) {
 			t.Fatalf("ended before the last save: %v, want the two closed sessions", ended)
 		}
-		if left != 1 {
-			t.Fatalf("%d plain windows are named as not opened, want the first window of the new session", left)
+		// Only the newest save has the new session's first window, a plain one.
+		fresh := func() int {
+			return len(strings.Fields(w.tmuxTrim("list-windows", "-t", "=fresh:", "-F", "#{window_id}")))
+		}
+		if left != 0 || fresh() != 7 {
+			t.Fatalf("%d windows stay closed and the new session has %d, want its first one and six members", left, fresh())
 		}
 		if running := team.live(); len(running) != len(want) || running[unbound] != "" || running[stopped] != "" {
 			t.Fatalf("running after the restore: %v", running)
 		}
-		if again := restore(); len(again) != 0 || len(team.live()) != len(want) {
-			t.Fatalf("the second restore started %v; running %v", again, team.live())
+		if again := restore(); len(again) != 0 || len(team.live()) != len(want) || fresh() != 7 {
+			t.Fatalf("the second restore started %v; running %v; the new session has %d windows", again, team.live(), fresh())
 		}
 
 		// A person stops one, and its pane goes on as a shell (#9129).

@@ -427,11 +427,26 @@ func TestPlainWindowsAreThoseThatNothingBringsBack(t *testing.T) {
 	// Window 0 was opened for a pane of the older save; a has a new window.
 	newest.Panes[0].StandsFor = restoredFrom(older.Server, "%0")
 	piece, _ := newest.only(func(id string) bool { return id == "c" })
-	left, some := plainWindows(newest, []Snapshot{older, piece})
-	if !some || !left.consistent() || len(left.Panes) != 2 || left.Panes[0].ID != "%2" || left.Panes[1].ID != "%4" {
-		t.Fatalf("the windows left = %t %+v", some, left.Panes)
+	left, mixed := plainWindows(newest, []Snapshot{older, piece})
+	if mixed != 0 || !left.consistent() || len(left.Panes) != 2 || left.Panes[0].ID != "%2" || left.Panes[1].ID != "%4" {
+		t.Fatalf("the windows left = %d %+v", mixed, left.Panes)
 	}
-	if left, some := plainWindows(newest, []Snapshot{older, newest}); some {
-		t.Fatalf("nothing is left, but got %+v", left.Panes)
+	if left, mixed := plainWindows(newest, []Snapshot{older, newest}); mixed != 0 || len(left.Panes) != 0 {
+		t.Fatalf("nothing is left, but got %d %+v", mixed, left.Panes)
+	}
+
+	// The next restore finds the one that an interrupted one opened already.
+	opened := func(mark string) bool { return mark == restoredFrom(newest.Server, "%2") }
+	if again := left.notOpenYet(false, opened); len(again.Panes) != 1 || again.Panes[0].ID != "%4" {
+		t.Fatalf("the windows not open yet = %+v", again.Panes)
+	}
+	if again := left.notOpenYet(true, opened); len(again.Panes) != 0 {
+		t.Fatalf("the server that has them still runs, but these open again: %+v", again.Panes)
+	}
+
+	// A plain pane in the window of a member who opens elsewhere stays closed.
+	newest.Panes[2].Window = newest.Panes[1].Window
+	if left, mixed := plainWindows(newest, []Snapshot{older, piece}); mixed != 1 || len(left.Panes) != 1 {
+		t.Fatalf("the windows left = %d %+v", mixed, left.Panes)
 	}
 }

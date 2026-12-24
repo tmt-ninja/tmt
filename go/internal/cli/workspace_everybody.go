@@ -58,6 +58,9 @@ func hostOrigin(host, socket string) string {
 	return host
 }
 
+// plain says that this part holds only windows without a member.
+func (p restorePart) plain() bool { return p.source.Document.PlainOf != "" }
+
 func (p restorePart) savedAt() uint64 { return p.source.Document.Snapshot.CapturedAtMs }
 
 // everybody is what a restore without options opens: for the built-in host and
@@ -66,7 +69,7 @@ type everybody struct {
 	parts []restorePart
 	// later are saved tmux servers that this restore only names.
 	later []restorePart
-	// notOpened are plain windows that only the newest workspace of a server has.
+	// notOpened are windows with a plain pane that stay closed.
 	notOpened []*workspace.WindowsNotOpened
 	// noAgents says that a snapshot was found but none holds a member.
 	noAgents bool
@@ -135,8 +138,12 @@ func (e *everybody) withRest(root home.Root) {
 		parts = append(parts, part)
 		if part.failure == nil {
 			more := workspace.Rest(root, part.source)
-			if left := workspace.NotOpened(root, part.source, more); left != nil {
+			plain, left := workspace.PlainWindows(root, part.source, more)
+			if left != nil {
 				found.notOpened = append(found.notOpened, left)
+			}
+			if plain != nil {
+				more = append(more, *plain)
 			}
 			for _, rest := range more {
 				parts = append(parts, restorePart{source: rest, note: workspace.StoreNote{Seen: part.note.Seen}})
@@ -151,12 +158,18 @@ func (e *everybody) withRest(root home.Root) {
 			}
 			return -1
 		}
+		if a.plain() != b.plain() {
+			if a.plain() {
+				return 1
+			}
+			return -1
+		}
 		return cmp.Compare(b.savedAt(), a.savedAt())
 	})
 	claimed := make(map[string]bool)
 	kept := parts[:0]
 	for _, part := range parts {
-		if part.failure != nil {
+		if part.failure != nil || part.plain() {
 			kept = append(kept, part)
 			continue
 		}
@@ -494,7 +507,7 @@ func (m endedMember) line() string {
 func (e everybody) notOpenedText() string {
 	var text strings.Builder
 	for _, left := range e.notOpened {
-		fmt.Fprintf(&text, "Not opened: %s without a member, which only the workspace saved %s had (%s).\n",
+		fmt.Fprintf(&text, "Not opened: %s with a plain pane beside a member, which only the workspace saved %s had (%s). The member opens elsewhere.\n",
 			counted(left.Windows, "window", "windows"), savedAge(left.CapturedAtMs), left.Generation)
 	}
 	return text.String()
@@ -592,8 +605,23 @@ func (r everybodyReport) Human(w io.Writer) error {
 	if r.stopped {
 		text.WriteString(restoreStoppedText)
 	}
+	text.WriteString(r.plainAgainText())
 	_, err := io.WriteString(w, text.String())
 	return err
+}
+
+// plainAgainText is for windows without a member that this restore did not open:
+// the next save can take their place, and then a plain restore no longer knows
+// them. The command opens that whole workspace, so a person decides on it.
+func (r everybodyReport) plainAgainText() string {
+	var text strings.Builder
+	for i, part := range r.parts {
+		if part.plain() && r.reports[i].ExitStatus() != 0 {
+			fmt.Fprintf(&text, "%s without a member did not open. To open the whole workspace that has them, run %s workspace restore %s --socket %s\n",
+				counted(len(part.source.Document.Snapshot.Windows), "window", "windows"), flavor.Binary, part.source.Document.PlainOf, core.CommandWord(part.source.Socket))
+		}
+	}
+	return text.String()
 }
 
 // notOpenedDocument is a saved tmux server that this restore only names.
@@ -681,6 +709,10 @@ func (d joinedDocument) MarshalJSON() ([]byte, error) {
 // restoreEverybody opens each part in its own host, or all of them in target.
 // One part that is refused does not stop the others.
 func (app application) restoreEverybody(ctx context.Context, root home.Root, inv invocation, found everybody, target *templateHost, progress func(name, message string)) output.Report {
+	if target != nil && target.name != "tmux" {
+		// Another host opens members only.
+		found.parts = slices.DeleteFunc(slices.Clone(found.parts), func(part restorePart) bool { return part.plain() })
+	}
 	report := everybodyReport{parts: found.parts, found: found}
 	whole := context.WithoutCancel(ctx)
 	// One lock over all hosts: between two of them another restore could begin.
@@ -784,6 +816,11 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 	fmt.Fprintln(out, "Saved members:")
 	for i := range found.parts {
 		part := &found.parts[i]
+		if part.plain() {
+			fmt.Fprintf(out, "  %s, saved %s: %s without a member, if not open yet\n", part.origin(), savedAge(part.savedAt()),
+				counted(len(part.source.Document.Snapshot.Windows), "window", "windows"))
+			continue
+		}
 		var plan workspace.Plan
 		if part.failure == nil {
 			var err error

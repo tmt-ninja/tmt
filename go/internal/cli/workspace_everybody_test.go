@@ -7,6 +7,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 // Every member that TMT knows and that does not run is named with a way back,
@@ -99,5 +100,27 @@ func TestMissingMembersAreNeverSilent(t *testing.T) {
 	}
 	if text := othersText(others); !strings.Contains(text, "Rex (rex)") || !strings.Contains(text, "In no pane now, and without a recorded conversation: Unlearned. To start one anew, run "+flavor.Binary+" resume --new <name>") {
 		t.Fatalf("the text does not name them:\n%s", text)
+	}
+}
+
+// Windows without a member that did not open are lost with the next saves, so
+// the last line opens their workspace by its ID.
+func TestARestoreThatEndsEarlyNamesTheWorkspaceOfItsPlainWindows(t *testing.T) {
+	plain := restorePart{source: workspace.Source{Host: "tmux", Socket: "/tmp/a socket", Document: workspace.Document{
+		PlainOf: "g:abc", Snapshot: workspace.Snapshot{Windows: []workspace.SnapshotWindow{{}, {}}}}}}
+	report := everybodyReport{parts: []restorePart{plain}, stopped: true,
+		reports: []output.Report{bindingFailure("WORKSPACE_RESTORE_STOPPED", "stopped", restoreStopped)}}
+	var text strings.Builder
+	if err := report.Human(&text); err != nil {
+		t.Fatal(err)
+	}
+	want := "2 windows without a member did not open. To open the whole workspace that has them, run " + flavor.Binary + " workspace restore g:abc --socket '/tmp/a socket'\n"
+	if !strings.HasSuffix(text.String(), want) {
+		t.Fatalf("the last line is not the command:\n%s", text.String())
+	}
+	report.stopped, report.reports = false, []output.Report{workspaceRestoreReport{}}
+	text.Reset()
+	if err := report.Human(&text); err != nil || strings.Contains(text.String(), "g:abc") {
+		t.Fatalf("windows that opened are named: %v\n%s", err, text.String())
 	}
 }
