@@ -57,7 +57,7 @@ async function countDraws(page: Page) {
           );
           page = now;
         }
-        if (fiber.tag === 0 && props && block?.id && 'pointer' in props && 'tree' in props) {
+        if (fiber.tag === 0 && props && block?.id && 'pointer' in props && 'state' in props) {
           there.add(block.id);
           if (seen.get(block.id) !== props) {
             (log.draws[block.id] ??= []).push(seen.has(block.id) ? changed : ['first']);
@@ -185,5 +185,90 @@ test('a tab switch draws each block once', async () => {
       return: once,
       'second return': once,
     });
+  });
+});
+
+// #9184: a key drew every block of the page five times, so a key on a long page showed late.
+test('typing in a block, and an agent writing in one, draw that block alone', async () => {
+  test.setTimeout(180_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'owner', { talk: true });
+    const { TMT_AGENT: _, ...person } = world.env();
+    const colab = async (...args: string[]) =>
+      JSON.parse(
+        (await promisify(execFile)(world.binaries.colab, [...args, '--json'], { env: person }))
+          .stdout,
+      );
+    const { pageId, path } = await colab('page', 'create', '--title', 'Long', '--no-open');
+    const add = async (type: string, ...more: string[]) =>
+      (await colab('block', 'insert', pageId, '--type', type, ...more)).blockIds[0] as string;
+    const typed = await add('paragraph', '--text', 'Typed here');
+    const written = await add('paragraph', '--text', 'Written by an agent');
+    const card = await add('card', '--props', '{"title":"A card"}');
+    const others = {
+      heading: await add('heading', '--props', '{"level":2}', '--text', 'A part'),
+      paragraph: await add('paragraph', '--text', 'A line'),
+      list: await add('list', '--props', '{"style":"number"}', '--text', 'First'),
+      todo: await add('todo', '--text', 'A task'),
+      table: await add(
+        'table',
+        '--props',
+        '{"columns":[{"id":"c1","name":"Name"},{"id":"c2","name":"State"}]}',
+      ),
+      card,
+      'in the card': await add('paragraph', '--parent', card, '--text', 'Inside'),
+    };
+    const page = await owner.context.newPage();
+    await countDraws(page);
+    await page.goto(new URL(path, door.origin).href);
+    await expect(page.locator(`[data-block-id="${others['in the card']}"]`)).toBeVisible();
+    await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
+    const block = page.locator(`[data-block-id="${typed}"]`);
+    await block.click();
+    await page.keyboard.press('End');
+    await page.mouse.move(2, 2);
+    await settled(page);
+    const drawn = async (act: () => Promise<void>) => {
+      await page.evaluate(() => {
+        (window as unknown as { blockDraws: { draws: Draws } }).blockDraws.draws = {};
+      });
+      await act();
+      const now = await settled(page);
+      return {
+        typed: !!now[typed],
+        written: !!now[written],
+        others: Object.entries(others).flatMap(([name, id]) =>
+          now[id] ? [`${name} ${now[id].length}`] : [],
+        ),
+      };
+    };
+    expect(
+      await drawn(async () => {
+        for (const letter of ' abc') {
+          await page.keyboard.type(letter);
+          // Long enough for each letter to go out and come back on its own.
+          await expect
+            .poll(async () => JSON.stringify(await colab('page', 'read', pageId)))
+            .toContain(((await block.textContent()) ?? '').trim());
+        }
+      }),
+    ).toEqual({ typed: true, written: false, others: [] });
+    await expect(block).toContainText('Typed here abc');
+    expect(
+      await drawn(async () => {
+        await colab(
+          'block',
+          'text',
+          pageId,
+          written,
+          '--find',
+          'by an agent',
+          '--replace',
+          'again',
+        );
+        await expect(page.locator(`[data-block-id="${written}"]`)).toContainText('Written again');
+      }),
+    ).toEqual({ typed: false, written: true, others: [] });
   });
 });
