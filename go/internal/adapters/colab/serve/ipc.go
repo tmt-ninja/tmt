@@ -487,7 +487,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 			s.nameEdit(ctx, base, req.Agent)
 		}
 		s.announceUpdates(ctx, m, updates, base.Devices[s.local.ID], false)
-		s.combineOwnTail(ctx, m.PageID)
+		s.combineTails(ctx, m.PageID)
 	}
 	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
 }
@@ -624,33 +624,36 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	return ack, nil
 }
 
-// combineOwnTail is best effort: the write is already durable, and the next
+// combineTails is best effort: the write is already durable, and the next
 // write tries again. Open pages are told which checkpoints it stored.
-func (s *Server) combineOwnTail(ctx context.Context, page string) {
+func (s *Server) combineTails(ctx context.Context, page string) {
 	s.combineLocal(ctx, page)()
 }
 
 // combineLocal stores what is due and returns its announcement, for a caller
 // that announces its own write first.
-func (s *Server) combineLocal(ctx context.Context, page string) func() {
+func (s *Server) combineLocal(ctx context.Context, id string) func() {
 	nothing := func() {}
-	v, err := s.owner.Read(ctx, page)
+	v, err := s.owner.Read(ctx, id)
 	if err != nil {
 		return nothing
 	}
-	if !v.TailDue(s.local) {
-		s.rememberHTML(page, v)
+	if len(v.DueTails(s.local)) == 0 {
+		s.rememberHTML(id, v)
 		return nothing
 	}
 	v, _, purged, err := s.purgeDeleted(ctx, v)
 	if err != nil {
 		return purged
 	}
-	combined, err := s.owner.CombineOwnTail(ctx, v, s.local)
+	var stored []colabstore.Envelope
+	_, _ = s.owner.CombineTails(ctx, v, s.local, v.DueTails(s.local), func(stream string, _ int, after *page.View) {
+		stored = append(stored, after.Cut(stream)...)
+	})
 	return func() {
 		purged()
-		if err == nil && combined {
-			s.announceCheckpoints(ctx, page, s.local.ID)
+		for _, cp := range stored {
+			s.notifyCheckpoint(ctx, cp)
 		}
 	}
 }

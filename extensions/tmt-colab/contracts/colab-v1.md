@@ -2143,7 +2143,7 @@ followed again in that process, and the difference is reported without any conte
   its author and stays also if the command then fails. While another process holds the lock the command
   waits or is refused as any write is. If the page store or its key cannot be opened, the command names
   the cause and leaves both files as they are.
-- **A full page** is combined once, as `page compact` does, to make room for what was typed.
+- **A full page** is combined once, as for [any other write](#decoder-isolation-compaction-and-limits), to make room for what was typed.
 
 #### A tab on its page
 
@@ -2470,9 +2470,13 @@ pair atomically prunes both covered prefixes and superseded unpinned checkpoints
 After a prune commits, the local Store best-effort returns up to 64 free SQLite pages
 to disk with incremental vacuum; reclaim failure never fails or rolls back the write.
 
-Every edit the serve commits combines its own tail once that is due: a CLI write or an HTML save
-before its receipt, any other browser edit after it. Typing without a pause therefore does not fill
-the page's limit of recent changes. The serve also cleans idle pages, one page a minute at most and
+Every edit the serve commits, and every update it takes from another device, combines the tails
+that are due: a CLI write or an HTML save before its receipt, any other browser edit or update after
+it. The tail of each owner device is due from 50 changes or 1 MiB, and all of them together from 100
+changes or 2 MiB, whether the page's history is shared or not; another device's tail is combined by an
+[owner fold](#owner-fold-3983). Writing without a pause, from any number of owner devices, therefore
+does not fill the page's limit of recent changes. A write that still meets that limit, of whatever
+kind, has every owner device's tail combined once and goes on. The serve also cleans idle pages, one page a minute at most and
 without requiring an object channel. A page is idle after five minutes with no write, or after an hour while it holds an
 unreleased edit lock. The visit reads the page and prepares its changes on a decoder of its own with
 no lock held. The serving path's locks cover only each commit, whose equality guard and publication
@@ -8668,8 +8672,8 @@ its own to combine, naming `tmt colab page compact`.
 
 The numbers are the write path's own: the tail count and bytes `admit_deltas` refuses at, and the
 gzipped state `admit_gzip` refuses at. A refusal caused by the tail (`COLAB_CAPACITY`: more than
-200 changes or 4 MiB since the checkpoints) names `tmt colab page compact <page>` before the
-export-and-recreate way out; one caused by the source size or the gzipped state does not, because
+200 changes or 4 MiB since the checkpoints) comes only after combining could not make room, and
+names `tmt colab page compact <page>` before the export-and-recreate way out; one caused by the source size or the gzipped state does not, because
 combining changes does not make those smaller.
 
 `tmt colab page compact <page> [--json]` combines the root-local device's own stream, then folds the

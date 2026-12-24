@@ -102,7 +102,7 @@ func TestDiscardHistoryKeepsAPageOfBlocks(t *testing.T) {
 	}
 }
 
-func TestCombineOwnTailWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
+func TestCombiningWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	page := id(7)
@@ -118,14 +118,15 @@ func TestCombineOwnTailWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
 		f.commit(t, job, colabstore.New)
 	}
 	edit(0)
-	if combined, err := f.CombineOwnTail(ctx, read(), f.local); err != nil || combined {
-		t.Fatal("combined below the trigger", combined, err)
+	if due := read().DueTails(f.local); len(due) > 0 {
+		t.Fatal("due below the trigger", due)
 	}
 	edit(1)
 	before := read()
-	combined, err := f.CombineOwnTail(ctx, before, f.local)
-	if err != nil || !combined {
-		t.Fatal("past 1 MiB not combined", err)
+	combined := 0
+	_, err := f.CombineTails(ctx, before, f.local, before.DueTails(f.local), func(string, int, *View) { combined++ })
+	if err != nil || combined != 1 {
+		t.Fatal("past 1 MiB not combined", combined, err)
 	}
 	after := read()
 	used, err := after.Usage(f.local.ID)

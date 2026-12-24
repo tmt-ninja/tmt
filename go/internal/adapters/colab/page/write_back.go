@@ -79,9 +79,9 @@ func (o *Owner) WriteBack(ctx context.Context, page string) error {
 	roomy := false
 	for try := 0; ; try++ {
 		err := o.writeBack(ctx, page)
-		if errors.Is(err, colabstore.ErrCapacity) && !roomy {
+		if errors.Is(err, ErrCompressedCapacity) && !roomy {
 			roomy = true
-			if err = o.makeRoom(ctx, page, errors.Is(err, ErrCompressedCapacity)); err == nil {
+			if err = o.shorten(ctx, page); err == nil {
 				continue
 			}
 		}
@@ -96,14 +96,11 @@ func (o *Owner) WriteBack(ctx context.Context, page string) error {
 	}
 }
 
-// makeRoom shortens what space.db keeps of a page, as a command's write does.
-func (o *Owner) makeRoom(ctx context.Context, page string, history bool) error {
+// shorten discards the history that space.db keeps of a page, as a command's
+// write does.
+func (o *Owner) shorten(ctx context.Context, page string) error {
 	v, err := o.readStored(ctx, page)
 	if err != nil {
-		return err
-	}
-	if !history {
-		_, err = o.Compact(ctx, v, o.Pages.Writer, o.Pages.Writer.ID)
 		return err
 	}
 	err = o.DiscardHistory(ctx, v, o.Pages.Writer, uint64(time.Now().UnixMilli()))
@@ -153,6 +150,9 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 	p, err := o.PrepareContent(ctx, v, o.Pages.Writer, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: Object{
 		"kind": "content", "action": "page.write-back", "body": Object{"html": newest.HTML, "meta": newest.Meta, "blocks": newest.Blocks},
 	}})
+	if errors.Is(err, colabstore.ErrConflict) {
+		return errMoved
+	}
 	if err != nil {
 		return err
 	}

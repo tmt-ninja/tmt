@@ -670,3 +670,23 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** `answer-unconfirmed.spec.ts`, and "an answer the serve never took is not called
   answered" in `acceptance/discussion.spec.ts`.
 - **Origin:** #8921
+
+### QA-051 Edit a page as an agent after many changes in a browser
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Open one page in a paired browser. Make 300 changes in it: comments, replies and answers, and
+     some typing.
+  2. Run `tmt colab show PAGE --json` and look at `usage.updates`.
+  3. As an agent, lock the page, edit it, and release the lock.
+  4. In the browser, reload and compare the comments with the ones that were made.
+- **Expected:** In step 2 fewer than 100 changes wait, of the 200 that a page can hold. Step 3 works
+  the first time and never says `COLAB_CAPACITY`. No comment is missing or doubled.
+- **Reproduce:** On a version without the fix, 200 changes made in a browser lock the page for agents:
+  every lock and edit is refused. `TestAPageThatAnotherDeviceWritesStaysBelowItsLimit` in
+  `go/internal/adapters/colab/serve` fails there.
+- **Verify:** 3 rounds out of 3, one of them on a page that other people can open.
+- **Automated by:** the same test, with 300 comments from a second device of the owner, and
+  `TestAWriteToAFullPageMakesRoomAndGoesOn` for a page that was already full.
+- **Origin:** #8976

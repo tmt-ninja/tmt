@@ -2,8 +2,10 @@ package page
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -74,7 +76,7 @@ func (o *Owner) CommitPurge(ctx context.Context, p *Publication) error {
 // content stores far more than it shows. Otherwise again is when the next
 // deleted block passes its retention, or 0.
 func (o *Owner) CleanupDue(ctx context.Context, v *View, w Writer, now uint64) (due bool, again uint64) {
-	if v.TailDue(w) {
+	if len(v.DueTails(w)) > 0 {
 		return true, 0
 	}
 	if ok, err := o.canCollect(ctx, v, w); err != nil || !ok {
@@ -249,12 +251,10 @@ const (
 	combineBytes   = 1 << 20
 )
 
-// TailDue reports whether this writer's updates since its last checkpoint
-// pass the trigger.
-func (v *View) TailDue(w Writer) bool {
-	updates, bytes := 0, 0
-	for ns, parts := range v.streams[w.ID] {
-		if _, ok := v.snapshot.Streams[w.ID].Checkpoints[ns]; ok && len(parts) > 0 {
+// tail counts one stream's updates since its last checkpoint, and their bytes.
+func (v *View) tail(stream string) (updates, bytes int) {
+	for ns, parts := range v.streams[stream] {
+		if _, ok := v.snapshot.Streams[stream].Checkpoints[ns]; ok && len(parts) > 0 {
 			parts = parts[1:]
 		}
 		updates += len(parts)
@@ -262,15 +262,137 @@ func (v *View) TailDue(w Writer) bool {
 			bytes += len(part)
 		}
 	}
-	return updates >= combineUpdates || bytes >= combineBytes
+	return updates, bytes
 }
 
-// CombineOwnTail combines this writer's own updates into a checkpoint once
-// its tail is due. It reports whether it combined.
-func (o *Owner) CombineOwnTail(ctx context.Context, v *View, w Writer) (bool, error) {
-	if !v.TailDue(w) {
-		return false, nil
+// combinable lists the streams with updates that this writer may combine: its
+// own first, then those of the owner's other devices.
+func (v *View) combinable(w Writer) []string {
+	var streams []string
+	for _, id := range slices.Sorted(maps.Keys(v.streams)) {
+		st := v.snapshot.Streams[id]
+		if st == nil || len(st.Updates) == 0 || id != w.ID && (!v.ownerDevice(id) || v.snapshot.Revoked[id]) {
+			continue
+		}
+		if id == w.ID {
+			streams = slices.Insert(streams, 0, id)
+		} else {
+			streams = append(streams, id)
+		}
 	}
-	n, err := o.Compact(ctx, v, w, w.ID)
-	return n > 0, err
+	return streams
+}
+
+// DueTails lists the streams to combine now: each that passes the trigger, or
+// all of them once together they hold twice as much. The page's limit counts
+// every device's updates, so many short tails fill it as one long one does.
+func (v *View) DueTails(w Writer) []string {
+	streams := v.combinable(w)
+	var due []string
+	all, allBytes := 0, 0
+	for _, id := range streams {
+		updates, bytes := v.tail(id)
+		all, allBytes = all+updates, allBytes+bytes
+		if updates >= combineUpdates || bytes >= combineBytes {
+			due = append(due, id)
+		}
+	}
+	if all >= 2*combineUpdates || allBytes >= 2*combineBytes {
+		return streams
+	}
+	return due
+}
+
+// CombineTails combines each of the streams and returns the page as it is
+// then. One that cannot be combined does not keep the others from it. each
+// hears of a combined stream with the page after it, as space.db has it: a
+// write-back may be what asks for room.
+func (o *Owner) CombineTails(ctx context.Context, v *View, w Writer, streams []string, each func(stream string, merged int, after *View)) (*View, error) {
+	var failed error
+	for _, id := range streams {
+		merged, err := o.Compact(ctx, v, w, id)
+		if err != nil {
+			failed = cmp.Or(failed, err)
+			continue
+		}
+		if merged == 0 {
+			continue
+		}
+		after, err := o.readStored(ctx, v.snapshot.Authority.Page)
+		if err != nil {
+			return v, err
+		}
+		v = after
+		each(id, merged, v)
+	}
+	return v, failed
+}
+
+// Cut returns the checkpoints that cover a combined stream.
+func (v *View) Cut(stream string) []colabstore.Envelope {
+	st := v.snapshot.Streams[stream]
+	if st == nil {
+		return nil
+	}
+	var cut []colabstore.Envelope
+	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+		if cp, ok := st.Checkpoints[ns]; ok {
+			cut = append(cut, cp)
+		}
+	}
+	return cut
+}
+
+// withRoom prepares a write, and once more on the combined page when the page
+// holds too many changes for it. Combining keeps what the page says, so the
+// caller's decision about v stands. A page that says something else by then is
+// refused.
+func (o *Owner) withRoom(ctx context.Context, v *View, w Writer, prepare func(*View) (*Publication, error)) (*Publication, error) {
+	p, full := prepare(v)
+	if !errors.Is(full, errTailFull) {
+		return p, full
+	}
+	roomy, err := o.makeRoom(ctx, v, w)
+	if err != nil {
+		return nil, err
+	}
+	if roomy == nil {
+		return nil, full
+	}
+	return prepare(roomy)
+}
+
+// makeRoom returns the combined page, or nil when nothing could be combined.
+func (o *Owner) makeRoom(ctx context.Context, v *View, w Writer) (*View, error) {
+	page := v.snapshot.Authority.Page
+	next := v
+	if o.Room != nil {
+		if o.Room(ctx, page) != nil {
+			return nil, nil
+		}
+		var err error
+		if next, err = o.readStored(ctx, page); err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		next, err = o.CombineTails(ctx, v, w, v.combinable(w), func(stream string, _ int, after *View) {
+			if o.Folded != nil {
+				for _, cp := range after.Cut(stream) {
+					o.Folded(cp)
+				}
+			}
+		})
+		// Without the others, what could be combined may be enough.
+		if errors.Is(err, colabstore.ErrConflict) {
+			return nil, err
+		}
+	}
+	if next.Revision == v.Revision {
+		return nil, nil
+	}
+	if !reflect.DeepEqual(next.Content, v.Content) || !reflect.DeepEqual(next.Own, v.Own) {
+		return nil, colabstore.ErrConflict
+	}
+	return next, nil
 }
