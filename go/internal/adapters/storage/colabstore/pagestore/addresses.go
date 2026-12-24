@@ -115,8 +115,8 @@ func (s *Store) Publish(ctx context.Context, p *colabpage.Page, at uint64, parts
 }
 
 // EndAddresses ends an address, every one of a page, or with both an address if
-// it is one of this page. Once it returns no
-// change can be stored through them. It returns the ones it ended.
+// it is one of this page. Once it returns no change can be stored through them.
+// It returns the ones it ended.
 func (s *Store) EndAddresses(ctx context.Context, id, page string, now uint64) (ended []string, err error) {
 	if !s.addresses.Load() {
 		return nil, colabpage.ErrDenied
