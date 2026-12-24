@@ -33,7 +33,7 @@
     ],
     "passes_on": [
       "de3d112967 for switch",
-      "6fb4e7a41d (#8958) for all but sentence-t"
+      "5b66cabdf5 (#8958) for all but sentence-t"
     ],
     "by": "qa-claude; no build is known to fail switch here"
   },
