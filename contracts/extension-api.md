@@ -2081,7 +2081,8 @@ and keep no names, limits or texts of their own. `config show --json` is unchang
   that has something else where an object of settings belongs (`"notifications": 5`), fails
   both commands with `CONFIG_ERROR`. The message names the file and the place to edit.
   `service` and `theme` are the exception: their settings are listed with a `problem`, and
-  `config rm` of one of them removes the wrong value (`"theme": "dark"`) as a whole.
+  `config rm` of one of them removes the wrong value (`"theme": "dark"`) as a whole. Its
+  answer shows what was removed: `{"ok":true,"removed":{"theme":"dark"}}`.
 - `inactive` says why the setting has no effect now, and `caution` what a change cannot undo.
 - `editable: false` comes with a `reason`; a client shows such a setting and does not offer
   to change it. `command` turns a switch over; for any other setting it sets the present

@@ -203,8 +203,16 @@ func TestGlobalResetRemovesADamagedContainer(t *testing.T) {
 			t.Fatalf("%s has no problem", key)
 		}
 	}
-	run(0, "config", "rm", "service.mode", "--global")
-	run(0, "config", "rm", "theme.base", "--global")
+	if reply := run(0, "config", "rm", "service.mode", "--global"); reply != `{"ok":true,"removed":{"service":5}}`+"\n" {
+		t.Fatalf("the reset hides what it removed: %s", reply)
+	}
+	var stdout, stderr bytes.Buffer
+	if got := (application{}).run(context.Background(), []string{"config", "rm", "theme.base", "--global"}, &stdout, &stderr); got != 0 || !strings.Contains(stdout.String(), `Removed the whole wrong value of theme: "dark"`) {
+		t.Fatalf("exit %d, stdout %q, stderr %q", got, &stdout, &stderr)
+	}
+	if reply := run(0, "config", "rm", "theme.base", "--global"); reply != `{"ok":true}`+"\n" {
+		t.Fatalf("a reset without a wrong value: %s", reply)
+	}
 	document = list()
 	for _, key := range []string{"service.mode", "theme.base"} {
 		if entry := document.entry(t, key); entry.Problem != "" || entry.Set {
