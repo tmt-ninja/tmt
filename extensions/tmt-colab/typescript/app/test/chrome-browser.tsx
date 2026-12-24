@@ -77,14 +77,11 @@ export async function mount(screen: Screen, failure: RecoveryFailure = 'uncertai
     const state: ReaderState =
       screen === 'reader'
         ? { kind: 'ready', view: { title: 'Release notes', source } }
-        : {
-            kind: screen.slice('reader-'.length) as
-              | 'opening'
-              | 'invalid'
-              | 'older'
-              | 'ended'
-              | 'failed',
-          };
+        : screen === 'reader-failed'
+          ? { kind: 'failed', retry: () => {} }
+          : {
+              kind: screen.slice('reader-'.length) as 'opening' | 'invalid' | 'older' | 'ended',
+            };
     root.render(<ReaderApp state={state} />);
   } else if (screen.startsWith('mounted-')) {
     const state = screen === 'mounted-opening' ? 'loading' : 'failed';

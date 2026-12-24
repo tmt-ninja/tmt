@@ -148,12 +148,33 @@ describe('reader session owner key', () => {
       new URL('http://localhost/r/x/'),
       () => {},
       () => {},
+      (retry) => away(retry),
     );
+  const away = vi.fn<(retry: () => void) => void>();
   const realFetch = globalThis.fetch;
   afterEach(() => vi.stubGlobal('fetch', realFetch));
   it('ends access when the door presents a key other than the link’s root', async () => {
     vi.stubGlobal('fetch', door(hex(v.linkSigningPublic)));
     await expect(open()).rejects.toThrow('Access ended');
+    expect(away).not.toHaveBeenCalled();
+  });
+  it('offers another try while the page cannot be reached, and ends only when access does', async () => {
+    const answers = [
+      () => new Response('{"code":"CAPACITY"}', { status: 503 }),
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => new Response('{"code":"DENIED"}', { status: 403 }),
+    ];
+    const requests = vi.fn(async () => answers.shift()!());
+    vi.stubGlobal('fetch', requests);
+    const opened = open().catch((error: Error) => error.message);
+    for (const tries of [1, 2]) {
+      await vi.waitFor(() => expect(away).toHaveBeenCalledTimes(tries));
+      // Nothing is asked again until the person does.
+      expect(requests).toHaveBeenCalledTimes(tries);
+      away.mock.lastCall![0]();
+    }
+    expect(await opened).toBe('Access ended');
+    expect(away).toHaveBeenCalledTimes(2);
   });
 });
 

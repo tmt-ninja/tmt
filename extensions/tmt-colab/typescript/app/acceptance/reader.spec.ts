@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
+import { openReaderLink, restartColab, pairBrowser, startDoor } from './harness/browser.js';
 import { text as copy } from '../src/strings.js';
 import { patchArgs, createPage, freePort, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -358,6 +358,48 @@ test('reader link: opens unpaired, shows live edits read-only, and ends on Reset
     });
     // The replacement link is a new identity with its own devices; the old ones stay revoked.
     expect(deviceRows(world)).toBe(baseline + 4);
+  });
+});
+
+// #8835: the link has left the address bar, so a reload cannot open it again. While the serve cannot
+// take a reader or is away, the page keeps the link and offers another try.
+test('a shared page that cannot be reached says so and opens on another try', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const created = createPage(world, 'Unreachable', '<h1 id="text">Shared text</h1>');
+    colab(world, ['share', 'mode', created.pageId, 'link', '--yes']);
+    const { readerPath } = colab(world, ['share', 'link', 'add', created.pageId, '--yes']);
+    const { page } = await openReaderLink(
+      world,
+      door,
+      readerPath as string,
+      'reader-unreachable',
+      // The serve's own answer when 64 readers are open.
+      async (page) => {
+        await page.route(
+          '**/api/readers/challenge',
+          (route) => route.fulfill({ status: 503, json: { code: 'CAPACITY' } }),
+          { times: 1 },
+        );
+      },
+    );
+    const card = page.getByRole('heading', { name: copy.readerFailedTitle, level: 2 });
+    const again = page.getByRole('button', { name: copy.guest.again, exact: true });
+    const shared = page.frameLocator('iframe').locator('#text');
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(copy.readerFailed)).toBeVisible();
+    await again.click();
+    await expect(shared).toHaveText('Shared text', { timeout: 30_000 });
+
+    // The computer goes away for longer than the page tries by itself.
+    await restartColab(world, door, async () => {
+      await expect(card).toBeVisible({ timeout: 90_000 });
+      await again.click();
+      await expect(card).toBeVisible({ timeout: 90_000 });
+    });
+    await again.click();
+    await expect(shared).toHaveText('Shared text', { timeout: 30_000 });
   });
 });
 

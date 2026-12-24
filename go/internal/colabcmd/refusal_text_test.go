@@ -145,6 +145,15 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	refuse("COLAB_PAGE_NOT_FOUND", "tmt colab ls", "delete", "W-99")
 	refuse("COLAB_CONFIRMATION_REQUIRED", "tmt colab delete "+id+" --yes", "delete", id)
 
+	other := run("page", "create", "--title", "Other", "--no-open")["pageId"].(string)
+	refuse("COLAB_BLOCK_NOT_FOUND", "tmt colab block ls "+other, "block", "move", other, block)
+	refuse("COLAB_BLOCK_NOT_FOUND", "tmt colab block ls "+other, "block", "text", other, block, "--find", "a", "--replace", "b")
+	refuse("COLAB_ERROR", "a file in a folder that is there", "block", "get", id, block, "--write-text", "/no/such/file")
+	refuse("COLAB_LINK_REFUSED", "tmt colab ls lists the pages", "subpage", "attach", id, "W-99")
+	refuse("COLAB_ERROR", "tmt colab share link ls "+id, "share", "link", "remove", id, newID())
+	refuse("COLAB_INPUT_INVALID", "There is no file /no/such/file", "attachment", "attach", id, "/no/such/file")
+	refuse("COLAB_INPUT_INVALID", "Give the file itself", "attachment", "attach", id, t.TempDir())
+
 	// An archived page: the same command again changes nothing, a write names the way back.
 	run("archive", id)
 	if again := run("archive", id); again["changed"] != false {
@@ -153,6 +162,12 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	refuse("COLAB_PAGE_ARCHIVED", "tmt colab unarchive "+id, "block", "insert", id, "--type", "paragraph", "--text", "a")
 	refuse("COLAB_PAGE_ARCHIVED", "tmt colab unarchive "+id, "share", "mode", id, "link", "--yes")
 	refuse("COLAB_PAGE_ARCHIVED", "tmt colab unarchive "+id, "pin", id)
+	// The sub-page is refused before a page is made that has no place.
+	pages := len(run("page", "ls")["pages"].([]any))
+	refuse("COLAB_PAGE_ARCHIVED", "tmt colab unarchive "+id, "subpage", "create", id, "--title", "Child")
+	if now := len(run("page", "ls")["pages"].([]any)); now != pages {
+		t.Fatalf("%d pages, want %d", now, pages)
+	}
 }
 
 // A space with pages that lost its key is not called an empty one.

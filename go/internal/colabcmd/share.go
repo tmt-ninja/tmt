@@ -339,7 +339,7 @@ func (c *command) shareLink(ctx context.Context, args []string, flags map[string
 			grants := snap.Authority.PagePrincipals("link")
 			index := slices.IndexFunc(grants, func(g colabmodel.PagePrincipal) bool { return g.ID == link })
 			if index < 0 || grants[index].Revoked && (!frozen || expected >= snap.Authority.Head.Revision) {
-				return fmt.Errorf("%w: link %s is not a live link of page %s", colabstore.ErrInvalid, link, id)
+				return says(colabstore.ErrInvalid, "The page has no link %q that still works, so nothing was changed. tmt colab share link ls PAGE lists its links.", link)
 			}
 			pages, role = grants[index].Pages, grants[index].Role
 		}

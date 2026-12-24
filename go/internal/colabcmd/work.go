@@ -344,7 +344,7 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 			}
 			full, err := resolvePage(ctx, o, named)
 			if err != nil {
-				return fmt.Errorf("%w: %s is not a page of this space, or cannot be read now", serve.ErrLinkRefused, named)
+				return says(serve.ErrLinkRefused, "%q is not a page of this space, or it cannot be read now, so nothing was changed. tmt colab ls lists the pages.", named)
 			}
 			resolved[name] = full
 		}
@@ -377,6 +377,15 @@ func (c *command) createSubpage(ctx context.Context, parent, title string, html 
 	}
 	// Refuse what the attach would refuse before a page exists.
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		for _, row := range catalog.Pages {
+			if row.ID == parent && row.Archived {
+				return page.ErrArchived
+			}
+		}
 		ok, err := serve.CanAttach(ctx, o, parent, newID(), true)
 		if err == nil && !ok {
 			err = serve.ErrLinkRefused
@@ -403,7 +412,8 @@ func (c *command) createSubpage(ctx context.Context, parent, title string, html 
 	err = c.structured(ctx, parent, "", "work", "subpage.attach", object{"pageId": req.Page}, object{})
 	c.out = out
 	if err != nil {
-		return fmt.Errorf("%w The page %s was created; finish with: tmt colab subpage attach %s %s", err, req.Page, parent, req.Page)
+		_, why := c.refusal([]string{"subpage", "attach", parent, req.Page}, err)
+		return says(err, "%s The page %s was created; finish with: tmt colab subpage attach %s %s", why, req.Page, parent, req.Page)
 	}
 	result := object{}
 	if err := json.Unmarshal(receipt.Bytes(), &result); err != nil {
