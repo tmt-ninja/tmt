@@ -1113,9 +1113,10 @@ export class Connection {
   }
 
   /** The reader leaves the page: the connection ends, and its applied state goes to the caller, who
-   * closes it. Nothing where the state is not whole, by the same rule as after a lost connection. */
+   * closes it. Nothing where the state is not whole, by the same rule as after a lost connection.
+   * A state this connection went on from, and has not touched yet, goes back as it came. */
   leave(): RetainedFold | null {
-    const state = this.#stopped ? null : this.#applied();
+    const state = this.#stopped ? null : (this.#resume ?? this.#applied());
     if (state) this.#retain = undefined;
     this.#left = state !== null;
     this.close();

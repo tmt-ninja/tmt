@@ -393,6 +393,38 @@ it.each(['whole', 'still working', 'never complete', 'already lost'] as const)(
   },
 );
 
+it('gives back the state it was opened with when the reader leaves before it could go on (#9038)', async () => {
+  const { connection, socket } = await open(false, undefined, { retain: vi.fn() });
+  provenance.cursors = [
+    {
+      streamId: author,
+      namespace: 'content',
+      seq: '4',
+      envelopeHash: encodeBinary(new Uint8Array(32)),
+    },
+  ];
+  await connection.run(async () => {});
+  const left = connection.leave()!;
+  expect(left.fold).toBe(connection.fold);
+  socket.close();
+  closedFolds.mockClear();
+  const back = new Connection(
+    connection.admission,
+    new URL('https://example.test/colab/'),
+    'private',
+    vi.fn(),
+    vi.fn(),
+    undefined,
+    false,
+    undefined,
+    undefined,
+    { resume: left, retain: vi.fn() },
+  );
+  back.ready.catch(() => {});
+  expect(back.leave()).toBe(left);
+  expect(closedFolds).not.toHaveBeenCalled();
+});
+
 function broadcast(chains = true) {
   return {
     ...scope,

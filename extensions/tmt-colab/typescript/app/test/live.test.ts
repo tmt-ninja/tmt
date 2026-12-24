@@ -530,9 +530,39 @@ it('goes on from the state of a page left before, and leaves its own behind (#88
   const second = open();
   await second.snapshot();
   expect(connections[1]!.reconnectOptions?.resume).toBe(left);
+  Object.assign(connections[1]!, { leave: () => null });
+  // Left again before the connection took it: the state waits for the next return.
+  second.close();
+  kept.keep(pageId, left);
+  open().close();
+  expect(kept.take(pageId)).toBe(left);
+  expect(close).not.toHaveBeenCalled();
+  // Left while the connection was still going on from it: the same, and its decoder stays open.
+  kept.keep(pageId, left);
+  let refuse = (_error: Error) => {};
+  connectionPlans.push({
+    ready: new Promise((_, reject) => (refuse = reject)),
+    constructed() {},
+    closed() {},
+  });
+  const early = open();
+  const reading = early.snapshot().catch(() => {});
+  await vi.waitFor(() => expect(connections).toHaveLength(3));
+  Object.assign(connections[2]!, {
+    leave: () => {
+      refuse(new Error('Page closed'));
+      return left;
+    },
+  });
+  early.close();
+  await reading;
+  expect(kept.take(pageId)).toBe(left);
+  expect(close).not.toHaveBeenCalled();
+  const third = open();
+  await third.snapshot();
   // A page that ended in an error leaves nothing.
   const leave = vi.fn(state);
-  Object.assign(connections[1]!, { leave });
+  Object.assign(connections.at(-1)!, { leave });
   connections[1]!.failed(new Error('STALE_EPOCH'));
   second.close();
   expect(leave).not.toHaveBeenCalled();

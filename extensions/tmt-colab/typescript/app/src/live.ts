@@ -178,10 +178,12 @@ export class Live implements PageBinding {
     this.#retainedFold?.fold.close();
     this.#retainedFold = null;
   }
-  /** A page that is left while it is live and whole keeps its state for the way back. */
+  /** A page that is left keeps its whole state for the way back, also when it is left before it
+   * could go on from the state it was opened with. */
   #keep() {
-    if (!this.kept || this.#error || this.#opening?.pending) return;
-    const state = this.#connection?.leave();
+    if (!this.kept || this.#error) return this.#discardFold();
+    const state = this.#retainedFold ?? this.#connection?.leave();
+    this.#retainedFold = null;
     if (state) this.kept.keep(this.page.pageId, state);
   }
   #opening: LiveOpen | null = null;
@@ -836,7 +838,8 @@ export class Live implements PageBinding {
         c = connect(a, resume);
         await c.ready;
       } catch (error) {
-        if (resume && this.#retainedFold !== resume) resume.fold.close();
+        // A page that was left has given its state away already.
+        if (resume && this.#retainedFold !== resume && !this.#closed) resume.fold.close();
         if (!resume || !(error instanceof ResumeRejected)) throw error;
         requireValue(this.#owns(open));
         c = connect(await admission());
@@ -1880,7 +1883,6 @@ export class Live implements PageBinding {
   close() {
     if (this.#closed) return;
     this.#closed = true;
-    this.#discardFold();
     this.#keep();
     this.#workFactsRequest?.abort();
     clearTimeout(this.#workFactsTimer);

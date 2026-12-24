@@ -9,7 +9,7 @@ test.afterEach(disposeActiveWorlds);
 
 // #8815: the tabs keep the state of the pages left last. A return reads only what changed, shows
 // a change made meanwhile, and starts over when the page has a new key.
-test('a return to a tab goes on from what the window had, and shows what changed', async () => {
+test('a return to a tab goes on from what the window had, and shows what changed and what was typed', async () => {
   test.setTimeout(150_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -62,6 +62,18 @@ test('a return to a tab goes on from what the window had, and shows what changed
     await expect(blocks.filter({ hasText: 'The first plan' })).toBeVisible();
     expect(known).toHaveLength(3);
     expect(known[2]).toBeGreaterThan(0);
+
+    // Typed, and left in the same moment: the words are stored, and the return shows them.
+    const typed = blocks.filter({ hasText: 'The first plan' });
+    await typed.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(', and more');
+    await leave();
+    await go(plan.pageId);
+    await expect(blocks.filter({ hasText: 'The first plan, and more' })).toBeVisible();
+    await expect
+      .poll(async () => JSON.stringify(await colab('page', 'read', plan.pageId)))
+      .toContain('The first plan, and more');
 
     // Removing a share link gives the page a new key: nothing of the old state is used.
     await leave();
