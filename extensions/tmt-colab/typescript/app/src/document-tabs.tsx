@@ -11,6 +11,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
+import { noteSeenBlocks } from './zz-trial.js';
 import { useRouter, useRouterState } from '@tanstack/react-router';
 import { BrowserDocumentTabs, type BrowserDocumentTab } from '@tmt/browser-ui/document-tabs';
 import '@tmt/browser-ui/document-tabs.css';
@@ -77,7 +78,10 @@ export function useDocumentTabs(
     const ends = [
       router.subscribe('onBeforeLoad', ({ fromLocation, pathChanged }) => {
         const id = pathChanged && openPageId(fromLocation?.pathname);
-        if (id) depths.current.set(id, window.scrollY);
+        if (id) {
+          depths.current.set(id, window.scrollY);
+          noteSeenBlocks(id);
+        }
       }),
       // The router has placed the new page by now, in this same task.
       router.subscribe('onRendered', ({ toLocation }) => {

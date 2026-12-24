@@ -14,10 +14,12 @@ import { sectionProgress } from './section-view.js';
 import {
   Component,
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -31,7 +33,8 @@ import {
   BrowserIconAction,
   BrowserNotice,
 } from '@tmt/browser-ui/react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
+import { seenBlocks, trial } from './zz-trial.js';
 import { isTopic, topicMembers } from './topics.js';
 import { Copy, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
@@ -200,6 +203,7 @@ function RecoveryNotice({
   );
 }
 export interface StructuredPageProps {
+  pageId?: string;
   restored?: readonly RecoveryDraft[];
   onRestore?(draft: RecoveryDraft): void;
   onForget?(draft: RecoveryDraft): void;
@@ -628,15 +632,14 @@ export function StructuredPage(props: StructuredPageProps) {
     if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
   }, [anchors, props.tree]);
   const [commentTooltipHost, setCommentTooltipHost] = useState<HTMLDivElement | null>(null);
-  const pointer: Pointer = {
-    hovered,
-    drag,
-    startDrag: start,
-    wasDrag,
-    focus,
-    commentTooltipHost,
-  };
-  const act = (action: BlockMenuAction, id: string) => {
+  const pointer = useMemo<Pointer>(
+    () => ({ hovered, drag, startDrag: start, wasDrag, focus, commentTooltipHost }),
+    [hovered, drag, start, wasDrag, focus, commentTooltipHost],
+  );
+  const shown = useRef(props);
+  shown.current = props;
+  const act = useCallback((action: BlockMenuAction, id: string) => {
+    const props = shown.current;
     if (action !== 'comment') {
       props.onAction?.(action, id);
       return;
@@ -646,7 +649,9 @@ export function StructuredPage(props: StructuredPageProps) {
     if (!node || !record || props.drafts?.has(id) || !props.onAnnotateBlock) return;
     props.onCloseBlockMenu?.();
     props.onAnnotateBlock(record.text?.trim() || undefined, node, true);
-  };
+  }, []);
+  const page = useMemo(() => ({ ...props, onAction: act }), [props, act]);
+  const drawn = useFirstScreen(props);
   const narrow = useNarrow();
   return (
     <>
@@ -765,7 +770,13 @@ export function StructuredPage(props: StructuredPageProps) {
         )}
         {topics.length > 0 && <TopicSurfaces topics={topics} />}
         <BlockImagesContext.Provider value={blockImages}>
-          <Blocks {...props} parent={PAGE_PARENT} pointer={pointer} onAction={act} />
+          <Blocks
+            tree={props.tree}
+            parent={PAGE_PARENT}
+            pointer={pointer}
+            page={page}
+            drawn={drawn}
+          />
         </BlockImagesContext.Provider>
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
           <BlockDropLine />
@@ -893,9 +904,16 @@ function Blocks({
   tree,
   parent,
   pointer,
-  ...rest
-}: StructuredPageProps & { parent: string; pointer: Pointer }): ReactNode {
-  const drag = pointer.drag;
+  drawn,
+  page,
+}: {
+  tree: StructuredPageProps['tree'];
+  parent: string;
+  pointer: Pointer;
+  /** How many of them are drawn by now; all of them without it. */
+  drawn?: number;
+  page: StructuredPageProps;
+}): ReactNode {
   const scope = useId();
   const siblings = tree.children(parent);
   const itemId = (id: string) => `${scope}-list-item-${id}`;
@@ -927,27 +945,62 @@ function Blocks({
   }
   // Keep the focusable blocks keyed in one flat DOM run (#6221). ARIA ownership gives each
   // consecutive list a semantic parent without reparenting or remounting its active editor.
-  return siblings.flatMap((block) => [
-    lists.has(block.id) && (
-      <div
-        key={`list-${block.id}`}
-        data-list-owner=""
-        role="list"
-        aria-owns={lists.get(block.id)!.join(' ')}
+  return siblings
+    .slice(0, drawn)
+    .map((block) => (
+      <BlockRow
+        key={block.id}
+        block={block}
+        tree={tree}
+        parent={parent}
+        pointer={pointer}
+        page={page}
+        list={lists.get(block.id)?.join(' ')}
+        item={itemId(block.id)}
+        indent={indents.get(block.id)}
+        topic={topics?.get(block.id)}
       />
-    ),
+    ));
+}
+
+/** One block, and the list it starts. Drawing more of the page leaves the drawn ones alone. */
+const BlockRow = memo(function BlockRow({
+  block,
+  tree,
+  parent,
+  pointer,
+  page,
+  list,
+  item,
+  indent,
+  topic,
+}: {
+  block: BlockRecord;
+  tree: StructuredPageProps['tree'];
+  parent: string;
+  pointer: Pointer;
+  page: StructuredPageProps;
+  list?: string;
+  item: string;
+  indent?: number;
+  topic?: string;
+}): ReactNode {
+  const rest = page;
+  const drag = pointer.drag;
+  return [
+    list && <div key={`list-${block.id}`} data-list-owner="" role="list" aria-owns={list} />,
     drag?.target?.lineBefore === block.id && <BlockDropLine key={`drop-${block.id}`} />,
     <Block
       key={block.id}
       data-block-id={block.id}
-      {...(indents.has(block.id) && {
-        id: itemId(block.id),
+      {...(indent !== undefined && {
+        id: item,
         role: 'listitem',
-        'aria-level': indents.get(block.id),
+        'aria-level': indent,
       })}
       data-block-file-failure={JSON.stringify(rest.uploads?.get(block.id)?.diagnostic)}
       data-deleted-draft={rest.drafts?.has(block.id) || undefined}
-      data-topic={topics?.get(block.id)}
+      data-topic={topic}
       label={blockLabel(block)}
       kind={KIND[block.type]}
       level={block.type === 'heading' ? headingLevel(block) : undefined}
@@ -1165,8 +1218,8 @@ function Blocks({
         />
       )}
     </Block>,
-  ]);
-}
+  ];
+});
 
 function BlockCommentAction({
   shown,
@@ -1254,6 +1307,37 @@ function clickedAt(
 
 /** The page's phone width, where its blocks have no gutter (the stage's 8px inset). */
 const NARROW = '(max-width: 640px)';
+/** What fits a tall window at the smallest block, and how many blocks each later step adds. */
+const [FIRST, STEP] = [24, 40];
+/** The first screen is drawn first, then the rest in short steps (#9038). A page left further down
+ * starts with all that was above that place; a link into the page, and print, need all of it. */
+function useFirstScreen(props: StructuredPageProps): number | undefined {
+  const total = props.tree.children(PAGE_PARENT).length;
+  const [drawn, setDrawn] = useState(() =>
+    !trial('screen') || props.anchorBlock
+      ? Infinity
+      : Math.max(FIRST, seenBlocks.get(props.pageId ?? '') ?? 0),
+  );
+  const rest = drawn < total;
+  useEffect(() => {
+    if (!rest) return;
+    // After the paint of what is there: a message is a task of its own, a frame comes first.
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => setDrawn((now) => now + STEP);
+    const frame = requestAnimationFrame(() => channel.port2.postMessage(0));
+    const all = () => flushSync(() => setDrawn(Infinity));
+    window.addEventListener('beforeprint', all);
+    return () => {
+      cancelAnimationFrame(frame);
+      channel.port1.close();
+      window.removeEventListener('beforeprint', all);
+    };
+  }, [rest, drawn]);
+  useEffect(() => {
+    if (props.anchorBlock) setDrawn(Infinity);
+  }, [props.anchorBlock]);
+  return rest ? drawn : undefined;
+}
 function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(
     () => typeof matchMedia === 'function' && matchMedia(NARROW).matches,
@@ -2462,10 +2546,8 @@ function Content({
           <Blocks
             tree={tree}
             parent={block.id}
-            editing={editing}
-            onTyped={onTyped}
-            onKey={onKey}
-            {...rest}
+            pointer={rest.pointer}
+            page={{ ...rest, tree, editing, onTyped, onKey }}
           />
           {rest.pointer.drag?.target?.parent === block.id &&
             !rest.pointer.drag.target.lineBefore && <BlockDropLine />}

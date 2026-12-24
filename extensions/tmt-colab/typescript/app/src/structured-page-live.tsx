@@ -512,6 +512,7 @@ export function LiveStructuredPage({
   const earlierBlock = earlierOf === undefined ? undefined : tree.get(earlierOf);
   const page = (
     <StructuredPage
+      pageId={pageId}
       anchorBlock={anchor.startsWith('block-') ? anchor.slice(6) : anchor}
       tree={tree}
       admittedBlocks={records}

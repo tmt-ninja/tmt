@@ -3213,3 +3213,25 @@ p.question-history,
     }
   }
 }
+
+/* The page on its way (#9038): the frame around the page stays; the old page's content is out of
+   sight and out of reach from the press on. */
+.page-on-its-way {
+  display: none;
+}
+main[data-page-opening] .workspace {
+  opacity: 0;
+}
+main[data-page-opening] > .page-on-its-way {
+  position: fixed;
+  inset: var(--tmt-ui-shell-bar-height, 56px) 0 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  animation: page-on-its-way 0s 300ms both;
+}
+@keyframes page-on-its-way {
+  from {
+    color: transparent;
+  }
+}

@@ -137,6 +137,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -297,6 +298,7 @@ import {
 } from './use-page-panels.js';
 import { usePanelPush } from './panel-push.js';
 import { StillBlocks } from './still-blocks.js';
+import { trial } from './zz-trial.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
 import { mayContainWorkNumber } from './ticket-links.js';
@@ -1581,6 +1583,7 @@ function Shell() {
           <main className={isPage ? 'page-main' : undefined}>
             <OpeningFrame.Provider value={setOpening}>
               <LastPageTools.Provider value={lastPageTools}>
+                {isPage && trial('frame') && <PageOnItsWay />}
                 <Outlet />
               </LastPageTools.Provider>
             </OpeningFrame.Provider>
@@ -1598,6 +1601,43 @@ function Shell() {
 }
 /** The page route: what only a route can know (its loader data, its search, where the reader came
  * from and the router), handed to the page as props and a `PageRouting`. */
+/** The page whose content is on screen. */
+let shownPage: string | undefined;
+/** Between the press and the new page the frame around the page stays and the old page's content is
+ * out of sight, from the first frame on (#9038). Only an attribute: nothing is drawn for it. */
+function PageOnItsWay() {
+  const mark = useRef<HTMLSpanElement>(null);
+  const target = useRouterState({
+    select: ({ location }) => /^\/pages\/([^/?]+)/.exec(location.pathname)?.[1],
+  });
+  useLayoutEffect(() => {
+    mark.current
+      ?.closest('main')
+      ?.toggleAttribute('data-page-opening', !!target && !!shownPage && target !== shownPage);
+  }, [target]);
+  return (
+    <span ref={mark} className="page-on-its-way" aria-hidden="true">
+      <BusyMark />
+    </span>
+  );
+}
+function useShownPage(id: string, frame: boolean) {
+  // Before any layout effect of the new content: those measure a page that is in sight.
+  useInsertionEffect(() => {
+    if (!frame) return;
+    shownPage = id;
+    document.querySelector('main[data-page-opening]')?.removeAttribute('data-page-opening');
+  }, [id, frame]);
+  useEffect(() => {
+    if (!frame || !trial('frame')) return;
+    // The frame is on screen: a page that takes long is waited for inside it.
+    page.options.pendingMs = Infinity;
+    return () => {
+      shownPage = undefined;
+      page.options.pendingMs = 400;
+    };
+  }, [frame]);
+}
 function Page() {
   const router = useRouter();
   const { transport, space } = root.useRouteContext();
@@ -1889,6 +1929,7 @@ function OpenPage({
     next: typeof loaded;
   } | null>(null);
   const snapshot = reopened?.from === loaded ? reopened.next : loaded;
+  useShownPage(snapshot.id, !embedded && !design);
   const replyObserver = useMemo(() => new ReplyNotificationObserver(snapshot), [snapshot]);
   const toolbar = useRef<HTMLElement>(null);
   const linkCanvas = useRef<HTMLDivElement>(null);
