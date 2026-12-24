@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { join } from 'node:path';
 import {
   buildSettingsHost,
+  captureSettings as capture,
   openSettings,
   removeSettingsHost,
   type SettingsHost,
@@ -20,12 +20,6 @@ const status = (page: Page, key: string) => row(page, key).locator('.tmt-setting
 async function open(page: Page, state: string, width = 1440, theme = 'light') {
   await openSettings(page, host, origin, { section: 'general', state, width, theme });
   await expect(page.locator('.tmt-settings-access')).not.toBeEmpty();
-}
-async function capture(page: Page, name: string) {
-  const directory = process.env.TMT_SETTINGS_CAPTURE_DIR;
-  if (!directory) return;
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(directory, `${name}.png`), fullPage: true });
 }
 const tops = (page: Page) =>
   page
