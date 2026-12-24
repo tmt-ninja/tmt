@@ -528,13 +528,15 @@ it('goes on from the state of a page left before, and leaves its own behind (#88
   const second = open();
   await second.snapshot();
   expect(connections[1]!.reconnectOptions?.resume).toBe(left);
+  // It goes on where the page stood in the page store too, so an edit made meanwhile is waited for.
+  expect(second.texts).toBe(first.texts);
   // A page that ended in an error leaves nothing.
   const leave = vi.fn(state);
   Object.assign(connections[1]!, { leave });
   connections[1]!.failed(new Error('STALE_EPOCH'));
   second.close();
   expect(leave).not.toHaveBeenCalled();
-  expect(kept.take(pageId)).toBeNull();
+  expect(kept.take(pageId)).toBeUndefined();
 });
 
 it.each(['admitted', 'refused', 'unreachable while online'] as const)(
