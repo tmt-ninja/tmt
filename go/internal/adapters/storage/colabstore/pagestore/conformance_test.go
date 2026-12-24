@@ -11,52 +11,53 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/colabpages/storetest"
 )
 
-func TestStore(t *testing.T) {
-	storetest.Run(t, func(t *testing.T) storetest.Fixture {
-		root := newRoot(t)
-		s := openAt(t, root)
-		return storetest.Fixture{
-			Store:  s,
-			Reopen: func() pageowner.Store { return openAt(t, root) },
-			Full: func() func() {
-				max := pragma(t, s, "max_page_count")
-				pragma(t, s, "max_page_count="+pragma(t, s, "page_count"))
-				return func() { pragma(t, s, "max_page_count="+max) }
-			},
-			IsFull: colabstore.DiskRefuses,
-			Invite: func(id string) (string, string) {
-				must(t, s.AllowAddresses(t.Context()))
-				address := threeAddresses()[0]
-				address.Page = id
-				must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, []Address{address}))
-				return address.ID, address.ID
-			},
-			End: func(guest string, writes ...func() error) []error {
-				release := holdSaves(s)
-				ended := make(chan error, 1)
-				go func() {
-					ids, err := s.EndAddresses(t.Context(), guest, "", now)
-					if err == nil && (len(ids) != 1 || ids[0] != guest) {
-						err = fmt.Errorf("ended %v", ids)
-					}
-					ended <- err
-				}()
-				waitForSaves(t, s, 1)
-				results := make(chan error, len(writes))
-				for _, write := range writes {
-					go func() { results <- write() }()
+func TestStore(t *testing.T)               { storetest.Run(t, storeFixture) }
+func TestWhatIsBesideTheText(t *testing.T) { storetest.RunBeside(t, storeFixture) }
+
+func storeFixture(t *testing.T) storetest.Fixture {
+	root := newRoot(t)
+	s := openAt(t, root)
+	return storetest.Fixture{
+		Store:  s,
+		Reopen: func() pageowner.Store { return openAt(t, root) },
+		Full: func() func() {
+			max := pragma(t, s, "max_page_count")
+			pragma(t, s, "max_page_count="+pragma(t, s, "page_count"))
+			return func() { pragma(t, s, "max_page_count="+max) }
+		},
+		IsFull: colabstore.DiskRefuses,
+		Invite: func(id string) (string, string) {
+			must(t, s.AllowAddresses(t.Context()))
+			address := threeAddresses()[0]
+			address.Page = id
+			must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, []Address{address}))
+			return address.ID, address.ID
+		},
+		End: func(guest string, writes ...func() error) []error {
+			release := holdSaves(s)
+			ended := make(chan error, 1)
+			go func() {
+				ids, err := s.EndAddresses(t.Context(), guest, "", now)
+				if err == nil && (len(ids) != 1 || ids[0] != guest) {
+					err = fmt.Errorf("ended %v", ids)
 				}
-				waitForSaves(t, s, 1+len(writes))
-				release()
-				must(t, <-ended)
-				var errs []error
-				for range writes {
-					errs = append(errs, <-results)
-				}
-				return errs
-			},
-		}
-	})
+				ended <- err
+			}()
+			waitForSaves(t, s, 1)
+			results := make(chan error, len(writes))
+			for _, write := range writes {
+				go func() { results <- write() }()
+			}
+			waitForSaves(t, s, 1+len(writes))
+			release()
+			must(t, <-ended)
+			var errs []error
+			for range writes {
+				errs = append(errs, <-results)
+			}
+			return errs
+		},
+	}
 }
 
 func holdSaves(s *Store) func() {
