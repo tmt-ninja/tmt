@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -359,6 +360,48 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 		pane.Status, pane.Message, pane.retry, pane.Steps = start.Status, start.Message, start.Retry, start.Steps
 	}
 	return result, nil
+}
+
+// MemberLaunch asks for a single pane. A new member only gets its ID when
+// the command binds the pane. Existing members stay pinned to their ID.
+type MemberLaunch struct {
+	Name, Session, Directory string
+	ID                       core.IdentityID
+	Argv                     []string
+	Here                     func(core.Binding, string) bool
+}
+
+// Open opens once. A returned pane is never retried, even if the member
+// cannot be confirmed there before the deadline.
+func (m MemberLaunch) Open(ctx context.Context, root home.Root, host OpenHost) (string, bool, error) {
+	dir, err := os.MkdirTemp("", "tmt-open-")
+	if err != nil {
+		return "", false, err
+	}
+	defer os.RemoveAll(dir)
+	mark := filepath.Join(dir, "ended")
+	command := openCommand(root, m.Argv) + " || touch " + core.CommandWord(mark) + " 2>/dev/null"
+	pane, err := host.Open(ctx, m.Session, m.Directory, command)
+	if err != nil {
+		return "", false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, startConfirmWithin)
+	defer cancel()
+	ended := func() bool { _, err := os.Stat(mark); return err == nil }
+	for m.ID == "" {
+		if rows, err := storage.ReadWorkspaceMember(ctx, root, m.Name); err == nil && len(rows) == 1 {
+			m.ID = rows[0].Identity.ID
+			break
+		}
+		if ended() || !pause(ctx, startConfirmPoll) {
+			return pane, false, nil
+		}
+	}
+	results := confirmStarts(ctx, root, []startedMember{{
+		id: m.ID, here: func(b core.Binding) bool { return m.Here(b, pane) }, ended: ended,
+		retry: func(string) string { return "" },
+	}}, nil)
+	return pane, results[0].Status == "started", nil
 }
 
 // homeDirectory stands in for a folder that was not recorded.

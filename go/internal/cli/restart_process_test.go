@@ -57,6 +57,11 @@ func newRestartWorld(t *testing.T, tmt, bin string) *restartWorld {
 
 func newRestartWorldIn(t *testing.T, world, tmt, bin string) *restartWorld {
 	t.Helper()
+	return restartWorldOn(t, world, tmt, bin, tmuxtest.Start(t))
+}
+
+func restartWorldOn(t *testing.T, world, tmt, bin string, server *tmuxtest.Server) *restartWorld {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 	t.Cleanup(cancel)
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -67,7 +72,7 @@ func newRestartWorldIn(t *testing.T, world, tmt, bin string) *restartWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &restartWorld{t: t, ctx: ctx, server: tmuxtest.Start(t), tmt: tmt, dir: world, path: path, root: root,
+	w := &restartWorld{t: t, ctx: ctx, server: server, tmt: tmt, dir: world, path: path, root: root,
 		env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
 			"PATH="+path, "TMT_EXECUTABLE="+tmt, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"),
 			"CODEX_HOME="+filepath.Join(world, "codex"), "PI_CODING_AGENT_DIR="+filepath.Join(world, "pi"), "TMT_FAKE_AGENT="+world, "TMT_HOOK_DEBUG=1"))}

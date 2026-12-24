@@ -39,6 +39,12 @@ func ReadWorkspacePreview(ctx context.Context, root home.Root, ids []core.Identi
 	return readWorkspaceIdentities(ctx, root, "i.id IN ("+workspacePlaceholders(len(args))+")", args)
 }
 
+// ReadWorkspaceMember finds a new member whose ID was not allocated until
+// the launch in its own pane.
+func ReadWorkspaceMember(ctx context.Context, root home.Root, name string) ([]WorkspaceIdentity, error) {
+	return readWorkspaceIdentities(ctx, root, "i.canonical_name=?", []any{core.NormalizeName(name)})
+}
+
 // ReadWorkspaceSocket observes active bindings on one exact recorded socket.
 func ReadWorkspaceSocket(ctx context.Context, root home.Root, exactSocket string) ([]WorkspaceIdentity, error) {
 	return readWorkspaceIdentities(ctx, root, "b.socket_path=?", []any{exactSocket})

@@ -15,8 +15,11 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 type liveRex struct {
@@ -437,6 +440,53 @@ func TestLiveOnePublisherWins(t *testing.T) {
 	}
 	if won != 1 {
 		t.Fatalf("%d publishers bound the pane", won)
+	}
+}
+
+func TestLiveRunInRexSession(t *testing.T) {
+	bin := t.TempDir()
+	exe := filepath.Join(bin, "tmt")
+	if err := clitest.LinkBuild(t.Context(), exe, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+		t.Fatal(err)
+	}
+	r := startRex(t)
+	root := storagetest.Seed(t, filepath.Join(r.home, "tmt-state"))
+	// Both the template and the driver use the private server. Its panes
+	// have a clean PATH, so give the driver the same private client there.
+	driver := filepath.Join(bin, "tmt-driver-rex")
+	for file, script := range map[string]string{
+		filepath.Join(bin, "rex"): "exec " + core.CommandWord(r.command) + " --server " + core.CommandWord(serverURL(r.socket)) + " \"$@\"",
+		driver:                    "export PATH=" + core.CommandWord(filepath.Dir(r.command)+":/usr/bin:/bin") + "\nexport REX_SERVER=" + core.CommandWord(serverURL(r.socket)) + "\nexec " + core.CommandWord(exe) + " \"$@\"",
+	} {
+		if err := os.WriteFile(file, []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(clitest.HostGuardEnv(), "HOME="+r.home, "TMT_HOME="+root.Dir, "PATH="+bin+":/usr/bin:/bin")
+	run := func(status int, args ...string) []byte {
+		t.Helper()
+		got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: exe, Args: args, Dir: r.home, Env: env,
+			Timeout: 50 * time.Second, MaxOut: 64 << 10})
+		if err != nil || got.ExitCode != status || got.Truncated {
+			t.Fatalf("%q: exit %d (%v): %s%s", args, got.ExitCode, err, got.Stdout, got.Stderr)
+		}
+		return got.Stdout
+	}
+	args := []string{"run", "--json", "--host", "rex", "--session", "Team", "--save", "Worker", "/bin/cat"}
+	if out := run(3, args...); !bytes.Contains(out, []byte("driver install rex")) {
+		t.Fatalf("unapproved: %s", out)
+	}
+	run(0, "driver", "install", driver, "--yes", "--json")
+	out := run(0, args...)
+	var report struct{ Member, Host, Session, Pane, Status string }
+	if err := json.Unmarshal(out, &report); err != nil || report.Member != "Worker" || report.Host != "rex" ||
+		report.Session != "Team" || report.Status != "started" {
+		t.Fatalf("run: %s (%v)", out, err)
+	}
+	pane := r.panes().seen(report.Pane)
+	want, err := filepath.EvalSymlinks(r.home)
+	if err != nil || pane.ID != report.Pane || pane.Cwd == nil || *pane.Cwd != want && *pane.Cwd != r.home {
+		t.Fatalf("wrong pane or folder for %s: %+v, %v", out, pane, err)
 	}
 }
 

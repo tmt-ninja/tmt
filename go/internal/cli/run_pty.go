@@ -144,14 +144,14 @@ func ptyServeEnvironment(omit []string) []string {
 	})
 }
 
-// ptyLaunchArguments is the native parent-to-member re-entry command. The
+// memberLaunchArguments is the parent-to-member re-entry command. The
 // separator preserves the name and the original provider argv as operands.
-func ptyLaunchArguments(inv invocation, resume bool, name string) []string {
+func memberLaunchArguments(inv invocation, resume bool, name, host string) []string {
 	command := "run"
 	if resume {
 		command = "resume"
 	}
-	args := []string{command, "--host", "pty"}
+	args := []string{command, "--host", host}
 	for _, option := range []string{"no-channel", "channel", acceptMissingOptions} {
 		if inv.has(option) {
 			args = append(args, "--"+option)
@@ -339,7 +339,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	if folder != "" {
 		dir = folder
 	}
-	args := ptyLaunchArguments(inv, resume, name)
+	args := memberLaunchArguments(inv, resume, name, "pty")
 	started, err := app.launchBuiltIn(ctx, root, executable, args, name, name, dir, resume && !inv.has("new"), stderr)
 	out, _ := stdout.(*os.File)
 	diagnostics, _ := stderr.(*os.File)

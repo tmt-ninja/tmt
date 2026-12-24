@@ -104,7 +104,7 @@ local [MCP](contracts/mcp-v1.md) and [lifecycle hooks](contracts/extension-api.m
 The [extension surface reference](.agents/skills/tmt-core-runtime/references/extension-surface.md)
 owns their module rules and the Core command surface.
 
-Core owns typed command output and stream selection across human, JSON and
+[Session launches](contracts/driver-protocol-v1.md#launch-templates) share restore’s pane opening and startup checks. Core owns typed output and stream selection across human, JSON and
 specialized protocols, as defined in the [command output boundary](.agents/skills/tmt-core-runtime/references/extension-surface.md#command-output-boundary).
 
 Files under `contracts/` are Core contracts;

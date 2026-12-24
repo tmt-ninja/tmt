@@ -316,7 +316,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 	// Native run_observed: with no --host, Host::for_caller may elect the
 	// caller's external pane, which then launches as an explicit run there.
 	// Any other explicit host, tmux included, is not the caller's.
-	if host := inv.options["host"]; host != "pty" {
+	if host := inv.options["host"]; host != "pty" && !inv.has("session") {
 		external := ""
 		if hosts.external != nil {
 			external = hosts.external()
@@ -456,7 +456,23 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 	return plan, nil
 }
 
+func applyRememberedOptions(inv *invocation, options *startOptionsPlan, typed bool) *output.Failure {
+	if options == nil || typed {
+		return nil
+	}
+	dir, _ := os.Getwd()
+	words, ok := options.give(dir, nil)
+	if !ok {
+		return startOptionsUnavailable()
+	}
+	inv.operands = append(inv.operands, words...)
+	return nil
+}
+
 func (app application) runProvider(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	if inv.has("session") && !inv.has("dry-run") {
+		return publish(stdout, stderr, app.runInSession(ctx, root, inv, stderr), inv.json)
+	}
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
@@ -539,13 +555,8 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		if !storage.StillWanted(ctx) {
 			return publish(stdout, stderr, calledOff(ctx, nil), false)
 		}
-		if options != nil && !typed {
-			dir, _ := os.Getwd()
-			words, ok := options.give(dir, nil)
-			if !ok {
-				return publish(stdout, stderr, startOptionsUnavailable(), false)
-			}
-			inv.operands = append(inv.operands, words...)
+		if failure := applyRememberedOptions(&inv, options, typed); failure != nil {
+			return publish(stdout, stderr, failure, false)
 		}
 	}
 	plan, failure := prepareRun(ctx, root, inv, hosts, app.providers)

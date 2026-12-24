@@ -1,0 +1,79 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+func TestRunSessionFromScript(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp")
+	bin := t.TempDir()
+	exe := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, t.Context(), exe, "../../cmd/tmt")
+	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "claude"), "../../test/fixtures/fakeagent")
+	tmuxtest.TraceWrapper(t, bin)
+	server := tmuxtest.StartDefault(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := restartWorldOn(t, dir, exe, bin, server)
+	w.env = invoke.OverlayEnv(w.env, []string{"TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(server.Socket))})
+	panes := func() string {
+		return server.Run("list-panes", "-a", "-F", "#{session_name} #{window_name} #{pane_id}")
+	}
+	before := panes()
+	args := []string{"run", "--host", "tmux", "--session", "Team 7", "--json", "--save"}
+	w.run(1, append(args, "--model", "bad!", "Worker", "claude")...)
+	w.run(1, append(args, "Worker", "/does-not-exist/command")...)
+	if after := panes(); after != before {
+		t.Fatalf("refused launch opened a pane: %s", after)
+	}
+	tail := []string{"--session-id", "f91a9473-391b-4056-a862-50f8dfbcab03", "a 'quoted' $word"}
+	out := w.run(0, append(append(args, "Worker", "claude"), tail...)...)
+	var report sessionRunReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Status != "started" || report.Member != "Worker" ||
+		report.Session != "Team 7" || report.Host != "tmux" || report.Pane == "" || !strings.Contains(report.Message, "created") {
+		t.Fatalf("run: %s, %v", out, err)
+	}
+	w.gave(1, "claude", tail...)
+	if got := w.given()[0].Folder; got != dir {
+		t.Fatalf("folder %q, want %q", got, dir)
+	}
+	if got := w.member("Worker"); got.Pane != report.Pane || got.RunningDriver != "claude" {
+		t.Fatalf("member %+v", got)
+	}
+	opened := panes()
+	if !strings.Contains(opened, "Team 7 Worker "+report.Pane+"\n") {
+		t.Fatalf("windows: %s", opened)
+	}
+	if refusal := w.run(5, append(args, "Worker", "claude")...); !strings.Contains(refusal, "resume --move") || !strings.Contains(refusal, report.Pane) || panes() != opened {
+		t.Fatalf("repeat: %s, panes %s", refusal, panes())
+	}
+
+	// A second request uses the existing session. The original window
+	// stays selected, even when the new agent exits during startup.
+	w.mode("claude-die", true)
+	failed := w.run(1, append(args, "Next", "claude")...)
+	var next sessionRunReport
+	if err := json.Unmarshal([]byte(failed), &next); err != nil || next.Status != "unconfirmed" ||
+		next.Pane == "" || next.Pane == report.Pane || !strings.Contains(next.Message, next.Pane) ||
+		!strings.Contains(next.Message, flavor.Binary+" check -- Next") {
+		t.Fatalf("unconfirmed: %s, %v", failed, err)
+	}
+	if got := panes(); !strings.Contains(got, "Team 7 Next "+next.Pane+"\n") ||
+		strings.Count(got, "Team 7 ") != 2 || len(w.given()) != 2 {
+		t.Fatalf("failed start retried or pane lost: %s, starts %+v", got, w.given())
+	}
+	if current := strings.TrimSpace(server.Run("display-message", "-p", "-t", "=Team 7:", "#{pane_id}")); current != report.Pane {
+		t.Fatalf("focus moved from %s to %s", report.Pane, current)
+	}
+}

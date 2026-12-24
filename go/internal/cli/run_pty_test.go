@@ -673,7 +673,7 @@ func TestPTYLaunchArgumentsMatchNativeReentry(t *testing.T) {
 			want:   []string{"resume", "--host", "pty", "--no-channel", "--move", "--retry", "--new", "--driver", "codex", "--model", "example", "--", "-member"},
 		},
 	} {
-		if got := ptyLaunchArguments(tc.inv, tc.resume, "-member"); !slices.Equal(got, tc.want) {
+		if got := memberLaunchArguments(tc.inv, tc.resume, "-member", "pty"); !slices.Equal(got, tc.want) {
 			t.Fatalf("arguments = %q, want %q", got, tc.want)
 		}
 	}
