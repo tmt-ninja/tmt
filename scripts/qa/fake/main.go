@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -132,6 +133,12 @@ func main() {
 	}
 	input, _ := os.OpenFile(filepath.Join(a.home, "input", pid), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 
+	if _, err := os.Stat(filepath.Join(a.home, "signin")); err == nil && a.provider { // It never started a conversation, so no hook runs.
+		say("Select login method: 1. Subscription  2. API key   (sign in first)")
+		os.Remove(a.transcript)
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
 	saved := stty("-g")
 	stty("raw", "-echo")
 	leave := func(code int) {

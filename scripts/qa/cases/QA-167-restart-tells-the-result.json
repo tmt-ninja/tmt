@@ -1,0 +1,94 @@
+{
+  "id": "QA-167",
+  "title": "`tmt restart` tells the truth about its result",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9084
+  ],
+  "start": [
+    "A member that cannot be restarted at once: a shell is open, its terminal does not answer, its conversation is gone, or its agent is paused."
+  ],
+  "steps": [
+    "`tmt restart NAME`."
+  ],
+  "expect": [
+    "The member runs again; or the command itself says that it does not, with an exit code that is not 0 and a next step."
+  ],
+  "symptom": [
+    "A ✓ and exit 0, and the failure only in a later `tmt ls`."
+  ],
+  "control": "An idle member is restarted.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.941 (907deebff5) for all but restart-idle"
+    ],
+    "passes_on": [
+      "the same for restart-idle"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "dead_ends.py",
+  "variants": [
+    {
+      "name": "restart-idle",
+      "runs": 3,
+      "what": "the control"
+    },
+    {
+      "name": "restart-shell",
+      "runs": 3,
+      "what": "a shell is open",
+      "open": [
+        9084
+      ]
+    },
+    {
+      "name": "restart-silent",
+      "runs": 3,
+      "what": "the process of the terminal does not answer",
+      "open": [
+        9084
+      ]
+    },
+    {
+      "name": "restart-forgotten",
+      "runs": 3,
+      "what": "the provider no longer has the conversation",
+      "open": [
+        9084
+      ]
+    },
+    {
+      "name": "restart-paused",
+      "runs": 3,
+      "what": "paused, built-in terminal",
+      "open": [
+        9084
+      ]
+    },
+    {
+      "name": "restart-paused-tmux",
+      "runs": 3,
+      "what": "paused, tmux",
+      "open": [
+        9084
+      ]
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"
+}

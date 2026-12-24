@@ -67,6 +67,7 @@ def restarted(w):
     clock(w)
     if not more(w, 1, 130):
         raise NotTested('control: the job does not run with a clock')
+    regular = ran(w)[-1]
     w.end_everything()
     time.sleep(100)  # The computer is off while at least one run is due.
     pane, since = w.pane(), time.time()
@@ -78,8 +79,18 @@ def restarted(w):
         clock(w)
     before = len(ran(w))
     w.check(more(w, before + 2, 160), 'the job goes on after the computer restarted', w.tmt('ops', 'squad', 'cron', 'ls')[1])
-    w.check(len([t for t in ran(w) if since <= t < since + 45]) <= 1, 'missed runs do not arrive in a burst', [round(t - since) for t in ran(w)])
+    after = [t for t in ran(w) if t >= since]
+    w.check(len(extra(after, regular)) <= 1, 'what was missed runs once, not once for each minute', [round(t - since) for t in after])
     steady(w, since)
+
+
+def waiting(w):
+    """Why a message waits: TMT's own reason for each one, and which reports of the member it got."""
+    code, out = w.tmt('inbox', '--identity', 'worker', '--json')
+    said = [(item['preview'][:20], item['delivery'], item['messageState']) for item in json.loads(out)['items']] if code == 0 else out
+    print('what waits:', json.dumps(said, indent=1))
+    print('reports:', [(row['event'], row.get('error')) for row in w.rows('hooks')])
+    return [row['event'] for row in w.rows('hooks')]
 
 
 def upgraded(settled):
@@ -105,7 +116,7 @@ def over_an_upgrade(w, settled):
         w.must('service', 'start')
     before, since = len(ran(w)), time.time()
     w.check(more(w, before + 2, 160), 'the job goes on after the upgrade',
-            f'runs at {[round(t - since) for t in ran(w)]} s; {w.tmt("ops", "squad", "cron", "ls")[1]}\n{w.tmt("service", "status")[1]}\n{w.tmt("inbox", "--identity", "worker")[1]}')
+            f'runs at {[round(t - since) for t in ran(w)]} s\n{waiting(w)}\n{w.tmt("service", "status")[1]}')
     steady(w)
 
 

@@ -133,42 +133,27 @@
     {
       "name": "partial",
       "runs": 5,
-      "what": "most of the team came back by hand and was saved, then the computer went down again (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "most of the team came back by hand and was saved, then the computer went down again (#8959)"
     },
     {
       "name": "newteam",
       "runs": 5,
-      "what": "two new members start before the restore (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "two new members start before the restore (#8959)"
     },
     {
       "name": "unboundtmux",
       "runs": 5,
-      "what": "a member detached on purpose, in a team of two (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "a member detached on purpose, in a team of two (#8959)"
     },
     {
       "name": "unboundpty",
       "runs": 5,
-      "what": "the same on the built-in host (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "the same on the built-in host (#8959)"
     },
     {
       "name": "moved",
       "runs": 5,
-      "what": "a member moved from the built-in host to tmux (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "a member moved from the built-in host to tmux (#8959)"
     },
     {
       "name": "badlatest",
@@ -205,10 +190,7 @@
     {
       "name": "together",
       "runs": 5,
-      "what": "two terminals restore at the same moment (#8960)",
-      "open": [
-        8960
-      ]
+      "what": "two terminals restore at the same moment (#8960)"
     },
     {
       "name": "locked",
@@ -226,10 +208,7 @@
     {
       "name": "pruned",
       "runs": 5,
-      "what": "eight new members start, one save each, before the restore (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "eight new members start, one save each, before the restore (#8959)"
     },
     {
       "name": "unknown",
@@ -242,10 +221,7 @@
     {
       "name": "midreboot",
       "runs": 5,
-      "what": "a provider cannot start during the restore, the person works on with the others, then the whole computer restarts (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "a provider cannot start during the restore, the person works on with the others, then the whole computer restarts (#8959)"
     },
     {
       "name": "stores",
