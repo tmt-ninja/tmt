@@ -345,11 +345,26 @@
   .tmt-settings-advanced > summary > .tmt-settings-value-chevron {
     grid-area: 1 / 2 / span 2;
   }
+  /* A value that does not fit beside the text on one line goes under it. */
   .tmt-settings-value-head {
-    gap: var(--tmt-ui-space-m);
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
+    padding-inline-end: calc(1rem + var(--tmt-ui-space-m));
+  }
+  .tmt-settings-value-name {
+    flex: 1 1 11rem;
   }
   .tmt-settings-value-side {
-    max-width: 9rem;
+    justify-items: start;
+    max-width: 100%;
+    text-align: start;
+  }
+  .tmt-settings-value-head > .tmt-settings-value-chevron {
+    position: absolute;
+    inset-block-start: calc(50% - 0.5rem);
+    inset-inline-end: 0;
   }
 }
 

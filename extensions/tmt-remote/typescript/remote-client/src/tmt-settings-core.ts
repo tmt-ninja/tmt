@@ -51,7 +51,7 @@ function settingRow(setting: CoreSetting): HTMLElement {
   const now = element('span', 'tmt-settings-value-side');
   now.append(valueText(setting));
   if (setting.changed && !setting.invalid)
-    now.append(element('span', 'tmt-settings-fact', `Default ${setting.defaultLabel}`));
+    now.append(element('span', 'tmt-settings-fact', `Default: ${setting.defaultLabel}`));
   head.append(name, now, chevron());
 
   const body = element('div', 'tmt-settings-value-body');
@@ -66,7 +66,7 @@ function settingRow(setting: CoreSetting): HTMLElement {
       'blocked',
     );
   if (setting.inactive) line(setting.inactive, 'waiting');
-  line(`Default ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
+  line(`Default: ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
   if (setting.caution) line(setting.caution);
   if (setting.reason) line(setting.reason);
   if (setting.command) body.append(commandCopy(setting.command));
@@ -90,7 +90,9 @@ const words = (group: CoreSettingGroup, setting: CoreSetting) =>
 function unavailableCard(reason: string): HTMLElement {
   const card = settingsCard('TMT settings', 'tmt-settings-core-title');
   const warning = settingsNotice('The settings of this machine are not shown.', reason);
-  warning.append(commandCopy('tmt config ls'));
+  // The box holds the command that the sentence names; "reload the page" has none.
+  const command = reason.split('`')[1];
+  if (command) warning.append(commandCopy(command));
   card.append(warning);
   return card;
 }

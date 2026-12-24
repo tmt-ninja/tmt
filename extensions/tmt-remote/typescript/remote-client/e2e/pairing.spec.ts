@@ -5219,7 +5219,7 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
       'The settings of this machine are not shown.',
     );
     await expect(page.locator('.tmt-settings-value')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Copy tmt config ls' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy tmt remote pair' })).toBeVisible();
     await expect(page.locator('#tmt-settings-note')).toBeHidden();
     await expect(page.locator('#tmt-settings-section .tmt-ui-list-row')).toHaveCount(0);
     // The only route-prefixed reads are the owner's composed shell and settings.

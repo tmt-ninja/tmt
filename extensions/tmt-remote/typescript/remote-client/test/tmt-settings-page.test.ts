@@ -710,8 +710,8 @@ it('General lists the catalog in its order and words, with the detail of each se
     text.indexOf(title),
   );
   expect(places.every((place, index) => place > (places[index - 1] ?? -1))).toBe(true);
-  expect(text).toContain('30 daysDefault 90 days');
-  expect(text).toContain('Default 90 days · Takes effect: at the next cleanup.');
+  expect(text).toContain('30 daysDefault: 90 days');
+  expect(text).toContain('Default: 90 days · Takes effect: at the next cleanup.');
   expect(text).toContain('It can only be changed in the settings file.');
   expect(text).toContain('Change defaults.timeout in the file that tmt config show names.');
   expect(
@@ -721,15 +721,23 @@ it('General lists the catalog in its order and words, with the detail of each se
   ).toHaveLength(1);
 });
 
-it('General without the catalog says why and what to run', async () => {
-  tmtSettingsPage(shell(), {
-    read: async () => ({ ...sample, general: { rows: [], unavailable: 'Permission refused.' } }),
+for (const [reason, copies] of [
+  ['Run `tmt upgrade` in a terminal.', ['Copy tmt upgrade']],
+  ['Your machine did not answer. Reload the page to try again.', []],
+] as const)
+  it(`General without the catalog offers the command that its reason names: ${copies.length}`, async () => {
+    tmtSettingsPage(shell(), {
+      read: async () => ({ ...sample, general: { rows: [], unavailable: reason } }),
+    });
+    await settle();
+    expect(section().textContent).toContain('Appearance');
+    expect(section().textContent).toContain(reason.replaceAll('`', ''));
+    expect(
+      section()
+        .all((node) => (node.getAttribute('aria-label') ?? '').startsWith('Copy '))
+        .map((node) => node.getAttribute('aria-label')),
+    ).toEqual(copies);
   });
-  await settle();
-  expect(section().textContent).toContain('Appearance');
-  expect(section().textContent).toContain('Permission refused.');
-  expect(section().textContent.match(/tmt config ls/g)).toHaveLength(1);
-});
 
 for (const denied of [false, true])
   it(`General command Copy reports ${denied ? 'denial' : 'success'} without executing it`, async () => {

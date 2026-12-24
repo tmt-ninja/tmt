@@ -9796,7 +9796,7 @@ function settingRow(setting) {
 	name.append(element$1("strong", void 0, setting.title), element$1("span", "tmt-settings-help", setting.summary));
 	const now = element$1("span", "tmt-settings-value-side");
 	now.append(valueText(setting));
-	if (setting.changed && !setting.invalid) now.append(element$1("span", "tmt-settings-fact", `Default ${setting.defaultLabel}`));
+	if (setting.changed && !setting.invalid) now.append(element$1("span", "tmt-settings-fact", `Default: ${setting.defaultLabel}`));
 	head.append(name, now, chevron());
 	const body = element$1("div", "tmt-settings-value-body");
 	const line = (text, tone) => {
@@ -9806,7 +9806,7 @@ function settingRow(setting) {
 	};
 	if (setting.invalid) line("The settings file holds a value that TMT does not accept, so the default is used.", "blocked");
 	if (setting.inactive) line(setting.inactive, "waiting");
-	line(`Default ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
+	line(`Default: ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
 	if (setting.caution) line(setting.caution);
 	if (setting.reason) line(setting.reason);
 	if (setting.command) body.append(commandCopy(setting.command));
@@ -9828,7 +9828,8 @@ var words = (group, setting) => [
 function unavailableCard(reason) {
 	const card = settingsCard("TMT settings", "tmt-settings-core-title");
 	const warning = settingsNotice("The settings of this machine are not shown.", reason);
-	warning.append(commandCopy("tmt config ls"));
+	const command = reason.split("`")[1];
+	if (command) warning.append(commandCopy(command));
 	card.append(warning);
 	return card;
 }
