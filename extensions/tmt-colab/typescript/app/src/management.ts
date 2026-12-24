@@ -812,7 +812,7 @@ export class ManagementClient implements ManagementPort {
       exactKeys(answer, [
         'operationId',
         ...keys,
-        ...['saved', 'comments', 'address'].filter((key) => key in answer),
+        ...['saved', 'comments', 'address', 'earlier'].filter((key) => key in answer),
       ]);
       return answer;
     } catch (error) {
