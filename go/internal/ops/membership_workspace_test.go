@@ -197,7 +197,7 @@ func TestChangedLeadReviewReturnsToCancel(t *testing.T) {
 }
 
 func TestIncompleteSquadRereadsBeforeDeleteReview(t *testing.T) {
-	for _, which := range []string{"partial", "missing member", "moved", "unavailable", "missing row", "missing name", "bad metadata", "cancel", "changed target"} {
+	for _, which := range []string{"partial", "missing member", "moved", "unavailable", "missing row", "missing name", "known name", "inventory name", "bad metadata", "cancel", "changed target"} {
 		t.Run(which, func(t *testing.T) {
 			root, core := newDeleteFixture(t)
 			good := core
@@ -236,6 +236,14 @@ func TestIncompleteSquadRereadsBeforeDeleteReview(t *testing.T) {
 			case "missing row":
 				roster([]any{})
 				problem = departWorker
+			case "known name":
+				roster([]any{})
+				s.Roster.Members[departWorker] = &OpsMember{ID: departWorker, Name: "known-worker"}
+				problem = "could not read member known-worker"
+			case "inventory name":
+				roster([]any{Obj("id", departWorker, "lifetime", "saved", "metadata", Obj())})
+				a.references.agents = map[string]inventoryAgent{departWorker: {name: "listed-worker"}}
+				problem = "could not read member listed-worker"
 			case "missing name":
 				roster([]any{Obj("id", departWorker, "lifetime", "saved", "metadata", Obj())})
 				problem = departWorker
@@ -246,7 +254,7 @@ func TestIncompleteSquadRereadsBeforeDeleteReview(t *testing.T) {
 			runJobs(t, a, core)
 			if problem != "" {
 				text := screenOf(a, 150, 43)
-				if a.form != nil || a.confirm == nil || !strings.Contains(text, problem) || !strings.Contains(text, "⏎ tries again") || strings.Contains(text, "UNAVAILABLE") {
+				if a.form != nil || a.confirm == nil || !strings.Contains(text, problem) || !strings.Contains(text, "Retry") || strings.Contains(text, "⏎ tries again") || strings.Contains(text, "UNAVAILABLE") {
 					t.Fatal(text)
 				}
 				restore()

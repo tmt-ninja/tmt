@@ -168,7 +168,7 @@ func (a *boardApp) readDeleteSquad(selected OpsTarget) {
 		requested.name = held.Name
 	}
 	a.submit("Checking squad membership…", func(core *Core) func(*boardApp) {
-		target, members, err := readDeleteRoster(core, requested)
+		result, err := readDeleteRoster(core, requested)
 		current := func(a *boardApp) bool {
 			return a.form == prior && a.stripEnabled() && a.snapshot() != nil && a.tab == TabAgents && a.workspace.Selected != nil && *a.workspace.Selected == selected && sameViewer(viewer, a.viewer())
 		}
@@ -178,43 +178,59 @@ func (a *boardApp) readDeleteSquad(selected OpsTarget) {
 			}
 			if err != nil {
 				reason, _ := err.human()
-				a.confirmReviewed("Nothing deleted", []string{singleLine(reason), "⏎ tries again."}, "Retry", func(a *boardApp) {
+				if id := result.unreadable; id != "" {
+					name := a.references.agents[id].name
+					if held := a.snapshot().Roster.Members[id]; held != nil && held.ID == id && held.Name != "" {
+						name = held.Name
+					}
+					if name == "" {
+						name = id
+					}
+					reason = "TMT could not read member " + name + "."
+				}
+				a.confirmReviewed("Nothing deleted", []string{singleLine(reason)}, "Retry", func(a *boardApp) {
 					if current(a) {
 						a.readDeleteSquad(selected)
 					}
 				})
 				return
 			}
-			rows := make([][2]string, 0, len(members))
-			for _, member := range members {
+			rows := make([][2]string, 0, len(result.members))
+			for _, member := range result.members {
 				rows = append(rows, [2]string{member.ID, member.Name})
 			}
-			a.reviewDeleteSquad(&target, rows, len(leadsOf(members)) != 0)
+			a.reviewDeleteSquad(&result.target, rows, len(leadsOf(result.members)) != 0)
 		}
 	})
 }
 
+type deleteRoster struct {
+	target     roomTarget
+	members    []*Member
+	unreadable string // ID when the response had no name for this member
+}
+
 // rooms.roster returns the room and its member records in the same order
 // from one snapshot. A missing record must never look like an empty room.
-func readDeleteRoster(core *Core, requested roomTarget) (roomTarget, []*Member, *SquadError) {
+func readDeleteRoster(core *Core, requested roomTarget) (deleteRoster, *SquadError) {
 	squad, err := requested.current(core)
 	if err != nil {
-		return roomTarget{}, nil, err
+		return deleteRoster{}, err
 	}
 	roster, err := squad.readRoster(core, squad.RoomID, false)
 	if err != nil {
-		return roomTarget{}, nil, err
+		return deleteRoster{}, err
 	}
 	room := Path(roster, "room")
 	if !roomAdmitted(*squad, room) {
-		return roomTarget{}, nil, unavailable("TMT could not read the squad.")
+		return deleteRoster{}, unavailable("TMT could not read the squad.")
 	}
 	ids, _ := Arr(Path(room, "memberIds"))
 	rows, ok := Arr(Path(roster, "members"))
 	for i, raw := range ids {
 		id, _ := Str(raw)
 		if i >= len(rows) || Path(rows[i], "id") != id {
-			return roomTarget{}, nil, unavailable("TMT could not read member " + id + ".")
+			return deleteRoster{unreadable: id}, unavailable("TMT could not read the squad.")
 		}
 		name, _ := Str(Path(rows[i], "name"))
 		lifetime, _ := Str(Path(rows[i], "lifetime"))
@@ -229,20 +245,20 @@ func readDeleteRoster(core *Core, requested roomTarget) (roomTarget, []*Member, 
 		}
 		if name == "" || lifetime == "" || !valid {
 			if name == "" {
-				name = id
+				return deleteRoster{unreadable: id}, unavailable("TMT could not read the squad.")
 			}
-			return roomTarget{}, nil, unavailable("TMT could not read member " + name + ".")
+			return deleteRoster{}, unavailable("TMT could not read member " + name + ".")
 		}
 	}
 	if !ok || len(rows) != len(ids) {
-		return roomTarget{}, nil, unavailable("TMT could not read the squad.")
+		return deleteRoster{}, unavailable("TMT could not read the squad.")
 	}
 	members, _, err := squad.decodeRoster(roster)
 	if err != nil {
-		return roomTarget{}, nil, err
+		return deleteRoster{}, err
 	}
 	target, err := deletionTarget(squad, room)
-	return target, members, err
+	return deleteRoster{target: target, members: members}, err
 }
 
 func (a *boardApp) reviewDeleteSquad(target *roomTarget, members [][2]string, lead bool) {
