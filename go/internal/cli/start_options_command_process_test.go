@@ -247,12 +247,29 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 			t.Fatalf("refused with %s", refused)
 		}
 	})
-	run("a member that is taken out during the question", func(t *testing.T, w *restartWorld) {
+	run("what happens during the question", func(t *testing.T, w *restartWorld) {
 		pane := w.begin("worker", "claude", "--append-system-prompt one")
 		w.quit("worker", pane)
 		w.backAtShell(pane)
-		w.say(pane, "clear; "+w.tmt+" run worker")
-		w.shows(pane, "Start it like this? [y/n]")
+		asks := func() {
+			t.Helper()
+			w.say(pane, "clear; "+w.tmt+" run worker")
+			w.shows(pane, "Start it like this? [y/n]")
+		}
+		nothing := func(told string) {
+			t.Helper()
+			w.say(pane, "y")
+			w.shows(pane, told)
+			w.backAtShell(pane)
+			var agreed int
+			if err := w.database().QueryRowContext(w.ctx, "SELECT count(*) FROM identity_start_options WHERE agreed IS NOT NULL").Scan(&agreed); err != nil {
+				t.Fatal(err)
+			}
+			if agreed != 0 || len(w.given()) != 1 {
+				t.Fatalf("%d agreements are stored; started: %+v", agreed, w.given())
+			}
+		}
+		asks()
 		// What a stop, unbind or removal does to a start that has no agent yet.
 		marks, err := filepath.Glob(filepath.Join(w.root.Dir, "starting", "*"))
 		if err != nil || len(marks) != 1 {
@@ -261,12 +278,17 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		if err := os.Remove(marks[0]); err != nil {
 			t.Fatal(err)
 		}
-		w.say(pane, "y")
-		w.shows(pane, "This member was stopped, unbound")
-		w.backAtShell(pane)
-		if len(w.given()) != 1 {
-			t.Fatalf("it was started: %+v", w.given())
+		nothing("This member was stopped, unbound")
+
+		// Another start's record that comes in between was not what the person saw.
+		asks()
+		if _, err := w.database().ExecContext(w.ctx, `UPDATE identity_start_options SET options='{"names":["--settings"]}'`); err != nil {
+			t.Fatal(err)
 		}
+		nothing("its start options changed")
+		asks()
+		w.say(pane, "y")
+		w.idle("worker", "claude", pane)
 	})
 	run("only a person changes them", func(t *testing.T, w *restartWorld) {
 		pane := w.begin("worker", "claude", "--permission-mode plan")

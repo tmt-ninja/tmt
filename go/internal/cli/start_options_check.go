@@ -419,13 +419,45 @@ func (app application) checkStartOptions(ctx context.Context, root home.Root, st
 		personAnswered(ctx)
 	}
 	if compared.lasting() {
-		if err := store.Write(ctx, func(tx ports.StoreTx) error {
-			return tx.Bindings().AgreeStartOptions(start.id, start.driver, plan.missing)
+		var agreed bool
+		if err := store.Write(ctx, func(tx ports.StoreTx) (err error) {
+			agreed, err = compared.read.agree(ctx, tx, start.driver, plan.missing)
+			return err
 		}); err != nil {
-			return nil, startOptionsUnavailable()
+			return nil, calledOff(ctx, startOptionsUnavailable())
+		}
+		if !agreed {
+			failure := bindingFailure("RUNTIME_CONFLICT", name+" was not started: its start options changed after they were shown.", 1)
+			failure.Suggestion = "Run the same command again to see them."
+			return nil, calledOff(ctx, failure)
 		}
 	}
 	return plan, nil
+}
+
+// agree keeps a person's agreement for later starts, if the start is still
+// wanted and the records are the ones that the person was asked about.
+func (r recordedStart) agree(ctx context.Context, tx ports.StoreTx, driver core.DriverName, missing string) (bool, error) {
+	snapshot, err := tx.Bindings().ReadResume(r.identity.ID)
+	if err != nil {
+		return false, err
+	}
+	if snapshot == nil {
+		snapshot = new(core.ResumeSnapshot)
+	}
+	if (restartView{resume: *snapshot}).current() != r.current {
+		return false, nil
+	}
+	for tool, shown := range r.options {
+		stored, err := tx.Bindings().ReadStartOptions(r.identity.ID, tool)
+		if err != nil || !reflect.DeepEqual(stored.Options, shown.Options) {
+			return false, err
+		}
+	}
+	if !storage.StillWanted(ctx) {
+		return false, nil
+	}
+	return true, tx.Bindings().AgreeStartOptions(r.identity.ID, driver, missing)
 }
 
 func (app application) askMissingOptions(name string, missing missingOptions, stderr io.Writer) bool {

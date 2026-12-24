@@ -53,18 +53,21 @@ func (app application) heldStarts(ctx context.Context, root home.Root, inv invoc
 		if inv.json || len(asked) == 0 || !app.caller.isPerson(ctx) || !app.askMissingForAll(asked, stderr) {
 			return nil
 		}
+		var agreed []core.IdentityID
 		if err := store.Write(ctx, func(tx ports.StoreTx) error {
 			for _, start := range asked {
-				if err := tx.Bindings().AgreeStartOptions(start.id, start.driver, start.missing.digest()); err != nil {
+				if ok, err := start.read.agree(ctx, tx, start.driver, start.missing.digest()); err != nil {
 					return err
+				} else if ok {
+					agreed = append(agreed, start.id)
 				}
 			}
 			return nil
 		}); err != nil {
 			return startOptionsUnavailable()
 		}
-		for _, start := range asked {
-			delete(held, start.id)
+		for _, id := range agreed {
+			delete(held, id)
 		}
 		return nil
 	})
@@ -76,6 +79,7 @@ type openStart struct {
 	id      core.IdentityID
 	driver  core.DriverName
 	name    string
+	read    recordedStart
 	missing missingOptions
 	lasting bool
 }
@@ -101,7 +105,7 @@ func (app application) openStart(ctx context.Context, root home.Root, store port
 			return openStart{}, false
 		}
 	}
-	return openStart{id: id, driver: *driver, name: string(snapshot.Identity.Name), missing: compared.missing, lasting: compared.lasting()}, true
+	return openStart{id: id, driver: *driver, name: string(snapshot.Identity.Name), read: compared.read, missing: compared.missing, lasting: compared.lasting()}, true
 }
 
 // askMissingForAll shows the members that would miss the same in one line.
