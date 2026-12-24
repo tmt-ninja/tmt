@@ -378,7 +378,15 @@ button.colab-work-number:focus-visible {
     white-space: nowrap;
   }
 }
-/* Beside a panel that takes the bar's end, the tabs get most of what is left. */
+/* Beside a panel that takes the bar's end, the tabs get most of what is left, and on a wide window at
+   least the room of the "+". */
+@media (min-width: 1280px) {
+  .tmt-ui-shell[data-side-rail][data-side-panel]
+    .tmt-ui-topbar:has(.colab-document-tabs)
+    .tmt-ui-topbar-controls {
+    inline-size: 216px;
+  }
+}
 @media (min-width: 901px) and (max-width: 1279px) {
   .tmt-ui-shell[data-side-rail][data-side-panel]
     .tmt-ui-topbar:has(.colab-document-tabs)

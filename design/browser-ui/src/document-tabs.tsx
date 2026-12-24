@@ -92,8 +92,11 @@ const ROW_EDGES = 6;
 export const DOCUMENT_TAB_MAX_WIDTH = 184;
 export const DOCUMENT_TAB_MIN_WIDTH = 144;
 
-/** A strip this narrow draws one count button instead (a phone). */
-export const documentTabsCompact = (width: number) => width < 392;
+/** A strip this narrow draws one count button instead (a phone), unless its only tab fits, as beside a
+ * side panel. */
+export const documentTabsCompact = (width: number, count: number) =>
+  width < 392 &&
+  (count > 1 || width < ROW_EDGES + DOCUMENT_TAB_MIN_WIDTH + TAB_GAP + DOCUMENT_TABS_ADD_WIDTH);
 
 /**
  * Which tabs a strip of `width` px draws, in order, which go to the overflow list, and how wide each
@@ -165,7 +168,7 @@ export function BrowserDocumentTabs({
     measure();
     return () => observer.disconnect();
   }, []);
-  const compact = documentTabsCompact(width);
+  const compact = documentTabsCompact(width, tabs.length);
   // The tab last called from the list keeps the row's last place when another one is chosen, so
   // choosing a tab on the row changes nothing else there.
   const [called, setCalled] = useState(current);

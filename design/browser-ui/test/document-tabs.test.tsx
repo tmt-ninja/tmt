@@ -6,6 +6,7 @@ import {
   BrowserDocumentTabs,
   DOCUMENT_TAB_MAX_WIDTH,
   DOCUMENT_TAB_MIN_WIDTH,
+  documentTabsCompact,
   documentTabsLayout,
   type BrowserDocumentTab,
 } from '../src/document-tabs.js';
@@ -37,6 +38,13 @@ it('draws as many tabs as fit beside the overflow button and keeps the current o
   expect(ids(documentTabsLayout(tabs, 'p2', six).shown)).toEqual(ids(nine.shown));
   // However narrow, one tab stays on the row.
   expect(ids(documentTabsLayout(tabs, 'p9', 10).shown)).toEqual(['p9']);
+});
+
+it('draws a lone tab where it fits, and one button for more in the same room', () => {
+  expect(documentTabsCompact(240, 1)).toBe(false);
+  expect(documentTabsCompact(240, 2)).toBe(true);
+  expect(documentTabsCompact(64, 1)).toBe(true);
+  expect(documentTabsCompact(392, 2)).toBe(false);
 });
 
 it('makes every tab equally wide from their number and the room alone (#8815)', () => {
