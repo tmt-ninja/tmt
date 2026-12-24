@@ -202,7 +202,7 @@ func TestResumeKeepsTheProfile(t *testing.T) {
 		}
 	}
 	var stderr bytes.Buffer
-	exact, failure := prepareExactResume(t.Context(), w.root, invocation{}, &snapshot, core.ResumePlan{}, &stderr, w.providers)
+	exact, failure := prepareExactResume(t.Context(), w.root, invocation{}, &snapshot, core.ResumePlan{}, &stderr, w.providers, &startOptionsPlan{})
 	if failure != nil {
 		t.Fatal(failure)
 	}
@@ -216,7 +216,7 @@ func TestResumeKeepsTheProfile(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	fresh, _, failure := app.prepareFreshResume(t.Context(), w.root, inv, &snapshot)
+	fresh, _, failure := app.prepareFreshResume(t.Context(), w.root, nil, inv, &snapshot, io.Discard)
 	if failure != nil {
 		t.Fatal(failure)
 	}
@@ -233,13 +233,13 @@ func TestResumeKeepsTheProfile(t *testing.T) {
 
 	// A preset whose session was never confirmed still names the profile.
 	snapshot.ReplayPreset = nil
-	exact, failure = prepareExactResume(t.Context(), w.root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard, w.providers)
+	exact, failure = prepareExactResume(t.Context(), w.root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard, w.providers, &startOptionsPlan{})
 	if failure != nil {
 		t.Fatal(failure)
 	}
 	check("unassociated", exact)
 	inv, _ = parse([]string{"resume", "--new", "--", "Worker"})
-	if fresh, _, failure = app.prepareFreshResume(t.Context(), w.root, inv, &snapshot); failure != nil {
+	if fresh, _, failure = app.prepareFreshResume(t.Context(), w.root, nil, inv, &snapshot, io.Discard); failure != nil {
 		t.Fatal(failure)
 	}
 	check("unassociated new", fresh)

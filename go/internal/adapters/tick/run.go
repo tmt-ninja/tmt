@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
@@ -29,6 +30,8 @@ type RunOptions struct {
 	WorkspaceCapture bool
 	SendTimer        TimerSend
 	Checks           func(*storage.Storage) CheckLane
+	// Started runs once beside the first minute of every clock.
+	Started func(context.Context, *storage.Storage)
 }
 
 // ChildReapWait is how long the clock waits for the end of a child that it
@@ -101,6 +104,11 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	token := lease.holder.Token
 	missedFrom := beginClock(root, ownClockProcess(ctx, token), clock.now().wallMs)
 	defer func() { endClock(root, token, clock.now().wallMs, lease.holder.HeartbeatAtMs, unneeded) }()
+	if options.Started != nil {
+		var started sync.WaitGroup
+		started.Go(func() { options.Started(ctx, store) })
+		defer started.Wait()
+	}
 	env := childEnv(root)
 	extensionEnv, err := extcmd.Environment(root)
 	if err != nil {

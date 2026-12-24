@@ -31,6 +31,7 @@ func (app application) runIntegrationRefresh(stdout io.Writer) int {
 		if row := app.moveToBackgroundClock(root); row != nil {
 			report.Integrations = append(report.Integrations, *row)
 		}
+		learnAfterUpgrade(context.Background(), root)
 		if row := app.saveAfterUpgrade(context.Background(), root); row != nil {
 			report.Integrations = append(report.Integrations, *row)
 		}

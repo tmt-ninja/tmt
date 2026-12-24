@@ -151,7 +151,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			break
 		}
 		launch := hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner,
-			StartupInput: startupInput && claude.StartsAtPrompt(command)}
+			StartupInput: startupInput && claude.StartsAtPrompt(ports.ProcessSpec{Args: withoutStartOptions(provider, command.Args)})}
 		data, err := json.Marshal(launch)
 		if err != nil {
 			return hookLaunchPrep{}, err
@@ -211,7 +211,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		// A resumed Pi launches like a fresh one (native PiRuntime::resume
 		// only changes the arguments); the intent carries the expectation.
 		launch := hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner,
-			StartupInput: startupInput && pi.StartsAtPrompt(command)}
+			StartupInput: startupInput && pi.StartsAtPrompt(ports.ProcessSpec{Args: withoutStartOptions(provider, command.Args)})}
 		data, err := json.Marshal(launch)
 		if err != nil {
 			return hookLaunchPrep{}, err

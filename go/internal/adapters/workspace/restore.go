@@ -120,6 +120,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 		revival = prepareRevival(snapshot, records, executable)
 		skipRunningMembers(ctx, revival, records, running)
+		holdMembers(revival, r.Held)
 		if r.document.Rest && r.document.PlainOf == "" {
 			// A window without anybody to start would only be an empty shell.
 			snapshot, _ = snapshot.only(func(id string) bool {
@@ -648,6 +649,23 @@ func skipRunningMembers(ctx context.Context, rows []preparedRevival, records []P
 		}
 	}
 }
+
+// holdMembers leaves out the members that wait for a person's agreement.
+func holdMembers(rows []preparedRevival, held map[core.IdentityID]bool) {
+	for i := range rows {
+		if row := &rows[i]; len(row.argv) != 0 && row.saved.Command == nil && held[core.IdentityID(row.saved.Identity.ID)] {
+			row.argv = nil
+			command := row.retry(acceptMissingOptions)
+			row.needsYou(optionsMissing + command)
+			row.RestoreOmission.retry = &command
+		}
+	}
+}
+
+const (
+	acceptMissingOptions = "--accept-missing-options"
+	optionsMissing       = "it would start without some of its start options, or they are not known; "
+)
 
 func (r *restoreApplication) revive(ctx, caller context.Context, root home.Root, rows []preparedRevival) {
 	orderAsShown(r.snapshot, rows)

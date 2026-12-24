@@ -19,7 +19,7 @@ import (
 // thinking effort, each replacing an earlier flag. Storage already omits a
 // placeholder state model (native concrete_model).
 func preparePiResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot,
-	selected core.ResumePlan, executable, dir string, stderr io.Writer,
+	selected core.ResumePlan, executable, dir string, stderr io.Writer, options *startOptionsPlan,
 ) (runPlan, *output.Failure) {
 	session := snapshot.Selected
 	// Native first_party_resume: first-party Pi sessions are UUIDs.
@@ -37,6 +37,10 @@ func preparePiResume(ctx context.Context, root home.Root, inv invocation, snapsh
 		}
 		args = append(args, setting.flag, setting.value)
 	}
+	args, ok := options.give(dir, args)
+	if !ok {
+		return runPlan{}, startOptionsUnavailable()
+	}
 	launch := ports.AgentLaunch{
 		Identity: snapshot.Identity.ID, Name: snapshot.Identity.Name, Dir: dir, HomeDir: root.Dir,
 	}
@@ -50,7 +54,7 @@ func preparePiResume(ctx context.Context, root home.Root, inv invocation, snapsh
 			IdentityID: snapshot.Identity.ID, Driver: session.Driver, ProviderSession: session.ProviderSession,
 			Fence: snapshot.Fence, ResumePlan: selected,
 		},
-		command: command,
+		command: command, options: options,
 	}
 	if preset := snapshot.ReplayPreset; preset != nil {
 		plan.command.Env = resumeEnvironment(plan.command.Env, preset.Env)

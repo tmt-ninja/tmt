@@ -71,6 +71,14 @@ type BindingRepo interface {
 	// ChangeLaunchPreset gives the remembered session's own launch preset
 	// another model or effort; nil keeps one. False when it has no preset.
 	ChangeLaunchPreset(identity core.IdentityID, model, effort *string) (bool, error)
+	// ReadStartOptions reads what is known of the options that a person gave to
+	// this tool when the member was started.
+	ReadStartOptions(identity core.IdentityID, driver core.DriverName) (core.StartOptionsRecord, error)
+	// RecordStartOptions replaces them; it refuses what does not fit.
+	RecordStartOptions(identity core.IdentityID, driver core.DriverName, options core.StartOptions) error
+	// AgreeStartOptions remembers that a person agreed to a start without the
+	// options that missing names.
+	AgreeStartOptions(identity core.IdentityID, driver core.DriverName, missing string) error
 
 	FindReservationByIdentity(core.IdentityID) (*core.BindingReservation, error)
 	FindReservationByEndpoint(core.EndpointKey) (*core.BindingReservation, error)

@@ -130,6 +130,9 @@ type application struct {
 	// operationLaunch is what the launch of this invocation left behind for
 	// a member operation; nil in an application that launches nothing.
 	operationLaunch *operationLaunch
+	// held is set once a restore has asked about the start options of all its
+	// members, so that no part of it asks again.
+	held map[core.IdentityID]bool
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {

@@ -101,7 +101,7 @@ func TestRunTakesProviderLaunchDefaultsFromTheFile(t *testing.T) {
 			}
 			var plan runPlan
 			if inv.has("new") {
-				plan, _, failure = app.prepareFreshResume(t.Context(), root, inv, snapshot)
+				plan, _, failure = app.prepareFreshResume(t.Context(), root, nil, inv, snapshot, io.Discard)
 			} else {
 				plan, failure = app.prepareSwitchRelaunch(t.Context(), root, inv, bindingCLI{}, snapshot, switchRequest{}, "claude", io.Discard)
 			}
@@ -140,7 +140,7 @@ func TestExactResumeTakesOnlyTheProviderFileEnvironment(t *testing.T) {
 		PreferredDriver: &driver,
 		ReplayPreset:    &core.ResumeLaunchPreset{Executable: fake, Associated: true},
 	}
-	plan, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard, providers)
+	plan, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard, providers, &startOptionsPlan{})
 	if failure != nil || plan.command.Path != fake || slices.Contains(plan.command.Args, "--from-file") ||
 		!slices.Contains(plan.command.Env, "PROVIDER_FIXTURE_ONLY=resumed") || !plan.fileSettings {
 		t.Fatalf("resume plan = %+v, %v", plan.command, failure)

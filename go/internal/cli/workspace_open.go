@@ -396,11 +396,11 @@ func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv
 			return failure
 		}
 	}
-	return app.openSource(ctx, root, inv, source, hosts[index])
+	return app.openSource(ctx, root, inv, source, hosts[index], stderr)
 }
 
 // openSource opens a frozen snapshot after every question was answered.
-func (app application) openSource(ctx context.Context, root home.Root, inv invocation, source workspace.Source, target templateHost) output.Report {
+func (app application) openSource(ctx context.Context, root home.Root, inv invocation, source workspace.Source, target templateHost, stderr io.Writer) output.Report {
 	name := target.name
 	if source.Host == "tmux" && name == "tmux" {
 		prepared, failure := prepareSavedLayout(source.Document)
@@ -412,17 +412,18 @@ func (app application) openSource(ctx context.Context, root home.Root, inv invoc
 		if source.Name != nil {
 			inv.operands = []string{*source.Name}
 		}
-		return app.restorePrepared(ctx, root, inv, prepared)
+		return app.restorePrepared(ctx, root, inv, prepared, stderr)
 	}
 	if name == "pty" {
 		choice, others := source.BuiltinMembers()
 		choice.Progress = source.Progress
-		return app.restoreBuiltinChoice(ctx, root, choice, inv.has("fresh"), others)
+		return app.restoreBuiltinChoice(ctx, root, choice, inv, others, stderr)
 	}
 	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
+	source.Held = app.heldStarts(ctx, root, inv, source.Members(), stderr)
 	ctx, end, failure := beginRestore(ctx, root)
 	if failure != nil {
 		return failure

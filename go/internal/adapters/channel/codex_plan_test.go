@@ -73,11 +73,38 @@ func TestCodexExactResumeUsesTypedThreadAndNoPrompt(t *testing.T) {
 	for _, argv := range [][]string{
 		{"resume", thread, "extra"},
 		{"resume", "-m"},
-		{"resume", "--sandbox", "read-only", thread},
+		{"resume", "--sandbox", "open", thread},
+		{"resume", "--sandbox", thread},
 		{"resume", "10000000-0000-4000-8000-000000000002"},
 	} {
 		if _, err := PlanCodexLaunch(ports.ProcessSpec{Path: "/fixtures/codex", Args: argv}, "/owned", thread); !errors.Is(err, ErrCodexLaunchArguments) {
 			t.Errorf("accepted invalid resume %q: %v", argv, err)
+		}
+	}
+}
+
+func TestCodexExactResumeGivesItsStartOptions(t *testing.T) {
+	const thread = "10000000-0000-4000-8000-000000000001"
+	for _, argv := range [][]string{
+		{"resume", "--sandbox", "read-only", "-a", "untrusted", "-m", "selected", thread},
+		{"resume", "--sandbox=read-only", "--ask-for-approval=untrusted", "-m", "selected", thread, "--no-daemon"},
+	} {
+		plan, err := PlanCodexLaunch(ports.ProcessSpec{Path: "/fixtures/codex", Args: argv}, "/owned", thread)
+		if err != nil {
+			t.Fatalf("%q: %v", argv, err)
+		}
+		foreground, err := plan.remoteForeground(netip.MustParseAddrPort("127.0.0.1:12345"), strings.Repeat("0", 64))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tail := foreground.Args[len(foreground.Args)-5:]; !slices.Equal(tail, []string{"--sandbox", "read-only", "--ask-for-approval", "untrusted", thread}) {
+			t.Errorf("%q gives the tool %q", argv, foreground.Args)
+		}
+		if params := plan.resumeParams(); params["sandbox"] != "read-only" || params["approvalPolicy"] != "untrusted" {
+			t.Errorf("%q resumes with %v", argv, params)
+		}
+		if server := plan.serverCommand("/capability").Args; !slices.Contains(server, `sandbox_mode="read-only"`) || !slices.Contains(server, `approval_policy="untrusted"`) {
+			t.Errorf("%q serves with %q", argv, server)
 		}
 	}
 }

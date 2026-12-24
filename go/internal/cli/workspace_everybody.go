@@ -708,11 +708,17 @@ func (d joinedDocument) MarshalJSON() ([]byte, error) {
 
 // restoreEverybody opens each part in its own host, or all of them in target.
 // One part that is refused does not stop the others.
-func (app application) restoreEverybody(ctx context.Context, root home.Root, inv invocation, found everybody, target *templateHost, progress func(name, message string)) output.Report {
+func (app application) restoreEverybody(ctx context.Context, root home.Root, inv invocation, found everybody, target *templateHost, progress func(name, message string), stderr io.Writer) output.Report {
 	if target != nil && target.name != "tmux" {
 		// Another host opens members only.
 		found.parts = slices.DeleteFunc(slices.Clone(found.parts), func(part restorePart) bool { return part.plain() })
 	}
+	var members []workspace.SourceMember
+	for _, part := range found.parts {
+		members = append(members, part.members...)
+	}
+	// One question for all parts.
+	app.held = app.heldStarts(ctx, root, inv, members, stderr)
 	report := everybodyReport{parts: found.parts, found: found}
 	whole := context.WithoutCancel(ctx)
 	// One lock over all hosts: between two of them another restore could begin.
@@ -787,7 +793,7 @@ func (app application) restorePart(ctx context.Context, root home.Root, inv invo
 		}
 		return app.confirmSmallerWorkspace(inv, source.Document, selector, source.Socket, io.Discard)
 	}
-	return app.openSource(ctx, root, inv, source, host)
+	return app.openSource(ctx, root, inv, source, host, io.Discard)
 }
 
 // nothingToRestore names the members that TMT still knows, so that an empty
@@ -907,7 +913,7 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 		}
 	}
 	if !interactive {
-		return app.restoreEverybody(ctx, root, inv, found, nil, nil)
+		return app.restoreEverybody(ctx, root, inv, found, nil, nil, stderr)
 	}
 	hosts, caller, _, failure := app.restoreHosts(ctx, root)
 	if failure != nil {
@@ -926,7 +932,7 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 				found.parts[i].source.Document.RequiresConfirmation = false
 			}
 			return app.restoreEverybody(ctx, root, inv, found, target,
-				func(name, message string) { fmt.Fprintf(stderr, "  %s: %s\n", name, message) })
+				func(name, message string) { fmt.Fprintf(stderr, "  %s: %s\n", name, message) }, stderr)
 		}
 		source, failure := app.guidedSource(ask, root, inv, restoreDeclined())
 		if failure != nil {

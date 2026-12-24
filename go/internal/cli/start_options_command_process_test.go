@@ -1,0 +1,301 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+type givenStart struct {
+	Name, Folder string
+	Args         []string
+}
+
+// given are the words that every fake agent got, in order.
+func (w *restartWorld) given() (starts []givenStart) {
+	raw, _ := os.ReadFile(filepath.Join(w.dir, "given.jsonl"))
+	for line := range strings.Lines(string(raw)) {
+		var start givenStart
+		if json.Unmarshal([]byte(line), &start) == nil {
+			starts = append(starts, start)
+		}
+	}
+	return starts
+}
+
+// gave checks the words of the last start.
+func (w *restartWorld) gave(starts int, tool string, words ...string) {
+	w.t.Helper()
+	given := w.given()
+	if len(given) != starts {
+		w.t.Fatalf("%d starts, want %d: %+v", len(given), starts, given)
+	}
+	last := given[starts-1]
+	for at := range last.Args {
+		if last.Name == tool && len(words) > 0 && len(last.Args)-at >= len(words) && slices.Equal(last.Args[at:at+len(words)], words) {
+			return
+		}
+	}
+	w.t.Fatalf("start %d is not %s with %q: %+v", starts, tool, words, last)
+}
+
+// gaveNone checks that the last start has none of these options.
+func (w *restartWorld) gaveNone(starts int, options ...string) {
+	w.t.Helper()
+	given := w.given()
+	if len(given) != starts || slices.ContainsFunc(given[starts-1].Args, func(word string) bool { return slices.Contains(options, word) }) {
+		w.t.Fatalf("start %d of %d has one of %q: %+v", starts, len(given), options, given)
+	}
+}
+
+// begin types a run in a new shell and waits for the agent.
+func (w *restartWorld) begin(name, tool, words string) string {
+	w.t.Helper()
+	pane := w.terminal()
+	starts := len(w.given())
+	w.say(pane, w.tmt+" run --save "+name+" "+tool+" "+words)
+	w.until(name+" started", func() bool { return len(w.given()) == starts+1 })
+	w.idle(name, tool, pane)
+	return pane
+}
+
+// idle waits for the member's agent in a pane.
+func (w *restartWorld) idle(name, tool, pane string) {
+	w.t.Helper()
+	if tool == "codex" {
+		w.say(pane, "hello") // Codex reports its session in its first turn.
+	}
+	var member listedMember
+	defer func() {
+		if w.t.Failed() {
+			w.t.Logf("%s is %+v", name, member)
+		}
+	}()
+	w.until(name+" idle", func() bool {
+		member = w.member(name)
+		return member.Pane == pane && member.RunningDriver == tool && member.Session.Activity.State == "idle"
+	})
+}
+
+// done checks a restart that a script asked for.
+func (w *restartWorld) done(member listedMember) {
+	w.t.Helper()
+	if member.Operation == nil || member.Operation.State != "done" {
+		w.t.Fatalf("operation %+v of %+v\n%s", member.Operation, member, w.screens())
+	}
+}
+
+func TestAMemberKeepsItsStartOptions(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp")
+	bin := t.TempDir()
+	tmt := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
+	for _, name := range []string{"claude", "codex"} {
+		buildPrivateFixture(t, t.Context(), filepath.Join(bin, name), "../../test/fixtures/fakeagent")
+	}
+	tmuxtest.TraceWrapper(t, bin)
+	run := func(name string, body func(*testing.T, *restartWorld)) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			world, err := os.MkdirTemp("/tmp", "tmt-so-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(world) })
+			if world, err = filepath.EvalSymlinks(world); err != nil {
+				t.Fatal(err)
+			}
+			body(t, newRestartWorldIn(t, world, tmt, bin))
+		})
+	}
+	plan := []string{"--permission-mode", "plan", "--allowedTools", "Read", "Bash(ls:*)", "--strict-mcp-config"}
+
+	run("claude at a restart, a resume and a move", func(t *testing.T, w *restartWorld) {
+		first := w.begin("worker", "claude", "--permission-mode plan --allowedTools Read 'Bash(ls:*)' --strict-mcp-config")
+		w.gave(1, "claude", plan...)
+		w.done(w.restart("worker"))
+		w.gave(2, "claude", plan...)
+		w.done(w.restart("worker", "--effort", "high"))
+		w.gave(3, "claude", plan...)
+		w.done(w.restart("worker", "--new"))
+		w.gave(4, "claude", plan...)
+
+		w.quit("worker", first)
+		w.backAtShell(first)
+		w.say(first, "clear; "+w.tmt+" resume worker")
+		w.idle("worker", "claude", first)
+		w.gave(5, "claude", plan...)
+		second := w.terminal()
+		w.say(second, w.tmt+" resume --move worker")
+		w.idle("worker", "claude", second)
+		w.gave(6, "claude", plan...)
+		w.quit("worker", second)
+		w.backAtShell(second)
+		w.say(second, "clear; "+w.tmt+" resume --new worker")
+		w.idle("worker", "claude", second)
+		w.gave(7, "claude", plan...)
+		w.quit("worker", second)
+		w.backAtShell(second)
+		w.say(second, "clear; "+w.tmt+" run worker")
+		w.idle("worker", "claude", second)
+		w.gave(8, "claude", plan...)
+	})
+	run("a member without options gets none", func(t *testing.T, w *restartWorld) {
+		pane := w.begin("worker", "claude", "")
+		w.done(w.restart("worker"))
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		w.say(pane, "clear; "+w.tmt+" resume worker")
+		w.idle("worker", "claude", pane)
+		w.gaveNone(3, "--permission-mode", "--allowedTools", "--dangerously-skip-permissions", "--add-dir")
+	})
+	run("codex, and each tool its own", func(t *testing.T, w *restartWorld) {
+		pane := w.begin("worker", "codex", "-s read-only -a untrusted")
+		w.done(w.restart("worker"))
+		w.gave(2, "codex", "-s", "read-only", "-a", "untrusted")
+		w.idle("worker", "codex", pane)
+
+		// Claude has no such options, so a script gets the command for a person.
+		refused := w.run(5, "restart", "--driver", "claude", "--json", "--", "worker")
+		if !strings.Contains(refused, "START_OPTIONS_MISSING") || !strings.Contains(refused, "without these options: -s, -a.") || strings.Contains(refused, "read-only") ||
+			!strings.Contains(refused, "restart --accept-missing-options --driver claude -- worker") {
+			t.Fatalf("refused with %s", refused)
+		}
+		if member := w.member("worker"); member.RunningDriver != "codex" || len(w.ended()) != 1 || len(w.given()) != 2 {
+			t.Fatalf("something was stopped: %+v, ended %+v", member, w.ended())
+		}
+		person := w.terminal()
+		w.say(person, w.tmt+" restart --accept-missing-options --driver claude -- worker")
+		w.until("claude started", func() bool { return len(w.given()) == 3 })
+		w.done(w.settled("worker", "done", "failed"))
+		w.gaveNone(3, "-s", "-a", "read-only", "untrusted")
+		w.done(w.restart("worker", "--driver", "codex"))
+		w.gave(4, "codex", "-s", "read-only", "-a", "untrusted")
+	})
+	run("an option whose value is not kept", func(t *testing.T, w *restartWorld) {
+		const value = "value-that-stays-out-of-the-store"
+		pane := w.begin("worker", "claude", "--permission-mode plan --append-system-prompt "+value)
+		refused := w.run(5, "restart", "--json", "--", "worker")
+		if !strings.Contains(refused, "--append-system-prompt") || strings.Contains(refused, value) || len(w.ended()) != 0 {
+			t.Fatalf("refused with %s, ended %+v", refused, w.ended())
+		}
+		files, err := filepath.Glob(w.root.Database + "*")
+		if err != nil || len(files) == 0 {
+			t.Fatal(files, err)
+		}
+		for _, path := range files {
+			if raw, err := os.ReadFile(path); err == nil && strings.Contains(string(raw), value) {
+				t.Fatalf("%s holds the value", path)
+			}
+		}
+		// Enter means no; a yes also counts for the next start.
+		person := w.terminal()
+		w.say(person, w.tmt+" restart worker")
+		w.shows(person, "Start it like this? [y/N]")
+		w.say(person, "")
+		w.shows(person, "was not started, and nothing was stopped")
+		if len(w.given()) != 1 {
+			t.Fatalf("started without an answer: %+v", w.given())
+		}
+		w.say(person, "clear; "+w.tmt+" restart worker")
+		w.shows(person, "Start it like this? [y/N]")
+		w.say(person, "y")
+		w.until("the restart", func() bool { return len(w.given()) == 2 })
+		w.done(w.settled("worker", "done", "failed"))
+		w.gave(2, "claude", "--permission-mode", "plan")
+		w.done(w.restart("worker"))
+		w.gave(3, "claude", "--permission-mode", "plan")
+		w.idle("worker", "claude", pane)
+	})
+	run("only a person changes them", func(t *testing.T, w *restartWorld) {
+		pane := w.begin("worker", "claude", "--permission-mode plan")
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		w.say(pane, "clear; TMT_AGENT=claude "+w.tmt+" run worker claude --permission-mode acceptEdits")
+		w.shows(pane, "Only a person changes the start options of a member")
+		if len(w.given()) != 1 {
+			t.Fatalf("started: %+v", w.given())
+		}
+		w.say(pane, "clear; "+w.tmt+" run worker claude --permission-mode acceptEdits")
+		w.shows(pane, "change from `claude --permission-mode plan` to `claude --permission-mode acceptEdits`")
+		w.idle("worker", "claude", pane)
+		w.done(w.restart("worker"))
+		w.gave(3, "claude", "--permission-mode", "acceptEdits")
+	})
+	run("a member of an older release", func(t *testing.T, w *restartWorld) {
+		forget := func() {
+			t.Helper()
+			if _, err := w.database().ExecContext(w.ctx, "DELETE FROM identity_start_options"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pane := w.begin("worker", "claude", "--permission-mode plan --add-dir .")
+		// The clock learns it from the process, once and without a start.
+		forget()
+		w.detached("tick")
+		var known string
+		if err := w.database().QueryRowContext(w.ctx, "SELECT CAST(options AS TEXT) FROM identity_start_options").Scan(&known); err != nil ||
+			!strings.Contains(known, `"plan"`) || len(w.given()) != 1 {
+			t.Fatalf("learned %q, %v", known, err)
+		}
+		// A restart learns it too.
+		forget()
+		w.done(w.restart("worker"))
+		w.gave(2, "claude", "--permission-mode", "plan", "--add-dir", ".")
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		forget()
+		status, refused := w.detached("resume", "worker")
+		if status != 5 || !strings.Contains(refused, "options with which claude was started are not known") || len(w.given()) != 2 {
+			t.Fatalf("exit %d: %s\n%+v", status, refused, w.given())
+		}
+		w.say(pane, "clear; "+w.tmt+" resume worker")
+		w.shows(pane, "Start it like this? [y/N]")
+		w.say(pane, "y")
+		w.idle("worker", "claude", pane)
+		w.gaveNone(3, "--permission-mode", "--add-dir")
+	})
+	run("a restore asks once for all", func(t *testing.T, w *restartWorld) {
+		var panes []string
+		for i, words := range []string{"--permission-mode plan", "--append-system-prompt one", "--append-system-prompt two"} {
+			name := []string{"first", "second", "third"}[i]
+			args := []string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "team", "-c", w.dir, "-e", "PATH=" + w.path, "/bin/sh"}
+			if i > 0 {
+				args = []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=team:", "-c", w.dir, "-e", "PATH=" + w.path, "/bin/sh"}
+			}
+			pane := strings.TrimSpace(w.server.Run(args...))
+			w.say(pane, w.tmt+" run --save "+name+" claude "+words)
+			w.idle(name, "claude", pane)
+			panes = append(panes, pane)
+		}
+		w.run(0, "workspace", "save", "team", "--socket", w.server.Socket)
+		for i, name := range []string{"first", "second", "third"} {
+			w.quit(name, panes[i])
+			w.backAtShell(panes[i])
+		}
+		w.server.Run("kill-session", "-t", "=team")
+		person := w.terminal()
+		w.say(person, "clear; "+w.tmt+" workspace restore team --socket "+w.server.Socket)
+		w.shows(person, "The others start anyway. [y/N]")
+		if screen := w.screen(person); !strings.Contains(screen, "second, third: It would start without these options: --append-system-prompt") ||
+			strings.Contains(screen, "  first: It would") || len(w.given()) != 3 {
+			t.Fatalf("asked\n%s\n%+v", screen, w.given())
+		}
+		w.say(person, "")
+		w.until("first runs", func() bool { return w.member("first").RunningDriver == "claude" })
+		w.gave(4, "claude", "--permission-mode", "plan")
+		w.shows(person, "resume --accept-missing-options -- second")
+		w.backAtShell(person)
+		if len(w.given()) != 4 {
+			t.Fatalf("started without an answer: %+v", w.given())
+		}
+	})
+}

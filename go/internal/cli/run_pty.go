@@ -152,7 +152,7 @@ func ptyLaunchArguments(inv invocation, resume bool, name string) []string {
 		command = "resume"
 	}
 	args := []string{command, "--host", "pty"}
-	for _, option := range []string{"no-channel", "channel"} {
+	for _, option := range []string{"no-channel", "channel", acceptMissingOptions} {
 		if inv.has(option) {
 			args = append(args, "--"+option)
 		}
@@ -234,6 +234,9 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	dir, err := os.Getwd()
 	if err != nil {
 		return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1)), false)
+	}
+	if failure := app.checkBuiltInStart(ctx, root, inv, resume, name, stderr); failure != nil {
+		return publish(stdout, stderr, wrap(failure), false)
 	}
 	args := ptyLaunchArguments(inv, resume, name)
 	started, err := app.launchBuiltIn(ctx, root, executable, args, name, name, dir, resume && !inv.has("new"), stderr)

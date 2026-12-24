@@ -78,7 +78,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		plan, failure = app.prepareSwitchRelaunch(ctx, root, inv, bindings, choice, request, name, stderr)
 	case inv.has("new"):
 		// The remembered record stays until the new session's start replaces it.
-		plan, _, failure = app.prepareFreshResume(ctx, root, inv, choice)
+		plan, _, failure = app.prepareFreshResume(ctx, root, store, inv, choice, stderr)
 	default:
 		plan, failure = app.prepareRecordedSwitch(ctx, root, inv, bindings, choice, request, name, stderr)
 	}
@@ -136,7 +136,11 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 	// run.rs:400-413: the channel preflight runs before the move; its failure
 	// keeps resumeChannelFailure's remedy, and only a channel that would be
 	// used is refused, since a handoff cannot travel through it.
-	plan, failure := prepareExactResume(ctx, root, inv, choice, selected, stderr, app.providers)
+	options, failure := app.checkResumeOptions(ctx, root, bindings.store, inv, choice, choice.Selected.Driver, inBuiltIn(app), stderr)
+	if failure != nil {
+		return runPlan{}, failure
+	}
+	plan, failure := prepareExactResume(ctx, root, inv, choice, selected, stderr, app.providers, options)
 	if failure != nil {
 		return runPlan{}, failure
 	}
@@ -156,7 +160,7 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 // (no channel is enabled by default; a requested one is preflighted, then
 // refused at run.rs:413), and the same check_process guards the old runtime.
 func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
-	choice *core.ResumeSnapshot, request switchRequest, name string, _ io.Writer,
+	choice *core.ResumeSnapshot, request switchRequest, name string, stderr io.Writer,
 ) (runPlan, *output.Failure) {
 	fresh := invocation{path: inv.path, options: map[string]string{}, operands: []string{string(choice.Identity.Name), name}}
 	// A fresh launch keeps the requested channel mode (resume_mode with
@@ -171,10 +175,16 @@ func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root
 	if profile := choice.Profile(); profile != "" {
 		fresh.options["profile"] = profile
 	}
+	options, words, failure := app.checkFreshOptions(ctx, root, bindings.store, inv, choice, core.DriverName(name), stderr)
+	if failure != nil {
+		return runPlan{}, failure
+	}
+	fresh.operands = append(fresh.operands, words...)
 	plan, failure := prepareRun(ctx, root, fresh, runCallerHosts{}, app.providers)
 	if failure != nil {
 		return runPlan{}, failure
 	}
+	plan.options = options
 	plan.binding = bindingSelection{id: choice.Identity.ID}
 	if requestedChannelMode(inv) == channelRequired {
 		return runPlan{}, switchChannelRefusal(request, &name)

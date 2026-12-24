@@ -49,7 +49,9 @@ type MemberOperation struct {
 	// Fresh starts a new conversation from the member's notes.
 	Fresh bool `json:"fresh,omitempty"`
 	// WhenIdle never stops the member inside a turn, however long it queued.
-	WhenIdle      bool   `json:"whenIdle,omitempty"`
+	WhenIdle bool `json:"whenIdle,omitempty"`
+	// Accepted stands for the start options that a person agreed to miss.
+	Accepted      string `json:"accepted,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	RequestedAtMs uint64 `json:"requestedAtMs"`
 	SinceMs       uint64 `json:"sinceMs"`
