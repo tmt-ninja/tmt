@@ -31,7 +31,7 @@ import {
   type Sandbox,
 } from '../support/cli-process.js';
 import { install } from '../support/native-installation.js';
-import { seedCompletedOpsKeySetup } from '../support/ops-state.js';
+import { installBoardClipboard, seedCompletedOpsKeySetup } from '../support/ops-state.js';
 import { assertPrivateSocket, locateTmux, privateTmux } from '../support/private-tmux.js';
 
 // Scenario-local selector: the built squad extension, never an installed copy.
@@ -47,7 +47,9 @@ function startPrivateTmux(
 ) {
   if (setupComplete) seedCompletedOpsKeySetup(sandbox.globalDir, 'tmux');
   const executable = locateTmux();
-  sandbox.env.PATH = [path.dirname(executable), sandbox.env.PATH].join(path.delimiter);
+  const clipboard = mkdtempSync(path.join(sandbox.root, 'clipboard-'));
+  installBoardClipboard(clipboard);
+  sandbox.env.PATH = [clipboard, path.dirname(executable), sandbox.env.PATH].join(path.delimiter);
   return privateTmux({ root: sandbox.root, name, env: sandbox.env, executable, config });
 }
 

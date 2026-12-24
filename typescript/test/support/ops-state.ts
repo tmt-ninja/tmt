@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { writeExecutable } from './executable-fixture.mjs';
+
+/** Keep both directions of a board copy inside the fixture's private bin directory. */
+export function installBoardClipboard(bin: string): void {
+  writeExecutable(path.join(bin, 'pbcopy'), '#!/bin/sh\ncat > "${0%/*}/clipboard"\n');
+  writeExecutable(path.join(bin, 'pbpaste'), '#!/bin/sh\ncat "${0%/*}/clipboard"\n');
+}
 
 /** Start a private board fixture after terminal key setup, with its default bindings. */
 export function seedCompletedOpsKeySetup(globalDir: string, driver: 'tmux' | 'hosted'): void {

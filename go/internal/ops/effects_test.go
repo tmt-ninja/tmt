@@ -104,7 +104,7 @@ func TestCopyWhenTmuxCannotForward(t *testing.T) {
 				}
 			}
 			record := `echo "$*" >> "$COPY_DIR/routes"
-/bin/cat > "$COPY_DIR/text"`
+/bin/cat > "$COPY_DIR/$1.text"`
 			stub("tmux", `test "$1" = -S && test "$2" = "$COPY_DIR/copy.sock" || exit 9
 shift 2
 case "$1" in
@@ -128,7 +128,12 @@ esac`)
 			if err != nil || got != want {
 				t.Fatalf("copy returned %v, %v", got, err)
 			}
-			for file, expected := range map[string]string{"routes": tc.want + "\n", "text": value} {
+			files := map[string]string{"routes": tc.want + "\n", "load-buffer.text": value}
+			if !strings.HasPrefix(tc.want, "load-buffer") {
+				files["routes"] = "load-buffer -\n" + files["routes"]
+				files[tc.tool+".text"] = value
+			}
+			for file, expected := range files {
 				if data, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(data) != expected {
 					t.Fatalf("%s = %q, %v", file, data, err)
 				}

@@ -324,19 +324,19 @@ func copyText(text string, program []string, socket string) (Copied, error) {
 			}
 			return CopiedClipboard, nil
 		}
-		// With no forwarding, prefer the system clipboard to a tmux-only copy.
+		// Over SSH a clipboard tool may reach only the remote machine.
+		// Keep the text available to the attached user in tmux as well.
+		if _, err := tmuxRun(socket, []string{"load-buffer", "-"}, []byte(text)); err != nil {
+			return 0, err
+		}
 		for _, argv := range clipboardPrograms(true) {
 			run, err := runEffect(argv[0], argv[1:], []byte(text))
 			if err != nil {
-				_, cause := unfinishedCause(err)
-				return 0, clipboardFailure(argv[0], cause)
+				return CopiedTmuxBuffer, nil
 			}
 			if run.success {
 				return CopiedClipboard, nil
 			}
-		}
-		if _, err := tmuxRun(socket, []string{"load-buffer", "-"}, []byte(text)); err != nil {
-			return 0, err
 		}
 		return CopiedTmuxBuffer, nil
 	}
