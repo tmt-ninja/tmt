@@ -1,6 +1,3 @@
-import './wasm_exec.js';
-import module from './page.wasm';
-
 // Only code is shared. Go registers one stateless entry point synchronously.
 function program() {
   if (!globalThis.colabTurn) {
