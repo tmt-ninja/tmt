@@ -100,7 +100,6 @@ func (w *restartWorld) done(member listedMember) {
 }
 
 func TestAMemberKeepsItsStartOptions(t *testing.T) {
-	t.Setenv("TMPDIR", "/tmp")
 	bin := t.TempDir()
 	tmt := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
@@ -111,7 +110,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 	run := func(name string, body func(*testing.T, *restartWorld)) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			world, err := os.MkdirTemp("/tmp", "tmt-so-")
+			world, err := os.MkdirTemp("", "tmt-so-")
 			if err != nil {
 				t.Fatal(err)
 			}
