@@ -201,6 +201,7 @@ func TestNewMemberRetriesTemplatesInPlace(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.workspaceAction("NewMember")
 	c := app.newMember
+	app.key(plainKey(tui.CharKey('x')))
 	runJobs(t, app, fakeTMT(t, "exit 1"))
 	if c.notice == nil || !strings.Contains(screenOf(app, 120, 40), "TMT could not read how to start here. ⏎ tries again.") {
 		t.Fatal("missing retry")
@@ -208,7 +209,7 @@ func TestNewMemberRetriesTemplatesInPlace(t *testing.T) {
 	pressKey(app, tui.KeyEnter, 0)
 	pressKey(app, tui.KeyEnter, 0)
 	core, _ := launchTMT(t)
-	if jobs := runJobs(t, app, core); len(jobs) != 1 || app.newMember != c || c.loaded == nil || c.notice != nil {
+	if jobs := runJobs(t, app, core); len(jobs) != 1 || app.newMember != c || c.loaded == nil || c.notice != nil || c.draft.text(slotName) != "x" {
 		t.Fatal(jobs, c.notice)
 	}
 }

@@ -156,7 +156,8 @@ func (a *boardApp) newMemberKey(key tui.KeyEvent) {
 	if c.stage == memberStageLaunching || c.stage == memberStageSaving {
 		return
 	}
-	if c.loaded == nil && (c.stage == memberStageForm || c.stage == memberStageHosts) {
+	// While templates load, the name field still takes typing and Enter.
+	if c.loaded == nil && (c.stage == memberStageHosts || c.stage == memberStageForm && c.notice != nil) {
 		if c.notice != nil && key.Code.Kind == tui.KeyEnter {
 			c.notice = nil
 			a.loadMemberForm()
