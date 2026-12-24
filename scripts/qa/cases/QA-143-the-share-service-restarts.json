@@ -14,7 +14,7 @@
     "End the service in the middle of typing: once in order, once with SIGKILL. Start it after 10 seconds with the same folder."
   ],
   "expect": [
-    "Both people go on typing and are connected again by themselves, without a reload.",
+    "Both people go on typing and are connected again by themselves within 15 seconds after the start, without a reload.",
     "Every change that the page showed as saved is there after the restart, once. All pages are equal."
   ],
   "symptom": [

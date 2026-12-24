@@ -16,7 +16,7 @@
     "Stop sharing while the others have the page open and type."
   ],
   "expect": [
-    "Old links get nothing new and cannot write, from the moment that the command or the button says it is done. The page tells the person that the link ended.",
+    "Both old links get nothing new and cannot write, from the moment that the command or the button says it is done. The page tells the person that the link ended.",
     "New links work, with the whole page. The page on the first computer is unchanged and stays usable.",
     "After the stop, the service gives the room to nobody."
   ],

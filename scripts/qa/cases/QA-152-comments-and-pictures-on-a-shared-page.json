@@ -13,12 +13,12 @@
   ],
   "steps": [
     "Each person comments on a passage, answers the other one, and resolves a thread.",
-    "The first person adds a picture. The second person tries to add one, and to answer the question block; the first person answers it.",
+    "The first person adds a small picture, and one at the present size limit of Colab. The second person tries to add one, and to answer the question block; the first person answers it.",
     "The second person mentions an agent in a comment."
   ],
   "expect": [
     "Comments, answers and their state are equal on both sides and in `tmt colab threads`, with the name of the writer.",
-    "Pictures of the page are drawn at the second person.",
+    "Both pictures are drawn at the second person.",
     "The second person sees the question and its answer. Where they cannot add a picture or answer, the page says so before they try, or refuses with the reason.",
     "The mention wakes no agent, and the page does not promise that it does."
   ],
