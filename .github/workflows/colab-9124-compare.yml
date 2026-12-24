@@ -1,0 +1,84 @@
+name: Compare Colab home views 9124
+on:
+  push:
+    branches: [gui-system-codex/9124-measure]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      BASE: ed674a812f7122029bf26a35d85764b7aac04258
+      CANDIDATE: e9a10816a5a799dbe4b89326f473854410577680
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Prepare fixture
+        working-directory: typescript
+        run: |
+          mkdir -p "$RUNNER_TEMP/speed"
+          cp ../extensions/tmt-colab/typescript/app/e2e/measure-home.spec.ts "$RUNNER_TEMP/measure-home.spec.ts"
+          echo "SPEED_DIR=$RUNNER_TEMP/speed" >> "$GITHUB_ENV"
+          pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+          pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Candidate checks
+        working-directory: typescript
+        run: |
+          git restore --source="$CANDIDATE" --worktree -- ../extensions/tmt-colab/typescript/app
+          pnpm --filter @tmt/colab-app --fail-if-no-match check
+      - name: Unit coverage
+        if: always() && env.SPEED_DIR != ''
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match test
+      - name: before production and mounted assets
+        if: always() && env.SPEED_DIR != ''
+        env:
+          SIDE: before
+        run: |
+          set -euo pipefail
+          git restore --source="$BASE" --worktree -- extensions/tmt-colab/typescript/app
+          cd typescript
+          pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles 2>&1 | tee "$SPEED_DIR/$SIDE-build.txt"
+          cd ../extensions/tmt-colab/typescript/app
+          find dist -type f -printf '%s %p\n' | sort > "$SPEED_DIR/$SIDE-files.txt"
+      - name: before cold and first switches at 1x
+        if: always() && env.SPEED_DIR != ''
+        env:
+          SIDE: before
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/measure-home.spec.ts" extensions/tmt-colab/typescript/app/e2e/measure-home.spec.ts
+          cd typescript
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off measure-home.spec.ts 2>&1 | tee "$SPEED_DIR/$SIDE-run.txt"
+      - name: after production and mounted assets
+        if: always() && env.SPEED_DIR != ''
+        env:
+          SIDE: after
+        run: |
+          set -euo pipefail
+          git restore --source="$CANDIDATE" --worktree -- extensions/tmt-colab/typescript/app
+          cd typescript
+          pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles 2>&1 | tee "$SPEED_DIR/$SIDE-build.txt"
+          cd ../extensions/tmt-colab/typescript/app
+          find dist -type f -printf '%s %p\n' | sort > "$SPEED_DIR/$SIDE-files.txt"
+      - name: after cold and first switches at 1x
+        if: always() && env.SPEED_DIR != ''
+        env:
+          SIDE: after
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/measure-home.spec.ts" extensions/tmt-colab/typescript/app/e2e/measure-home.spec.ts
+          cd typescript
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off measure-home.spec.ts page-list.spec.ts -g 'measure (work|list)|a direct page leaves|a missing home view' 2>&1 | tee "$SPEED_DIR/$SIDE-run.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: home-views
+          path: ${{ runner.temp }}/speed
+          if-no-files-found: error
+          retention-days: 14
