@@ -1157,6 +1157,10 @@ func TestTalkFailuresUseNativeInspectionForms(t *testing.T) {
 	worker := core.Identity{Name: "Worker"}
 	plain := core.Binding{Session: core.BindingSessionState{PlainProgram: new("bash")}}
 	for _, tc := range []struct{ code, message, suggestion, state string }{
+		{"MEMBER_PAUSED", "Worker is paused. The request is queued.",
+			"On the board, open the member's terminal and choose Resume. " + liveText, ""},
+		{"MEMBER_ENDED", "Worker's agent has ended. The request is queued.",
+			"On the board, open the member's terminal. If a shell is running, exit it first. Choose Resume. " + liveText, ""},
 		{"RECIPIENT_NOT_AGENT", "Worker is running a plain program (bash), not an AI agent; a message pasted there would run as a command. Nothing was sent.",
 			"Nothing was pasted; the request stays queued until an AI agent binds there. " + liveText, ""},
 		{"DELIVERY_AWAITING_APPROVAL", "Worker is waiting on its user; nothing was sent.",

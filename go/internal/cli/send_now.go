@@ -476,6 +476,12 @@ func sendNowClosed() *output.Failure {
 	return bindingFailure("SEND_NOW_CLOSED", "Could not send now: it already has an answer, or was withdrawn or expired", 1)
 }
 
+// Both talk and send-now get these refusals from the built-in terminal.
+const (
+	pausedStep = "On the board, open the member's terminal and choose Resume."
+	endedStep  = "On the board, open the member's terminal. If a shell is running, exit it first. Choose Resume."
+)
+
 func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 	message := ""
 	switch code {
@@ -485,10 +491,14 @@ func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 		message = "Could not send now: somebody is scrolling in the tmux pane of the member"
 	case "RECIPIENT_NOT_AGENT":
 		message = "Could not send now: the member runs a plain program, not an AI agent"
-	case "MEMBER_PAUSED":
-		message = "Could not send now: the member is paused (Ctrl-Z); continue it with terminal.resume"
-	case "MEMBER_ENDED":
-		message = "Could not send now: the member's agent ended; start it again with terminal.relaunch"
+	case "MEMBER_PAUSED", "MEMBER_ENDED":
+		reason, step := "The member is paused.", pausedStep
+		if code == "MEMBER_ENDED" {
+			reason, step = "The member's agent has ended.", endedStep
+		}
+		failure := bindingFailure(code, "Could not send now. "+reason, 1)
+		failure.Suggestion = fmt.Sprintf("%s Then retry '"+flavor.Binary+" send-now %s'.", step, id)
+		return failure
 	case "DELIVERY_CHANNEL_UNAVAILABLE":
 		message = "Could not send now: the agent's channel is not available"
 	case "DELIVERY_UNCERTAIN":
