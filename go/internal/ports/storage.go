@@ -74,7 +74,8 @@ type BindingRepo interface {
 	// ReadStartOptions reads what is known of the options that a person gave to
 	// this tool when the member was started.
 	ReadStartOptions(identity core.IdentityID, driver core.DriverName) (core.StartOptionsRecord, error)
-	// RecordStartOptions replaces them; it refuses what does not fit.
+	// RecordStartOptions replaces them and ends an agreement; it refuses what
+	// does not fit.
 	RecordStartOptions(identity core.IdentityID, driver core.DriverName, options core.StartOptions) error
 	// AgreeStartOptions remembers that a person agreed to a start without the
 	// options that missing names.

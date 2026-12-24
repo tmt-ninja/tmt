@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -213,13 +214,18 @@ func learnStartOptions(ctx context.Context, root home.Root, store ports.Store, r
 		if err != nil {
 			return err
 		}
-		if current == nil || current.Session.Runtime == nil || *current.Session.Runtime != *binding.Session.Runtime {
-			// Another start came between, and wrote its own record.
-			read.options[read.current], err = tx.Bindings().ReadStartOptions(read.identity.ID, read.current)
+		stored, err := tx.Bindings().ReadStartOptions(read.identity.ID, read.current)
+		if err != nil {
 			return err
 		}
-		record.Options = &found
-		read.options[read.current] = record
+		if current == nil || current.Session.Runtime == nil || *current.Session.Runtime != *binding.Session.Runtime ||
+			!reflect.DeepEqual(stored, record) {
+			// Another start came between, and wrote its own record. That happens
+			// before its agent runs, so the old process can still be bound.
+			read.options[read.current] = stored
+			return nil
+		}
+		read.options[read.current] = core.StartOptionsRecord{Options: &found}
 		return tx.Bindings().RecordStartOptions(read.identity.ID, read.current, found)
 	})
 }

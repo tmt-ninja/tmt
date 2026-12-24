@@ -218,7 +218,8 @@ of each driver.
 A start that would miss one of them, or whose options are not known, does not happen before a person
 agreed: at a terminal by one question, for a whole restore at once, otherwise by the command that the
 refusal `START_OPTIONS_MISSING` (exit 5) names, with `--accept-missing-options`. Nothing is stopped
-before. The agreement also counts for later starts that miss exactly the same, except for a kept
+before. The agreement also counts for later starts that miss exactly the same, until the record is
+replaced, except for a kept
 option that the start cannot give: that one is asked about every time. `run` with other words
 than the kept ones replaces them when a person types it, and is refused with `START_OPTIONS_CHANGED`
 for an agent. Options over 16 KiB refuse the start with `START_OPTIONS_INVALID`.

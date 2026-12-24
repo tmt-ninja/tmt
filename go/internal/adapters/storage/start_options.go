@@ -23,8 +23,8 @@ func (r bindingRows) ReadStartOptions(identity core.IdentityID, driver core.Driv
 	return record, nil
 }
 
-// RecordStartOptions replaces the record. An agreement stays only while the
-// options that it names are still the missing ones, which its reader compares.
+// RecordStartOptions replaces the record and ends an agreement: an option with
+// the same name can have another value now.
 func (r bindingRows) RecordStartOptions(identity core.IdentityID, driver core.DriverName, options core.StartOptions) error {
 	if !validResumeToken(string(driver)) {
 		return errors.New("invalid start options")
@@ -34,7 +34,7 @@ func (r bindingRows) RecordStartOptions(identity core.IdentityID, driver core.Dr
 		return err
 	}
 	_, err = r.exec(`INSERT INTO identity_start_options (identity_id, driver, options) VALUES (?, ?, ?)
-		ON CONFLICT (identity_id, driver) DO UPDATE SET options=excluded.options`, identity, driver, document)
+		ON CONFLICT (identity_id, driver) DO UPDATE SET options=excluded.options, agreed=NULL`, identity, driver, document)
 	return err
 }
 

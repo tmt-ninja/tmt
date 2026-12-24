@@ -8,11 +8,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -230,6 +234,16 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		w.done(w.restart("worker"))
 		w.gave(3, "claude", "--permission-mode", "plan")
 		w.idle("worker", "claude", pane)
+
+		// The same option can have another value in a new start, so its yes ends.
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		w.say(pane, "clear; "+w.tmt+" run worker claude --permission-mode plan --append-system-prompt another")
+		w.until("the typed start", func() bool { return len(w.given()) == 4 })
+		w.idle("worker", "claude", pane)
+		if refused := w.run(5, "restart", "--json", "--", "worker"); !strings.Contains(refused, "--append-system-prompt") || len(w.given()) != 4 {
+			t.Fatalf("refused with %s", refused)
+		}
 	})
 	run("only a person changes them", func(t *testing.T, w *restartWorld) {
 		pane := w.begin("worker", "claude", "--permission-mode plan")
@@ -271,6 +285,33 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		}
 		w.server.Run("send-keys", "-t", clock, "C-c") // It runs until its minute ends.
 		w.backAtShell(clock)
+		// Another start's record that comes in between stays.
+		forget()
+		store, err := storage.Open(w.ctx, w.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		var id core.IdentityID
+		if err := w.database().QueryRowContext(w.ctx, "SELECT id FROM identities WHERE name = 'worker'").Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		read, err := readRecordedStart(w.ctx, store, id, "")
+		if err != nil || read.identity == nil {
+			t.Fatal(read, err)
+		}
+		other := core.StartOptions{Kept: []string{"--permission-mode", "default"}}
+		if err := store.Write(w.ctx, func(tx ports.StoreTx) error {
+			return tx.Bindings().RecordStartOptions(id, core.DriverClaude, other)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := learnStartOptions(w.ctx, w.root, store, &read); err != nil || !reflect.DeepEqual(read.options[core.DriverClaude].Options, &other) {
+			t.Fatalf("read %+v, %v", read.options, err)
+		}
+		if read, err = readRecordedStart(w.ctx, store, id, ""); err != nil || !reflect.DeepEqual(read.options[core.DriverClaude].Options, &other) {
+			t.Fatalf("stored %+v, %v", read.options, err)
+		}
 		// A restart learns it too.
 		forget()
 		w.done(w.restart("worker"))

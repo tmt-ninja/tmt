@@ -48,8 +48,21 @@ func TestStartOptionsAreKeptForEachTool(t *testing.T) {
 	if err := record(core.DriverClaude, options); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(core.DriverClaude); got.Options == nil || !reflect.DeepEqual(*got.Options, options) || got.Agreed != "not known" {
+	if got := read(core.DriverClaude); got.Options == nil || !reflect.DeepEqual(*got.Options, options) || got.Agreed != "" {
 		t.Fatalf("record = %+v", got)
+	}
+	// An agreement stays with this record, and ends with the next one.
+	if err := agree(core.DriverClaude, "--settings"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(core.DriverClaude); got.Agreed != "--settings" || got.Options == nil {
+		t.Fatalf("agreed = %+v", got)
+	}
+	if err := record(core.DriverClaude, options); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(core.DriverClaude); got.Agreed != "" {
+		t.Fatalf("a new record kept the agreement: %+v", got)
 	}
 	// No options at all is known too, and each tool has its own record.
 	if err := record(core.DriverCodex, core.StartOptions{}); err != nil {
