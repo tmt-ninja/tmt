@@ -72,7 +72,7 @@ func TestClockSkipsADutyWhoseProgramIsNotInstalled(t *testing.T) {
 			return ports.Bounded{}, nil
 		}),
 		jobPass: func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error) {
-			if clock.at.wallMs/60_000 == 101 {
+			if clock.now().wallMs/60_000 == 101 {
 				done.Store(true)
 			} else {
 				clock.steps = append(clock.steps, at(101))
@@ -195,7 +195,7 @@ func TestIdleScanSkipsTheFirstMinuteAndALongGap(t *testing.T) {
 	var done atomic.Bool
 	work := clockWork{
 		time: clock, lease: &recordedClockLease{}, executable: "/fixture/tmt", extensions: installedExtensions(t, "tmt-ops"), ending: done.Load,
-		idleScan:           func() bool { scans = append(scans, clock.at.wallMs/minute); return true },
+		idleScan:           func() bool { scans = append(scans, clock.now().wallMs/minute); return true },
 		cleanupUnconfirmed: func(error) bool { return false },
 		runner: clockProcessFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 			if !slices.Equal(spec.Args, []string{"squad", "cron", "idle-scan", "--json"}) || filepath.Base(spec.Path) != "tmt-ops" || spec.Timeout >= 20*time.Second {
