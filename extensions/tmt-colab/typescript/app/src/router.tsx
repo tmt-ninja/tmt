@@ -4251,7 +4251,15 @@ function OpenPage({
               icon={view.icon}
               onIcon={canSetIcon ? setPageIcon : undefined}
               meta={{
-                archive: inlineArchive ? lifecycleNotice : undefined,
+                archive: inlineArchive ? (
+                  lifecycleNotice
+                ) : shared ? (
+                  <SharedNotice
+                    port={transport.management!.shares!}
+                    pageId={snapshot.id}
+                    shared={shared}
+                  />
+                ) : undefined,
                 owner:
                   pageHead && canSetIcon && snapshot.binding && transport.management?.agents ? (
                     <PageMetaPicker
@@ -4324,13 +4332,6 @@ function OpenPage({
             <p className="page-anchor-missing" role="status">
               {text.anchorMissing}
             </p>
-          )}
-          {shared && (
-            <SharedNotice
-              port={transport.management!.shares!}
-              pageId={snapshot.id}
-              shared={shared}
-            />
           )}
           {/* A first comment that failed after its window closed is said in the shell's notices
               row, never only on the quote: Open shows that window with the failed row, its draft

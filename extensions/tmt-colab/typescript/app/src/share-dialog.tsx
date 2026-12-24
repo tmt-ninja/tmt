@@ -198,6 +198,172 @@ export function ShareDialog({
     }
   }
   const canClose = phase !== 'busy' && phase !== 'loading';
+  /** Who may open the page on paired devices, and its older links. */
+  const paired = phase === 'ready' && view && (
+    <>
+      <section>
+        <h3>{port.shares ? 'Paired devices and older links' : 'Sharing'}</h3>
+        <BrowserMenu
+          label="Who can open this page"
+          items={audienceOptions.map((option) => ({
+            key: option.value,
+            label: option.label,
+            disabled: option.disabled,
+            checked: option.value === view.page.sharing,
+            role: 'menuitemradio' as const,
+          }))}
+          valueLabel={
+            audienceOptions.find((option) => option.value === view.page.sharing)?.label ??
+            view.page.sharing
+          }
+          onSelect={(key) => {
+            const mode = key;
+            if (mode === view.page.sharing) return;
+            const narrowing =
+              (view.page.sharing === 'link' && mode === 'private') ||
+              (view.page.sharing === 'public' && mode !== 'public');
+            review(
+              { operation: 'page.share', value: { pageId, mode } },
+              mode === 'public'
+                ? 'Let anyone on this computer read this page?'
+                : narrowing
+                  ? 'Stop access through existing links?'
+                  : 'Allow access by link?',
+              mode === 'public'
+                ? `This shares ${view.page.history === 'shared' ? 'the recent history still on the page, including snapshots, comments, replies and any remaining deleted text' : 'the page as it is now and everything added from now, including comments, replies and attachments'}. Content made public cannot be taken back.`
+                : narrowing
+                  ? `Existing links stop working on these pages: ${[...new Set([pageId, ...view.links.flatMap((link) => link.pages)])].sort().join(', ')}; new content is shared only with the remaining audience. Copies already made and content previously made public cannot be taken back; create a new link to share by link again.`
+                  : 'Existing links are not reopened. Create a new sharing link for the people you want to invite.',
+              mode === 'public'
+                ? 'Allow anyone on this computer'
+                : narrowing
+                  ? 'Stop access through existing links'
+                  : 'Allow access by link',
+            );
+          }}
+        />
+        <BrowserMenu
+          label="What people who join later see"
+          items={historyOptions.map((option) => ({
+            key: option.value,
+            label: option.label,
+            disabled: option.disabled,
+            checked: option.value === view.page.history,
+            role: 'menuitemradio' as const,
+          }))}
+          valueLabel={
+            historyOptions.find((option) => option.value === view.page.history)?.label ??
+            view.page.history
+          }
+          onSelect={(mode) => {
+            if (mode === view.page.history) return;
+            review(
+              {
+                operation: 'page.history',
+                value: { pageId, mode },
+              },
+              'Change history',
+              mode === 'shared'
+                ? 'People who join later will also get the recent history still on the page, including any remaining deleted text. Access already given stays.'
+                : 'People who join later will get the page as it is now, without earlier history. Access already given stays.',
+            );
+          }}
+        />
+        <p>Applies to people who join later. Access already given stays.</p>
+        <p>
+          {view.page.history === 'shared'
+            ? 'New readers get recent history still on the page, including snapshots, comments, replies and any remaining deleted text. Cleanup can remove deleted blocks after 7 days. It cannot take back copies already received.'
+            : 'A link reads everything since the last history start, including comments and replies.'}
+        </p>
+        <button
+          onClick={() =>
+            review(
+              { operation: 'epoch.advance', value: { pageId } },
+              "Start the page's history from now?",
+              'The page keeps its current content. People who join later with "Current page only" see it from here on. Existing links keep working, and anything already shared stays shared.',
+              'Start new history',
+            )
+          }
+        >
+          Start new history…
+        </button>
+      </section>
+      <section>
+        <h3>{port.shares ? 'Older sharing links' : 'Sharing links'}</h3>
+        <p>
+          Editors can change what this page’s scripts do for everyone who opens it.{' '}
+          {text.frameLimit}
+        </p>
+        <BrowserMenu<payload.Role>
+          label="Permission for this link"
+          items={roleOptions.map((option) => ({
+            key: option.value,
+            label: option.label,
+            disabled: option.disabled,
+            checked: option.value === role,
+            role: 'menuitemradio' as const,
+          }))}
+          valueLabel={roleOptions.find((option) => option.value === role)?.label ?? role}
+          onSelect={setRole}
+        />
+        <button
+          disabled={view.page.sharing === 'private'}
+          onClick={() =>
+            review(
+              { operation: 'link.add', value: newLink(role, [pageId]) },
+              'Create a sharing link',
+              `${linkRoleCopy[role]} Anyone you give it to can open it and sees ${view.page.history === 'shared' ? 'the page and recent history' : 'everything since the last history start'}. You can copy the link once, right after it is created.`,
+            )
+          }
+        >
+          Create a sharing link…
+        </button>
+        {view.links.map((l) => (
+          <div className="recipient" key={l.id}>
+            <span>
+              {l.id} ({roleOptions.find((option) => option.value === l.role)?.label ?? l.role})
+            </span>
+            <button
+              onClick={() =>
+                review(
+                  {
+                    operation: 'link.remove',
+                    value: {
+                      linkId: l.id,
+                      pages: l.pages,
+                      replacement: newLink(l.role, l.pages),
+                    },
+                  },
+                  'Replace link',
+                  `${linkRoleCopy[l.role]} This link and every device opened from it stop working on ${l.pages.join(', ')}. You get a new link; share it only with people you want to have access.`,
+                )
+              }
+            >
+              Replace link…
+            </button>
+            <button
+              onClick={() =>
+                review(
+                  {
+                    operation: 'link.remove',
+                    value: { linkId: l.id, pages: l.pages, replacement: null },
+                  },
+                  'Stop access through this link',
+                  `This link and every device opened from it stop working on ${l.pages.join(', ')}. No new link is created. Copies already made cannot be taken back.`,
+                )
+              }
+            >
+              Stop access through this link…
+            </button>
+          </div>
+        ))}
+        <p>
+          Removing a device does not stop someone who still has a working sharing link; replace that
+          link to exclude its holder. Remote device and agent access are separate controls.
+        </p>
+      </section>
+    </>
+  );
   return (
     <BrowserDialog
       open
@@ -300,6 +466,7 @@ export function ShareDialog({
               )}
             </details>
             {port.shares && <ShareSection port={port.shares} pageId={pageId} />}
+            {port.shares && paired}
             {port.guests && <GuestSection port={port.guests} pageId={pageId} />}
             {port.storage && <StorageSection port={port.storage} pageId={pageId} title={title} />}
             <section aria-label="Page lifecycle">
@@ -375,169 +542,7 @@ export function ShareDialog({
                 Delete page…
               </button>
             </section>
-            <section>
-              <h3>Sharing</h3>
-              <BrowserMenu
-                label="Who can open this page"
-                items={audienceOptions.map((option) => ({
-                  key: option.value,
-                  label: option.label,
-                  disabled: option.disabled,
-                  checked: option.value === view.page.sharing,
-                  role: 'menuitemradio' as const,
-                }))}
-                valueLabel={
-                  audienceOptions.find((option) => option.value === view.page.sharing)?.label ??
-                  view.page.sharing
-                }
-                onSelect={(key) => {
-                  const mode = key;
-                  if (mode === view.page.sharing) return;
-                  const narrowing =
-                    (view.page.sharing === 'link' && mode === 'private') ||
-                    (view.page.sharing === 'public' && mode !== 'public');
-                  review(
-                    { operation: 'page.share', value: { pageId, mode } },
-                    mode === 'public'
-                      ? 'Let anyone on this computer read this page?'
-                      : narrowing
-                        ? 'Stop access through existing links?'
-                        : 'Allow access by link?',
-                    mode === 'public'
-                      ? `This shares ${view.page.history === 'shared' ? 'the recent history still on the page, including snapshots, comments, replies and any remaining deleted text' : 'the page as it is now and everything added from now, including comments, replies and attachments'}. Content made public cannot be taken back.`
-                      : narrowing
-                        ? `Existing links stop working on these pages: ${[...new Set([pageId, ...view.links.flatMap((link) => link.pages)])].sort().join(', ')}; new content is shared only with the remaining audience. Copies already made and content previously made public cannot be taken back; create a new link to share by link again.`
-                        : 'Existing links are not reopened. Create a new sharing link for the people you want to invite.',
-                    mode === 'public'
-                      ? 'Allow anyone on this computer'
-                      : narrowing
-                        ? 'Stop access through existing links'
-                        : 'Allow access by link',
-                  );
-                }}
-              />
-              <BrowserMenu
-                label="What people who join later see"
-                items={historyOptions.map((option) => ({
-                  key: option.value,
-                  label: option.label,
-                  disabled: option.disabled,
-                  checked: option.value === view.page.history,
-                  role: 'menuitemradio' as const,
-                }))}
-                valueLabel={
-                  historyOptions.find((option) => option.value === view.page.history)?.label ??
-                  view.page.history
-                }
-                onSelect={(mode) => {
-                  if (mode === view.page.history) return;
-                  review(
-                    {
-                      operation: 'page.history',
-                      value: { pageId, mode },
-                    },
-                    'Change history',
-                    mode === 'shared'
-                      ? 'People who join later will also get the recent history still on the page, including any remaining deleted text. Access already given stays.'
-                      : 'People who join later will get the page as it is now, without earlier history. Access already given stays.',
-                  );
-                }}
-              />
-              <p>Applies to people who join later. Access already given stays.</p>
-              <p>
-                {view.page.history === 'shared'
-                  ? 'New readers get recent history still on the page, including snapshots, comments, replies and any remaining deleted text. Cleanup can remove deleted blocks after 7 days. It cannot take back copies already received.'
-                  : 'A link reads everything since the last history start, including comments and replies.'}
-              </p>
-              <button
-                onClick={() =>
-                  review(
-                    { operation: 'epoch.advance', value: { pageId } },
-                    "Start the page's history from now?",
-                    'The page keeps its current content. People who join later with "Current page only" see it from here on. Existing links keep working, and anything already shared stays shared.',
-                    'Start new history',
-                  )
-                }
-              >
-                Start new history…
-              </button>
-            </section>
-            <section>
-              <h3>Sharing links</h3>
-              <p>
-                Editors can change what this page’s scripts do for everyone who opens it.{' '}
-                {text.frameLimit}
-              </p>
-              <BrowserMenu<payload.Role>
-                label="Permission for this link"
-                items={roleOptions.map((option) => ({
-                  key: option.value,
-                  label: option.label,
-                  disabled: option.disabled,
-                  checked: option.value === role,
-                  role: 'menuitemradio' as const,
-                }))}
-                valueLabel={roleOptions.find((option) => option.value === role)?.label ?? role}
-                onSelect={setRole}
-              />
-              <button
-                disabled={view.page.sharing === 'private'}
-                onClick={() =>
-                  review(
-                    { operation: 'link.add', value: newLink(role, [pageId]) },
-                    'Create a sharing link',
-                    `${linkRoleCopy[role]} Anyone you give it to can open it and sees ${view.page.history === 'shared' ? 'the page and recent history' : 'everything since the last history start'}. You can copy the link once, right after it is created.`,
-                  )
-                }
-              >
-                Create a sharing link…
-              </button>
-              {view.links.map((l) => (
-                <div className="recipient" key={l.id}>
-                  <span>
-                    {l.id} ({roleOptions.find((option) => option.value === l.role)?.label ?? l.role}
-                    )
-                  </span>
-                  <button
-                    onClick={() =>
-                      review(
-                        {
-                          operation: 'link.remove',
-                          value: {
-                            linkId: l.id,
-                            pages: l.pages,
-                            replacement: newLink(l.role, l.pages),
-                          },
-                        },
-                        'Replace link',
-                        `${linkRoleCopy[l.role]} This link and every device opened from it stop working on ${l.pages.join(', ')}. You get a new link; share it only with people you want to have access.`,
-                      )
-                    }
-                  >
-                    Replace link…
-                  </button>
-                  <button
-                    onClick={() =>
-                      review(
-                        {
-                          operation: 'link.remove',
-                          value: { linkId: l.id, pages: l.pages, replacement: null },
-                        },
-                        'Stop access through this link',
-                        `This link and every device opened from it stop working on ${l.pages.join(', ')}. No new link is created. Copies already made cannot be taken back.`,
-                      )
-                    }
-                  >
-                    Stop access through this link…
-                  </button>
-                </div>
-              ))}
-              <p>
-                Removing a device does not stop someone who still has a working sharing link;
-                replace that link to exclude its holder. Remote device and agent access are separate
-                controls.
-              </p>
-            </section>
+            {!port.shares && paired}
           </>
         )}
       </div>

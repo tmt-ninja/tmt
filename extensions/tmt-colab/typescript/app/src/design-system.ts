@@ -526,6 +526,12 @@ export function tailwindThemeLayer(tokensCss: string): string {
   return layer.length <= MAX_TAILWIND_BYTES ? layer : '';
 }
 
+async function ownStyle(from: DesignSystemSource): Promise<string> {
+  const own = { system: BUILT_IN_SYSTEM };
+  const bundle = await pinnedBundle(own, from);
+  return 'failure' in bundle ? '' : framedOnce(bundle, own, []).style;
+}
+
 export async function loadDesignSystem(
   source: string,
   from: DesignSystemSource | undefined,
@@ -537,11 +543,15 @@ export async function loadDesignSystem(
   if (!named) return { style: '', script: findingsScript(checkPageElements(elements, null, null)) };
   if (!pin || !from) return noticeFrame('unknown-release');
   if (from === readerDesignSystem && pin.system !== BUILT_IN_SYSTEM)
-    return noticeFrame(
-      'unknown-release',
-      undefined,
-      'This page uses a design system that is not included in the share.',
-    );
+    return {
+      ...noticeFrame(
+        'unknown-release',
+        undefined,
+        'This page uses a design system that is not included in the share.',
+      ),
+      // The page keeps its text, in TMT's type and colors.
+      style: await ownStyle(from),
+    };
   const bundle = await pinnedBundle(pin, from);
   if ('failure' in bundle) return noticeFrame(bundle.failure, bundle.detail);
   if (!runtimeHasLibraries(bundle.libraries)) return noticeFrame('library-unavailable');

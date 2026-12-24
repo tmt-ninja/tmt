@@ -129,8 +129,8 @@ function GuestBar({
         </span>
         {viewing && <span className="guest-pill-note">{text.guest.viewing}</span>}
         {full && !held && (
-          <span className="guest-pill-held" role="alert" title={text.guest.disk}>
-            {text.guest.notSaved}
+          <span className="guest-pill-held guest-pill-full" role="alert">
+            {text.guest.disk}
           </span>
         )}
         {held && (

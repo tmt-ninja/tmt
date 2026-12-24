@@ -110,6 +110,13 @@ test.describe('share by link', () => {
     await shares(page, 'none');
     const section = links(page);
     await expect(section).toContainText('1 page, 3 pictures, 2 files, 14 MB');
+    // The older ways to share come right after it, under names of their own.
+    await expect(page.getByRole('dialog').getByRole('heading', { level: 3 })).toHaveText([
+      'Share with a link',
+      'Paired devices and older links',
+      'Older sharing links',
+      'Retention and lifecycle',
+    ]);
     await section.getByRole('button', { name: 'Workspace' }).click();
     await page.getByRole('menuitemradio', { name: /Work · 127/ }).click();
     await section.getByRole('button', { name: 'Share page' }).click();

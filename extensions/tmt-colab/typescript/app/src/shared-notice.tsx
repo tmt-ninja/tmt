@@ -1,4 +1,5 @@
-import { BrowserAction, BrowserShellNotice } from '@tmt/browser-ui/react';
+import { BrowserAction, BrowserNotice } from '@tmt/browser-ui/react';
+import { Link } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { SharePort, ShareView } from './share-port.js';
 import { text } from './strings.js';
@@ -24,7 +25,7 @@ export function useShared(port: SharePort | undefined, pageId: string, settled: 
   return read?.page === pageId ? (read.shared ?? undefined) : undefined;
 }
 
-/** Above the page here, while the shared one goes on. */
+/** Under the title of the page here, while the shared one goes on. */
 export function SharedNotice({
   port,
   pageId,
@@ -38,24 +39,31 @@ export function SharedNotice({
   const links = shared.addresses.filter(({ client }) => client === 'browser');
   const link = links.find(({ right }) => right === 'edit') ?? links[0];
   return (
-    <BrowserShellNotice>
-      <div className="page-shared">
-        <span role="status">{failed ? text.share.unknownOpen : text.share.local}</span>
-        {link && (
-          <BrowserAction
-            type="button"
-            variant="text"
-            label={text.share.openShared}
-            onActivate={() => {
-              setFailed(false);
-              void port.copy(pageId, link.id).then(
-                (url) => window.open(url, '_blank', 'noopener,noreferrer'),
-                () => setFailed(true),
-              );
-            }}
-          />
-        )}
-      </div>
-    </BrowserShellNotice>
+    <div className="page-lifecycle-notice">
+      <BrowserNotice
+        tone="muted"
+        announcement="status"
+        stateLabel={text.share.shared}
+        mark={<Link aria-hidden="true" />}
+        body={failed ? text.share.unknownOpen : text.share.local}
+        actions={
+          link && (
+            <BrowserAction
+              type="button"
+              variant="secondary"
+              presentation="compact"
+              label={text.share.openShared}
+              onActivate={() => {
+                setFailed(false);
+                void port.copy(pageId, link.id).then(
+                  (url) => window.open(url, '_blank', 'noopener,noreferrer'),
+                  () => setFailed(true),
+                );
+              }}
+            />
+          )
+        }
+      />
+    </div>
   );
 }
