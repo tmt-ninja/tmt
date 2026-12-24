@@ -69,12 +69,14 @@ export interface GuestSession {
 }
 export type GuestState =
   | { kind: 'opening' }
+  | { kind: 'daily' }
   | {
       kind: 'ready';
       page: GuestPage;
       session: GuestSession;
       /** The connection dropped and is coming back. */
       held: boolean;
+      daily?: boolean;
       /** The service cannot store: its disk is full. What was typed waits and goes out again. */
       full: boolean;
       right: 'edit' | 'view';
@@ -109,6 +111,7 @@ function guestRouter() {
 function GuestBar({
   title,
   held,
+  daily,
   full,
   viewing,
   actions,
@@ -116,6 +119,7 @@ function GuestBar({
 }: {
   title: string;
   held?: boolean;
+  daily?: boolean;
   full?: boolean;
   viewing?: boolean;
   actions?: ReactNode;
@@ -136,7 +140,12 @@ function GuestBar({
             {guestText.disk}
           </span>
         )}
-        {held && (
+        {daily && (
+          <span className="guest-pill-held guest-pill-full" role="alert">
+            {guestText.dailyHeld}
+          </span>
+        )}
+        {held && !daily && (
           <span className="guest-pill-held" role="status" title={guestText.reconnecting}>
             <BusyMark />
             <span>{guestText.reconnecting}</span>
@@ -149,7 +158,7 @@ function GuestBar({
 }
 
 function Page() {
-  const { page, session, held, full, right, name, rename, unsent } = useContext(Shown)!;
+  const { page, session, held, daily, full, right, name, rename, unsent } = useContext(Shown)!;
   const edits = right === 'edit';
   const phone = useMedia('(max-width: 900px)');
   const narrow = useMedia('(max-width: 640px)');
@@ -255,6 +264,7 @@ function Page() {
         barRef={bar}
         title={page.title || text.unknownPageTitle}
         held={held}
+        daily={daily}
         full={full}
         viewing={!edits}
         actions={
@@ -446,13 +456,15 @@ export function GuestApp({
     <>
       <GuestBar
         title={
-          state.kind === 'opening'
-            ? guestText.opening
-            : state.kind === 'ended'
-              ? guestText.ended
-              : state.kind === 'no-address'
-                ? guestText.noAddress
-                : guestText.openFailed
+          state.kind === 'daily'
+            ? guestText.daily
+            : state.kind === 'opening'
+              ? guestText.opening
+              : state.kind === 'ended'
+                ? guestText.ended
+                : state.kind === 'no-address'
+                  ? guestText.noAddress
+                  : guestText.openFailed
         }
       />
       <main>
@@ -461,6 +473,10 @@ export function GuestApp({
         ) : state.kind === 'no-address' ? (
           <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.noAddress}>
             <p>{guestText.noAddressBody}</p>
+          </NoticeCard>
+        ) : state.kind === 'daily' ? (
+          <NoticeCard state="blocked" eyebrow={guestText.product} title={guestText.daily}>
+            <p>{guestText.dailyBody}</p>
           </NoticeCard>
         ) : state.kind === 'opening' ? (
           <NoticeCard state="opening" eyebrow={guestText.product} title={guestText.opening}>

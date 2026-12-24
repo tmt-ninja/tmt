@@ -1,0 +1,229 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createInterface } from 'node:readline';
+import { setTimeout as deadline } from 'node:timers/promises';
+
+export const host = 'trial.local.workers.dev';
+export const key = () => randomBytes(32).toString('base64url');
+export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+export const access = (secret) => ({ Authorization: 'Bearer ' + secret });
+export function grant(secret, kind = 'browser', edit = true) {
+  return {
+    id: randomUUID(),
+    kind,
+    edit,
+    hash: createHash('sha256').update(Buffer.from(secret, 'base64url')).digest('base64url'),
+  };
+}
+
+// The only listening socket is ephemeral and loopback-only. This adapter
+// supplies the HTTPS URL that the production entry point receives at the edge.
+const adapter = `
+import worker,{Page as LivePage,Index as LiveIndex} from "./worker.mjs";
+export class Index extends LiveIndex{
+ constructor(ctx,env){
+ super(ctx,env);
+ if(env.FULL==="tomorrow")this.sql.exec("UPDATE budget SET day=day-1");
+ if(env.FULL==="true")this.sql.exec("INSERT OR REPLACE INTO budget VALUES(?,?,?,?)",Math.floor(Date.now()/86400000),30000,3000000,60000);
+ }
+}
+let memory,boots=0,maxPiece=0,reads=0,writes=0;
+globalThis.Go=class extends globalThis.Go {
+ run(instance){
+ memory=instance.exports.mem;boots++;
+ const ready=super.run(instance);
+ const call=globalThis.colabTurn;
+ globalThis.colabTurn=(db,page,op,input)=>{
+ const result=call(db,page,op,input);
+ maxPiece=Math.max(maxPiece,input.data?.length??0,result.data?.length??0);
+ return result;
+ };
+ return ready;
+ }
+};
+export class Page extends LivePage {
+ charge(db){reads+=db.read;writes+=db.written;super.charge(db)}
+ async fetch(req){
+ if(req.headers.has("X-Trial-Expire")){
+ this.ctx.storage.sql.exec("UPDATE publication SET expires=1 WHERE receipt IS NULL");
+ await super.alarm();
+ const chunks=this.ctx.storage.sql.exec("SELECT count(*) AS n FROM chunks").one().n;
+ return Response.json({chunks});
+ }
+ if(req.headers.get("X-Trial-Wake")==="closed"){
+ this.env={...this.env,CLOSED:"true"};
+ return new Response(null,{status:204});
+ }
+ // Arrange an owner action while a real request is between pieces.
+ const end=req.headers.get("X-Trial-End");
+ const interrupt=async()=>{
+ const response=await super.fetch(new Request("https://page.invalid"+end,{method:"DELETE"}));
+ if(response.status!==204)throw Error("End failed");
+ };
+ if(end && req.body){
+ const acquire=req.body.getReader.bind(req.body);
+ req.body.getReader=(options)=>{
+ const reader=acquire(options);
+ const method=options?"readAtLeast":"read";
+ const original=reader[method].bind(reader);
+ let calls=0;
+ reader[method]=async(...args)=>{
+ const piece=await original(...args);
+ if(++calls===(options?2:1))await interrupt();
+ return piece;
+ };
+ return reader;
+ };
+ }
+ const result=await super.fetch(req);
+ if(end && !req.body && result.status===200){
+ await interrupt();
+ try{await result.body.getReader().read()}catch{return new Response(null,{status:410})}
+ throw Error("Unexpected handoff");
+ }
+ if(result.status===101)return result;
+ const response=new Response(result.body,result);
+ response.headers.set("X-Trial-Memory",String(memory?.buffer.byteLength??0));
+ response.headers.set("X-Trial-Boots",String(boots));
+ response.headers.set("X-Trial-Piece",String(maxPiece));
+ response.headers.set("X-Trial-Rows",JSON.stringify({reads,writes}));
+ return response;
+ }
+}
+export default {fetch(req,env){
+ const url=new URL(req.url);
+ url.protocol="https:";
+ url.port="";
+ url.hostname=req.headers.get("X-Trial-URL")??env.HOST;
+ const h=new Headers(req.headers);
+ h.set("Host",h.get("X-Trial-Host")??url.host);
+ if(h.get("Upgrade")==="websocket")h.set("Origin","https://"+env.HOST);
+ const request=new Request(url,new Request(req,{headers:h}));
+ const config={...env};
+ if(h.has("X-Trial-Bad"))delete config[h.get("X-Trial-Bad")];
+ return worker.fetch(request,{...config,GATE:{limit:()=>({success:true})}});
+}};
+`;
+
+export async function local(dir, bundle, owner, closed = false, full = false) {
+  const modules = [
+    'adapter.mjs',
+    'worker.mjs',
+    'limits.mjs',
+    'bridge.mjs',
+    'tabs.mjs',
+    'files.mjs',
+    'wasm_exec.js',
+    'page.wasm',
+  ];
+  mkdirSync(join(dir, 'disk'), { recursive: true });
+  // Literal asset paths as with html_handling set to none.
+  mkdirSync(join(dir, 'assets'), { recursive: true });
+  writeFileSync(join(dir, 'assets/index.html'), '<html><head></head><body>guest app</body></html>');
+  for (const name of ['renderer.html', 'mockup-renderer.html'])
+    writeFileSync(join(dir, 'assets', name), name);
+  for (const name of modules.slice(1)) copyFileSync(join(bundle, name), join(dir, name));
+  writeFileSync(join(dir, 'adapter.mjs'), adapter);
+  writeFileSync(
+    join(dir, 'local.capnp'),
+    `using Workerd = import "/workerd/workerd.capnp";
+ const config :Workerd.Config = (
+ services = [(name="main",worker = .main),(name="assets",disk=(path="assets")),(name="disk",disk=(path="disk",writable=true))],
+ sockets = [(name="local",address="127.0.0.1:0",http=(),service="main")]);
+ const main :Workerd.Worker = (
+ modules=[${modules.map((name) => '(name="' + name + '",' + (name.endsWith('.wasm') ? 'wasm' : 'esModule') + '=embed "' + name + '")').join(',')}],
+ compatibilityDate="2026-12-01",limits=(memoryMb=128),
+ durableObjectNamespaces=[(className="Page",uniqueKey="local-page",enableSql=true),(className="Index",uniqueKey="local-index",enableSql=true)],
+ durableObjectStorage=(localDisk="disk"),bindings=[
+ (name="ASSETS",service="assets"),(name="PAGE",durableObjectNamespace="Page"),(name="INDEX",durableObjectNamespace="Index"),
+ (name="FULL",text="${full}"),(name="HOST",text="${host}"),(name="OWNER_SHA256",text="${sha(owner)}"),(name="CLOSED",text="${closed}")]);
+ `
+  );
+  const child = spawn(process.env.WORKERD, ['serve', 'local.capnp', '--control-fd=1'], {
+    cwd: dir,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const finished = once(child, 'exit');
+  async function stop() {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      const force = setTimeout(() => child.kill('SIGKILL'), 3000);
+      try {
+        await finished;
+      } finally {
+        clearTimeout(force);
+      }
+    }
+  }
+  try {
+    const lines = createInterface({ input: child.stdout });
+    const [line] = await Promise.race([
+      once(lines, 'line'),
+      finished.then(() => {
+        throw Error('runtime exited');
+      }),
+      deadline(15000, null, { ref: false }).then(() => {
+        throw Error('startup deadline');
+      }),
+    ]);
+    const base = 'http://127.0.0.1:' + JSON.parse(line).port;
+    const ask = (path, method = 'GET', headers = {}, body) =>
+      fetch(base + path, {
+        method,
+        headers,
+        body,
+        redirect: 'error',
+        signal: AbortSignal.timeout(30000),
+      });
+    return { ask, base, stop };
+  } catch (e) {
+    await stop();
+    throw e;
+  }
+}
+
+export async function tab(base, id, secret, edit = true) {
+  const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/guest/' + id, 'colab-guest-v1');
+  const send = (value) => socket.send(JSON.stringify(value));
+  const frames = [],
+    waiting = [];
+  let parts = [];
+  const ended = new Promise((resolve) =>
+    socket.addEventListener('close', (ev) => {
+      while (waiting.length) waiting.shift().reject(Error('closed ' + ev.code));
+      resolve(ev.code);
+    })
+  );
+  socket.onmessage = ({ data }) => {
+    const { type, bytes, index, count } = JSON.parse(data);
+    if (index !== parts.length) throw Error('out of order');
+    parts.push(Buffer.from(bytes, 'base64url'));
+    if (index === count - 1) {
+      const item = { type, data: JSON.parse(Buffer.concat(parts).toString()) };
+      parts = [];
+      if (waiting.length) waiting.shift().resolve(item);
+      else frames.push(item);
+    }
+  };
+  const next = async (type) => {
+    const item =
+      frames.shift() ??
+      (await Promise.race([
+        new Promise((resolve, reject) => waiting.push({ resolve, reject })),
+        deadline(10000, null, { ref: false }).then(() => {
+          throw Error('missing ' + type);
+        }),
+      ]));
+    if (item.type !== type) throw Error('expected ' + type + ' received ' + item.type);
+    return item.data;
+  };
+  await once(socket, 'open', { signal: AbortSignal.timeout(10000) });
+  send({ type: 'open', person: randomUUID(), secret });
+  send({ type: 'page-join', writer: edit ? randomUUID() : '', fresh: edit });
+  const joined = await next('page-joined');
+  await next('threads');
+  return { socket, send, next, joined, ended };
+}

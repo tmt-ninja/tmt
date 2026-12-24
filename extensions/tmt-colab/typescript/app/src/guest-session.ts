@@ -18,6 +18,7 @@ import {
   type PageLine,
 } from './page-channel.js';
 import type { CommentView, ThreadAnchor, ThreadView } from './thread-records.js';
+import { attachmentDigest } from './export-attachments.js';
 import { guestText } from './share-strings.js';
 import { text } from './strings.js';
 import type { PageBinding } from './transport.js';
@@ -181,6 +182,8 @@ export class GuestSession {
   #full = false;
   /** It refused the last connection for that. */
   #noRoom = false;
+  #stream = false;
+  #dailyMs = 0;
   #failures = 0;
   #closed = false;
   #wake?: () => void;
@@ -237,6 +240,11 @@ export class GuestSession {
       }
       if (standing === 'open') await this.#connection();
       if (this.#closed) return;
+      if (this.#dailyMs) {
+        this.#show();
+        await this.#pause(this.#dailyMs);
+        continue;
+      }
       this.#show();
       if (!this.#told && this.#failures >= TRIES) {
         await new Promise<void>((resolve) => {
@@ -261,10 +269,20 @@ export class GuestSession {
 
   async #standing(): Promise<'open' | 'ended' | 'away'> {
     try {
+      this.#dailyMs = 0;
       const response = await this.#fetch('', 10_000);
       if (response.status === 401) return 'ended';
+      if (response.status === 429 && (await response.json()).code === 'SHARE_DAILY_LIMIT') {
+        const seconds = Number(response.headers.get('Retry-After'));
+        this.#dailyMs = 1000 * (seconds > 0 && seconds <= 86400 ? seconds : 60);
+        return 'away';
+      }
       if (response.status !== 200) return 'away';
-      const { right } = (await response.json()) as { right: 'edit' | 'view' };
+      const { right, stream } = (await response.json()) as {
+        right: 'edit' | 'view';
+        stream?: boolean;
+      };
+      this.#stream = stream === true;
       requireValue(right === 'edit' || right === 'view');
       this.#right = right;
       this.#texts ??= new PageChannel(right === 'view').hold();
@@ -318,7 +336,11 @@ export class GuestSession {
           socket.close();
         }
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
+        if (event?.code === 1013 && event.reason === 'SHARE_DAILY_LIMIT') {
+          const day = 86_400_000;
+          this.#dailyMs = day - (Date.now() % day);
+        }
         this.#texts.disconnect(line);
         this.#line = undefined;
         this.#live = false;
@@ -435,9 +457,24 @@ export class GuestSession {
     const id = this.#fileIds.get(input) ?? crypto.randomUUID();
     this.#fileIds.set(input, id);
     const form = new FormData();
-    form.append(id, new Blob([new Uint8Array(input.bytes)]), input.filename);
+    if (!this.#stream) form.append(id, new Blob([new Uint8Array(input.bytes)]), input.filename);
     // A refusal can also reach the browser as a broken connection.
-    const response = await this.#fetch('/files', UPLOAD_MS, form).catch(() => undefined);
+    const response = await (
+      this.#stream
+        ? fetch(new URL('api/guest/' + this.link.page + '/files/' + id, this.mount), {
+            method: 'PUT',
+            cache: 'no-store',
+            redirect: 'error',
+            signal: AbortSignal.timeout(UPLOAD_MS),
+            headers: {
+              authorization: 'Bearer ' + this.link.secret,
+              'X-Colab-Name': encodeURIComponent(input.filename),
+              'X-Content-SHA256': await attachmentDigest(input.bytes),
+            },
+            body: new Uint8Array(input.bytes),
+          })
+        : this.#fetch('/files', UPLOAD_MS, form)
+    ).catch(() => undefined);
     if ((!response || response.status === 503) && Date.now() < until) {
       await new Promise((resolve) => setTimeout(resolve, UPLOAD_AGAIN_MS));
       return this.#upload(input, until, again);
@@ -457,6 +494,7 @@ export class GuestSession {
     }
     if (code === 'FILES_FULL') throw new BlockFileRefused(text.guest.filesFull);
     if (code === 'SHARE_VIEW_ONLY') throw new BlockFileRefused(guestText.fileViewOnly);
+    if (code === 'SHARE_DAILY_LIMIT') throw new BlockFileRefused(guestText.daily);
     if (code === 'SHARE_DISK') throw new BlockFileRefused(guestText.fileDisk);
     throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
   }
@@ -490,7 +528,7 @@ export class GuestSession {
     if (this.#closed) return;
     const page = this.#shownPage;
     const told = this.#told;
-    if (!page || !told) return this.show({ kind: 'opening' });
+    if (!page || !told) return this.show({ kind: this.#dailyMs ? 'daily' : 'opening' });
     const { writer } = told;
     if (this.#discussed?.writer !== writer)
       this.#discussed = { writer, value: { writer, ...this.#discussion } };
@@ -506,6 +544,7 @@ export class GuestSession {
     this.show({
       kind: 'ready',
       held,
+      daily: this.#dailyMs > 0,
       full: this.#full || this.#texts.full,
       right: this.#right!,
       name: this.link.name,
