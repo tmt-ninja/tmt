@@ -733,12 +733,15 @@ exec /opt/tmt-tests/claude "$@"
       expect(staleAt()).toEqual(expect.any(Number));
       expect(preferences(fixture)).toEqual([row({ stale_at_ms: staleAt() })]);
 
-      // A stale session is refused until the user retries; a retry that also
-      // fails stays stale.
-      await run('stale-refused', ['resume', 'Resume'], 1);
+      // The next resume tries a stale session again by itself, with the same
+      // conversation; --retry is still accepted. A try that also fails stays stale.
       expect(calls()).toHaveLength(4);
-      await run('retry', ['resume', '--retry', 'Resume'], 31);
+      await run('stale-again', ['resume', 'Resume'], 31);
       expect(calls()).toHaveLength(5);
+      expect(calls()[4]).toEqual(['--resume', session]);
+      expect(staleAt()).toEqual(expect.any(Number));
+      await run('retry', ['resume', '--retry', 'Resume'], 31);
+      expect(calls()).toHaveLength(6);
       expect(staleAt()).toEqual(expect.any(Number));
 
       // A crashed launcher's leftover pending mark is replaced by the next
@@ -756,7 +759,7 @@ exec /opt/tmt-tests/claude "$@"
       // An unregistered driver's session is purged on the resume path.
       seed('unregistered-fixture-harness', 'default');
       await run('unregistered', ['run', '--resume', 'Resume'], 1);
-      expect(calls()).toHaveLength(6);
+      expect(calls()).toHaveLength(7);
       expect(preferences(fixture)).toEqual([
         row({
           remembered_harness: null,
@@ -777,7 +780,7 @@ exec /opt/tmt-tests/claude "$@"
           channel: null,
         }),
       ]);
-      expect(calls()).toHaveLength(6);
+      expect(calls()).toHaveLength(7);
     });
   });
 
