@@ -30,6 +30,8 @@ export interface ShareView {
     /** The names of files that a block shows and that are not here. */
     readonly missing: readonly string[];
   };
+  /** What goes on with this page now, begun by an earlier request. */
+  readonly working?: 'start' | 'stop';
   /** Why this page cannot be shared. */
   readonly unavailable?: 'blocks-only';
 }
@@ -65,7 +67,8 @@ const keys = (value: Record<string, unknown>, required: string[], ...optional: s
 export function shareView(value: unknown): ShareView {
   requireValue(value !== null && typeof value === 'object');
   const view = value as Record<string, any>;
-  keys(view, ['shared', 'workspaces'], 'goes', 'unavailable');
+  keys(view, ['shared', 'workspaces'], 'goes', 'unavailable', 'working');
+  requireValue(!('working' in view) || ['start', 'stop'].includes(view.working));
   requireValue(!('unavailable' in view) || view.unavailable === 'blocks-only');
   if ('goes' in view) {
     exactKeys(view.goes, ['pictures', 'files', 'bytes', 'missing']);

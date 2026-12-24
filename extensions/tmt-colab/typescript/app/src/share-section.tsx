@@ -27,14 +27,15 @@ const REASONS: Record<string, string> = {
   COLAB_SHARE_DISK: shareText.disk,
 };
 
-/** With many files a stop pauses after a while. This goes on with it, as the command does. */
-async function stopSharing(port: SharePort, pageId: string) {
-  for (let left = 9; ; left--)
+/** Large files take longer than one request may. The serve goes on with the work, and the same request
+ * again waits for it, here for about ten minutes, or until the dialog is closed. */
+async function patiently<T>(action: () => Promise<T>, waits: () => boolean): Promise<T> {
+  for (let left = 59; ; left--)
     try {
-      return await port.stop(pageId);
+      return await action();
     } catch (failure) {
       const more = failure instanceof ShareRefused && failure.code === 'COLAB_SHARE_UNFINISHED';
-      if (!more || !left) throw failure;
+      if (!more || !left || !waits()) throw failure;
     }
 }
 
@@ -45,6 +46,8 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const [kind, setKind] = useState<Kind>('browser edit');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  /** The request under way takes long, and goes on without this dialog. */
+  const [long, setLong] = useState(false);
   const [asking, setAsking] = useState<ShareAddress | 'stop'>();
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
@@ -61,10 +64,14 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
     const from = held.current;
     if (busy || !from) return;
     held.current = null;
-    if (document.activeElement !== document.body) return;
+    if (![document.body, section.current].includes(document.activeElement as HTMLElement)) return;
     if (from.isConnected) from.focus();
     if (document.activeElement === document.body) section.current?.focus();
   }, [busy]);
+  // The button that began it is disabled, and Escape has to close the dialog meanwhile.
+  useEffect(() => {
+    if (long && document.activeElement === document.body) section.current?.focus();
+  }, [long]);
 
   async function read(signal: AbortSignal) {
     try {
@@ -88,7 +95,10 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
     setError('');
     setCopied('');
     try {
-      const next = await action();
+      const next = await patiently(action, () => {
+        if (!signal.aborted) setLong(true);
+        return !signal.aborted;
+      });
       if (signal.aborted) return;
       if (next) setView(next);
       setAsking(undefined);
@@ -103,9 +113,30 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       // It may have been done all the same: show what is there now.
       await read(signal);
     } finally {
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) {
+        setBusy(false);
+        setLong(false);
+      }
     }
   }
+  const stop = async () => {
+    const { view: next, ...home } = await port.stop(pageId);
+    setStopped(home);
+    return next;
+  };
+  const working = view?.working;
+  // Opened while it goes on. A stop asked again waits for the same one and tells where the page went.
+  // A start is only watched: asked again just after its end, it would share the page anew.
+  useEffect(() => {
+    if (!working || busy || error) return;
+    if (working === 'stop') {
+      setLong(true);
+      return void run(stop);
+    }
+    const { signal } = life.current!;
+    const timer = setTimeout(() => void read(signal), 1500);
+    return () => clearTimeout(timer);
+  }, [view, busy, error]); // eslint-disable-line react-hooks/exhaustive-deps
   const again = () => void run(() => port.read(pageId, life.current!.signal));
   const copy = (address: ShareAddress) =>
     run(async () => {
@@ -137,7 +168,8 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
     >
       <h3 id={heading}>{shareText.heading}</h3>
       {error && <p role="alert">{error}</p>}
-      {!view && error && (
+      {(long || (working && !error)) && <p role="status">{shareText.long}</p>}
+      {(!view || working) && error && (
         <button disabled={busy} onClick={again}>
           {shareText.again}
         </button>
@@ -163,11 +195,11 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
           {stopped.unconfirmed && ` ${shareText.earlierOpen}`}
         </p>
       )}
-      {view && !shared && view.unavailable && <p>{shareText.blocksOnly}</p>}
-      {view && !shared && !view.unavailable && !view.workspaces.length && (
+      {!working && view && !shared && view.unavailable && <p>{shareText.blocksOnly}</p>}
+      {!working && view && !shared && !view.unavailable && !view.workspaces.length && (
         <p>{shareText.noWorkspace}</p>
       )}
-      {view && !shared && !view.unavailable && view.workspaces.length > 0 && (
+      {!working && view && !shared && !view.unavailable && view.workspaces.length > 0 && (
         <>
           <p>{shareText.about}</p>
           {goes && (
@@ -200,7 +232,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
           </button>
         </>
       )}
-      {shared && (
+      {!working && shared && (
         <>
           <p>
             {!shared.reachable
@@ -313,13 +345,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               body={shareText.stopBody}
               action={busy ? shareText.stopping : shareText.stop}
               busy={busy}
-              run={() =>
-                void run(async () => {
-                  const { view: next, ...home } = await stopSharing(port, pageId);
-                  setStopped(home);
-                  return next;
-                })
-              }
+              run={() => void run(stop)}
               keep={() => setAsking(undefined)}
             />
           ) : (

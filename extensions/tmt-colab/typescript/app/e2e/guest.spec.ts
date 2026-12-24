@@ -99,6 +99,10 @@ test.describe('share dialog', () => {
   });
 });
 
+/** The work that the fixture's serve goes on with is done. */
+const through = (page: Page) =>
+  page.evaluate(() => (window as unknown as { shareThrough(): void }).shareThrough());
+
 test.describe('share by link', () => {
   test('shares, copies a link, adds an agent, ends a link and stops', async ({ page }) => {
     // A clipboard of this page alone: the real one can be the computer's.
@@ -210,13 +214,44 @@ test.describe('share by link', () => {
     await expect(links(page).getByRole('alert')).toContainText('does not have the page');
     await shares(page, 'stop-slow');
     await stop();
-    // It goes on by itself ten times, and then with the next press.
+    // It goes on by itself sixty times, and then with the next press.
     await expect(links(page).getByRole('alert')).toContainText('Nothing is lost');
-    expect(await shareCalls(page)).toHaveLength(10);
+    expect(await shareCalls(page)).toHaveLength(60);
     await stop();
     await expect(links(page).getByText('Sharing has stopped.')).toBeVisible();
     // An earlier share of the page did not end with it.
     await expect(links(page).getByRole('status')).toContainText('An earlier link of this page');
+  });
+
+  test('a long share says that it goes on, and Escape closes the dialog', async ({ page }) => {
+    await shares(page, 'long');
+    await links(page).getByRole('button', { name: 'Share page' }).click();
+    await expect(links(page).getByRole('status')).toContainText('You can close this dialog');
+    await expect(links(page).getByRole('button', { name: 'Sharing…' })).toBeDisabled();
+    await expect(links(page).getByRole('alert')).toHaveCount(0);
+    await expect.poll(async () => (await shareCalls(page)).length).toBeGreaterThan(2);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.evaluate(() => 'dialogClosed' in window)).toBe(true);
+    await through(page);
+    await expect(links(page).getByRole('listitem')).toHaveCount(2);
+    await expect(links(page).getByRole('status')).toHaveText('');
+  });
+
+  test('a dialog opened meanwhile waits for the same work', async ({ page }) => {
+    for (const [state, calls, end] of [
+      // A start asked again could share the page anew, so it is only watched.
+      ['working', [], 'Shared in Home.'],
+      ['working-stop', ['stop'], 'Sharing has stopped.'],
+    ] as const) {
+      await shares(page, state);
+      await expect(links(page).getByRole('status')).toContainText('it goes on');
+      // The half-shared page offers nothing to press.
+      await expect(links(page).getByRole('button')).toHaveCount(0);
+      await expect(links(page)).not.toContainText('No link is open');
+      await through(page);
+      await expect(links(page)).toContainText(end);
+      expect(new Set(await shareCalls(page))).toEqual(new Set(calls));
+    }
   });
 
   test('changes nothing while the workspace is away, and offers a stop again', async ({ page }) => {

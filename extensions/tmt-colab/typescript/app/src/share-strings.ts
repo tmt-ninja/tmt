@@ -57,8 +57,9 @@ export const shareText = {
     of > 1 ? `Open comments ${number}` : 'Open comments',
   tooLarge:
     'This page is too large to share, and nothing was changed. Move a part of it to another page and share that.',
+  long: 'This page has a lot to copy, so it takes a while. You can close this dialog; it goes on.',
   unfinished:
-    'Stopping takes longer than usual. Nothing is lost. Stop sharing again, and it goes on.',
+    'This takes much longer than usual. Nothing is lost. Look here again later, and stop or share again if it did not end.',
   lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.',
   disk: 'The disk of the computer that shares pages is full or read-only, so this was not finished. Free some space there, then try again.',
   noRoom:
