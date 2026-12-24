@@ -85,9 +85,57 @@ for (const surface of ['chat', 'thread'])
           await route.abort('failed');
         } else await route.continue();
       });
+      const probe = await page.context().newCDPSession(page);
+      const repeat = test.info().repeatEachIndex;
+      const base = Date.now();
+      const log=(...event:unknown[])=>console.log('P17',surface,repeat,Date.now()-base,...event);
+      await probe.send('Network.enable');
+      const tracked = new Map<string,number>();
+      let sequence=0;
+      probe.on('Network.requestWillBeSent',({requestId,request,initiator})=>{
+        const path=new URL(request.url).pathname;
+        if(path.endsWith('/append')&&request.postData){
+          try {
+            const op=JSON.parse(request.postData).operation;
+            if(['agents.list','dispatch.create','session.open'].includes(op)){
+              tracked.set(requestId,++sequence);
+              log('append',sequence,op);
+            }
+          } catch {}
+        }
+        if(!path.endsWith('/api/session')&&!path.endsWith('/sdk/mount'))return;
+        tracked.set(requestId,++sequence);
+        let at=initiator.stack;
+        const frames:string[]=[];
+        while(at&&frames.length<22){
+          for(const f of at.callFrames)frames.push(f.functionName+'@'+f.lineNumber+':'+f.columnNumber);
+          at=at.parent;
+        }
+        log('request',sequence,request.method,path.endsWith('/api/session')?'session':'mount',frames.join(','));
+      });
+      probe.on('Network.loadingFailed',e=>{if(tracked.has(e.requestId))log('failed',tracked.get(e.requestId),e.errorText)});
+      probe.on('Network.loadingFinished',e=>{if(tracked.has(e.requestId))log('finished',tracked.get(e.requestId))});
+      page.on('console',message=>{if(message.text().startsWith('S17 '))log(message.text())});
+      await page.evaluate(()=>{
+        let last='';
+        const report=()=>{
+          const dialog=document.querySelector('.annotation-new:not([hidden])');
+          const field=dialog?.querySelector('[role=combobox]');
+          const state=JSON.stringify({dialog:!!dialog,editable:field?.getAttribute('contenteditable'),popup:field?.getAttribute('aria-expanded'),busy:field?.getAttribute('aria-busy'),chars:field?.textContent?.length,echo:document.querySelectorAll('[data-testid=comment-echo]').length,comment:document.querySelectorAll('[data-testid=comment-entry]').length,failure:document.querySelectorAll('[data-testid=recipient-failure]').length,alert:!!dialog?.querySelector('[role=alert]'),unsent:!!dialog?.querySelector('[data-unsent]')});
+          if(state!==last)console.log('S17 '+(last=state));
+        };
+        report();
+        new MutationObserver(report).observe(document.body,{attributes:true,subtree:true,childList:true});
+        document.addEventListener('keydown',e=>{if(e.key==='Enter')console.log('S17 Enter '+e.isTrusted+' '+e.isComposing+' '+(e.target as HTMLElement)?.getAttribute('role'))},true);
+      });
       await input.press('Enter');
+      log('pressed');
       const panel = surface === 'chat' ? composer : discussionThread(page);
-      if (surface === 'thread') await expect(composer).toHaveCount(0);
+      try {
+        if (surface === 'thread') await expect(composer).toHaveCount(0);
+      } finally {
+        log('end', failures,alpha.received().length,beta.received().length);
+      }
       await expect(panel.getByTestId('recipient-failure')).toContainText(
         `${alpha.name} · Not delivered`,
       );

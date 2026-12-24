@@ -1,0 +1,63 @@
+name: Check Ask again on the pinned Colab release
+on:
+  push:
+    branches: [gui-system-codex/9217-local-proof]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GOFLAGS: -trimpath
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare
+        run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: colab-binaries
+          run-id: 51675650714
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/colab-binaries
+      - name: Verify the actual release binaries and app against shard six
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 4ae03fa5559412620d5618f209189c3d552cab0b
+          src="$RUNNER_TEMP/colab-binaries"
+          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
+          test "$(cd "$src" && find real-binaries app-dist -type f | LC_ALL=C sort)" = "$(cut -c67- "$src/SHA256SUMS" | LC_ALL=C sort)"
+          mkdir -p go/bin
+          cp -R "$src/real-binaries" go/bin/real-binaries
+          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
+          find extensions/tmt-colab/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/assets.sha256"
+          echo "586948cfda883fe76e4647bedece7d62f42b95c639c6dfb57dd801aeb77335bf  $RUNNER_TEMP/assets.sha256" | sha256sum -c -
+          cd go/bin/real-binaries
+          sha256sum -c - <<'EOF'
+          6ccdc37eed3a92f62772eb9004c08e33d091a206327c09a085aae671d94ec6c9  tmt
+          8cbacc955b6159f55573c86640dd8931cebca2027e0039cc55a93d19c096902c  tmt-remote
+          1315d560dd7b228f12c17599968f0ac4a8f580afc715bd08c44a05405da8e23d  tmt-colab
+          9958fd7bc45a30cdea73ec336e344350d23a6c5f776e264496a73792d96e2995  examples/provider-script-fixture
+          EOF
+          chmod 0755 tmt tmt-remote tmt-colab examples/provider-script-fixture
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Install Chromium
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Ten passes, two workers sharing the runner, no retries
+        working-directory: typescript
+        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=2 --repeat-each=10 --retries=0 --reporter=list ask-again.spec.ts
