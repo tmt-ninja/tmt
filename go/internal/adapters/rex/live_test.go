@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 type liveRex struct {
@@ -450,13 +451,23 @@ func TestLiveRunInRexSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "tmt-state"))
+	t.Setenv("TMPDIR", "/tmp")
+	tmuxtest.TraceWrapper(t, bin)
+	server := tmuxtest.StartDefault(t)
+	path := os.Getenv("PATH")
 	r := startRex(t)
+	t.Setenv("PATH", filepath.Dir(r.command)+":"+path)
 	// Both the template and the driver use the private server. Its panes
 	// have a clean PATH, so give the driver the same private client there.
 	driver := filepath.Join(bin, "tmt-driver-rex")
 	for file, script := range map[string]string{
-		filepath.Join(bin, "rex"): "exec " + core.CommandWord(r.command) + " --server " + core.CommandWord(serverURL(r.socket)) + " \"$@\"",
-		driver:                    "export PATH=" + core.CommandWord(filepath.Dir(r.command)+":/usr/bin:/bin") + "\nexport REX_SERVER=" + core.CommandWord(serverURL(r.socket)) + "\nexec " + core.CommandWord(exe) + " \"$@\"",
+		filepath.Join(bin, "rex"): "client=" + core.CommandWord(r.command) + "\nserver=" + core.CommandWord(serverURL(r.socket)) + `
+case " $* " in
+  *" --server $server "*) exec "$client" "$@" ;;
+  *" --server "*) exit 97 ;;
+  *) exec "$client" --server "$server" "$@" ;;
+esac`,
+		driver: "export PATH=" + core.CommandWord(bin+":/usr/bin:/bin") + "\nexport REX_SERVER=" + core.CommandWord(serverURL(r.socket)) + "\nexec " + core.CommandWord(exe) + " \"$@\"",
 	} {
 		if err := os.WriteFile(file, []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
 			t.Fatal(err)
@@ -468,6 +479,11 @@ func TestLiveRunInRexSession(t *testing.T) {
 		got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: exe, Args: args, Dir: r.home, Env: env,
 			Timeout: 50 * time.Second, MaxOut: 64 << 10})
 		if err != nil || got.ExitCode != status || got.Truncated {
+			var opened struct{ Pane string }
+			if json.Unmarshal(got.Stdout, &opened) == nil && opened.Pane != "" {
+				screen, failure := newDriver(process.Runner{}, "0.0.0-test").Capture(request(driverprotocol.CaptureRequest{Socket: r.socket, PaneID: opened.Pane}))
+				t.Logf("private pane: %q (%v)", screen.Text, failure)
+			}
 			t.Fatalf("%q: exit %d (%v): %s%s", args, got.ExitCode, err, got.Stdout, got.Stderr)
 		}
 		return got.Stdout
@@ -483,10 +499,41 @@ func TestLiveRunInRexSession(t *testing.T) {
 		report.Session != "Team" || report.Status != "started" {
 		t.Fatalf("run: %s (%v)", out, err)
 	}
-	pane := r.panes().seen(report.Pane)
+	live := r.panes()
+	pane := live.seen(report.Pane)
 	want, err := filepath.EvalSymlinks(r.home)
 	if err != nil || pane.ID != report.Pane || pane.Cwd == nil || *pane.Cwd != want && *pane.Cwd != r.home {
 		t.Fatalf("wrong pane or folder for %s: %+v, %v", out, pane, err)
+	}
+
+	// Run the same script from a terminal in each host. Only the fixture
+	// setup selects a socket. The script itself just names the other host.
+	cross := func(host, name string) string {
+		t.Helper()
+		file := filepath.Join(r.home, name+".json")
+		script := `"$1" run --host "$2" --session Team --save --json "$3" /bin/cat > "$4.tmp" 2>&1; mv "$4.tmp" "$4"`
+		argv := []string{"/bin/sh", "-c", script, "launch", exe, host, name, file}
+		if host == "rex" {
+			params := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
+			server.Run(append(append(params, "--"), argv...)...)
+		} else {
+			launch := []string{"/usr/bin/env", "TMT_HOME=" + root.Dir, "PATH=" + bin + ":/usr/bin:/bin",
+				"TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(server.Socket))}
+			r.pane("Team", append(launch, argv...)...)
+		}
+		r.wait(name+" launch", func() bool { _, err := os.Stat(file); return err == nil })
+		data, err := os.ReadFile(file)
+		if err != nil || json.Unmarshal(data, &report) != nil || report.Member != name ||
+			report.Host != host || report.Session != "Team" || report.Status != "started" || report.Pane == "" {
+			t.Fatalf("cross-host launch: %s (%v)", data, err)
+		}
+		return report.Pane
+	}
+	if id := cross("rex", "FromTmux"); id == pane.ID || live.seen(id).ID != id {
+		t.Fatalf("missing second Rex pane %s", id)
+	}
+	if id := cross("tmux", "FromRex"); strings.TrimSpace(server.Run("display-message", "-p", "-t", id, "#{session_name}:#{window_name}")) != "Team:FromRex" {
+		t.Fatalf("wrong tmux pane %s", id)
 	}
 }
 
