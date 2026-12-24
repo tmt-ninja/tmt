@@ -50,7 +50,7 @@ import type {
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
-import type { KeptPages } from './kept-pages.js';
+import type { KeptPage, KeptPages } from './kept-pages.js';
 import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { PageChannel } from './page-channel.js';
 import { Writer, type OwnCompaction } from './writer.js';
@@ -195,16 +195,12 @@ export class Live implements PageBinding {
   }
   /** A page that is left while it is live and whole keeps its state for the way back, and so does
    * one that is waiting for its connection to come back: only a lost connection retains a fold. */
-  #keep() {
+  #left(): KeptPage | undefined {
     if (!this.kept || (this.#error && !this.#retainedFold) || !this.texts.idle) return;
     const state = this.#connection?.leave() ?? this.#retainedFold;
     if (!state) return;
     this.#retainedFold = null;
-    this.kept.keep(this.page.pageId, {
-      state,
-      texts: this.texts.hold(),
-      asks: this.#verifiedAsks,
-    });
+    return { state, texts: this.texts.hold(), asks: this.#verifiedAsks };
   }
   #opening: LiveOpen | null = null;
   #attempts = 0;
@@ -1917,7 +1913,8 @@ export class Live implements PageBinding {
     // What was typed or sent just before is still on its way: the connection stays for its answer,
     // out of sight, and a return waits for it.
     const last = this.kept && !this.#error && this.#connection?.busy ? this.#connection : undefined;
-    if (!last) this.#keep();
+    const left = last ? undefined : this.#left();
+    if (left) this.kept!.keep(this.page.pageId, left);
     this.#discardFold();
     this.#workFactsRequest?.abort();
     clearTimeout(this.#workFactsTimer);
@@ -1940,8 +1937,9 @@ export class Live implements PageBinding {
     this.kept!.leaving(
       this.page.pageId,
       last.settled().then(() => {
-        this.#keep();
+        const left = this.#left();
         end();
+        return left;
       }),
     );
   }

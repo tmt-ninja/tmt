@@ -737,7 +737,7 @@ export async function mountedTransport(
             boot = await read();
           }
         // What was typed here just before the page was left is stored first.
-        await kept.left(id);
+        await kept.left(id, pageSignal);
         pageSignal.throwIfAborted();
         if (bound !== current) throw new Error('Remote session replaced');
         const page = boot.pages.find((page) => page.pageId === id);

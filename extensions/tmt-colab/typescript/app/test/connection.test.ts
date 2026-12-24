@@ -603,6 +603,32 @@ it('is busy until its last work is done, and no longer than it lives (#9038)', a
   await ended;
 });
 
+it('leaves a page that others keep changing: it takes in no more than what is here (#9038)', async () => {
+  const { connection, socket } = await open(false, undefined, { retain: vi.fn() });
+  provenance.cursors = [
+    {
+      streamId: author,
+      namespace: 'content',
+      seq: '4',
+      envelopeHash: encodeBinary(new Uint8Array(32)),
+    },
+  ];
+  const mine = Promise.withResolvers<void>();
+  const work = connection.run(() => mine.promise);
+  // Changes of others arrive all the time, before and after this tab's own work is answered.
+  socket.receive(broadcast());
+  socket.receive(broadcast());
+  const settled = connection.settled();
+  mine.resolve();
+  await work;
+  await settled;
+  expect(socket.onmessage).toBeNull();
+  expect(connection.busy).toBe(false);
+  expect(calls.filter((call) => call === 'fold').length).toBeGreaterThanOrEqual(2);
+  // What was applied is whole, so it can be gone on from.
+  expect(connection.leave()?.fold).toBe(connection.fold);
+});
+
 function broadcast(chains = true) {
   return {
     ...scope,
