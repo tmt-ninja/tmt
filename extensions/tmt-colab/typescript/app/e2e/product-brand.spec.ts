@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { servePageRuntime } from './page-runtime.js';
 
 const selected = readFileSync(
-  new URL('../../../../../design/browser-ui/src/brand-mark.svg', import.meta.url),
+  new URL('../../../../../design/browser-ui/src/brand/light-24.svg', import.meta.url),
   'utf8',
 );
 const shape = selected.match(/<path[^>]* d="([^"]+)"/)![1]!;
@@ -14,7 +14,7 @@ for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
     // Colab's bare address is Work; the brand is checked on its page list.
     for (const path of ['/colab/work/list', '/design/ds/gui', '/design/ds/gui/tokens/brand'])
-      test(`selected ninja: ${path} ${width} ${theme}`, async ({ page }) => {
+      test(`selected mark: ${path} ${width} ${theme}`, async ({ page }) => {
         await page.setViewportSize({ width, height: 1000 });
         await page.emulateMedia({ colorScheme: theme });
         await page.addInitScript((theme) => {
@@ -73,17 +73,17 @@ for (const width of [1440, 390])
         for (const marked of marks) {
           const paints = await marked.evaluateAll((elements) =>
             elements.map((element) => ({
-              tile: getComputedStyle(element.querySelector('.tmt-brand-mark-tile')!).fill,
-              ink: getComputedStyle(element.querySelector('path')!).fill,
-              prompt: getComputedStyle(element.querySelector('path[stroke]')!).stroke,
+              ink: getComputedStyle(element.querySelector('.tmt-brand-mark-ink')!).fill,
+              detail: getComputedStyle(element.querySelector('.tmt-brand-mark-detail')!).fill,
+              scarf: getComputedStyle(element.querySelector('path:last-child')!).fill,
               ids: element.querySelectorAll('[id]').length,
             })),
           );
           for (const paint of paints)
             expect(paint).toEqual({
-              tile: 'rgb(10, 10, 10)',
-              ink: 'rgb(242, 239, 233)',
-              prompt: 'rgb(242, 239, 233)',
+              ink: theme === 'light' ? 'rgb(22, 25, 27)' : 'rgb(255, 254, 248)',
+              detail: theme === 'light' ? 'rgb(255, 254, 248)' : 'rgb(22, 25, 27)',
+              scarf: 'rgb(242, 59, 36)',
               ids: 0,
             });
         }

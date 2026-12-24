@@ -449,7 +449,8 @@
     "--tmt-ui-action-border-width",
     "--tmt-ui-attention-dot-ring-width",
     "--tmt-ui-attention-dot-size",
-    "--tmt-ui-brand-mark-tile",
+    "--tmt-ui-brand-mark-detail",
+    "--tmt-ui-brand-mark-ink",
     "--tmt-ui-caption-line-height",
     "--tmt-ui-caption-size",
     "--tmt-ui-card-padding",
@@ -752,7 +753,7 @@
   ],
   "System": "tmt-gui",
   "Version": "0.1.0",
-  "Hash": "sha256-661573b7b39b6160fcac0da7cc1586bf0afb85a72d6855a7a13cdfbe95415a56",
+  "Hash": "sha256-512d74b58fc52e6ea6530aa1ab63a13ffd9797cc7742b5255b1e3773caa79ea9",
   "Prefix": "tmt-ui",
   "Components": {
     "tmt-ui-action": {

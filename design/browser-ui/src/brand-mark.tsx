@@ -1,8 +1,8 @@
 import { brandMarkInner } from './brand-mark-svg.js';
 
-/** Ben's selected ninja on its dark tile, generated from the canonical blog artwork (#5971). */
+/** Ben's selected cat with the red scarf, generated from the chosen artwork (#9072). */
 export interface BrandMarkProps {
-  /** Rendered square size in px; the canonical silhouette is unchanged at every size. */
+  /** Rendered square size in px; up to 32 the mark has its own small drawing. */
   size?: number;
   className?: string;
 }
@@ -17,7 +17,7 @@ export function BrandMark({ size, className }: BrandMarkProps) {
       width={size}
       height={size}
       // Trusted constant markup from the mark's single definition, never user input.
-      dangerouslySetInnerHTML={{ __html: brandMarkInner() }}
+      dangerouslySetInnerHTML={{ __html: brandMarkInner(size) }}
     />
   );
 }

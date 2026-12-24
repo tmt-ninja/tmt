@@ -12,7 +12,6 @@ import {
 import { Button, Separator, UiTheme } from '../src/ui/index.js';
 import { ListScreen } from './mock-list.js';
 import { ManageDialog, menuControls, SettingsScreen } from './mock-menu.js';
-import { ninjaMarkSvg } from './ninja-mark.js';
 import { ReaderScreen } from './mock-reader.js';
 import { usePreview } from './preview.js';
 import { follow, navigate, setQuery, useQuery } from './router.js';
@@ -78,13 +77,8 @@ const radii = [
   { id: '6', label: '6/10', radius: 6, step: 4 },
   { id: '8', label: '8/12', radius: 8, step: 4 },
 ] as const;
-const logos = [
-  { id: 'tmt', label: 'Current' },
-  { id: 'ninja', label: 'Ninja' },
-] as const;
 const radiusOf = (query: URLSearchParams) =>
   radii.find((entry) => entry.id === query.get('radius')) ?? radii[0];
-const logoOf = (query: URLSearchParams) => (query.get('logo') === 'ninja' ? 'ninja' : 'tmt');
 
 interface Entry {
   id: string;
@@ -134,15 +128,12 @@ function buildMenu(current: string, withShortcuts: boolean, needs: boolean): She
   };
 }
 
-/** The mock's global switches: the screen, the corner radius, the logo, and the way back to the
- * docs. The theme is the GUI's. Radius and logo live in the query, so a link reproduces them. */
+/** The mock's global switches: the screen, the corner radius, and the way back to the docs.
+ * The theme is the GUI's. The radius lives in the query, so a link reproduces it. */
 export function GlobalSwitches({ screen }: { screen: Screen }) {
   const query = useQuery();
   const radius = radiusOf(query);
-  const logo = logoOf(query);
-  const kept = new URLSearchParams(
-    [...query].filter(([key]) => key === 'radius' || key === 'logo'),
-  ).toString();
+  const kept = new URLSearchParams([...query].filter(([key]) => key === 'radius')).toString();
   const row = <T extends string>(
     label: string,
     entries: readonly { id: T; label: string }[],
@@ -173,7 +164,6 @@ export function GlobalSwitches({ screen }: { screen: Screen }) {
         navigate(`${screens.find((entry) => entry.id === id)!.href}${kept ? `?${kept}` : ''}`),
       )}
       {row('Radius', radii, radius.id, (id) => setQuery({ radius: id === '2' ? null : id }))}
-      {row('Logo', logos, logo, (id) => setQuery({ logo: id === 'tmt' ? null : id }))}
       <Separator />
       <a className="mock-switch-link" href={guiRoot} onClick={follow}>
         ← Design system docs
@@ -207,9 +197,6 @@ export function ColabMock({ path }: { path: string }) {
   }, [screen, withShortcuts, needs]);
   const globals = <GlobalSwitches screen={screen} />;
   const radius = radiusOf(query);
-  const logo = logoOf(query);
-  // The ninja option swaps the shell's mark in this mock only: the shell draws its brand itself, and
-  // inside Design the host's own shell has one too, so the search stays in the mock's scope.
   const mock = useRef<HTMLDivElement>(null);
   // The side-menu screen opens the drawer on a phone, where the menu otherwise waits behind its button
   // (the mock's own: inside Design the host's shell has one too).
@@ -217,17 +204,6 @@ export function ColabMock({ path }: { path: string }) {
     if (screen !== 'menu' || !matchMedia('(max-width: 900px)').matches) return;
     mock.current?.querySelector<HTMLButtonElement>('.tmt-ui-shell-open')?.click();
   }, [screen]);
-  useEffect(() => {
-    const brand = mock.current?.querySelector<HTMLElement>('.tmt-ui-shell-brand');
-    if (!brand) return;
-    brand.dataset.mockLogo = logo;
-    let ninja = brand.querySelector('.mock-ninja-mark');
-    if (logo === 'ninja' && !ninja) {
-      ninja = Object.assign(document.createElement('span'), { className: 'mock-ninja-mark' });
-      ninja.innerHTML = ninjaMarkSvg;
-      brand.prepend(ninja);
-    }
-  }, [logo, view]);
   // The mock carries the radius roles locally so the switch never changes the host shell.
   const scope = {
     display: 'contents',

@@ -70,11 +70,6 @@
   background: var(--tmt-ui-surface-rule);
   content: '';
 }
-.tmt-ui-shell-brand > .tmt-brand-mark {
-  flex: none;
-  width: var(--tmt-ui-shell-open-mark-size);
-  height: var(--tmt-ui-shell-open-mark-size);
-}
 .tmt-ui-shell-brand-word {
   font: 700 var(--tmt-ui-header-title-size) / 1 var(--tmt-ui-font-display);
 }
@@ -215,12 +210,6 @@
 }
 .tmt-ui-shell-open-mark {
   display: inline-grid;
-  border-radius: 50%;
-  overflow: hidden;
-}
-.tmt-ui-shell-open-mark > .tmt-brand-mark {
-  border-radius: 50%;
-  overflow: hidden;
 }
 .tmt-ui-shell-open-mark > .tmt-brand-mark,
 .tmt-ui-shell-brand > .tmt-brand-mark {

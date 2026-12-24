@@ -1,4 +1,4 @@
-// Raster output of the approved #5971 mark; the shared brand generator owns its artwork.
+// Raster output of the chosen mark (#9072); the shared brand generator owns its artwork.
 // Regenerate locally with the package-pinned Chromium. CI checks provenance and dimensions,
 // rather than byte-exact anti-aliasing across different hosts.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -8,28 +8,37 @@ import { chromium } from '@playwright/test';
 if (process.argv.length !== 3 || process.argv[2] !== '--write') {
   throw new Error('Use: node scripts/generate-icons.mjs --write');
 }
-const source = 'design/browser-ui/generated/favicon.svg';
-const svg = await readFile(new URL('../../../../../' + source, import.meta.url));
-const sizes = [16, 24, 32, 48, 128];
+// The toolbar shows the small drawing, the extension's page and the store the whole one.
+const drawings = await Promise.all(
+  [
+    { source: 'design/browser-ui/generated/addon-icon-small.svg', sizes: [16, 24, 32] },
+    { source: 'design/browser-ui/generated/addon-icon.svg', sizes: [48, 128] },
+  ].map(async (drawing) => ({
+    ...drawing,
+    svg: await readFile(new URL('../../../../../' + drawing.source, import.meta.url), 'utf8'),
+  })),
+);
 const browser = await chromium.launch({ headless: true });
 try {
-  const page = await browser.newPage({ deviceScaleFactor: 1 });
-  const icons = await page.evaluate(
-    async ({ svg, sizes }) => {
-      const image = new Image();
-      image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
-      await image.decode();
-      return sizes.map((size) => {
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = size;
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('No canvas renderer.');
-        context.drawImage(image, 0, 0, size, size);
-        return { size, png: canvas.toDataURL('image/png').split(',')[1] };
-      });
-    },
-    { svg: svg.toString('utf8'), sizes },
-  );
+  const page = await browser.newPage({ deviceScaleFactor: 1, colorScheme: 'light' });
+  const draw = ({ svg, sizes }) =>
+    page.evaluate(
+      async ({ svg, sizes }) => {
+        const image = new Image();
+        image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+        await image.decode();
+        return sizes.map((size) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = size;
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('No canvas renderer.');
+          context.drawImage(image, 0, 0, size, size);
+          return { size, png: canvas.toDataURL('image/png').split(',')[1] };
+        });
+      },
+      { svg, sizes },
+    );
+  const icons = (await Promise.all(drawings.map(draw))).flat();
   const directory = new URL('../public/icons/', import.meta.url);
   await mkdir(directory, { recursive: true });
   for (const { size, png } of icons) {
@@ -38,15 +47,17 @@ try {
   await writeFile(
     new URL('source.json', directory),
     JSON.stringify(
-      {
+      drawings.map(({ source, sizes, svg }) => ({
         source,
+        sizes,
         sha256: createHash('sha256').update(svg).digest('hex'),
-      },
+      })),
       null,
       2,
-    ) + '\n',
+    ).replace(/\[[\d,\s]+\]/g, (sizes) => JSON.stringify(JSON.parse(sizes)).replaceAll(',', ', ')) +
+      '\n',
   );
-  console.log(`Generated ${icons.length} icons from ${source}.`);
+  console.log(`Generated ${icons.length} icons.`);
 } finally {
   await browser.close();
 }

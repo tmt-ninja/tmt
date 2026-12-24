@@ -121,15 +121,14 @@ separate host-data capabilities are defined in [colab-v1](../../extensions/tmt-c
 The mark has no paint servers or document IDs; multiple live or hidden shells render independently.
 
 `scripts/generate-brand.mjs` generates `src/brand-mark-svg.ts` and the static product assets from
-`src/brand-mark.svg` and the `brand.mark.tile` token. The SVG is an exact copy of the selected blog artwork, rather than a traced silhouette. `pnpm check:generated` rejects stale outputs.
+`src/brand/`, exact copies of the chosen artwork, and checks its colours against the `brand.mark` tokens. Up to 32px the mark uses the artwork's own small drawing. `pnpm check:generated` rejects stale outputs.
 
-PROVENANCE: [#5971](https://github.com/tmt-ninja/tmt/pull/5971), selected by Ben;
-`site/src/blog/mark.svg` at `4f94bffb07`.
+PROVENANCE: [#9072](https://github.com/tmt-ninja/tmt/issues/9072), "04 Hush", selected by Ben.
 
-`generated/favicon.svg` is a self-contained vector generated from the selected artwork and tile token. The 512px app icons retain vector paths from the same SVG in both themes. Colab and Remote HTML carry
+`generated/favicon.svg` and the 512px app icons are the chosen files themselves; the favicon follows the browser's colour scheme. The browser add-on has one picture for every toolbar, so `generated/addon-icon*.svg` put the pale drawing on a dark tile. Colab and Remote HTML carry
 the favicon as a data URI; their literal tests compare the decoded bytes. Colab's design-geometry
-browser test rasterizes the generated 16/24/32px favicon and the 256px icon to check pale ink and
-its dark tile. Hosts copy generated assets; they never redraw or recolour the ninja.
+browser test rasterizes the 16/24/32px favicon and the 256px icons to check the silhouette and the
+scarf in both schemes. Hosts copy generated assets; they never redraw or recolour the mark.
 
 ## Host metric inputs
 
@@ -491,9 +490,9 @@ full DOM copy and title association; the host supplies a visible full-caption
 read path. `brandLink` preserves a caller's native anchor. `disclosure` selects a
 caller-owned data attribute; the leaf does not choose or operate a menu.
 
-The brand is Ben's selected ninja (`BrandMark`, generated `src/brand-mark-svg.ts`): the
-canonical pale-ink silhouette on the blog's dark rounded tile, unchanged in light, dark and
-palette B. The tile stays dark on light surfaces. Every size and print uses the same geometry.
+The brand is Ben's selected cat with a red scarf (`BrandMark`, generated `src/brand-mark-svg.ts`).
+It has no tile: the cat is dark in light themes and pale in dark ones, through the `brand.mark`
+tokens. Nothing clips it, since its ears reach the edge of its box.
 `BrandLockup` adds the `tmt` / `terminal team` words for marketing surfaces.
 
 The header brand is decorative (`aria-hidden="true"`). Mark size and brand gap derive from

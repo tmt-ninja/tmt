@@ -372,14 +372,14 @@ test.describe('the shell bar', () => {
       await expect(bar(page).getByRole('button', { name })).toHaveCount(0);
   });
 
-  test('the rail mark keeps its ninja paint while a hidden shell shares the document', async ({
+  test('the rail mark keeps its paint while a hidden shell shares the document', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     // The home fixture leaves the real app mounted (hidden) beside the visible shell: two rails.
     await mountHome(page);
     const source = readFileSync(
-      new URL('../../../../../design/browser-ui/src/brand-mark.svg', import.meta.url),
+      new URL('../../../../../design/browser-ui/src/brand/light-24.svg', import.meta.url),
       'utf8',
     );
     const shape = source.match(/<path[^>]* d="([^"]+)"/)![1]!;
@@ -392,9 +392,9 @@ test.describe('the shell bar', () => {
         references: marks.flatMap((mark) => [...mark.innerHTML.matchAll(/url\(#[^)]+\)/g)]),
         ids: marks.flatMap((mark) => [...mark.querySelectorAll('[id]')].map((node) => node.id)),
         paint: {
-          tile: getComputedStyle(visible.querySelector('.tmt-brand-mark-tile')!).fill,
-          ink: getComputedStyle(visible.querySelector('path')!).fill,
-          prompt: getComputedStyle(visible.querySelector('path[stroke]')!).stroke,
+          ink: getComputedStyle(visible.querySelector('.tmt-brand-mark-ink')!).fill,
+          detail: getComputedStyle(visible.querySelector('.tmt-brand-mark-detail')!).fill,
+          scarf: getComputedStyle(visible.querySelector('path:last-child')!).fill,
         },
       };
     });
@@ -403,9 +403,9 @@ test.describe('the shell bar', () => {
     expect(result.references).toEqual([]);
     expect(result.ids).toEqual([]);
     expect(result.paint).toEqual({
-      tile: 'rgb(10, 10, 10)',
-      ink: 'rgb(242, 239, 233)',
-      prompt: 'rgb(242, 239, 233)',
+      ink: 'rgb(22, 25, 27)',
+      detail: 'rgb(255, 254, 248)',
+      scarf: 'rgb(242, 59, 36)',
     });
   });
 

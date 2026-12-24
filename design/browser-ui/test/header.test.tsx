@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vite-plus/test';
 import { BrowserHeader } from '../src/react';
 
-it('renders the shared ninja mark, exactly as its static-host copy, inside a retained brand link', () => {
+it('renders the shared mark, exactly as its static-host copy, inside a retained brand link', () => {
   const copy = readFileSync(new URL('../generated/brand-mark-static.svg', import.meta.url), 'utf8');
   const html = renderToStaticMarkup(
     <BrowserHeader
@@ -21,9 +21,7 @@ it('renders the shared ninja mark, exactly as its static-host copy, inside a ret
   expect(html).toContain('<a href="/pages"><svg');
   expect(html.match(/<svg[^>]*class="tmt-brand-mark[ "]/g)).toHaveLength(1);
   expect(
-    normalize(
-      html.slice(html.indexOf('<svg'), html.indexOf('</svg></svg>') + '</svg></svg>'.length),
-    ),
+    normalize(html.slice(html.indexOf('<svg'), html.indexOf('</svg>') + '</svg>'.length)),
   ).toBe(normalize(copy.trim()));
   expect(html).not.toContain('style=');
   expect(html).not.toContain('<title');

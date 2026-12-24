@@ -1619,6 +1619,7 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
             const pixels = context.getImageData(0, 0, 32, 32).data;
             let pale = 0;
             let dark = 0;
+            let red = 0;
             for (let i = 0; i < pixels.length; i += 4) {
               if (
                 pixels[i + 3]! > 200 &&
@@ -1634,11 +1635,19 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
                 pixels[i + 2]! < 30
               )
                 dark++;
+              if (
+                pixels[i + 3]! > 200 &&
+                pixels[i]! > 200 &&
+                pixels[i + 1]! < 100 &&
+                pixels[i + 2]! < 90
+              )
+                red++;
             }
-            return { pale, dark, png: canvas.toDataURL('image/png').split(',')[1]! };
+            return { pale, dark, red, png: canvas.toDataURL('image/png').split(',')[1]! };
           });
-          expect(icon.pale).toBeGreaterThan(100);
-          expect(icon.dark).toBeGreaterThan(100);
+          // The cat follows the scheme; its scarf is red in both.
+          expect(colorScheme === 'light' ? icon.dark : icon.pale).toBeGreaterThan(200);
+          expect(icon.red).toBeGreaterThan(100);
           if (state === 'landing' && width === 1440) {
             const png = Buffer.from(icon.png, 'base64');
             const path = testInfo.outputPath(`favicon-${colorScheme}-32.png`);
@@ -1840,7 +1849,7 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
             expect(header).toMatchObject({
               markViewBox: '0 0 96 96',
               // The static brand mark (design/browser-ui/generated/brand-mark-static.svg).
-              markPaths: 2,
+              markPaths: 3,
               wordmarkText: 'Remote',
             });
             expect(header.mark).toMatchObject({

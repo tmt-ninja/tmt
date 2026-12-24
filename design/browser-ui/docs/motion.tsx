@@ -155,13 +155,13 @@ export function ElevationPage() {
   );
 }
 
-/** The two B mark options on /docs/brand, at the sizes the product uses. */
+/** The mark on /docs/brand, at the sizes the product uses. */
 export function BrandPage() {
   return (
     <>
       <p>
-        Ben selected the blog’s pale ninja (#5971). Its dark tile stays visible in light and dark
-        themes, including palette B. Every size uses the same silhouette and terminal prompt.
+        Ben selected the cat with the red scarf (#9072). It is dark on light surfaces and pale on
+        dark ones, and has no tile. Up to 32px it has its own drawing without whiskers.
       </p>
       <section className="docs-brand-option">
         <h2>One mark at every size</h2>

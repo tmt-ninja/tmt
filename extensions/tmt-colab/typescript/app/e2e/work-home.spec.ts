@@ -559,11 +559,8 @@ for (const width of [1440, 390])
       // Work List is a top view of the Work module and shows no crumb in the bar (#7113).
       await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
       await expect(bar.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
-      await expect(opener.locator('.tmt-ui-shell-open-mark')).toHaveCSS('border-radius', '50%');
-      await expect(opener.locator('.tmt-ui-shell-open-mark > .tmt-brand-mark')).toHaveCSS(
-        'border-radius',
-        '50%',
-      );
+      for (const box of ['.tmt-ui-shell-open-mark', '.tmt-ui-shell-open-mark > .tmt-brand-mark'])
+        await expect(opener.locator(box)).toHaveCSS('border-radius', '0px');
       const search = branch.locator('.page-list-search-box');
       const stageTabs = branch.locator('.page-stage-tabs [role="tablist"]');
       await expect(search).toBeVisible();

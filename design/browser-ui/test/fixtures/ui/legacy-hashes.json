@@ -1,7 +1,7 @@
 {
   "baseline": "a5c85cb407003632dc9a5b3ac51ca2f6d92be355",
   "sha256": {
-    "generated/static.css": "4272e703839ad7125358281e339e7dabd12a395caf58c2361dada6370129193c",
+    "generated/static.css": "906200f8094c8fe7bc8a668fd03d22a8d669537cce3eee5d8a816b0fa2741055",
     "src/action.css": "1a10f7207fe6c93594946da01b366d76ab1818823213b656f98e2acf92477544",
     "src/action.tsx": "b9406611c1519fa806ac226f5b1a7665e4c2e0a65d25d36de6692947f5342934",
     "src/chips.css": "7c3a1b3e73c7b2df5b3410f4519e40aec5715a5ba94d366e30ee2f37570f67ac",
@@ -15,7 +15,7 @@
     "src/field.css": "0eb9ae9cdcf39c5689d8f775e00a8cafbd7abde8969d29a040133b51c338a0c0",
     "src/field.tsx": "c930047bc2f9070af9619fd9d1654336e2c4ecf4494dcb7900c695320e31c76c",
     "src/header.css": "25fd84a95ab7c5fcd90befb389f96c9bc13a7f971a13f5b9f6086670ff188cc2",
-    "src/header.tsx": "b28bea86347959a6dbf7fbd5d0045b81237a937c96cd85ce6389ced07ddbf118",
+    "src/header.tsx": "b2d899c9398c84a2a0b669e53d85a9e829559a99e8f08737d5c060f35d9897c8",
     "src/icon-action-tooltip.ts": "ab6b7b14d21a2519bb3e3b45948119aa5ed8233d127dca2629006894d736e9dc",
     "src/icon-action.css": "52f971353cb2912c00ee6b80af0d31c4e640b17ef6ce5cb2ebfdb1b9814f2997",
     "src/icon-action.tsx": "46d57e4d12cbbb60c185e71b4f05e39280b2c784d315d0b833592a405641ac65",
