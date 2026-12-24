@@ -267,7 +267,7 @@ func TestCoreSettingsSearchFindsFoldedSettings(t *testing.T) {
 }
 
 func TestCoreSettingsKeepATypedValue(t *testing.T) {
-	a, _, _ := coreSettingsWorld(t, coreSettingsDocument, configWritten)
+	a, core, _ := coreSettingsWorld(t, coreSettingsDocument, configWritten)
 	coreFocus(t, a, "user.name")
 	pressKey(a, tui.KeyEnter, 0)
 	if a.unsavedCoreSetting() {
@@ -278,10 +278,24 @@ func TestCoreSettingsKeepATypedValue(t *testing.T) {
 		t.Fatal("the typed value does not count as unsaved")
 	}
 	pressKey(a, tui.KeyEsc, 0)
-	screenHas(t, a, 100, 40, "ann  not saved yet")
+	screenHas(t, a, 100, 40, "ann  “ann Lee” is not saved", "Enter goes on with it, Delete drops it.")
 	pressKey(a, tui.KeyEsc, 0)
 	if !a.unsavedCoreSetting() {
 		t.Fatal("closing the panel drops the typed value")
+	}
+	if !slices.Contains(a.unsent(), "a tmt setting") || !strings.Contains(a.notice.text, "It waits in TMT settings") {
+		t.Fatalf("closing the panel does not say that a value waits: %q", a.notice.text)
+	}
+	a.openCoreSettings()
+	runJobs(t, a, core)
+	pressKey(a, tui.KeyEnter, 0)
+	if got := a.coreSettings.field.String(); got != "ann Lee" {
+		t.Fatalf("the field opens with %q", got)
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	pressKey(a, tui.KeyDelete, 0)
+	if a.unsavedCoreSetting() {
+		t.Fatal("Delete keeps the typed value")
 	}
 }
 

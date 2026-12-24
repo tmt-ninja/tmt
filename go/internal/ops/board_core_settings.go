@@ -409,6 +409,9 @@ func (a *boardApp) closeCoreSettings() {
 		a.coreDrafts, a.lastCoreSetting = p.drafts, p.selected
 	}
 	a.coreSettings = nil
+	if len(a.coreDrafts) > 0 {
+		a.say("A typed value is not saved. It waits in TMT settings.")
+	}
 }
 
 // keepDraft remembers typed text that was not saved.
@@ -696,6 +699,8 @@ func (a *boardApp) coreSettingsKey(key tui.KeyEvent) {
 			return
 		}
 		a.chooseCoreSetting()
+	case (kind == tui.KeyDelete || kind == tui.KeyBackspace) && p.open == "":
+		delete(p.drafts, p.selected)
 	case key.Code == tui.CharKey('/') && plain && p.open == "":
 		if p.find == nil {
 			editor := tui.NewEditor("")

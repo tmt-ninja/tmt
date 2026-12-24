@@ -249,8 +249,8 @@ func (a *boardApp) paintCoreSetting(setting *coreSetting, name, value tui.Rect,
 	case setting.changed:
 		note = "  default " + setting.fallbackLabel
 	}
-	if _, drafted := p.drafts[setting.key]; drafted {
-		note = "  not saved yet"
+	if draft, drafted := p.drafts[setting.key]; drafted {
+		note = "  “" + strings.TrimSpace(draft) + "” is not saved"
 	}
 	put(after(value, used), note, a.role(clistyle.RoleDim))
 }
@@ -280,6 +280,8 @@ func (p *coreSettings) coreStatus(setting *coreSetting) (string, clistyle.Role) 
 	switch {
 	case p.problem != "":
 		return "✕ " + p.problem, clistyle.RoleBlocked
+	case p.open == "" && p.drafts[setting.key] != "":
+		return "“" + strings.TrimSpace(p.drafts[setting.key]) + "” is not saved. Enter goes on with it, Delete drops it.", clistyle.RoleWaiting
 	case setting.problem != "":
 		return "✕ " + setting.problem + " Choose a value to repair it.", clistyle.RoleBlocked
 	case setting.folderLabel != "":
@@ -358,6 +360,8 @@ func (a *boardApp) paintCoreHints(buffer *tui.Buffer, area tui.Rect) {
 	case p.selected == advancedRow:
 		hints = "↑↓ move · Enter show · / find · Esc close"
 	case setting == nil:
+	case p.drafts[setting.key] != "":
+		hints = "↑↓ move · Enter go on · Delete drop it · Esc close"
 	case !setting.editable && setting.command != "":
 		hints = "↑↓ move · Enter copy the command · / find · Esc close"
 	case !setting.editable:
