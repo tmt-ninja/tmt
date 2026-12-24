@@ -56,7 +56,7 @@ func TestAPIRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	want := map[string]string{
 		"claude-ended":                removed,
 		"claude-running":              "identities=1 bindings=1 socket=kept",
-		"claude-marker-cleared-ended": `api=0 {"outcome":"removed","identityId":"<id>","name":"Member"} identities=0 bindings=0 socket=kept`,
+		"claude-marker-cleared-ended": `api=0 {"outcome":"removed","identityId":"<id>","name":"Member","pane":"kept","paneReason":"Its terminal stays open: TMT cannot prove that it is still Member's."} identities=0 bindings=0 socket=kept`,
 	}
 	for _, mode := range modes {
 		if !strings.Contains(results["go"][mode], want[mode]) {
@@ -131,7 +131,7 @@ func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 							return "api", status, out
 						}
 						everyDeleteAsksAbout(t, ctx, root, runInput, frame, "sleep")
-						readBehindASilentTerminal(t, ctx, root, "sleep")
+						behindASilentTerminal(t, ctx, root, runInput, frame, "sleep")
 					}
 					return remove(ctx, root, runInput)
 				})
@@ -213,9 +213,11 @@ func everyDeleteAsksAbout(t *testing.T, ctx context.Context, root home.Root,
 	}
 }
 
-// readBehindASilentTerminal reads the program although the supervisor does not
-// answer: a read that gives up would let it end without a question.
-func readBehindASilentTerminal(t *testing.T, ctx context.Context, root home.Root, program string) {
+// behindASilentTerminal deletes while the supervisor does not answer. The
+// program is still named, and the member stays until a person decides.
+func behindASilentTerminal(t *testing.T, ctx context.Context, root home.Root,
+	runInput func(context.Context, []byte, ...string) (int, string), frame []byte, program string,
+) {
 	t.Helper()
 	store, err := storage.Open(ctx, root)
 	if err != nil {
@@ -229,6 +231,14 @@ func readBehindASilentTerminal(t *testing.T, ctx context.Context, root home.Root
 	programs, seen, err := keptShellPrograms(ctx, root, *entry.identity, *entry.binding)
 	if err != nil || len(programs) != 1 || programs[0] != program || len(seen) == 0 {
 		t.Fatalf("behind a silent terminal: %v, %v, %v", programs, seen, err)
+	}
+	words := program + " runs in Member's shell, and its terminal does not answer. Nothing was removed."
+	if _, out := runInput(ctx, append(frame, '\n'), "api"); !strings.Contains(out, `"code":"AGENT_RUNNING"`) || !strings.Contains(out, words) ||
+		!strings.Contains(out, `"programs":["`+program+`"]`) || !strings.Contains(out, `"agent":{`) {
+		t.Fatalf("a delete behind a silent terminal = %s", out)
+	}
+	if status, out := runInput(ctx, nil, "rm", "Member", "--force"); status != 5 || !strings.Contains(out, words) {
+		t.Fatalf("rm behind a silent terminal = %d, %s", status, out)
 	}
 }
 

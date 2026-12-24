@@ -28,7 +28,8 @@ type SquadError struct {
 	Current any
 	// Agent is what a refused identity.remove names.
 	Agent any
-	// Programs are what a refused identity.stop would end with the shell.
+	// Programs are what runs in the member's shell. A delete would end them,
+	// except on AGENT_RUNNING: then the terminal does not answer.
 	Programs []string
 	// Seen goes back with the person's yes about Programs.
 	Seen any

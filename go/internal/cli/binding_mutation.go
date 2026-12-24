@@ -1627,7 +1627,8 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		return identityMissing(selector)
 	}
 	identity, binding := *entry.identity, entry.binding
-	var agent *api.IdentityAgent // It may still run: a person said so.
+	var agent *api.IdentityAgent // It, or programs, may still run: a person said so.
+	var shell shellLeft
 	if identity.Lifetime == core.LifetimeSaved && !force {
 		return bindingFailure("CONFIRMATION_REQUIRED", "Saved identity removal requires --force. Its role and preamble will be removed; exchanges are retained.", 5)
 	}
@@ -1641,7 +1642,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			if agent, failure = b.askAnyway(ctx, identity, *binding, failure); failure != nil {
 				return failure
 			}
-		} else if failure := b.askShellPrograms(ctx, identity, *binding, active); failure != nil {
+		} else if agent, shell, failure = b.askShellPrograms(ctx, identity, *binding, active); failure != nil {
 			return failure
 		}
 	}
@@ -1652,7 +1653,11 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		}
 		left = pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
 	}
-	if agent == nil && binding != nil && binding.Server.Host == "pty" {
+	pane, paneReason := "", ""
+	if shell.unproven {
+		pane, paneReason = "kept", terminalStaysOpen(identity.Name)
+	}
+	if agent == nil && binding != nil && binding.Server.Host == "pty" && !shell.unproven {
 		// Native close_kept_terminal: host::close_removed_member closes the
 		// removed member's kept terminal, advisory.
 		_ = pty.CloseRemovedMember(ctx, b.root, *binding)
@@ -1664,14 +1669,21 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			Removed       bool             `json:"removed"`
 			Identity      identityDocument `json:"identity"`
 			TerminalsLeft []string         `json:"terminalsLeft,omitempty"`
+			Pane          string           `json:"pane,omitempty"`
+			PaneReason    string           `json:"paneReason,omitempty"`
 			StillListed   []string         `json:"stillListed,omitempty"`
-		}{true, identityJSON(&identity), left, still}, render: func(w io.Writer) error {
+		}{true, identityJSON(&identity), left, pane, paneReason, still}, render: func(w io.Writer) error {
 			if agent != nil {
-				return errors.Join(success(w, fmt.Sprintf("%s was removed. Its agent may still run in %s; TMT no longer controls it.", identity.Name, agentPlace(agent))),
+				return errors.Join(success(w, fmt.Sprintf("%s was removed. %s; TMT no longer controls it.", identity.Name, stillRuns(agent, shell.programs))),
 					warnStillListed(w, identity.Name, still))
 			}
 			if err := success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name)); err != nil {
 				return err
+			}
+			if shell.unproven {
+				if err := warn(w, paneReason); err != nil {
+					return err
+				}
 			}
 			return errors.Join(warnRunningTerminals(w, left), warnStillListed(w, identity.Name, still))
 		}}

@@ -156,32 +156,76 @@ func (b bindingCLI) askAnyway(ctx context.Context, identity core.Identity, bindi
 	return nil, refusal
 }
 
-// askShellPrograms asks once about programs in the shell that a person has in
-// the terminal of an ended member, for a remove closes that terminal.
-func (b bindingCLI) askShellPrograms(ctx context.Context, identity core.Identity, binding core.Binding, active bool) *output.Failure {
+// shellLeft is what a remove finds in the terminal of an ended member.
+type shellLeft struct {
+	// programs run in the shell that a person has there; seen is what a yes
+	// about them covers.
+	programs, seen []string
+	// unproven: nothing shows that the terminal is still this member's. The
+	// remove leaves it open and says so.
+	unproven bool
+}
+
+// shellPrograms reads it. A remove closes that terminal only when it is active.
+func (b bindingCLI) shellPrograms(ctx context.Context, identity core.Identity, binding core.Binding, active bool) (shellLeft, error) {
+	programs, seen, err := keptShellPrograms(ctx, b.root, identity, binding)
+	if !active && errors.Is(err, pty.ErrTerminalUnverified) {
+		return shellLeft{unproven: true}, nil
+	}
+	return shellLeft{programs: programs, seen: seen}, err
+}
+
+func terminalStaysOpen(name core.Name) string {
+	return fmt.Sprintf("Its terminal stays open: TMT cannot prove that it is still %s's.", name)
+}
+
+// silentShell refuses to leave a person's programs behind without a word: the
+// terminal does not answer, so a remove can neither end nor keep them.
+func silentShell(name core.Name, programs []string) *output.Failure {
+	return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s runs in %s's shell, and its terminal does not answer. Nothing was removed.",
+		strings.Join(programs, ", "), name), 5)
+}
+
+// stillRuns is what a person has to know after a remove that stopped nothing.
+func stillRuns(agent *api.IdentityAgent, programs []string) string {
+	if len(programs) != 0 {
+		return strings.Join(programs, ", ") + " may still run in its terminal"
+	}
+	return "Its agent may still run in " + agentPlace(agent)
+}
+
+// askShellPrograms asks once about those programs. They end with a terminal that
+// answers; behind one that does not they go on, and the remove is an anyway,
+// which it carries out and answers with agent.
+func (b bindingCLI) askShellPrograms(ctx context.Context, identity core.Identity, binding core.Binding, active bool) (agent *api.IdentityAgent, left shellLeft, refusal *output.Failure) {
 	yes := &stopAPIFence{}
 	check := func() *output.Failure {
-		programs, seen, err := keptShellPrograms(ctx, b.root, identity, binding)
-		if !active && errors.Is(err, pty.ErrTerminalUnverified) {
-			err = nil // The terminal does not name this member any more.
+		var err error
+		if left, err = b.shellPrograms(ctx, identity, binding, active); !active && len(left.programs) != 0 {
+			return silentShell(identity.Name, left.programs)
 		}
-		return yes.mayEnd(identity.Name, programs, seen, err)
+		return yes.mayEnd(identity.Name, left.programs, left.seen, err)
 	}
-	refusal := check()
-	if refusal == nil || len(yes.programs) == 0 {
-		return refusal
+	if refusal = check(); refusal == nil || len(left.programs) == 0 {
+		return nil, left, refusal
 	}
-	answer := notAsked
+	answer, question := notAsked, shellQuestion(left.programs, identity.Name)
+	if !active {
+		question = fmt.Sprintf("%s Delete %s anyway? That stops nothing.", refusal.Message, identity.Name)
+	}
 	if b.ask != nil {
-		answer = b.ask(shellQuestion(yes.programs, identity.Name))
+		answer = b.ask(question)
 	}
-	switch answer {
-	case saidYes:
-		return check()
-	case notAsked:
+	switch {
+	case answer == saidYes && active:
+		refusal = check()
+	case answer == saidYes:
+		known := agentOf(binding)
+		agent, refusal = b.removeAnyway(ctx, identity, api.IdentityAnyway{BindingID: known.BindingID, Process: known.Process, ProcessStart: known.ProcessStart})
+	case answer == notAsked:
 		refusal.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
 	}
-	return refusal
+	return agent, left, refusal
 }
 
 func shellQuestion(programs []string, name core.Name) string {

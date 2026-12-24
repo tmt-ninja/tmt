@@ -1230,7 +1230,9 @@ confirmation is the consent. It refuses `AGENT_RUNNING`, changing and signalling
 nothing, while the identity's recorded agent process is alive or not proven ended, or
 none is recorded and its host does not answer. While programs run in a shell that it would close, it
 refuses with `programs` like a stop; a person agrees to their end through `identity.stop` with `close`,
-`remove` and `seen`:
+`remove` and `seen`. When the terminal of an ended member does not answer, a remove can neither end nor
+keep such programs: it refuses with `AGENT_RUNNING`, `programs` and `agent`, and `anyway` leaves them running. A terminal
+that no longer names the member is not closed: the result then has `pane: "kept"` with `paneReason`:
 
 | Binding              | Recorded agent process (PID and start) | Removed             |
 | -------------------- | -------------------------------------- | ------------------- |

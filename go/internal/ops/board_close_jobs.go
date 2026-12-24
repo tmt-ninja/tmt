@@ -30,6 +30,8 @@ type closeRequest struct {
 	// seen is what Core named as it asked about the programs in the member's
 	// shell, which the person lets end.
 	seen any
+	// programs are what the refusal named behind a terminal that does not answer.
+	programs []string
 }
 
 // askedAgent is the agent that a person's delete is for. The first try finds it;
@@ -179,6 +181,8 @@ func (a *boardApp) closeMemberSubmit(act closeAct) {
 		}
 		if act == actEnd {
 			request.seen = dialog.result.err.Seen
+		} else if dialog.result.err != nil {
+			request.programs = dialog.result.err.Programs
 		}
 	}
 	if a.deletions == nil {
@@ -214,6 +218,9 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 	refused := func(err *SquadError, agent *closeAgent) closeOutcome {
 		if err.Code == "IDENTITY_CONFLICT" { // Another agent is another question.
 			return closeOutcome{kind: "changed"}
+		}
+		if request.act == actCloseTerminal && err.Code == "AGENT_RUNNING" && len(err.Programs) == 0 {
+			err.Programs = request.programs // The terminal did not close: they still run.
 		}
 		outcome := closeOutcome{kind: "refused", err: err, agent: readCloseAgent(err.Agent), proven: err.Code == "PROCESS_ERROR"}
 		switch err.Code {
@@ -315,7 +322,7 @@ func (a *boardApp) finishedCloseMember(request closeRequest, outcome closeOutcom
 		notice := &boardNotice{text: "Deleted " + request.expectedName}
 		switch {
 		case outcome.agent != nil:
-			notice = &boardNotice{wide: true, text: "Removed " + request.expectedName + ". Its agent may still run in " + outcome.agent.place() + "."}
+			notice = &boardNotice{wide: true, text: "Removed " + request.expectedName + ". " + stillRuns("Its agent", outcome.agent, request.programs) + "."}
 		case outcome.paneReason != nil:
 			notice.text += " · its pane is still open"
 		}

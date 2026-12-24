@@ -26,6 +26,19 @@ type closeOutcome struct {
 	unknown bool
 }
 
+// endsPrograms: the delete waits for a yes to the end of these programs.
+func (o *closeOutcome) endsPrograms() bool {
+	return o.err != nil && len(o.err.Programs) != 0 && o.err.Code != "AGENT_RUNNING"
+}
+
+// stillRuns is what a delete that stops nothing leaves behind.
+func stillRuns(who string, agent *closeAgent, programs []string) string {
+	if len(programs) != 0 {
+		return strings.Join(programs, ", ") + " may still run in its terminal"
+	}
+	return who + " may still run in " + agent.place()
+}
+
 // closeAgent is the agent that Core could not prove ended (identity.remove).
 type closeAgent struct {
 	binding, host, pane string
@@ -125,7 +138,7 @@ func closeActions(draft *workspaceDraft, held bool) []closeAct {
 		return []closeAct{actRetry, actCancel}
 	case result != nil && result.kind == "refused" && result.agent != nil:
 		switch {
-		case len(result.err.Programs) != 0:
+		case result.endsPrograms():
 			return []closeAct{actEnd, actCancel}
 		case result.proven && !draft.close.now:
 			return []closeAct{actStopNow, actAnyway, actCancel}
@@ -181,7 +194,7 @@ func closeText(draft *workspaceDraft) []closeLine {
 		}
 	case result != nil && result.kind == "changed":
 		push("✕ "+name+" changed or was removed. Nothing was deleted.", clistyle.RoleBlocked)
-	case result != nil && len(result.err.Programs) != 0:
+	case result != nil && result.endsPrograms():
 		verb := " runs"
 		if len(result.err.Programs) > 1 {
 			verb = " run"
@@ -206,7 +219,7 @@ func closeText(draft *workspaceDraft) []closeLine {
 			case actCloseTerminal:
 				push("Closing the terminal ends all that runs in it.", clistyle.RoleMuted)
 			case actAnyway:
-				push("Delete anyway stops nothing: its agent may still run in "+result.agent.place()+".", clistyle.RoleMuted)
+				push("Delete anyway stops nothing: "+stillRuns("its agent", result.agent, result.err.Programs)+".", clistyle.RoleMuted)
 			}
 		}
 	default:

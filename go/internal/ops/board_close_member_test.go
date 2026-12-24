@@ -131,6 +131,25 @@ func TestDeletingAMember(t *testing.T) {
 			t.Fatalf("requests %s, notice %+v", requests(), app.notice)
 		}
 	})
+	t.Run("a program behind a terminal that does not answer goes on", func(t *testing.T) {
+		silent := strings.NewReplacer(`"tmux"`, `"pty"`, "RUNTIME_CONFLICT", "AGENT_RUNNING", "TMT cannot be sure that this is still worker's agent.",
+			"sleep runs in worker's shell, and its terminal does not answer. Nothing was removed.", `"signalled":false`, `"signalled":false,"programs":["sleep"]`).Replace(unproven)
+		app, core, answer, requests, text := begin(t, silent)
+		runJobs(t, app, core)
+		answer(strings.Replace(silent, `"programs":["sleep"],`, "", 1)) // the close itself does not name them
+		choose(t, app, text, "Delete and close the terminal")
+		runJobs(t, app, core)
+		if screen := text(); !strings.Contains(screen, "its terminal does not answer") || !strings.Contains(screen, "Delete anyway stops nothing: sleep may still run in its terminal.") ||
+			strings.Contains(screen, "End it and delete") || strings.Contains(screen, "its agent may") {
+			t.Fatalf("question:\n%s", screen)
+		}
+		answer(`{"outcome":"removed",` + id + `,` + strings.Replace(agent, `"tmux"`, `"pty"`, 1) + `}`)
+		choose(t, app, text, "Delete anyway")
+		runJobs(t, app, core)
+		if !strings.Contains(requests(), `"anyway":{"bindingId"`) || app.notice == nil || app.notice.text != "Removed worker. sleep may still run in its terminal." {
+			t.Fatalf("requests %s, notice %+v", requests(), app.notice)
+		}
+	})
 	t.Run("no answer: look again, for the same agent only", func(t *testing.T) {
 		app, core, answer, _, text := begin(t, `{"error":{"code":"API_UNAVAILABLE","message":"No."}}`)
 		runJobs(t, app, core)

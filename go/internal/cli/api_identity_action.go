@@ -288,10 +288,17 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 		if failure != nil {
 			return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agentOf(*binding)}
 		}
-		if active { // The remove closes this terminal.
+		left, err := binder.shellPrograms(cleanupCtx, identity, *binding, active)
+		if !active && len(left.programs) != 0 {
+			failure := silentShell(identity.Name, left.programs)
+			return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agentOf(*binding), Programs: left.programs}
+		}
+		if left.unproven {
+			result.Pane, result.PaneReason = "kept", terminalStaysOpen(identity.Name)
+		}
+		if active || err != nil { // The remove closes a terminal that answers.
 			yes := &stopAPIFence{seen: seen}
-			programs, now, err := keptShellPrograms(cleanupCtx, root, identity, *binding)
-			if failure := yes.mayEnd(identity.Name, programs, now, err); failure != nil {
+			if failure := yes.mayEnd(identity.Name, left.programs, left.seen, err); failure != nil {
 				return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Programs: yes.programs, Seen: yes.seen}
 			}
 		}
