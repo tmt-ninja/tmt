@@ -120,7 +120,6 @@ jobs:
         run: |
           env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off structured-page-editing.spec.ts structured-page.spec.ts -g 'Comment gutter accepts|whole-block comments open|a comment on a structured block survives|collapsed desktop board uses one centered column'
       - name: Measure first visits and returns on both builds in turns
-        if: "!cancelled() && steps.browser.outcome == 'success'"
         working-directory: typescript
         run: |
           set -euo pipefail

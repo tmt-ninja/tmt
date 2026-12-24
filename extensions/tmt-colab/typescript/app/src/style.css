@@ -631,19 +631,35 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: inherit;
 }
 .tmt-block-doc[data-comment-lane] {
-  /* Every row, including a narrow paragraph inside a card, shares this document edge. */
-  anchor-name: --comment-lane;
-  anchor-scope: --comment-lane;
   /* Keep the narrow editing handle inside the text edge. */
   --tmt-block-handle-end: 8px;
 }
 .tmt-block-doc[data-comment-lane] > .tmt-block-doc-body {
   padding-inline-end: var(--colab-comment-lane);
+  /* The document is the inline-size container. Measure from its edge even when prose stops
+   at 720px. Match the row margins and the one level of nesting in blocks.css: a section
+   keeps the outer margin, a toggle starts flush, and a framed card adds its rule and inset. */
+  --colab-row-start: calc(var(--tmt-block-gutter) - 8px);
+}
+.tmt-ui-disclosure[data-slot='card-block'] > .tmt-block-card-body {
+  --colab-row-start: var(--tmt-block-gutter);
+}
+.tmt-block-card[data-variant='card'] > .tmt-block-card-body {
+  --colab-card-inset: var(--tmt-ui-space-l);
+  --colab-row-start: calc(
+    var(--tmt-block-gutter) + var(--tmt-ui-rule-width) + var(--colab-card-inset)
+  );
+}
+@container tmt-block-doc (max-width: 480px) {
+  .tmt-block-card[data-variant='card'] > .tmt-block-card-body {
+    --colab-card-inset: var(--tmt-ui-space-m);
+  }
 }
 .structured-annotation-markers,
 .structured-comment-action {
+  --colab-action-start: calc(100cqi - var(--colab-row-start) - var(--colab-comment-target));
   position: absolute;
-  inset-inline-end: anchor(--comment-lane end);
+  inset-inline-start: var(--colab-action-start);
   inline-size: var(--colab-comment-target);
   z-index: 1;
 }
@@ -669,15 +685,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   pointer-events: auto;
 }
 /* Keep the pointer in the row on the way to its action, including from a nested card. */
-.tmt-block:has(> .structured-comment-action[data-shown]) {
-  anchor-name: --comment-row;
-}
-.structured-comment-action[data-shown]::before {
-  content: '';
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 100%;
-  inset-inline-start: anchor(--comment-row end);
+.structured-comment-action[data-shown] {
+  inset-inline-start: min(100%, var(--colab-action-start));
+  inline-size: calc(var(--colab-comment-target) + max(0px, var(--colab-action-start) - 100%));
+  justify-content: flex-end;
 }
 @media (max-width: 900px) {
   .structured-comment-action {
