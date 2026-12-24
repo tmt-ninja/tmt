@@ -831,6 +831,8 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
       id,
       {
         pageId: id,
+        // The two IDs part only at their last character.
+        shortLength: 36,
         epoch: '1',
         sharing: 'private',
         history: 'shared',
