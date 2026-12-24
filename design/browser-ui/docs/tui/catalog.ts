@@ -264,7 +264,7 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
     title: 'Overlay / menu',
     lead: 'Places a focused menu or reference layer above the current workspace.',
     section: 'overlays',
-    anatomy: sample('settings-menu', [11, 27]),
+    anatomy: sample('settings-menu', [10, 27]),
     parts: [
       { name: 'Section title', row: 11, text: 'Settings' },
       { name: 'Selected choice', row: 12, text: 'TMT settings' },
@@ -276,7 +276,7 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
       {
         kind: 'focused',
         label: 'Selected settings choice',
-        sample: sample('settings-menu', [11, 27]),
+        sample: sample('settings-menu', [10, 27]),
       },
       {
         kind: 'disabled',
