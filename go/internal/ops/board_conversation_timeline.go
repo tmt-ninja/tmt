@@ -67,7 +67,11 @@ type convPaint struct {
 	// gapEnd is the row after the last separator, which never repeats.
 	gapEnd int
 	// turns says who asked, for the filter; nil without it.
-	turns     *askedTurns
+	turns *askedTurns
+	// batches are those of the page; openBatch is that of its last turn
+	// while it has no answer.
+	batches   map[string]bool
+	openBatch *string
 	feedback  []feedbackSpan
 	keepable  []keepableReply
 	paneStart *int
@@ -610,6 +614,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	}
 	pending := slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending)
 	paint.turns = s.askedTurns(page)
+	paint.readTurns(page)
 	history := newLegacyHistory(s, page)
 	if activity := context.activity; activity != nil {
 		for _, caption := range activity.captions {
@@ -797,6 +802,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			}
 			s.paintCommittedAnswer(paint, page, page.entries[block.start], inputs, inventory)
 		case committedFailure:
+			if entry := page.entries[block.start]; entry.batch != nil {
+				s.paintWorking(paint, entry.batch, workingBoundary{})
+			}
 			paint.entries = append(paint.entries, page.entries[block.start].id)
 			paint.caption("✕ reply not captured · see the agent's pane")
 		}

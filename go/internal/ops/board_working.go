@@ -173,14 +173,16 @@ type workingBoundary struct {
 
 // of is the batch that begins there, whose own notes stay below it.
 func (s *convSession) splitUpdates(at workingBoundary, of *string) {
-	if s.rendered == nil || len(s.rendered.liveNotes) == 0 || s.working == nil {
+	if s.rendered == nil || s.working == nil {
 		return
 	}
 	if s.beforeInput == nil {
 		s.beforeInput = make(map[string]workingBoundary)
 	}
 	for _, item := range s.working.items {
-		if slices.Contains(s.rendered.liveNotes, item.id) && !(of != nil && sameOptional(item.batch, of)) {
+		// An own message also comes after a note that is not in the chat yet.
+		waits := at.sequence != 0 && item.batch != nil && s.awaited[*item.batch] > 0
+		if (waits || slices.Contains(s.rendered.liveNotes, item.id)) && !(of != nil && sameOptional(item.batch, of)) {
 			s.beforeInput[item.id] = at
 		}
 	}
@@ -259,26 +261,29 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	if s.working == nil || !s.working.available {
 		return
 	}
+	live := batch == nil && before == (workingBoundary{})
 	var notes []workingItem
-	for _, item := range s.working.items {
+	for index, item := range s.working.items {
 		// Notes with their answer are in the chat because the answer is.
 		out := batch != nil && s.onlyUs && s.leftOut[item.id] || batch == nil && s.leavesOutNote(p.turns, item)
 		if out || p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
+			continue
+		}
+		if live && s.passed(p, index) {
 			continue
 		}
 		if p.paintedNotes == nil {
 			p.paintedNotes = map[string]bool{}
 		}
 		p.paintedNotes[item.id] = true
-		if batch == nil && before == (workingBoundary{}) {
+		if live {
 			p.liveNotes = append(p.liveNotes, item.id)
 		}
 		notes = append(notes, item)
 	}
-	live := batch == nil && before == (workingBoundary{})
 	// The text being written comes on top of the tail: it takes no note away
 	// that would return with the answer.
-	settled := len(notes)
+	written := len(notes)
 	if live && s.draft != "" && !p.turns.leavesOutDraft() {
 		// Text the agent has written since its last step. It becomes an update
 		// or its answer; until then it is shown as what it is.
@@ -287,35 +292,39 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	if len(notes) == 0 {
 		return
 	}
+	// Nothing at the end looks live while the agent is idle.
+	settled := live && s.turn != turnRuns && s.draft == ""
 	p.gap()
 	start := 0
 	if !s.allUpdates {
-		start = max(0, settled-workingNotesShown)
+		start = max(0, written-workingNotesShown)
 	}
 	anchor := "updates live"
 	title := "Updates"
 	if before != (workingBoundary{}) {
 		anchor = "updates before " + notes[0].id
 	}
-	if batch != nil {
+	if batch != nil || settled {
 		title = "Turn notes"
+	}
+	if batch != nil {
 		anchor = "updates batch " + *batch
 	}
 	role := clistyle.RoleAccent
-	if batch != nil || before != (workingBoundary{}) {
+	if !live || settled {
 		role = clistyle.RoleMuted
 	}
 	label := title
-	if len(notes) == 1 && batch == nil {
+	if len(notes) == 1 && batch == nil && !settled {
 		label = "Update"
 	}
 	if len(notes) > 1 {
 		label += "  " + itoa(len(notes))
 	}
-	if settled > workingNotesShown {
+	if written > workingNotesShown {
 		label = "▾ " + label + "   Fold"
 		if start > 0 {
-			label = "▸ " + title + "  ·  latest " + itoa(workingNotesShown) + " of " + itoa(settled) + "   Show all"
+			label = "▸ " + title + "  ·  latest " + itoa(workingNotesShown) + " of " + itoa(written) + "   Show all"
 		}
 		p.updateRows = append(p.updateRows, len(p.lines))
 	}
@@ -326,7 +335,7 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	p.chrome()
 	for idx := start; idx < len(notes); idx++ {
 		item := notes[idx]
-		latest := idx == len(notes)-1 && batch == nil && before == (workingBoundary{})
+		latest := idx == len(notes)-1 && live && !settled
 		begin, end := p.body(item.text, !latest, s.context.name, noteSource{kind: "working", author: s.context.name})
 		for i := begin; i < end; i++ {
 			line := &p.lines[i]

@@ -78,8 +78,72 @@ func (s *convSession) leavesOutNote(turns *askedTurns, note workingItem) bool {
 	return !known || s.leftOut[note.id]
 }
 
-// endedWithout: another turn began after these inputs, which have no answer.
-// Their notes stay with them.
+// turnState is what the end of the chat may say about the agent's turn.
+type turnState uint8
+
+const (
+	turnRuns   turnState = iota
+	turnEnding           // idle, and the answer may still come
+	turnOver
+)
+
+// turnOf is the state of an agent's turn, and when it changes by itself.
+func (a *boardApp) turnOf(id string) (turnState, uint64) {
+	snapshot := a.snapshot()
+	if snapshot == nil || snapshot.Roster.Members[id] == nil || snapshot.Roster.Members[id].Activity.Phase != PhaseIdle {
+		return turnRuns, 0
+	}
+	if since := snapshot.Roster.Members[id].Activity.SinceMS; since != nil && nowMS() < *since+draftHoldMS {
+		return turnEnding, *since + draftHoldMS
+	}
+	return turnOver, 0
+}
+
+// passed: this note is of an older turn and nothing says of which, so it has
+// no place in the chat, and the end of the chat is only for the turn that
+// runs. A note that was there when the turn ended waits for its answer.
+func (s *convSession) passed(p *convPaint, index int) bool {
+	items := s.working.items
+	note := items[index]
+	if note.batch != nil && p.batches[*note.batch] {
+		return false // it stands with its message
+	}
+	if s.passedNotes[note.id] {
+		return true
+	}
+	shown := s.rendered != nil && slices.Contains(s.rendered.liveNotes, note.id)
+	over := s.turn == turnOver || s.turn == turnEnding && !shown || note.batch == nil && p.openBatch != nil ||
+		slices.ContainsFunc(items[index+1:], func(next workingItem) bool {
+			return next.batch != nil && !sameOptional(next.batch, note.batch) && (note.batch == nil || p.batches[*next.batch])
+		})
+	if over {
+		if s.passedNotes == nil {
+			s.passedNotes = map[string]bool{}
+		}
+		s.passedNotes[note.id] = true
+	}
+	return over
+}
+
+// readTurns notes the batches of the page, and the one that has no answer.
+func (p *convPaint) readTurns(page *timelinePage) {
+	p.batches = map[string]bool{}
+	for _, entry := range page.entries {
+		if entry.batch != nil {
+			p.batches[*entry.batch] = true
+		}
+		switch entry.kind {
+		case timelineInputKind:
+			p.openBatch = entry.batch
+		case timelineFinal, timelineFailure:
+			p.openBatch = nil
+		}
+	}
+}
+
+// endedWithout: another turn began or ended after these inputs, which have
+// no answer. Their notes stay with them. After an interrupt, Core can file a
+// message under the turn before its own.
 func endedWithout(page *timelinePage, inputs committedBlock) bool {
 	batch, later := page.entries[inputs.start].batch, false
 	if batch == nil {
@@ -89,7 +153,7 @@ func endedWithout(page *timelinePage, inputs committedBlock) bool {
 		if sameOptional(entry.batch, batch) {
 			return false
 		}
-		later = later || entry.kind == timelineInputKind
+		later = later || entry.kind != timelineReply
 	}
 	return later
 }

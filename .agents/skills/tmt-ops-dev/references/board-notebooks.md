@@ -156,7 +156,7 @@ conversation read already under way is dropped as older. A held reply ends its m
 delivery state and action (`settleAnswered`), whichever read brought it first.
 
 The text of the chat moves only for something new to read, once, by its own rows, and never
-back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). Four rules keep this:
+back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep this:
 
 - What comes and goes takes no row from the chat. The working status line and a full chat's Send now
   chip share the empty row above the composer.
@@ -169,6 +169,8 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). Four rules keep 
   there and then goes in the same frame. Both waits end: after two reads, and after 10 s, or 3 s
   once Core let the text go. Each `working.read` asks for at most one more read of the stream while
   something waits; a read that is applied asks for none.
+- Nothing at the end looks live while the agent is idle. Notes of a turn without an answer stand with
+  its message. Those that name no turn in the page, such as in a board opened later, stay out.
 - Rows that still leave the end become empty rows, which the next content fills.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed

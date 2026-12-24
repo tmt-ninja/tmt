@@ -552,6 +552,121 @@ func TestChatUpdatesLeaveWithTheirTurn(t *testing.T) {
 	}
 }
 
+// An interrupt ends a turn without a word to Core, which then files the next
+// message under the turn before its own (seen with the fake agent of QA). The
+// notes of such a turn never stand at the end of the chat of an idle agent.
+func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
+	bash := &workingTool{name: "Bash", startedAtMS: oracleNow}
+	ask := func(f *chatFilm, request, filed string) {
+		f.entries = append(f.entries, f.input(request, filed, timelineViewer, "Ben", "question-"+request))
+	}
+	idle := func(f *chatFilm) {
+		f.t.Helper()
+		f.phase(PhaseIdle)
+		for _, seconds := range []int{1, 14, 30} {
+			f.refresh(seconds, func() { f.works("", "", nil) })
+			f.shows("● note", false)
+			// "Update" may only head what came before a later message.
+			last := 0
+			for text, row := range f.rows {
+				if !strings.HasPrefix(text, "note-") {
+					last = max(last, row)
+				}
+			}
+			if below := strings.Join(f.screen[last:], "\n"); strings.Contains(below, "Update") {
+				f.t.Errorf("updates at the end of the chat:\n%s", below)
+			}
+		}
+	}
+	for _, p := range []struct {
+		name string
+		run  func(f *chatFilm)
+	}{
+		{"two interrupted turns, then an answered one", func(f *chatFilm) {
+			f.phase(PhaseWorking)
+			ask(f, "one", "one")
+			f.refresh(3, func() { f.works("one", "", bash) })
+			f.refresh(1, func() { f.works("one", "", nil, "note-a") })
+			ask(f, "two", "one")
+			f.refresh(3, func() { f.works("two", "", bash) })
+			f.refresh(3, func() { f.works("two", "", nil, "note-b") })
+			ask(f, "three", "two")
+			f.refresh(3, func() { f.works("three", "", bash) })
+			f.refresh(1, func() { f.works("three", "", nil, "note-c") })
+			f.answer("three", "the answer-three")
+			idle(f)
+			f.above("question-one", "question-two", "note-b", "note-c", "the answer-three")
+			f.above("question-one", "note-a", "note-b")
+		}},
+		{"a message right after the interrupt", func(f *chatFilm) {
+			f.phase(PhaseWorking)
+			ask(f, "one", "one")
+			f.refresh(3, func() { f.works("one", "", bash) })
+			f.works("two", "", nil, "note-b") // not in the chat before its message is known
+			ticket := beginSend(f.t, f.app, "question-three", frozenNowMS)
+			f.app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: delivered("three")}, what: "Message", to: "tmt-infra-lead"})
+			ask(f, "three", "two")
+			f.answer("three", "the answer-three")
+			idle(f)
+			f.above("question-one", "note-b", "question-three", "the answer-three")
+		}},
+		{"opened again", func(f *chatFilm) {
+			ask(f, "one", "one")
+			ask(f, "two", "one")
+			ask(f, "three", "two")
+			f.answer("three", "the answer-three")
+			f.works("", "", nil, "note-a", "note-b")
+			f.works("three", "", nil, "note-c")
+			idle(f)
+			f.shows("note-a", false)
+			f.shows("note-b", false)
+			f.above("question-three", "note-c", "the answer-three")
+			// The next turn does not bring them back.
+			f.phase(PhaseWorking)
+			f.refresh(3, func() { f.works("", "", bash) })
+			f.shows("note-a", false)
+		}},
+		{"opened again after an interrupt", func(f *chatFilm) {
+			ask(f, "one", "one")
+			f.works("", "", nil, "note-a", "note-b")
+			idle(f)
+			f.shows("note-", false)
+		}},
+		{"interrupted, and nothing after it", func(f *chatFilm) {
+			f.phase(PhaseWorking)
+			ask(f, "one", "one")
+			f.refresh(3, func() { f.works("one", "", bash) })
+			f.refresh(1, func() { f.works("one", "", nil, "note-a", "note-b") })
+			f.shows("● note-b", true)
+			idle(f)
+			f.above("question-one", "note-a", "note-b")
+		}},
+		{"a reply that was not captured", func(f *chatFilm) {
+			f.phase(PhaseWorking)
+			ask(f, "one", "one")
+			f.refresh(3, func() { f.works("one", "", bash) })
+			f.refresh(1, func() { f.works("one", "", nil, "note-a") })
+			f.entries = append(f.entries, Obj("entryId", "failed-one", "inputBatchId", "one", "kind", "failure", "failure", Obj("code", "worker_error")))
+			idle(f)
+			f.above("question-one", "note-a")
+		}},
+		{"work that nobody asked for", func(f *chatFilm) {
+			f.phase(PhaseWorking)
+			f.refresh(3, func() { f.works("", "", bash) })
+			f.refresh(1, func() { f.works("", "", nil, "note-a") })
+			f.shows("● note-a", !f.app.onlyUs)
+			idle(f)
+			f.shows("note-", false)
+		}},
+	} {
+		for _, only := range []bool{false, true} {
+			for _, size := range [][2]uint16{{160, 44}, {60, 80}} {
+				t.Run(fmt.Sprintf("%s %dx%d filter %t", p.name, size[0], size[1], only), func(t *testing.T) { p.run(newChatFilm(t, size, only, 0)) })
+			}
+		}
+	}
+}
+
 // refresh is pass after a change that the board was told of.
 func (f *chatFilm) refresh(seconds int, works func()) {
 	f.t.Helper()
