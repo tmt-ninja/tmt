@@ -68,7 +68,10 @@
   line-height: 1.4;
   white-space: normal;
 }
-/* A phone has no margin beside the title for it, so the page makes room. */
+/* The page makes room for it, more on a phone, where it is taller. */
+.guest-bar:has(.guest-pill-full) ~ .guest-page {
+  padding-block-start: var(--tmt-ui-space-l);
+}
 @media (max-width: 640px) {
   .guest-bar:has(.guest-pill-full) ~ .guest-page {
     padding-block-start: 48px;

@@ -126,7 +126,7 @@ export const text = {
     again: 'Try again',
     noFilesNow: 'Files cannot be added to this page now, so nothing was added.',
     filesFull: (limit: number) =>
-      `This page can hold ${limit} files, and it has no place left for that, so nothing was added.`,
+      `This page can hold ${limit} files, and it has no place left for that, so nothing was added. The person who shared it can make room: stop sharing, then share it again.`,
     fileDisk:
       'The computer that has this page has no room for the file. Try again later, or tell the person who shared it.',
     moveOnly: 'You can move this block, but not copy or delete it.',

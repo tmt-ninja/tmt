@@ -34,6 +34,8 @@ const TRIES = 3;
 const ANSWER_MS = 30_000;
 /** The service lets one upload take two minutes, and stores it after that. */
 const UPLOAD_MS = 150_000;
+/** It takes few files at once, from everybody together, so the same one is sent again. */
+const UPLOAD_AGAIN_MS = 2_000;
 
 interface WireComment {
   readonly writer: string;
@@ -191,7 +193,12 @@ export class GuestSession {
       scope: () => 'guest',
       open: (_reference, descriptor) => this.#file(descriptor),
       limits: refused,
-      upload: (input) => this.#upload(input),
+      // One after the other.
+      upload: (input) => {
+        const upload = this.#uploading.then(() => this.#upload(input, Date.now() + UPLOAD_MS));
+        this.#uploading = upload.catch(() => {});
+        return upload;
+      },
       resume: refused,
       discard: refused,
     };
@@ -411,12 +418,20 @@ export class GuestSession {
 
   /** The ID of a file stays with it, so that a repeated upload adds nothing twice. */
   readonly #fileIds = new WeakMap<AttachmentInput, string>();
-  async #upload(input: AttachmentInput, again = true): Promise<StoredAttachment> {
+  #uploading: Promise<unknown> = Promise.resolve();
+  async #upload(input: AttachmentInput, until: number, again = true): Promise<StoredAttachment> {
+    if (this.#closed) throw new Error('Page closed');
     const id = this.#fileIds.get(input) ?? crypto.randomUUID();
     this.#fileIds.set(input, id);
     const form = new FormData();
     form.append(id, new Blob([new Uint8Array(input.bytes)]), input.filename);
-    const response = await this.#fetch('/files', UPLOAD_MS, form);
+    // A refusal can also reach the browser as a broken connection.
+    const response = await this.#fetch('/files', UPLOAD_MS, form).catch(() => undefined);
+    if ((!response || response.status === 503) && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, UPLOAD_AGAIN_MS));
+      return this.#upload(input, until, again);
+    }
+    if (!response) throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
     if (response.ok)
       return {
         original: { descriptor: { attachmentId: id } },
@@ -427,7 +442,7 @@ export class GuestSession {
     if (code === 'SHARE_EXISTS' && again) {
       // The service stopped in the middle of the upload, which used the ID up.
       this.#fileIds.delete(input);
-      return this.#upload(input, false);
+      return this.#upload(input, until, false);
     }
     if (code === 'FILES_FULL')
       throw new BlockFileRefused(text.guest.filesFull(attachment.DOCUMENT_ATTACHMENTS));
