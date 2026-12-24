@@ -78,9 +78,15 @@ block with code runs in a frame of another origin, which cannot read the address
 | `GET /<page ID>` and the app's files       | The app, marked `<meta name="tmt-colab-guest">` as for [a guest](colab-v1.md#a-guest-8764) |
 | `GET /api/guest/<page ID>`                 | 200 with `right`: `edit` or `view`                                                         |
 | `GET /api/guest/<page ID>/files/<file ID>` | The bytes of a file that a block on the page shows                                         |
+| `POST /api/guest/<page ID>/files`          | Adds a file: `{id, name, bytes}`                                                           |
 | WebSocket `/api/guest/<page ID>`           | The protocol `colab-guest-v1`                                                              |
 
-The two `GET` requests of `/api/guest/` carry `Authorization: Bearer <secret>`. 401 means that the address was ended or never was one.
+A file comes as `multipart/form-data` with one part, whose field `name` is a new UUID that the browser made and whose `filename` is the file's name.
+It has 1 byte to 8 MiB, and a page has at most 128 files, also counting those that no block shows. After the answer the file is on the disk,
+and the tab writes the block that shows it as any other change; a block that names an unknown file is refused. Nobody can read the file
+before a block shows it. The same request again is no error and adds nothing. After `SHARE_EXISTS` the browser takes a new ID. A file that no block shows when the sharing stops does not go home.
+
+The requests of `/api/guest/` carry `Authorization: Bearer <secret>`. 401 means that the address was ended or never was one.
 Any other failure means: try again.
 
 On the WebSocket a tab first sends `{type:"open", secret, person}`. `person` is a random UUID that this browser keeps. Then the messages
@@ -141,9 +147,10 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared.
 
 - `GET /api/serve-release` of a build that can share has `sharing:true`, and the app shows the Share dialog only then.
-- **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The text comes back as one
-  change of the same page, followed by a list of the comments made meanwhile. Blocks that were deleted meanwhile do not come back. Every page comes
-  home, also one that is at the limits of a page. A page that is too large for the service to make is refused with `COLAB_SHARE_TOO_LARGE`.
+- **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The files that visitors
+  added come back first, then the text as one change of the same page, followed by a list of the comments made meanwhile. Blocks that were deleted
+  meanwhile do not come back. Every page comes home, also one that is at the limits of a page. A page that is too large for the service to make is
+  refused with `COLAB_SHARE_TOO_LARGE`.
 - **A service that is gone** must not keep the local page closed. `share.stop` with `{keepLocal:true, confirmed:true}`, in the command
   `share stop PAGE --keep-local --yes`, opens it with the text from before the sharing. It is refused with `COLAB_SHARE_STILL_THERE` when the service
   answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`.
@@ -154,17 +161,19 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 
 `{code}`, and nothing about what exists. Whoever asks turns it into a sentence.
 
-| Status           | Code           | When                                                                       |
-| ---------------- | -------------- | -------------------------------------------------------------------------- |
-| 400              | `INVALID`      | The request has another form, or `Host` or `Origin` do not fit             |
-| 401, for MCP 404 | `SHARE_ENDED`  | The address was ended or never was one                                     |
-| 401              | `SHARE_KEY`    | The key of whoever shares is wrong                                         |
-| 404              | `NOT_FOUND`    | Not in the lists above, or no such page for whoever shares                 |
-| 409              | `SHARE_OPEN`   | An address of the page is still open                                       |
-| 409              | `SHARE_EXISTS` | The ID or hash is taken by something else                                  |
-| 413              | `CAPACITY`     | Larger than a limit                                                        |
-| 507              | `SHARE_DISK`   | The disk is full or read-only. Nothing was stored                          |
-| 503              | `UNAVAILABLE`  | Stopping, too many connections, or the store failed. Nothing was confirmed |
+| Status           | Code              | When                                                                       |
+| ---------------- | ----------------- | -------------------------------------------------------------------------- |
+| 400              | `INVALID`         | The request has another form, or `Host` or `Origin` do not fit             |
+| 401, for MCP 404 | `SHARE_ENDED`     | The address was ended or never was one                                     |
+| 401              | `SHARE_KEY`       | The key of whoever shares is wrong                                         |
+| 403              | `SHARE_VIEW_ONLY` | A file sent with an address to view                                        |
+| 404              | `NOT_FOUND`       | Not in the lists above, or no such page for whoever shares                 |
+| 409              | `SHARE_OPEN`      | An address of the page is still open                                       |
+| 409              | `SHARE_EXISTS`    | The ID or hash is taken by something else                                  |
+| 409              | `FILES_FULL`      | The page has 128 files                                                     |
+| 413              | `CAPACITY`        | Larger than a limit                                                        |
+| 507              | `SHARE_DISK`      | The disk is full or read-only. Nothing was stored                          |
+| 503              | `UNAVAILABLE`     | Stopping, too many connections, or the store failed. Nothing was confirmed |
 
 ## From an address to the page
 

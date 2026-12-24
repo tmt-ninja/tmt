@@ -177,8 +177,17 @@ func (o *Owner) CommitBatch(ctx context.Context, p *Publication, batch colabstor
 func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
+
+// onlyFiles reports an edit that lists files and changes nothing that the page
+// says. A shared page takes its new files home that way, before its text.
+func onlyFiles(edit colabdecoder.ContentEdit) bool {
+	body := object(edit.Structured["body"])
+	ops, ok := body["ops"].([]any)
+	return ok && edit.Structured["kind"] == "blocks" && len(ops) == 0 && body["attachments"] != nil
+}
+
 func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
-	if edit.Structured["kind"] != "content" && o.Away.Has(v.snapshot.Authority.Page) {
+	if edit.Structured["kind"] != "content" && !onlyFiles(edit) && o.Away.Has(v.snapshot.Authority.Page) {
 		return nil, pageowner.ErrShared
 	}
 	return o.withRoom(ctx, v, w, func(v *View) (*Publication, error) { return o.prepareContent(ctx, v, w, op, edit) })

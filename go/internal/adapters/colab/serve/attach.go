@@ -161,6 +161,24 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 // takes the serve's single writer and commits under the broadcast hub.
 type nativePage struct{ s *Server }
 
+// heldPage is the page for a caller that has the writer and has the page wait,
+// so that nothing is written between its steps.
+type heldPage struct{ nativePage }
+
+func (h heldPage) Capture(ctx context.Context, id string) (objectchannel.Cut, error) {
+	return h.capture(ctx, id)
+}
+
+func (h heldPage) PublishProof(ctx context.Context, base string, proofs ...colabmodel.AttachmentPublication) error {
+	return h.publishProof(ctx, h.commitHeld, base, proofs)
+}
+
+func (h heldPage) PublishList(ctx context.Context, id, base string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
+	return h.publishList(ctx, h.commitHeld, id, base, source, change)
+}
+
+type committing func(context.Context, string, func(*page.View) (*page.Publication, error)) error
+
 // A read takes no lock: it folds one snapshot, and the decoder serializes its
 // own children.
 func (s *Server) attachmentView(ctx context.Context, id string) (*page.View, error) {
@@ -172,6 +190,10 @@ func (n nativePage) Capture(ctx context.Context, id string) (objectchannel.Cut, 
 	if _, err := n.s.freshKey(ctx, id); err != nil {
 		return objectchannel.Cut{}, err
 	}
+	return n.capture(ctx, id)
+}
+
+func (n nativePage) capture(ctx context.Context, id string) (objectchannel.Cut, error) {
 	v, err := n.s.attachmentView(ctx, id)
 	if err != nil {
 		return objectchannel.Cut{}, err
@@ -195,18 +217,29 @@ func (n nativePage) Capture(ctx context.Context, id string) (objectchannel.Cut, 
 	return cut, nil
 }
 
-func (n nativePage) PublishProof(ctx context.Context, base string, p colabmodel.AttachmentPublication) error {
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return err
+func (n nativePage) PublishProof(ctx context.Context, base string, proofs ...colabmodel.AttachmentPublication) error {
+	return n.publishProof(ctx, n.commit, base, proofs)
+}
+
+func (n nativePage) publishProof(ctx context.Context, commit committing, base string, proofs []colabmodel.AttachmentPublication) error {
+	var records []page.Record
+	for _, p := range proofs {
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		var value page.Object
+		if err = d.Decode(&value); err != nil {
+			return err
+		}
+		records = append(records, page.Record{Root: "intents", Key: p.AttachmentID, Value: value})
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var value page.Object
-	if err = d.Decode(&value); err != nil {
-		return err
+	if len(records) == 0 {
+		return colabstore.ErrInvalid
 	}
-	return n.commit(ctx, p.PageID, func(v *page.View) (*page.Publication, error) {
+	return commit(ctx, proofs[0].PageID, func(v *page.View) (*page.Publication, error) {
 		state, err := v.NativeAttachment(n.s.local.ID)
 		if err != nil {
 			return nil, err
@@ -214,12 +247,16 @@ func (n nativePage) PublishProof(ctx context.Context, base string, p colabmodel.
 		if state.Base != base {
 			return nil, objectchannel.ErrStale
 		}
-		return n.s.owner.PrepareOwn(ctx, v, n.s.local, colabmodel.NewGeneratedID(), []page.Record{{Root: "intents", Key: p.AttachmentID, Value: value}})
+		return n.s.owner.PrepareOwn(ctx, v, n.s.local, colabmodel.NewGeneratedID(), records)
 	})
 }
 
 func (n nativePage) PublishList(ctx context.Context, id, base string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
-	return n.commit(ctx, id, func(v *page.View) (*page.Publication, error) {
+	return n.publishList(ctx, n.commit, id, base, source, change)
+}
+
+func (n nativePage) publishList(ctx context.Context, commit committing, id, base string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
+	return commit(ctx, id, func(v *page.View) (*page.Publication, error) {
 		state, err := v.NativeAttachment(n.s.local.ID)
 		if err != nil {
 			return nil, err
@@ -257,6 +294,12 @@ func (n nativePage) commit(ctx context.Context, id string, prepare func(*page.Vi
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	defer s.pause(id)()
+	return n.commitHeld(ctx, id, prepare)
+}
+
+// commitHeld is commit for a caller that has the writer and has the page wait.
+func (n nativePage) commitHeld(ctx context.Context, id string, prepare func(*page.View) (*page.Publication, error)) error {
+	s := n.s
 	v, err := s.owner.ReadToWrite(ctx, id)
 	if err != nil {
 		return err

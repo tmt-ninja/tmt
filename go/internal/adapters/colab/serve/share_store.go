@@ -187,6 +187,7 @@ func (s *Server) startShare(ctx context.Context, root string) error {
 	}
 	report := func(err error) { log.Printf("colab share: %v", err) }
 	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
+	s.owner.Pages.TakeGuestFiles()
 	for _, id := range unwritten {
 		err := s.owner.WriteBack(ctx, id)
 		if errors.Is(err, pagestore.ErrNoPage) {

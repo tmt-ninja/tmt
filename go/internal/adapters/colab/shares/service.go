@@ -228,7 +228,7 @@ func (w Workspace) EndAll(ctx context.Context, p Page) error {
 	return w.tell(ctx, http.MethodDelete, "pages/"+p.Remote+"/addresses", nil)
 }
 
-// Fetch reads a page with all its files.
+// Fetch reads a page. Its files come without their bytes.
 func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
 	raw, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote, "", nil, publish, homeBytes)
 	if err != nil {
@@ -240,20 +240,21 @@ func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
 	if err = d.Decode(&home); err != nil || home.Blocks == nil {
 		return nil, errors.Join(ErrUnreachable, err)
 	}
-	for i, f := range home.Files {
+	for _, f := range home.Files {
 		if !colabmodel.ValidGeneratedID(f.ID) {
 			return nil, ErrUnreachable
 		}
-		data, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote+"/files/"+f.ID, "", nil, publish, colabmodel.AttachmentPlaintextBytes)
-		if err != nil {
-			return nil, err
-		}
-		if uint64(len(data)) != f.Bytes {
-			return nil, fmt.Errorf("%w: a file came in part", ErrUnreachable)
-		}
-		home.Files[i].Data = data
 	}
 	return &home, nil
+}
+
+// Download reads one file of a page.
+func (w Workspace) Download(ctx context.Context, p Page, f File) ([]byte, error) {
+	data, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote+"/files/"+f.ID, "", nil, publish, colabmodel.AttachmentPlaintextBytes)
+	if err == nil && uint64(len(data)) != f.Bytes {
+		err = fmt.Errorf("%w: a file came in part", ErrUnreachable)
+	}
+	return data, err
 }
 
 // Drop takes a page out of the service, also one that is out already. The service

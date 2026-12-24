@@ -105,6 +105,9 @@ func readObject(d model.AttachmentDescriptor, epoch string, selector model.Attac
 	return object(d, policy)
 }
 
+// Object is the ID of the sealed bytes.
+func (u Upload) Object() string { return u.descriptor.ObjectID }
+
 func (u Upload) retained() wire.Retained {
 	b := u.begin
 	return wire.Retained{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, Policy: b.Policy, PayloadSHA256: b.PayloadSHA256, PayloadBytes: b.PayloadBytes}

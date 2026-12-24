@@ -41,7 +41,7 @@ func (v *visit) Edit(_ context.Context, base uint64, edit map[string]any) (uint6
 	by := object{"writerId": "30000000-0000-4000-8000-000000000001", "timeMs": json.Number("1798000000000")}
 	r, err := colabschema.ApplyChange(v.page.PageState, nil, []colabschema.PageOp{{Edit: edit}}, by)
 	if err == nil {
-		err = colabschema.GuestMay(v.page.PageState, nil, r, func(string) bool { return false })
+		err = colabschema.GuestMay(v.page.PageState, nil, r, func(string) bool { return false }, true)
 	}
 	if err != nil {
 		return 0, colabschema.BlockReceipt{}, err

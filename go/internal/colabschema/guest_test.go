@@ -22,7 +22,7 @@ func TestAGuestAddsNoFile(t *testing.T) {
 	may := func(id string, block map[string]any) error {
 		after := PageState{Meta: before.Meta, Blocks: maps.Clone(before.Blocks)}
 		after.Blocks[id] = block
-		return GuestMay(before, trash, PageResult{Page: after}, func(id string) bool { return id == "b" })
+		return GuestMay(before, trash, PageResult{Page: after}, func(id string) bool { return id == "b" }, false)
 	}
 	files := map[string]any{"type": "image", "parent": "root", "pos": "n", "props": map[string]any{"files": []any{map[string]any{"name": "x", "href": "colab-attachment:" + otherFile}}}}
 	for name, block := range map[string]map[string]any{
@@ -85,7 +85,7 @@ func TestAGuestGivesNoWorkToAnyone(t *testing.T) {
 			off[id] = after.Blocks[id]
 			delete(after.Blocks, id)
 		}
-		return GuestMay(before, nil, PageResult{Page: after, Off: off}, func(string) bool { return false })
+		return GuestMay(before, nil, PageResult{Page: after, Off: off}, func(string) bool { return false }, false)
 	}
 	for name, c := range map[string]struct {
 		id    string

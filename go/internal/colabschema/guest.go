@@ -34,8 +34,9 @@ func refuseGuest(id, why string) error {
 
 // GuestMay checks the result of a guest's change on a page. trash is what was
 // off the page before it, and theirs says whether this guest deleted a block
-// there: they bring nothing else back, or they could read it.
-func GuestMay(before PageState, trash map[string]any, r PageResult, theirs func(id string) bool) error {
+// there: they bring nothing else back, or they could read it. With addsFiles
+// their blocks may show every file that the page has.
+func GuestMay(before PageState, trash map[string]any, r PageResult, theirs func(id string) bool, addsFiles bool) error {
 	if r.Page.HTML != before.HTML || !reflect.DeepEqual(guestFixed(before.Meta), guestFixed(r.Page.Meta)) {
 		return refuseGuest("", "a guest changes the page's title and its blocks only")
 	}
@@ -48,7 +49,7 @@ func GuestMay(before PageState, trash map[string]any, r PageResult, theirs func(
 			}
 			old = trash[id]
 		}
-		if err := guestBlock(id, obj(old), obj(now), files); err != nil {
+		if err := guestBlock(id, obj(old), obj(now), files, addsFiles); err != nil {
 			return err
 		}
 	}
@@ -57,7 +58,7 @@ func GuestMay(before PageState, trash map[string]any, r PageResult, theirs func(
 			if guestKeeps(obj(old)) {
 				return refuseGuest(id, "a guest does not delete this block")
 			}
-			if err := guestBlock(id, obj(old), obj(now), files); err != nil {
+			if err := guestBlock(id, obj(old), obj(now), files, addsFiles); err != nil {
 				return err
 			}
 		}
@@ -70,7 +71,7 @@ func GuestMay(before PageState, trash map[string]any, r PageResult, theirs func(
 	return nil
 }
 
-func guestBlock(id string, old, now fieldsMap, files map[string]bool) error {
+func guestBlock(id string, old, now fieldsMap, files map[string]bool, addsFiles bool) error {
 	if SameBlock(old, now) {
 		return nil
 	}
@@ -89,7 +90,7 @@ func guestBlock(id string, old, now fieldsMap, files map[string]bool) error {
 	}
 	had := references(fieldsMap{id: old}, true)
 	for token := range references(fieldsMap{id: now}, true) {
-		if !files[token] && !had[token] {
+		if !addsFiles && !files[token] && !had[token] {
 			return refuseGuest(id, "a guest adds no file")
 		}
 	}
