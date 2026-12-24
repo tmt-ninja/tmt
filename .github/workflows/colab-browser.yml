@@ -1,5 +1,5 @@
 name: Colab browser verification
-run-name: Verify block renders and interactions on 9109 (#9038)
+run-name: Check page-store draft recovery on 9109 (#9038)
 on:
   workflow_dispatch:
     inputs:
@@ -59,39 +59,23 @@ jobs:
         run: |
           set -euo pipefail
           sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture)
           mkdir -p go/bin/real-binaries/examples
-          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab go/bin/real-binaries/
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab go/bin/tmt-colab-unpackaged-page-store-on go/bin/real-binaries/
           cp go/bin/examples/provider-script-fixture go/bin/real-binaries/examples/
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - name: Count every destination block render
-        working-directory: typescript
-        run: |
-          set -euo pipefail
-          export CPU=4 ROUNDS=0 PANEL=closed
-          failed=0
-          for size in text large; do
-            export TABS=4 LARGE=false
-            if [ "$size" = large ]; then export TABS=2 LARGE=true; fi
-            SPEED_DIR="$RUNNER_TEMP/speed/$size" env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-tabs.spec.ts || failed=1
-          done
-          exit "$failed"
-      - name: Check writer, recovery, archive, image, annotation and mentions
-        if: "!cancelled()"
+      - name: Verify page-store recovery and concurrent writes
         working-directory: typescript
         run: |
           set -euo pipefail
           export COLAB_CAPTURE_DIR="$SPEED_DIR/captures"
-          app() { env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match "$@"; }
-          failed=0
-          app test:acceptance --workers=1 --reporter=list --trace off kept-pages.spec.ts structured-page-editing.spec.ts management.spec.ts document-images.spec.ts -g 'text typed right before|reload after a landed join|typing kept while|typing whose block|attached image draws|whole-block comments|@ marks a block|newly paired owner opens an archived|visible block images share' || failed=1
-          app test:browser --trace off --reporter=list,../../../../design/browser-ui/e2e/web-server-reporter.ts structured-page.spec.ts -g '@ in a block|@ picks an agent|reload draft follows|an image block draws only' || failed=1
-          exit "$failed"
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off structured-page-editing.spec.ts -g 'typing kept while.*on the page store|typing whose block.*on the page store|undo and redo beside another tab|keeps typing and an agent edit of the same block|a comment on a structured block survives reopening' 2>&1 | tee "$SPEED_DIR/recovery.log"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
