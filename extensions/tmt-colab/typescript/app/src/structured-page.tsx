@@ -117,6 +117,7 @@ import { OWN_CLICK, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
+  coarsePointer,
   focusWaiting,
   inWaiting,
   type WaitingEditor,
@@ -838,6 +839,8 @@ export function StructuredPage(props: StructuredPageProps) {
         {props.tree.children(PAGE_PARENT).length === 0 && (
           <EmptyDocument
             readonly={props.readonly}
+            // The keys were on the page when its last block went: they go on here.
+            started={focus.inBlocks && !coarsePointer()}
             onInsert={props.onInsertFirst}
             onFull={props.onFull}
             onOpenPicker={props.onOpenFirstPicker}
@@ -966,6 +969,7 @@ function CommentTooltips({ children }: { children: ReactNode }) {
 
 function EmptyDocument({
   readonly,
+  started: startedHere,
   onInsert,
   onOpenPicker,
   onFull,
@@ -976,6 +980,8 @@ function EmptyDocument({
   failedText,
 }: {
   readonly?: boolean;
+  /** The caret is here from the start. */
+  started?: boolean;
   onInsert?(text: string): Promise<boolean>;
   onOpenPicker?(): void;
   onFull?(): void;
@@ -985,9 +991,21 @@ function EmptyDocument({
   onCloseMenu?(): void;
   failedText?: string;
 }) {
-  const [editing, setEditing] = useState(failedText !== undefined);
+  const [editing, setEditing] = useState(startedHere || failedText !== undefined);
   const [draft, setDraft] = useState(failedText ?? '');
   const started = useRef(false);
+  // The first text makes a block with an editor of its own, which a composition does not outlive.
+  const composing = useRef(false);
+  const latest = useRef('');
+  const place = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const start = () => {
+      composing.current = true;
+    };
+    const page = place.current;
+    page?.addEventListener('compositionstart', start, true);
+    return () => page?.removeEventListener('compositionstart', start, true);
+  }, [editing]);
   const insert = (text: string) => {
     if (!text || started.current) return;
     started.current = true;
@@ -996,6 +1014,10 @@ function EmptyDocument({
       started.current = false;
       setEditing(true);
     });
+  };
+  const typed = (text: string) => {
+    setDraft(text);
+    if (failedText === undefined) insert(text);
   };
   if (readonly) return <p className="tmt-block-empty-reader">This page is empty.</p>;
   return (
@@ -1011,18 +1033,29 @@ function EmptyDocument({
         </button>
       </div>
       {editing ? (
-        <BlockTextEditor
-          onFull={onFull}
-          label="Empty paragraph"
-          text={draft}
-          caret={[...draft].length}
-          version={0}
-          placeholder={strings.blockText.paragraph}
-          onTyped={(text) => {
-            setDraft(text);
-            if (failedText === undefined) insert(text);
+        <div
+          ref={place}
+          // Until it has a text the keys and the clipboard are the page's: undo brings blocks back.
+          data-waiting={draft ? undefined : 'empty'}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            // After a refused first text the letters before it stay.
+            if (event.data) typed(draft ? latest.current : event.data);
           }}
-        />
+        >
+          <BlockTextEditor
+            onFull={onFull}
+            label="Empty paragraph"
+            text={draft}
+            caret={[...draft].length}
+            version={0}
+            placeholder={strings.blockText.paragraph}
+            onTyped={(text) => {
+              latest.current = text;
+              if (!composing.current) typed(text);
+            }}
+          />
+        </div>
       ) : (
         <button type="button" className="tmt-block-empty-start" onClick={() => setEditing(true)}>
           {strings.blockText.paragraph}

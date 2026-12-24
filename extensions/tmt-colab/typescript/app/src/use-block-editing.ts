@@ -536,7 +536,7 @@ const allKey = (event: KeyboardEvent) =>
   (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a';
 
 /** A finger is this device's pointer: a field with the focus would open its keyboard. */
-const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
+export const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
 
 /** Gives the focus and the caret to the editor that waits, without moving the page. */
 export function focusWaiting(page: Element | null) {
@@ -2757,12 +2757,20 @@ export function useBlockEditing(
         const near =
           order.slice(0, Math.max(first, 0)).at(-1) ??
           order.find((id) => ![...gone].some((one) => tree.within(id, one)));
-        const next = near === undefined ? undefined : selectBlock(drawnAs(tree, near));
-        if (caret) {
-          sync.current = undefined;
-          setEditing(undefined);
+        const place = near === undefined ? undefined : drawnAs(tree, near);
+        const next = place === undefined ? undefined : selectBlock(place);
+        const block = place === near && near !== undefined ? tree.get(near) : undefined;
+        if (caret && block && TEXT_TYPES.has(block.type)) {
+          // The person was typing, and goes on at the end of the text before.
+          open(edit(block.id, block.text ?? ''), [...(block.text ?? '')].length);
+          setSelection(undefined);
+        } else {
+          if (caret) {
+            sync.current = undefined;
+            setEditing(undefined);
+          }
+          setSelection((now) => (caret || (now && gone.has(now.focus)) ? next : now));
         }
-        setSelection((now) => (caret || (now && gone.has(now.focus)) ? next : now));
       }
       void out(undefined, ops);
     },
@@ -3059,7 +3067,10 @@ export function useBlockEditing(
       const ids = chosen(event);
       const tree = treeRef.current;
       // An empty page has nothing to select, and still takes a paste.
-      const bare = event.target === event.currentTarget && !sync.current && !tree.children().length;
+      const bare =
+        (event.target === event.currentTarget || inWaiting(event.target)) &&
+        !sync.current &&
+        !tree.children().length;
       if (!ids.length && !(bare && event.type === 'paste')) return false;
       if (event.type === 'paste') {
         const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
