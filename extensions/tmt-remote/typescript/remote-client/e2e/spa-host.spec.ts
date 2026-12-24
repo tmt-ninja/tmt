@@ -1729,12 +1729,10 @@ test.describe('Settings General website presentation', () => {
           await expect(
             general.getByRole('heading', { name: 'Appearance', exact: true }),
           ).toBeVisible();
-          await expect(general.getByRole('heading', { name: 'Core configuration' })).toBeVisible();
-          await expect(general).toContainText('This browser cannot read Core settings yet.');
-          await expect(general).toContainText('View machine configuration in your terminal.');
-          await expect(general.locator('.tmt-settings-read-only')).toHaveText('Read only');
-          await expect(general).not.toContainText('Reference defaults');
-          await expect(general).not.toContainText('5000');
+          // This host has no owner session, so the page says how to get one and shows no values.
+          await expect(general.getByRole('heading', { name: 'TMT settings' })).toBeVisible();
+          await expect(general).toContainText('The settings of this machine are not shown.');
+          await expect(general.locator('.tmt-settings-value')).toHaveCount(0);
           await expect(general.locator('.tmt-settings-theme-radio')).toHaveCount(3);
           await expect(general.locator('.tmt-settings-theme-preview')).toHaveCount(3);
           await expect(general.locator('.tmt-ui-glyph-tile svg')).toHaveCount(1);
@@ -1744,7 +1742,7 @@ test.describe('Settings General website presentation', () => {
           const cards = general.locator('.tmt-settings-card');
           await expect(cards).toHaveCount(3);
           await expect(cards.first()).toHaveCSS('border-radius', '14px');
-          await expect(general.locator('code')).toHaveText(['tmt config show']);
+          await expect(general.locator('.tmt-ui-command code')).toHaveText(['tmt config ls']);
           const gridBox = await general.locator('.tmt-settings-grid').boundingBox();
           const moduleBox = await cards.last().boundingBox();
           expect(moduleBox!.x + moduleBox!.width).toBeCloseTo(gridBox!.x + gridBox!.width, 0);
@@ -1824,10 +1822,11 @@ test.describe('Settings General website presentation', () => {
           await expect(
             general.getByRole('heading', { name: 'Appearance', exact: true }),
           ).toBeVisible();
-          // Settings has no machine read: these actions only change browser presentation.
-          expect(
-            requests.filter((request) => /\/x\/.*\/(config|settings)(?:\?|$)/.test(request.url())),
-          ).toEqual([]);
+          // The page reads the settings and writes nothing.
+          const settings = requests.filter((request) =>
+            /\/x\/.*\/(config|settings)(?:\?|$)/.test(request.url()),
+          );
+          expect(settings.map((request) => request.method())).toEqual(settings.map(() => 'GET'));
         } finally {
           await page.close();
         }
@@ -1848,13 +1847,13 @@ test.describe('Settings General website presentation', () => {
         }, denied);
       });
       try {
-        await page.getByRole('button', { name: 'Copy tmt config show' }).click();
+        await page.getByRole('button', { name: 'Copy tmt config ls' }).click();
         await expect(page.locator('.tmt-settings .tmt-ui-command-feedback')).toHaveText(
           denied ? 'Copy failed. Select the command and copy it manually.' : 'Copied.',
         );
         expect(
           await page.evaluate(() => (window as unknown as { copiedCommand: string }).copiedCommand),
-        ).toBe('tmt config show');
+        ).toBe('tmt config ls');
       } finally {
         await page.close();
       }
@@ -1902,9 +1901,7 @@ test.describe('Settings Identities website presentation', () => {
             });
           }
           expect(
-            requests.filter((request) =>
-              /\/x\/.*\/(identities|config)(?:\?|$)/.test(request.url()),
-            ),
+            requests.filter((request) => /\/x\/.*\/identities(?:\?|$)/.test(request.url())),
           ).toEqual([]);
         } finally {
           await page.close();

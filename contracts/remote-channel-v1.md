@@ -2265,7 +2265,7 @@ Visibility is the extension's rule, not a remote grant.
 
 ### Owner browser reads
 
-Three owner-session, read-only door GETs give Digest web its limit history, usage, and savings with their interval simulation. They reuse the
+Four owner-session, read-only door GETs give the browser Core's settings, and Digest web its limit history, usage, and savings with their interval simulation. They reuse the
 public JSON the terminal already reads; they add no grant, scope, pairing rule, write or push
 channel, and dispatch stays unreachable from them. They are siblings of the composed shell's
 `GET <prefix>/x/-/shell` and share its admission:
@@ -2273,6 +2273,7 @@ channel, and dispatch stays unreachable from them. They are siblings of the comp
 | Route                             | Reads (fixed argv through the supplied `tmt`, no generic command endpoint)        |
 | --------------------------------- | --------------------------------------------------------------------------------- |
 | `GET <prefix>/x/-/limits`         | `ops limits --json`                                                               |
+| `GET <prefix>/x/-/config`         | `config ls --json`                                                                |
 | `GET <prefix>/x/-/digest/<range>` | `digest usage report --since <range> --json`, with `<range>` `24h`, `7d` or `30d` |
 | `GET <prefix>/x/-/digest/savings/<range>/<interval>` | `digest decisions --report --since <range> --recompute <interval> --json`, the same ranges, `<interval>` `2m`, `5m`, `10m` or `15m`; never `--flush-count` |
 
@@ -2299,6 +2300,16 @@ report for another range, and for the simulation `members` that is not an array,
 object, or a `recompute` whose `intervalMs` is not the route's or that is not `estimate: true`), `too_large` and, for limits only, `not_sampled` (the board has kept no samples). An unavailable read is never an empty list and never
 sample data; each reason is one empty state in the web app, and a client treats an unknown reason as
 a generic unavailable. `observedAtMs` is the owner's clock when the read finished.
+
+**Settings payload** (`state:"ok"`): `groups[]` of Core's
+[settings catalog](extension-api.md#settings-catalog), in its order and words, for the
+owner's settings page. Each group keeps `id`, `title` and `advanced`. Each setting keeps the
+members that describe it and its value for every folder: `key`, `title`, `summary`, `applies`,
+`caution`, `kind`, `choices`, `unit`, `minimum`, `maximum`, `default`, `defaultLabel`, `value`,
+`valueLabel`, `changed`, `inactive`, `reason`, `command` and `filePath`. The door drops every
+other member, so the file paths and a folder's own value stay on the machine. `invalid: true`
+stands for Core's `problem`, whose text names a local path. The read changes nothing. A Core
+without the catalog is `not_installed`.
 
 **Limits payload** (`state:"ok"`): `limitHistory[]`, the weekly-limit samples the board keeps in its local cache,
 as printed by `tmt ops limits --json` (a read-only command; it needs no Core and never writes): `provider` (a driver
@@ -2335,7 +2346,7 @@ argument.
 requests wait for it (at most 12 seconds in total, then `timeout`), and a finished answer, ok or
 unavailable, answers every request for the next 5 seconds, so any number of tabs cost at most one read
 per route per 5 seconds. Nothing runs between requests and nothing is persisted. Each subprocess
-captures at most 2 MiB of stdout; an answer is at most 512 KiB (limits) or 1 MiB (Digest) and a larger
+captures at most 2 MiB of stdout; an answer is at most 256 KiB (settings), 512 KiB (limits) or 1 MiB (Digest) and a larger
 one is `too_large`; each simulation shares the Digest cap, and each range and interval
 pair is its own route. The browser refreshes Digest usage and the simulation it shows
 every 60 seconds while the route is visible, backing off after failures. The SDK owns that timer

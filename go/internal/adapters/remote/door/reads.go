@@ -18,13 +18,22 @@ const (
 	commandBytes = 2 << 20
 	digestBytes  = 1 << 20
 	limitsBytes  = 512 << 10
+	configBytes  = 256 << 10
 )
 
-type readTarget struct{ since, interval string }
+// readTarget is one fixed read; the zero value is limits.
+type readTarget struct {
+	since, interval string
+	config          bool
+}
 
 func parseRead(path string) (readTarget, bool) {
 	var t readTarget
 	if path == "limits" {
+		return t, true
+	}
+	if path == "config" {
+		t.config = true
 		return t, true
 	}
 	p := strings.Split(path, "/")
@@ -32,13 +41,16 @@ func parseRead(path string) (readTarget, bool) {
 	case len(p) == 2 && p[0] == "digest":
 		t.since = p[1]
 	case len(p) == 4 && p[0] == "digest" && p[1] == "savings" && slices.Contains([]string{"2m", "5m", "10m", "15m"}, p[3]):
-		t = readTarget{p[2], p[3]}
+		t.since, t.interval = p[2], p[3]
 	default:
 		return t, false
 	}
 	return t, slices.Contains([]string{"24h", "7d", "30d"}, t.since)
 }
 func (t readTarget) args() []string {
+	if t.config {
+		return []string{"config", "ls", "--json"}
+	}
 	if t.since == "" {
 		return []string{"ops", "limits", "--json"}
 	}
@@ -134,7 +146,14 @@ func (t readTarget) answer(out *invoke.Output) []byte {
 	}
 	payload := map[string]any{"version": 1, "state": "ok", "observedAtMs": time.Now().UnixMilli()}
 	limit := digestBytes
-	if t.since == "" {
+	if t.config {
+		limit = configBytes
+		groups, ok := browserSettings(report["groups"])
+		if !ok {
+			return unavailable("read_failed")
+		}
+		payload["groups"] = groups
+	} else if t.since == "" {
 		limit = limitsBytes
 		var history []jsontext.Value
 		if json.Unmarshal(report["limitHistory"], &history) != nil || history == nil {

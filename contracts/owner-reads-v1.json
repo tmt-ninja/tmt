@@ -3,7 +3,8 @@
   "routes": {
     "limits": "<prefix>/x/-/limits",
     "digest": "<prefix>/x/-/digest/{24h|7d|30d}",
-    "simulation": "<prefix>/x/-/digest/savings/{24h|7d|30d}/{2m|5m|10m|15m}"
+    "simulation": "<prefix>/x/-/digest/savings/{24h|7d|30d}/{2m|5m|10m|15m}",
+    "config": "<prefix>/x/-/config"
   },
   "reasons": ["not_installed", "core_unavailable", "timeout", "read_failed", "too_large", "not_sampled"],
   "forbiddenInAnswers": [
@@ -39,7 +40,10 @@
     "digest/savings/1h/5m",
     "digest/savings//5m",
     "digest/savings/24h//5m",
-    "digest/24h/5m"
+    "digest/24h/5m",
+    "config/",
+    "config/user.name",
+    "settings"
   ],
   "cases": [
     {
@@ -685,6 +689,171 @@
         "state": "unavailable",
         "reason": "read_failed"
       }
+    },
+    {
+      "name": "config: the settings catalog without paths, folder values or the text of a problem",
+      "target": "config",
+      "commands": {
+        "config ls --json": {
+          "exit": 0,
+          "stdout": {
+            "version": 1,
+            "paths": {
+              "global": "/Users/secret/.config/tmt/config.json",
+              "local": "/Users/secret/work/tmt.json"
+            },
+            "groups": [
+              {
+                "id": "messages",
+                "title": "Messages",
+                "advanced": false,
+                "settings": [
+                  {
+                    "key": "notifications.replyBatchWindowMs",
+                    "title": "Collect replies",
+                    "summary": "Wait this long.",
+                    "applies": "For the next reply.",
+                    "kind": "number",
+                    "choices": [{ "value": 0, "label": "Off" }, { "value": 5000, "label": "5 seconds" }],
+                    "unit": { "singular": "second", "plural": "seconds", "per": 1000 },
+                    "minimum": 0,
+                    "maximum": 60000,
+                    "default": 5000,
+                    "defaultLabel": "5 seconds",
+                    "value": 0,
+                    "valueLabel": "Off",
+                    "changed": true,
+                    "command": "tmt config set notifications.replyBatchWindowMs 0 --global",
+                    "set": true,
+                    "editable": true,
+                    "folder": { "value": 1000, "valueLabel": "UNLISTED-SECRET" }
+                  }
+                ]
+              },
+              {
+                "id": "workspace",
+                "title": "Workspace and background",
+                "advanced": false,
+                "settings": [
+                  {
+                    "key": "service.mode",
+                    "title": "Background clock",
+                    "summary": "The clock runs timers.",
+                    "applies": "The next time work needs the clock.",
+                    "kind": "choice",
+                    "choices": [{ "value": "auto", "label": "Starts by itself" }],
+                    "default": "auto",
+                    "defaultLabel": "Starts by itself",
+                    "value": "auto",
+                    "valueLabel": "Starts by itself",
+                    "changed": true,
+                    "command": "tmt config set service.mode auto --global",
+                    "set": true,
+                    "editable": true,
+                    "problem": "Invalid configuration in /Users/secret/.config/tmt/config.json (service.mode): must be 'auto' or 'manual'."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "version": 1,
+        "state": "ok",
+        "groups": [
+          {
+            "id": "messages",
+            "title": "Messages",
+            "advanced": false,
+            "settings": [
+              {
+                "key": "notifications.replyBatchWindowMs",
+                "title": "Collect replies",
+                "summary": "Wait this long.",
+                "applies": "For the next reply.",
+                "kind": "number",
+                "choices": [{ "value": 0, "label": "Off" }, { "value": 5000, "label": "5 seconds" }],
+                "unit": { "singular": "second", "plural": "seconds", "per": 1000 },
+                "minimum": 0,
+                "maximum": 60000,
+                "default": 5000,
+                "defaultLabel": "5 seconds",
+                "value": 0,
+                "valueLabel": "Off",
+                "changed": true,
+                "command": "tmt config set notifications.replyBatchWindowMs 0 --global"
+              }
+            ]
+          },
+          {
+            "id": "workspace",
+            "title": "Workspace and background",
+            "advanced": false,
+            "settings": [
+              {
+                "key": "service.mode",
+                "title": "Background clock",
+                "summary": "The clock runs timers.",
+                "applies": "The next time work needs the clock.",
+                "kind": "choice",
+                "choices": [{ "value": "auto", "label": "Starts by itself" }],
+                "default": "auto",
+                "defaultLabel": "Starts by itself",
+                "value": "auto",
+                "valueLabel": "Starts by itself",
+                "changed": true,
+                "command": "tmt config set service.mode auto --global",
+                "invalid": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "config: a Core without the catalog is not installed",
+      "target": "config",
+      "commands": {
+        "config ls --json": {
+          "exit": 1,
+          "stdout": { "error": { "code": "USAGE_ERROR", "message": "error: unrecognized subcommand 'ls'" } }
+        }
+      },
+      "expect": { "version": 1, "state": "unavailable", "reason": "not_installed" }
+    },
+    {
+      "name": "config: a catalog without groups is not accepted",
+      "target": "config",
+      "commands": { "config ls --json": { "exit": 0, "stdout": { "version": 1, "groups": [] } } },
+      "expect": { "version": 1, "state": "unavailable", "reason": "read_failed" }
+    },
+    {
+      "name": "config: a setting without its value is not accepted",
+      "target": "config",
+      "commands": {
+        "config ls --json": {
+          "exit": 0,
+          "stdout": {
+            "version": 1,
+            "groups": [
+              {
+                "id": "names",
+                "title": "Names and colors",
+                "advanced": false,
+                "settings": [{ "key": "user.name" }]
+              }
+            ]
+          }
+        }
+      },
+      "expect": { "version": 1, "state": "unavailable", "reason": "read_failed" }
+    },
+    {
+      "name": "config: an unknown catalog version is not accepted",
+      "target": "config",
+      "commands": { "config ls --json": { "exit": 0, "stdout": { "version": 2, "groups": [] } } },
+      "expect": { "version": 1, "state": "unavailable", "reason": "read_failed" }
     }
   ],
   "bounds": {
@@ -692,6 +861,7 @@
     "waitMs": 12000,
     "subprocessStdoutBytes": 2097152,
     "digestBytes": 1048576,
-    "limitsBytes": 524288
+    "limitsBytes": 524288,
+    "configBytes": 262144
   }
 }
