@@ -521,6 +521,11 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   usage, with percentage only for an observed window.
 - `board_glance.go` owns what the member's screen shows now: a lane job reads
   `pane.glance`, and the form card, compaction and quiet time derive from that reading.
+  A form that this board answered, or that left the screen, is a new question when it shows
+  again: the choice, the half-typed answer and the 500 ms guard start again (`follow`). A mark
+  leaves the form open and the choice where it is. A form closed and opened again elsewhere
+  between two readings looks like one that stayed open. When a form closes with a typed answer
+  in it, `glanceClosed` adds the text to the message to that agent, after a draft that is there.
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape
@@ -626,6 +631,9 @@ something, which is the command; in the others it applies the search or goes to 
 field that already holds a value, as in Edit agent, and every question take neither letters, Enter
 nor a paste. An Enter that waits says so in the footer. A terminal that takes the person's typing is
 not affected, so text right after `t` goes to its shell.
+
+A form that closes under a person's typing starts the same kind of run (`keepTypedAnswer`): the rest
+of the sentence and its Enter run nothing, and the footer goes on to say where the text is.
 
 ## Overlays and offline validation
 
