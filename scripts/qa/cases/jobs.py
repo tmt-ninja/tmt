@@ -181,6 +181,7 @@ def comes_back(stop):
             os.symlink(shutil.which('tmux'), w.home + '/.local/bin/tmux')
         if w.tmt('ops', '--version')[0]:
             w.must('extension', 'install', 'ops', '--yes', timeout=120)
+        print('installed:', w.must('--version').strip(), '|', w.must('ops', '--version').strip(), flush=True)
         w.member('worker')
         w.squad('qa', 'worker')
         w.must('ops', 'squad', 'cron', 'add', 'qa', 'worker', '--every', '1m', TEXT, '--identity', 'worker')
@@ -207,8 +208,10 @@ def comes_back(stop):
         before, since = len(ran(w)), time.time()
         regular = ran(w)[-1]
         os.kill(old, stop)
-        told = []
+        told, titles = [], []
         def back():
+            if title() not in titles:
+                titles.append(title())
             if re.search(r'(no clock|clock silent) for \d+[sm] · 1 jobs? waits? · Start', title()):
                 told.append(round(time.time() - since))
             return holder() not in (None, old) and status()['state'] == 'running'
@@ -219,7 +222,7 @@ def comes_back(stop):
         took = round(time.time() - since)
         # A look every 30 seconds, and no start within a minute of the last one.
         w.check(took <= (100 if stop == signal.SIGKILL else 180), 'another clock comes by itself, soon', f'{took} s')
-        w.check(told, 'meanwhile the title says since when there is none', f'back after {took} s; {title()}')
+        w.check(told, 'meanwhile the title says since when there is none', f'back after {took} s; ' + ' / '.join(re.sub(r'.*\^G .', '', one).strip() for one in titles[:6]))
         until('the title to be calm again', lambda: 'clock' not in title(), 15, Failed)
         w.check(more(w, before + 1, 90), 'the missed job runs')
         more(w, before + 3, 150)

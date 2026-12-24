@@ -77,26 +77,17 @@
     {
       "name": "clock-crashed",
       "runs": 3,
-      "what": "the clock of an open board dies; the job runs again within 3 minutes",
-      "open": [
-        8905
-      ]
+      "what": "the clock of an open board dies; the job runs again within 3 minutes"
     },
     {
       "name": "clock-gone",
       "runs": 3,
-      "what": "the clock dies; the title says since when and how many jobs wait, and Start brings another one",
-      "open": [
-        8905
-      ]
+      "what": "the clock dies; the title says since when and how many jobs wait, and Start brings another one"
     },
     {
       "name": "clock-hangs",
       "runs": 3,
-      "what": "the clock hangs; the title says so, and Start replaces it",
-      "open": [
-        8905
-      ]
+      "what": "the clock hangs; the title says so, and Start replaces it"
     },
     {
       "name": "comes-back",
