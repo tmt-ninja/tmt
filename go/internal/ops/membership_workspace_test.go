@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // put writes one of the fixture's answers.
@@ -195,9 +197,21 @@ func TestChangedLeadReviewReturnsToCancel(t *testing.T) {
 }
 
 func TestIncompleteSquadRereadsBeforeDeleteReview(t *testing.T) {
-	for _, which := range []string{"partial", "missing member", "moved", "unavailable"} {
+	for _, which := range []string{"partial", "missing member", "moved", "unavailable", "missing row", "missing name", "bad metadata", "cancel", "changed target"} {
 		t.Run(which, func(t *testing.T) {
 			root, core := newDeleteFixture(t)
+			good := core
+			roster := func(members []any) {
+				t.Helper()
+				doc := Obj("room", Obj("id", departRoom, "name", "squad-product", "revision", Num(4), "retired", false, "memberIds", []any{departWorker}), "members", members)
+				if err := os.WriteFile(filepath.Join(root, "full"), []byte(Encode(doc)), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore := func() {
+				roster([]any{Obj("id", departWorker, "name", "worker", "lifetime", "saved", "metadata", Obj())})
+			}
+			restore()
 			a := sceneBoard(t, boardLooks()[0].look)
 			s := a.snapshot()
 			s.Roster.Squads = []OpsSquad{{RoomID: departRoom, Name: "product", Observation: ObservationPartial}}
@@ -214,16 +228,50 @@ func TestIncompleteSquadRereadsBeforeDeleteReview(t *testing.T) {
 			if which == "moved" {
 				a.workspace.Selected = ptr(poolTarget())
 			}
-			if which == "unavailable" {
+			problem := ""
+			switch which {
+			case "unavailable", "cancel", "changed target":
+				problem = "tmux did not answer"
 				core = fakeTMT(t, `echo '{"error":{"code":"UNAVAILABLE","message":"tmux did not answer."}}'; exit 1`)
+			case "missing row":
+				roster([]any{})
+				problem = departWorker
+			case "missing name":
+				roster([]any{Obj("id", departWorker, "lifetime", "saved", "metadata", Obj())})
+				problem = departWorker
+			case "bad metadata":
+				roster([]any{Obj("id", departWorker, "name", "worker", "lifetime", "saved", "metadata", Obj("squad.product.role", Num(7)))})
+				problem = "could not read member worker"
 			}
 			runJobs(t, a, core)
-			if which == "moved" || which == "unavailable" {
-				if a.form != nil {
-					t.Fatal("opened stale review")
+			if problem != "" {
+				text := screenOf(a, 150, 43)
+				if a.form != nil || a.confirm == nil || !strings.Contains(text, problem) || !strings.Contains(text, "⏎ tries again") || strings.Contains(text, "UNAVAILABLE") {
+					t.Fatal(text)
 				}
-				if which == "unavailable" && (a.notice == nil || !strings.Contains(a.notice.text, "tmux did not answer")) {
-					t.Fatal(a.notice)
+				restore()
+				if which == "changed target" {
+					a.workspace.Selected = ptr(poolTarget())
+				}
+				if which == "cancel" {
+					pressKey(a, tui.KeyEsc, 0)
+				} else {
+					pressKey(a, tui.KeyEnter, 0)
+				}
+				if which == "cancel" || which == "changed target" {
+					if a.form != nil || a.confirm != nil || len(a.jobs) != 0 {
+						t.Fatal("stale or canceled retry")
+					}
+				} else {
+					if len(a.jobs) != 1 || a.form != nil {
+						t.Fatal("retry should read once")
+					}
+					runJobs(t, a, good)
+				}
+			}
+			if which == "moved" || which == "cancel" || which == "changed target" {
+				if a.form != nil || a.confirm != nil {
+					t.Fatal("opened stale review")
 				}
 			} else if a.form == nil || a.form.stage != stageReview || a.form.review.Focus != reviewCancel(false) || len(a.form.close.squad.members) != 1 || a.form.close.squad.members[0] != [2]string{departWorker, "worker"} {
 				t.Fatal("wrong roster or focus", a.form)
