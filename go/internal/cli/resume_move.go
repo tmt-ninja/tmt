@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -460,14 +461,30 @@ func beyondShells(ctx context.Context, old core.Binding) (other string, err erro
 	observer := runtime.Observer{Process: process.Runner{}}
 	ctx, cancel := context.WithTimeout(ctx, tmux.RequiredCallerTimeout)
 	defer cancel()
-	for end := time.Now().Add(settleLaunchLimit); ; {
-		other, err = observer.OtherInTerminal(ctx, int(old.PanePID), bindingShell)
-		if err != nil || other == "" || time.Now().After(end) {
-			return other, err
+	return untilNothing(ctx, settleLaunchLimit, func() (string, error) {
+		return observer.OtherInTerminal(ctx, int(old.PanePID), bindingShell)
+	})
+}
+
+// untilNothing looks again until look finds nothing, for at most limit, and
+// answers what it found last. A look that fails, as on a busy computer, takes
+// nothing back: it is an error only when every look failed until ctx ended.
+func untilNothing(ctx context.Context, limit time.Duration, look func() (string, error)) (string, error) {
+	found := ""
+	for end := time.Now().Add(limit); ; {
+		now, err := look()
+		if err == nil {
+			found = now
+		}
+		if err == nil && now == "" || found != "" && time.Now().After(end) {
+			return found, nil
 		}
 		select {
 		case <-ctx.Done():
-			return other, nil
+			if found == "" {
+				return "", cmp.Or(err, ctx.Err())
+			}
+			return found, nil
 		case <-time.After(endingAgentPoll):
 		}
 	}
