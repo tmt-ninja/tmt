@@ -260,3 +260,33 @@ func TestChatKeepsTwoMessagesForABusyAgent(t *testing.T) {
 		order()
 	})
 }
+
+// Without the header above it, the view holds on to the next one in view. At
+// the very top it stays at the top, where an older page then begins.
+func TestViewportFindsItsPlace(t *testing.T) {
+	transcript := func(anchors ...string) *renderedTranscript {
+		r := &renderedTranscript{anchors: anchors, starts: map[string]int{}}
+		for row, key := range anchors {
+			if key != "" {
+				r.starts[key] = row
+			}
+		}
+		return r
+	}
+	old := transcript("", "b", "", "c", "", "d")
+	for _, tc := range []struct {
+		name      string
+		row, want int
+		next      *renderedTranscript
+	}{
+		{"older page at the top", 0, 0, transcript("", "a", "", "b", "", "c", "", "d")},
+		{"older page further down", 1, 3, transcript("", "a", "", "b", "", "c", "", "d")},
+		{"the header above is gone", 2, 1, transcript("", "", "c", "", "d")},
+	} {
+		view := transcriptViewport{rows: 4}
+		view.selectRow(old, tc.row)
+		if got := view.restore(tc.next, -1); got != tc.want {
+			t.Errorf("%s: row %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}

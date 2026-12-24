@@ -54,10 +54,14 @@ func (v transcriptViewport) restore(r *renderedTranscript, fallback int) int {
 }
 
 // place is where the first row in view is in r: by the header above it, else
-// by the first header in view that r still has.
+// by the first header in view that r still has. The very top has no header
+// above it and stays the top, so that Home goes on into an older page.
 func (v transcriptViewport) place(r *renderedTranscript) (int, bool) {
 	if start, ok := r.starts[v.key]; ok {
 		return start + v.delta, true
+	}
+	if v.key == "" {
+		return v.row, false
 	}
 	for i := v.row + 1; i < min(v.row+v.rows, len(v.rendered.anchors)); i++ {
 		if key := v.rendered.anchors[i]; key != "" {
