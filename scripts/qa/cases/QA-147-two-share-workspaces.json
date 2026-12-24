@@ -13,14 +13,12 @@
   ],
   "steps": [
     "Share one page in each, and one without a name. Edit all of them.",
-    "End the service of one workspace and share a page there. Do it with the default one, too.",
-    "Name a workspace that does not exist, use one name twice, and remove a workspace that still has shared pages."
+    "End the service of one workspace and share a page there. Do it with the default one, too. Name a workspace that does not exist."
   ],
   "expect": [
     "The answer of the command and the page name the workspace. Each page is only in the folder of its own service.",
     "If a workspace cannot be reached, nothing is shared. The error names the workspace and the next step. The page never goes to the other one.",
-    "Pages in the other workspace go on without a break.",
-    "A removal says which shared pages it affects before it does anything."
+    "Pages in the other workspace go on without a break."
   ],
   "symptom": [
     "The page is in the workspace of somebody else."

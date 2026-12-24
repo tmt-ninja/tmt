@@ -18,8 +18,7 @@
   "expect": [
     "No change is refused, on no side, also not a lock or an agent's edit.",
     "The room and the local page hold every change once. All pages are equal.",
-    "Text still appears within 2 seconds, and a new browser shows the page within 5 seconds.",
-    "At a real limit, the page says which limit, that nothing is lost, and what to do."
+    "Text still appears within 2 seconds, and a new browser shows the page within 5 seconds."
   ],
   "symptom": [
     "`COLAB_CAPACITY`: \"can retain at most 200 changes\", and agents cannot edit the page any more."

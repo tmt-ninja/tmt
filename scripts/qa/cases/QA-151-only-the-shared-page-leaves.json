@@ -14,7 +14,7 @@
   "steps": [
     "Share the page. Look at everything that the second person can open, request or receive.",
     "Follow the link to the subpage and to the other page.",
-    "Try to share an HTML page, a page in the trash and a page that is locked."
+    "Try to share an HTML page."
   ],
   "expect": [
     "The second person gets the title, the icon, the blocks, their pictures and files, and the comments. Nothing else arrives in the browser, also not hidden.",

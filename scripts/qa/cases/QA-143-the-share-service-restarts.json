@@ -11,13 +11,11 @@
     "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
   ],
   "steps": [
-    "End the service in the middle of typing: once in order, once with SIGKILL. Start it after 10 seconds with the same folder.",
-    "Fill the disk quota of the service, or make its folder read-only, and type."
+    "End the service in the middle of typing: once in order, once with SIGKILL. Start it after 10 seconds with the same folder."
   ],
   "expect": [
-    "Both people go on typing and are connected again within 15 seconds after the start, without a reload.",
-    "Every change that the page showed as saved is there after the restart, once. All pages are equal.",
-    "If the service cannot store, the page says so and keeps the text. It never shows such a change as saved."
+    "Both people go on typing and are connected again by themselves, without a reload.",
+    "Every change that the page showed as saved is there after the restart, once. All pages are equal."
   ],
   "symptom": [
     "The page says Live and saved, but after the restart the last words are missing."

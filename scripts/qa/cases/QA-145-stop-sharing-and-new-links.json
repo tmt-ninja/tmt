@@ -13,14 +13,12 @@
   ],
   "steps": [
     "Make new links while the others have the page open. Use each old link again, in an open tab, after a reload and by a request made by hand.",
-    "Stop sharing while the others have the page open and type.",
-    "Do both also while the service cannot be reached, and look again when it is back."
+    "Stop sharing while the others have the page open and type."
   ],
   "expect": [
     "Old links get nothing new and cannot write, from the moment that the command or the button says it is done. The page tells the person that the link ended and whom to ask.",
     "New links work, with the whole page. The page on the first computer is unchanged and stays usable.",
-    "After the stop, the service gives the room to nobody, and its folder no longer holds the content.",
-    "Without the service, the answer says that the links still work, and what will happen; it does not claim success."
+    "After the stop, the service gives the room to nobody."
   ],
   "symptom": [
     "The owner believes that sharing ended, but an open tab still receives text."

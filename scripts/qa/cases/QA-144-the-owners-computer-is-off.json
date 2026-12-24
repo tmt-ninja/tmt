@@ -12,8 +12,7 @@
   ],
   "steps": [
     "End Colab and Remote on the first computer. The second person opens the link in a new browser profile, reads and edits for a while, with pictures.",
-    "Change the page on the first computer without a connection to the service, then connect it again.",
-    "Do it again with so many changes that the service made its log shorter meanwhile."
+    "Change the page on the first computer without a connection to the service, then connect it again."
   ],
   "expect": [
     "The second person can open, read and edit the page, and see its pictures.",

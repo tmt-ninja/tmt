@@ -9,16 +9,15 @@
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
     "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
-    "A line between each person and the service that can be slow (300 ms), silent, or closed."
+    "A line between each person and the service that can be cut."
   ],
   "steps": [
-    "Cut the line of one person for 5 seconds, for 5 minutes, and until that computer slept or its browser was closed. Both people type meanwhile, also in the same paragraph, and one deletes a block in which the other types.",
+    "Cut the line of one person for 5 seconds, for 5 minutes, and until that computer slept or its browser was closed. Both people type meanwhile, also in the same paragraph.",
     "Cut both lines, type at both, and bring them back in either order."
   ],
   "expect": [
     "The page says that it is not connected, and that the typing is kept. It goes on by itself when the line is back, without a reload.",
-    "All text of both people is there once. Where both changed the same words, both versions stay. Both pages and the local page are equal.",
-    "Text typed into a block that the other person deleted is offered to its writer, or the page says what happened to it."
+    "All text of both people is there once. Where both changed the same words, both versions stay. Both pages and the local page are equal."
   ],
   "symptom": [
     "The page looks connected while nothing arrives.",

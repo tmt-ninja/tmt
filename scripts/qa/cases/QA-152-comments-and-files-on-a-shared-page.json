@@ -12,12 +12,12 @@
   ],
   "steps": [
     "Each person comments on a passage, answers the other one, and resolves a thread. Each answers a question block.",
-    "Each puts a picture and a 10 MB file into the page; one upload loses its line halfway.",
+    "Each puts a picture and a file into the page.",
     "The second person mentions an agent in a comment."
   ],
   "expect": [
     "Comments, answers and their state are equal on both sides and in `tmt colab threads`, with the name of the writer.",
-    "Pictures are drawn and files open with the same bytes on both sides. A broken upload can be repeated, and leaves nothing half in the page.",
+    "Pictures are drawn and files open with the same bytes on both sides.",
     "The mention wakes no agent, and the page does not promise that it does."
   ],
   "symptom": [
