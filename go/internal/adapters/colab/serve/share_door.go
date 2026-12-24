@@ -105,6 +105,10 @@ func (h *ShareService) failed(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, pageops.ErrEnded):
 		h.refuse(w, http.StatusUnauthorized, shareEnded)
+	case errors.Is(err, pageops.ErrViewOnly):
+		h.refuse(w, http.StatusForbidden, "SHARE_VIEW_ONLY")
+	case errors.Is(err, errFilesFull):
+		h.refuse(w, http.StatusConflict, "FILES_FULL")
 	case colabstore.DiskRefuses(err):
 		h.refuse(w, http.StatusInsufficientStorage, shareDisk)
 	case errors.Is(err, errShareUnknown), errors.Is(err, ErrAttachmentNotFound):
@@ -146,6 +150,11 @@ func bearer(r *http.Request) string {
 
 // guest answers a browser that has an address.
 func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string, release func()) {
+	if page, ok := strings.CutSuffix(rest, "/files"); ok && r.Method == http.MethodPost && colabmodel.ValidGeneratedID(page) {
+		defer release()
+		h.takeFile(w, r, page)
+		return
+	}
 	page, file, isFile := strings.Cut(rest, "/files/")
 	if r.Method != http.MethodGet || !colabmodel.ValidGeneratedID(page) || isFile && !colabmodel.ValidGeneratedID(file) {
 		release()

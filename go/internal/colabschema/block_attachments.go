@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,6 +62,53 @@ func mockupReferences(props fieldsMap, result map[string]bool) {
 			result[reference.Token] = true
 		}
 	}
+}
+
+var attachmentName = regexp.MustCompile(`colab-attachment:([0-9a-f]{8})(-[0-9a-f-]{27})?`)
+
+// RenameFiles returns the blocks with other IDs for their files, which names has
+// by the old ones. Whatever names a file by the start of its ID still does.
+func RenameFiles(blocks map[string]any, names map[string]string) map[string]any {
+	if len(names) == 0 {
+		return blocks
+	}
+	var walk func(value any) any
+	walk = func(value any) any {
+		switch v := value.(type) {
+		case string:
+			return attachmentName.ReplaceAllStringFunc(v, func(token string) string {
+				id := strings.TrimPrefix(token, "colab-attachment:")
+				for old, now := range names {
+					if matches(id, old) {
+						return "colab-attachment:" + now[:len(id)]
+					}
+				}
+				return token
+			})
+		case []any:
+			out := make([]any, len(v))
+			for i := range v {
+				out[i] = walk(v[i])
+			}
+			return out
+		case map[string]any:
+			out := make(map[string]any, len(v))
+			for key := range v {
+				out[key] = walk(v[key])
+			}
+			return out
+		}
+		return value
+	}
+	out := maps.Clone(blocks)
+	for id, raw := range blocks {
+		block := maps.Clone(obj(raw))
+		if props := obj(block["props"]); props != nil {
+			block["props"] = walk(map[string]any(props))
+			out[id] = map[string]any(block)
+		}
+	}
+	return out
 }
 
 func matches(token, id string) bool {

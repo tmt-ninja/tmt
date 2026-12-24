@@ -28,18 +28,19 @@ var ErrDiffers = errors.New("the page store holds this page differently")
 // what people did in open tabs and is not written back yet. The set follows
 // space.db, compares, and answers from what it stored.
 type Set struct {
-	mu        sync.Mutex
-	store     *pagestore.Store
-	space     Space
-	report    func(error)
-	pages     map[string]*Page
-	gates     map[string]*gate
-	used      map[string]time.Time
-	stopped   map[string]bool
-	recovered map[string]bool // unwritten when this process started, and not opened yet
-	admits    func(page string) bool
-	away      *Away
-	tended    time.Time
+	mu         sync.Mutex
+	store      *pagestore.Store
+	space      Space
+	report     func(error)
+	pages      map[string]*Page
+	gates      map[string]*gate
+	used       map[string]time.Time
+	stopped    map[string]bool
+	recovered  map[string]bool // unwritten when this process started, and not opened yet
+	admits     func(page string) bool
+	away       *Away
+	guestFiles bool
+	tended     time.Time
 }
 
 // NewSet gets the pages that space.db lists as unwritten.
@@ -50,6 +51,11 @@ func NewSet(store *pagestore.Store, space Space, unwritten []string, report func
 	}
 	return s
 }
+
+// TakeGuestFiles lets the blocks of guests show every file that a page lists.
+// Without it a guest names no file that the page does not show, as the others
+// are the owner's. Call it before the first page is opened.
+func (s *Set) TakeGuestFiles() { s.guestFiles = true }
 
 // Admit has only those pages come in that the store does not have and admits
 // answers true for. The ones in stopped stay with space.db. Without this call
@@ -121,7 +127,7 @@ func (s *Set) open(ctx context.Context, id string, now time.Time) (*Page, error)
 			p.first, p.last = now, now
 			delete(s.recovered, id)
 		}
-		p.away = s.away
+		p.away, p.guestFiles = s.away, s.guestFiles
 		s.pages[id] = p
 	}
 	s.used[id] = now

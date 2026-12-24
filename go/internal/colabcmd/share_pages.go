@@ -210,7 +210,7 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 		result["keptLocal"], text = true, "The page is no longer shared, and is open again here."
 	}
 	if out.Saved != "" {
-		result["saved"], text = out.Saved, "The page is no longer shared. Its text did not fit into the page here, so it is in a new page: "+out.Saved+". Its pictures and files, if it has any, stayed in the page here."
+		result["saved"], text = out.Saved, "The page is no longer shared. Its text did not fit into the page here, so it is in a new page: "+out.Saved
 	}
 	if len(out.Comments) > 0 {
 		result["comments"] = out.Comments

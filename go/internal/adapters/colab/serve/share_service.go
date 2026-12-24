@@ -28,6 +28,7 @@ type ShareService struct {
 	key      [32]byte // the hash of the key of whoever shares
 	requests chan struct{}
 	opening  chan struct{} // connections that have not said their address
+	uploads  chan struct{} // files that are coming in
 	mcp      map[string]int
 	mcpGate  sync.Mutex
 	publish  sync.Mutex
@@ -62,7 +63,7 @@ func OpenShare(ctx context.Context, dir, exe string, port int, app *App) (_ *Sha
 	if err != nil {
 		return nil, err
 	}
-	h := &ShareService{Server: s, requests: make(chan struct{}, shareRequests), opening: make(chan struct{}, shareOpening), mcp: map[string]int{}}
+	h := &ShareService{Server: s, requests: make(chan struct{}, shareRequests), opening: make(chan struct{}, shareOpening), uploads: make(chan struct{}, uploads), mcp: map[string]int{}}
 	h.ctx, h.end = context.WithCancel(context.Background())
 	defer func() {
 		if err != nil {

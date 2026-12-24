@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -456,7 +457,7 @@ func (s *Server) stopSharing(ctx context.Context, id string) (p shares.Page, err
 		if err != nil {
 			return p, err
 		}
-		if err = s.takeHome(ctx, &p, home); err != nil {
+		if err = s.takeHome(ctx, w, &p, home); err != nil {
 			return p, err
 		}
 		p.State = shares.AtHome
@@ -500,16 +501,20 @@ func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (p
 // takeHome stores the shared text in the page it came from, as one more change,
 // or in a new page when that one does not take it. Comments that find no room
 // beside the text get pages of their own. A second try finds what the first made.
-func (s *Server) takeHome(ctx context.Context, p *shares.Page, home *shares.Home) error {
+func (s *Server) takeHome(ctx context.Context, w shares.Workspace, p *shares.Page, home *shares.Home) error {
 	comments, err := commentsAsBlocks(p.Remote, home.Threads)
 	if err != nil {
 		return err
 	}
-	if err = s.writeHome(ctx, p, home, comments); err == nil || !doesNotFit(err) {
+	if err = s.writeHome(ctx, w, p, home, comments); err == nil || !doesNotFit(err) {
 		return err
 	}
-	if err = s.writeHome(ctx, p, home, nil); doesNotFit(err) {
-		if p.Saved, err = s.newHome(ctx, "share-home", p.Remote, home, nil); err != nil {
+	if err = s.writeHome(ctx, w, p, home, nil); doesNotFit(err) {
+		files := func(id string) (map[string]string, error) { return s.filesHome(ctx, w, p, id, home.Files) }
+		if len(home.Files) == 0 {
+			files = nil
+		}
+		if p.Saved, err = s.newHome(ctx, "share-home", p.Remote, home, nil, files); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -522,7 +527,7 @@ func (s *Server) takeHome(ctx context.Context, p *shares.Page, home *shares.Home
 		if n > 0 {
 			list.Meta.Title += fmt.Sprintf(" (%d)", n+1)
 		}
-		id, err := s.newHome(ctx, "share-comments", p.Remote+strconv.Itoa(n), &list, part)
+		id, err := s.newHome(ctx, "share-comments", p.Remote+strconv.Itoa(n), &list, part, nil)
 		if err != nil {
 			return err
 		}
@@ -531,15 +536,82 @@ func (s *Server) takeHome(ctx context.Context, p *shares.Page, home *shares.Home
 	return nil
 }
 
-// writeHome gives the page here the shared text and the comments.
-func (s *Server) writeHome(ctx context.Context, p *shares.Page, home *shares.Home, comments []any) error {
+// writeHome gives the page here the shared text and the comments, after the files.
+func (s *Server) writeHome(ctx context.Context, w shares.Workspace, p *shares.Page, home *shares.Home, comments []any) error {
+	names, err := s.filesHome(ctx, w, p, p.ID, home.Files)
+	if err != nil {
+		return err
+	}
+	text := *home
+	text.Blocks = colabschema.RenameFiles(home.Blocks, names)
 	return nativePage{s}.commit(ctx, p.ID, func(v *page.View) (*page.Publication, error) {
-		content, err := s.homeContent(v.Content, home, comments)
+		content, err := s.homeContent(v.Content, &text, comments)
 		if err != nil {
 			return nil, err
 		}
 		return s.wholeText(ctx, v, content)
 	})
+}
+
+// filesHome gives a page the files that it does not have yet. They keep their
+// IDs. Only a file whose ID a try used that was cut off gets another, which names
+// has. They come some at a time, so that a second try goes on where this one was
+// cut off, and never all are in memory.
+func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p *shares.Page, id string, files []shares.File) (names map[string]string, err error) {
+	cut, err := nativePage{s}.Capture(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	listed := map[string]bool{}
+	for _, d := range cut.Listed {
+		listed[d.AttachmentID] = true
+	}
+	names = map[string]string{}
+	var missing []shares.File
+	for _, file := range files {
+		name := file.ID
+		for n := 0; cut.Used(name); n++ {
+			name = workID("share-file", p.Remote, file.ID+strconv.Itoa(n))
+		}
+		if name != file.ID {
+			names[file.ID] = name
+		}
+		if !listed[name] {
+			missing = append(missing, file)
+		}
+	}
+	if len(missing) == 0 {
+		return names, nil
+	}
+	if len(listed)+len(missing) > colabmodel.DocumentAttachments {
+		return nil, colabstore.ErrCapacity // before any of them is on the page
+	}
+	client := s.objectClient(ctx)
+	if client == nil {
+		return nil, objectchannel.ErrUnavailable
+	}
+	// Nobody writes to the page, and List compares it again.
+	target := objectchannel.Target{Current: func(context.Context, colabmodel.AttachmentDescriptor, string) error { return nil }}
+	var some []objectchannel.File
+	size := 0
+	for n, f := range missing {
+		data, err := w.Download(ctx, *p, f)
+		if err != nil {
+			return nil, err
+		}
+		some, size = append(some, objectchannel.File{ID: cmp.Or(names[f.ID], f.ID), Name: f.Name, Data: data}), size+len(data)
+		if n < len(missing)-1 && len(some) < 16 && size < 32<<20 {
+			continue
+		}
+		err = objectchannel.List(ctx, nativePage{s}, id, some, func(u objectchannel.Upload, sealed []byte) error {
+			return client.Resume(ctx, target, u, sealed)
+		})
+		if err != nil {
+			return nil, err
+		}
+		some, size = nil, 0
+	}
+	return names, nil
 }
 
 func (s *Server) wholeText(ctx context.Context, v *page.View, content object) (*page.Publication, error) {
@@ -556,7 +628,7 @@ func doesNotFit(err error) bool {
 
 // newHome makes a page for what came home, or finishes the one that an earlier
 // try made. A page near its limits can be too large to be made in one step.
-func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.Home, comments []any) (string, error) {
+func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.Home, comments []any, files func(id string) (names map[string]string, err error)) (string, error) {
 	id := workID(domain, s.Space(), key)
 	content, err := s.homeContent(object{"html": "", "meta": object{"pageType": "blocks"}, "blocks": object{}}, home, comments)
 	if err != nil {
@@ -571,6 +643,17 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 		return s.owner.CreateIn(ctx, id, s.local, object{"html": "", "meta": content["meta"], "blocks": blocks}, "")
 	}
 	blocks := content["blocks"].(object)
+	if files != nil {
+		// Only a page that is there takes files, and they come before the text.
+		if err = create(object{}); err != nil {
+			return "", err
+		}
+		names, err := files(id)
+		if err != nil {
+			return "", err
+		}
+		return id, s.fill(ctx, id, colabschema.RenameFiles(blocks, names))
+	}
 	if err = create(blocks); doesNotFit(err) || errors.Is(err, colabdecoder.ErrInvalidOutput) {
 		var some object
 		if some, _, err = addBlocks(object{}, blocks, 2<<20); err == nil {

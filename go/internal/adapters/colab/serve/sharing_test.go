@@ -26,6 +26,7 @@ type fakeShare struct {
 	sync.Mutex
 	pages map[string]object
 	open  map[string][]string
+	files map[string][]byte // of every page, by ID
 	asked []string
 	fail  func(method, path string) int
 }
@@ -95,19 +96,30 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(h.pages, parts[1])
 		w.WriteHeader(204)
+	case len(parts) == 4:
+		_, _ = w.Write(h.files[parts[3]])
 	default:
-		p := h.pages[parts[1]]
+		p, files := h.pages[parts[1]], []any{}
+		for id, data := range h.files {
+			files = append(files, object{"id": id, "name": "photo.png", "bytes": len(data)})
+		}
 		threads := p["threads"]
 		if threads == nil {
 			threads = []any{}
 		}
-		answer(object{"meta": object{"title": p["title"]}, "blocks": p["blocks"], "threads": threads, "replies": []any{}, "files": []any{}})
+		answer(object{"meta": object{"title": p["title"]}, "blocks": p["blocks"], "threads": threads, "replies": []any{}, "files": files})
 	}
 }
 
 func sharingFixture(t *testing.T) (*fixture, *fakeShare) {
 	t.Helper()
 	f := typedFixture(t)
+	return f, sharesWith(t, f)
+}
+
+// sharesWith gives a Colab a workspace whose service is a fake one.
+func sharesWith(t *testing.T, f *fixture) *fakeShare {
+	t.Helper()
 	h := &fakeShare{pages: map[string]object{}, open: map[string][]string{}}
 	service := httptest.NewServer(h)
 	t.Cleanup(service.Close)
@@ -115,7 +127,7 @@ func sharingFixture(t *testing.T) (*fixture, *fakeShare) {
 		return w.Add(shares.Workspace{Name: "home", Address: service.URL, Key: strings.Repeat("A", 43)})
 	})
 	must(t, err)
-	return f, h
+	return h
 }
 
 func (f *fixture) blocks(t *testing.T) object {
