@@ -170,6 +170,20 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The heading keeps its final title. The draft keeps its text and recipient until
   Send. After reload there is one message and one reply.
 
+### QA-059 Undo beside another person's typing
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks in two tabs. Give one paragraph a link and a bold word.
+  2. In the first tab type inside a word before the link. In the second tab type at the start of
+     the same paragraph. Undo in the first tab, then redo.
+  3. In the first tab type a few new words. In the second tab type in the middle of them. Undo in
+     the first tab.
+  4. Reload both tabs.
+- **Expected:** The link and the bold stay on the words they were on. In step 3 the first tab's
+  words go and the second tab's stay. Both tabs show the same after the reload.
+
 ### QA-027 Type for a long time without a pause
 
 - **Kind:** functional
