@@ -1,10 +1,14 @@
 /**
  * Which tests a pull request adds or changes (#8939), one by one. A changed helper is followed to
- * the tests of its own file (TypeScript) or package (Go) that name it; what cannot be followed is
- * reported by name, never guessed. Only tests that can start real programs are selected.
+ * the tests of its own file (TypeScript) or package (Go) that name it, unless they are more than
+ * HELPER_TESTS: ten runs are for changed tests, and the ordinary shards run the others. What cannot
+ * be followed is reported by name, never guessed. Only tests that can start real programs count.
  */
 import { posix } from 'node:path';
 import ts from 'typescript';
+
+export const HELPER_TESTS = 5;
+const wideHelper = (names, count) => `${names.join(', ')} (${count} tests use it)`;
 
 const TS_TEST = /^typescript\/test\/tooling\/.*\.test\.ts$/;
 const TS_HELPER = /^typescript\/test\/(?:support|tooling)\//;
@@ -123,11 +127,17 @@ export function selectTsTests(source, lines) {
 
   const picked = new Set(tests.filter((test) => touched(test.node)));
   const untraced = [];
+  const wide = [];
+  const follow = (declared, users) => {
+    const reached = new Set(users);
+    if (reached.size > HELPER_TESTS) wide.push(wideHelper(declared, reached.size));
+    else for (const test of reached) picked.add(test);
+  };
   const within = (suites) => (test) =>
     suites.every((suite, index) => test.suites[index]?.node === suite.node);
   // A hook or other bare statement applies to every test of its suite.
   for (const hook of hooks.filter((entry) => touched(entry.node)))
-    for (const test of tests.filter(within(hook.suites))) picked.add(test);
+    follow([`line ${lineOf(hook.node.getStart(file))}`], tests.filter(within(hook.suites)));
   for (const changed of helpers.filter((entry) => touched(entry.node))) {
     const names = new Set(changed.declared);
     for (let grew = true; grew;) {
@@ -145,7 +155,7 @@ export function selectTsTests(source, lines) {
     const hooked = hooks.filter((hook) => [...identifiers(hook.node)].some((n) => names.has(n)));
     for (const hook of hooked) users.push(...tests.filter(within(hook.suites)));
     if (!users.length) untraced.push(changed.declared.join(', '));
-    for (const test of users) picked.add(test);
+    follow(changed.declared, users);
   }
   const selected = [];
   for (const test of picked) {
@@ -154,7 +164,7 @@ export function selectTsTests(source, lines) {
     // Vitest matches `-t` against the titles joined like this.
     else selected.push({ line: test.line, pattern: `^${parts.join(' > ')}$` });
   }
-  return { tests: selected.sort((a, b) => a.line - b.line), untraced };
+  return { tests: selected.sort((a, b) => a.line - b.line), untraced, wide };
 }
 
 /** gofmt puts every top-level declaration at column 0 and closes a block with `}` or `)` there. */
@@ -191,10 +201,15 @@ export function selectGoTests(files, changed) {
   );
   const picked = new Set();
   const untraced = [];
+  const wide = [];
   for (const declaration of all) {
     const lines = changed.get(declaration.path);
     if (!lines) continue;
     if (![...lines].some((n) => n >= declaration.start && n <= declaration.end)) continue;
+    if (declaration.test) {
+      picked.add(declaration.names[0]);
+      continue;
+    }
     const reached = new Set([declaration]);
     for (let grew = true; grew;) {
       grew = false;
@@ -208,9 +223,10 @@ export function selectGoTests(files, changed) {
     const tests = [...reached].filter((entry) => entry.test);
     // TestMain runs around every test of the package; naming all of them would be a whole package.
     if (!tests.length) untraced.push(declaration.names.join(', '));
-    for (const test of tests) picked.add(test.names[0]);
+    if (tests.length > HELPER_TESTS) wide.push(wideHelper(declaration.names, tests.length));
+    else for (const test of tests) picked.add(test.names[0]);
   }
-  return { tests: [...picked].sort(), untraced };
+  return { tests: [...picked].sort(), untraced, wide };
 }
 
 const STARTS_TS = /['"](?:node:)?child_process['"]/;
@@ -244,7 +260,8 @@ export function selectRepeats(diff, { read, list }) {
   const goDirs = new Set();
   for (const [path, lines] of changed) {
     if (TS_TEST.test(path)) {
-      const { tests, untraced } = selectTsTests(read(path), lines);
+      const { tests, untraced, wide } = selectTsTests(read(path), lines);
+      selection.skipped.push(...wide.map((name) => `${path}: ${name}`));
       selection.untraced.push(...untraced.map((name) => `${path}: ${name}`));
       if (!tests.length) continue;
       if (startsPrograms(path, read)) selection.ts.push({ file: path, tests });
@@ -256,11 +273,12 @@ export function selectRepeats(diff, { read, list }) {
     const sources = list(dir)
       .filter((name) => name.endsWith('.go'))
       .map((name) => ({ path: `${dir}/${name}`, source: read(`${dir}/${name}`) }));
-    const { tests, untraced } = selectGoTests(
+    const { tests, untraced, wide } = selectGoTests(
       sources.filter((file) => file.path.endsWith('_test.go')),
       changed
     );
     selection.untraced.push(...untraced.map((name) => `${dir}: ${name}`));
+    selection.skipped.push(...wide.map((name) => `${dir}: ${name}`));
     if (!tests.length) continue;
     if (sources.some((file) => STARTS_GO.test(file.source))) selection.go.push({ dir, tests });
     else selection.skipped.push(`${dir}: ${tests.join(', ')} (starts no program)`);
