@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -1149,6 +1151,51 @@ func TestABackupOfARunningShareServiceStarts(t *testing.T) {
 type fullDisk struct{ FileStore }
 
 func (fullDisk) Put(string, []byte) error { return &os.PathError{Op: "write", Err: sys.ErrDiskFull} }
+
+// noRoomToJoin lets the page store of root answer a new writer as a full disk
+// does, until the returned function is called: a table that counts by itself
+// has no number left.
+func noRoomToJoin(t *testing.T, root string) (room func()) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, "colab", pagestore.DatabaseName)+"?mode=rw&_pragma=busy_timeout(5000)")
+	must(t, err)
+	t.Cleanup(func() { db.Close() })
+	run := func(query string) {
+		t.Helper()
+		_, err := db.ExecContext(t.Context(), query)
+		must(t, err)
+	}
+	run(`CREATE TABLE full(n INTEGER PRIMARY KEY AUTOINCREMENT);
+		INSERT INTO full VALUES(9223372036854775807);
+		CREATE TRIGGER full BEFORE INSERT ON writers BEGIN INSERT INTO full VALUES(NULL); END`)
+	return func() {
+		t.Helper()
+		run("DROP TRIGGER full; DROP TABLE full")
+	}
+}
+
+func TestWhoFindsNoRoomToWriteIsTold(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	room := noRoomToJoin(t, s.dir)
+	g := s.tab(editLink, sam)
+	g.put(object{"type": "page-join", "writer": id(81), "fresh": true})
+	var refused object
+	if g.next("page-refused", &refused); len(refused) != 1 || refused["code"] != shareDisk {
+		t.Fatal(refused)
+	}
+	g.closed()
+	if j := s.tab(viewLink, kim).joinAs(""); j.Page == nil {
+		t.Fatal("who only reads needs no room")
+	}
+	room()
+	g = s.tabJoined(editLink, sam, 81)
+	g.send(typed("Once. "))
+	g.changed()
+	if text := blockText(s.read(200).Blocks, typedBlock); strings.Count(text, "Once.") != 1 {
+		t.Fatal(text)
+	}
+}
 
 func TestAPageWhoseFilesFindNoRoomIsNotPublished(t *testing.T) {
 	s := startShare(t, newShareFolder(t))

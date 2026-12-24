@@ -224,7 +224,11 @@ let shareState: ShareView = {
 };
 /** The serve goes on with the work, until the test says that it is through. */
 let through = false;
-Object.assign(window, { shareThrough: () => (through = true) });
+Object.assign(window, {
+  shareThrough: () => (through = true),
+  // Somebody stops it by a command.
+  shareStopped: () => (shareState = { ...shareState, shared: null }),
+});
 async function goesOn() {
   await new Promise((resolve) => setTimeout(resolve, 100));
   if (!through) throw new ShareRefused('COLAB_SHARE_UNFINISHED');

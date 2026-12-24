@@ -329,7 +329,11 @@ func (p *guestPeer) frame(raw []byte) error {
 	}
 	switch f.Type {
 	case "page-join":
-		return p.join(ctx, f)
+		err := p.join(ctx, f)
+		if p.server.files != nil && colabstore.DiskRefuses(err) {
+			_ = p.send("page-refused", object{"code": shareDisk}) // of no change, so without a number
+		}
+		return err
 	case "page-change":
 		return p.change(ctx, f)
 	case "comment":
