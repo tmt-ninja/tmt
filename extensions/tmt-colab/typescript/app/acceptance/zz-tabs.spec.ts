@@ -84,5 +84,72 @@ test('first words on both page sizes',async()=>{
       writeFileSync(join(out,size+'-'+rate+'-events.json'),JSON.stringify(await page.evaluate(()=>({results:window.results,long:window.long}))));
       await page.close();
     }
+    // Outside all timing samples, put a real marker on the first paragraph.
+    if (process.env.DETAIL !== 'yes') return;
+    const seed = await owner.context.newPage();
+    await seed.setViewportSize({width:1440,height:900});
+    await seed.goto(new URL(pages.Large2.path,door.origin).href);
+    const block = seed.locator('.structured-page-stage [data-block-id]').first();
+    await expect(block).toContainText('Large2 0',{timeout:60000});
+    await expect(seed.locator('.page-connection .status-label')).toHaveText('Live',{timeout:60000});
+    await block.hover();
+    await block.getByRole('button',{name:'Comment on block',exact:true}).click();
+    const composer = seed.getByRole('dialog',{name:'Annotate selection'});
+    await composer.getByRole('combobox',{name:'Message'}).fill('First-frame marker');
+    await composer.getByRole('button',{name:/^(?:Send(?: · to .+)?|Comment)$/,exact:true}).click();
+    await expect(block.locator('[data-structured-marker]')).toBeAttached({timeout:30000});
+    await seed.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+    await seed.close();
+    for(const width of [1440,390]){
+      const page=await owner.context.newPage();
+      await page.setViewportSize({width,height:900});
+      const cdp=await owner.context.newCDPSession(page);
+      const url=new URL(pages.Large1.path,door.origin);
+      url.searchParams.set('tabs','-,'+pages.Large2.id);
+      await page.addInitScript(id=>{
+        if(top!==window)return;
+        addEventListener('pointerdown',e=>{
+          const target=e.target.closest('[data-document-tab]');
+          if(!target || target.dataset.documentTab!==id)return;
+          performance.mark('switch-press');
+          const observer=new MutationObserver(()=>{
+            const first=document.querySelector('.structured-page-stage [data-block-id]');
+            if(!first?.textContent?.includes('Large2 0'))return;
+            if(!performance.getEntriesByName('switch-dom').length)performance.mark('switch-dom');
+            if(first.querySelector('[data-structured-marker]')){
+              performance.mark('marker-dom');
+              observer.disconnect();
+            }
+          });
+          performance.clearMarks('switch-dom');
+          observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+        },true);
+      },pages.Large2.id);
+      await page.goto(url.href);
+      const first=page.locator('.structured-page-stage [data-block-id]').first();
+      const ready=async n=>{
+        await expect(first).toContainText('Large'+n+' 0',{timeout:60000});
+        await expect(page.locator('.page-connection .status-label')).toHaveText('Live',{timeout:60000});
+      };
+      await ready(1);
+      await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+      const tab=n=>page.locator('[data-document-tab="'+pages['Large'+n].id+'"]');
+      for(const visit of ['first','return']){
+        if(visit==='return'){await tab(1).click();await ready(1)}
+        const name=join(out,'marker-'+width+'-'+visit);
+        await startTrace(cdp);
+        try{
+          await tab(2).click();
+          await ready(2);
+          await expect(first.locator('[data-structured-marker]')).toBeInViewport({timeout:30000});
+          await page.evaluate(async()=>{await document.fonts.ready;await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))});
+          await page.screenshot({path:name+'.png'});
+        }finally{
+          writeFileSync(name+'.json.gz',gzipSync(await stopTrace(cdp)));
+        }
+      }
+      await page.close();
+    }
   });
 });
