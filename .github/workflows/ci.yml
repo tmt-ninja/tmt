@@ -1174,6 +1174,16 @@ jobs:
           listed=$(go test $tags -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
           [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
           env -u TMUX -u TMUX_PANE go test $tags -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+      # No released build has the tag colabshare (#8980), so the shards leave out
+      # the test files that need it.
+      - name: Colab sharing tests
+        if: ${{ !cancelled() && matrix.flavour == 'nativecompat' && matrix.shard == 'ordinary-rest-1' }}
+        run: |
+          set -euo pipefail
+          files=$(grep -rl --include='*_test.go' '^//go:build colabshare$' internal)
+          names=$(sed -nE 's/^func (Test[A-Za-z0-9_]+)\(.*/\1/p' $files | paste -sd '|' -)
+          packages=$(dirname $files | sort -u | sed 's|^|./|')
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabshare -count=1 -timeout 5m -run "^($names)\$" $packages
 
   go-race:
     name: Go race
