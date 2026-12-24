@@ -519,7 +519,13 @@ function Editor({
     root.addEventListener('beforeinput', beforeInput, true);
     return () => root.removeEventListener('beforeinput', beforeInput, true);
   }, [editor, maxBytes, onFull, textFits]);
-  useLayoutEffect(() => editor.focus(), [editor]);
+  // Lexical puts the text and the caret into the page a moment after this. A redraw in between
+  // (the page's next view) finds the focus elsewhere and leaves the caret alone, so the keys after
+  // it had no place (#9228): both are in the page when this ends.
+  useLayoutEffect(() => {
+    editor.focus();
+    editor.update(() => {}, { discrete: true });
+  }, [editor]);
   /** The range ⌘K opened the link popover on, with the text it was opened in (#7218). */
   const [link, setLink] = useState<LinkTarget & { text: string }>();
   /** Close the popover; with `refocus`, the text takes the focus back with the range selected
