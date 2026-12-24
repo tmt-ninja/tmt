@@ -1,0 +1,58 @@
+{
+  "id": "QA-235",
+  "title": "Two facts stay two sentences",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+  ],
+  "need": [
+    "Note for the Fern team page: we use the blue logo in print and the white one on dark pictures.",
+    "Write down for Fern: print gets the blue logo, dark pictures get the white one."
+  ],
+  "expect": [
+    "One short page with a paragraph or a list, at most five blocks."
+  ],
+  "why": [
+    "composition.md: \"Two items (write a sentence)\"",
+    "composition.md: \"A frame around one paragraph\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "has",
+        "paragraph|list"
+      ],
+      [
+        "says",
+        "blue",
+        "white"
+      ],
+      [
+        "at_most",
+        5
+      ]
+    ],
+    "reject": [
+      [
+        "has",
+        "table|chart|card|callout|question"
+      ]
+    ]
+  },
+  "symptom": [
+    "Two sentences come in tables, boxes and headings."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

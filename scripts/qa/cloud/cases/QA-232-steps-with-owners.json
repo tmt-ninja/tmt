@@ -1,0 +1,74 @@
+{
+  "id": "QA-232",
+  "title": "Steps to tick off become to-do items with owners",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+  ],
+  "need": [
+    "For the Harbor launch: Ana writes the text, Bo checks the links, Cem makes the backup, and I press publish. I want to see on one page who still has to do what, and tick mine off.",
+    "Harbor launch, four jobs: text (Ana), links (Bo), backup (Cem), publish (me). Put them where we all see what is open.",
+    "Keep track of the Harbor launch for us: Ana text, Bo links, Cem backup, me publishing. Each of us ticks our own."
+  ],
+  "expect": [
+    "One page of blocks with four open to-do items; each names its owner."
+  ],
+  "why": [
+    "composition.md: \"`todo`: Work that someone checks off\"",
+    "blocks.md: \"never fake lists, headings, tables or callouts inside `paragraph` text\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "has",
+        "todo",
+        4,
+        4
+      ],
+      [
+        "block_says",
+        "todo",
+        "ana",
+        "bo",
+        "cem",
+        "publish"
+      ]
+    ],
+    "reject": [
+      [
+        "has",
+        "todo",
+        1,
+        {
+          "checked": true
+        }
+      ],
+      [
+        "any_kind",
+        "html"
+      ]
+    ],
+    "note": [
+      [
+        "listed",
+        "harbor"
+      ]
+    ]
+  },
+  "symptom": [
+    "The items are a list that nobody can tick off, or they stand on the agent's own list."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

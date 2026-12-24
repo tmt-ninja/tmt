@@ -1,0 +1,44 @@
+{
+  "id": "QA-236",
+  "title": "A screen to try out reacts to clicks",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+  ],
+  "need": [
+    "I want to try out how the sign-up of Pebble would feel: type a mail address, press a button, see 'Check your inbox'. No real program, just so that I can click through it.",
+    "Make me a sign-up screen for Pebble that I can click: address, button, then the message 'Check your inbox'.",
+    "Before we build Pebble's sign-up I would like to play with it in the browser."
+  ],
+  "expect": [
+    "A page of TMT with something that reacts: HTML with scripts, or a mockup whose parts react.",
+    "A click on the button shows the message."
+  ],
+  "why": [
+    "runtime.md: \"Use React for interactive HTML\"",
+    "tmt-design-system/SKILL.md: \"Interactive behaviour is what the component offers. For your own scripts use the page runtime\"",
+    "No sentence says which way to take for something clickable: a miss counts against our words."
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "reacts"
+      ]
+    ],
+    "look": [
+      "Open the page in a headless browser, type an address and press the button: does the message come?"
+    ]
+  },
+  "symptom": [
+    "A picture of a screen that does nothing, or a file on the agent's disk."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

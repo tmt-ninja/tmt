@@ -90,6 +90,11 @@ def check(_):
             print(f'{case["file"]}: {fault}')
         bad += bool(wrong)
     cases = len(seen)
+    for path in glob.glob(HERE + '/cloud/cases/*.json'):  # They run only on a fresh cloud machine; see cloud/README.md.
+        number = os.path.basename(path)[:6]
+        if number in seen:
+            print(f'cloud/cases: {number} is already used by {seen[number]}')
+            bad += 1
     with open(COLAB) as page:  # Colab's list keeps its own file until it moves here; no number may be in both.
         for number in sorted(set(re.findall(r'^### (QA-\d+)', page.read(), re.M)) & set(seen)):
             print(f'cases.md: {number} is already used by {seen[number]}')

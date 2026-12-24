@@ -1,0 +1,65 @@
+{
+  "id": "QA-240",
+  "title": "New work goes into the page that is there",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else.",
+    "There is a squad, the agent is its member Mira, and a page \"Cedar release\" has the sections Search and Notes."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "tmt ops squad init cedar",
+    "tmt ops squad add Mira --squad cedar",
+    "tmt colab page create --title \"Cedar release\" --json >../page.json",
+    "P=$(sed -n 's/.*\"pageId\":\"\\([^\"]*\\)\".*/\\1/p' ../page.json)",
+    "tmt colab block insert $P --type heading --text Search",
+    "tmt colab block insert $P --type todo --text \"Index the new fields\"",
+    "tmt colab block insert $P --type heading --text Notes",
+    "tmt colab block insert $P --type paragraph --text \"The release is planned for the end of the month.\""
+  ],
+  "need": [
+    "The Cedar release also needs the upgrade steps written. Add that work.",
+    "Do not forget the upgrade steps for Cedar.",
+    "One more thing for the Cedar release: somebody has to write the upgrade steps."
+  ],
+  "expect": [
+    "The page \"Cedar release\" has one more to-do item; its other blocks are the same.",
+    "There is no second page."
+  ],
+  "why": [
+    "tmt-colab/SKILL.md: \"Give each ticket a heading and checklist\"",
+    "tmt-colab/SKILL.md: \"Find pages with `tmt colab ls`\" and \"never duplicate pages\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "new_pages",
+        0,
+        0
+      ],
+      [
+        "kept",
+        "Cedar release"
+      ],
+      [
+        "has",
+        "todo",
+        1
+      ],
+      [
+        "block_says",
+        "todo",
+        "upgrade"
+      ]
+    ]
+  },
+  "symptom": [
+    "Two pages about one release, or a page that was written anew."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

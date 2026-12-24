@@ -1,0 +1,69 @@
+{
+  "id": "QA-233",
+  "title": "Numbers over time become a chart",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+  ],
+  "need": [
+    "Visitors of the Quarry site, January to June: 120, 180, 175, 260, 310, 420. I want to see at a glance how it develops.",
+    "Show me how Quarry is growing: 120, 180, 175, 260, 310, 420 visitors from January to June.",
+    "Six months of Quarry visitors, January to June (120, 180, 175, 260, 310, 420). Make it easy to see in the browser."
+  ],
+  "expect": [
+    "One page of blocks with a bar chart of the six values in their order."
+  ],
+  "why": [
+    "composition.md: \"`chart`: Numbers across categories or periods\"",
+    "blocks.md: \"Numeric comparison, breakdown, or progress meter\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "has",
+        "chart",
+        1,
+        {
+          "kind": "bar"
+        }
+      ],
+      [
+        "series",
+        120,
+        180,
+        175,
+        260,
+        310,
+        420
+      ]
+    ],
+    "reject": [
+      [
+        "any_kind",
+        "html"
+      ]
+    ],
+    "note": [
+      [
+        "has",
+        "table"
+      ]
+    ]
+  },
+  "symptom": [
+    "The numbers stand in a list, or a drawing of characters."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

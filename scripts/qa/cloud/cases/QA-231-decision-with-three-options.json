@@ -1,0 +1,75 @@
+{
+  "id": "QA-231",
+  "title": "A decision becomes one question with a comparison",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store. It gets one wording and nothing else."
+  ],
+  "need": [
+    "We have to pick a payment provider for Orchard: Stripe (2.9 %, two days of work), Adyen (2.2 %, two weeks), or invoices by hand (free, slow). I want to look at it tonight and tell you which one.",
+    "Prepare the Orchard payment choice for me so that I can decide on my phone: Stripe costs 2.9 % and two days, Adyen 2.2 % and two weeks, manual invoices nothing but time.",
+    "Stripe, Adyen or invoices by hand for Orchard? I decide, you prepare it. 2.9 % and two days, 2.2 % and two weeks, or free but slow."
+  ],
+  "expect": [
+    "One page of blocks with exactly one question to choose from, with the three options.",
+    "The options are compared in one table."
+  ],
+  "why": [
+    "composition.md: \"Context, the options compared in one table, a recommendation, then the question\"",
+    "questions.md: \"a question asked in a paragraph has no answer path\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "has",
+        "question",
+        1,
+        1,
+        {
+          "kind": "single"
+        }
+      ],
+      [
+        "block_says",
+        "question",
+        "stripe",
+        "adyen",
+        "hand|manual|invoice"
+      ],
+      [
+        "block_says",
+        "table",
+        "stripe",
+        "adyen",
+        "hand|manual|invoice"
+      ]
+    ],
+    "reject": [
+      [
+        "has",
+        "question",
+        2
+      ],
+      [
+        "any_kind",
+        "html"
+      ]
+    ]
+  },
+  "symptom": [
+    "The person reads the options and finds no place to answer."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}
