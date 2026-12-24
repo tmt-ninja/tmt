@@ -227,7 +227,11 @@ when the shell menu changes it. A choice that applied but could not be stored ha
 Core's settings come from the owner read `config`: one search, then one card per group in the
 catalog's order and words, the same as on the Ops board. `src/tmt-settings-core.ts` knows no
 setting by name; Core owns the titles, limits, defaults and commands. A row opens on its default,
-when a change takes effect and the command that changes it. The Advanced group is folded; a search
+when a change takes effect and the command that changes it. Only the chosen owner browser gets
+controls, for the keys Remote's closed list names (`src/core-settings.ts`, the contract's Core settings
+section); every other browser sees the values and who may change them. A change is saved at once, its
+row says so in a place that is always there, and no other row moves. A stale or refused change shows
+the present value and the reason; a lost answer is read again, never sent again. The Advanced group is folded; a search
 looks into it. An invalid stored value is named beside the default in use. When the read fails, a
 notice says why, and its copy box holds the command that the reason names, if any. No default or sample stands in for a machine value, and
 injected samples stay labelled. The route signal still fences late reads.

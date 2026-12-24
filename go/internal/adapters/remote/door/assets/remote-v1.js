@@ -6764,7 +6764,7 @@ function runwayWords(projection, nowMs) {
 	return `At ${pace} about ${Math.round(projection.leftAtReset)}% is left at the reset.`;
 }
 /** A figure the report could not give: never shown as zero. */
-var UNKNOWN = "Unknown";
+var UNKNOWN$1 = "Unknown";
 /** A duration in ms as the page reads it: 45s, 2m 40s, 1h 5m. */
 function durationText(ms) {
 	const seconds = Math.round(ms / 1e3);
@@ -6805,7 +6805,7 @@ var COST_REASONS = {
 	unattributed: "some tokens name no model",
 	no_known_arrivals: "no message is known to have arrived while its member was idle"
 };
-var figure = (value) => value === null ? UNKNOWN : value.toLocaleString("en-US");
+var figure = (value) => value === null ? UNKNOWN$1 : value.toLocaleString("en-US");
 /** A figure that may be below zero, with a true minus sign. */
 var signed = (value) => value !== null && value < 0 ? `−${(-value).toLocaleString("en-US")}` : figure(value);
 var reasonWords = (reason) => reason ? COST_REASONS[reason] ?? reason : "no estimate was reported";
@@ -6818,18 +6818,18 @@ var reasonWords = (reason) => reason ? COST_REASONS[reason] ?? reason : "no esti
 function avoidedCost(doc) {
 	const cost = doc.total.avoidedCost;
 	if (!cost.covered || !cost.unpriced) return {
-		value: UNKNOWN,
+		value: UNKNOWN$1,
 		note: "Cost unknown: Digest on your machine does not say which members it covers. Upgrade TMT to see it."
 	};
 	const models = [...new Set(cost.unpriced.flatMap((member) => member.models))].sort();
 	const others = new Set(cost.unpriced.filter((member) => !member.models.length).map((member) => reasonWords(member.reason ?? "no_price")));
 	const why = [...models.length ? [`no price for ${models.join(", ")}`] : [], ...others].join("; ");
 	if (cost.usdMicros === null) return {
-		value: UNKNOWN,
+		value: UNKNOWN$1,
 		note: `Cost unknown: ${why || reasonWords(cost.reason)}.`
 	};
 	if (!doc.pricing || cost.lowerBound === null) return {
-		value: UNKNOWN,
+		value: UNKNOWN$1,
 		note: "Cost unknown: this report does not identify a pricing v2 estimate."
 	};
 	const members = cost.covered.length + cost.unpriced.length;
@@ -6879,7 +6879,7 @@ function savingsView(doc) {
 			figure(member.deliveries),
 			signed(member.measuredSaved),
 			figure(member.turnsSaved),
-			member.delay ? durationText(member.delay.median) : UNKNOWN,
+			member.delay ? durationText(member.delay.median) : UNKNOWN$1,
 			member.complete === null ? "No record" : member.complete ? "Whole range" : "Partial"
 		]),
 		coverageNote: parts.length ? `${parts.join("; ")}. Figures are lower bounds.` : null,
@@ -6933,7 +6933,7 @@ function wakeRows(doc) {
 	});
 }
 function settingText(setting) {
-	if (!setting) return UNKNOWN;
+	if (!setting) return UNKNOWN$1;
 	const mode = setting.mode === "auto" ? "Auto" : setting.mode === "off" ? "Off" : setting.mode;
 	return setting.inherited ? `${mode}, the global default` : `${mode}, its own`;
 }
@@ -9681,6 +9681,96 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	await show();
 }
 //#endregion
+//#region src/core-settings.ts
+function groups(value) {
+	valid(Array.isArray(value) && value.length > 0);
+	for (const entry of value) {
+		const group = object(entry);
+		valid(typeof group.id === "string" && typeof group.title === "string");
+		valid(Array.isArray(group.settings));
+		for (const setting of group.settings) valid(typeof object(setting).key === "string");
+	}
+	return value;
+}
+function view(value) {
+	const row = object(value);
+	exact(row, [
+		"groups",
+		"writable",
+		"readOnlyReason"
+	]);
+	valid(Array.isArray(row.writable) && row.writable.every((key) => typeof key === "string"));
+	valid(row.readOnlyReason === null || row.readOnlyReason === "local_cli_required");
+	valid(row.readOnlyReason === null || row.writable.length === 0);
+	return {
+		...row,
+		groups: groups(row.groups)
+	};
+}
+function outcome(value) {
+	const row = object(value);
+	if (row.state === "saved" || row.state === "stale") {
+		exact(row, ["state", "groups"]);
+		return {
+			state: row.state,
+			groups: groups(row.groups)
+		};
+	}
+	if (row.state === "refused") {
+		exact(row, ["state", "reason"]);
+		const { reason } = row;
+		valid(reason === "invalid_value" || reason === "core_refused" || reason === "core_unavailable");
+		return {
+			state: "refused",
+			reason
+		};
+	}
+	exact(row, ["state"]);
+	valid(row.state === "unknown");
+	return { state: "unknown" };
+}
+/** `session` gives the page's verified Session; `forget` retires one that has ended. */
+function coreSettings(session, forget = () => {}) {
+	async function call(operation, value, parse, change = false) {
+		for (let again = false;; again = true) {
+			const current = await session();
+			try {
+				return await verifiedSessionRequest(current)(operation, crypto.randomUUID(), value, parse, change);
+			} catch (error) {
+				const ended = error instanceof RefusalError && [
+					"REMOTE_SESSION_ENDED",
+					"REMOTE_SESSION_EVICTED",
+					"REMOTE_SERVE_STOPPED"
+				].includes(error.code);
+				if (ended) forget(current);
+				if (!ended || again) throw error;
+			}
+		}
+	}
+	return {
+		show: () => call("core.settings.show", {}, view),
+		async set({ key, seen, value }) {
+			try {
+				return await call("core.settings.set", {
+					key,
+					seen,
+					value
+				}, outcome, true);
+			} catch (error) {
+				if (error instanceof ClientError) return { state: "unknown" };
+				if (error instanceof RefusalError) return {
+					state: "refused",
+					reason: error.code === "REMOTE_MANAGEMENT_READ_ONLY" ? "not_chosen" : "core_refused"
+				};
+				return {
+					state: "refused",
+					reason: "not_sent"
+				};
+			}
+		}
+	};
+}
+//#endregion
 //#region src/tmt-settings-parts.ts
 /** Stateless DOM pieces shared by TMT Settings sections. */
 function element$1(tag, className, text) {
@@ -9758,14 +9848,199 @@ function settingsAction(label, href) {
 	return link;
 }
 //#endregion
+//#region src/tmt-settings-control.ts
+/**
+* The control that fits one of Core's settings: a switch, or a list of Core's offered values, with a
+* field for any other number. Limits, labels and units are all the catalog's.
+*/
+function switchControl(first, host) {
+	const node = element$1("button", "tmt-settings-switch");
+	node.type = "button";
+	node.setAttribute("role", "switch");
+	node.setAttribute("aria-labelledby", host.labelledBy);
+	const word = element$1("span", "tmt-settings-switch-word");
+	const track = element$1("span", "tmt-settings-switch-track");
+	track.setAttribute("aria-hidden", "true");
+	node.append(word, track);
+	let setting = first;
+	const isOn = () => setting.value === setting.choices?.[0]?.value;
+	const draw = (on) => {
+		node.setAttribute("aria-checked", String(on));
+		word.textContent = setting.choices?.[on ? 0 : 1]?.label ?? (on ? "On" : "Off");
+	};
+	node.addEventListener("click", () => {
+		const next = setting.choices?.[node.getAttribute("aria-checked") === "true" ? 1 : 0];
+		if (!next || node.closest("[aria-busy=\"true\"]")) return;
+		draw(next.value === setting.choices?.[0]?.value);
+		host.save(next.value);
+	});
+	return {
+		node,
+		update(next) {
+			setting = next;
+			draw(isOn());
+		},
+		settle() {},
+		focus: () => node.focus()
+	};
+}
+var OTHER = "other";
+var amount = (value) => String(Number(value.toFixed(3)));
+function limits({ unit, minimum, maximum }) {
+	const per = unit?.per ?? 1;
+	const name = unit ? ` ${unit.plural}` : "";
+	if (minimum !== void 0 && maximum !== void 0) return `From ${amount(minimum / per)} to ${amount(maximum / per)}${name}`;
+	return minimum === void 0 ? `A number${name}` : `${amount(minimum / per)} or more${name}`;
+}
+/** What a person typed as the stored number, or why it is not one. */
+function typedNumber(text, setting) {
+	const typed = text.trim().replace(",", ".");
+	if (!/^\d+(\.\d+)?$/.test(typed)) return `Type a number. ${limits(setting)}.`;
+	const value = Math.round(Number(typed) * (setting.unit?.per ?? 1));
+	const { minimum = 0, maximum = Number.MAX_SAFE_INTEGER } = setting;
+	if (!(Math.abs(value - Number(typed) * (setting.unit?.per ?? 1)) < 1e-6)) return `Type a whole number. ${limits(setting)}.`;
+	return value < minimum || value > maximum ? `This is outside the limits. ${limits(setting)}.` : value;
+}
+function listControl(first, host) {
+	let setting = first;
+	let values = [];
+	const node = element$1("select", `${browserUiClasses.fieldControl} tmt-settings-select`);
+	node.setAttribute("aria-labelledby", host.labelledBy);
+	const present = () => {
+		node.value = setting.invalid ? "" : String(values.indexOf(setting.value));
+	};
+	const field = element$1("form", `${browserUiClasses.field} tmt-settings-other`);
+	field.hidden = true;
+	const label = element$1("label", browserUiClasses.fieldLabel, "Other value");
+	const input = element$1("input", browserUiClasses.fieldControl);
+	input.type = "text";
+	input.inputMode = "decimal";
+	input.autocomplete = "off";
+	input.id = `${host.labelledBy}-other`;
+	label.htmlFor = input.id;
+	const line = element$1("div", "tmt-settings-other-line");
+	const unit = element$1("span", "tmt-settings-help");
+	const save = element$1("button", browserUiClasses.action, "Save");
+	save.type = "submit";
+	save.dataset.variant = "primary";
+	const cancel = element$1("button", browserUiClasses.action, "Cancel");
+	cancel.type = "button";
+	line.append(input, unit, save, cancel);
+	const hint = element$1("p", browserUiClasses.fieldDescription);
+	hint.id = `${input.id}-hint`;
+	input.setAttribute("aria-describedby", hint.id);
+	field.append(label, line, hint);
+	const say = (text, wrong = false) => {
+		hint.className = wrong ? browserUiClasses.fieldError : browserUiClasses.fieldDescription;
+		hint.textContent = text;
+		if (wrong) input.setAttribute("aria-invalid", "true");
+		else input.removeAttribute("aria-invalid");
+	};
+	const close = () => {
+		field.hidden = true;
+		present();
+	};
+	cancel.addEventListener("click", () => {
+		close();
+		node.focus();
+	});
+	field.addEventListener("keydown", (event) => {
+		if (event.key !== "Escape") return;
+		event.preventDefault();
+		close();
+		node.focus();
+	});
+	input.addEventListener("input", () => say(`${limits(setting)}.`));
+	field.addEventListener("submit", (event) => {
+		event.preventDefault();
+		const value = typedNumber(input.value, setting);
+		if (typeof value === "string") {
+			say(value, true);
+			input.focus();
+		} else host.save(value);
+	});
+	node.addEventListener("change", () => {
+		if (node.value !== OTHER) {
+			const value = values[Number(node.value)];
+			field.hidden = true;
+			if (value !== void 0) host.save(value);
+			return;
+		}
+		present();
+		field.hidden = false;
+		input.value = setting.invalid ? "" : amount(Number(setting.value) / (setting.unit?.per ?? 1));
+		say(`${limits(setting)}.`);
+		host.reveal();
+		input.focus();
+		input.select();
+	});
+	return {
+		node,
+		extra: field,
+		update(next) {
+			setting = next;
+			const offers = [...setting.choices ?? []];
+			if (!setting.invalid && !offers.some(({ value }) => value === setting.value)) {
+				offers.push({
+					value: setting.value,
+					label: setting.valueLabel
+				});
+				if (setting.kind === "number") offers.sort((a, b) => Number(a.value) - Number(b.value));
+			}
+			values = offers.map(({ value }) => value);
+			const options = offers.map(({ label: text }, index) => {
+				const option = element$1("option", void 0, text);
+				option.value = String(index);
+				return option;
+			});
+			if (setting.invalid) {
+				const option = element$1("option", void 0, "Invalid value");
+				option.value = "";
+				option.disabled = true;
+				options.unshift(option);
+			}
+			if (setting.kind === "number") {
+				const option = element$1("option", void 0, "Other…");
+				option.value = OTHER;
+				options.push(option);
+			}
+			node.replaceChildren(...options);
+			node.dataset.state = setting.invalid ? "invalid" : "";
+			unit.textContent = setting.unit?.plural ?? "";
+			present();
+		},
+		settle() {
+			if (field.hidden) return;
+			const inside = field.contains(document.activeElement);
+			field.hidden = true;
+			if (inside) node.focus();
+		},
+		focus: () => node.focus()
+	};
+}
+function settingControl(setting, host) {
+	return setting.kind === "switch" ? switchControl(setting, host) : listControl(setting, host);
+}
+//#endregion
 //#region src/tmt-settings-core.ts
 /**
 * Core's settings in General: a search, then one card per group of Core's settings catalog, in the
-* catalog's order and words, as on the Ops board. Each setting is one row that opens on its detail.
-* Nothing here knows a setting by name.
+* catalog's order and words, as on the Ops board. Each setting is one row: its control or its value
+* at the end, its detail below. Nothing here knows a setting by name, and which ones this browser may
+* change is Remote's answer (`core-settings.ts`).
 */
+var SAVED_MS = 4e3;
 var lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
-/** The present value: a mark and a word for a switch, words for everything else. */
+var REFUSED = {
+	invalid_value: "TMT does not accept this value.",
+	core_refused: "TMT did not change it. Try the command in a terminal to see the reason.",
+	core_unavailable: "TMT did not answer on your machine. Try again.",
+	not_chosen: "This browser is no longer the one that you chose as owner browser.",
+	not_sent: "Your machine did not answer, so nothing was sent. Try again."
+};
+var STALE = "It was changed somewhere else. This is the value now.";
+var UNKNOWN = "No answer arrived. Reload the page to see the value that holds now.";
+/** The present value of a setting that is only shown: a mark and a word for a switch. */
 function valueText(setting) {
 	const value = element$1("span", "tmt-settings-value-now");
 	if (setting.invalid) {
@@ -9784,49 +10059,161 @@ function valueText(setting) {
 	value.append(element$1("span", void 0, setting.valueLabel));
 	return value;
 }
-function chevron() {
-	const mark = element$1("span", "tmt-settings-value-chevron");
-	mark.setAttribute("aria-hidden", "true");
-	mark.append(createIcon("chevron-down"));
-	return mark;
-}
-function settingRow(setting) {
-	const row = element$1("details", "tmt-settings-value");
-	row.dataset.key = setting.key;
-	const head = element$1("summary", "tmt-settings-value-head");
-	const name = element$1("span", "tmt-settings-value-name");
-	name.append(element$1("strong", void 0, setting.title), element$1("span", "tmt-settings-help", setting.summary));
-	const now = element$1("span", "tmt-settings-value-side");
-	now.append(valueText(setting));
-	if (setting.changed && !setting.invalid) now.append(element$1("span", "tmt-settings-fact", `Default: ${setting.defaultLabel}`));
-	head.append(name, now, chevron());
-	const body = element$1("div", "tmt-settings-value-body");
-	const line = (text, tone) => {
-		const node = element$1("p", "tmt-settings-help", text);
-		if (tone) node.dataset.tone = tone;
-		body.append(node);
-	};
-	if (setting.invalid) line("The settings file holds a value that TMT does not accept, so the default is used.", "blocked");
-	if (setting.inactive) line(setting.inactive, "waiting");
-	line(`Default: ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
-	if (setting.caution) line(setting.caution);
-	if (setting.reason) line(setting.reason);
-	if (setting.command) body.append(commandCopy(setting.command));
-	else if (setting.filePath) {
-		const place = element$1("p", "tmt-settings-help");
-		notAvailable(place, `Change \`${setting.filePath}\` in the file that \`tmt config show\` names.`);
-		body.append(place);
+var SettingRow = class {
+	group;
+	setting;
+	node = element$1("div", "tmt-settings-value");
+	details = element$1("details");
+	body = element$1("div", "tmt-settings-value-body");
+	facts = element$1("div", "tmt-settings-value-facts");
+	back = element$1("div", "tmt-settings-value-facts");
+	side = element$1("div", "tmt-settings-value-side");
+	status = element$1("span", "tmt-settings-value-status");
+	problem = element$1("p", "tmt-settings-value-problem");
+	title;
+	control;
+	editor;
+	saving = false;
+	timer;
+	constructor(group, setting) {
+		this.group = group;
+		this.setting = setting;
+		this.node.dataset.key = setting.key;
+		const head = element$1("summary", "tmt-settings-value-head");
+		const mark = element$1("span", "tmt-settings-value-chevron");
+		mark.setAttribute("aria-hidden", "true");
+		mark.append(createIcon("chevron-down"));
+		const name = element$1("span", "tmt-settings-value-name");
+		this.title = element$1("strong", void 0, setting.title);
+		this.title.id = `tmt-setting-${setting.key.replaceAll(".", "-")}`;
+		name.append(this.title, element$1("span", "tmt-settings-help", setting.summary));
+		head.append(mark, name);
+		this.body.append(this.facts, this.back);
+		this.details.append(head, this.body);
+		this.problem.setAttribute("role", "alert");
+		this.problem.hidden = true;
+		this.node.append(this.details, this.side, this.problem);
+		this.side.addEventListener("click", () => {
+			if (!this.control) this.details.open = !this.details.open;
+		});
+		this.paint();
 	}
-	row.append(head, body);
-	return row;
-}
-var words = (group, setting) => [
-	group.title,
-	setting.title,
-	setting.summary,
-	setting.key,
-	setting.valueLabel
-].join(" ").toLowerCase();
+	matches(words) {
+		const { title, summary, key, valueLabel } = this.setting;
+		const text = [
+			this.group.title,
+			title,
+			summary,
+			key,
+			valueLabel
+		].join(" ").toLowerCase();
+		return words.every((word) => text.includes(word));
+	}
+	get key() {
+		return this.setting.key;
+	}
+	/** The setting as it is now, and who changes it here. Controls stay, so focus does too. */
+	update(setting, editor) {
+		this.setting = setting;
+		this.editor = editor;
+		if (!this.saving) this.paint();
+	}
+	paint() {
+		const { setting } = this;
+		this.node.dataset.editable = String(Boolean(this.editor));
+		if (this.editor) {
+			if (!this.control) {
+				this.control = settingControl(setting, {
+					labelledBy: this.title.id,
+					save: (value) => void this.save(value),
+					reveal: () => {
+						this.details.open = true;
+					}
+				});
+				this.side.replaceChildren(this.control.node, this.status);
+				if (this.control.extra) this.facts.after(this.control.extra);
+			}
+			this.control.update(setting);
+		} else {
+			this.control?.extra?.remove();
+			this.control = void 0;
+			this.side.replaceChildren(valueText(setting), this.status);
+		}
+		if (!this.timer) this.rest();
+		this.describe();
+	}
+	/** The quiet state of the line under the control. It is always there, so no row moves. */
+	rest() {
+		this.timer = void 0;
+		delete this.status.dataset.state;
+		this.status.textContent = this.setting.changed && !this.setting.invalid ? `Default ${this.setting.defaultLabel}` : "";
+	}
+	describe() {
+		const { setting } = this;
+		this.back.replaceChildren();
+		const lines = [];
+		const line = (text, tone) => {
+			const node = element$1("p", "tmt-settings-help", text);
+			if (tone) node.dataset.tone = tone;
+			lines.push(node);
+		};
+		if (setting.invalid) line("The settings file holds a value that TMT does not accept, so the default is used.", "blocked");
+		if (setting.inactive) line(setting.inactive, "waiting");
+		line(`Default ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
+		if (setting.caution) line(setting.caution);
+		if (this.control) {
+			if (setting.changed || setting.invalid) {
+				const back = element$1("button", `${browserUiClasses.action} tmt-settings-default`, `Back to default (${setting.defaultLabel})`);
+				back.type = "button";
+				back.addEventListener("click", () => {
+					this.control?.focus();
+					this.save(null);
+				});
+				this.back.append(back);
+			}
+			this.facts.replaceChildren(...lines);
+			return;
+		}
+		if (setting.reason) line(setting.reason);
+		else if (this.node.dataset.elsewhere === "true") line("Change it on the Ops board or in a terminal.");
+		if (setting.command) lines.push(commandCopy(setting.command));
+		else if (setting.filePath) {
+			const place = element$1("p", "tmt-settings-help");
+			notAvailable(place, `Change \`${setting.filePath}\` in the file that \`tmt config show\` names.`);
+			lines.push(place);
+		}
+		this.facts.replaceChildren(...lines);
+	}
+	async save(value) {
+		if (!this.editor || this.saving) return;
+		this.saving = true;
+		clearTimeout(this.timer);
+		this.problem.hidden = true;
+		this.node.setAttribute("aria-busy", "true");
+		this.status.dataset.state = "saving";
+		this.status.textContent = "Saving…";
+		const { editor, setting } = this;
+		const problem = await editor.save(setting, value);
+		this.saving = false;
+		this.node.removeAttribute("aria-busy");
+		if (problem) {
+			this.timer = void 0;
+			this.status.dataset.state = "failed";
+			this.status.textContent = "Not saved";
+			this.problem.textContent = problem;
+			this.problem.hidden = false;
+			this.control?.update(this.setting);
+			this.describe();
+			return;
+		}
+		this.status.dataset.state = "saved";
+		this.status.textContent = "Saved";
+		this.timer = setTimeout(() => this.rest(), SAVED_MS);
+		this.control?.settle();
+		this.paint();
+		editor.announce(`${this.setting.title}: ${this.setting.valueLabel}. Saved.`);
+	}
+};
 function unavailableCard(reason) {
 	const card = settingsCard("TMT settings", "tmt-settings-core-title");
 	const warning = settingsNotice("The settings of this machine are not shown.", reason);
@@ -9835,23 +10222,26 @@ function unavailableCard(reason) {
 	card.append(warning);
 	return card;
 }
-function coreSettingsView(part) {
+/** `remote` asks Remote what this browser may change; without it the settings are only shown. */
+function coreSettingsView(part, remote, signal) {
 	if (part.unavailable || !part.rows.length) return [unavailableCard(part.unavailable ?? "There are no settings to show.")];
+	const top = element$1("div", "tmt-settings-find");
 	const search = element$1("div", `${browserUiClasses.searchField} tmt-settings-search`);
 	const input = element$1("input", browserUiClasses.fieldControl);
 	input.type = "search";
 	input.placeholder = "Find a setting";
 	input.setAttribute("aria-label", "Find a setting");
 	search.append(createIcon("search"), input);
+	const access = element$1("p", "tmt-settings-help tmt-settings-access");
+	top.append(search, access);
 	const none = element$1("p", "tmt-settings-help tmt-settings-none", "No setting matches.");
 	none.setAttribute("role", "status");
 	none.hidden = true;
+	const live = element$1("span", browserUiClasses.visuallyHidden);
+	live.setAttribute("role", "status");
 	const groups = part.rows.map((group) => {
 		const id = `tmt-settings-group-${group.id}`;
-		const rows = group.settings.map((setting) => ({
-			node: settingRow(setting),
-			text: words(group, setting)
-		}));
+		const rows = group.settings.map((setting) => new SettingRow(group, setting));
 		if (!group.advanced) {
 			const card = settingsCard(group.title, id);
 			card.append(...rows.map(({ node }) => node));
@@ -9863,13 +10253,66 @@ function coreSettingsView(part) {
 		}
 		const fold = element$1("details", `${browserUiClasses.card} tmt-settings-card tmt-settings-advanced`);
 		const title = element$1("summary", browserUiClasses.cardTitle);
-		title.append(element$1("span", void 0, group.title), element$1("span", "tmt-settings-fact", `${rows.length} settings that few people change`), chevron());
+		title.append(element$1("span", void 0, group.title), element$1("span", "tmt-settings-fact", `${rows.length} settings that few people change`));
 		fold.append(title, ...rows.map(({ node }) => node));
 		return {
 			card: fold,
 			rows,
 			fold
 		};
+	});
+	let writable = [];
+	const show = (rows) => {
+		const now = new Map(rows.flatMap(({ settings }) => settings).map((each) => [each.key, each]));
+		for (const row of groups.flatMap(({ rows }) => rows)) {
+			const setting = now.get(row.key);
+			if (!setting) continue;
+			row.node.dataset.elsewhere = String(writable.length > 0);
+			row.update(setting, writable.includes(row.key) ? editor : void 0);
+		}
+	};
+	const editor = {
+		announce: (text) => {
+			live.textContent = text;
+		},
+		async save(setting, value) {
+			const result = await remote.set({
+				key: setting.key,
+				seen: setting.value,
+				value
+			});
+			if (signal?.aborted) return void 0;
+			if (result.state === "saved") return void show(result.groups);
+			if (result.state === "stale") {
+				show(result.groups);
+				return STALE;
+			}
+			if (result.state === "refused") return REFUSED[result.reason];
+			try {
+				const view = await remote.show();
+				({writable} = view);
+				show(view.groups);
+				const held = view.groups.flatMap(({ settings }) => settings).find(({ key }) => key === setting.key);
+				const wanted = value ?? setting.default;
+				return held?.value === wanted ? void 0 : "No answer arrived. This is the value now.";
+			} catch {
+				return UNKNOWN;
+			}
+		}
+	};
+	remote?.show().then((view) => {
+		if (signal?.aborted) return;
+		({writable} = view);
+		show(view.groups);
+		if (view.readOnlyReason === null) {
+			access.textContent = "A change is saved at once.";
+			return;
+		}
+		const how = element$1("a", "tmt-settings-link", "Choose this browser");
+		how.href = "/remote/settings";
+		access.replaceChildren("Only the browser that you chose as owner browser can change these. ", how);
+	}).catch(() => {
+		if (!signal?.aborted) access.textContent = "These are only shown: this browser could not ask to change them.";
 	});
 	let unfolded = false;
 	let searching = false;
@@ -9878,9 +10321,9 @@ function coreSettingsView(part) {
 		let found = 0;
 		for (const { card, rows, fold } of groups) {
 			let shown = 0;
-			for (const { node, text } of rows) {
-				node.hidden = !query.every((word) => text.includes(word));
-				if (!node.hidden) shown += 1;
+			for (const row of rows) {
+				row.node.hidden = !row.matches(query);
+				if (!row.node.hidden) shown += 1;
 			}
 			card.hidden = shown === 0;
 			found += shown;
@@ -9896,9 +10339,10 @@ function coreSettingsView(part) {
 		none.hidden = found > 0;
 	});
 	return [
-		search,
+		top,
 		none,
-		...groups.map(({ card }) => card)
+		...groups.map(({ card }) => card),
+		live
 	];
 }
 //#endregion
@@ -10388,7 +10832,7 @@ function generalView(appearance, core) {
 	return [grid];
 }
 /** The page in its route; everything it starts ends on the route's `shell.signal`. */
-function tmtSettingsPage(shell, source = settingsSource) {
+function tmtSettingsPage(shell, source = settingsSource, remote = shell.session && coreSettings(shell.session, shell.forgetSession)) {
 	const main = document.getElementById("tmt-settings-section");
 	const note = document.getElementById("tmt-settings-note");
 	if (!main || !note || shell.signal.aborted) return;
@@ -10419,7 +10863,7 @@ function tmtSettingsPage(shell, source = settingsSource) {
 		if (!settings) return [pageLoading()];
 		if (section === "general") {
 			appearance ??= appearanceCard(shell.signal);
-			core ??= coreSettingsView(settings.general);
+			core ??= coreSettingsView(settings.general, remote, shell.signal);
 			return generalView(appearance, core);
 		}
 		if (section === "identities") return identitiesView(settings);
