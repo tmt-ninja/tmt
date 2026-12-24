@@ -1774,6 +1774,30 @@ function MentionPopover({
 }) {
   const element = useRef<HTMLDivElement>(null);
   const { side, room } = useMenuSide(element);
+  // Above the caret the bottom edge is fixed. Let late matches scroll inside the
+  // opening height so adding a row cannot lift the choices already on screen.
+  useLayoutEffect(() => {
+    const list = element.current?.querySelector<HTMLElement>('[role=listbox]');
+    if (
+      side !== 'above' ||
+      mention.pendingQuery === undefined ||
+      !list?.querySelector('[role=option]')
+    )
+      return;
+    list.style.maxHeight = `${list.getBoundingClientRect().height}px`;
+    return () => {
+      list.style.maxHeight = '';
+    };
+  }, [side, mention.pendingQuery]);
+  useLayoutEffect(() => {
+    const list = element.current?.querySelector<HTMLElement>('[role=listbox]');
+    const selected = list?.querySelector<HTMLElement>('[aria-selected=true]');
+    if (!list || !selected) return;
+    const row = selected.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    if (row.bottom > box.bottom) list.scrollTop += row.bottom - box.bottom;
+    else if (row.top < box.top) list.scrollTop -= box.top - row.top;
+  }, [mention.active]);
   const rowId = (entry: string) => `block-mention-${entry.replace(/[^A-Za-z0-9-]/g, '-')}`;
   const row = (entry: MentionMenu['entries'][number]) => (
     <BlockMenuItem
@@ -1792,9 +1816,11 @@ function MentionPopover({
       {entry.label}
     </BlockMenuItem>
   );
-  // This page's rows, then the other pages as their own group under a quiet heading (#6208).
-  const here = mention.entries.filter((entry) => entry.mark !== 'page');
+  // Preserve keyboard order. A late directory answer can follow the other pages.
+  const firstPage = mention.entries.findIndex((entry) => entry.mark === 'page');
+  const here = firstPage < 0 ? mention.entries : mention.entries.slice(0, firstPage);
   const pages = mention.entries.filter((entry) => entry.mark === 'page');
+  const late = firstPage < 0 ? [] : mention.entries.slice(firstPage + pages.length);
   const active = mention.entries.find((entry) => entry.id === mention.active)?.mark;
   return (
     <div
@@ -1819,6 +1845,8 @@ function MentionPopover({
             </div>
           </>
         )}
+        {late.length > 0 && <BlockMenuSeparator />}
+        {late.map(row)}
         {mention.reading ? (
           <BlockMenuEmpty>{strings.blockMention.reading}</BlockMenuEmpty>
         ) : (

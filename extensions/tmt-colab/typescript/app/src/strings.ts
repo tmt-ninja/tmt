@@ -1382,6 +1382,8 @@ export const text = {
   mountedNote: 'Connected through your paired Remote session.',
   registering: 'Opening your paired space…',
   registrationFailed: 'Could not open this paired space. Reload to retry.',
+  registrationRetry:
+    'Could not open this paired space. This device may have made too many requests. Keep this tab open. Colab will try again in one minute.',
   deviceKeysLost:
     'This browser did not keep the key of this device, so it can no longer open your pages. Your pages are safe.',
   deviceKeysRemove: 'On the machine that runs Remote, first remove this device:',

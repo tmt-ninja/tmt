@@ -745,6 +745,31 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Document tabs
 
+### QA-067 Switch pages without exhausting the device's call budget
+
+- **Kind:** performance
+- **Severity:** high
+- **Steps:**
+  1. In one paired browser window, open two block pages and two HTML pages as Colab tabs. Include
+     a page with 600 blocks and an HTML page using the built-in design system.
+  2. Switch tabs once a second for a minute, then three times a second for a minute. Repeat with
+     two windows on the same device. Count signed calls to `/append` across both windows.
+  3. Open another page by its address. Start an agent, open Agents, stop the agent and choose
+     Recheck status.
+  4. Focus a text block. Type @ while the directory answer is held for 500 ms. Observe the first
+     highlighted row and the blocks below it, release the answer and press Enter. Repeat with a
+     query that matches only a name in the delayed answer. Leave the query unchanged.
+  5. In an isolated test device, exhaust the call budget and open another page. Leave it open.
+- **Expected:** Switching stays below 120 calls per minute. Agents shows the running agent and
+  Recheck shows it offline. The directory answer moves no visible rows and Enter inserts the
+  highlighted choice. A late matching name can be picked without typing again.
+  At exhaustion the page explains the possible limit and opens by
+  itself after one minute. A second refusal offers Reload without further automatic attempts.
+- **Automated by:** `acceptance/agent-status.spec.ts` covers switching and agent changes.
+  `e2e/structured-page.spec.ts` covers late mention answers and the saved choice.
+  `e2e/mounted.spec.ts` covers delayed recovery and repeated refusal.
+- **Origin:** #9123
+
 ### QA-050 Switch between tabs while pages load slowly
 
 - **Kind:** functional

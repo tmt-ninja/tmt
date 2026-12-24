@@ -1,6 +1,7 @@
 import {
   type ClipboardEvent,
   type KeyboardEvent,
+  use,
   useCallback,
   useEffect,
   useMemo,
@@ -106,7 +107,7 @@ import {
   AttachmentUploadError,
   type StoredAttachment,
 } from './attachment-service.js';
-import { type DirectorySource, useAgentDirectory } from './agent-directory.js';
+import { AgentPresentation, type DirectorySource, useAgentDirectory } from './agent-directory.js';
 import { AttachmentReadError } from './attachments.js';
 import {
   BlockFileRefused,
@@ -173,6 +174,8 @@ export interface MentionMenu {
   entries: MentionEntry[];
   /** The active entry's id. */
   active?: string;
+  /** A query opened while waiting for the directory. */
+  pendingQuery?: string;
   /** Another page's blocks are being read (#6208). */
   reading?: boolean;
 }
@@ -768,20 +771,26 @@ export function useBlockEditing(
     query: string;
     topic?: true;
     active?: string;
+    initialAgents?: readonly string[];
   }>();
   const mentionRef = useRef(mentionAt);
   mentionRef.current = mentionAt;
-  // Only the open menu shows the agents, so their list draws the page only then.
-  const { directory } = useAgentDirectory(agentSource, !!mentionAt);
+  // Only a text caret needs the directory. Subscribing an idle document to the
+  // page's presentation would redraw every block as the surrounding page loads.
+  const caretSource = editing && !editing.column ? agentSource : undefined;
+  const { directory } = useAgentDirectory(caretSource);
+  const candidates =
+    directory.state === 'ready'
+      ? directory.agents
+      : caretSource
+        ? use(AgentPresentation)
+        : undefined;
   const agents = useMemo(
-    () => [
-      ...(creator ? [creator] : []),
-      ...(directory.state === 'ready' ? directory.agents.map((agent) => agent.agentName) : []),
-    ],
-    [creator, directory],
+    () => [...(creator ? [creator] : []), ...(candidates?.map((agent) => agent.agentName) ?? [])],
+    [creator, candidates],
   );
-  const agentsRef = useRef(agents);
-  agentsRef.current = agents;
+  const pendingAgents = useRef<readonly string[] | undefined>(undefined);
+  pendingAgents.current = caretSource && directory.state === 'loading' ? agents : undefined;
   /** The other pages in the @ menu (#6208): the list, or the page opened in it. Every read takes the
    * menu's signal, so closing the menu ends it; the list is read once per menu. */
   const [other, setOther] = useState<MentionPagesState>();
@@ -1347,10 +1356,13 @@ export function useBlockEditing(
       // An @ at a word's start opens the @ menu in a block that takes marks; what follows filters it.
       const block = treeRef.current.get(id);
       const found = block && !current.cell && richType(block.type) ? mentionQuery(text, at) : null;
+      // Only an outstanding read needs to preserve the order seen at this keystroke.
+      const initialAgents = pendingAgents.current;
       setMentionAt((now) =>
         found
           ? {
               id,
+              initialAgents,
               ...found,
               ...(now?.id === id && now.from === found.from && { active: now.active }),
             }
@@ -2290,14 +2302,8 @@ export function useBlockEditing(
     [files, flush, guest, notice, out, selection?.focus],
   );
 
-  /** The @ menu's rows now, for the block it is open in. */
-  const mentionRows = useCallback(
-    (at: NonNullable<typeof mentionAt>) =>
-      at.topic
-        ? topicMentionEntries(treeRef.current, at.query)
-        : mentionEntries(treeRef.current, agentsRef.current, at.query, at.id, otherRef.current),
-    [],
-  );
+  // Keys and pointer actions use exactly the rows the menu displays.
+  const mentionRows = useRef<readonly MentionEntry[]>([]);
   /** The @ menu's choice (#6203): the @ and what followed it become the chip text and a space, and
    * the chip text takes the `agent` or `block` mark, in one batch with the typing. */
   const pickMention = useCallback(
@@ -2305,7 +2311,7 @@ export function useBlockEditing(
       const current = sync.current;
       const at = mentionRef.current;
       if (!current || at?.id !== current.id) return;
-      const entry = mentionRows(at).find((row) => row.id === entryId);
+      const entry = mentionRows.current.find((row) => row.id === entryId);
       if (!entry) return;
       // Another page opens in the menu, or the menu goes back to the list (#6208).
       if (entry.mark === 'page' || entry.mark === 'retry') {
@@ -2329,7 +2335,7 @@ export function useBlockEditing(
       open(current, to + 1);
       void format(current, { from: at.from, to }, entry.mark as 'agent' | 'block', entry.value);
     },
-    [mentionRows, open, format, openPage, closePage],
+    [open, format, openPage, closePage],
   );
 
   /** A key in the focused block; true when the block took it. */
@@ -2374,7 +2380,7 @@ export function useBlockEditing(
       current.typed(text);
       const mention = mentionRef.current?.id === id ? mentionRef.current : undefined;
       if (mention) {
-        const rows = mentionRows(mention);
+        const rows = mentionRows.current;
         const ids = rows.map((entry) => entry.id);
         const active = activeMention(rows, mention.active);
         if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) && ids.length) {
@@ -2527,7 +2533,6 @@ export function useBlockEditing(
       convertStart,
       linkTyped,
       markdownTyped,
-      mentionRows,
       pickMention,
       closePage,
       walk,
@@ -3281,11 +3286,22 @@ export function useBlockEditing(
     if (!mentionAt || editing?.id !== mentionAt.id) return undefined;
     const entries = mentionAt.topic
       ? topicMentionEntries(tree, mentionAt.query)
-      : mentionEntries(tree, agents, mentionAt.query, mentionAt.id, other);
+      : mentionEntries(tree, agents, mentionAt.query, mentionAt.id, other, mentionAt.initialAgents);
     const active = activeMention(entries, mentionAt.active);
     const reading = !mentionAt.topic && other && 'open' in other && other.state === 'loading';
-    return { id: mentionAt.id, entries, ...(active && { active }), ...(reading && { reading }) };
+    const pendingQuery =
+      mentionAt.initialAgents && !mentionAt.topic && !(other && 'open' in other)
+        ? mentionAt.query
+        : undefined;
+    return {
+      id: mentionAt.id,
+      entries,
+      pendingQuery,
+      ...(active && { active }),
+      ...(reading && { reading }),
+    };
   }, [mentionAt, editing?.id, tree, agents, other]);
+  mentionRows.current = mention?.entries ?? [];
   const hoverMention = useCallback((entry: string) => {
     setMentionAt((at) => (at ? { ...at, active: entry } : at));
   }, []);

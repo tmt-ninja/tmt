@@ -37,6 +37,7 @@ export function MountedView({ runtime }: { runtime: MountedRuntime }) {
         <>
           <MountedNotice
             state={snapshot.state}
+            retrying={snapshot.state === 'failed' && snapshot.retrying}
             limit={snapshot.state === 'failed' ? snapshot.limit : undefined}
             keys={snapshot.state === 'failed' ? snapshot.keys : undefined}
           />
@@ -52,12 +53,14 @@ export function MountedNotice({
   state,
   limit,
   keys,
+  retrying,
 }: {
   state: 'loading' | 'failed' | 'ready';
   /** Why a failed open was refused, when the device is at its Remote session limit. */
   limit?: SessionLimitError;
   /** This browser does not have the device's keys; a reload cannot help. */
   keys?: DeviceKeyError;
+  retrying?: boolean;
 }) {
   const title = state !== 'failed' ? text.registering : limit ? text.sessionLimitTitle : text.error;
   // Inside the TMT web app the shell's bar already names Colab while it opens, and a quick open
@@ -98,7 +101,7 @@ export function MountedNotice({
             ) : keys ? (
               <DeviceKeyBody error={keys} />
             ) : (
-              <p>{text.registrationFailed}</p>
+              <p>{retrying ? text.registrationRetry : text.registrationFailed}</p>
             ))}
         </NoticeCard>
       </main>
