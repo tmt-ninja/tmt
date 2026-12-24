@@ -880,19 +880,16 @@ for (const width of [1440, 390])
         const slot = page.locator('[data-inline-slot]');
         await expect(slot).toHaveCount(1);
         await expect(slot).toBeVisible();
-        const frame = page.locator('iframe').first();
-        // At the top of the page, and what follows starts below the card.
-        await expect
-          .poll(async () => (await slot.boundingBox())!.y - (await frame.boundingBox())!.y)
-          .toBeGreaterThanOrEqual(0);
-        if (after)
-          await expect
-            .poll(async () => {
-              const card = (await slot.boundingBox())!;
-              const next = (await frame.contentFrame().locator('#after-question').boundingBox())!;
-              return next.y - (card.y + card.height);
-            })
-            .toBeGreaterThanOrEqual(0);
+        const frame = page.locator('#ask-page-fixture iframe');
+        // At the top of the page, and what follows starts below the card. The
+        // frame has no box for a moment while it takes the new source.
+        await expect(async () => {
+          const card = (await slot.boundingBox())!;
+          expect(card.y).toBeGreaterThanOrEqual((await frame.boundingBox())!.y);
+          if (!after) return;
+          const next = (await frame.contentFrame().locator('#after-question').boundingBox())!;
+          expect(next.y).toBeGreaterThanOrEqual(card.y + card.height);
+        }).toPass({ timeout: 10_000 });
       }
       await page.getByLabel('Keep it', { exact: true }).check();
       await page.getByRole('button', { name: /^Send/ }).first().click();
