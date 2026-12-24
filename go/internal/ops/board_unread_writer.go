@@ -478,8 +478,8 @@ func (a *boardApp) unreadDrawn() {
 		return
 	}
 	if pane, ok := a.focusedPane(); !ok || pane != PaneReplies {
-		// Leaving the reader closes the conversation: opening it again is
-		// the explicit retry that "Reopen the conversation" promises.
+		// Leaving the reader closes the conversation: opening it again
+		// admits its answers again.
 		a.unread.displayed = nil
 		return
 	}

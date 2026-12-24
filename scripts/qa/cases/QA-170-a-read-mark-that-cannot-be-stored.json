@@ -17,7 +17,7 @@
     "End the trouble. After a jump or a quit, open the board again."
   ],
   "expect": [
-    "The board comes back, or the member's agent runs, or the shell comes back with exit code 0.",
+    "The new board starts and shows the squads when the trouble is over, or the member's agent runs, or the shell comes back with exit code 0.",
     "No error and no internal words in the shell.",
     "The read mark is stored without a new action of the person.",
     "An answer that comes later is unread."
@@ -27,9 +27,14 @@
   ],
   "control": "While the trouble lasts, the store still has the answer as unread.",
   "proof": {
-    "fails_on": [],
-    "passes_on": [],
-    "by": "tui-claude-20"
+    "fails_on": [
+      "ops 0.1.0-alpha.459",
+      "ops 0.1.0-alpha.465"
+    ],
+    "passes_on": [
+      "#9130"
+    ],
+    "by": "tui-claude-20, 1 run of each variant on macOS"
   },
   "needs": {
     "platform": [

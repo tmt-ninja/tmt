@@ -29,6 +29,14 @@ def unread(w):
         WHERE i.name = 'qa-person' AND a.attention_revision > max(a.attention_acknowledged_revision, coalesce(t.acknowledged_through, 0))''')[0][0]
 
 
+def answered(w, question):
+    """The person asks and the member answers, with the command that its message names."""
+    w.must('talk', 'worker', question, '--detach', '--identity', 'qa-person')
+    turn = until('the question', lambda: next((t['text'] for t in w.turns() if question in t['text']), None))
+    request, receipt = re.search(r'tmt reply (\S+) --receipt (\S+)', turn).groups()
+    w.must('reply', request, '--receipt', receipt, '--message', 'an answer 回答')
+
+
 def reached(what, ready, seconds):
     try:
         return bool(until(what, ready, seconds, Failed))
@@ -38,8 +46,8 @@ def reached(what, ready, seconds):
 
 def resume_here(board):
     """Ends the board for the member's command, as a person does: Session in Actions, Resume here, Continue."""
-    column, row = board.find('worker')
-    board.clicked(column + 1, row, button=2)
+    row, line = next((n, line) for n, line in enumerate(board.lines(), 1) if 'worker' in line.split('│')[0])
+    board.clicked(line.index('worker') + 1, row, button=2)
     board.wait('Enter runs')
     for _ in range(60):
         if re.search('› *Member session', board.text()):
@@ -63,10 +71,10 @@ def case_of(trouble, end):
         with open(shim, 'w') as program:
             program.write(SILENT.format(tmt=w.bin + '/tmt', root=w.root))
         os.chmod(shim, 0o755)
-        w.must('talk', 'worker', 'a question 問題', '--detach')
+        answered(w, 'a question 問題')
         until('the answer', lambda: unread(w) == 1)
         if end == 'jump':
-            w.must('stop', 'worker')
+            until('the member to stop', lambda: w.tmt('stop', 'worker')[0] == 0)  # Not while its last turn is being recorded.
             until('the end of the agent', lambda: not w.agents())
         if trouble == 'silent':
             w.env['TMT_EXECUTABLE'] = shim
@@ -90,7 +98,8 @@ def case_of(trouble, end):
         before = len(board.raw)
         if end == 'reload':
             w.touch_ops()
-            done = reached('the reload', lambda: 'Board reloaded' in board.text() or board.ended, 30)
+            # The new program draws. It loads the squads only when the store is free again.
+            done = reached('the reload', lambda: b'\x1b[?1049h' in bytes(board.raw[before:]), 30)
         elif end == 'jump':
             resume_here(board)
             done = reached('the command of the member', lambda: b'\x1b[?1049l' in bytes(board.raw[before:]), 20)
@@ -105,7 +114,8 @@ def case_of(trouble, end):
         said = bytes(board.raw[before:]).decode('utf-8', 'replace').split('\x1b[?1049l')[-1]
         w.check(done, f'the board does it: {end}', board.text()[-900:])
         if end == 'reload':
-            w.check(not board.ended, 'the board comes back', said[-900:])
+            back = reached('the board', lambda: 'Board reloaded' in board.text(), 25)
+            w.check(back and not board.ended, 'the board comes back when the trouble is over', board.text()[-900:])
         elif end == 'jump':
             w.check(reached('the agent', lambda: w.agents(), 25), 'the agent of the member runs in this terminal', said[-900:])
         else:
@@ -116,7 +126,7 @@ def case_of(trouble, end):
         if end != 'reload':
             Board(w, 'worker')
         w.check(reached('the read mark', lambda: unread(w) == 0, 25), 'the read mark is stored afterwards, without a new action', unread(w))
-        w.must('talk', 'worker', 'a later question 後來', '--detach')
+        answered(w, 'a later question 後來')
         w.check(reached('the later answer', lambda: unread(w) == 1, 20), 'an answer that comes later is unread', unread(w))
     return case
 

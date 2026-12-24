@@ -36,6 +36,8 @@ type marksWorld struct {
 	output chan []byte
 	ended  chan error
 	board  *exec.Cmd
+	// pressed is the last key or upgrade, gone the end that it asked for.
+	pressed, gone time.Time
 }
 
 func newMarksWorld(t *testing.T) *marksWorld {
@@ -185,6 +187,7 @@ func (w *marksWorld) press(keys string) {
 
 func (w *marksWorld) write(keys string) {
 	w.t.Helper()
+	w.pressed = time.Now()
 	if _, err := w.master.Write([]byte(keys)); err != nil {
 		w.t.Fatal(err)
 	}
@@ -247,7 +250,21 @@ func (w *marksWorld) jump() {
 	w.until("the review", func() bool { return w.shows("The board closes here") })
 	w.press("\x1b[F")
 	w.until("Continue", func() bool { return w.shows("› Close board and continue") })
+	w.inFlight()
 	w.press("\r")
+}
+
+// inFlight waits, when Core hangs, for a write that began just now. It has
+// nearly all of its 5 s left, so an end that waited for it would show.
+func (w *marksWorld) inFlight() {
+	w.t.Helper()
+	if mode, _ := os.ReadFile(filepath.Join(w.root, "ack")); string(mode) != "hang" {
+		return
+	}
+	w.until("a write in flight", func() bool {
+		asked, err := os.Stat(filepath.Join(w.root, "asked"))
+		return err == nil && time.Since(asked.ModTime()) < time.Second
+	})
 }
 
 // exit is the status of the process and what it wrote after the board.
@@ -258,7 +275,7 @@ func (w *marksWorld) exit() (int, string) {
 	w.until("end of the board", func() bool {
 		select {
 		case err = <-w.ended:
-			done = true
+			done, w.gone = true, time.Now()
 		default:
 		}
 		return done
@@ -277,6 +294,7 @@ func (w *marksWorld) reload() {
 	if err := os.MkdirAll(w.cache("reload"), 0o700); err != nil {
 		w.t.Fatal(err)
 	}
+	w.pressed = time.Now()
 	if err := os.WriteFile(w.cache("reload", "request"), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 0o600); err != nil {
 		w.t.Fatal(err)
 	}
@@ -296,21 +314,24 @@ func TestAFailedReadMarkStopsNoEndOfABoardAndTheNextBoardWritesIt(t *testing.T) 
 				if w.shows("Unread update failed") || w.shows("API_UNAVAILABLE") {
 					t.Errorf("the board reports it:\n%s", w.text())
 				}
+				limit := 2500 * time.Millisecond
 				switch end {
 				case "reload":
+					limit += time.Second // The board looks for an upgrade once a second.
+					w.inFlight()
 					w.reload()
 					w.until("reload", func() bool { return bytes.Count(w.seen, []byte("\x1b[?1049h")) == 2 && w.shows("▾ product") })
+					w.gone = time.Now()
 				case "jump":
 					w.jump()
 				default:
+					w.inFlight()
 					w.press("q")
 				}
 				if end != "reload" {
-					asked := time.Now()
 					if code, after := w.exit(); code != 0 || strings.TrimSpace(after) != "" {
 						t.Fatalf("exit %d, and the shell shows %q", code, after)
 					}
-					t.Logf("%s after the last key, with 200 ms for late output", time.Since(asked))
 					if w.has("jumped") != (end == "jump") {
 						t.Fatalf("the member's command ran: %v", w.has("jumped"))
 					}
@@ -318,6 +339,10 @@ func TestAFailedReadMarkStopsNoEndOfABoardAndTheNextBoardWritesIt(t *testing.T) 
 					w.open()
 				} else {
 					w.core("ok")
+				}
+				t.Logf("%s, Core %ss: %s from the key or the upgrade to the end", end, mode, w.gone.Sub(w.pressed))
+				if took := w.gone.Sub(w.pressed); took > limit {
+					t.Errorf("the end took %s: it waited for the write in flight", took)
 				}
 				w.until("the next board's read mark", func() bool { return w.has("read") })
 				w.press("q")
