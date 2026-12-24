@@ -50,10 +50,11 @@ func (c *command) shareService(ctx context.Context, args []string) (known bool, 
 
 // sharing is what the serve answers about a page.
 type sharing struct {
-	Share   sharingView `json:"share"`
-	Address string      `json:"address"`
-	URL     string      `json:"url"`
-	Saved   string      `json:"saved"`
+	Share    sharingView `json:"share"`
+	Address  string      `json:"address"`
+	URL      string      `json:"url"`
+	Saved    string      `json:"saved"`
+	Comments []string    `json:"comments"`
 }
 
 type sharingView struct {
@@ -204,13 +205,21 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 	} else if out, err = c.askSharing(ctx, id, "share.stop", object{}); err != nil {
 		return err
 	}
+	result, text := object{"pageId": id, "stopped": true}, "The page is no longer shared, and its text is here again."
+	if keep && out.Saved == "" {
+		result["keptLocal"], text = true, "The page is no longer shared, and is open again here."
+	}
 	if out.Saved != "" {
-		return c.say(object{"pageId": id, "stopped": true, "saved": out.Saved}, "The page is no longer shared. Its text did not fit into the page here, so it is in a new page: %s", out.Saved)
+		result["saved"], text = out.Saved, "The page is no longer shared. Its text did not fit into the page here, so it is in a new page: "+out.Saved
 	}
-	if keep {
-		return c.say(object{"pageId": id, "stopped": true, "keptLocal": true}, "The page is no longer shared, and is open again here.")
+	if len(out.Comments) > 0 {
+		result["comments"] = out.Comments
+		text += " The comments did not fit beside the text and are in a page of their own: " + strings.Join(out.Comments, ", ")
 	}
-	return c.say(object{"pageId": id, "stopped": true}, "The page is no longer shared, and its text is here again.")
+	if !keep {
+		text += "\nBlocks that were deleted while it was shared are gone and cannot be restored."
+	}
+	return c.say(result, "%s", text)
 }
 
 // keepLocal gives up the shared text of a page whose service is gone. It is not
