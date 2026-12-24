@@ -50,7 +50,9 @@ func TestJobWriteAdmitsUserLeadAndOwner(t *testing.T) {
 	requireJobWrite(t, store, owner, job.ID, &alone, "", "")
 	moved := alone
 	moved.OwnerID = new(bindingOtherID)
-	requireJobWrite(t, store, owner, job.ID, &moved, "ORCH_JOB_NOT_PERMITTED", "its owner Bob")
+	requireJobWrite(t, store, owner, job.ID, &moved, "ORCH_JOB_NOT_PERMITTED", "only the user can give this job another owner")
+	requireJobWrite(t, store, peer, job.ID, &moved, "ORCH_JOB_NOT_PERMITTED", "only the user can give this job another owner")
+	requireJobWrite(t, store, nil, job.ID, &moved, "ORCH_SENDER_UNKNOWN", "cannot tell which agent")
 	requireJobWrite(t, store, user, job.ID, &moved, "", "")
 
 	room := putRoomFixture(t, store, testRoomID, core.RoomWrite{Name: "squad-product", MemberIDs: []core.IdentityID{bindingOwnerID, bindingOtherID}})
@@ -69,6 +71,9 @@ func TestJobWriteAdmitsUserLeadAndOwner(t *testing.T) {
 	})
 	squad.Message = "by the lead"
 	requireJobWrite(t, store, peer, job.ID, &squad, "", "")
+	handed := squad
+	handed.OwnerID = new(bindingOtherID)
+	requireJobWrite(t, store, owner, job.ID, &handed, "ORCH_JOB_NOT_PERMITTED", "only the lead Bob or the user can do this in product")
 	putRoomFixture(t, store, testRoomID, core.RoomWrite{Name: room.Name, ExpectedRevision: room.Revision,
 		MemberIDs: []core.IdentityID{bindingOtherID}})
 	if leads, err := store.MemberLeads(t.Context(), bindingOtherID); err != nil || len(leads) != 1 || leads[bindingOtherID] != "Bob" {
