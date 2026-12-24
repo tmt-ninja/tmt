@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/schemacopy"
 	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 )
 
@@ -97,9 +98,9 @@ func checkVersion(ctx context.Context, reader rowReader, path string) (uint32, e
 		}
 	}
 	fault := &SchemaError{Version: version}
-	for _, backup := range schemaBackups(path) {
-		if backup.version <= SchemaVersion {
-			fault.Backup = filepath.Join(filepath.Dir(path), backup.name)
+	for _, backup := range schemacopy.List(path) {
+		if backup.Version <= SchemaVersion {
+			fault.Backup = filepath.Join(filepath.Dir(path), backup.Name)
 			break
 		}
 	}

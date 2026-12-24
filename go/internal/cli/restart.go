@@ -190,7 +190,7 @@ func (app application) openRestartStore(ctx context.Context, root home.Root) (ap
 	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
-		return app, nil, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
+		return app, nil, updateFailure(err, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1))
 	}
 	app.store = store
 	return app, func() { _ = store.Close() }, nil

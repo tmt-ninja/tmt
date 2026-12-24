@@ -149,7 +149,7 @@ func (app application) runService(ctx context.Context, root home.Root, inv invoc
 		case errors.Is(err, tick.ErrServiceRecord):
 			code, message = "SERVICE_RECORD_DAMAGED", err.Error()
 		}
-		return publish(stdout, stderr, bindingFailure(code, message, 1), inv.json)
+		return publish(stdout, stderr, updateFailure(err, bindingFailure(code, message, 1)), inv.json)
 	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {

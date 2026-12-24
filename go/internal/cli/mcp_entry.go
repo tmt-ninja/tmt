@@ -31,7 +31,7 @@ func (app application) runMCP(ctx context.Context, root home.Root, inv invocatio
 	selector := inv.options["identity"]
 	store, err := storage.Open(ctx, root)
 	if err != nil {
-		return publish(stdout, stderr, mcpUnavailable(), false)
+		return publish(stdout, stderr, updateFailure(err, mcpUnavailable()), false)
 	}
 	identity, failure := readMCPIdentity(ctx, store, selector, false)
 	closeErr := store.Close()
@@ -90,7 +90,7 @@ func readMCPIdentity(ctx context.Context, store ports.Store, selector string, pi
 func (app application) callMCPTool(ctx context.Context, root home.Root, pinned core.IdentityID, tool mcp.ToolCall) (report output.Report) {
 	store, err := storage.Open(ctx, root)
 	if err != nil {
-		return mcpUnavailable()
+		return updateFailure(err, mcpUnavailable())
 	}
 	defer func() {
 		if err := store.Close(); err != nil && report.ExitStatus() == 0 {

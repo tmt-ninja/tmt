@@ -107,6 +107,10 @@ func Upgrade(ctx context.Context, root home.Root) error {
 }
 
 func Open(ctx context.Context, root home.Root) (*Storage, error) {
+	return openStorage(ctx, root, sys.AvailableFilesystemBytes)
+}
+
+func openStorage(ctx context.Context, root home.Root, available func(string) (uint64, error)) (*Storage, error) {
 	storagePhase("open")
 	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return nil, errors.New("invalid tmt-go database path")
@@ -129,8 +133,8 @@ func Open(ctx context.Context, root home.Root) (*Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open storage: %w", err)
 	}
-	if err := prepareStorage(ctx, db, root.Database); err != nil {
-		cause := errors.Join(err, db.Close())
+	if err := prepareStorage(ctx, db, root.Database, available); err != nil {
+		cause := errors.Join(withWayBack(err, root.Database), db.Close())
 		if isBusy(err) {
 			return nil, &BusyError{cause: cause}
 		}
@@ -200,7 +204,7 @@ func singleConnectionPool(db *sql.DB) *sql.DB {
 	return db
 }
 
-func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
+func prepareStorage(ctx context.Context, db *sql.DB, path string, available func(string) (uint64, error)) error {
 	defer sys.HoldSuspend()()
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -215,7 +219,7 @@ func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
 		return fmt.Errorf("SQLite runtime does not provide FTS5: %w", err)
 	}
 	storagePhase("history")
-	if err := migrateThrough(ctx, conn, SchemaVersion); err != nil {
+	if err := migrateStore(ctx, conn, path, SchemaVersion, available); err != nil {
 		return err
 	}
 	if err := provisionMissingHookQueue(ctx, conn, path); err != nil {

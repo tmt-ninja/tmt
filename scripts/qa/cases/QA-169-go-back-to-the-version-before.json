@@ -1,0 +1,70 @@
+{
+  "id": "QA-169",
+  "title": "Go back to the version before an upgrade",
+  "area": "install",
+  "severity": "high",
+  "origin": [
+    9090
+  ],
+  "start": [
+    "A store that an older release made, with two members and a message. The store has an older form than the new version uses.",
+    "Own HOME and store. No provider account is used."
+  ],
+  "steps": [
+    "Install the new version and run one command.",
+    "Stop every TMT program, remove `tmt.db`, `tmt.db-wal` and `tmt.db-shm`, and copy `tmt.db.pre-v<N>.bak` to `tmt.db`.",
+    "Install the older release and run a command. Then upgrade again."
+  ],
+  "expect": [
+    "The upgrade leaves one finished copy beside the store.",
+    "The older release shows the members and the message as before the upgrade; a second upgrade works too.",
+    "Without a copy the store is not changed, and the command says so.",
+    "A version that is too old for the store names the upgrade and the copy."
+  ],
+  "symptom": [
+    "After an upgrade there is no way back: the older version says only `Could not open identity storage`."
+  ],
+  "control": "The older release shows the members and the message before the upgrade, and its store has an older form.",
+  "proof": {
+    "fails_on": [
+      "a35ff44d85"
+    ],
+    "passes_on": [
+      "the change of #9090, 3 runs each"
+    ],
+    "by": "core-opus"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "old": "a release with an older store form; the proof used alpha.894"
+  },
+  "limit_seconds": 120,
+  "run": "store_copy.py",
+  "variants": [
+    {
+      "name": "back",
+      "runs": 3,
+      "what": "there, back and there again"
+    },
+    {
+      "name": "no-copy",
+      "runs": 3,
+      "what": "the copy cannot be written"
+    },
+    {
+      "name": "refused",
+      "runs": 3,
+      "what": "the store is newer than the program"
+    }
+  ]
+}

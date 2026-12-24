@@ -819,7 +819,11 @@ func (s *requestSession) open(ctx context.Context) *Fault {
 		if storage.IsNotWritable(err) {
 			return storageNotWritable(s.root.Dir)
 		}
-		return unavailable()
+		fault := unavailable()
+		if message, ok := storage.UpdateProblem(err); ok {
+			fault.Message = message
+		}
+		return fault
 	}
 	s.store = store
 	return s.checkSchema(ctx)
