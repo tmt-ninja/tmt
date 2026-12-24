@@ -108,7 +108,12 @@ func TestResetNamesWhatItEnds(t *testing.T) {
 			h.click("▾ Session")
 			h.click("Reset terminal…")
 			runJobs(t, h.b.app, core)
-			h.shows(each.says, "worker stays, with its", "› Cancel", "Reset terminal")
+			h.shows(each.says, "worker stays,", "› Cancel", "Reset terminal")
+			if name == "shell" {
+				h.lacks("The last turn may be lost.")
+			} else {
+				h.shows("The last turn may be lost.")
+			}
 			if got := calls(); strings.Count(got, "terminal.reset") != 1 {
 				t.Fatalf("calls before the answer: %s", got)
 			}
