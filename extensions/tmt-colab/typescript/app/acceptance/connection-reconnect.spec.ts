@@ -1,5 +1,5 @@
 import { text } from '../src/strings.js';
-import { expect, test, type Locator, type Request } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { commentsRegion, discussionThread } from '../test/comments-region.js';
 import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
 import {
@@ -189,6 +189,89 @@ test('a stopped Colab shows Reconnecting while Remote is silent and resumes with
     );
     await expect(heading).toHaveText('After', { timeout: 30_000 });
     expect(navigations).toBe(0);
+  });
+});
+
+// #8716: after 50 changes the serve combines them into a checkpoint. An open page holds them one by
+// one, and once the serve came back it ended there. It loads the page once more by itself, and
+// every text typed before, while the serve was away and after is there exactly once.
+test('a page with many changes stays open over a restart and keeps every typed text', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'combined-restart');
+    const colab = (args: string[], input?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+    world.linkExtensions();
+    const created = colab(['page', 'create', '--title', 'Combined', '--no-open']);
+    const [typed, quoted] = [crypto.randomUUID(), crypto.randomUUID()];
+    const insert = (id: string, text: string) =>
+      colab(
+        ['block', 'batch', created.pageId, '--file', '-'],
+        JSON.stringify([{ op: 'insert', type: 'paragraph', id, text }]),
+      );
+    insert(typed, 'start');
+    insert(quoted, 'Quote this');
+
+    // One tab types in the page and holds a Chat draft; the other holds an open comment.
+    const writer = await openPage(door, browser, created);
+    const reader = await openPage(door, browser, created);
+    const tabs = [writer, reader];
+    const navigations: string[] = [];
+    for (const tab of tabs) {
+      await expectLive(tab);
+      tab.on('framenavigated', (frame) => {
+        if (frame === tab.mainFrame()) navigations.push(frame.url());
+      });
+    }
+    const textEnd = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
+    const block = (tab: Page, id: string) => tab.locator(`[data-block-id="${id}"]`);
+    await reader.bringToFront();
+    await block(reader, quoted).click();
+    await reader.keyboard.press(textEnd);
+    for (const _ of 'this') await reader.keyboard.press('Shift+ArrowLeft');
+    await reader.getByRole('button', { name: 'Annotate', exact: true }).click();
+    const comment = await annotationInput(
+      reader.getByRole('dialog', { name: 'Annotate selection' }),
+    );
+    await comment.fill('An open comment');
+    await writer.bringToFront();
+    await openChat(writer);
+    const chat = await annotationInput(writer.getByTestId('chat-panel'));
+    await chat.fill('A Chat draft');
+
+    for (let i = 0; i < 55; i++) insert(crypto.randomUUID(), `Change ${i}`);
+    const { usage } = colab(['page', 'read', created.pageId]);
+    expect(usage.checkpointBytes, 'the serve combined the changes').toBeGreaterThan(0);
+    for (const tab of tabs) await expect(tab.getByText('Change 54', { exact: true })).toBeVisible();
+
+    await block(writer, typed).click();
+    await writer.keyboard.press(textEnd);
+    // The serve stops right after the last key, before it can have confirmed this text.
+    await writer.keyboard.type(' before');
+    await restartColab(world, door, async () => {
+      for (const tab of tabs) await expectReconnecting(tab);
+      await writer.keyboard.type(' during');
+    });
+    for (const tab of tabs) await expectLive(tab, 30_000);
+    await writer.keyboard.type(' after');
+
+    const whole = 'start before during after';
+    for (const tab of tabs) await expect(block(tab, typed)).toHaveText(whole, { timeout: 30_000 });
+    // The exact stored text: nothing is missing and nothing is there twice.
+    const stored = () => colab(['block', 'get', created.pageId, typed]).block.base;
+    await expect.poll(stored, { timeout: 30_000 }).toBe(whole);
+    expect(await composerText(comment)).toBe('An open comment');
+    expect(await composerText(chat)).toBe('A Chat draft');
+    expect(navigations).toEqual([]);
+
+    await writer.reload();
+    await expectLive(writer);
+    await expect(block(writer, typed)).toHaveText(whole);
+    await openChat(writer);
+    await expect
+      .poll(async () => composerText(await annotationInput(writer.getByTestId('chat-panel'))))
+      .toBe('A Chat draft');
   });
 });
 

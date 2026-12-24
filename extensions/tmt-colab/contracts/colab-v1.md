@@ -5905,7 +5905,8 @@ sends the missing tail under the existing rules.
 
 If the retained state is incompatible, incomplete or over the cursor bound, the
 tab discards it and opens with empty cursors. If a resume attempt cannot prove
-its baseline or receives `RESYNC_REQUIRED` for its position, the tab discards
+its baseline, receives `RESYNC_REQUIRED` for its position or receives a valid
+checkpoint of updates the retained fold already applied, the tab discards
 that state and tries full catch-up with empty cursors at most once for that
 reconnect. A typed unreachable error during offline session replacement MAY leave the fold
 inert until a fresh admission succeeds. An admission refusal or revocation MUST
