@@ -234,15 +234,30 @@
   }
 }
 
-/* Core's settings: a search over the group cards; a setting is one row that opens on its detail. */
+/* Core's settings: a search over the group cards; a setting is one row with its control or its value
+   at the end. The line under it is always there, so a saved value moves no row. */
+.tmt-settings-find {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+}
 .tmt-settings-search {
   display: flex;
 }
+.tmt-settings-access {
+  min-height: 1.6em;
+}
+.tmt-settings-access,
 .tmt-settings-none {
   margin: 0;
 }
 .tmt-settings-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 11.5rem;
+  column-gap: var(--tmt-ui-space-l);
   border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.tmt-settings-value[hidden] {
+  display: none;
 }
 .tmt-settings-card > .tmt-ui-card-title + .tmt-settings-value {
   margin-top: var(--tmt-ui-space-m);
@@ -253,9 +268,11 @@
 }
 .tmt-settings-value-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) 1rem;
-  align-items: center;
-  gap: var(--tmt-ui-space-l);
+  grid-template-columns: 1rem minmax(0, 1fr);
+  align-items: start;
+  gap: var(--tmt-ui-space-s);
+  box-sizing: border-box;
+  min-height: 4.25rem;
   padding-block: var(--tmt-ui-space-m);
   list-style: none;
   cursor: pointer;
@@ -279,15 +296,21 @@
 }
 .tmt-settings-value-side {
   display: grid;
+  align-content: start;
   justify-items: end;
   gap: var(--tmt-ui-space-xs);
-  max-width: 16rem;
+  min-width: 0;
+  padding-block: var(--tmt-ui-space-m);
   text-align: end;
+}
+.tmt-settings-value[data-editable='false'] > .tmt-settings-value-side {
+  cursor: pointer;
 }
 .tmt-settings-value-now {
   display: inline-flex;
   align-items: center;
   gap: var(--tmt-ui-space-s);
+  max-width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -298,73 +321,150 @@
   color: var(--tmt-ui-color-secondary);
 }
 .tmt-settings-value-now[data-state='invalid'],
-.tmt-settings-value-body > [data-tone='blocked'] {
+.tmt-settings-value-status[data-state='failed'],
+.tmt-settings-value-problem,
+.tmt-settings-value-facts > [data-tone='blocked'] {
   color: var(--tmt-ui-color-blocked);
 }
-.tmt-settings-value-body > [data-tone='waiting'] {
+.tmt-settings-value-facts > [data-tone='waiting'] {
   color: var(--tmt-ui-color-waiting);
+}
+.tmt-settings-value-status {
+  min-height: 1.4em;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tmt-settings-value-status[data-state='saved'] {
+  color: var(--tmt-ui-color-working);
+}
+.tmt-settings-value-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0 0 var(--tmt-ui-space-m) calc(1rem + var(--tmt-ui-space-s));
+  font-size: var(--tmt-ui-header-action-size);
 }
 .tmt-settings-value-chevron {
   display: flex;
+  padding-top: 0.15em;
   color: var(--tmt-ui-color-secondary);
+  rotate: -90deg;
 }
-:is(.tmt-settings-value, .tmt-settings-advanced)[open]
-  > summary
-  > .tmt-settings-value-chevron {
-  transform: rotate(180deg);
+.tmt-settings-value > details[open] > summary > .tmt-settings-value-chevron {
+  rotate: none;
 }
 .tmt-settings-value-body {
   display: grid;
-  gap: var(--tmt-ui-space-s);
-  padding-bottom: var(--tmt-ui-space-l);
+  gap: var(--tmt-ui-space-m);
+  padding: 0 0 var(--tmt-ui-space-l) calc(1rem + var(--tmt-ui-space-s));
 }
-.tmt-settings-value-body > p {
+.tmt-settings-value-facts {
+  display: grid;
+  justify-items: start;
+  gap: var(--tmt-ui-space-s);
+}
+.tmt-settings-value-facts:empty {
+  display: none;
+}
+.tmt-settings-value-facts > p {
+  margin: 0;
+}
+.tmt-settings-value-facts > .tmt-ui-command {
+  justify-self: stretch;
+}
+
+/* A switch is drawn as a track with its word beside it, so its state never rests on color alone. */
+.tmt-settings-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  min-height: 2rem;
+  padding: 0;
+  color: var(--tmt-ui-color-text);
+  background: none;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-pill);
+  font: inherit;
+  cursor: pointer;
+}
+.tmt-settings-switch-track {
+  box-sizing: border-box;
+  width: 2.25rem;
+  height: 1.25rem;
+  padding: 2px;
+  background: var(--tmt-ui-surface-sheet);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
+  border-radius: var(--tmt-ui-radius-pill);
+  transition: background-color var(--tmt-ui-motion-fast) var(--tmt-ui-motion-ease-out);
+}
+.tmt-settings-switch-track::before {
+  content: '';
+  display: block;
+  height: 100%;
+  aspect-ratio: 1;
+  background: var(--tmt-ui-color-edge);
+  border-radius: var(--tmt-ui-radius-pill);
+  transition: translate var(--tmt-ui-motion-fast) var(--tmt-ui-motion-ease-out);
+}
+.tmt-settings-switch[aria-checked='true'] > .tmt-settings-switch-track {
+  background: var(--tmt-ui-color-accent-fill);
+  border-color: var(--tmt-ui-color-accent-fill);
+}
+.tmt-settings-switch[aria-checked='true'] > .tmt-settings-switch-track::before {
+  background: var(--tmt-ui-color-on-accent);
+  translate: 1rem 0;
+}
+.tmt-settings-switch:hover > .tmt-settings-switch-track {
+  border-color: var(--tmt-ui-color-secondary);
+}
+.tmt-settings-switch:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: 2px;
+}
+.tmt-settings-select {
+  width: 100%;
+  min-height: 2rem;
+  padding-block: var(--tmt-ui-space-xs);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.tmt-settings-select[data-state='invalid'] {
+  border-color: var(--tmt-ui-color-blocked);
+}
+.tmt-settings-other-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+}
+.tmt-settings-other-line > input {
+  width: 6rem;
+}
+.tmt-settings-other[hidden] {
+  display: none;
+}
+.tmt-settings-other > p {
   margin: 0;
 }
 .tmt-settings-advanced > summary {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: var(--tmt-ui-space-m);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tmt-ui-space-m);
   list-style: none;
   cursor: pointer;
-}
-.tmt-settings-advanced > summary > .tmt-settings-fact {
-  font-weight: 400;
 }
 .tmt-settings-advanced:not([open]) {
   padding-bottom: var(--tmt-ui-space-xl);
 }
 @media (max-width: 760px) {
-  .tmt-settings-advanced > summary {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .tmt-settings-advanced > summary > .tmt-settings-fact {
-    grid-row: 2;
-  }
-  .tmt-settings-advanced > summary > .tmt-settings-value-chevron {
-    grid-area: 1 / 2 / span 2;
-  }
-  /* A value that does not fit beside the text on one line goes under it. */
-  .tmt-settings-value-head {
-    position: relative;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
-    padding-inline-end: calc(1rem + var(--tmt-ui-space-m));
-  }
-  .tmt-settings-value-name {
-    flex: 1 1 11rem;
-  }
-  .tmt-settings-value-side {
-    justify-items: start;
-    max-width: 100%;
-    text-align: start;
-  }
-  .tmt-settings-value-head > .tmt-settings-value-chevron {
-    position: absolute;
-    inset-block-start: calc(50% - 0.5rem);
-    inset-inline-end: 0;
+  .tmt-settings-value {
+    grid-template-columns: minmax(0, 1fr) 8.5rem;
+    column-gap: var(--tmt-ui-space-m);
   }
 }
 

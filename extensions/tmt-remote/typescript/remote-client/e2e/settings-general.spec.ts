@@ -32,7 +32,7 @@ for (const width of [1440, 390])
       await capture(page, `list-${width}-${theme}`);
       const replies = row(page, 'notifications.replyBatchWindowMs');
       await expect(replies.locator('summary')).toContainText('Collect replies');
-      await expect(replies.locator('summary')).toContainText('5 seconds');
+      await expect(replies.locator('.tmt-settings-value-now')).toHaveText('5 seconds');
       await expect(replies.locator('code')).toBeHidden();
       await replies.locator('summary').click();
       await expect(replies).toContainText('Default: 5 seconds · Takes effect: for the next reply.');
@@ -49,7 +49,7 @@ for (const width of [1440, 390])
     test(`long, invalid and idle values fit at ${width} ${theme}`, async ({ page }) => {
       await open(page, 'strained', width, theme);
       const service = row(page, 'service.mode');
-      await expect(service.locator('summary')).toContainText('Invalid value');
+      await expect(service.locator('.tmt-settings-value-now')).toHaveText('Invalid value');
       await service.locator('summary').click();
       await expect(service).toContainText('so the default is used');
       await row(page, 'preambleEvery').locator('summary').click();

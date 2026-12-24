@@ -1,5 +1,6 @@
 /** Core's settings catalog as the owner read `config` serves it, with a made-up name. */
-import type { CoreSettingGroup } from '../src/settings-source.js';
+import type { CoreSettings } from '../src/core-settings.js';
+import type { CoreSettingGroup, CoreValue } from '../src/settings-source.js';
 
 export const catalogGroups: readonly CoreSettingGroup[] = [
   {
@@ -560,4 +561,57 @@ export function strainedGroups(): readonly CoreSettingGroup[] {
     inactive: 'Has no effect while “Send agent instructions” is off.',
   });
   return groups as unknown as readonly CoreSettingGroup[];
+}
+
+/** Remote's closed list (contracts/remote-channel-v1.md, Core settings). */
+const WRITABLE = [
+  'notes.compactionReminder',
+  'notifications.replyBatchWindowMs',
+  'notifications.typingQuietMs',
+  'preambleMode',
+  'preambleEvery',
+  'pasteEnterDelayMs',
+  'ui.paneBadge',
+  'exchange.retentionDays',
+];
+
+/** Stands in for the signed operations: it keeps the values, and answers as `mode` says. */
+export function sampleRemote(mode: string): CoreSettings | undefined {
+  if (
+    !['editable', 'other-browser', 'stale', 'refused', 'lost', 'strained-editable'].includes(mode)
+  )
+    return undefined;
+  const groups = structuredClone(mode === 'strained-editable' ? strainedGroups() : catalogGroups);
+  const find = (key: string) =>
+    groups.flatMap(({ settings }) => settings).find((setting) => setting.key === key)!;
+  const put = (key: string, value: CoreValue | null) => {
+    const setting = find(key);
+    const { unit } = setting;
+    setting.value = value ?? setting.default;
+    setting.changed = setting.value !== setting.default;
+    delete setting.invalid;
+    setting.valueLabel =
+      setting.choices?.find((choice) => choice.value === setting.value)?.label ??
+      (unit ? `${Number(setting.value) / unit.per} ${unit.plural}` : String(setting.value));
+  };
+  const answered = () => new Promise((resolve) => setTimeout(resolve, 120));
+  return {
+    async show() {
+      await answered();
+      const chosen = mode !== 'other-browser';
+      return {
+        groups: structuredClone(groups),
+        writable: chosen ? WRITABLE : [],
+        readOnlyReason: chosen ? null : 'local_cli_required',
+      };
+    },
+    async set({ key, value }) {
+      await answered();
+      if (mode === 'refused') return { state: 'refused', reason: 'invalid_value' };
+      if (mode === 'stale') put(key, find(key).choices!.at(-1)!.value);
+      else put(key, value);
+      if (mode === 'lost') return { state: 'unknown' };
+      return { state: mode === 'stale' ? 'stale' : 'saved', groups: structuredClone(groups) };
+    },
+  };
 }

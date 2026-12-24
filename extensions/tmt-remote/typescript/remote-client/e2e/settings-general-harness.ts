@@ -4,7 +4,7 @@ import { applyStoredTheme } from '@tmt/browser-ui/theme';
 import { setRouteTitle, type RemoteShell } from '../src/remote-shell.js';
 import { unavailableSettings } from '../src/settings-source.js';
 import { tmtSettingsPage } from '../src/tmt-settings-page.js';
-import { catalogGroups, strainedGroups } from './settings-general-source.js';
+import { catalogGroups, sampleRemote, strainedGroups } from './settings-general-source.js';
 
 applyStoredTheme();
 const controller = new AbortController();
@@ -42,8 +42,10 @@ tmtSettingsPage(
     async read() {
       const settings = unavailableSettings('Not read in this harness.');
       if (mode === 'unavailable') settings.general = { rows: [], unavailable: oldCore };
-      else settings.general = { rows: mode === 'strained' ? strainedGroups() : catalogGroups };
+      else
+        settings.general = { rows: mode.startsWith('strained') ? strainedGroups() : catalogGroups };
       return settings;
     },
   },
+  sampleRemote(mode),
 );
