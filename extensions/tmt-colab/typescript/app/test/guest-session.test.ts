@@ -84,8 +84,10 @@ class Socket {
   }
   open(text = 'Hello') {
     this.onopen!();
-    this.hear('page-joined', { stored: true, revision: 1, last: 0, known: true, page: page(text) });
-    this.hear('threads', threads());
+    const joined = { stored: true, revision: 1, page: page(text) };
+    // Who only reads is no writer: the service has nothing of theirs to know.
+    this.hear('page-joined', right === 'view' ? joined : { ...joined, last: 0, known: true });
+    this.hear('threads', right === 'view' ? { ...threads(), writer: '' } : threads());
   }
 }
 const SECRET = 's'.repeat(43);

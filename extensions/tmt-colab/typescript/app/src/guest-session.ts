@@ -72,7 +72,8 @@ export function guestDiscussion(value: unknown): Discussion {
   requireValue(Array.isArray(told.threads) && Array.isArray(told.replies));
   const page = told.page as string;
   generatedId(page);
-  generatedId(told.writer as string);
+  // Who only reads writes as nobody.
+  if (told.writer !== '') generatedId(told.writer as string);
   const record = (from: WireThread | WireComment) => ({
     version: 1 as const,
     spaceId: '',
