@@ -181,7 +181,8 @@ and reports callback and cleanup failures together.
 
 Linux deadline diagnostics optionally observe the registered CLI and at most eight admitted sandbox residents before termination, with bounded identity-checked facts and explicit unavailability that never supplies signalling or cleanup authority.
 At a native deadline the harness requests a Go dump with SIGQUIT before forced
-cleanup, within the same one-second cleanup budget. Separate Linux groups require
+cleanup, within the same one-second cleanup budget. A traced Core stops all goroutines
+before it prints them; the runtime's own SIGQUIT dump can end early (#8915). Separate Linux groups require
 the fixture's pinned session and sandbox checks plus the selected Core executable
 for a dump. The private per-run trace socket carries bounded storage markers and a
 copy of fatal output from Core even when an extension captures stderr. Report only
