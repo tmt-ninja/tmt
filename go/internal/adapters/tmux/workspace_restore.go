@@ -758,6 +758,11 @@ func (h *WorkspaceRestoreHost) AdoptBootstrap(ctx context.Context, session, mark
 	return target, found
 }
 
+// Marked says that a live pane stood for this saved one when the restore began.
+func (h *WorkspaceRestoreHost) Marked(mark string) bool {
+	return slices.ContainsFunc(h.live, func(pane markedPane) bool { return pane.mark == mark })
+}
+
 // Panes counts the panes a window had when the restore began.
 func (h *WorkspaceRestoreHost) Panes(session, window string) (count int) {
 	for _, pane := range h.live {

@@ -33,6 +33,9 @@ type Document struct {
 	// Rest says that this holds only windows of members that the opened
 	// generation lacks. They join the session of their name.
 	Rest bool
+	// PlainOf is the generation of a rest without members: windows that only
+	// that newest one holds. Each is opened once.
+	PlainOf string
 }
 
 // Acquire reads the index and selected document under one directory descriptor.
