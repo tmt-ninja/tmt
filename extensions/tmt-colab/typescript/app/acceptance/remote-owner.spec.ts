@@ -72,9 +72,8 @@ async function enroll(
       )
       .toBe('confirmed');
   }
-  await expect(page.locator('#status')).toHaveText(
-    'This browser is paired. You can close this page.',
-  );
+  await expect(page.locator('#status')).toHaveText('This browser is paired.');
+  await expect(page.locator('#entry-link a')).toHaveAttribute('href', '/colab/');
   await page.close();
   return { context, memberId: invite.memberId };
 }
