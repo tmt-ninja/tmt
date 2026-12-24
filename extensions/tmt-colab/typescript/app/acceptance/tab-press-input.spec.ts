@@ -57,11 +57,11 @@ test('what is typed after a tab press stays in the page it was typed in', async 
     await expect(block(plan.ids[0]!)).toBeVisible();
     await live();
 
-    // Notes cannot come yet: its answers wait.
+    // Notes cannot come yet: what an opening asks first is not answered.
     let answer = () => {};
     const answered = new Promise<void>((resolve) => (answer = resolve));
     let held = 0;
-    await page.route('**/append', async (route) => {
+    await page.route(/\/api\/(pages|session)$/, async (route) => {
       held++;
       await answered;
       await route.continue();
