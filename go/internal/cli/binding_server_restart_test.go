@@ -14,7 +14,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -101,22 +100,47 @@ esac
 	run(0, "add", "fixture_1", "--identity", added.ID, "--expect", expect, "--socket", socket)
 }
 
-func TestOnlyBindingsOfThisServerRunOwnAPane(t *testing.T) {
-	server := core.ServerEvidence{Host: "rex", Socket: "/tmp/s", PID: 7, StartTime: "now"}
-	pane := core.ProcessIncarnation{PID: 8, StartIdentity: "now"}
-	candidate := discoveryCandidate{row: discoveryRow{Host: "rex", Pane: "rex_1", Display: discoveryDisplay{Command: "sh"}},
-		fence: discoveryFence{server: server, serverProcess: core.ProcessIncarnation{PID: 7, StartIdentity: "now"}, process: pane}}
-	expect := discoveryDigest(candidate.fence, "rex_1", "")
-	owned := func(change func(*core.ServerEvidence)) bool {
-		recorded := server
-		change(&recorded)
-		page := storage.DiscoveryPage{Entries: []storage.DiscoveryEntry{{Binding: core.Binding{Server: recorded, PaneID: "rex_1", PanePID: 5}}}}
-		return !guardedDiscoveryMatches(page, candidate, expect)
+// What a binding records counts as alive until its end is proved.
+func TestRecordedAlive(t *testing.T) {
+	start := func() (core.ProcessIncarnation, func()) {
+		sleeper := exec.CommandContext(t.Context(), "/bin/sleep", "60")
+		if err := sleeper.Start(); err != nil {
+			t.Fatal(err)
+		}
+		end := func() { _ = sleeper.Process.Kill(); _ = sleeper.Wait() }
+		t.Cleanup(end)
+		found, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), sleeper.Process.Pid)
+		if err != nil || !found.Incarnation.Valid() {
+			t.Fatal(found, err)
+		}
+		return core.ProcessIncarnation{PID: uint64(found.Incarnation.PID), StartIdentity: found.Incarnation.Start}, end
 	}
-	if !owned(func(*core.ServerEvidence) {}) {
-		t.Fatal("a pane with a stale binding of this run is free")
+	live, _ := start()
+	gone, end := start()
+	end()
+	reused := core.ProcessIncarnation{PID: live.PID, StartIdentity: "ps-v1:Mon Jan 1 00:00:00 2001"}
+	binding := func(server, pane core.ProcessIncarnation, runtime *core.ProcessIncarnation) core.Binding {
+		return core.Binding{Server: core.ServerEvidence{PID: server.PID, StartTime: server.StartIdentity}, PanePID: pane.PID,
+			PaneIncarnation: &pane.StartIdentity, Session: core.BindingSessionState{Runtime: runtime}}
 	}
-	if owned(func(s *core.ServerEvidence) { s.PID = 6 }) || owned(func(s *core.ServerEvidence) { s.StartTime = "before" }) {
-		t.Fatal("a binding of an earlier run holds the pane")
+	for name, test := range map[string]struct {
+		binding core.Binding
+		want    uint64
+	}{
+		"all ended":                      {binding(gone, gone, &gone), 0},
+		"the server runs":                {binding(live, gone, nil), live.PID},
+		"the shell runs":                 {binding(gone, live, nil), live.PID},
+		"the agent ignored the end":      {binding(gone, gone, &live), live.PID},
+		"another process has the number": {binding(gone, gone, &reused), 0},
+		"a start nobody recorded":        {binding(gone, core.ProcessIncarnation{PID: live.PID}, nil), live.PID},
+	} {
+		if got := recordedAlive(t.Context(), test.binding); got != test.want {
+			t.Errorf("%s: %d, want %d", name, got, test.want)
+		}
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if recordedAlive(ended, binding(live, live, nil)) == 0 {
+		t.Error("a process that cannot be read counts as ended")
 	}
 }

@@ -68,6 +68,20 @@ func AllServers(root home.Root) (servers []RecordedServer) {
 	return append(servers, RecordedServers(root)...)
 }
 
+// SavedServer is the server whose workspaces are saved under this socket. One
+// that saved nothing yet counts as tmux, the only host without a driver.
+func SavedServer(root home.Root, socket string) RecordedServer {
+	for _, server := range RecordedServers(root) {
+		if server.Socket == socket {
+			return server
+		}
+	}
+	return RecordedServer{Host: "tmux", Socket: socket}
+}
+
+// Address names the store of a server.
+func (s RecordedServer) Address() string { return ServerAddress(s.Host, s.Socket) }
+
 // RecordedServers lists the servers of hosts with a driver, as RecordedSockets does for tmux.
 func RecordedServers(root home.Root) (servers []RecordedServer) {
 	directory, err := openWorkspaceDirectory(root)

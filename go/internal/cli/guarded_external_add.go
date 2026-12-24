@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -50,6 +51,10 @@ func (b bindingCLI) guardedExternalCandidate(ctx context.Context, root home.Root
 	if page.ServerID != nil {
 		result.fence.server.ID = *page.ServerID
 	}
+	// A host can give the same ID to the shell that it starts there again.
+	page.Entries = slices.DeleteFunc(page.Entries, func(owner storage.DiscoveryEntry) bool {
+		return owner.Binding.PaneID == pane && !sameServerRun(owner.Binding.Server, result.fence.server) && recordedAlive(ctx, owner.Binding) == 0
+	})
 	if ctx.Err() != nil || !guardedDiscoveryMatches(page, result, expect) {
 		return nil, guardedHostPaneChanged(endpoint.Name())
 	}

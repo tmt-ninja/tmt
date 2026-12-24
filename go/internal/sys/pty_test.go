@@ -125,3 +125,51 @@ func TestProcessStartNamesTheControllingTerminal(t *testing.T) {
 		t.Fatalf("terminal of a detached child = %d", got)
 	}
 }
+
+// TestTerminalUnused types only after the seconds that a shell has for itself.
+func TestTerminalUnused(t *testing.T) {
+	master, slave, err := OpenPTY(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(t.Context(), "/bin/sh", "-c", "read first; read second")
+	CommandOnPTY(command, slave)
+	err = command.Start()
+	_ = slave.Close()
+	if err != nil {
+		_ = master.Close()
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = command.Process.Kill()
+		// The echo that nobody read would hold the end of the shell.
+		_ = master.Close()
+		_ = command.Wait()
+	}()
+	pid := command.Process.Pid
+	until := time.Now().Add(shellReadyWithin + 9*time.Second)
+	unused := func() bool { return TerminalUnused(t.Context(), pid) }
+	for !unused() {
+		if time.Now().After(until) {
+			t.Fatal("a new terminal counts as used")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for time.Now().Before(until) {
+		time.Sleep(until.Sub(time.Now()))
+	}
+	if !unused() {
+		t.Fatal("a terminal where nobody typed counts as used")
+	}
+	if _, err := master.WriteString("half a line\n"); err != nil {
+		t.Fatal(err)
+	}
+	for limit := time.Now().Add(5 * time.Second); unused(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(limit) {
+			t.Fatal("a terminal where somebody typed counts as unused")
+		}
+	}
+	if TerminalUnused(t.Context(), 1) {
+		t.Fatal("a process without a terminal counts as an unused one")
+	}
+}

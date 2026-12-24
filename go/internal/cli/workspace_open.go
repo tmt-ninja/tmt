@@ -241,9 +241,9 @@ func (app application) restoreSource(root home.Root, inv invocation) (workspace.
 	expect := inv.options["expect"]
 	socket, named := inv.options["socket"]
 	if named && (!filepath.IsAbs(socket) || strings.ContainsRune(socket, 0)) {
-		return workspace.Source{}, bindingFailure("USAGE_ERROR", "--socket needs the path of a tmux socket. Nothing was restored.", 1)
+		return workspace.Source{}, bindingFailure("USAGE_ERROR", "--socket needs the path of a terminal server's socket. Nothing was restored.", 1)
 	}
-	server := workspace.RecordedServer{Host: "tmux", Socket: socket}
+	server := workspace.SavedServer(root, socket)
 	if !named {
 		servers, builtin := workspace.AllServers(root), true
 		if selector != "" {
@@ -307,10 +307,7 @@ func (app application) restoreSource(root home.Root, inv invocation) (workspace.
 
 // serverChoice names one saved server in a command.
 func serverChoice(server workspace.RecordedServer) string {
-	if server.Host == "tmux" {
-		return "--socket " + core.CommandWord(server.Socket)
-	}
-	return "--host " + server.Host
+	return "--socket " + core.CommandWord(server.Socket)
 }
 
 // openSource is where the opened snapshot was saved.
@@ -513,8 +510,7 @@ func (app application) runLayoutOnlyRestore(ctx context.Context, root home.Root,
 		return failure
 	}
 	if source.Host != "tmux" {
-		return bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", "This saved workspace is of the built-in host, which has no layout, so nothing was restored. To start its members, run "+
-			restoreCommand(invocation{operands: inv.operands}, "--host pty"), 3)
+		return layoutOnlyElsewhere(inv, source.Host)
 	}
 	inv.options = maps.Clone(inv.options)
 	if inv.options == nil {
