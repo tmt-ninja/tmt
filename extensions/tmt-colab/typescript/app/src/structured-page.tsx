@@ -13,8 +13,10 @@ import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress } from './section-view.js';
 import {
   Component,
+  createContext,
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -388,7 +390,6 @@ interface Pointer {
   drag?: Drag;
   startDrag(id: string, event: React.PointerEvent<HTMLButtonElement>): void;
   wasDrag(): boolean;
-  commentTooltipHost: HTMLDivElement | null;
   /** Whether a redraw may focus the selected block (#6611). */
   focus: FocusRestore;
 }
@@ -627,14 +628,12 @@ export function StructuredPage(props: StructuredPageProps) {
     const { annotations, tree } = commentInput.current;
     if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
   }, [anchors, props.tree]);
-  const [commentTooltipHost, setCommentTooltipHost] = useState<HTMLDivElement | null>(null);
   const pointer: Pointer = {
     hovered,
     drag,
     startDrag: start,
     wasDrag,
     focus,
-    commentTooltipHost,
   };
   const act = (action: BlockMenuAction, id: string) => {
     if (action !== 'comment') {
@@ -649,7 +648,7 @@ export function StructuredPage(props: StructuredPageProps) {
   };
   const narrow = useNarrow();
   return (
-    <>
+    <CommentTooltips offered={!!props.onAnnotateBlock}>
       {!!props.recoveryProblems?.length && (
         <aside className="deleted-draft-notice">
           <BrowserNotice
@@ -778,7 +777,6 @@ export function StructuredPage(props: StructuredPageProps) {
           onAnswer={(mark) => props.onAnswerTopic?.(mark)}
         />
       )}
-      {props.onAnnotateBlock && <div ref={setCommentTooltipHost} />}
       {props.onAttach && (
         <input
           ref={picker}
@@ -806,7 +804,21 @@ export function StructuredPage(props: StructuredPageProps) {
           )}
         </div>
       )}
-    </>
+    </CommentTooltips>
+  );
+}
+
+const CommentTooltipHost = createContext<HTMLElement | null>(null);
+
+/** Where the comment buttons draw their tooltips: one element after the blocks, outside their text.
+ * Its arrival draws the buttons that wait for it, and no block. */
+function CommentTooltips({ offered, children }: { offered: boolean; children: ReactNode }) {
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  return (
+    <CommentTooltipHost.Provider value={host}>
+      {children}
+      {offered && <div ref={setHost} />}
+    </CommentTooltipHost.Provider>
   );
 }
 
@@ -1061,9 +1073,8 @@ function Blocks({
             ))}
         </div>
       )}
-      {rest.onAnnotateBlock && pointer.commentTooltipHost && !rest.drafts?.has(block.id) && (
+      {rest.onAnnotateBlock && !rest.drafts?.has(block.id) && (
         <BlockCommentAction
-          tooltipHost={pointer.commentTooltipHost}
           shown={!drag && pointer.hovered === block.id}
           activate={() => rest.onAction?.('comment', block.id)}
         />
@@ -1168,15 +1179,9 @@ function Blocks({
   ]);
 }
 
-function BlockCommentAction({
-  shown,
-  activate,
-  tooltipHost,
-}: {
-  shown: boolean;
-  activate(): void;
-  tooltipHost: HTMLElement;
-}) {
+function BlockCommentAction({ shown, activate }: { shown: boolean; activate(): void }) {
+  const tooltipHost = useContext(CommentTooltipHost);
+  if (!tooltipHost) return null;
   return (
     <span className="structured-comment-action" data-shown={shown || undefined}>
       <BrowserIconAction
