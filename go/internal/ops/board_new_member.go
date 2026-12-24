@@ -559,7 +559,7 @@ func (c *newMemberForm) hint(unavailable bool) string {
 	case c.stage == memberStageTemplate:
 		return "Tab buttons · Ctrl-R reset · Esc close · draft kept"
 	case c.stage == memberStageResult && c.join != nil:
-		return "←→ choose · Enter select · Esc cancel"
+		return "←→ choose · Enter select · Esc close"
 	}
 	return "Esc close"
 }
@@ -649,7 +649,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	case c.stage == memberStageResult:
 		cancel, focus = "Close", control(controlFirst)
 		if c.join != nil {
-			cancel, apply = "Cancel", "Add to squad"
+			apply = "Add to squad"
 			if c.join.room == nil {
 				apply = "Create squad and add"
 			}

@@ -331,7 +331,7 @@ func (join memberJoin) apply(core *Core, review *memberReview) launchResult {
 		}
 		return launchResult{id: id, room: &join.room.id, message: "Created " + name + " in " + squad + "."}
 	}
-	message := "Created " + name + ".\nThe add to " + squad + " was not confirmed."
+	message := "Created " + name + ".\nTMT could not confirm that it joined " + squad + "."
 	if err != nil {
 		switch err.Code {
 		case "SQUAD_ALREADY_EXISTS":
@@ -341,9 +341,9 @@ func (join memberJoin) apply(core *Core, review *memberReview) launchResult {
 		}
 	}
 	if checked := observedMembershipText(out.Document, err); checked != "" {
-		message += "\n" + checked
-	} else if err != nil {
-		message += "\n" + err.Message
+		message += " " + singleLine(checked)
+	} else if err != nil && err.Message != "" {
+		message += " " + singleLine(err.Message)
 	}
 	return launchResult{id: id, message: message, join: &join}
 }

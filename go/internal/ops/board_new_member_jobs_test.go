@@ -282,7 +282,7 @@ esac`)
 func TestPartialMemberOffersOnlyMembership(t *testing.T) {
 	a := newMemberCase(t, "new-member-partial", boardLooks()[0].look)
 	screen := screenOf(a, 120, 40)
-	if !strings.Contains(screen, "Add to squad") || !strings.Contains(screen, "Cancel") || strings.Contains(screen, "tmt ops sq") {
+	if !strings.Contains(screen, "Add to squad") || !strings.Contains(screen, "›Close") || strings.Contains(screen, "tmt ops sq") {
 		t.Fatal(screen)
 	}
 }
@@ -297,7 +297,7 @@ func TestNewMemberDoesNotAdoptAnExistingSquadByName(t *testing.T) {
 }
 
 func TestNewMemberRetriesOnlyTheSquadStep(t *testing.T) {
-	for _, which := range []string{"cancel", "present", "absent", "replacement", "small"} {
+	for _, which := range []string{"close", "present", "absent", "replacement", "small"} {
 		t.Run(which, func(t *testing.T) {
 			f := newMemberFixture(t)
 			f.put(t, "room", `{"room":{"id":"room","name":"squad-p","revision":9,"retired":false}}`)
@@ -310,13 +310,13 @@ func TestNewMemberRetriesOnlyTheSquadStep(t *testing.T) {
 			a.newMember = c
 			a.finishLaunch(c, review, result, nil)
 			screen := screenOf(a, 120, 40)
-			if !strings.Contains(screen, "Add to squad") || !strings.Contains(screen, "The add to p") || strings.Contains(screen, "Repair after") || c.focus != 0 || strings.Count(f.calls(), "room join") != 1 {
+			if !strings.Contains(screen, "Add to squad") || !strings.Contains(c.result, "\nTMT could not confirm that it joined p. ") || strings.Count(c.result, "\n") != 1 || c.focus != 0 || strings.Count(f.calls(), "room join") != 1 {
 				t.Fatal(screen, f.calls())
 			}
-			if which == "cancel" {
+			if which == "close" {
 				pressKey(a, tui.KeyEnter, 0)
 				if a.newMember != nil || len(a.jobs) != 0 {
-					t.Fatal("Enter did not cancel")
+					t.Fatal("Enter did not close")
 				}
 				return
 			}
