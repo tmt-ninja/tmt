@@ -232,6 +232,7 @@ describe('a tab’s connection to a shared page (#8980)', () => {
       { status: 200 },
       { status: 507, code: 'SHARE_DISK' },
       { status: 409, code: 'FILES_FULL' },
+      { status: 403, code: 'SHARE_VIEW_ONLY' },
     ];
     const sent: { url: string; method?: string; id: string; name: string; bytes: number }[] = [];
     vi.stubGlobal(
@@ -266,6 +267,7 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     });
     expect(sent[3]!.id).not.toBe(sent[0]!.id);
     await expect(upload()).rejects.toThrow('no room for more files');
+    await expect(upload()).rejects.toThrow('only for reading');
 
     const before = socket!.sent.length;
     const shown = files.addToBlocks!([], [{ op: 'delete', id: BLOCK! }]);

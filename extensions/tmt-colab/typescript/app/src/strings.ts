@@ -134,6 +134,7 @@ export const text = {
     noFilesNow: 'Files cannot be added to this page now, so nothing was added.',
     filesFull:
       'This page has no room for more files, so nothing was added. The person who shared it can make room: stop sharing, then share it again.',
+    fileViewOnly: 'This link is only for reading, so the file was not added.',
     fileDisk:
       'The computer that has this page has no room for the file. Try again later, or tell the person who shared it.',
     moveOnly: 'You can move this block, but not copy or delete it.',
