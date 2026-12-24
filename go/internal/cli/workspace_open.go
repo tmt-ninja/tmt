@@ -290,6 +290,7 @@ type workspaceOpenReport struct {
 	Status     string                 `json:"status"`
 	Panes      []workspace.OpenedPane `json:"panes"`
 	Failures   []string               `json:"failures"`
+	Stopped    bool                   `json:"stopped,omitempty"`
 	Report     *string                `json:"report"`
 	told       bool
 	named      map[string]bool
@@ -298,6 +299,9 @@ type workspaceOpenReport struct {
 func (r workspaceOpenReport) JSON() any                  { return r }
 func (r workspaceOpenReport) HumanStream() output.Stream { return output.Stdout }
 func (r workspaceOpenReport) ExitStatus() int {
+	if r.Stopped {
+		return restoreStopped
+	}
 	if r.Status == "partial" {
 		return 1
 	}
@@ -413,6 +417,11 @@ func (app application) openSource(ctx context.Context, root home.Root, inv invoc
 	if err != nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
+	ctx, end, failure := beginRestore(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	defer end()
 	result, err := source.Open(ctx, root, name, target, executable, app.memberRunning(root))
 	if errors.Is(err, workspace.ErrRestoreMembersUnknown) {
 		return workspaceMembersUnknown()
@@ -421,11 +430,11 @@ func (app application) openSource(ctx context.Context, root home.Root, inv invoc
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Nothing was restored: the workspace could not open in "+name+": "+err.Error(), 1)
 	}
 	report := workspaceOpenReport{Version: 1, Host: name, From: openSource{Host: source.Host, Socket: source.Socket},
-		Name: source.Name, Digest: source.Document.Digest, Status: "completed", Panes: result.Panes, Failures: result.Failures, told: source.Progress != nil}
+		Name: source.Name, Digest: source.Document.Digest, Status: "completed", Panes: result.Panes, Failures: result.Failures, told: source.Progress != nil, Stopped: ctx.Err() != nil}
 	if source.Document.Generation != nil {
 		report.Generation = &source.Document.Generation.ID
 	}
-	if result.Partial() {
+	if result.Partial() || report.Stopped {
 		report.Status = "partial"
 	}
 	if path, err := workspace.WriteOpenReport(root, name, report); err == nil {

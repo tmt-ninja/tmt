@@ -319,7 +319,7 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 	if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		committed, err = tx.Bindings().CommitIndependentSession(write)
-		return err
+		return oweStartText(tx, binding.ID, shared, committed && write.Refusal == nil, err)
 	}); err != nil || !committed || write.Refusal != nil {
 		return codexHookReport{}
 	}
@@ -464,7 +464,7 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 			Session: event.Session, Model: model, Kind: kind,
 			Mode: evidence.mode, ObservedAtMs: evidence.observedAt,
 		})
-		return err
+		return oweStartText(tx, evidence.expected.ID, evidence.main, committed && kind != core.CodexHookEnded, err)
 	})
 	if err != nil {
 		noteHookWriteFailure(ctx, err)

@@ -16,6 +16,25 @@ import { sectionProgress, type OutlineSectionCount } from './section-view.js';
 import { centeredScrollTop, scrollEdgeFade } from './frame-geometry.js';
 import { topicMembers } from './topics.js';
 
+/** The agents at work in a section, or that changed it just now (#8818). */
+export interface OutlineAgent {
+  readonly names: readonly string[];
+  /** Their colours on the page. */
+  readonly inks: readonly string[];
+  readonly state: 'working' | 'updated' | 'leaving';
+}
+function agentInk(agent?: OutlineAgent): CSSProperties | undefined {
+  if (!agent) return;
+  const inks = agent.state === 'working' ? agent.inks : ['var(--tmt-ui-color-mark-green)'];
+  const share = 100 / inks.length;
+  // Equal parts, each in one agent's colour.
+  const parts = inks.map((ink, at) => `${ink} ${at * share}% ${(at + 1) * share}%`);
+  return {
+    '--page-outline-agent': inks[0],
+    '--page-outline-agents': `linear-gradient(90deg, ${parts.join(', ')})`,
+  } as CSSProperties;
+}
+
 /** A page's visible headings (structured blocks or HTML), kept in the trusted parent; the page view
  * and the shared reader (#6470) render it. */
 export function PageOutline({
@@ -27,6 +46,7 @@ export function PageOutline({
   collapsedRail = false,
   inlinePinFits = false,
   waiting = 0,
+  agents,
 }: {
   /** `topic` marks a topic H2 (#7243): the strip groups it with its sub-headings, and its row
    * sits on the topic tint with the Topic chip. */
@@ -55,6 +75,8 @@ export function PageOutline({
   inlinePinFits?: boolean;
   /** The page's question blocks still waiting for an answer (#6997): the panel says how many. */
   waiting?: number;
+  /** The agents by heading ID. */
+  agents?: ReadonlyMap<string, OutlineAgent>;
 }) {
   const bySection = new Map((sections ?? []).map((section) => [section.id, section]));
   const byCount = new Map((sectionCounts ?? []).map((entry) => [entry.id, entry]));
@@ -72,6 +94,9 @@ export function PageOutline({
     }
   });
   const strip = collapsedRail && wide;
+  // The phone bar has one mark for the whole page; an agent still at work comes first.
+  const marks = [...(agents?.values() ?? [])];
+  const first = marks.find(({ state }) => state === 'working') ?? marks[0];
   const pin = (next: boolean) => {
     setPinned(next);
     try {
@@ -458,6 +483,7 @@ export function PageOutline({
                 } else scrollToHeading(index, keyboard);
               }}
             >
+              <AgentDot agent={agents?.get(heading.id)} />
               <OutlineRow
                 title={heading.title}
                 topic={heading.topic}
@@ -569,6 +595,7 @@ export function PageOutline({
                   count={byCount.get(heading.id)}
                   current={index === current}
                   visible={visible.has(heading.id)}
+                  agent={agents?.get(heading.id)}
                 />
               ));
               return group.topic ? (
@@ -630,6 +657,7 @@ export function PageOutline({
         }}
       >
         <List className="page-outline-icon" aria-hidden="true" />
+        <AgentDot agent={first} />
         <span className="page-outline-desktop">{text.outline}</span>
         <span className="page-outline-phone">{headings[current]?.title}</span>
         {/* The phone bar says where the reader is: on a page of counted sections, the current
@@ -724,6 +752,20 @@ function stripGroups<Heading extends { id: string; level: number; topic?: boolea
   return groups;
 }
 
+/** The mark of an agent in a section. It takes no room, so no title moves when it comes or goes. */
+function AgentDot({ agent }: { agent?: OutlineAgent }) {
+  if (!agent) return null;
+  return (
+    <span className="page-outline-agent" data-agent={agent.state} style={agentInk(agent)}>
+      <span className="tmt-ui-visually-hidden">
+        {agent.state === 'working'
+          ? agent.names.map(text.blockLock.title).join(', ')
+          : `${text.updatedJustNow} · ${agent.names.join(', ')}`}
+      </span>
+    </span>
+  );
+}
+
 /** One outline row: the title, the section's bar and its count; a plain heading has only its title
  * (#6953, continuous since #6997). Rows past the 64-section contract cap show their plain bar and
  * `done/total` count with no computed-state colour (#7108). */
@@ -792,6 +834,7 @@ function OutlineBar({
   count,
   current,
   visible,
+  agent,
 }: {
   index: number;
   level: number;
@@ -801,6 +844,7 @@ function OutlineBar({
   count?: OutlineSectionCount;
   current: boolean;
   visible: boolean;
+  agent?: OutlineAgent;
 }) {
   const view = section && sectionProgress(section);
   const share = view ? view.share : count && count.total > 0 ? count.done / count.total : undefined;
@@ -814,10 +858,12 @@ function OutlineBar({
       data-tone={view?.tone}
       data-current={current ? '' : undefined}
       data-visible={visible ? '' : undefined}
+      data-agent={agent?.state}
       style={
-        share !== undefined
-          ? ({ '--page-outline-share': `${share * 100}%` } as CSSProperties)
-          : undefined
+        {
+          ...(share !== undefined && { '--page-outline-share': `${share * 100}%` }),
+          ...agentInk(agent),
+        } as CSSProperties
       }
       aria-hidden="true"
     >

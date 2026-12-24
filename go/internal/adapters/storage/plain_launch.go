@@ -59,9 +59,10 @@ func (r bindingRows) AdmitPlainLaunch(admission ports.PlainAdmission) (*core.Bin
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = ?, last_transition = ?,
 		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
 		launch_owner_pid = ?, launch_owner_start_identity = ?,
-		runtime_start_refusal = CASE WHEN ? THEN runtime_start_refusal END, plain_program = ?
+		runtime_start_refusal = CASE WHEN ? THEN runtime_start_refusal END, plain_program = ?,
+		start_text_owed = CASE WHEN start_text_owed IS ? THEN start_text_owed END
 		WHERE id = ? AND identity_id = ?`, state, transition, runtime.PID, runtime.StartIdentity, session,
-		owner.PID, owner.StartIdentity, keepRefusal, admission.PlainProgram, current.ID, current.IdentityID))
+		owner.PID, owner.StartIdentity, keepRefusal, admission.PlainProgram, session, current.ID, current.IdentityID))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during plain launch admission")
 	}

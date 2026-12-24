@@ -3066,8 +3066,19 @@ svg.tmt-ui-tree-chevron {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tmt-ui-document-tabs .tmt-ui-document-tab-sync {
+
+.tmt-ui-document-tab-mark {
+  display: grid;
   flex: none;
+  place-items: center;
+}
+.tmt-ui-document-tab-mark > * {
+  grid-area: 1 / 1;
+}
+.tmt-ui-document-tab-mark[data-syncing] > :first-child {
+  visibility: hidden;
+}
+.tmt-ui-document-tabs .tmt-ui-document-tab-sync {
   width: 14px;
   height: 14px;
   color: var(--tmt-ui-color-secondary);
@@ -3360,6 +3371,27 @@ svg.tmt-ui-tree-chevron {
 }
 .tmt-ui-document-tabs-sheet li[aria-current='page'] {
   background: var(--tmt-ui-surface-hover);
+}
+
+.tmt-ui-shell-bar:has(.tmt-ui-document-tabs-sheet) {
+  z-index: 60;
+}
+
+@media (min-width: 761px) {
+  .tmt-ui-document-tabs[data-compact] {
+    position: relative;
+  }
+  .tmt-ui-document-tabs-sheet {
+    position: absolute;
+    inset: calc(100% + var(--tmt-ui-space-s)) auto auto 0;
+    width: 320px;
+    max-height: min(70dvh, 480px);
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-menu);
+  }
+  .tmt-ui-document-tabs-scrim {
+    background: transparent;
+  }
 }
 
 }
@@ -3803,6 +3835,14 @@ svg.tmt-ui-tree-chevron {
   }
 }
 
+@media (min-width: 761px) and (max-width: 1279px) {
+  .tmt-ui-shell[data-side-rail][data-side-panel] > .tmt-ui-shell-content > .tmt-ui-shell-bar {
+    padding-inline-end: calc(
+      var(--tmt-side-panel-end) - var(--tmt-ui-side-rail-width) + var(--tmt-ui-side-panel-width)
+    );
+  }
+}
+
 @media (min-width: 761px) {
   :scope:has(.tmt-ui-shell[data-side-rail]) .tmt-ui-notifications {
     inset-inline-end: calc(var(--tmt-ui-side-rail-width) + var(--tmt-ui-space-s));
@@ -3948,6 +3988,16 @@ svg.tmt-ui-tree-chevron {
 @container tmt-ds-scope (min-width: 1280px) {
   [data-tmt-ds-scope] .tmt-ui-shell[data-side-rail][data-side-panel] {
     padding-inline-end: calc(var(--tmt-side-panel-end) + var(--tmt-ui-side-panel-width));
+  }
+}
+@container tmt-ds-scope (min-width: 761px) and (max-width: 1279px) {
+  [data-tmt-ds-scope]
+    .tmt-ui-shell[data-side-rail][data-side-panel]
+    > .tmt-ui-shell-content
+    > .tmt-ui-shell-bar {
+    padding-inline-end: calc(
+      var(--tmt-side-panel-end) - var(--tmt-ui-side-rail-width) + var(--tmt-ui-side-panel-width)
+    );
   }
 }
 @container tmt-ds-scope (max-width: 760px) {

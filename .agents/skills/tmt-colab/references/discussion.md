@@ -337,10 +337,10 @@ The wire and lifecycle rules are owned by the contract's
 [edit-lock section](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-edit-locks-5293).
 
 On a page of blocks a lock names block IDs. [`block_locks.go`](../../../../go/internal/colabcmd/block_locks.go)
-takes the lock and refuses an agent's change without one. `block-lock-visits.ts` turns the locks into visits (how
-long a frame stays, when it ends), `block-lock-frames.ts` turns block IDs into frames, and
-`block-lock-layer.tsx` draws them. `e2e/block-locks.spec.ts` measures layout shift, contrast and the
-order of states; see the contract's
+takes the lock and refuses an agent's change without one. `block-lock-visits.ts` turns the locks into visits (what
+an agent's mark says and when it ends), `block-lock-frames.ts` joins block IDs into regions, and
+`block-lock-layer.tsx` draws them. `e2e/block-lock-region.spec.ts` checks one region with one name frame by
+frame, `e2e/block-locks.spec.ts` layout shift, contrast and the order of states; see the contract's
 [frames section](../../../../extensions/tmt-colab/contracts/colab-v1.md#frames-on-a-page-of-blocks-8722).
 
 `edit-lock-layer.tsx` owns read-only parent identity chips and public-presence

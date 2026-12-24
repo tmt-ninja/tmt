@@ -4,7 +4,8 @@
   --colab-outline-bar-top: var(--tmt-ui-shell-bar-height, var(--page-bar-size));
   position: sticky;
   top: var(--colab-outline-bar-top);
-  z-index: 2;
+  /* Its panel lies over the page and the agents' marks on it. */
+  z-index: 3;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -555,4 +556,55 @@
   padding-inline-start: var(--page-outline-row-inset, 15px);
   color: var(--tmt-ui-color-waiting);
   font: 500 var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
+}
+
+/* An agent at work in a section (#8818), in its colour on the page: the strip's tick, a dot before the
+   row's title, a dot on the phone bar's icon. What it changed just now is green, then fades. */
+.page-outline-list button,
+.page-outline-toggle {
+  position: relative;
+}
+.page-outline-bar[data-agent] {
+  background: var(--page-outline-agents);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--page-outline-agent) 22%, transparent);
+}
+.page-outline-agent {
+  position: absolute;
+  inset-block-start: calc(5px + 0.7em - 3px);
+  inset-inline-start: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--page-outline-agents);
+}
+/* The dot stands where the current row's marker is; its tint and weight still say which it is. */
+.page-outline-list button[aria-current]:has(> .page-outline-agent)::before {
+  display: none;
+}
+.page-outline-toggle > .page-outline-agent {
+  display: none;
+}
+:is(.page-outline-agent, .page-outline-bar)[data-agent='leaving'] {
+  opacity: 0;
+}
+@media (max-width: 640px) {
+  .page-outline-toggle > .page-outline-agent {
+    display: block;
+    inset-block-start: 9px;
+    inset-inline-start: 18px;
+    box-shadow: 0 0 0 2px var(--tmt-ui-surface-paper);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.page-outline-agent, .page-outline-bar[data-agent]) {
+    transition: opacity 300ms ease;
+  }
+  :is(.page-outline-agent, .page-outline-bar)[data-agent='working'] {
+    animation: page-outline-agent 1.4s ease-in-out infinite;
+  }
+  @keyframes page-outline-agent {
+    50% {
+      opacity: 0.45;
+    }
+  }
 }

@@ -26,7 +26,7 @@ const COMPONENT = {
 
 /** Shards of the real-binary acceptance run. The workflow declares one job per shard, so this is fixed. */
 export const ACCEPTANCE_SHARDS = 8;
-export const COMPONENT_SHARDS = 14;
+export const COMPONENT_SHARDS = 15;
 
 /**
  * The smoke group of a Core-only PR (#8829): existing cases for pair and open, edit and save,

@@ -58,7 +58,8 @@ func observePiFixture(t *testing.T, store *Storage, event ports.PiHookObservatio
 func piStoredRow(t *testing.T, store *Storage, table string) string {
 	t.Helper()
 	var columns, row string
-	if err := store.db.QueryRowContext(t.Context(), "SELECT group_concat(name) FROM pragma_table_info(?)", table).Scan(&columns); err != nil {
+	// start_text_owed is newer than the recorded native rows.
+	if err := store.db.QueryRowContext(t.Context(), "SELECT group_concat(name) FROM pragma_table_info(?) WHERE name<>'start_text_owed'", table).Scan(&columns); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.db.QueryRowContext(t.Context(), "SELECT json_array("+columns+") FROM "+table).Scan(&row); err != nil {

@@ -1,20 +1,10 @@
 /* Agents' locks on blocks (#8722), over the page. Every rule here ends in one of the layer's
    own classes and can reach nothing else. */
 .block-lock-layer {
-  --block-lock-ink: var(--tmt-ui-color-working);
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
-}
-.block-lock-layer [data-tone='1'] {
-  --block-lock-ink: var(--tmt-ui-color-review);
-}
-.block-lock-layer [data-tone='2'] {
-  --block-lock-ink: var(--tmt-ui-color-link);
-}
-.block-lock-layer [data-tone='3'] {
-  --block-lock-ink: var(--tmt-ui-color-waiting);
 }
 /* 6px past its blocks at both ends. */
 .block-lock-frame {
@@ -24,17 +14,19 @@
   border: 1.5px solid color-mix(in srgb, var(--block-lock-ink) 40%, var(--tmt-ui-surface-paper));
   border-radius: var(--tmt-ui-radius-field);
 }
+/* An agent's name stands once: on its first region in sight. */
+.block-lock-frame:not([data-named]) .block-lock-chip {
+  visibility: hidden;
+}
+.block-lock-frame[data-leaving] {
+  opacity: 0;
+}
 /* Over the content, but not over pictures: it would change their colours. */
 .block-lock-tint {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   background: color-mix(in srgb, var(--block-lock-ink) 5%, transparent);
-}
-.block-lock-top {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 1px;
 }
 .block-lock-chip,
 .block-lock-who {
@@ -57,7 +49,7 @@
   top: calc(var(--page-bar-size, 0px) + 8px);
   float: inline-end;
   max-width: calc(100% - 24px);
-  margin: -17px 12px 0 0;
+  margin: -21px 12px 0 0;
 }
 /* The frame's top has scrolled away: the name goes beside the column, where it covers no text. */
 .block-lock-frame[data-beside] .block-lock-chip {
@@ -149,6 +141,19 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  /* No room there: the label takes the column's start, since the regions' names stand at its end, and
+     neither reaches the middle. */
+  .block-lock-lane:not([data-beside]) .block-lock-who {
+    float: inline-start;
+    max-width: calc(50% - 8px);
+  }
+  .block-lock-lane:not([data-beside]) ~ .block-lock-frame .block-lock-chip {
+    max-width: calc(50% - 16px);
+  }
+  /* Another agent's name stands beside the column already: the label goes under it. */
+  .block-lock-lane[data-beside][data-under] .block-lock-who {
+    top: calc(var(--page-bar-size, 0px) + 40px);
+  }
   /* The space between the two is a real one here. */
   .block-lock-lane[data-beside] .block-lock-name + span {
     margin: 0;
@@ -158,10 +163,6 @@
     inset: 7px auto auto 10px;
   }
 }
-/* The name of the frame at the label's place is enough. */
-.block-lock-lane[data-near] {
-  display: none;
-}
 /* A phone has no free place at the top. A frame in sight names its agent; with none in sight the label
    stands above the bottom bar, where the page's short messages are. */
 @media (max-width: 640px) {
@@ -169,9 +170,7 @@
     position: fixed;
     inset: auto 12px calc(16px + var(--tmt-ui-side-rail-bottom, 0px) + env(safe-area-inset-bottom));
     display: flex;
-    justify-content: flex-end;
   }
-  .block-lock-lane[data-frame-seen],
   .block-lock-frame:not([data-updated]) .block-lock-doing {
     display: none;
   }
@@ -188,6 +187,25 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* One mark that comes, turns its colour in place and fades. */
+  .block-lock-frame {
+    transition:
+      opacity 300ms ease,
+      border-color 300ms ease;
+    animation: block-lock-appear 200ms ease;
+  }
+  .block-lock-tint,
+  .block-lock-chip {
+    transition:
+      background-color 300ms ease,
+      border-color 300ms ease,
+      color 300ms ease;
+  }
+  @keyframes block-lock-appear {
+    from {
+      opacity: 0;
+    }
+  }
   .block-lock-dot {
     animation: block-lock-pulse 1.4s ease-in-out infinite;
   }

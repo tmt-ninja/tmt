@@ -49,6 +49,8 @@ func (r *activityRepo) ObserveLaunchActivity(observation ports.LaunchActivityObs
 	return r.ok, r.err
 }
 
+func (r *activityRepo) OweStartText(core.BindingID, core.ProcessIncarnation) error { return nil }
+
 func (r *activityRepo) ObserveClaudeLifecycle(observation ports.ClaudeLifecycleObservation) (bool, error) {
 	r.ends = append(r.ends, observation)
 	return r.ok, r.err

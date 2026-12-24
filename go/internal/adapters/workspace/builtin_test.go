@@ -300,7 +300,7 @@ func TestWorkspaceBuiltinRestoreRechecksMembersInOrder(t *testing.T) {
 	live := map[string]bool{"b": true}
 	var checked, started, progress []string
 	check := func(ctx context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
-		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > identityReadWithin {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > builtinCheckWithin {
 			t.Fatalf("per-member recheck is unbounded: %v", deadline)
 		}
 		id := member.Identity.ID
@@ -344,11 +344,9 @@ func TestWorkspaceBuiltinRestoreRechecksMembersInOrder(t *testing.T) {
 	}
 }
 
-// Native workspace_restore_command/builtin.rs
-// members_not_reached_in_time_are_reported_with_their_retry_never_dropped: one
-// start that uses up the restore's time leaves the later members reported as
-// needing you, each with its own retry, and starts none of them.
-func TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry(t *testing.T) {
+// #8948: the starts have no limit together. Only the person ends them: the
+// member under way is finished, and the others are named with their command.
+func TestWorkspaceBuiltinRestoreEndsOnlyWhenItIsStopped(t *testing.T) {
 	var snapshot BuiltinSnapshot
 	for _, id := range []string{"a", "b", "c"} {
 		cwd := "/work/" + id
@@ -356,21 +354,18 @@ func TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry(t *
 			Identity: SnapshotIdentity{ID: id, Name: id}})
 	}
 	choice := BuiltinRestoreChoice{document: BuiltinDocument{snapshot: snapshot}}
-	// MINIMUM_START plus 200 ms, as native: enough for exactly one start.
-	deadline := time.Now().Add(time.Second + 200*time.Millisecond)
-	ctx, cancel := context.WithDeadline(t.Context(), deadline)
-	defer cancel()
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
 	var started []string
 	check := func(_ context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
 		return BuiltinMemberPreview{Name: member.Identity.ID, Action: "resumable"}, nil
 	}
-	start := func(startCtx context.Context, id core.IdentityID, _ string, fresh bool) BuiltinRestoreStart {
-		if until, ok := startCtx.Deadline(); !fresh || !ok || until.After(deadline) {
-			t.Fatalf("start(%q, fresh=%v) until %v, restore deadline %v", id, fresh, until, deadline)
-		}
+	start := func(startCtx context.Context, id core.IdentityID, _ string, _ bool) BuiltinRestoreStart {
 		started = append(started, string(id))
-		// The first start uses up the rest of the budget.
-		time.Sleep(time.Until(deadline))
+		stop()
+		if startCtx.Err() != nil {
+			t.Fatalf("the start of %q was cut off: %v", id, startCtx.Err())
+		}
 		return BuiltinRestoreStart{}
 	}
 	rows := choice.restoreBuiltin(ctx, true, check, start, nil)
@@ -380,8 +375,8 @@ func TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry(t *
 	}
 	for _, row := range rows[1:] {
 		want := "cd '/work/" + row.Name + "' && " + flavor.Binary + " resume --host pty --new -- " + row.Name
-		if row.Status != "needs_you" || row.Reason != "budget" || row.Retry == nil || *row.Retry != want {
-			t.Fatalf("row = %+v, want needs_you/budget with retry %q", row, want)
+		if row.Status != "needs_you" || row.Reason != "stopped" || row.Retry == nil || *row.Retry != want {
+			t.Fatalf("row = %+v, want needs_you/stopped with retry %q", row, want)
 		}
 	}
 }
@@ -414,7 +409,7 @@ func TestWorkspaceBuiltinRestorePinsAcceptanceAndReport(t *testing.T) {
 		t.Fatalf("explicit exact selection = %+v, %v", choice, err)
 	}
 	for _, row := range []BuiltinRestoreRow{
-		{IdentityID: "a", Status: "needs_you", Reason: "budget"},
+		{IdentityID: "a", Status: "needs_you", Reason: "stopped"},
 		{IdentityID: "a", Status: "failed", Reason: "unconfirmed"},
 		{IdentityID: "other", Status: "skipped", Reason: "live"},
 	} {

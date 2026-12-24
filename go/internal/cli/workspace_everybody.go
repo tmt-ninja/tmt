@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -186,6 +187,9 @@ func (app application) presentMembers(ctx context.Context, root home.Root) (rows
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
+	if client, ok := cli.host.(tmux.Client); ok {
+		cli.host = startClient(client) // After a restore the computer is busy.
+	}
 	report := withIdentityStoreError(ctx, root, cli.store, cli.openIdentityFailure, func(store ports.Store) output.Report {
 		cli.store = store
 		_, entries, err := cli.readListEntries(ctx, invocation{})
@@ -405,18 +409,22 @@ type everybodyReport struct {
 	unchecked string
 	// primary is the part whose document a script has always read.
 	primary int
+	stopped bool
 }
 
 func (r everybodyReport) HumanStream() output.Stream { return output.Stdout }
 
 func (r everybodyReport) ExitStatus() int {
+	if r.stopped {
+		return restoreStopped
+	}
 	status := 0
 	for _, report := range r.reports {
 		status = max(status, report.ExitStatus())
 	}
 	for _, member := range r.saved {
-		if member.Reason == "unconfirmed" || member.Reason == "failed" {
-			status = 1 // It ended after its own restore had seen it.
+		if member.Reason != "identity_missing" {
+			status = 1 // A saved member does not run, whatever the reason.
 		}
 	}
 	return min(status, 1)
@@ -459,6 +467,9 @@ func (r everybodyReport) Human(w io.Writer) error {
 	}
 	if others := othersText(r.others); others != "" {
 		text.WriteString("Also not running:\n" + others)
+	}
+	if r.stopped {
+		text.WriteString(restoreStoppedText)
 	}
 	_, err := io.WriteString(w, text.String())
 	return err
@@ -531,6 +542,9 @@ func (d joinedDocument) MarshalJSON() ([]byte, error) {
 // One part that is refused does not stop the others.
 func (app application) restoreEverybody(ctx context.Context, root home.Root, inv invocation, found everybody, target *templateHost, progress func(name, message string)) output.Report {
 	report := everybodyReport{parts: found.parts, found: found}
+	whole := context.WithoutCancel(ctx)
+	ctx, stop := interruptRestore(ctx)
+	defer stop()
 	outcomes := make(map[string]memberOutcome)
 	own := app.ownTmuxSocket()
 	report.primary = slices.IndexFunc(found.parts, func(part restorePart) bool { return own != "" && part.source.Socket == own })
@@ -538,11 +552,15 @@ func (app application) restoreEverybody(ctx context.Context, root home.Root, inv
 		report.primary = max(0, slices.IndexFunc(found.parts, func(part restorePart) bool { return part.source.Host == "pty" }))
 	}
 	for _, part := range found.parts {
-		result := app.restorePart(ctx, root, inv, part, target, progress)
+		var result output.Report = bindingFailure("WORKSPACE_RESTORE_STOPPED", "The restore was stopped before it came to this host.", restoreStopped)
+		if ctx.Err() == nil {
+			result = app.restorePart(ctx, root, inv, part, target, progress)
+		}
 		memberOutcomes(result, outcomes)
 		report.reports = append(report.reports, result)
 	}
-	rows, err := app.presentMembers(ctx, root)
+	report.stopped = ctx.Err() != nil
+	rows, err := app.presentMembers(whole, root)
 	if err != nil {
 		report.unchecked = err.Error()
 	} else {

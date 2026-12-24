@@ -124,8 +124,15 @@ export function mountTabs(
     wait = 0,
     listWait = 0,
     many = false,
+    blocks,
     large = false,
-  }: { wait?: number; listWait?: number; many?: boolean; large?: boolean } = {},
+  }: {
+    wait?: number;
+    listWait?: number;
+    many?: boolean;
+    large?: boolean;
+    blocks?: PageSnapshot['blocks'];
+  } = {},
 ) {
   const pages = many ? [...listed, ...crowd] : listed;
   root?.unmount();
@@ -144,21 +151,26 @@ export function mountTabs(
     'Colab',
     pages.map((row): PageSnapshot => ({
       ...row,
-      ...(many && blockPages.includes(row.id)
+      ...(many && (blockPages.includes(row.id) || (blocks && row.id !== lead))
         ? {
             pageType: 'blocks' as const,
-            blocks: Object.fromEntries(
-              Array.from({ length: large && row.id === id(3) ? 45 : 1 }, (_, at) => [
-                id(90 + at),
-                {
-                  type: 'paragraph' as const,
-                  parent: 'root' as const,
-                  pos: `A${String.fromCharCode(65 + Math.floor(at / 26), 65 + (at % 26))}`,
-                  props: {},
-                  text: { s: at ? `Paragraph ${at}. ${WORDS}` : `Body of ${row.title}`, marks: [] },
-                },
-              ]),
-            ),
+            blocks:
+              blocks ??
+              Object.fromEntries(
+                Array.from({ length: large && row.id === id(3) ? 45 : 1 }, (_, at) => [
+                  id(90 + at),
+                  {
+                    type: 'paragraph' as const,
+                    parent: 'root' as const,
+                    pos: `A${String.fromCharCode(65 + Math.floor(at / 26), 65 + (at % 26))}`,
+                    props: {},
+                    text: {
+                      s: at ? `Paragraph ${at}. ${WORDS}` : `Body of ${row.title}`,
+                      marks: [],
+                    },
+                  },
+                ]),
+              ),
           }
         : {}),
       ...(large && [id(1), id(3)].includes(row.id) ? { threads: discussion(row.id) } : {}),

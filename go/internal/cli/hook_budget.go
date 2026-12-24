@@ -78,8 +78,8 @@ var errHookCommitBudget = errors.New("hook budget too short to commit")
 
 // hookBudgetState records a commit the callback refused inside its reserve,
 // the server of an admitted observation (native Observation.workspace), a
-// failure the provider-facing report keeps silent (a turn end's Err) and a
-// compact start that may still take reminders.
+// failure the provider-facing report keeps silent (a turn end's Err), a
+// compact start that may still take reminders and the identity text to settle.
 type hookBudgetState struct {
 	provider     core.DriverName
 	payload      []byte
@@ -88,6 +88,7 @@ type hookBudgetState struct {
 	workspace    *core.ServerEvidence
 	writeFailure string
 	compact      *compactStart
+	start        *startText
 }
 
 func noteHookWriteFailure(ctx context.Context, err error) {

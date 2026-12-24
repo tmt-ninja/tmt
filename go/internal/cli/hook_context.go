@@ -159,6 +159,7 @@ func renderManagedPrompt(ctx context.Context, root home.Root, target managedProm
 	if snapshot == nil || !reflect.DeepEqual(snapshot.Binding, target.binding) {
 		return "", errManagedPromptContextChanged
 	}
+	noteOwedStartText(ctx, root, *snapshot, target.probe, target.session)
 	render, cancel := renderContext(ctx)
 	defer cancel()
 	contributions := exthooks.ContextContributions(render, root, process.Runner{}, snapshot.Identity.ID)
@@ -652,7 +653,7 @@ func (app application) commitIndependentStart(ctx context.Context, root home.Roo
 			Expected: binding, Fence: current.Fence, Next: next, Driver: driver, Mode: mode,
 			ProviderSession: session, Model: model, ObservedAtMs: hookNowMs(),
 		})
-		return err
+		return oweStartText(tx, binding.ID, *next.Runtime, committed, err)
 	})
 	if err != nil || !committed {
 		return app.hookFailed(string(driver), nil, false)
@@ -848,7 +849,7 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 					Expected: binding, Next: next, ObservedAtMs: now,
 				})
 			}
-			return err
+			return oweStartText(tx, binding.ID, runtime, committed && lifecycle.Starting, err)
 		})
 		if err != nil || !committed {
 			return app.hookFailed("claude", body, false)
@@ -888,7 +889,7 @@ func (app application) replacePlainWithClaude(ctx context.Context, root home.Roo
 			Expected: binding, Fence: current.Fence, Next: next, Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault,
 			ProviderSession: lifecycle.Session, Model: model, ObservedAtMs: hookNowMs(),
 		})
-		return err
+		return oweStartText(tx, binding.ID, runtime, committed, err)
 	})
 	if err != nil || !committed || associateStartedPreset(ctx, store, binding, next) != nil {
 		return app.hookFailed("claude", body, false)
@@ -1045,6 +1046,20 @@ func hookStartContextText(ctx context.Context, root home.Root, binding core.Bind
 func hookStartContextTextWithSession(ctx context.Context, root home.Root, binding core.Binding, session string,
 	probe core.EndpointProbe, compacted bool, expected *core.BindingSessionState,
 ) (string, bool) {
+	text, current, ok := renderStartText(ctx, root, binding, session, probe, compacted, expected)
+	if !ok {
+		return "", false
+	}
+	if compacted {
+		noteCompactStart(ctx, root, current, text)
+	}
+	noteStartText(ctx, startText{root: root, binding: current, session: session, probe: probe})
+	return text, true
+}
+
+func renderStartText(ctx context.Context, root home.Root, binding core.Binding, session string,
+	probe core.EndpointProbe, compacted bool, expected *core.BindingSessionState,
+) (string, core.Binding, bool) {
 	read := func() (*core.CallerContextSnapshot, bool) {
 		snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), uint64(wallClock{}.NowMs()))
 		if err != nil || snapshot == nil || snapshot.Binding.ID != binding.ID ||
@@ -1059,22 +1074,19 @@ func hookStartContextTextWithSession(ctx context.Context, root home.Root, bindin
 	}
 	before, ok := read()
 	if !ok {
-		return "", false
+		return "", core.Binding{}, false
 	}
 	render, cancel := renderContext(ctx)
 	text, err := verifiedContextText(render, root, *before, compacted)
 	cancel()
 	if err != nil || ctx.Err() != nil {
-		return "", false
+		return "", core.Binding{}, false
 	}
 	after, ok := read()
 	if !ok || after.Binding.ID != before.Binding.ID || !reflect.DeepEqual(after.Binding.Session, before.Binding.Session) {
-		return "", false
+		return "", core.Binding{}, false
 	}
-	if compacted {
-		noteCompactStart(ctx, root, after.Binding, text)
-	}
-	return text, true
+	return text, after.Binding, true
 }
 
 // unboundHookContext is native context_command::unbound_text, encoded.

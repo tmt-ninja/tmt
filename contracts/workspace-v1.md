@@ -246,7 +246,7 @@ document has no `socket`. `show --host pty` reports each member with its current
 restore does, including smaller-than-protected consent, and then handles members one at a time
 in recorded order. At each member's turn it rereads only that member: its identity by UUID,
 whether it runs now on whatever host it is bound to (a member resumed elsewhere counts as
-running), its folder and its remembered session, within three seconds of the overall budget; a read that meets another
+running), its folder and its remembered session, within ten seconds; a read that meets another
 member's write is taken again.
 The preview grants nothing. A member already
 running is `skipped` (`live`) and never stopped, signalled or rebound. A member whose agent
@@ -255,19 +255,19 @@ ended on a terminal the built-in host kept is `skipped` (`ended`, "ended, not re
 through ordinary `tmt resume --host pty -- <name>` as a child process in its recorded folder (the
 caller's folder when none was recorded), so binding, preset and channel admission keep their one
 owner; `--fresh` passes `--new` instead and also starts members with a stale or no remembered
-conversation. Each start has 20 seconds and the whole restore 120 seconds. Members not reached
-in time are reported, never dropped, so a rerun finishes the rest and skips what is now live.
+conversation. Each start has 20 seconds; all of them together have [no limit](#time-and-interruption). Members not
+reached because a person stopped the restore are reported, so a rerun finishes the rest and skips what is now live.
 
 Each member reports `status` and `reason`: `started` (`resume_requested`, `fresh`), `skipped`
-(`live`, `ended`), `needs_you` (`budget`, `identity_missing`, `folder_missing`, `no_remembered_session`,
+(`live`, `ended`), `needs_you` (`stopped`, `identity_missing`, `folder_missing`, `no_remembered_session`,
 `stale`, `unchecked`) or `failed` (`start_failed` with the start's output `tail`, `ended` when its agent did not stay
 running, or `unconfirmed`
 when the start did not answer in time and may still be starting). Every `needs_you` with a
 manual fix and every `start_failed` and `ended` carries the exact `retry` command; an `unconfirmed` member
 has none, so a duplicate start is never invited. Human output prints one progress line per
 member as it goes; `--json` prints one document at the end. The document is also written to the
-private `<global_dir>/restore-last-pty.json`, replaced each run. The exit status is 1 only when a
-start failed. An explicitly selected snapshot becomes the recovery choice only when no start
+private `<global_dir>/restore-last-pty.json`, replaced each run. The exit status is 1 when a
+saved member does not run at the end, whatever the reason. A member that was removed from TMT (`identity_missing`) does not count, here and in every other restore. An explicitly selected snapshot becomes the recovery choice only when no start
 failed and every member was reached. `--layout-only` does not apply to the built-in host:
 a snapshot of it is refused with the command that starts its members.
 
@@ -298,7 +298,8 @@ two more fields. `others` holds the document of each other host, or `{host, sock
 for each member that does not run; `host` is null for a member in no pane, and `nextStep` is null only when nothing can bring the
 member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,
 `identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
-observed. The exit status is 1 when any host was refused or restored in part.
+observed. The exit status is 1 when any host was refused or restored in part or a saved member does not run, whatever the
+reason, and 130 when a person stopped it.
 
 ## Opening a snapshot in another host
 
@@ -329,9 +330,9 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
 
 The document is `{version, host, from: {host, socket?}, name, generation, digest, status, panes, failures,
 report}`. Each pane has `recorded`, `native`, `name`, `session`, `status` and `message`. `status` is
-`started` ([seen running](#restore-authority) in its new pane), `unconfirmed` (not seen within 30 seconds),
-`relaunched`, `opened`, `skipped`, `needs_you` or `failed`. A failed or unconfirmed pane, or one not attempted because the host
-stopped answering, makes the result `partial` with exit 1. The same document replaces
+`started` ([seen running](#restore-authority) in its new pane), `unconfirmed` (not seen [in time](#time-and-interruption)),
+`relaunched`, `opened`, `skipped`, `needs_you` or `failed`. A failed or unconfirmed pane, one that needs the person, or one not attempted because the host
+stopped answering or a person stopped the restore, makes the result `partial` with exit 1. The same document replaces
 `restore-last-<host>.json`. An open never changes which generation is protected.
 
 ## Restore authority
@@ -359,8 +360,8 @@ of the window needs a cell. A zoomed window's visible layout is set aside the sa
 and may name only floats its layout names. Restore creates and targets no floating pane
 and applies the tiled tree, never the saved bytes. Each is reported in the restore
 result as `skipped (floating pane)`; one that held an agent identity or a recorded
-command is `needs_you` instead, like any pane restore cannot resume. Neither changes
-the exit status, and the preview's plan action for it is `floating`.
+command is `needs_you` instead, like any pane restore cannot resume, and its member then counts as one that does not
+run. The preview's plan action for it is `floating`.
 
 Restore reads the layout of an invocation-created window behind the live server
 incarnation fence to select its encoding; the client version is not evidence.
@@ -372,7 +373,12 @@ still come only from this invocation. Existing documents are not migrated.
 
 Preview and restoration keep the existing native incarnation, socket, layout,
 UUID and current-session fences. Restore never overwrites a live session and never
-opens a second copy of one that is open. A saved session is already open when the live
+opens a second copy of one that is open. It marks each session and pane in the call that creates it: the session as
+`unfinished` with the saved session it stands for, the pane with its saved pane. The session keeps that mark until
+everything in it is open. A later restore of the same saved session **completes** a session with that mark, whatever its
+name is now: it keeps every marked pane, opens only the windows and panes that are missing, at their saved index or after
+the last window where that is taken, lays out only a window that then holds exactly its saved panes, and changes the mark. It never opens
+that session a second time beside it. A saved session is already open when the live
 server is the one it was saved on and still has that session, when a live session
 carries its restore marker (the saved server and session, the same in every snapshot of
 that server), or when a session some restore finished has its name. It is reported as
@@ -380,7 +386,7 @@ that server), or when a session some restore finished has its name. It is report
 agent or command bound, no marker) takes the saved windows after its own window, which is
 never moved, renumbered, killed or deselected. Any other session in use leaves the saved
 one to be created as `<name>-restored` (then `-restored-2`, …). The report names each
-case. A recorded directory that no longer exists opens a plain pane in its nearest
+case; a session's `action` is `created`, `merged`, `completed`, `skip_existing`, `partial` or `not_attempted`. A recorded directory that no longer exists opens a plain pane in its nearest
 existing parent and is reported; a pane that would start an agent there waits as
 `needs_you` with the exact retry, and the rest of the workspace restores. Every run
 replaces `restore-last.json` in the TMT data directory (mode 0600), and every failure
@@ -388,29 +394,43 @@ message names its path. Ordinary
 panes preserve the user's shell; full restore uses ordinary resume or generic
 external dispatch only in invocation-created panes. Missing, renamed, stale or
 sessionless identities need the user. Snapshot names never resurrect another
-UUID or complete an exchange. Partial effects are retained and reported; a
-partial restore cannot accept a smaller protected baseline. One failed session does not
-stop the others: only a lost server or the time limit leaves the rest `not_attempted`.
+UUID or complete an exchange. Partial effects are retained and reported. A
+restore in which a start failed, something did not open or a person stopped it cannot accept a smaller protected baseline;
+one that is partial only because a saved member needs the person can, because the snapshot still names that member. A window, pane or session that fails is
+named and left out, and the restore goes on with the next one: only a lost server or a person who stops it leaves the rest
+`not_attempted`. Every member whose own pane opened is started, also in a session that is `partial`.
 
 A member whose recorded binding holds a live agent, on any host, is `skipped` and gets no
 new agent pane. In a session that is already open, a member that does not run is started
 in the pane an earlier restore started it in, only while that pane's shell waits at its
 prompt with no child process; otherwise it is `needs_you` with the exact command. After
-the starts, restore reads each member's own binding for at most 30 seconds together, on every
+the starts, restore reads each member's own binding until every start is settled or [nothing changes any more](#time-and-interruption), on every
 host: `started` means that the binding is for the new pane on the running server and that the
 recorded agent process lived there for 3 seconds, `failed` that its command or agent ended, and
 `unconfirmed` that neither was seen in time, for example because an older agent of the member has
-not ended yet. The command alone never counts as a start. A failed or unconfirmed start makes the
-restore partial, with exit 1. A failed start whose conversation could not be opened names
+not ended yet. The command alone never counts as a start. A saved member that does not run at the end makes the
+restore partial, with exit 1, whatever the reason. A failed start whose conversation could not be opened names
 the plain `tmt resume`, which tries it again. Restore starts a
 server in `tmux-<uid>` only when it made that directory or finds a real one that belongs to this
 user and is closed to other users; otherwise it opens nothing there and says why. When none of the
 saved members exist in this data directory, a full restore opens nothing and returns
-`WORKSPACE_MEMBERS_UNKNOWN`; `--layout-only` still opens the windows. A pane is revived when its
-window is in a session restored whole, even if another session failed; a pane whose
-sessions all failed or were not attempted is skipped naming the session. A placeholder
+`WORKSPACE_MEMBERS_UNKNOWN`; `--layout-only` still opens the windows. A member whose pane did
+not open is `needs_you` with the reason and the exact command. A placeholder
 shell tmt cannot prove its own is kept with `retainedBootstrap` and `retainedReason` in
 a session that is otherwise whole, which is not a partial restore.
+
+### Time and interruption
+
+A computer that has just started and opens everything at once answers slowly, so a restore as a whole has no time limit, on
+no host. Each call has one: ten seconds for a tmux command, 20 seconds for a built-in start, and the driver's own limit
+for a call to another host. A call without an answer in time counts as failed, but what it asked for may have happened, so it is
+never repeated in the same restore; the next one finds it by its mark. The wait for started members ends when for 30 seconds
+none of them was newly seen, settled or changed what it waits for.
+
+Only one restore opens something at a time in a data directory; another one opens nothing and returns
+`WORKSPACE_RESTORE_RUNNING` (exit 1). The first Ctrl-C or SIGTERM finishes the call under way and begins nothing new. The
+report then says what is open and names each member that was not started with its command, the document has `stopped: true`, and the exit
+status is 130. A second one ends the program at once. After either, and after a restore that was killed, a later restore completes the same sessions.
 
 The implementation and verification owners are described in the
 [workspace runtime reference](../.agents/skills/tmt-core-runtime/references/workspace.md).

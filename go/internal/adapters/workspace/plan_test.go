@@ -109,9 +109,9 @@ func TestWorkspaceRevivalRequiresCurrentIdentityAndUsableDirectory(t *testing.T)
 	}
 }
 
-// Native incomplete_session lets one whole linked session grant revival even
-// when another link was partially restored.
-func TestWorkspaceRevivalUsesAnyWholeLinkedSession(t *testing.T) {
+// A pane is missing because of this restore only when every session with its
+// window failed.
+func TestWorkspaceRevivalNamesOnlyPanesThatNoSessionOpened(t *testing.T) {
 	r := restoreApplication{
 		snapshot: Snapshot{Sessions: []SnapshotSession{
 			{ID: "$1", Name: "partial", Windows: []SnapshotLink{{Window: "@1"}, {Window: "@2"}}},
@@ -121,10 +121,7 @@ func TestWorkspaceRevivalUsesAnyWholeLinkedSession(t *testing.T) {
 			{Recorded: "$1", Action: "partial"}, {Recorded: "$2", Action: "created"},
 		}},
 	}
-	if got := r.incompleteSession("@1"); got != "partial" {
-		t.Fatalf("lost blocked session: %q", got)
-	}
-	if got := r.incompleteSession("@2"); got != "" {
-		t.Fatalf("partial session hid the whole link: %q", got)
+	if !r.unopened("@1") || r.unopened("@2") {
+		t.Fatalf("unopened = %t, %t", r.unopened("@1"), r.unopened("@2"))
 	}
 }

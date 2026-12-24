@@ -1,12 +1,13 @@
-// fakeagent is a Claude or Codex, by the name it is started as, that runs its
+// fakeagent is a Claude, Codex, Agy or Pi, by the name it is started as, that runs its
 // own turns: it reports its hooks, answers a handoff, resumes a session and
 // ends on TERM. A file <name>-<mode> in TMT_FAKE_AGENT/mode changes it:
 // stubborn ignores TERM, die exits at start, login waits for a key before its
 // session starts, silent leaves a handoff unanswered, slow holds its answer to
 // one while the file exists, work holds the turn a "work" prompt starts while
-// the file exists, still leaves the prompt it was started with alone. Every
-// start, turn and end is a line in TMT_FAKE_AGENT/log.jsonl. What a hook says
-// on stderr, such as a spent budget, is in TMT_FAKE_AGENT/hooks.log.
+// the file exists, still leaves the prompt it was started with alone, contexts
+// logs every text a hook answers. Every start, turn and end is a line in
+// TMT_FAKE_AGENT/log.jsonl. What a hook says on stderr, such as a spent budget,
+// is in TMT_FAKE_AGENT/hooks.log.
 package main
 
 import (
@@ -51,9 +52,13 @@ func main() {
 	a := &agent{name: filepath.Base(os.Args[0]), dir: os.Getenv("TMT_FAKE_AGENT"), tmt: os.Getenv("TMT_EXECUTABLE"),
 		hooks:  map[string][]string{},
 		answer: regexp.MustCompile(`reply (req_[0-9a-f-]+) --receipt (v2_[A-Za-z0-9_-]+)`)}
-	if !filepath.IsAbs(a.dir) || !filepath.IsAbs(a.tmt) || a.name != "claude" && a.name != "codex" {
+	if !filepath.IsAbs(a.dir) || !filepath.IsAbs(a.tmt) || a.name != "claude" && a.name != "codex" && a.name != "agy" && a.name != "pi" {
 		fmt.Fprintln(os.Stderr, "fakeagent needs a private directory, a pinned tmt and a provider name")
 		os.Exit(2)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println("1.5.2") // A run asks Pi for its version first.
+		return
 	}
 	if err := a.run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -96,7 +101,14 @@ func (a *agent) hold(name string) {
 
 // fire runs the event's hooks one after another, as the providers do.
 func (a *agent) fire(event string, body map[string]any) error {
-	body["hook_event_name"], body["session_id"], body["model"] = event, a.session, a.model
+	switch a.name {
+	case "agy":
+		body["hookEventName"], body["modelName"] = event, a.model
+	case "pi":
+		body["event"], body["session_id"], body["model"] = event, a.session, a.model
+	default:
+		body["hook_event_name"], body["session_id"], body["model"] = event, a.session, a.model
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -109,6 +121,12 @@ func (a *agent) fire(event string, body map[string]any) error {
 		cmd.Stdout, cmd.Stderr = &out, &said
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("%s hook: %w: %s%s", event, err, out.String(), said.String())
+		}
+		// What a hook answers is what the agent gets to read.
+		if out.Len() > 0 && a.is("contexts") {
+			if err := a.log("context "+event, out.String()); err != nil {
+				return err
+			}
 		}
 		if said.Len() > 0 {
 			if err := a.append("hooks.log", fmt.Sprintf("%s %s %s: %s", a.name, os.Getenv("TMUX_PANE"), event, said.String())); err != nil {
@@ -124,6 +142,12 @@ func (a *agent) begin() error {
 		return nil
 	}
 	a.began = true
+	if a.name == "agy" {
+		return nil // Its first turn starts the session.
+	}
+	if a.name == "pi" {
+		return a.fire("session_start", map[string]any{"reason": "startup", "startup_ready": true})
+	}
 	source := "startup"
 	if a.resumed {
 		source = "resume"
@@ -137,7 +161,14 @@ func (a *agent) turn(text string) error {
 		return err
 	}
 	id := newID()
-	if err := a.fire("UserPromptSubmit", map[string]any{"prompt": text, "turn_id": id}); err != nil {
+	prompt, body := "UserPromptSubmit", map[string]any{"prompt": text, "turn_id": id}
+	switch a.name {
+	case "pi":
+		prompt, body = "before_agent_start", map[string]any{"prompt": text}
+	case "agy":
+		prompt, body = "PreInvocation", map[string]any{"conversationId": a.session, "invocationNum": 1, "lastUserInput": text}
+	}
+	if err := a.fire(prompt, body); err != nil {
 		return err
 	}
 	if err := a.log("prompt", text[:min(len(text), 200)]); err != nil {
@@ -154,6 +185,12 @@ func (a *agent) turn(text string) error {
 	}
 	if err := a.log("stop", ""); err != nil {
 		return err
+	}
+	switch a.name {
+	case "pi":
+		return a.fire("agent_settled", map[string]any{"aborted": false, "final_text": "done"})
+	case "agy":
+		return a.fire("Stop", map[string]any{"conversationId": a.session, "executionNum": 1, "fullyIdle": true, "finalModelOutput": "done"})
 	}
 	return a.fire("Stop", map[string]any{"stop_hook_active": false, "last_assistant_message": "done", "turn_id": id})
 }
@@ -240,8 +277,12 @@ func (a *agent) remember() error {
 }
 
 func (a *agent) run(args []string) error {
-	a.model = map[string]string{"claude": "claude-opus-5-6", "codex": "gpt-6.3-astra"}[a.name]
+	a.model = map[string]string{"claude": "claude-opus-5-6", "codex": "gpt-6.3-astra", "agy": "Gemini 2.5 Pro (High)", "pi": "gemini-next"}[a.name]
 	a.arguments(args)
+	for _, event := range map[string][]string{"agy": {"PreInvocation", "Stop"},
+		"pi": {"session_start", "before_agent_start", "agent_settled", "session_shutdown"}}[a.name] {
+		a.hooks[event] = []string{"'" + a.tmt + "' __hook " + a.name}
+	}
 	if a.session == "" {
 		a.session = newID()
 	}
@@ -260,7 +301,7 @@ func (a *agent) run(args []string) error {
 	if err := a.remember(); err != nil {
 		return err
 	}
-	if a.name == "claude" {
+	if a.name == "claude" || a.name == "pi" {
 		if err := a.begin(); err != nil {
 			return err
 		}
@@ -322,6 +363,9 @@ func (a *agent) run(args []string) error {
 func (a *agent) end() error {
 	if err := a.log("end", ""); err != nil {
 		return err
+	}
+	if a.name == "pi" {
+		return a.fire("session_shutdown", map[string]any{"reason": "quit"})
 	}
 	return a.fire("SessionEnd", map[string]any{"reason": "other"})
 }
