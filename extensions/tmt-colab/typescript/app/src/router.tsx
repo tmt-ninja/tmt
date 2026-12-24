@@ -2841,12 +2841,9 @@ function OpenPage({
   const blockLocksSeen = useRef<string>(undefined);
   if (editLockLayer.blockLocks.length) blockLocksSeen.current = snapshot.id;
   const changedLocked = useRef(new Map<string, string>());
-  // Absent until the page's locks are read, so nobody takes that for no lock (#9145).
-  const locksRead = !!view.editLocks;
   const lockedBlocks = useMemo(
-    () =>
-      locksRead ? new Set(editLockLayer.blockLocks.flatMap((lock) => lock.blocks)) : undefined,
-    [locksRead, editLockLayer.blockLocks],
+    () => new Set(editLockLayer.blockLocks.flatMap((lock) => lock.blocks)),
+    [editLockLayer.blockLocks],
   );
   const shownRelease = useContext(ShownReleaseContext);
   const designSystems = useMemo(
@@ -4635,6 +4632,7 @@ function OpenPage({
                         annotations: blockAnchors,
                         diagramTell,
                         imageSource,
+                        locksRead: !!view.editLocks,
                         pageViewSource,
                         questionPage: {
                           title: view.title || snapshot.title,

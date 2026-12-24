@@ -22,7 +22,7 @@ import { StructuredPage } from './structured-page.js';
 import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
 import { heldText, useBlockEditing } from './use-block-editing.js';
-import { useLeftBlocks } from './use-left-blocks.js';
+import { LeftBlocks } from './left-blocks.js';
 import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
@@ -112,8 +112,7 @@ export function LiveStructuredPage({
   /** The page's creator, and the agents this page can ask, for the @ menu. */
   creator?: string;
   ask?: DirectorySource;
-  /** Blocks an agent has locked: the lock layer marks their updates (#8722). Absent until the
-   * page's locks are read. */
+  /** Blocks an agent has locked: the lock layer marks their updates (#8722). */
   lockedBlocks?: ReadonlySet<string>;
   onLockedChange?(block: string, locked: string): void;
   /** The view's local order (`PageView.seq`). */
@@ -389,7 +388,6 @@ export function LiveStructuredPage({
     pickMention,
     hoverMention,
   } = blockEditing;
-  useLeftBlocks(pageId, blockEditing, editable, lockedBlocks);
   settled.current = settle;
   /** The question about leaving while it is open: whoever wants to leave meanwhile shares its answer. */
   const staying = useRef<Promise<boolean> | undefined>(undefined);
@@ -631,6 +629,7 @@ export function LiveStructuredPage({
     <>
       <ReadFacts annotatable={canComment} listed={listed} />
       {page}
+      <LeftBlocks pageId={pageId} blocks={blockEditing} editable={editable} locked={lockedBlocks} />
       {earlier && earlierBlock && (
         <EarlierTextDialog block={earlierBlock} source={earlier} onClose={closeEarlier} />
       )}

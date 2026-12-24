@@ -21,6 +21,8 @@ export interface PageFacts {
   /** The page's attachment list and authorized read, for image blocks; absent draws each image in
    * its error state. */
   imageSource?: BlockImageSource;
+  /** The page's locks are read: until then, no lock is not yet known to be none. */
+  locksRead?: boolean;
   /** A live page view's owner list, gated on owner-only content; absent draws its unavailable
    * state. */
   pageViewSource?: ParentPageViewSource;
@@ -39,6 +41,7 @@ const contexts: { [K in keyof Required<PageFacts>]: Context<PageFacts[K]> } = {
   annotations: fact<'annotations'>(),
   diagramTell: fact<'diagramTell'>(),
   imageSource: fact<'imageSource'>(),
+  locksRead: fact<'locksRead'>(),
   pageViewSource: fact<'pageViewSource'>(),
   questionPage: fact<'questionPage'>(),
   sections: fact<'sections'>(),
