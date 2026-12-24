@@ -8,7 +8,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -21,13 +21,26 @@ func agentOf(binding core.Binding) *api.IdentityAgent {
 	return agent
 }
 
-// removeAnywayAPI takes out a member whose agent is not proven ended, after a
+func removeAnywayAPI(ctx context.Context, binder bindingCLI, identity core.Identity,
+	asked api.IdentityAnyway, result *identityActionResult,
+) (any, *api.Fault) {
+	agent, failure := binder.removeAnyway(ctx, identity, asked)
+	if failure != nil {
+		return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agent}
+	}
+	result.Outcome, result.StillListed = "removed", takeOut(ctx, binder.root, identity.ID)
+	if !asked.Close {
+		result.Agent = agent
+	}
+	return result, nil
+}
+
+// removeAnyway takes out a member whose agent is not proven ended, after a
 // person said so about exactly this agent. It signals no process: only with
 // Close does the member's own supervisor end what it started. The member stays
 // out, for a start that comes late finds no identity and no restore lists it.
-func removeAnywayAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
-	asked api.IdentityAnyway, result *identityActionResult,
-) (any, *api.Fault) {
+// A refusal names the agent that a person can be asked about again.
+func (b bindingCLI) removeAnyway(ctx context.Context, identity core.Identity, asked api.IdentityAnyway) (*api.IdentityAgent, *output.Failure) {
 	var binding *core.Binding
 	// allowed holds while the member still has the agent of the question and
 	// nobody starts another one.
@@ -39,7 +52,7 @@ func removeAnywayAPI(ctx context.Context, root home.Root, binder bindingCLI, ide
 		if binding == nil || binding.ID != asked.BindingID || agentOf(*binding).Process != asked.Process {
 			return bindingFailure("IDENTITY_CONFLICT", fmt.Sprintf("%s got another agent or terminal meanwhile. Nothing was removed.", identity.Name), 5)
 		}
-		starting, err := tx.Bindings().FindStartingLaunch(binding.ID, binder.now())
+		starting, err := tx.Bindings().FindStartingLaunch(binding.ID, b.now())
 		if err != nil {
 			return err
 		}
@@ -52,42 +65,68 @@ func removeAnywayAPI(ctx context.Context, root home.Root, binder bindingCLI, ide
 		}
 		return nil
 	}
-	fault := func(err error) *api.Fault {
+	refused := func(err error) *output.Failure {
 		var failure *output.Failure
 		if errors.As(err, &failure) {
-			return &api.Fault{Code: failure.Code, Message: failure.Message}
+			return failure
 		}
-		return identityActionUnavailable(nil)
+		return bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
 	}
 	if asked.Close {
-		if err := binder.store.Read(ctx, allowed); err != nil {
-			return nil, fault(err)
+		if err := b.store.Read(ctx, allowed); err != nil {
+			return nil, refused(err)
 		}
-		if binding.Server.Host != "pty" || pty.CloseRemovedMember(ctx, root, *binding) != nil {
-			return nil, &api.Fault{Code: "AGENT_RUNNING", Agent: agentOf(*binding),
-				Message: fmt.Sprintf("%s's terminal did not close. Nothing was removed.", identity.Name)}
+		if binding.Server.Host != "pty" || pty.CloseRemovedMember(ctx, b.root, *binding) != nil {
+			return agentOf(*binding), bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's terminal did not close. Nothing was removed.", identity.Name), 5)
 		}
 	}
-	err := binder.store.Write(ctx, func(tx ports.StoreTx) error {
+	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
 		if err := allowed(tx); err != nil {
 			return err
 		}
-		changed, err := tx.Identities().Retire(identity, binding, true, binder.now())
+		changed, err := tx.Identities().Retire(identity, binding, true, b.now())
 		if err == nil && !changed {
 			err = bindingFailure("IDENTITY_CONFLICT", fmt.Sprintf("%s changed meanwhile. Nothing was removed.", identity.Name), 5)
 		}
 		return err
 	})
 	if err != nil {
-		return nil, fault(err)
+		return nil, refused(err)
 	}
 	if !asked.Close {
 		// The pane is nobody's now. A host that does not answer keeps its mark,
 		// which names no member any more.
-		_, _ = binder.clearHostMarker(ctx, *binding, identity)
-		result.Agent = agentOf(*binding)
+		_, _ = b.clearHostMarker(ctx, *binding, identity)
 	}
-	result.StillListed = takeOut(ctx, root, identity.ID)
-	result.Outcome = "removed"
-	return result, nil
+	return agentOf(*binding), nil
+}
+
+// agentPlace is where a person finds the agent.
+func agentPlace(agent *api.IdentityAgent) string {
+	place := agent.Host + " pane " + agent.Pane
+	if agent.Host == "pty" {
+		place = "its terminal"
+	}
+	if agent.Process != 0 {
+		place += fmt.Sprintf(" (process %d)", agent.Process)
+	}
+	return place
+}
+
+// askAnyway asks the person at the terminal about a member that an ordinary rm
+// refused, and removes it when they say yes. Anyone else gets the refusal with
+// the command for the person.
+func (b bindingCLI) askAnyway(ctx context.Context, identity core.Identity, binding core.Binding, refusal *output.Failure) (*api.IdentityAgent, *output.Failure) {
+	agent := agentOf(binding)
+	answer := notAsked
+	if b.ask != nil {
+		answer = b.ask(fmt.Sprintf("%s Its agent may still run in %s. Delete %s anyway? That stops nothing.", refusal.Message, agentPlace(agent), identity.Name))
+	}
+	switch answer {
+	case saidYes:
+		return b.removeAnyway(ctx, identity, api.IdentityAnyway{BindingID: agent.BindingID, Process: agent.Process})
+	case notAsked:
+		refusal.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
+	}
+	return nil, refusal
 }

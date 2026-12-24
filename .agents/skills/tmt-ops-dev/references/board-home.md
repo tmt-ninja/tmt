@@ -111,14 +111,14 @@ to [the reply owner](board-notebooks.md#replies-and-verification).
 
 Member CRUD uses the existing frozen `workspace::manage` review and ordered
 worker effects. Rename keeps Core's identity/name CAS; assignment keeps admitted
-room revisions and destination-before-source ordering. `workspace::close_member`
-uses the same frozen workspace draft and action lane for `identity.stop` then
-`identity.remove`. Only verified stop success chains into remove. Refused stop
-results allow explicit Delete-only, whose Core liveness/CAS guard remains final;
-Ops infers nothing from presence or resume fields. Core's optional `signalled`
-evidence and a kept pane's reason remain visible. The shared Confirm dialog owns
-Cancel-first keys, geometry and currently painted controls. Pending hide/reopen
-never repeats a write. Other management CLI previews retain literal quoting;
+room revisions and destination-before-source ordering. `board_close_jobs.go`
+begins a member's delete from the same frozen workspace draft: `identity.stop`, then always
+`identity.remove`, whose Core liveness/CAS guard decides. It runs as a job aside
+(`AsideJob`), next to the action lane, since a stop may take many seconds. `deletions` holds each
+running or refused delete by identity; the row shows it as an operation, and `x` reopens it. After a
+refusal the dialog offers only a way out that was not tried yet, for exactly the agent that
+Core named; Ops infers nothing from presence or resume fields. The shared Confirm dialog owns
+Cancel-first keys, geometry and currently painted controls. Other management CLI previews retain literal quoting;
 Ops never executes a shell.
 
 Lead changes and Create with a lead ask Core before the first write. When the

@@ -63,7 +63,7 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 			return app.stopIdentityAPI(ctx, root, binder, action, *identity, binding, resume, result)
 		}
 		if action.Anyway != nil {
-			return removeAnywayAPI(ctx, root, binder, *identity, *action.Anyway, result)
+			return removeAnywayAPI(ctx, binder, *identity, *action.Anyway, result)
 		}
 		return removeIdentityAPI(ctx, root, binder, *identity, binding, result)
 	}
@@ -132,10 +132,10 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	state := probe(probeCtx)
 	cancel()
 	if state != core.BindingActive && state != core.BindingEndpointLost {
-		return stopVerification("RUNTIME_CONFLICT", "The old binding's ownership could not be verified."), nil
+		return stopVerification("RUNTIME_CONFLICT", fmt.Sprintf("%s's terminal does not answer, or does not confirm that it belongs to %s.", identity.Name, identity.Name)), nil
 	}
 	if !launched && (binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession) {
-		return stopVerification("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
+		return stopVerification("RESUME_UNAVAILABLE", fmt.Sprintf("No conversation is recorded for what runs as %s now, so TMT cannot prove it.", identity.Name)), nil
 	}
 	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched, now: now}
 	report := app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence)

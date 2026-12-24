@@ -804,11 +804,11 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 		case "close-member-confirm":
 		default:
 			// What Core answers when a stop, then the remove after it, is refused.
-			err := newError("RUNTIME_CONFLICT", "The old agent is alive but its pane ownership is no longer verified.")
+			err := newError("RUNTIME_CONFLICT", "worker's agent runs, but its terminal does not confirm that it belongs to worker.")
 			outcome := &closeOutcome{kind: "refused", err: err, agent: &closeAgent{binding: sceneMember, host: "tmux", pane: "%7", process: 4242}}
 			switch scene {
 			case "close-member-signalled":
-				outcome.err, outcome.proven = newError("PROCESS_ERROR", "The agent did not exit within three seconds."), true
+				outcome.err, outcome.proven = newError("PROCESS_ERROR", "The agent did not end in time (at KILL)."), true
 			case "close-member-unavailable":
 				outcome.err, outcome.agent = newError("API_UNAVAILABLE", "Core command did not complete."), nil
 			case "close-member-running":

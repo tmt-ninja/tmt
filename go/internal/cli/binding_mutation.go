@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -1626,6 +1627,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		return identityMissing(selector)
 	}
 	identity, binding := *entry.identity, entry.binding
+	var agent *api.IdentityAgent // It may still run: a person said so.
 	if identity.Lifetime == core.LifetimeSaved && !force {
 		return bindingFailure("CONFIRMATION_REQUIRED", "Saved identity removal requires --force. Its role and preamble will be removed; exchanges are retained.", 5)
 	}
@@ -1636,14 +1638,19 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		state, _ := core.EvaluateBinding(identity, binding, probe)
 		active = state == core.BindingActive
 		if failure := b.checkRemovable(ctx, identity, *binding, state); failure != nil {
-			return failure
+			if agent, failure = b.askAnyway(ctx, identity, *binding, failure); failure != nil {
+				return failure
+			}
 		}
 	}
-	if err := b.retireIdentity(ctx, identity, binding, active); err != nil {
-		return bindingRejected(err)
+	var left []string
+	if agent == nil {
+		if err := b.retireIdentity(ctx, identity, binding, active); err != nil {
+			return bindingRejected(err)
+		}
+		left = pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
 	}
-	left := pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
-	if binding != nil && binding.Server.Host == "pty" {
+	if agent == nil && binding != nil && binding.Server.Host == "pty" {
 		// Native close_kept_terminal: host::close_removed_member closes the
 		// removed member's kept terminal, advisory.
 		_ = pty.CloseRemovedMember(ctx, b.root, *binding)
@@ -1657,6 +1664,10 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			TerminalsLeft []string         `json:"terminalsLeft,omitempty"`
 			StillListed   []string         `json:"stillListed,omitempty"`
 		}{true, identityJSON(&identity), left, still}, render: func(w io.Writer) error {
+			if agent != nil {
+				return errors.Join(success(w, fmt.Sprintf("%s was removed. Its agent may still run in %s; TMT no longer controls it.", identity.Name, agentPlace(agent))),
+					warnStillListed(w, identity.Name, still))
+			}
 			if err := success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name)); err != nil {
 				return err
 			}

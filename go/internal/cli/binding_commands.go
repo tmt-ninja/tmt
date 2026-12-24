@@ -80,6 +80,8 @@ type bindingCLI struct {
 	ptyCaller *pty.MemberCallerEvidence
 	// callerKind is whoami --json's caller verdict, empty otherwise.
 	callerKind string
+	// ask is rm's question to a person at the terminal; nil asks nobody.
+	ask func(string) personAnswer
 	// isPerson reports whether the user calls from their own terminal.
 	isPerson func(context.Context) bool
 	now      func() uint64
@@ -117,6 +119,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		}()
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
+	cli.ask = app.askPerson(ctx, inv.json, app.cutoverNotice)
 	cli.root = root
 	cli.callerKind = callerKind
 	cli.isPerson = app.caller.isPerson

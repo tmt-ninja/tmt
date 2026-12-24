@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -119,6 +121,19 @@ func TestDeleteAnyway(t *testing.T) {
 	operation(nil)
 	if entry, err := cli.findEntry(ctx, "Worker"); err != nil || entry.binding == nil || entry.binding.ID != binding.ID {
 		t.Fatalf("a refusal changed the member: %+v, %v", entry, err)
+	}
+
+	// tmt rm asks a person on their terminal; a no and an agent change nothing.
+	question := ""
+	for _, answer := range []personAnswer{notAsked, saidNo} {
+		cli.ask = func(asked string) personAnswer { question = asked; return answer }
+		failure, ok := cli.remove(ctx, "Worker", true).(*output.Failure)
+		if !ok || failure.Code != "AGENT_RUNNING" || (answer == notAsked) != strings.Contains(failure.Suggestion, " rm --force -- Worker") {
+			t.Fatalf("rm, answer %d: %+v", answer, failure)
+		}
+	}
+	if !strings.Contains(question, fmt.Sprintf("tmux pane %s (process %d)", pane, program.PID)) || !strings.Contains(question, "stops nothing") {
+		t.Fatalf("question %q", question)
 	}
 
 	removed := call(person, "identity.remove", anyway(program.PID))
