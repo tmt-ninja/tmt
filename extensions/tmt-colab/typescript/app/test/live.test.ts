@@ -497,7 +497,12 @@ it('goes on from the state of a page left before, and leaves its own behind (#88
   const pageId = '10000000-0000-4000-8000-000000000001';
   const close = vi.fn();
   const state = () =>
-    ({ objects: { admission: {} }, fold: { close }, baseline: null }) as unknown as RetainedFold;
+    ({
+      objects: { admission: {} },
+      fold: { close },
+      baseline: null,
+      bytes: 1,
+    }) as unknown as RetainedFold;
   const kept = new KeptPages();
   const open = () =>
     new Live(

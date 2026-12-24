@@ -156,6 +156,8 @@ export interface Autolink {
  * `blocks-v1.json` holds the shared cases.
  */
 export function autolinks(text: string, marks: readonly Mark[] = []): Autolink[] {
+  // Most text holds no URL, and a page reads every comment here.
+  if (!/https?:\/\//.test(text)) return [];
   const chars = Array.from(text);
   const covered = (from: number, to: number) =>
     marks.some(

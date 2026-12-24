@@ -243,6 +243,7 @@ export async function mountedTransport(
     const read = (client: ManagementClient) =>
       managed(client, async () => {
         const { boot, log } = await client.snapshot(readSignal);
+        kept.only(boot.pages);
         // One pass over the owner chain for every page, not one per page.
         const policies = projectPolicies(boot.pages, log);
         return {
@@ -394,6 +395,8 @@ export async function mountedTransport(
       if (lifetime.signal.aborted) return Promise.reject(lifetime.signal.reason);
       if (previous !== current.registration) return Promise.resolve(current);
       if (replacement) return replacement;
+      // The session ended: until this device is let in again, nothing of a page stays.
+      kept.clear();
       replacement = owned(async () => {
         const next = await register(mount, sdk, {
           previous: previous.remoteSession,
@@ -408,7 +411,6 @@ export async function mountedTransport(
         titleGeneration.abort();
         titleGeneration = new AbortController();
         current = admitted;
-        kept.clear();
         remotePresence.invalidate();
         managementClient = new ManagementClient(mount, next, locate);
         return current;
@@ -701,6 +703,7 @@ export async function mountedTransport(
               { locate },
             );
             lastList = { boot, bound: session };
+            kept.only(boot.pages);
             return boot;
           });
         // The list a recent open verified still describes this page while the live list names
