@@ -269,13 +269,23 @@ func withPanePath(env, args []string) []string {
 // Run runs one tmux command on this server and fails the test on error.
 func (s *Server) Run(args ...string) string {
 	s.t.Helper()
+	out, err := s.Try(args...)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return out
+}
+
+// Try is Run for a command that may fail, such as one to a pane that is closing.
+func (s *Server) Try(args ...string) (string, error) {
+	s.t.Helper()
 	cmd, err := s.cmd(args...)
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		s.t.Fatalf("tmux %v: %v: %s", args, err, out)
+		return "", fmt.Errorf("tmux %v: %w: %s", args, err, out)
 	}
-	return string(out)
+	return string(out), nil
 }

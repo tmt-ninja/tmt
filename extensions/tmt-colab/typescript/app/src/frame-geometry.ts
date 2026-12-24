@@ -88,7 +88,9 @@ export function structuredQuoteLine(
   return [...range.getClientRects()].find((rect) => rect.width > 0 && rect.height > 0)?.top;
 }
 
-/** Position cosmetic controls in the reserved lane. Measure first, then write offsets. */
+/** Position cosmetic controls in the reserved lane. Measure first, then write offsets. An offset is
+ * written on the control that reads it: on the block it would be inherited, and every element of
+ * every block would be styled again whenever the page's width changes (#9128). */
 export function placeStructuredComments(
   documentBox: HTMLElement,
   annotations: ReadonlyMap<string, readonly StructuredAnnotation[]> | undefined,
@@ -99,9 +101,8 @@ export function placeStructuredComments(
   const markers: { node: HTMLElement; rowTop: number; top: number }[] = [];
   const rows = [...documentBox.querySelectorAll<HTMLElement>('[data-block-id]')].flatMap((row) => {
     const id = row.dataset.blockId!;
-    const buttons = row.querySelectorAll<HTMLElement>(
-      ':scope > .structured-annotation-markers > [data-structured-marker]',
-    );
+    const lane = row.querySelector<HTMLElement>(':scope > .structured-annotation-markers');
+    const buttons = lane?.querySelectorAll<HTMLElement>(':scope > [data-structured-marker]') ?? [];
     const action = row.querySelector<HTMLElement>(':scope > .structured-comment-action');
     if (!buttons.length && !action) return [];
     const box = row.getBoundingClientRect();
@@ -115,7 +116,7 @@ export function placeStructuredComments(
     }
     return [
       {
-        row,
+        lane,
         action,
         top: box.top,
         inline: rtl
@@ -137,9 +138,10 @@ export function placeStructuredComments(
     marker.node.style.setProperty('--colab-comment-top', `${marker.top - marker.rowTop}px`);
   }
   let firstMarker = 0;
-  for (const { row, action, top, inline, bridge } of rows.sort((a, b) => a.top - b.top)) {
-    row.style.setProperty('--colab-comment-inline', `${inline}px`);
+  for (const { lane, action, top, inline, bridge } of rows.sort((a, b) => a.top - b.top)) {
+    lane?.style.setProperty('--colab-comment-inline', `${inline}px`);
     if (!action) continue;
+    action.style.setProperty('--colab-comment-inline', `${inline}px`);
     while (firstMarker < markers.length && markers[firstMarker]!.top + FRAME_MARKER_TARGET <= top)
       firstMarker++;
     let place = top;

@@ -23,8 +23,9 @@ type StoreNote struct {
 	NotOpened *WindowsNotOpened
 }
 
-// WindowsNotOpened are plain windows that only a workspace holds which a
-// restore did not open first.
+// WindowsNotOpened are windows of a workspace which a restore did not open
+// first. Each has a plain pane beside a member, who opens elsewhere: to open it
+// again would leave an empty pane in the member's place.
 type WindowsNotOpened struct {
 	Host         string `json:"host"`
 	Socket       string `json:"socket"`
@@ -33,39 +34,51 @@ type WindowsNotOpened struct {
 	Windows      int    `json:"windows"`
 }
 
-// NotOpened compares the newest workspace of a tmux server with what a restore
-// opens. An older release did not record which pane stands for which, so its
-// workspace says nothing certain.
-func NotOpened(root home.Root, first Source, rest []Source) *WindowsNotOpened {
+// PlainWindows are the windows without a member that only the newest workspace
+// of a tmux server holds. A restore opens them last. It reads them before it
+// opens anything, as the first save afterwards can prune that workspace. An
+// older release did not record which pane stands for which, so its workspace says
+// nothing certain and opens none: one shell too few is better than two.
+func PlainWindows(root home.Root, first Source, rest []Source) (*Source, *WindowsNotOpened) {
 	if first.Host != "tmux" || first.Document.Generation == nil {
-		return nil
+		return nil, nil
 	}
 	store, err := openSocketStore(root, first.Socket)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer store.Close()
 	catalogue, err := readCatalogue(store)
 	if err != nil || catalogue == nil {
-		return nil
+		return nil, nil
 	}
 	entry, found := catalogue.newestWithAgents()
 	if !found || entry.ID == first.Document.Generation.ID {
-		return nil
+		return nil, nil
 	}
 	newest, err := acquireGeneration(store, first.Socket, catalogue, entry)
 	if err != nil || !newest.Snapshot.Listed {
-		return nil
+		return nil, nil
 	}
 	opened := []Snapshot{first.Document.Snapshot}
 	for _, source := range rest {
 		opened = append(opened, source.Document.Snapshot)
 	}
-	left, some := plainWindows(newest.Snapshot, opened)
-	if !some {
-		return nil
+	plain, mixed := plainWindows(newest.Snapshot, opened)
+	var last *Source
+	if len(plain.Windows) != 0 {
+		if body, err := EncodeSnapshot(plain); err == nil {
+			last = &Source{Host: first.Host, Socket: first.Socket,
+				Document: Document{Snapshot: plain, Bytes: body, Digest: digestHex(body), Rest: true, PlainOf: entry.ID}}
+		}
 	}
-	return &WindowsNotOpened{first.Host, first.Socket, entry.ID, entry.CapturedAtMs, len(left.Windows)}
+	if last == nil {
+		mixed += len(plain.Windows)
+	}
+	if mixed == 0 {
+		return last, nil
+	}
+	return last, &WindowsNotOpened{first.Host, first.Socket, entry.ID, entry.CapturedAtMs, mixed}
 }
 
 // leaveOutTakenMembers turns the pane of a member that a person took out after
@@ -192,7 +205,8 @@ func Rest(root home.Root, first Source) []Source {
 
 // plainWindows cuts out the windows of the newest save that nothing in opened
 // brings back: those with a pane of no member, which no pane there stands for.
-func plainWindows(newest Snapshot, opened []Snapshot) (Snapshot, bool) {
+// mixed counts the ones that have a member too.
+func plainWindows(newest Snapshot, opened []Snapshot) (_ Snapshot, mixed int) {
 	there := make(map[string]bool)
 	for _, snapshot := range opened {
 		for _, pane := range snapshot.Panes {
@@ -213,5 +227,28 @@ func plainWindows(newest Snapshot, opened []Snapshot) (Snapshot, bool) {
 			delete(windows, pane.Window)
 		}
 	}
-	return newest.cut(windows, func(string) bool { return false })
+	for _, pane := range newest.Panes {
+		if windows[pane.Window] && (pane.Identity != nil || pane.Command != nil) {
+			delete(windows, pane.Window)
+			mixed++
+		}
+	}
+	plain, _ := newest.cut(windows, func(string) bool { return false })
+	return plain, mixed
+}
+
+// notOpenYet leaves out the windows that are open already: this very one, on a
+// server that still runs, or one that an earlier restore opened for it.
+func (s Snapshot) notOpenYet(sameServer bool, marked func(mark string) bool) Snapshot {
+	windows := make(map[string]bool)
+	for _, pane := range s.Panes {
+		windows[pane.Window] = !sameServer
+	}
+	for _, pane := range s.Panes {
+		if marked(restoredFrom(s.Server, pane.ID)) || pane.StandsFor != "" && marked(pane.StandsFor) {
+			windows[pane.Window] = false
+		}
+	}
+	left, _ := s.cut(windows, func(string) bool { return false })
+	return left
 }

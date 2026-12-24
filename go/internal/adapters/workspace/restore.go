@@ -63,7 +63,9 @@ type RestoreOmission struct {
 	Name     string  `json:"name"`
 	Status   string  `json:"status"`
 	Message  string  `json:"message"`
-	retry    *string
+	// Steps tells when each step of this member's start was seen.
+	Steps *StartSteps `json:"steps,omitempty"`
+	retry *string
 	// removed says that the member was taken out of TMT after it was saved.
 	removed bool
 }
@@ -118,7 +120,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 		revival = prepareRevival(snapshot, records, executable)
 		skipRunningMembers(ctx, revival, records, running)
-		if r.document.Rest {
+		if r.document.Rest && r.document.PlainOf == "" {
 			// A window without anybody to start would only be an empty shell.
 			snapshot, _ = snapshot.only(func(id string) bool {
 				return slices.ContainsFunc(revival, func(row preparedRevival) bool {
@@ -146,6 +148,9 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 			fresh[session.Name] = *session.Fresh
 		}
 		live = append(live, row)
+	}
+	if r.document.PlainOf != "" {
+		snapshot = snapshot.notOpenYet(host.Process() == snapshot.Server.Process, host.Marked)
 	}
 	sessions, err := planRestoreSessions(snapshot, live, host.Process() == snapshot.Server.Process, r.document.Rest)
 	if err != nil {
@@ -257,9 +262,11 @@ type restoreApplication struct {
 	// targets are the panes this restore opened, and adopted those that an
 	// earlier one opened in a session it did not finish.
 	targets, adopted map[string]tmux.RestoredTarget
-	progress         func(name, message string)
-	stopped          func() bool
-	result           LayoutRestoreResult
+	// opened is when each saved pane was opened.
+	opened   map[string]uint64
+	progress func(name, message string)
+	stopped  func() bool
+	result   LayoutRestoreResult
 	// failed is what did not work in the session under construction.
 	failed []error
 }
@@ -538,6 +545,10 @@ func (r *restoreApplication) rememberRebuiltPane(id string, target tmux.Restored
 	if r.targets != nil {
 		r.targets[id] = target
 	}
+	if r.opened == nil {
+		r.opened = make(map[string]uint64)
+	}
+	r.opened[id] = stepTime(time.Now())
 }
 
 type preparedRevival struct {
@@ -645,10 +656,12 @@ func (r *restoreApplication) revive(ctx, caller context.Context, root home.Root,
 	var started []startedMember
 	for _, row := range rows {
 		if !row.floating {
+			sent := time.Now()
 			if target, ok := r.revivePane(ctx, root, &row, names, err, attempted); ok && row.saved.Command == nil {
 				started = append(started, startedMember{row: len(r.result.Revival), id: core.IdentityID(row.saved.Identity.ID),
 					here:  func(binding core.Binding) bool { return r.host.Holds(target, binding) },
-					ended: func() bool { return r.host.StartEnded(target) }, look: "its pane shows why", retry: row.retry})
+					ended: func() bool { return r.host.StartEnded(target) }, look: "its pane shows why", retry: row.retry,
+					steps: StartSteps{PaneOpenedAtMs: r.opened[row.Recorded], CommandSentAtMs: stepTime(sent)}})
 			}
 		}
 		r.result.Revival = append(r.result.Revival, row.RestoreOmission)
@@ -824,7 +837,7 @@ func (r *restoreApplication) confirmStarts(ctx context.Context, root home.Root, 
 	})
 	for index, result := range results {
 		row := &r.result.Revival[index]
-		row.Status, row.Message, row.retry = result.Status, result.Message, result.Retry
+		row.Status, row.Message, row.retry, row.Steps = result.Status, result.Message, result.Retry, result.Steps
 		if result.Status != "started" {
 			r.result.revivalFailed = true
 		}

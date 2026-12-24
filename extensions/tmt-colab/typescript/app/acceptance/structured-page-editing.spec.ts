@@ -19,6 +19,7 @@ import { text } from '../src/strings.js';
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
+import { sidePanelAtRest } from '../test/page-actions.js';
 import { expectNewWindow, selectBlockByFocus, textEnd } from './harness/structured-page.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -1319,6 +1320,95 @@ test('#6741 warns before leaving while a draft write is pending', async () => {
   });
 });
 
+test('one press asks once about leaving while text is not stored (#9068)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'leave-once');
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const make = (title: string) =>
+      cli('page', 'create', '--title', title, '--structured', '--no-open') as {
+        pageId: string;
+        path: string;
+      };
+    const plan = make('Plan');
+    const notes = make('Notes');
+    const add = (pageId: string, words: string) =>
+      (
+        cli('block', 'insert', pageId, '--type', 'paragraph', '--text', words) as {
+          blockIds: string[];
+        }
+      ).blockIds[0]!;
+    const paragraph = add(plan.pageId, 'Plan');
+    const other = add(notes.pageId, 'Notes');
+    const page = await browser.context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const address = new URL(plan.path, `${door.address}/`);
+    address.searchParams.set('tabs', `-,${notes.pageId}`);
+    await page.goto(address.href);
+    const tab = (id: string) => page.locator(`[data-document-tab="${id}"]`);
+    const block = page.locator(`[data-block-id="${paragraph}"]`);
+    await expect(tab(notes.pageId)).toBeVisible();
+    // The text cannot be stored before the test lets it.
+    await page.evaluate(() => {
+      const locks = navigator.locks;
+      const request = locks.request.bind(locks);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const state = window as Window & { releaseDraftWrite?: () => void };
+      state.releaseDraftWrite = release;
+      Object.defineProperty(locks, 'request', {
+        value: (name: string, callback: LockGrantedCallback<unknown>) =>
+          name.startsWith('block-drafts:')
+            ? held.then(() => Promise.reject(new Error('storage refused')))
+            : request(name, callback),
+      });
+    });
+    const asked: string[] = [];
+    let answer: 'stay' | 'leave' = 'stay';
+    page.on('dialog', async (dialog) => {
+      asked.push(dialog.message());
+      await (answer === 'stay' ? dialog.dismiss() : dialog.accept());
+    });
+    await block.click();
+    await block.locator('[contenteditable="true"]').press(textEnd);
+    await page.keyboard.type(' Friday');
+
+    // Another order of the tabs leaves no page, so nothing is asked.
+    await tab(plan.pageId).focus();
+    await page.keyboard.press('Control+Shift+ArrowRight');
+    await expect
+      .poll(() =>
+        page
+          .locator('[data-document-tab]')
+          .evaluateAll((tabs) => tabs.map((one) => (one as HTMLElement).dataset.documentTab)),
+      )
+      .toEqual([notes.pageId, plan.pageId]);
+    expect(asked).toEqual([]);
+
+    // The press and its click arrive while the store still works; then it fails and the page asks.
+    await tab(notes.pageId).click();
+    await page.evaluate(() =>
+      (window as Window & { releaseDraftWrite?: () => void }).releaseDraftWrite?.(),
+    );
+    await expect.poll(() => asked).toEqual([text.blockEdit.leaveUnsaved]);
+    await expect(block).toContainText('Plan Friday');
+    await expect(tab(plan.pageId)).toHaveAttribute('aria-selected', 'true');
+
+    // Each further way asks for itself, once, and "stay" keeps the page and its text.
+    await tab(notes.pageId).click();
+    await expect.poll(() => asked.length).toBe(2);
+    await expect(block).toContainText('Plan Friday');
+
+    answer = 'leave';
+    await tab(notes.pageId).click();
+    await expect(page.locator(`[data-block-id="${other}"]`)).toHaveText('Notes');
+    expect(asked).toHaveLength(3);
+  });
+});
+
 // #6449: the comment remains anchored after a real page reload. #6611: text selected in a block
 // offers Annotate as on an HTML page. Comment on block can annotate a block without text.
 pageTest('a comment on a structured block survives reopening', async ({ runPage }) => {
@@ -1485,6 +1575,7 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
     await commentsClose(page, 'discussion').click();
     await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
     // The same drag quotes the selected text at phone width.
+    await sidePanelAtRest(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await dragAcross('release before');
     await page.getByRole('button', { name: 'Annotate', exact: true }).click();

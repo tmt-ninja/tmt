@@ -94,7 +94,8 @@ of a guest follow as they are, with these differences:
 
 - A `comment` also has `name`: what the person calls themself, 1 to 64 characters on one line, without space around it.
 - In `threads`, a thread and a comment that this `person` made through this address have `own:true`. Only such a comment can be
-  changed or deleted. Nobody gets the `person` of somebody else. This separates people who hold one address. It is a convenience, no
+  changed or deleted. In the same way only this `person` restores a block that they deleted through this address, whatever they
+  call themself. All programs at one address for MCP are one person here, and no browser's. Nobody gets the `person` of somebody else, but whoever copies a browser's storage can act as its person. This separates people who hold one address. It is a convenience, no
   protection: the service believes whoever holds the address.
 - An address to view joins with an empty `writer`. The connection ends if it sends a change or a comment.
 - At most 16 connections of one address and 64 in all are open. One more is closed with the
@@ -145,6 +146,12 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 
   `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
   `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared.
+  `share` has `working`, `start` or `stop`, while the serve is at a start or stop that the panel asked for.
+
+- **A start or stop from the panel may outlast its request**, as Remote ends each request after 15 seconds. After 10 seconds the serve answers 503
+  `COLAB_SHARE_UNFINISHED` and goes on by itself, for 5 minutes at most. The same request again waits for the same work and gets its result, and a page has
+  one such work at a time: another start or stop is refused with `COLAB_SHARE_REFUSED` meanwhile. If nobody asks again, a start is finished, or undone if it fails; a stop is finished, or can be asked for again if the service
+  does not answer. When the serve itself ends meanwhile, `share.stop` ends what is left.
 
 - `GET /api/serve-release` of a build that can share has `sharing:true`, and the app shows the Share dialog only then.
 - **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The files that visitors

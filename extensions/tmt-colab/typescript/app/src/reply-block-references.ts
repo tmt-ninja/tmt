@@ -1,3 +1,4 @@
+import { landOn } from './reading-place.js';
 import { createContext, useEffect, useState } from 'react';
 import type { BlockRecord } from './block-model.js';
 import { validMarkValue } from './blocks.js';
@@ -441,6 +442,7 @@ export function revealReplyBlock(scope: ReplyBlockScope, blockId: string) {
 }
 
 export function markBlockArrival(node: HTMLElement) {
+  landOn(node);
   node.setAttribute('data-arrived', '');
   window.setTimeout(() => node.removeAttribute('data-arrived'), ARRIVAL_MS);
 }

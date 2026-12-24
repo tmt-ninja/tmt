@@ -302,13 +302,13 @@
   visibility: hidden;
 }
 @media (hover: hover) {
-  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+  .tmt-page-list-table:not([data-selecting])
     .tmt-data-table-row:not(:hover, :focus-within)
     > [data-role='select']
     > [data-slot='checkbox'] {
     opacity: 0;
   }
-  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+  .tmt-page-list-table:not([data-selecting])
     .tmt-data-table-row:not(:hover, :focus-within)
     .tmt-data-table-lead {
     visibility: visible;

@@ -91,7 +91,8 @@ func (v *visit) Edit(ctx context.Context, base uint64, edit map[string]any) (uin
 	if err != nil {
 		return 0, none, v.refused(ctx, err)
 	}
-	sub, joined, err := owner.JoinGuest(ctx, v.a.ID, v.a.ID, v.a.Name, signerOf(v.a.ID, "mcp"), true, uint64(now.UnixMilli()))
+	person := signerOf(v.a.ID, "mcp")
+	sub, joined, err := owner.JoinGuest(ctx, v.a.ID, v.a.ID, person, v.a.Name, person, true, uint64(now.UnixMilli()))
 	if err != nil {
 		return 0, none, v.refused(ctx, err)
 	}

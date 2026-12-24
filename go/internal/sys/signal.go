@@ -17,6 +17,9 @@ const HangupSignal = syscall.SIGHUP
 // KillSignal ends a process that ignored TERM (native explicit stop's KILL).
 const KillSignal = syscall.SIGKILL
 
+// QuitSignal asks a process to end with its stacks.
+const QuitSignal = syscall.SIGQUIT
+
 // ContinueSignal reaches a process group that the shell resumes with fg or bg.
 const ContinueSignal = syscall.SIGCONT
 

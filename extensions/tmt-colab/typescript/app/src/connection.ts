@@ -27,6 +27,7 @@ import type { PageView } from './transport.js';
 import { PAGE_STORE_PROTOCOL, type PageChannel, type PageLine } from './page-channel.js';
 import { Frames } from './frames.js';
 import {
+  classify,
   RECEIPT_TIMED_OUT,
   REPLY_TIMED_OUT,
   ResumeRejected,
@@ -174,6 +175,8 @@ export interface RetainedFold {
   readonly fold: Fold;
   readonly baseline: string | null;
   readonly projection: Projection;
+  /** The size of the updates the fold holds. */
+  readonly bytes: number;
 }
 
 interface SaveRequest {
@@ -209,8 +212,11 @@ export class Connection {
   #baselineUnproven = false;
   readonly objects: Objects;
   readonly fold: Fold;
+  /** Work of this tab, and all work with the frames that came in. */
+  #local = 0;
   #running = 0;
   #resume: RetainedFold | undefined;
+  #foldBytes = 0;
   #retain: ((state: RetainedFold) => void) | undefined;
   #reuseView: ((previous: Admission) => boolean) | undefined;
   #objectFetch = new AbortController();
@@ -299,6 +305,7 @@ export class Connection {
     this.objects = reconnect?.resume?.objects.continueWith(admission) ?? new Objects(admission);
     this.fold = reconnect?.resume?.fold ?? new Fold();
     this.#resume = reconnect?.resume;
+    this.#foldBytes = this.#resume?.bytes ?? 0;
     this.#retain = reconnect?.retain;
     this.#reuseView = reconnect?.reuseView;
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
@@ -409,19 +416,24 @@ export class Connection {
     return !this.#stopped;
   }
   run<T>(fn: () => Promise<T>): Promise<T> {
-    const result = this.#enqueue(fn);
+    this.#local++;
+    const result = this.#enqueue(fn, () => this.#local--);
     // A local operation may advance the writer or change admission state.
     this.#prepared = this.#tasks;
     return result;
   }
-  #enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  #enqueue<T>(fn: () => Promise<T>, done?: () => void): Promise<T> {
     this.#running++;
     const result = this.#tasks
       .then(async () => {
         requireValue(!this.#stopped);
         return fn();
       })
-      .finally(() => this.#running--);
+      .finally(() => {
+        this.#running--;
+        done?.();
+        this.#tell();
+      });
     this.#tasks = result.then(
       () => {},
       () => {},
@@ -572,6 +584,7 @@ export class Connection {
       if (!this.#stopped) this.#emit(this.#projection);
       return;
     }
+    this.#foldBytes += update.update.length;
     try {
       const projection = await this.fold.run({ type: 'apply', ...this.#batch([update]) }, true);
       if (!this.#stopped) this.#emit(projection);
@@ -590,7 +603,8 @@ export class Connection {
         typeof frame.code === 'string' &&
           (SYNC_ERROR_CODES as readonly string[]).includes(frame.code),
       );
-      if (!this.#complete && this.#resume && frame.code === 'RESYNC_REQUIRED')
+      // The serve cannot go on from the kept positions, or finds them wrong.
+      if (this.#resume && ['RESYNC_REQUIRED', 'INVALID', 'GAP'].includes(frame.code))
         throw new ResumeRejected('Retained sync position unavailable');
       // A `CONFLICT` while the only append waiting for its receipt is this device's own
       // checkpoint is the serve's answer to it: it holds another checkpoint at that position. It
@@ -612,12 +626,29 @@ export class Connection {
     }
     if (!this.#complete) {
       requireValue(frame.type === 'catchup');
-      if (!(await this.#catchup.admitValue(frame))) return;
+      let whole;
+      try {
+        whole = await this.#catchup.admitValue(frame);
+      } catch (error) {
+        // What does not fit the kept data says nothing about the page: it is read from the start.
+        // An error that names its reason (the page is gone, access ended) keeps it.
+        if (!this.#resume || !(error instanceof Error) || classify(error).cause !== 'generic')
+          throw error;
+        throw new ResumeRejected('Retained state does not fit', { cause: error });
+      } finally {
+        // Closed meanwhile: what was opened since is wiped too.
+        if (this.#stopped) this.#catchup.close();
+      }
+      // Left meanwhile, the kept state is no longer this connection's.
+      requireValue(!this.#stopped);
+      if (!whole) return;
       if (!this.admission.root) throw new Error(strings.noWraps);
       const updates = this.#catchup.updates;
       try {
         const baseline = this.#catchup.baseline;
         const resume = this.#resume;
+        if (resume && !this.fold.idle) throw new ResumeRejected('Retained decoder ended');
+        this.#foldBytes += this.#catchup.bytes;
         if (resume && this.#catchup.baselineIdentity !== resume.baseline)
           throw new ResumeRejected('Retained page baseline changed');
         // The retained fold stops being restartable when this attempt begins mutating it.
@@ -640,24 +671,10 @@ export class Connection {
           this.#resolve(this.#projection);
           return;
         }
-        if (baseline && !resume) {
-          // The owner signed the baseline, but it may carry source authored in an earlier epoch.
-          const result = await this.fold.run({
-            type: 'baseline',
-            update: baseline.update,
-            title: baseline.title,
-            sourceDigest: baseline.sourceDigest,
-            commitment: baseline.commitment,
-          });
-          requireValue(result.source === baseline.source && result.title === baseline.title);
-        }
-        for (const update of this.#catchup.checkpoints)
-          await this.fold.run({
-            type: 'checkpoint',
-            update: update.update,
-            writer: update.namespace === 'own' ? update.writer : undefined,
-          });
-        const projection = await this.fold.run({ type: 'apply', ...this.#batch(updates) });
+        const projection = await this.fold.run({ type: 'apply', ...this.#batch(updates) }, false, {
+          baseline: resume ? null : baseline,
+          checkpoints: this.#catchup.checkpoints,
+        });
         requireValue(!this.#stopped);
         this.#complete = true;
         this.#emit(projection);
@@ -1106,6 +1123,69 @@ export class Connection {
       );
   }
 
+  /** What this tab changed or asked for is not answered yet. */
+  get #unanswered(): boolean {
+    return (
+      !this.#stopped &&
+      (this.#local > 0 ||
+        this.#receipts.size > 0 ||
+        this.#reply !== null ||
+        this.#waitingReplies.size > 0 ||
+        this.#pageReply !== null ||
+        this.page?.idle === false)
+    );
+  }
+  /** This live page cannot be left whole at once. */
+  get busy(): boolean {
+    return !this.#stopped && this.#complete && (this.#running > 0 || this.#unanswered);
+  }
+  #waiters: (() => void)[] = [];
+  #tell() {
+    for (const resolve of this.#waiters.splice(0)) resolve();
+  }
+  /** Until this tab's work is answered, or the connection ended: an answer that does not come ends
+   * it. Then nothing more is taken in, however much others write: the few frames that are here are
+   * applied, and the next connection reads on from there. */
+  async settled(): Promise<void> {
+    while (this.#unanswered) await new Promise<void>((resolve) => this.#waiters.push(resolve));
+    if (this.#stopped) return;
+    this.#socket.onmessage = null;
+    while (!this.#stopped && this.#running > 0)
+      await new Promise<void>((resolve) => this.#waiters.push(resolve));
+  }
+  /** The reader leaves the page: the connection ends, and its applied state goes to the caller, who
+   * closes it. Nothing where the state is not whole, by the same rule as after a lost connection. */
+  leave(): RetainedFold | null {
+    // A return that has not touched its kept state yet hands the same state on.
+    const state = this.#stopped ? null : (this.#resume ?? this.#applied());
+    if (state) this.#retain = undefined;
+    this.#left = state !== null;
+    this.close();
+    return state;
+  }
+  #left = false;
+  /** Only an idle, fully applied state can pair these stream positions with this fold. A close
+   * during admission or apply, outstanding writes or a decoder failure bootstraps again. */
+  #applied(): RetainedFold | null {
+    const cursors = this.#retain && this.#complete ? this.objects.cursors() : [];
+    return !this.admission.reader &&
+      this.fold.idle &&
+      this.#running === 0 &&
+      cursors.length > 0 &&
+      cursors.length <= 256 &&
+      this.#receipts.size === 0 &&
+      this.#reply === null &&
+      this.#pageReply === null
+      ? {
+          objects: this.objects,
+          fold: this.fold,
+          baseline: this.#catchup.baselineIdentity,
+          projection: this.#projection,
+          bytes: this.#foldBytes,
+        }
+      : null;
+  }
+
   close(error?: Error) {
     if (this.#stopped) return;
     if (error) this.#recordClientDrop('connection-failure');
@@ -1113,35 +1193,17 @@ export class Connection {
     error ??= new Error('Page closed');
     this.#stopped = true;
     this.page?.disconnect(this.#line);
+    this.#tell();
     this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();
-    // Only an idle, fully applied state can pair these stream positions with this fold.
-    // A transport close during admission/apply, outstanding writes or decoder failure bootstraps.
     if (this.#retain && this.#resume && error.message === SYNC_DISCONNECTED) {
       // A retry that dropped before touching the worker can return the original snapshot.
       this.#retain(this.#resume);
     } else {
-      const cursors = this.#retain && this.#complete ? this.objects.cursors() : [];
-      if (
-        this.#retain &&
-        !this.admission.reader &&
-        error.message === SYNC_DISCONNECTED &&
-        this.fold.idle &&
-        this.#running === 0 &&
-        cursors.length > 0 &&
-        cursors.length <= 256 &&
-        this.#receipts.size === 0 &&
-        this.#reply === null &&
-        this.#pageReply === null
-      ) {
-        this.#retain({
-          objects: this.objects,
-          fold: this.fold,
-          baseline: this.#catchup.baselineIdentity,
-          projection: this.#projection,
-        });
-      } else this.fold.close();
+      const state = error.message === SYNC_DISCONNECTED ? this.#applied() : null;
+      if (state) this.#retain!(state);
+      else if (!this.#left) this.fold.close();
     }
     this.#resume = undefined;
     this.#socket.onopen =

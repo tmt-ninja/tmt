@@ -92,53 +92,54 @@ test('busy marks and chip targets on the same design sheet', async ({ page }) =>
   });
 });
 
-/** The tab icon at 16/24/32 px and the full mark at 256 px, rasterised from the generated files
- * that `generate-brand.mjs` serialises from the one mark definition (its `--check` keeps them equal). */
-test('the generated favicon and the full mark render the selected pale ninja on its dark tile', async ({
-  page,
-}) => {
-  const read = (name: string) =>
-    `data:image/svg+xml;base64,${readFileSync(
-      new URL(`../../../../../design/browser-ui/generated/${name}`, import.meta.url),
-    ).toString('base64')}`;
-  await page.goto('/');
-  const renders = await page.evaluate(
-    async (sources) => {
-      const out: Record<string, { dark: number; light: number }> = {};
-      for (const [name, src, size] of sources) {
-        const image = new Image();
-        image.src = src;
-        await image.decode();
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = size;
-        const context = canvas.getContext('2d')!;
-        context.drawImage(image, 0, 0, size, size);
-        const data = context.getImageData(0, 0, size, size).data;
-        let dark = 0;
-        let light = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          const [r, g, b, a] = [data[i]!, data[i + 1]!, data[i + 2]!, data[i + 3]!];
-          if (a < 200) continue;
-          const max = Math.max(r, g, b);
-          const min = Math.min(r, g, b);
-          if (max < 60) dark++;
-          else if (min > 220) light++;
+/** The tab icon at 16/24/32 px and the app icons at 256 px, drawn from the generated files. The
+ * favicon follows the scheme; a pixel counts as dark, pale or red only where it is solid. */
+for (const scheme of ['light', 'dark'] as const)
+  test(`the favicon and the app icon keep the cat and its scarf clear, ${scheme}`, async ({
+    page,
+  }) => {
+    const read = (name: string) =>
+      `data:image/svg+xml;base64,${readFileSync(
+        new URL(`../../../../../design/browser-ui/generated/${name}`, import.meta.url),
+      ).toString('base64')}`;
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto('/');
+    const renders = await page.evaluate(
+      async (sources) => {
+        const out: Record<string, { dark: number; pale: number; red: number }> = {};
+        for (const [name, src, size] of sources) {
+          const image = new Image();
+          image.src = src;
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = size;
+          const context = canvas.getContext('2d')!;
+          context.drawImage(image, 0, 0, size, size);
+          const data = context.getImageData(0, 0, size, size).data;
+          const count = { dark: 0, pale: 0, red: 0 };
+          for (let i = 0; i < data.length; i += 4) {
+            const [r, g, b, a] = [data[i]!, data[i + 1]!, data[i + 2]!, data[i + 3]!];
+            if (a < 200) continue;
+            if (Math.max(r, g, b) < 60) count.dark++;
+            else if (Math.min(r, g, b) > 220) count.pale++;
+            else if (r > 200 && g < 100 && b < 90) count.red++;
+          }
+          out[name] = count;
         }
-        out[name] = { dark, light };
-      }
-      return out;
-    },
-    [
-      ['favicon-16', read('favicon.svg'), 16],
-      ['favicon-24', read('favicon.svg'), 24],
-      ['favicon-32', read('favicon.svg'), 32],
-      ['mark-256', read('app-icon-light.svg'), 256],
-    ] as [string, string, number][],
-  );
-  for (const [name, { dark, light }] of Object.entries(renders)) {
-    const size = Number(name.split('-')[1]);
-    // The original pale ninja and its dark tile stay legible even at a 16px tab size.
-    expect(dark, name).toBeGreaterThan(size * size * 0.3);
-    expect(light, name).toBeGreaterThan(size * size * 0.1);
-  }
-});
+        return out;
+      },
+      [
+        ['favicon-16', read('favicon.svg'), 16],
+        ['favicon-24', read('favicon.svg'), 24],
+        ['favicon-32', read('favicon.svg'), 32],
+        ['mark-256', read(`app-icon-${scheme}.svg`), 256],
+      ] as [string, string, number][],
+    );
+    for (const [name, { dark, pale, red }] of Object.entries(renders)) {
+      const area = Number(name.split('-')[1]) ** 2;
+      const [cat, eyes] = scheme === 'light' ? [dark, pale] : [pale, dark];
+      expect(cat, name).toBeGreaterThan(area * 0.23);
+      expect(red, name).toBeGreaterThan(area * 0.11);
+      expect(eyes, name).toBeGreaterThan(0);
+    }
+  });

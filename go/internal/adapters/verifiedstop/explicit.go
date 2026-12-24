@@ -13,18 +13,26 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// Signal is one of the two signals an explicit stop may send (native
-// process/runtime.rs StopSignal).
+// Signal is one of the signals an explicit stop may send (native
+// process/runtime.rs StopSignal). Hangup is what closing its terminal sends to
+// a plain program; Continue lets a suspended one take its signal.
 type Signal int
 
 const (
 	Term Signal = iota
 	Kill
+	Hangup
+	Continue
 )
 
 func (s Signal) os() os.Signal {
-	if s == Kill {
+	switch s {
+	case Kill:
 		return sys.KillSignal
+	case Hangup:
+		return sys.HangupSignal
+	case Continue:
+		return sys.ContinueSignal
 	}
 	return sys.TerminationSignal
 }

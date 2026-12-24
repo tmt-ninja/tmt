@@ -11,10 +11,10 @@
   "chunks": [
     {
       "name": "base",
-      "path": "assets/colab-runtime-base-950e21ef0d6dd874.js",
-      "sha256": "950e21ef0d6dd874c6d78c83ea3244cc7b38a77443f14c7cb245a3fe0dd0d8aa",
-      "length": 24852,
-      "gzip": 9106
+      "path": "assets/colab-runtime-base-dd13dc5ec3dc3df7.js",
+      "sha256": "dd13dc5ec3dc3df7e4b17d659ad1e5fed940c07243c97de83c0147d1f31c5d79",
+      "length": 24935,
+      "gzip": 9130
     },
     {
       "name": "tailwind",
@@ -46,17 +46,17 @@
     },
     {
       "name": "browser",
-      "path": "assets/colab-runtime-browser-ec0ce2c096af4220.js",
-      "sha256": "ec0ce2c096af42205edfec67b28c6d099007d232504d824fede2b95028918cf6",
-      "length": 169837,
-      "gzip": 52480
+      "path": "assets/colab-runtime-browser-c4b84149075f00c5.js",
+      "sha256": "c4b84149075f00c5fa550a4153484890ef91e48fb1b6539336cd54ce1657454e",
+      "length": 169953,
+      "gzip": 52232
     },
     {
       "name": "blocks",
-      "path": "assets/colab-runtime-blocks-7886a5ade2fde633.js",
-      "sha256": "7886a5ade2fde6339dfd534a324821fbfb027371179abcd9e456e618075008b2",
-      "length": 82123,
-      "gzip": 25026
+      "path": "assets/colab-runtime-blocks-045c2221178d96d9.js",
+      "sha256": "045c2221178d96d96e79cc26a7182631be29cc0bf27ee6d94af5c2a4f270f62c",
+      "length": 82150,
+      "gzip": 25034
     },
     {
       "name": "rich-input",
@@ -67,10 +67,10 @@
     },
     {
       "name": "docs",
-      "path": "assets/colab-runtime-docs-eb46c448e442c235.js",
-      "sha256": "eb46c448e442c2350cc4497477c2d7e7d53201f8cb3e0cbf874fd4c33c62d18e",
-      "length": 279413,
-      "gzip": 77328
+      "path": "assets/colab-runtime-docs-4f2de040a7b06ff6.js",
+      "sha256": "4f2de040a7b06ff67b5b1f2de2425664a2fa0e92a9edc3cc78cbd31085d1c3de",
+      "length": 279382,
+      "gzip": 77314
     }
   ],
   "theme": {
@@ -80,7 +80,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "36844f7c87cb9597bd5003db5b36ca61b7e9a25b5315144e542dc42200ef3c48",
-    "length": 118656
+    "sha256": "35be1ba895d0f39ed4e1b314ff73e2acda186fe18bceba785571123659e2c19d",
+    "length": 118622
   }
 }

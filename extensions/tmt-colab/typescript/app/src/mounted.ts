@@ -22,6 +22,7 @@ import {
 import { PageListFeed, type PageListCoordination } from './page-list-feed.js';
 import { AdmissionRefusedError, register, remoteSdk } from './registration.js';
 import { classify } from './connection-state.js';
+import { KeptPages } from './kept-pages.js';
 import { Live, type LiveSession, type LiveSessionOwner } from './live.js';
 import { exactKeys, requireValue } from '@tmt/colab-client';
 import { jsonResponse, verifyRegistration } from './registration.js';
@@ -191,6 +192,8 @@ export async function mountedTransport(
   );
   // The feed's read, lock and channel end with this transport, even while followers still listen.
   lifetime.signal.addEventListener('abort', () => pageListFeed.close(), { once: true });
+  const kept = new KeptPages();
+  lifetime.signal.addEventListener('abort', () => kept.close(), { once: true });
   const remotePresence = new RemotePresence(() => {
     const session = current.registration.remoteSession;
     const readManagement = pairedSdk.management;
@@ -251,6 +254,7 @@ export async function mountedTransport(
     const read = (client: ManagementClient) =>
       managed(client, async () => {
         const { boot, log } = await client.snapshot(readSignal);
+        kept.only(boot.pages);
         // One pass over the owner chain for every page, not one per page.
         const policies = projectPolicies(boot.pages, log);
         return {
@@ -418,6 +422,8 @@ export async function mountedTransport(
       if (lifetime.signal.aborted) return Promise.reject(lifetime.signal.reason);
       if (previous !== current.registration) return Promise.resolve(current);
       if (replacement) return replacement;
+      // The session ended: until this device is let in again, nothing of a page stays.
+      kept.clear();
       replacement = owned(async () => {
         const next = await register(mount, sdk, {
           previous: previous.remoteSession,
@@ -729,6 +735,7 @@ export async function mountedTransport(
               { locate },
             );
             lastList = { boot, bound: session };
+            kept.only(boot.pages);
             return boot;
           });
         // The list a recent open verified still describes this page while the live list names
@@ -748,6 +755,8 @@ export async function mountedTransport(
             bound = current;
             boot = await read();
           }
+        // What was typed here just before the page was left is stored first.
+        await kept.left(id, pageSignal);
         pageSignal.throwIfAborted();
         if (bound !== current) throw new Error('Remote session replaced');
         const page = boot.pages.find((page) => page.pageId === id);
@@ -774,6 +783,7 @@ export async function mountedTransport(
             },
           },
           before instanceof Live ? before : undefined,
+          kept,
         );
         try {
           return await live.snapshot();

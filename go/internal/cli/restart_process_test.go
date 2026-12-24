@@ -94,7 +94,10 @@ func (w *restartWorld) leave(state string) {
 		for pane := range strings.FieldsSeq(w.server.Run("list-panes", "-a", "-F", "#{pane_id}")) {
 			if pane != "%0" {
 				left++
-				w.say(pane, words[0])
+				// The word before can close the pane now; one that stays is in the next list.
+				if _, err := w.server.Try("send-keys", "-t", pane, "-l", words[0]); err == nil {
+					_, _ = w.server.Try("send-keys", "-t", pane, "Enter")
+				}
 			}
 		}
 		words[0], words[1] = words[1], words[0]
@@ -196,6 +199,35 @@ func (w *restartWorld) beforeStop(change string) {
 			BEGIN `+change+`; END`); err != nil {
 			w.t.Fatal(err)
 		}
+	}
+}
+
+// replacedAtOnce has the store itself count, at each change of an operation,
+// the members whose old agent is being stopped and whose launcher did not take
+// over yet. That is what a restart's turn protects. "starting" lasts longer: the
+// next member's turn begins while the new agent still comes up.
+func (w *restartWorld) replacedAtOnce() (result func() (members, most int)) {
+	w.t.Helper()
+	database := w.database()
+	const inTurn = `(json_extract(value, '$.state') = 'handoff' OR
+		json_extract(value, '$.state') = 'starting' AND json_extract(value, '$.owner') IS NOT NULL)`
+	statements := []string{`CREATE TABLE test_replaced (identity_id TEXT, members INTEGER)`}
+	for _, event := range []string{"INSERT", "UPDATE"} {
+		statements = append(statements, `CREATE TRIGGER replaced_`+event+` AFTER `+event+` ON identity_metadata WHEN NEW.key = 'member.operation'
+			BEGIN INSERT INTO test_replaced SELECT NEW.identity_id, count(*) FROM identity_metadata WHERE key = 'member.operation' AND `+inTurn+`
+			HAVING sum(identity_id = NEW.identity_id) > 0; END`)
+	}
+	for _, statement := range statements {
+		if _, err := database.ExecContext(w.ctx, statement); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	return func() (members, most int) {
+		w.t.Helper()
+		if err := database.QueryRowContext(w.ctx, `SELECT count(DISTINCT identity_id), COALESCE(max(members), 0) FROM test_replaced`).Scan(&members, &most); err != nil {
+			w.t.Fatal(err)
+		}
+		return members, most
 	}
 }
 
@@ -437,7 +469,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 	})
 	// A hook of the turn that just ended writes the member's record between the
 	// worker's read and its stop: "starting" is written exactly there.
-	run("a record that changes before the stop is read again", func(t *testing.T, w *restartWorld) {
+	run("a record that changes before the stop is no other agent", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		w.beforeStop("UPDATE identity_session_preferences SET stale_at_ms = COALESCE(stale_at_ms, 0) + 1")
 		check(t, w, w.restart("worker"), pane,
@@ -470,7 +502,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			})
 		}
 	}
-	run("a record that never settles stops nothing and says so", func(t *testing.T, w *restartWorld) {
+	run("a record that never settles is no other agent", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
 		store, err := storage.Open(w.ctx, w.root)
 		if err != nil {
@@ -501,8 +533,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatal(err)
 		}
 		again, failure := worker.stop(w.ctx, view, false)
-		const reason = "worker's record changed at each of 5 tries to stop its agent, so nothing was stopped."
-		if again || failure == nil || failure.Message != reason || changes != 5 || len(w.ended()) != 0 {
+		if again || failure != nil || changes == 0 || len(w.ended()) != 1 {
 			t.Fatalf("again %v, failure %+v, %d changes, ended %+v", again, failure, changes, w.ended())
 		}
 	})
@@ -578,22 +609,17 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		}
 		w.start("three", "codex")
 		w.mode("claude-die", true)
+		replaced := w.replacedAtOnce()
 		for _, name := range []string{"one", "two", "three"} {
 			w.run(0, "restart", "--effort", "high", "--", name)
-		}
-		starting := 0
-		for name := range slices.Values([]string{"one", "two", "three"}) {
-			if operation := w.member(name).Operation; operation != nil && operation.State == "starting" {
-				starting++
-			}
-		}
-		if starting > 1 {
-			t.Fatalf("%d members are replaced at once", starting)
 		}
 		for name, want := range map[string]string{"one": "failed", "two": "failed", "three": "done"} {
 			if member := w.settled(name, "done", "failed"); member.Operation.State != want {
 				t.Errorf("%s: %+v", name, member.Operation)
 			}
+		}
+		if members, most := replaced(); members != 3 || most != 1 {
+			t.Fatalf("%d members were replaced, up to %d at once", members, most)
 		}
 		w.mode("claude-die", false)
 		if member := w.restart("one"); member.Operation.State != "done" || member.Resume.Model != "claude-opus-5-6" {

@@ -60,14 +60,14 @@ func (k *keys) hash(plain []byte) []byte {
 	return h.Sum(nil)
 }
 
-// sealWho seals a name for its row, or stores none.
+// sealWho seals who it was for its row, or stores none when nobody knows.
 func (k *keys) sealWho(w Who, at ...any) any {
-	if w.Name == "" {
+	if w == (Who{}) {
 		return nil
 	}
 	raw, err := json.Marshal(w)
 	if err != nil {
-		panic(err) // a string and a bool
+		panic(err) // strings and a bool
 	}
 	return k.seal(raw, append([]any{"who"}, at...)...)
 }

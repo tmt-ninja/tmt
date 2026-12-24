@@ -9,6 +9,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
+import { keepReadingPlace } from './reading-place.js';
 import { mountDiagram } from './diagram-paint.js';
 import { admitDiagram } from './diagram-source.js';
 import type { DiagramTheme, Drawn } from './diagram-draw.js';
@@ -42,20 +44,27 @@ const ROLES: Readonly<Record<string, string>> = {
   noteBorderColor: '--tmt-ui-color-edge',
 };
 
-/** The theme a diagram is drawn in: each role resolved to the colour it shows now. */
+/** The theme a diagram is drawn in: each role resolved to the colour it shows now. All of them
+ * are written before the first is read, so the browser computes them once. */
 function diagramTheme(host: Element, dark: boolean): DiagramTheme {
-  const probe = host.ownerDocument.createElement('span');
+  const doc = host.ownerDocument;
+  const probe = doc.createElement('span');
   probe.hidden = true;
-  host.append(probe);
-  const variables: Record<string, string> = {};
-  for (const [name, role] of Object.entries(ROLES)) {
-    probe.style.color = `var(${role})`;
-    variables[name] = getComputedStyle(probe).color;
-  }
   probe.style.fontFamily = 'var(--tmt-ui-font-body)';
-  const fontFamily = getComputedStyle(probe).fontFamily;
+  const probes = Object.entries(ROLES).map(([name, role]) => {
+    const one = doc.createElement('span');
+    one.style.color = `var(${role})`;
+    probe.append(one);
+    return [name, one] as const;
+  });
+  host.append(probe);
+  const variables = Object.fromEntries(
+    probes.map(([name, one]) => [name, getComputedStyle(one).color]),
+  );
+  const { fontFamily } = getComputedStyle(probe);
+  const { font } = getComputedStyle(doc.body);
   probe.remove();
-  return { dark, variables, fontFamily };
+  return { dark, variables, fontFamily, font };
 }
 
 let drawer: Promise<typeof import('./diagram-draw.js')> | undefined;
@@ -63,6 +72,17 @@ let drawer: Promise<typeof import('./diagram-draw.js')> | undefined;
  * under, so a redraw under the block's id alone would take the kept drawing off the page before the
  * new one lands. */
 let draws = 0;
+
+/** The size of each drawing this session has made, by source: its room is kept when the page is
+ * shown again. A theme changes no size. */
+const sizes = new Map<string, string>();
+
+/** How far a block is from the screen, in px: 0 on it, and last of all once it is gone. */
+function awayFromScreen(node: Element): number {
+  if (!node.isConnected) return Infinity;
+  const { top, bottom } = node.getBoundingClientRect();
+  return Math.max(0, top - window.innerHeight, -bottom);
+}
 
 export interface DiagramBlockProps {
   /** The block's ID: its drawings' SVG ids start with it, so two diagrams never share their styles. */
@@ -108,10 +128,16 @@ export function DiagramBlock({
     drawer ??= import('./diagram-draw.js');
     void drawer
       .then(({ drawDiagram }) =>
-        drawDiagram(`diagram-${id}-${++draws}`, admitted.source, diagramTheme(host, dark)),
+        drawDiagram(`diagram-${id}-${++draws}`, admitted.source, diagramTheme(host, dark), () =>
+          live ? awayFromScreen(host) : Infinity,
+        ),
       )
       .then(
-        (drawn) => live && setView({ key, drawn }),
+        (drawn) => {
+          const size = 'svg' in drawn && /\sviewBox="([-\d.e ]+)"/.exec(drawn.svg)?.[1];
+          if (size) sizes.set(source, size);
+          if (live) keepReadingPlace(host, () => flushSync(() => setView({ key, drawn })));
+        },
         () => {
           // A drawer that did not load is asked again next time.
           drawer = undefined;
@@ -130,7 +156,9 @@ export function DiagramBlock({
   // height instead of shrinking to "Drawing…" and growing back.
   const kept =
     !shown && admitted.ok && view.drawn && 'svg' in view.drawn ? view.drawn.svg : undefined;
-  const drawn = fresh ?? kept;
+  const size = !shown && admitted.ok ? sizes.get(source) : undefined;
+  const drawn =
+    fresh ?? kept ?? (size && `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${size}"></svg>`);
   const error = shown?.drawn && 'error' in shown.drawn ? shown.drawn.error : undefined;
   // Mermaid can locate an unexpected EOF on the line after the authored source.
   const lastLine = error?.line === undefined ? undefined : source.split('\n').length;
@@ -148,7 +176,7 @@ export function DiagramBlock({
       ref={setHost}
       className="structured-diagram"
       data-state={fresh ? 'drawn' : error || why ? 'refused' : 'drawing'}
-      aria-busy={kept ? true : undefined}
+      aria-busy={drawn && !fresh ? true : undefined}
       data-kind={admitted.ok ? admitted.kind : undefined}
     >
       {title && <figcaption className="structured-diagram-title">{title}</figcaption>}

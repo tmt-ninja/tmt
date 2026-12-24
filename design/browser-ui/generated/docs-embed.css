@@ -968,13 +968,13 @@
   visibility: hidden;
 }
 @media (hover: hover) {
-  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+  .tmt-page-list-table:not([data-selecting])
     .tmt-data-table-row:not(:hover, :focus-within)
     > [data-role='select']
     > [data-slot='checkbox'] {
     opacity: 0;
   }
-  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+  .tmt-page-list-table:not([data-selecting])
     .tmt-data-table-row:not(:hover, :focus-within)
     .tmt-data-table-lead {
     visibility: visible;
@@ -3754,6 +3754,8 @@ svg.tmt-ui-tree-chevron {
   display: none;
 }
 .tmt-side-panel[data-leaving] {
+  
+  display: flex !important;
   pointer-events: none;
 }
 
@@ -5553,26 +5555,6 @@ code {
   .mock-search {
     width: 100%;
   }
-}
-
-.tmt-ui-shell-brand[data-mock-logo='ninja'] > svg {
-  display: none;
-}
-.tmt-ui-shell-brand[data-mock-logo='tmt'] > .mock-ninja-mark {
-  display: none;
-}
-.mock-ninja-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--tmt-ui-radius-menu);
-  background: var(--tmt-ui-ref-ink-900);
-}
-.mock-ninja-mark > svg {
-  width: 22px;
-  height: 22px;
 }
 
 }

@@ -134,13 +134,13 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
 }
 /* The phone sheet sits on the viewport's bottom edge, above the bottom safe area, over the
    design system's scrim, so the page under it reads as inactive. Three layers inside the lifted
-   block: the scrim (1), the block's own content (2) and the sheet (3). The block shows over the
-   scrim, so the person sees the filter text or which block the actions are for, and never over
-   the sheet: a block low on the page, a code box or an image, does not cover a row (#6795). */
+   block: the scrim under everything (-1), the block's own content, and the sheet (20). The block
+   shows over the scrim, so the person sees the filter text or which block the actions are for, and
+   never over the sheet: a block low on the page, a code box or an image, does not cover a row
+   (#6795). */
 .tmt-block-insert[data-sheet] {
   position: fixed;
   inset: 0;
-  z-index: 3;
   display: flex;
   align-items: flex-end;
   padding: 0 0 env(safe-area-inset-bottom);
@@ -148,21 +148,12 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
 .tmt-block:has(> .tmt-block-insert[data-sheet])::before {
   position: fixed;
   inset: 0;
-  z-index: 1;
+  z-index: -1;
   background: var(--tmt-ui-surface-scrim);
   content: '';
 }
 .tmt-block:has(> .tmt-block-insert[data-sheet]) {
   z-index: 21;
-}
-.tmt-block:has(> .tmt-block-insert[data-sheet]) > :not(.tmt-block-insert, .tmt-block-handle) {
-  position: relative;
-  z-index: 2;
-}
-/* The handle lifts with them and stays where the tap left it: the block never moves when its
-   menu opens (#6742). */
-.tmt-block:has(> .tmt-block-insert[data-sheet]) > .tmt-block-handle {
-  z-index: 2;
 }
 /* The focused empty block's placeholder, over its editor in the design system's placeholder
    colour; the block at rest shows none. */

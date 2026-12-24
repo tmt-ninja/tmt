@@ -106,8 +106,8 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		"marker": {"move=5 ", "This pane already belongs to another member. Nothing was changed. Run the command in another pane. No new agent was launched", "pane=A"},
 		// Another command starts Worker again in pane A and its agent is not
 		// recorded yet: a second start would open the session twice.
-		"starting":       {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus -- Worker pane=A", "markerA=owned"},
-		"starting-plain": {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus -- Worker pane=A", "markerA=owned"},
+		"starting":       {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: If no agent comes up there, press Ctrl-C in that pane and run this command again. Go to it with: <tmt> focus -- Worker pane=A", "markerA=owned"},
+		"starting-plain": {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: If no agent comes up there, press Ctrl-C in that pane and run this command again. Go to it with: <tmt> focus -- Worker pane=A", "markerA=owned"},
 		"pane-process": {"move=5 ", "Worker's agent is the only process of pane ", "It was not stopped. Exit it there. No new agent was launched",
 			"pane=A", "paneA=alive"},
 		// The old binding names another session than the remembered one. That

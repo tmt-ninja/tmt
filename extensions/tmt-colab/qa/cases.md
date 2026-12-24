@@ -532,6 +532,26 @@ IDs are never reused. A removed case leaves a gap.
   Focus moves to the result and Tab reaches the next request. On a phone the result lines up
   with the waiting request and its destination stays clear of the timestamp.
 
+### QA-065 See the side panel slide
+
+- **Kind:** visual
+- **Severity:** medium
+- **Steps:**
+  1. In an installed Colab, not a dev server, open a page of blocks in a window 1440 wide. The system
+     must not ask for reduced motion.
+  2. Open and close Chat, Comments and Resources from the rail.
+  3. Press Chat twice, the second time while the panel is still on its way.
+  4. Repeat on a long page with many threads, and at 390 wide.
+- **Expected:** The panel slides from its edge and back in about 200 ms and the page's column moves
+  with it; at 390 it comes from below. The panel itself is seen all the way out as well. The second
+  press turns it round from where it is.
+- **Reproduce:** Read the time of `--tmt-ui-motion-base` with `parseFloat` alone in
+  `design/browser-ui/src/side-rail/side-motion.ts`. A build writes 180 ms as `.18s`, so the panel
+  stands in its place at once, while a dev server still shows it slide.
+- **Automated by:** `the side panel is seen on its way in and out` in
+  `typescript/app/acceptance/layout-shift.spec.ts`
+- **Origin:** #9128
+
 ## Devices and open pages
 
 ### QA-028 Revoke a device with several tabs open
@@ -605,6 +625,24 @@ IDs are never reused. A removed case leaves a gap.
   `go/internal/adapters/colabdecoder` and `TestAChildThatEndsAfterTheCleanupBudgetIsStillReaped`
   in `go/internal/invoke`.
 - **Origin:** #9075
+
+### QA-066 Undo a deleted block as a visitor without a name
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Share a page and open its edit link in two browser profiles, Sam and Kim. Give no name.
+  2. As Sam, delete a paragraph and press Undo. Delete it again and press Ctrl+Z (Cmd+Z on a Mac).
+  3. As Sam, delete it once more. As Kim, press Undo several times.
+  4. Repeat with a to-do, and with the same name for both on a comment.
+- **Expected:** In step 2 the block comes back each time, for both. In step 3 it stays deleted: Kim
+  cannot bring back what Sam deleted. The page never says "Only the page's owner can change that".
+- **Reproduce:** On a version without the fix, each Undo in step 2 is refused with that sentence.
+- **Verify:** 3 rounds out of 3, in light and dark.
+- **Automated by:** "a visitor without a name takes back what they deleted, and nobody else can" in
+  `share/share-page.spec.ts`; `TestOnlyWhoDeletedABlockAtALinkBringsItBack` in
+  `go/internal/adapters/colab/serve`, which also sends Kim's restore by hand.
+- **Origin:** #9138
 
 ### QA-032 Type in Chat while comments are being resolved
 
@@ -724,6 +762,18 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** With a mouse, the press opens the tab, as in a browser, and the drag moves it. The other
   tabs make room and nothing else moves. A tab let go before its page has loaded keeps its new place, and
   the page opens. Escape puts the tab back in its place, and its page stays open. The order stays after a reload.
+
+### QA-061 Leave a page before its text is stored
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open two pages as tabs, on a busy computer or with full browser storage. Type in the first page and
+     press the other tab at once with the mouse. If the page asks about leaving, choose Cancel.
+  2. Repeat with Close, Back, a link in the page and "+". Then repeat step 1 and choose OK.
+  3. Type again and at once drag the open tab to another place.
+- **Expected:** One press asks at most once. Cancel keeps the page and the text; OK opens the other page.
+  A new order of the tabs asks nothing. Text that is stored in time asks nothing either.
 
 ## Page store and backup
 

@@ -233,7 +233,7 @@ async function expectSharedFavicon(page: Page) {
       await image.decode();
       return [image.naturalWidth, image.naturalHeight];
     }),
-  ).toEqual([96, 96]);
+  ).toEqual([32, 32]);
 }
 
 async function captureDesign(page: Page, name: string) {

@@ -404,6 +404,14 @@ The owner's Source draft is not route state: the route holds a `SourceDraft` sto
 drawer (`page-source.tsx`) subscribes to it and owns its Save, so a keystroke renders that drawer
 and not the route, its thread panel or its other drawers (`e2e/source-typing-renders.spec.ts`).
 
+A page the window leaves while it is live keeps its state in `KeptPages` (`kept-pages.ts`): its fold
+Worker, admitted objects and place in the page store. The next `Live` for that page takes it and
+resumes as after a lost connection, so it reads only what changed. Kept state grants nothing: the
+connection proves owner, epoch and stream positions first, and `ResumeRejected` reads the page once from the
+start. Its measured memory is the only limit, and a page that left the verified list, changed its
+epoch or outlived the session is released. The main side checks once whatever it draws or stores; it
+skips only what it found unchanged itself, never on the Worker's word.
+
 One owner per open page decides what happens next: `useConnection` (`use-connection.ts`) wraps
 `ConnectionController` (`connection-controller.ts`), whose state (`connection-model.ts`) is
 `connected | reconnecting | ended{reason, action}`. The page reports every failure its binding

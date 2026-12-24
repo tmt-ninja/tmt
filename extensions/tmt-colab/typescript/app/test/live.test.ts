@@ -16,6 +16,8 @@ import {
   ReopenFailedError,
   type Registration,
 } from '../src/registration.js';
+import { VerifiedAsks } from '../src/ask-records.js';
+import { KeptPages } from '../src/kept-pages.js';
 import { Live, sameDescriptors } from '../src/live.js';
 import { PageChannel } from '../src/page-channel.js';
 import { SourceDraft } from '../src/use-page-editor.js';
@@ -470,7 +472,9 @@ it.each(['position pruned', 'revoked during recovery'] as const)(
         expect(failed).toHaveBeenCalledWith(expect.objectContaining({ reason: 'revoked' }));
       } else {
         connectionPlans.push({
+          // As the real one: it closes the decoder it was given, then says why.
           get ready() {
+            connections[1]!.reconnectOptions!.resume!.fold.close();
             return Promise.reject(new ResumeRejected());
           },
           constructed: () => {},
@@ -488,6 +492,179 @@ it.each(['position pruned', 'revoked during recovery'] as const)(
     }
   },
 );
+
+it('goes on from the state of a page left before, and leaves its own behind (#8815)', async () => {
+  connections.length = 0;
+  const pageId = '10000000-0000-4000-8000-000000000001';
+  const close = vi.fn();
+  const state = () =>
+    ({
+      objects: { admission: {} },
+      fold: { close },
+      baseline: null,
+      bytes: 1,
+    }) as unknown as RetainedFold;
+  const kept = new KeptPages();
+  const open = () =>
+    new Live(
+      new URL('https://example.test/colab/'),
+      {
+        space: 'space',
+        revision: '1',
+        owner: new Uint8Array(32),
+        pages: [],
+      } as unknown as Bootstrap,
+      { deviceId: 'device' } as Registration,
+      { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      kept,
+    );
+  const first = open();
+  await first.snapshot();
+  expect(connections[0]!.reconnectOptions?.resume).toBeUndefined();
+  const left = state();
+  Object.assign(connections[0]!, { leave: () => left });
+  first.close();
+  const second = open();
+  await second.snapshot();
+  expect(connections[1]!.reconnectOptions?.resume).toBe(left);
+  // It goes on where the page stood in the page store too, so an edit made meanwhile is waited for.
+  expect(second.texts).toBe(first.texts);
+  // A page that ended in an error leaves nothing.
+  const leave = vi.fn(state);
+  Object.assign(connections[1]!, { leave });
+  connections[1]!.failed(new Error('STALE_EPOCH'));
+  second.close();
+  expect(leave).not.toHaveBeenCalled();
+  expect(kept.take(pageId)).toBeUndefined();
+});
+
+it('a return that is left before it is ready leaves the decoder alive for the next one (#9038)', async () => {
+  connections.length = 0;
+  const pageId = '10000000-0000-4000-8000-000000000001';
+  const close = vi.fn();
+  const state = {
+    objects: { admission: {}, epoch: '1' },
+    fold: { close },
+    baseline: null,
+    bytes: 1,
+  } as unknown as RetainedFold;
+  const kept = new KeptPages();
+  kept.keep(pageId, {
+    state,
+    texts: new PageChannel().hold(),
+    asks: new VerifiedAsks(),
+  });
+  const waiting = Promise.withResolvers<PageView>();
+  const constructed = Promise.withResolvers<void>();
+  connectionPlans.push({
+    ready: waiting.promise,
+    constructed: () => constructed.resolve(),
+    closed: () => waiting.reject(new Error('Page closed')),
+  });
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    {
+      space: 'space',
+      revision: '1',
+      owner: new Uint8Array(32),
+      pages: [],
+    } as unknown as Bootstrap,
+    { deviceId: 'device' } as Registration,
+    { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    kept,
+  );
+  const opened = live.snapshot().catch((error: Error) => error);
+  await constructed.promise;
+  await Promise.resolve();
+  const connection = connections[0]!;
+  expect(connection.reconnectOptions?.resume).toBe(state);
+  Object.assign(connection, {
+    leave: () => {
+      waiting.reject(new Error('Page closed'));
+      return state;
+    },
+  });
+  live.close();
+  expect(await opened).toBeInstanceOf(Error);
+  expect(close).not.toHaveBeenCalled();
+  expect(kept.take(pageId)?.state).toBe(state);
+});
+
+/** A `Live` of one page over `kept`, and what it is left with. */
+function keptPage() {
+  connections.length = 0;
+  const pageId = '10000000-0000-4000-8000-000000000001';
+  const close = vi.fn();
+  const state = {
+    objects: { admission: {}, epoch: '1' },
+    fold: { close },
+    baseline: null,
+    bytes: 1,
+  } as unknown as RetainedFold;
+  const kept = new KeptPages();
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    {
+      space: 'space',
+      revision: '1',
+      owner: new Uint8Array(32),
+      pages: [],
+    } as unknown as Bootstrap,
+    { deviceId: 'device' } as Registration,
+    { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    kept,
+  );
+  return { pageId, close, state, kept, live };
+}
+
+it.each(['answered', 'lost'] as const)(
+  'a page left with a change on its way stays connected until that is %s (#9038)',
+  async (end) => {
+    const { pageId, state, kept, live } = keptPage();
+    await live.snapshot();
+    const answer = Promise.withResolvers<void>();
+    const connection = connections[0]!;
+    Object.assign(connection, {
+      busy: true,
+      settled: () => answer.promise,
+      leave: () => (end === 'answered' ? state : null),
+    });
+    live.close();
+    expect(connection.close).not.toHaveBeenCalled();
+    let returned = false;
+    const left = kept.left(pageId).then(() => (returned = true));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(returned).toBe(false);
+    answer.resolve();
+    await left;
+    expect(connection.close).toHaveBeenCalledOnce();
+    expect(kept.take(pageId)?.state).toBe(end === 'answered' ? state : undefined);
+  },
+);
+
+it('a return whose connection is lost before it is ready keeps the state for the next (#9038)', async () => {
+  const { pageId, close, state, kept, live } = keptPage();
+  await live.snapshot();
+  const first = connections[0]!;
+  Object.assign(first, { leave: () => null });
+  // What the connection does when its socket drops: it retains the state it did not touch.
+  first.reconnectOptions!.retain(state);
+  live.close();
+  expect(close).not.toHaveBeenCalled();
+  expect(kept.take(pageId)?.state).toBe(state);
+});
 
 it.each(['admitted', 'refused', 'unreachable while online'] as const)(
   'guards cursor reuse when readmission is %s after an offline outage',
@@ -2534,6 +2711,45 @@ const committed = (operationId: string): SaveResult => ({
   revision: '2',
 });
 const shows = (source: string) => ({ source, title: 'Page' }) as PageView;
+
+it('shares read-only document trees without letting a listener change another view', async () => {
+  const live = openLive();
+  try {
+    await live.snapshot();
+    const own = { writer: { threads: {}, messages: {}, intents: {}, replies: {} } };
+    connections.at(-1)!.publish({
+      ...shows('shared'),
+      own,
+      blocks: {
+        a: {
+          type: 'paragraph',
+          parent: '',
+          pos: 'a',
+          props: {},
+          text: { s: 'initial', marks: [] },
+        },
+      },
+    });
+    await vi.waitFor(async () => expect((await live.snapshot()).source).toBe('shared'));
+    const views: PageView[] = [];
+    for (let i = 0; i < 2; i++)
+      live.subscribe(
+        (view) => views.push(view),
+        () => {},
+      );
+    const [first, second] = views;
+    expect(first).not.toBe(second);
+    expect(first!.own).toBe(own);
+    expect(second!.own).toBe(own);
+    expect(Reflect.set(own.writer.messages, 'injected', {})).toBe(false);
+    expect(first!.blocks).toBe(second!.blocks);
+    expect(Reflect.set(first!.blocks!.a!.text!, 's', 'changed')).toBe(false);
+    expect(second!.blocks!.a).toMatchObject({ text: { s: 'initial' } });
+    expect((await live.snapshot()).blocks!.a).toMatchObject({ text: { s: 'initial' } });
+  } finally {
+    live.close();
+  }
+});
 
 it('a save resolves once the page shows the saved source, with one operation ID and no status request', async () => {
   const live = openLive();

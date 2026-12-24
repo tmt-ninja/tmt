@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AskBinding, PageAsk } from './ask-panel.js';
 import { QuestionRecipientPicker } from './question-recipient-picker.js';
 import { useQuestionRecipient } from './use-question-recipient.js';
-import type { PageBinding, PageView } from './transport.js';
+import type { PageBinding } from './transport.js';
 import type { BlockRecord } from './block-model.js';
 import {
   QUESTION_CHOICES,
@@ -23,6 +23,7 @@ import { CommentSendFailures } from './comment-send-failures.js';
 import { blockAnswerChoices, blockQuestion } from './question-form.js';
 export { blockQuestion } from './question-form.js';
 import { text } from './strings.js';
+import { usePageFact } from './page-facts.js';
 import type { ThreadBinding } from './thread-store.js';
 import type { ThreadView } from './thread-records.js';
 import { emptyDraft, useQuestionAnswers } from './use-question-answers.js';
@@ -37,7 +38,7 @@ export const renderedDescription = (value: string | undefined) =>
  * discussion, as the HTML page's question layer has them. */
 export interface QuestionPage {
   title: string;
-  questions?: readonly RegisteredQuestion[];
+  questions?: RegisteredQuestion[];
   threads?: readonly ThreadView[];
   discussionPending?: boolean;
   creator?: PageCreator;
@@ -49,8 +50,8 @@ export interface QuestionPage {
   /** No answer can be sent now (the page is not live, or this device may not write). */
   blocked: boolean;
   /** What a question's recipient is chosen through (the owner device's metadata frame): the page's
-   * view and its live binding. Absent, the editor shows the recipient and offers no choice. */
-  metadata?: { view: PageView; binding: PageBinding };
+   * live binding. Absent, the editor shows the recipient and offers no choice. */
+  metadata?: PageBinding;
 }
 
 /**
@@ -274,13 +275,12 @@ export function StructuredQuestion({
  */
 export function TurnIntoQuestion({
   title,
-  page,
   onDone,
 }: {
   title: string;
-  page?: QuestionPage;
   onDone(draft?: QuestionDraft): void;
 }) {
+  const page = usePageFact('questionPage');
   const [draft, setDraft] = useState<QuestionDraft>(() => ({
     title: Array.from(title.replace(/\s*\n\s*/g, ' ').trim())
       .slice(0, QUESTION_TITLE_POINTS)
@@ -324,20 +324,19 @@ export function TurnIntoQuestion({
  */
 export function QuestionEditor({
   block,
-  page,
   onEdit,
   onDone,
 }: {
   block: BlockRecord;
-  page?: QuestionPage;
   onEdit(edit: QuestionEdit): void | Promise<boolean>;
   onDone(): void;
 }) {
+  const page = usePageFact('questionPage');
   const question = blockQuestion(block);
   const entry = page?.questions?.find((value) => value.id === question.id);
   const creator = page && questionCreator(page, text.unknownAuthor);
   const recipient = (entry?.agent ?? creator)?.name;
-  const recipients = useQuestionRecipient(page?.metadata?.view, page?.metadata?.binding);
+  const recipients = useQuestionRecipient(page?.metadata && page, page?.metadata);
   return (
     <QuestionBlockEditor
       title={question.title}

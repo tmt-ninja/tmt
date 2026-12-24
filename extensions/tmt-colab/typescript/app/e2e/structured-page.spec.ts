@@ -3632,7 +3632,7 @@ test('each kind at its bound draws, and the time it takes is logged (#6746)', as
         ...lines(DIAGRAM_LINES.class - 1, () => `  C${pick()} <|-- C${pick()}`),
       ],
     };
-    const theme = { dark: false, variables: {}, fontFamily: 'sans-serif' };
+    const theme = { dark: false, variables: {}, fontFamily: 'sans-serif', font: '16px sans-serif' };
     const out: Record<string, { admitted: boolean; drawn: boolean; ms: number }> = {};
     for (const [kind, source] of Object.entries(sources)) {
       const admitted = admitDiagram(source.join('\n'));
@@ -3704,7 +3704,7 @@ test('a hostile source of each kind draws as text: no link, menu or handler surv
         '  style A fill:url(https://example.com/s.png)',
       ],
     };
-    const theme = { dark: false, variables: {}, fontFamily: 'sans-serif' };
+    const theme = { dark: false, variables: {}, fontFamily: 'sans-serif', font: '16px sans-serif' };
     const host = document.createElement('div');
     document.body.append(host);
     const out: Record<string, unknown> = {};
@@ -3851,6 +3851,205 @@ test("a diagram's source is edited in place: Enter is a line feed, and a fixed s
   await expect(broken.locator('[contenteditable="true"]')).toBeFocused();
   await expect(broken.locator('.structured-diagram-drawing')).toHaveAttribute('tabindex', '0');
   await expect(hint).toHaveCount(0);
+});
+
+/** Paragraphs after the page's last block, so it is as long as a long page is. */
+const addParagraphs = (page: Page, prefix: string, count: number, after = 'class') =>
+  page.evaluate(
+    ({ prefix, count, after }) =>
+      window.agentBatch(
+        Array.from({ length: count }, (_, at) => ({
+          op: 'insert' as const,
+          id: `${prefix}${at}`,
+          type: 'paragraph' as const,
+          parent: 'root',
+          after: at ? `${prefix}${at - 1}` : after,
+          text: `Paragraph ${at}`,
+        })),
+      ),
+    { prefix, count, after },
+  );
+const setDiagram = (page: Page, id: string, source: string) =>
+  page.evaluate(
+    ({ id, source }) =>
+      window.agentBatch([
+        { op: 'text', id, set: source, base: window.serveText(id) ?? '', overlap: 'both' },
+      ]),
+    { id, source },
+  );
+const chain = (length: number) =>
+  ['flowchart TD', ...Array.from({ length }, (_, at) => `  N${at} --> N${at + 1}`)].join('\n');
+const allDrawn = (page: Page) =>
+  expect(
+    page.locator('.structured-diagram[data-state="drawing"], .structured-diagram[aria-busy]'),
+  ).toHaveCount(0, { timeout: 30_000 });
+
+test('a diagram is drawn outside the page, which computes no more style when it is long (#9083)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'diagrams');
+  await allDrawn(page);
+  const cdp = await page.context().newCDPSession(page);
+  /** The elements whose style the browser computed while the flowchart was drawn again. */
+  const computed = async (length: number) => {
+    const ended = new Promise<{ stream?: string }>((resolve) =>
+      cdp.once('Tracing.tracingComplete', resolve),
+    );
+    await cdp.send('Tracing.start', {
+      transferMode: 'ReturnAsStream',
+      traceConfig: { includedCategories: ['devtools.timeline'] },
+    });
+    await setDiagram(page, 'flow', chain(length));
+    await expect(host.locator('[data-block-id="flow"] svg g.node')).toHaveCount(length + 1, {
+      timeout: 30_000,
+    });
+    await allDrawn(page);
+    await cdp.send('Tracing.end');
+    const handle = (await ended).stream!;
+    let trace = '';
+    for (;;) {
+      const part = await cdp.send('IO.read', { handle, size: 1 << 20 });
+      trace += part.base64Encoded ? Buffer.from(part.data, 'base64').toString() : part.data;
+      if (part.eof) break;
+    }
+    await cdp.send('IO.close', { handle });
+    const updates = (
+      JSON.parse(trace) as { traceEvents: { name: string; args: { elementCount?: number } }[] }
+    ).traceEvents.filter((event) => event.name === 'UpdateLayoutTree');
+    expect(updates.length).toBeGreaterThan(0);
+    return updates.reduce((sum, event) => sum + (event.args.elementCount ?? 0), 0);
+  };
+  await computed(11);
+  // What a drawing puts beside the page: the frame of its own document, and nothing it measures.
+  await page.evaluate(() => {
+    const beside: string[] = [];
+    Object.assign(globalThis, { besidePage: beside });
+    new MutationObserver((records) => {
+      for (const { addedNodes } of records)
+        for (const node of addedNodes) beside.push(node.nodeName);
+    }).observe(document.body, { childList: true });
+  });
+  const short = await computed(12);
+  expect(await page.evaluate(() => (globalThis as { besidePage?: string[] }).besidePage)).toEqual([
+    'IFRAME',
+  ]);
+  const elements = () => page.evaluate(() => document.querySelectorAll('*').length);
+  const before = await elements();
+  await addParagraphs(page, 'more', 400);
+  await expect(host.locator('[data-block-id="more399"]')).toBeAttached();
+  const added = (await elements()) - before;
+  await computed(11);
+  const long = await computed(12);
+  console.log(`diagram-style-count ${JSON.stringify({ short, long, added })}`);
+  // One computing of the whole page is already more than this.
+  expect(long - short).toBeLessThan(added / 2);
+});
+
+test('what waits to be drawn is drawn nearest to the screen first (#9083)', async ({ page }) => {
+  await mountFixture(page, 'diagrams');
+  await allDrawn(page);
+  const order = await page.evaluate(async () => {
+    const draw = '/src/diagram-draw.ts';
+    const { drawDiagram } = (await import(draw)) as typeof import('../src/diagram-draw.js');
+    const theme = { dark: false, variables: {}, fontFamily: 'sans-serif', font: '16px sans-serif' };
+    const order: string[] = [];
+    await Promise.all(
+      Object.entries({ gone: Infinity, far: 5000, seen: 0, near: 200 }).map(([name, away]) =>
+        drawDiagram(`order-${name}`, 'flowchart TD\n  A --> B', theme, () => away).then(() =>
+          order.push(name),
+        ),
+      ),
+    );
+    return order;
+  });
+  expect(order).toEqual(['seen', 'near', 'far', 'gone']);
+});
+
+// Chromium can hold a scroll place by itself and other browsers cannot, so both are tried.
+for (const anchoring of ['auto', 'none'])
+  test(`a diagram that grows above the reading place moves nothing there, overflow-anchor ${anchoring} (#9083)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const host = await mountFixture(page, 'diagrams');
+    await allDrawn(page);
+    await addParagraphs(page, 'more', 80);
+    await page.addStyleTag({ content: `* { overflow-anchor: ${anchoring} !important; }` });
+    const flow = host.locator('[data-block-id="flow"] .structured-diagram');
+    const height = () => flow.evaluate((node) => node.getBoundingClientRect().height);
+    const topOf = (id: string) =>
+      host.locator(`[data-block-id="${id}"]`).evaluate((node) => node.getBoundingClientRect().top);
+    const redraw = async (length: number) => {
+      const was = await height();
+      await setDiagram(page, 'flow', chain(length));
+      await expect(flow.locator('svg g.node')).toHaveCount(length + 1, { timeout: 30_000 });
+      await allDrawn(page);
+      expect(Math.abs((await height()) - was)).toBeGreaterThan(200);
+    };
+    // Somebody reads far below it.
+    await host.locator('[data-block-id="more30"]').evaluate((node) => node.scrollIntoView());
+    const read = await topOf('more30');
+    await redraw(14);
+    expect(Math.abs((await topOf('more30')) - read)).toBeLessThan(1);
+    await redraw(4);
+    expect(Math.abs((await topOf('more30')) - read)).toBeLessThan(1);
+    // Somebody came by a link to a block right under it, which the short page could not bring up to
+    // its line; the diagram is on the screen.
+    await page.evaluate(() => window.scrollTo(0, 60));
+    await page.evaluate(async () => {
+      const path = '/src/reading-place.ts';
+      const { landOn } = (await import(path)) as typeof import('../src/reading-place.js');
+      landOn(document.querySelector<HTMLElement>('[data-block-id="broken"]')!);
+    });
+    const landed = await topOf('broken');
+    await redraw(14);
+    expect(Math.abs((await topOf('broken')) - landed)).toBeLessThan(1);
+    // Once they move on, a diagram they look at grows downward.
+    await page.keyboard.press('Shift');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const top = await topOf('flow');
+    await redraw(4);
+    expect(Math.abs((await topOf('flow')) - top)).toBeLessThan(1);
+  });
+
+test('a page shown again keeps the room of the diagrams this session has drawn (#9083)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'diagrams');
+  await allDrawn(page);
+  const heights = () =>
+    host
+      .locator('.structured-diagram')
+      .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().height)));
+  const drawn = await heights();
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    document.getElementById('structured-page-fixture')?.remove();
+    // The first look at the new page's blocks, before any is drawn.
+    const seen = new Promise<unknown>((resolve) => {
+      new MutationObserver((_, observer) => {
+        const nodes = [...document.querySelectorAll('.structured-diagram')];
+        if (!nodes.length) return;
+        observer.disconnect();
+        resolve({
+          busy: nodes.filter((node) => node.getAttribute('data-state') === 'drawing').length,
+          heights: nodes.map((node) => Math.round(node.getBoundingClientRect().height)),
+        });
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    Object.assign(globalThis, { diagramRoom: seen });
+    (await import(path)).mount('diagrams');
+  });
+  const room = await page.evaluate(
+    () =>
+      (globalThis as { diagramRoom?: Promise<{ busy: number; heights: number[] }> }).diagramRoom!,
+  );
+  expect(room.busy).toBeGreaterThan(4);
+  // `broken` never drew: it says why once Mermaid has read it.
+  const known = (list: number[]) => list.filter((_, at) => at !== 1);
+  expect(known(room.heights)).toEqual(known(drawn));
+  await allDrawn(page);
+  expect(await heights()).toEqual(drawn);
 });
 
 test('a refused diagram shows its reason without loading Mermaid (#7025)', async ({ page }) => {

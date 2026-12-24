@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { workLanding } from '../test/home-list.js';
 import { expectStableLayout, layoutShift, watchLayout } from '../test/layout-shift.js';
 import { text } from '../src/strings.js';
-import { pageAction } from '../test/page-actions.js';
+import { chatAction, pageAction } from '../test/page-actions.js';
 import { createPage, freePort, openPage, run } from './harness/ask.js';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { awaitCreation } from './harness/design-system.js';
@@ -89,6 +89,88 @@ test('a structured page keeps the first block still through disconnect and recov
     await expectStableLayout(page, 'recovery');
     expect(await canvasTop(page)).toBe(top);
     expect(navigations).toBe(0);
+  });
+});
+
+// On the real build: it writes the tokens' times in another unit than the dev server (#9128).
+test('the side panel is seen on its way in and out', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'reader');
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli('page', 'create', '--title', 'Panel', '--structured', '--no-open');
+    cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'Some words');
+    const page = await owner.context.newPage();
+    await page.setViewportSize(desktop);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(new URL(created.path, door.origin).href);
+    await expect(page.locator('[data-block-id]').first()).toHaveText('Some words');
+    /** Presses Chat and notes how long the slide is to take, and in how many frames the panel stands
+     * between out of sight and its place. */
+    const press = async () => {
+      const seen = await page.evaluateHandle(() => {
+        const seen = { ended: false, duration: undefined as unknown, between: 0 };
+        const lefts = new Set<number>();
+        new MutationObserver((_, observer) => {
+          observer.disconnect();
+          const panel = [...document.querySelectorAll<HTMLElement>('.tmt-side-panel')].find(
+            (node) => node.getAnimations().length > 0,
+          );
+          if (!panel) return;
+          seen.duration = panel.getAnimations()[0]!.effect!.getTiming().duration;
+          const place = panel.offsetLeft;
+          const frame = () => {
+            if (!document.querySelector('[data-side-panel-moving]')) {
+              seen.ended = true;
+              return;
+            }
+            const { left } = panel.getBoundingClientRect();
+            if (left > place && left < innerWidth) lefts.add(left);
+            seen.between = lefts.size;
+            requestAnimationFrame(frame);
+          };
+          frame();
+        }).observe(document, { subtree: true, attributeFilter: ['data-side-panel-moving'] });
+        return seen;
+      });
+      await chatAction(page).click();
+      await expect.poll(() => seen.evaluate(({ ended }) => ended)).toBe(true);
+      return seen.jsonValue();
+    };
+    for (const way of ['in', 'out']) {
+      const { duration, between } = await press();
+      expect(duration, way).toBe(180);
+      expect(between, way).toBeGreaterThan(1);
+    }
+    await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
+
+    // Turned round while the page is busy, it goes back from where the screen shows it.
+    const slides = await page.evaluateHandle(() => {
+      const durations: number[] = [];
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        if (this.matches('.tmt-side-panel'))
+          durations.push((options as KeyframeAnimationOptions).duration as number);
+        return animate.call(this, frames, options);
+      };
+      let presses = 0;
+      const busy = () => {
+        if (++presses !== 2) return;
+        for (const until = performance.now() + 90; performance.now() < until;);
+      };
+      addEventListener('click', busy, true);
+      return durations;
+    });
+    const chat = (await chatAction(page).boundingBox())!;
+    const pressChat = () => page.mouse.click(chat.x + chat.width / 2, chat.y + chat.height / 2);
+    await pressChat();
+    // On its way: the first frame starts it.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await pressChat();
+    await expect.poll(() => slides.evaluate((durations) => durations.length)).toBe(2);
+    expect((await slides.jsonValue())[1]).toBeGreaterThan(60);
+    await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
   });
 });
 

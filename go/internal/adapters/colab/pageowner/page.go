@@ -92,6 +92,7 @@ type kept struct {
 type Sub struct {
 	Device, Name, Writer string
 	Guest                string // the member, for a guest's tab
+	Person               string // who of that member's people it is: the writer of their comments
 	Out                  chan colabschema.AppliedChange
 	left                 bool
 	meta                 object // what a guest has of the page's metadata
@@ -342,9 +343,9 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	if err != nil {
 		return s, nil, err
 	}
-	who := pagestore.Who{Name: w.from.Name, Guest: w.from.Guest}
-	if who.Guest != "" {
-		theirs := func(id string) bool { return trash[id].Who.Guest == who.Guest }
+	who := pagestore.Who{Name: w.from.Name, Guest: w.from.Person}
+	if w.from.Guest != "" {
+		theirs := func(id string) bool { return who.Guest != "" && trash[id].Who.Guest == who.Guest }
 		if err = colabschema.GuestMay(s.PageState, blocks, result, theirs, p.guestFiles); err != nil {
 			return s, nil, err
 		}
@@ -367,7 +368,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		return s, nil, err
 	}
 	w.receipt = result.Receipt
-	step.Writer, step.Guest, step.From = name, who.Guest, pagestore.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
+	step.Writer, step.Guest, step.From = name, w.from.Guest, pagestore.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
 	after.writers = maps.Clone(s.writers)
 	after.writers[name] = step.From
 	return after, step, nil
@@ -555,11 +556,12 @@ func (p *Page) Join(ctx context.Context, device, name, writer string, fresh bool
 
 // JoinGuest opens a guest's connection. The store has admitted the device, and
 // checks it again with each change. A guest always gets the page as it is now:
-// what they missed could hold what was deleted before they came.
-func (p *Page) JoinGuest(ctx context.Context, member, device, name, writer string, fresh bool, now uint64) (*Sub, Joined, error) {
+// what they missed could hold what was deleted before they came. Many people may
+// be one member, at one address; person tells them apart.
+func (p *Page) JoinGuest(ctx context.Context, member, device, person, name, writer string, fresh bool, now uint64) (*Sub, Joined, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s, j, err := p.join(ctx, &Sub{Device: device, Name: name, Writer: writer, Guest: member}, fresh, 0, now)
+	s, j, err := p.join(ctx, &Sub{Device: device, Name: name, Writer: writer, Guest: member, Person: person}, fresh, 0, now)
 	if err == nil {
 		s.forGuest(&j)
 	}

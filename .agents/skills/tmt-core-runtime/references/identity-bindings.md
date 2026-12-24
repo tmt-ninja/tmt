@@ -419,6 +419,10 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   Wait for exit outside the writer. After a 10-second quit or TERM allowance,
   recheck the binding and process before the next action. Send TERM and KILL at
   most once each to the recorded incarnation. Only conclusive exit succeeds.
+  `proveAgent` is the one recheck: the binding, terminal, process with its start and
+  launcher have to be the same, never the activity or conversation that the agent's
+  hooks write meanwhile. A program without a conversation is proven by its live
+  launcher; a suspended agent gets TERM, a continue, and TERM once more after 1 s. Do not add another comparison.
   On the built-in host, stop answers only after the supervisor reports the program ended
   (bounded at 3 s), so a remove right after it reads a settled terminal.
   See the [stop contract](../../../../contracts/extension-api.md#verified-stop-and-identity-remove).

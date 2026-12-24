@@ -2,6 +2,7 @@ package ops
 
 import (
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -21,7 +22,7 @@ func TestAckResultsKeepIndependentOutcomesAndRejectWrongPairs(t *testing.T) {
 		})
 	}
 	completed, failure := readAckCompleted("actor", answers, document(1))
-	if failure != "" {
+	if failure != nil {
 		t.Fatal(failure)
 	}
 	want := []ackOutcome{{kind: ackAcknowledged}, {kind: ackAcknowledged}, {kind: ackConflict, current: 2}, {kind: ackNotFound}}
@@ -30,7 +31,7 @@ func TestAckResultsKeepIndependentOutcomesAndRejectWrongPairs(t *testing.T) {
 			t.Fatalf("item %d: %+v", index, item.outcome)
 		}
 	}
-	if _, failure := readAckCompleted("actor", answers, document(2)); failure == "" {
+	if _, failure := readAckCompleted("actor", answers, document(2)); failure == nil {
 		t.Fatal("a different revision is rejected")
 	}
 }
@@ -42,10 +43,10 @@ func TestWriterBatchesFiftyRequestsAndWaitsForTheBoardToSettle(t *testing.T) {
 		writer.seen("actor", unreadAnswerFor(itoa(request), 1))
 		writer.seen("actor", unreadAnswerFor(itoa(request), 1))
 	}
-	if _, ok := writer.offer(); !ok {
+	if _, ok := writer.offer(time.Now()); !ok {
 		t.Fatal("the first page is offered")
 	}
-	if _, ok := writer.offer(); ok {
+	if _, ok := writer.offer(time.Now()); ok {
 		t.Fatal("the board has not settled the first page")
 	}
 	var first []unreadAnswer
@@ -58,32 +59,38 @@ func TestWriterBatchesFiftyRequestsAndWaitsForTheBoardToSettle(t *testing.T) {
 	for _, answer := range first {
 		completed.items = append(completed.items, ackItem{answer, ackOutcome{kind: ackAcknowledged}})
 	}
-	app.acknowledgmentsWritten("actor", first, completed, "")
+	app.acknowledgmentsWritten("actor", first, completed, nil)
 	if len(writer.updates) != 1 {
 		t.Fatalf("one request remains: %d", len(writer.updates))
 	}
-	if _, ok := writer.offer(); !ok {
+	if _, ok := writer.offer(time.Now()); !ok {
 		t.Fatal("the remaining request is offered")
 	}
 }
 
-func TestAcknowledgedAnswersLeaveTheCountAndAFailureSaysHowToRetry(t *testing.T) {
+func TestAcknowledgedAnswersLeaveTheCountAndAFailureStaysPending(t *testing.T) {
 	app := sceneCase(t, "unread-idle", boardLooks()[0].look)
 	page := app.unreadPage()
 	if count := page.count(sceneMember); count.total != 2 {
 		t.Fatalf("count %+v", count)
 	}
 	answer := *page.answer(sceneMember, "unread-1")
-	app.acknowledgmentsWritten(*app.view.meID, []unreadAnswer{answer}, &ackCompleted{actor: *app.view.meID, items: []ackItem{{answer, ackOutcome{kind: ackAcknowledged}}}}, "")
+	app.acknowledgmentsWritten(*app.view.meID, []unreadAnswer{answer}, &ackCompleted{actor: *app.view.meID, items: []ackItem{{answer, ackOutcome{kind: ackAcknowledged}}}}, nil)
 	if count := app.unreadCount(sceneMember); count.total != 1 {
 		t.Fatalf("count %+v", count)
 	}
-	// An answer Core already shows acknowledged carries no failure.
+	// A write that failed stays pending and unread, without a word.
 	other := *page.answer(sceneMember, "unread-2")
-	app.acknowledgmentsWritten(*app.view.meID, []unreadAnswer{other}, nil, "Core is offline.")
-	if app.notice == nil || app.notice.text != "Unread update failed: Core is offline. Reopen the conversation or use Mark read to retry." ||
-		app.unread.writer.failure() != "Core is offline." {
-		t.Fatalf("notice %+v", app.notice)
+	app.unread.writer.seen(*app.view.meID, other)
+	before := app.notice
+	app.acknowledgmentsWritten(*app.view.meID, []unreadAnswer{other}, nil, unavailable("Core is offline."))
+	if app.notice != before || app.unreadCount(sceneMember).total != 1 || len(app.unread.writer.updates) != 1 {
+		t.Fatalf("notice %+v, pending %v", app.notice, app.unread.writer.updates)
+	}
+	// Core never takes a mark for an identity that is gone.
+	app.acknowledgmentsWritten(*app.view.meID, []unreadAnswer{other}, nil, newError("NAME_NOT_FOUND", "Explicit originator identity was not found."))
+	if len(app.unread.writer.updates) != 0 || app.notice == nil || app.notice.text != "Some messages were not marked as read. They stay unread." {
+		t.Fatalf("notice %+v, pending %v", app.notice, app.unread.writer.updates)
 	}
 }
 

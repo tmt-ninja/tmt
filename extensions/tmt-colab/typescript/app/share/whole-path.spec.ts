@@ -3,8 +3,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { freePort, run } from '../acceptance/harness/ask.js';
 import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
+import type { AcceptanceWorld } from '../acceptance/harness/world.js';
 import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
-import { addFiles, block, draws, Service, shareBuild, typeAtEnd, visitor } from './service.js';
+import { addFiles, block, draws, Service, shareBuild, typeAtEnd, visitor, Way } from './service.js';
 
 let service: Service;
 test.beforeEach(() => {
@@ -47,6 +48,36 @@ const ownClipboard = (page: Page) =>
     }),
   );
 
+/** Only a person at the computer adds a workspace, and a test is none: this is the file that their
+ * command leaves (`tmt colab share workspace add`). */
+const addWorkspace = (world: AcceptanceWorld, address: string) =>
+  writeFileSync(
+    join(world.dataRoot, 'colab', 'shares.json'),
+    JSON.stringify({
+      workspaces: [{ name: 'home', address, key: readFileSync(service.keyFile, 'utf8').trim() }],
+      default: 'home',
+    }),
+    { mode: 0o600 },
+  );
+
+/** The Share dialog of the owner's page. */
+function sharing(home: Page) {
+  const dialog = home.getByRole('region', { name: 'Share with a link' });
+  return {
+    dialog,
+    manage: async () => {
+      const actions = home.getByRole('navigation', { name: 'Page actions' });
+      await actions.getByRole('button', { name: 'More', exact: true }).click();
+      await actions.getByRole('menuitem', { name: /^Share…/ }).click();
+    },
+    copy: async (kind: string) => {
+      await dialog.getByRole('button', { name: `Copy: ${kind}` }).click({ timeout: 10_000 });
+      await expect(dialog.getByText('The address is on the clipboard.')).toBeVisible();
+      return home.evaluate(() => (window as unknown as { copied: string }).copied);
+    },
+  };
+}
+
 test('a page is shared, edited by two people and an agent through a kill, and comes home', async ({
   browser,
 }) => {
@@ -57,22 +88,7 @@ test('a page is shared, edited by two people and an agent through a kill, and co
       const json = (...args: string[]) => JSON.parse(run(world, colab, [...args, '--json']));
       const door = await startDoor(world, await freePort(), [], ['--app-dir', shareBuild.app]);
       await service.start();
-      // Only a person at the computer adds a workspace, and a test is none: this is the file that
-      // their command leaves (`tmt colab share workspace add`).
-      writeFileSync(
-        join(world.dataRoot, 'colab', 'shares.json'),
-        JSON.stringify({
-          workspaces: [
-            {
-              name: 'home',
-              address: service.base,
-              key: readFileSync(service.keyFile, 'utf8').trim(),
-            },
-          ],
-          default: 'home',
-        }),
-        { mode: 0o600 },
-      );
+      addWorkspace(world, service.base);
       const { pageId, path } = json('page', 'create', '--title', 'Plan', '--no-open');
       const insert = (text: string): string =>
         json('block', 'insert', pageId, '--type', 'paragraph', '--text', text).blockIds[0];
@@ -83,17 +99,7 @@ test('a page is shared, edited by two people and an agent through a kill, and co
       await ownClipboard(home);
       await home.goto(new URL(path, `${door.address}/`).href);
       await expect(block(home, intro)).toContainText('Start.');
-      const dialog = home.getByRole('region', { name: 'Share with a link' });
-      const manage = async () => {
-        const actions = home.getByRole('navigation', { name: 'Page actions' });
-        await actions.getByRole('button', { name: 'More', exact: true }).click();
-        await actions.getByRole('menuitem', { name: /^Share…/ }).click();
-      };
-      const copy = async (kind: string) => {
-        await dialog.getByRole('button', { name: `Copy: ${kind}` }).click();
-        await expect(dialog.getByText('The address is on the clipboard.')).toBeVisible();
-        return home.evaluate(() => (window as unknown as { copied: string }).copied);
-      };
+      const { dialog, manage, copy } = sharing(home);
 
       await manage();
       await expect(dialog).toContainText('Goes out: 1 page, 0 B.');
@@ -158,4 +164,84 @@ test('a page is shared, edited by two people and an agent through a kill, and co
     undefined,
     { colab: shareBuild.bin },
   );
+});
+
+// Remote ends each request after 15 s, and a page with large files takes longer on a busy computer.
+test('a large page goes out and comes home by the dialog, however long it takes', async ({
+  browser,
+}) => {
+  test.setTimeout(100_000);
+  const way = new Way();
+  try {
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort(), [], ['--app-dir', shareBuild.app]);
+        await service.start();
+        await way.open(service);
+        addWorkspace(world, way.base);
+        const json = (...args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+        const { pageId, path } = json('page', 'create', '--title', 'Large', '--no-open');
+        json('block', 'insert', pageId, '--type', 'paragraph', '--text', 'Start.');
+        const owner = await pairBrowser(world, 'owner');
+        const home = await owner.context.newPage();
+        await ownClipboard(home);
+        await home.goto(new URL(path, `${door.address}/`).href);
+        const { dialog, manage, copy } = sharing(home);
+        /** Only Colab goes the long way; visitors open the service itself. */
+        const link = async (kind: string) => (await copy(kind)).replace(way.base, service.base);
+        const names = [1, 2, 3, 4, 5].map((n) => `part-${n}.bin`);
+        /** Longer than a request may last, with the dialog closed and opened again meanwhile. */
+        const slowly = async (begin: () => Promise<void>) => {
+          way.hold();
+          const from = Date.now();
+          await begin();
+          const goesOn = dialog.getByText('You can close this dialog');
+          await expect(goesOn).toBeVisible({ timeout: 15_000 });
+          await home.keyboard.press('Escape');
+          await expect(dialog).toHaveCount(0);
+          await manage();
+          await expect(goesOn).toBeVisible();
+          await home.waitForTimeout(Math.max(0, from + 17_000 - Date.now()));
+          await expect(goesOn).toBeVisible();
+          await expect(dialog.getByRole('alert')).toHaveCount(0);
+          way.release();
+        };
+
+        await manage();
+        await dialog.getByRole('button', { name: 'Share page' }).click();
+        await expect(dialog).toContainText('Shared in home.');
+        const sam = await visitor(browser, await link('Link to edit'));
+        await sam.locator('input[type="file"]').setInputFiles(
+          names.map((name, n) => ({
+            name,
+            mimeType: 'application/octet-stream',
+            buffer: Buffer.alloc(7_600_000, n + 1),
+          })),
+        );
+        const { page } = (await service.owner('GET', 'pages')).pages[0];
+        await expect
+          .poll(async () => (await service.owner('GET', `pages/${page}`)).files.length, {
+            timeout: 30_000,
+          })
+          .toBe(5);
+
+        await slowly(async () => {
+          await dialog.getByRole('button', { name: 'Stop sharing…' }).click();
+          await dialog.getByRole('button', { name: 'Stop sharing', exact: true }).click();
+        });
+        await expect(dialog).toContainText('Sharing has stopped.', { timeout: 60_000 });
+        await expect(dialog).toContainText('5 files, 38 MB');
+
+        await slowly(() => dialog.getByRole('button', { name: 'Share page' }).click());
+        await expect(dialog).toContainText('Shared in home.', { timeout: 60_000 });
+        const kim = await visitor(browser, await link('Link to edit'));
+        for (const name of names) await expect(kim.getByText(name)).toBeVisible();
+      },
+      undefined,
+      { colab: shareBuild.bin },
+    );
+  } finally {
+    way.close();
+  }
 });

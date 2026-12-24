@@ -284,9 +284,18 @@ The existing ordered action lane batches 1–50 distinct request/revision pairs 
 public `requests.ack`, with at most one batch in flight until its result is adopted.
 Acknowledged/already settle the exact revision; notFound settles without retry;
 conflict adopts current and keeps it unread until fresh body evidence exists. A late
-page cannot regress a held revision or its successful acknowledgment. Failures never
-claim read and do not cause an automatic retry. Reopening the reader or explicit
-Mark read supplies a new admission. Failed work does not block other conversations.
+page cannot regress a held revision or its successful acknowledgment. A write that
+failed, or whose result is unknown, claims nothing read and says nothing: it stays
+pending and is repeated after 5 s, then after pauses that grow to 5 min. A new
+admission tries at once. The exact revision, or a walk's page cursor, makes a repeat
+safe: an answer that came later stays unread. Only a mark that Core will never take is
+dropped, with a notice. The write counts as no action in flight, so it holds back
+neither a reload nor a jump.
+
+`board_unread_kept.go` keeps what is still pending when a board ends in
+`$XDG_CACHE_HOME/tmt-ops/unread/<viewer>-reads.json`. The viewer's next board takes the
+file over and writes the reads. It is a queue of writes, never evidence that an answer
+was read; losing it leaves messages unread.
 
 Every painted `● N unread` (top bar, an Agents row's STATE, the conversation header,
 the composer info line) records an `unread_hits` area. The one under the pointer
@@ -325,15 +334,15 @@ retry. Concurrent boards update current bytes rather than replacing stale snapsh
 marking all read. Cancel writes nothing. Confirmation offers the held keys and continues
 older metadata in 50-item pages on the existing ordered action lane, filtering that frozen
 member set; it never starts a new head scan for later arrivals. One batch is in flight;
-conflicts keep the new revision unread and failures require an explicit retry. Member-menu
-Mark read uses the same walk with one member. No local acknowledgment store exists.
+conflicts keep the new revision unread and failures are repeated as above. Member-menu
+Mark read uses the same walk with one member.
 `SelectedRead::UnreadPage` appends older metadata after held scope entries settle, fenced
 by actor/session. HOME head refreshes do not reset the continuation; metadata reads alone
 never acknowledge. Counts combine the bounded HOME summary and older metadata already
 held by the open overlay and manual-mark metadata without double counting. The body-derived prompt uses only the
 matching viewer/request input; unavailable original text is labeled instead of guessed.
-Paint and hover do no I/O. Shutdown joins the lane before draining admitted writes and
-reporting unresolved failures. Legacy-cutoff consumption belongs to
+Paint and hover do no I/O. Shutdown joins the lane, writes for at most 300 ms, not
+at all after a failure, and keeps the rest. Only a read that could not be kept is named, in one sentence at exit. Legacy-cutoff consumption belongs to
 [the Config owner](config-and-effects.md), never a second unread authority.
 
 Agents focus titles its history `Conversation` on both Core paths. The session

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
@@ -56,6 +57,42 @@ func ReadWorkspaceBound(ctx context.Context, root home.Root) ([]WorkspaceIdentit
 type workspaceIdentityRow struct {
 	WorkspaceIdentity
 	bindingID *core.BindingID
+}
+
+// LaunchBegun is the newest launch in a member's present pane.
+type LaunchBegun struct {
+	Owner     core.ProcessIncarnation
+	BegunAtMs uint64
+	// Pending says that its agent is not recorded.
+	Pending bool
+}
+
+// ReadLaunchesBegun answers the newest launch of each bound member that has one.
+func ReadLaunchesBegun(ctx context.Context, root home.Root, ids []core.IdentityID) (map[core.IdentityID]LaunchBegun, error) {
+	if len(ids) > workspaceIdentityLimit {
+		return nil, errWorkspaceIdentityLimit
+	}
+	launches := make(map[core.IdentityID]LaunchBegun, len(ids))
+	err := withCurrentReadOnlyDatabase(ctx, root, "workspace", 0, func(r records) error {
+		for _, id := range ids {
+			var launch LaunchBegun
+			var status string
+			err := r.one(`SELECT l.owner_pid,l.owner_start,l.created_at_ms,l.status
+				FROM launch_observations l JOIN bindings b ON b.id=l.binding_id WHERE b.identity_id=?
+				ORDER BY l.created_at_ms DESC,l.owner_pid DESC,l.owner_start DESC LIMIT 1`, id).
+				Scan(&launch.Owner.PID, &launch.Owner.StartIdentity, &launch.BegunAtMs, &status)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			launch.Pending = status == "intent" || status == "pending"
+			launches[id] = launch
+		}
+		return nil
+	})
+	return launches, err
 }
 
 func scanWorkspaceIdentity(row scanner) (workspaceIdentityRow, error) {

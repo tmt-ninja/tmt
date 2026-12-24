@@ -201,6 +201,14 @@ func CloseRemovedMember(ctx context.Context, root home.Root, binding core.Bindin
 		_ = client.Close()
 	}
 	cancel()
+	return AwaitClosed(ctx, binding)
+}
+
+// AwaitClosed waits, up to closeRemovedWait, until the supervisor of a terminal
+// that was asked to close has ended. Until then it hangs up what still runs
+// there and answers nobody, so its member looks like one on a silent host.
+func AwaitClosed(ctx context.Context, binding core.Binding) error {
+	server := binding.Server
 	wait, stop := context.WithTimeout(ctx, closeRemovedWait)
 	defer stop()
 	observer := runtime.Observer{Process: process.Runner{}}

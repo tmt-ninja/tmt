@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"mime/multipart"
 	"net/http"
@@ -214,7 +215,7 @@ func (g *guestTab) joinAs(writer string) pageJoined {
 	g.put(object{"type": "page-join", "writer": writer, "fresh": writer != ""})
 	var j pageJoined
 	g.next("page-joined", &j)
-	g.revision, g.number = j.Revision, j.Last
+	g.writer, g.revision, g.number = writer, j.Revision, j.Last
 	return j
 }
 
@@ -421,6 +422,106 @@ func TestCommentsBelongToAPersonAtAnAddress(t *testing.T) {
 	if _, again := threads(s.tabJoined(editLink, sam, 84), one); !again[0].Own || again[0].Comments[0].Body != "Changed." {
 		t.Fatalf("%+v", again) // the same browser later
 	}
+}
+
+// What a visitor deleted comes back for their own browser alone, although all
+// visitors of one link are one member. What tells them apart is their browser's
+// secret, so nobody else ever gets it.
+func TestOnlyWhoDeletedABlockAtALinkBringsItBack(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	edit := func(op string) colabschema.PageOp {
+		return colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}}
+	}
+	refused := func(g *guestTab, op string) {
+		t.Helper()
+		g.send(edit(op))
+		var got struct{ Code string }
+		if g.next("page-refused", &got); got.Code != "COLAB_GUEST" {
+			t.Fatal(got)
+		}
+	}
+	first, second := s.tabJoined(editLink, sam, 81), s.tab(editLink, kim)
+	var heard [][]byte
+	second.heard = func(raw []byte) { heard = append(heard, raw) }
+	second.joinAs(id(82))
+	first.put(object{"type": "comment", "operation": id(90), "name": "Sam", "comment": page.GuestComment{Block: id(typedBlock), Body: "Why?"}})
+	var answer object
+	first.next("commented", &answer)
+	first.send(edit("delete"))
+	first.changed()
+	second.changed()
+	refused(second, "restore")
+
+	for i, person := range []any{"", nil, "61", strings.ToUpper(id(kim)) + " ", id(sam) + "0"} {
+		wrong := &guestTab{t: t, c: s.dialPage(sharedPageID), pending: map[string][]json.RawMessage{}}
+		open := object{"type": "open", "secret": linkSecret(editLink)}
+		if person != nil {
+			open["person"] = person
+		}
+		wrong.put(open)
+		if _, raw, err := wrong.read(); err == nil {
+			t.Fatal(i, string(raw)) // no identity, no page
+		}
+	}
+
+	again := s.tabJoined(editLink, sam, 84) // the same browser after a reload
+	again.send(edit("restore"))
+	again.changed()
+	second.changed()
+	owner := s.owner("GET", "pages/"+id(sharedPageID), nil, 200)
+	log.SetOutput(os.Stderr) // nothing writes to logged any more
+	for _, raw := range append(heard, owner, logged.Bytes()) {
+		if bytes.Contains(raw, []byte(id(sam))) {
+			t.Fatalf("a visitor's secret is in %s", raw)
+		}
+	}
+	if len(heard) < 4 || !bytes.Contains(bytes.Join(heard, nil), []byte("Why?")) {
+		t.Fatalf("the other visitor heard only %q", heard)
+	}
+}
+
+// All programs at one address are one person, and no browser's.
+func TestAProgramAndABrowserDoNotUndoEachOther(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	edit := func(op string) object {
+		return object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}
+	}
+	program := func(op string) error {
+		visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+		read, err := visit.Read(t.Context())
+		must(t, err)
+		_, _, err = visit.Edit(t.Context(), read.Revision, edit(op))
+		return err
+	}
+	tab := s.tabJoined(editLink, sam, 81)
+	browser := func(op string) {
+		t.Helper()
+		tab.send(colabschema.PageOp{Edit: edit(op)})
+	}
+
+	browser("delete")
+	tab.changed()
+	var refused *colabschema.BlockRefused
+	if err := program("restore"); !errors.As(err, &refused) || refused.Code != "COLAB_GUEST" {
+		t.Fatal(err)
+	}
+	browser("restore")
+	tab.changed()
+
+	must(t, program("delete"))
+	tab.changed()
+	browser("restore")
+	var got struct{ Code string }
+	if tab.next("page-refused", &got); got.Code != "COLAB_GUEST" {
+		t.Fatal(got)
+	}
+	must(t, program("restore")) // another call, the same address
+	tab.changed()
 }
 
 func (s *sharer) tabJoined(link, person, writer int) *guestTab {

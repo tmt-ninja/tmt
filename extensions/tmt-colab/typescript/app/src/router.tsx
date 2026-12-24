@@ -1739,12 +1739,16 @@ function locateBlockAnchor(
 const pageBlockHref = (routing: PageRouting) => (page: string, block: string) =>
   `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`;
 
-/** What an opened page shows before its connection publishes. */
+/** What an opened page shows before its connection publishes. What its blocks are drawn from is all
+ * here, so a first publication that says the same draws none of them again (#9109). */
 const snapshotView = (snapshot: PageSnapshot): PageView => ({
   discussionPending: snapshot.discussionPending,
   attachmentsReady: snapshot.attachmentsReady,
   pageType: snapshot.pageType,
   blocks: snapshot.blocks,
+  seq: snapshot.seq,
+  ownerOnlyContent: snapshot.ownerOnlyContent,
+  ownerOnlyWorkBundle: snapshot.ownerOnlyWorkBundle,
   todoNumbers: snapshot.todoNumbers,
   convertedAt: snapshot.convertedAt,
   shell: snapshot.shell,
@@ -2589,6 +2593,14 @@ function OpenPage({
   // The recorded creator's name, else the name its agent row gives it.
   const ownerName = diagramCreator?.label ?? ownerActivity?.name;
   const ownerBusy = ownerActivity?.state === 'working' ? text.ownerBusy(ownerName) : undefined;
+  const diagramTellLabel = text.diagram.tell(diagramCreator?.label);
+  const diagramTell = useMemo(
+    () =>
+      pageAgentSendAvailable
+        ? { label: diagramTellLabel, ...(ownerBusy && { blocked: ownerBusy }) }
+        : undefined,
+    [pageAgentSendAvailable, diagramTellLabel, ownerBusy],
+  );
   const pageAgentSendBlocked = !pageAgentSendAvailable
     ? text.tidy.unavailable
     : ownerBusy
@@ -2999,8 +3011,8 @@ function OpenPage({
     [frameOutline],
   );
   const hasHtmlOutline = htmlHeadings.length >= 3;
-  // A phone's outline is a bar above the sheet: its space is there before the frame names the
-  // headings, so the page does not move down when they arrive (#9003).
+  // A phone's outline is a bar above the page: its space is there before the frame names the
+  // headings, so the page does not move down when they arrive (#9003, #9038).
   const outlineComing = useMemo(
     () => view.pageType !== 'blocks' && (view.source.match(/<h[23][\s>]/giu)?.length ?? 0) >= 3,
     [view.pageType, view.source],
@@ -4544,7 +4556,7 @@ function OpenPage({
               />
             </div>
           )}
-          {!design && sheet && outlineComing && !frameOutline && (
+          {!design && outlineComing && !frameOutline && (
             <div className="html-outline-space" aria-hidden />
           )}
           {!embedded && view.pageType !== 'blocks' && (
@@ -4612,18 +4624,41 @@ function OpenPage({
                     <StillBlocks
                       key={snapshot.id}
                       pageId={snapshot.id}
+                      facts={{
+                        annotatable: canSelect,
+                        annotations: blockAnchors,
+                        diagramTell,
+                        imageSource,
+                        pageViewSource,
+                        questionPage: {
+                          title: view.title || snapshot.title,
+                          questions: view.questions,
+                          threads: view.threads,
+                          discussionPending: view.discussionPending,
+                          creator: view.creator,
+                          creationRecipient: view.creationRecipient,
+                          originalAuthor: view.originalAuthor,
+                          asks: view.asks,
+                          discussion: snapshot.binding?.discussion,
+                          ask: snapshot.binding?.ask,
+                          blocked: !!(liveError || archived),
+                          metadata: liveError || archived ? undefined : snapshot.binding,
+                        },
+                        sections: sectionsById,
+                        todoNumbers: view.todoNumbers,
+                        workSource,
+                      }}
+                      creator={view.creator?.agent.name}
+                      ask={snapshot.binding?.ask}
                       blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
                       onDrawn={setDrawnBlocks}
                       removedOpen={removedOpen}
                       onCloseRemoved={() => setRemovedOpen(false)}
                       onSettle={setBlockSettler}
                       blocks={view.blocks}
-                      todoNumbers={view.todoNumbers}
                       lockedBlocks={lockedBlocks}
                       onLockedChange={(block, locked) => changedLocked.current.set(block, locked)}
                       seq={view.seq}
-                      sections={sectionsById}
-                      annotations={blockAnchors}
                       onOpenAnnotation={(id) => {
                         const thread = latest.current.threads?.find(
                           (value) =>
@@ -4631,61 +4666,32 @@ function OpenPage({
                         );
                         if (thread) openReferenced.current(thread.ref, { revealInPage: false });
                       }}
-                      diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
-                      diagramTellBlocked={ownerBusy}
-                      onTellDiagram={
-                        pageAgentSendAvailable
-                          ? (id, report, trigger) => {
-                              const block = trigger.closest<HTMLElement>('[data-block-id]');
-                              if (block?.dataset.blockId !== id) return;
-                              blockQuote.current = null;
-                              if (!selectBlock(undefined, block, block.getBoundingClientRect()))
-                                return;
-                              if (currentSelector.current)
-                                wholeBlocks.current.add(JSON.stringify(currentSelector.current));
-                              annotate(report);
-                            }
-                          : undefined
-                      }
-                      onAnnotateBlock={
-                        canSelect
-                          ? (value, block, whole) => {
-                              blockQuote.current = null;
-                              if (!selectBlock(value, block, block.getBoundingClientRect())) return;
-                              if (whole && currentSelector.current)
-                                wholeBlocks.current.add(JSON.stringify(currentSelector.current));
-                              annotate();
-                            }
-                          : undefined
-                      }
+                      onTellDiagram={(id, report, trigger) => {
+                        if (!pageAgentSendAvailable) return;
+                        const block = trigger.closest<HTMLElement>('[data-block-id]');
+                        if (block?.dataset.blockId !== id) return;
+                        blockQuote.current = null;
+                        if (!selectBlock(undefined, block, block.getBoundingClientRect())) return;
+                        if (currentSelector.current)
+                          wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                        annotate(report);
+                      }}
+                      onAnnotateBlock={(value, block, whole) => {
+                        if (!canSelect) return;
+                        blockQuote.current = null;
+                        if (!selectBlock(value, block, block.getBoundingClientRect())) return;
+                        if (whole && currentSelector.current)
+                          wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                        annotate();
+                      }}
                       binding={liveError || archived || shared ? undefined : snapshot.binding}
                       held={recoveryRequired && !archived && !shared}
-                      workSource={workSource}
                       mentionPages={atPages}
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
-                      pageViewSource={pageViewSource}
                       mountMockup={mountMockup}
-                      imageSource={imageSource}
                       onDownloadFile={(id) => attachmentDownload.request(id)}
-                      questionPage={{
-                        title: view.title || snapshot.title,
-                        questions: view.questions,
-                        threads: view.threads,
-                        discussionPending: view.discussionPending,
-                        creator: view.creator,
-                        creationRecipient: view.creationRecipient,
-                        originalAuthor: view.originalAuthor,
-                        asks: view.asks,
-                        discussion: snapshot.binding?.discussion,
-                        ask: snapshot.binding?.ask,
-                        blocked: !!(liveError || archived),
-                        metadata:
-                          snapshot.binding && !liveError && !archived
-                            ? { view, binding: snapshot.binding }
-                            : undefined,
-                      }}
                       references={referenceLinks.references}
                       onLink={(href, newTab) => {
                         if (referenceLinks.authored(href, newTab)) return;
@@ -5367,146 +5373,152 @@ function OpenPage({
                         data-discussion={discussedThread || undefined}
                       >
                         <div ref={setAnnotationSlot} className="discussion-annotation" />
-                        {(discussionPending || awaitingAnnotation) && !liveError && (
-                          <p role="status" className="discussion-pending">
-                            {text.discussionPending}
-                          </p>
-                        )}
-                        <SavedDrafts
-                          archived={archived}
-                          drafts={
-                            discussionPending
-                              ? []
-                              : listedDrafts(
-                                  drafts.current,
-                                  view.threads,
-                                  !!annotation || !!discussedThread,
-                                )
-                          }
-                          discard={discardDraft}
-                          canRestore={(key) => !!commentRecovery(key)}
-                          restore={(key) => {
-                            const recovery = commentRecovery(key);
-                            if (!recovery) return;
-                            keepDraft(recovery.targetKey, recovery.edit);
-                            discardDraft(key);
-                            if (recovery.thread) {
-                              if (activeThread === recovery.targetKey)
-                                setCommentRecoveryRevision((revision) => revision + 1);
-                              else openThread(recovery.thread.ref, { revealInPage: false });
+                        <div className="discussion-rest">
+                          {(discussionPending || awaitingAnnotation) && !liveError && (
+                            <p role="status" className="discussion-pending">
+                              {text.discussionPending}
+                            </p>
+                          )}
+                          <SavedDrafts
+                            archived={archived}
+                            drafts={
+                              discussionPending
+                                ? []
+                                : listedDrafts(
+                                    drafts.current,
+                                    view.threads,
+                                    !!annotation || !!discussedThread,
+                                  )
                             }
-                          }}
-                        />
-                        {draftsUnsaved && (
-                          <p role="status" className="annotation-hint saved-drafts-notice">
-                            {text.draftsNotSaved}
-                          </p>
-                        )}
-                        {!discussionPending && !awaitingAnnotation && (
-                          <>
-                            {agentResolutionNotice && <p role="status">{agentResolutionNotice}</p>}
-                            <AskTodoContext.Provider value={askTodos}>
-                              <ThreadPanel
-                                connectionPresentation={commentsConnection}
-                                archived={archived}
-                                creationRecipient={creatorTarget(view)}
-                                hideHeader
-                                blockPage={blockPage}
-                                numbers={numbers}
-                                key={`discussion:${snapshot.id}`}
-                                composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}`}
-                                threads={(view.threads ?? []).filter(
-                                  (thread) => !isChatThread(thread),
-                                )}
-                                resolved={resolved}
-                                anchorsChecked={anchorsChecked}
-                                selection={anchorQuote(selector) ?? null}
-                                binding={
-                                  liveError?.message === managementChanged
-                                    ? undefined
-                                    : snapshot.binding?.discussion
-                                }
-                                ask={
-                                  liveError?.message === managementChanged
-                                    ? undefined
-                                    : snapshot.binding?.ask
-                                }
-                                title={view.title || snapshot.title}
-                                asks={view.asks ?? []}
-                                observationUnavailable={view.askUnavailable}
-                                active={activeThread}
-                                concealed={!!annotation || listing}
-                                listed={cardOrder(listed, view.asks)}
-                                onOpen={(thread) => {
-                                  cardThread.current = threadKey(thread);
-                                  openThread(thread.ref, { revealInPage: false });
-                                }}
-                                blockText={(id) => {
-                                  const block = replyBlockScope?.blocks.get(id);
-                                  return block && blockLabel(block);
-                                }}
-                                // Escape in a card's thread goes back to the list (#7089).
-                                close={fromCard ? backToList : closeComments}
-                                headerSlot={resolveSlot}
-                                batchStatus={
-                                  batchStatus?.generation === batchGeneration
-                                    ? batchStatus.content
-                                    : null
-                                }
-                                showInPage={(ref) => {
-                                  // The panel stays: it is beside or over the page, not a modal that hides it.
-                                  const thread = view.threads?.find(
-                                    (item) =>
-                                      item.ref.writer === ref.writer && item.ref.id === ref.id,
-                                  );
-                                  const block =
-                                    thread?.anchor &&
-                                    locateBlockAnchor(structuredBlocks, thread.anchor);
-                                  if (block)
-                                    structuredStage.current
-                                      ?.querySelector<HTMLElement>(
-                                        `[data-block-id="${CSS.escape(block)}"]`,
-                                      )
-                                      ?.scrollIntoView({ block: 'start' });
-                                  else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
-                                }}
-                                presentations={view.threadPresentations}
-                                onStatusChange={
-                                  statusCoordinator
-                                    ? (thread, resolved) =>
-                                        statusCoordinator.change(thread, resolved)
+                            discard={discardDraft}
+                            canRestore={(key) => !!commentRecovery(key)}
+                            restore={(key) => {
+                              const recovery = commentRecovery(key);
+                              if (!recovery) return;
+                              keepDraft(recovery.targetKey, recovery.edit);
+                              discardDraft(key);
+                              if (recovery.thread) {
+                                if (activeThread === recovery.targetKey)
+                                  setCommentRecoveryRevision((revision) => revision + 1);
+                                else openThread(recovery.thread.ref, { revealInPage: false });
+                              }
+                            }}
+                          />
+                          {draftsUnsaved && (
+                            <p role="status" className="annotation-hint saved-drafts-notice">
+                              {text.draftsNotSaved}
+                            </p>
+                          )}
+                          {!discussionPending && !awaitingAnnotation && (
+                            <>
+                              {agentResolutionNotice && (
+                                <p role="status">{agentResolutionNotice}</p>
+                              )}
+                              <AskTodoContext.Provider value={askTodos}>
+                                <ThreadPanel
+                                  connectionPresentation={commentsConnection}
+                                  archived={archived}
+                                  creationRecipient={creatorTarget(view)}
+                                  hideHeader
+                                  blockPage={blockPage}
+                                  numbers={numbers}
+                                  key={`discussion:${snapshot.id}`}
+                                  composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}`}
+                                  threads={(view.threads ?? []).filter(
+                                    (thread) => !isChatThread(thread),
+                                  )}
+                                  resolved={resolved}
+                                  anchorsChecked={anchorsChecked}
+                                  selection={anchorQuote(selector) ?? null}
+                                  binding={
+                                    liveError?.message === managementChanged
+                                      ? undefined
+                                      : snapshot.binding?.discussion
+                                  }
+                                  ask={
+                                    liveError?.message === managementChanged
+                                      ? undefined
+                                      : snapshot.binding?.ask
+                                  }
+                                  title={view.title || snapshot.title}
+                                  asks={view.asks ?? []}
+                                  observationUnavailable={view.askUnavailable}
+                                  active={activeThread}
+                                  concealed={!!annotation || listing}
+                                  listed={cardOrder(listed, view.asks)}
+                                  onOpen={(thread) => {
+                                    cardThread.current = threadKey(thread);
+                                    openThread(thread.ref, { revealInPage: false });
+                                  }}
+                                  blockText={(id) => {
+                                    const block = replyBlockScope?.blocks.get(id);
+                                    return block && blockLabel(block);
+                                  }}
+                                  // Escape in a card's thread goes back to the list (#7089).
+                                  close={fromCard ? backToList : closeComments}
+                                  headerSlot={resolveSlot}
+                                  batchStatus={
+                                    batchStatus?.generation === batchGeneration
+                                      ? batchStatus.content
+                                      : null
+                                  }
+                                  showInPage={(ref) => {
+                                    // The panel stays: it is beside or over the page, not a modal that hides it.
+                                    const thread = view.threads?.find(
+                                      (item) =>
+                                        item.ref.writer === ref.writer && item.ref.id === ref.id,
+                                    );
+                                    const block =
+                                      thread?.anchor &&
+                                      locateBlockAnchor(structuredBlocks, thread.anchor);
+                                    if (block)
+                                      structuredStage.current
+                                        ?.querySelector<HTMLElement>(
+                                          `[data-block-id="${CSS.escape(block)}"]`,
+                                        )
+                                        ?.scrollIntoView({ block: 'start' });
+                                    else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
+                                  }}
+                                  presentations={view.threadPresentations}
+                                  onStatusChange={
+                                    statusCoordinator
+                                      ? (thread, resolved) =>
+                                          statusCoordinator.change(thread, resolved)
+                                      : undefined
+                                  }
+                                  onBusy={(busy) => {
+                                    statusBusy.current = busy;
+                                    setChangingStatus(busy);
+                                  }}
+                                  draft={(ref) => drafts.current.get(`${ref.writer}:${ref.id}`)}
+                                  onDraft={(ref, edit) =>
+                                    keepDraft(`${ref.writer}:${ref.id}`, edit)
+                                  }
+                                  blocked={discussionBlocked}
+                                />
+                              </AskTodoContext.Provider>
+                              <ResolveAllThreads
+                                headerSlot={resolveAllSlot}
+                                threads={(view.threads ?? []).filter(isOpenThread)}
+                                coordinator={
+                                  (view.threadPresentations ?? []).some(
+                                    (value) => value.status.controllable,
+                                  )
+                                    ? statusCoordinator
                                     : undefined
                                 }
-                                onBusy={(busy) => {
-                                  statusBusy.current = busy;
-                                  setChangingStatus(busy);
-                                }}
-                                draft={(ref) => drafts.current.get(`${ref.writer}:${ref.id}`)}
-                                onDraft={(ref, edit) => keepDraft(`${ref.writer}:${ref.id}`, edit)}
-                                blocked={discussionBlocked}
+                                blocked={discussionBlocked || changingStatus}
+                                onReport={(content) =>
+                                  setBatchStatus(
+                                    content === null
+                                      ? null
+                                      : { generation: batchGeneration, content },
+                                  )
+                                }
                               />
-                            </AskTodoContext.Provider>
-                            <ResolveAllThreads
-                              headerSlot={resolveAllSlot}
-                              threads={(view.threads ?? []).filter(isOpenThread)}
-                              coordinator={
-                                (view.threadPresentations ?? []).some(
-                                  (value) => value.status.controllable,
-                                )
-                                  ? statusCoordinator
-                                  : undefined
-                              }
-                              blocked={discussionBlocked || changingStatus}
-                              onReport={(content) =>
-                                setBatchStatus(
-                                  content === null
-                                    ? null
-                                    : { generation: batchGeneration, content },
-                                )
-                              }
-                            />
-                          </>
-                        )}
+                            </>
+                          )}
+                        </div>
                       </div>
                     </>
                   ),

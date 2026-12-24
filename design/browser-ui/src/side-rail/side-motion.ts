@@ -81,11 +81,19 @@ export function turnSidePanel(
   if (open) side.open.push(panel);
   if (side.queued) return;
   side.queued = true;
-  queueMicrotask(() => {
+  const turn = () => {
     side.queued = false;
     settle(side, scope, hold);
-  });
+  };
+  // A running movement tells where it is only from frame to frame. While the page is busy the
+  // screen is further on, so it is turned round in the next frame.
+  if (side.running.length) requestAnimationFrame(turn);
+  else queueMicrotask(turn);
 }
+
+/** A token keeps the unit it was written in, and a build writes `180ms` as `.18s`. */
+const milliseconds = (time: string) =>
+  (parseFloat(time) || 0) * (time.trim().endsWith('ms') ? 1 : 1000);
 
 function settle(side: Side, scope: HTMLElement, hold: () => () => void) {
   const before = side.shown;
@@ -97,7 +105,7 @@ function settle(side: Side, scope: HTMLElement, hold: () => () => void) {
   const to = after ? 0 : 1;
   const style = getComputedStyle(moving.node);
   const duration =
-    (parseFloat(style.getPropertyValue('--tmt-ui-motion-base')) || 0) * Math.abs(to - from);
+    milliseconds(style.getPropertyValue('--tmt-ui-motion-base')) * Math.abs(to - from);
   const easing = style.getPropertyValue(`--tmt-ui-motion-ease-${after ? 'out' : 'in'}`).trim();
   let shifts: readonly BrowserSidePanelShift[] = [];
   const apply = () => {

@@ -207,7 +207,7 @@ func TestAdmitHookLaunchForwardsVerifiedThreadAndChannelInOneWrite(t *testing.T)
 				return nil, failure
 			}}}
 			app := application{store: store}
-			got, err := app.admitHookLaunchWithChannel(t.Context(), home.Root{}, intent, main, tc.lease, tc.channel)
+			got, err := app.admitHookLaunchWithChannel(t.Context(), false, intent, main, tc.lease, tc.channel)
 			if got != nil || err != failure || calls != 1 {
 				t.Fatalf("admission = %+v, %v, writes %d", got, err, calls)
 			}

@@ -3,6 +3,7 @@ package workspace
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -37,7 +38,8 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 		team.crash()
 
 		var ended []string
-		left := 0 // plain windows of the new team that only its own save holds
+		withoutAgent := func() bool { return false } // the member stopped last is named, with its way back
+		left := 0                                    // windows that stay closed
 		restore := func() []string {
 			t.Helper()
 			var restored restoredEverybody
@@ -56,6 +58,14 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 				ended = append(ended, member.Name)
 			}
 			slices.Sort(ended)
+			withoutAgent = func() bool {
+				for _, member := range restored.Missing {
+					if member.Name == want[0] {
+						return member.Reason == "pane_without_agent" && strings.HasSuffix(member.NextStep, " resume -- "+want[0])
+					}
+				}
+				return false
+			}
 			left = 0
 			for _, save := range restored.WindowsNotOpened {
 				left += save.Windows
@@ -69,14 +79,24 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 		if !slices.Equal(ended, team.members[8:21]) {
 			t.Fatalf("ended before the last save: %v, want the two closed sessions", ended)
 		}
-		if left != 1 {
-			t.Fatalf("%d plain windows are named as not opened, want the first window of the new session", left)
+		// Only the newest save has the new session's first window, a plain one.
+		fresh := func() int {
+			return len(strings.Fields(w.tmuxTrim("list-windows", "-t", "=fresh:", "-F", "#{window_id}")))
+		}
+		if left != 0 || fresh() != 7 {
+			t.Fatalf("%d windows stay closed and the new session has %d, want its first one and six members", left, fresh())
 		}
 		if running := team.live(); len(running) != len(want) || running[unbound] != "" || running[stopped] != "" {
 			t.Fatalf("running after the restore: %v", running)
 		}
-		if again := restore(); len(again) != 0 || len(team.live()) != len(want) {
-			t.Fatalf("the second restore started %v; running %v", again, team.live())
+		if again := restore(); len(again) != 0 || len(team.live()) != len(want) || fresh() != 7 {
+			t.Fatalf("the second restore started %v; running %v; the new session has %d windows", again, team.live(), fresh())
+		}
+
+		// A person stops one, and its pane goes on as a shell (#9129).
+		w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "stop", want[0]), "stop a member in its open pane")
+		if again := restore(); len(again) != 0 || !withoutAgent() {
+			t.Fatalf("the restore after a stop started %v; the stopped member is named with its way back: %t", again, withoutAgent())
 		}
 	})
 }

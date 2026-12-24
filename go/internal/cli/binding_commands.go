@@ -443,7 +443,7 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 		}
 	}
 	if unbound, ok := report.(unbindReport); ok {
-		unbound.StillListed = takeOut(ctx, root, unbound.ID)
+		unbound.StillListed = takeOut(ctx, root, unbound.ID, unbound.Name)
 		report = unbound
 	}
 	status := publish(stdout, stderr, report, asJSON)

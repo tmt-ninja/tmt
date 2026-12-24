@@ -30,6 +30,8 @@ import { SharedTopBar } from './shared-top-bar.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
 
+const openPageId = (pathname = '') => /^\/pages\/([^/]+)$/.exec(pathname)?.[1];
+
 /** Where in a page a link points. */
 type PageHint = ReturnType<typeof pageSearch>;
 
@@ -69,6 +71,25 @@ export function useDocumentTabs(
   // A link to a passage opens its tab there, the first time the reader looks at it. The address
   // holds pages only, so a reload before that opens the page at its top.
   const places = useRef(new Map<string, PageHint>());
+  // How far down the reader left each page of this window. Its tab goes back there; a link to the
+  // page starts at the top, and Back and Forward keep their own places (#9038).
+  const depths = useRef(new Map<string, number>());
+  const returning = useRef<{ id: string; depth: number }>(undefined);
+  useEffect(() => {
+    const ends = [
+      router.subscribe('onBeforeLoad', ({ fromLocation, pathChanged }) => {
+        const id = pathChanged && openPageId(fromLocation?.pathname);
+        if (id) depths.current.set(id, window.scrollY);
+      }),
+      // The router has placed the new page by now, in this same task.
+      router.subscribe('onRendered', ({ toLocation }) => {
+        const to = returning.current;
+        returning.current = undefined;
+        if (to && to.id === openPageId(toLocation.pathname)) window.scrollTo(0, to.depth);
+      }),
+    ];
+    return () => ends.forEach((end) => end());
+  }, [router]);
   const [names, setNames] = useState<ReadonlyMap<string, { title: string; icon?: string }>>(
     new Map(),
   );
@@ -114,7 +135,9 @@ export function useDocumentTabs(
     const value = (next: readonly string[]) =>
       current ? tabValue(next, current) : listTabValue(next, place);
     // Changing the set is not a visit: Back leaves the page rather than undoing it.
-    const keep = (next: readonly string[]) =>
+    const keep = (next: readonly string[]) => {
+      // A closed tab that is opened again starts at the top.
+      for (const id of next) if (!ids.includes(id)) depths.current.delete(id);
       void router.navigate({
         ...(current
           ? {
@@ -128,9 +151,13 @@ export function useDocumentTabs(
         replace: true,
         resetScroll: false,
       });
+    };
     const show = (id: string, next: readonly string[]) => {
+      const depth = ids.includes(id) ? depths.current.get(id) : undefined;
       const hint = places.current.get(id);
       places.current.delete(id);
+      // A passage the tab was opened for wins over where the page stood.
+      returning.current = hint || depth === undefined ? undefined : { id, depth };
       return router.navigate({
         to: '/pages/$pageId',
         params: { pageId: id },

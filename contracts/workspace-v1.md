@@ -223,11 +223,13 @@ started too; the result names them (`endedBefore`) with the command that takes t
 So the newest generation opens first, with one exception. When it lacks an owed member and comes from another run of the
 tmux server than the protected one, as after a crash, the protected one opens first: it holds the plain windows and the
 board of the whole team, and from any other generation only the windows with owed members open. A member that both hold
-opens in its place of the protected one. Windows without a member that only the newest generation holds then stay closed.
-The end of the restore says how many, and of which generation (`windowsNotOpened`: `host`, `socket`, `generation`,
-`capturedAtMs`, `windows`). That generation is not kept for it: the captures that
-follow a restore can prune it at once. To know that a window was already brought back, a capture records the saved pane that a
-restore opened a pane for (`standsFor`), which older releases ignore. About a generation of such a release nothing is said.
+opens in its place of the protected one. Windows without a member that only the newest generation holds open last, in the live session of their name. The restore reads
+them before it opens anything, because the captures that follow it can prune that generation at once. One that is open already, or
+that an earlier restore opened, does not open again; in another host than tmux none opens. When a restore ends before they are open, its last line is
+the command that opens that whole generation by its ID, as a later plain restore may not know them any more. A window with a plain pane beside a
+member who opens elsewhere stays closed, and the end of the restore says how many, and of which generation (`windowsNotOpened`:
+`host`, `socket`, `generation`, `capturedAtMs`, `windows`). To know that a window was already brought back, a capture records the saved pane that a
+restore opened a pane for (`standsFor`), which older releases ignore. From a generation of such a release no such window opens.
 
 When the file of that choice cannot be read, the
 next readable generation with agents stands in for it and a restore without options says so. If no generation has agent annotations,
@@ -348,14 +350,15 @@ a snapshot of it is refused with the command that starts its members.
 - **At the end** the members are observed as `tmt ls` does. Each member of an opened snapshot that does not run is named with the
   reason and the command that brings it back, then each other known member that runs nowhere: those recorded in a pane, and
   those that are in no pane. Those in no pane are named and not started,
-  because a person may have taken them out of it.
+  because a person may have taken them out of it. A member whose pane is open runs only when its agent, its launch or its
+  plain program does; a pane that went on as a shell is named (`pane_without_agent`), also when its agent was stopped.
 
 The JSON document is that of the caller's tmux server, else of the built-in host, else of the newest snapshot, unchanged, with
 two more fields, and `endedBefore`, `damagedLists` and `windowsNotOpened` when there is something to say. `others` holds the document of each other host, or `{host, socket?, status, ...}` with `status`
 `failed` and `error`, or `not_opened` and `nextStep`. `missing` holds `{identityId, name, host, reason, message, nextStep}`
 for each member that does not run; `host` is null for a member in no pane, and `nextStep` is null only when nothing can bring the
 member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,
-`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
+`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `pane_without_agent`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
 observed. The exit status is 1 when any host was refused or restored in part or a saved member does not run, whatever the
 reason, and 130 when a person stopped it.
 
@@ -466,7 +469,10 @@ the starts, restore reads each member's own binding until every start is settled
 host: `started` means that the binding is for the new pane on the running server and that the
 recorded agent process lived there for 3 seconds, `failed` that its command or agent ended, and
 `unconfirmed` that neither was seen in time, for example because an older agent of the member has
-not ended yet. The command alone never counts as a start. A saved member that does not run at the end makes the
+not ended yet, or because its launch lives and has not recorded its agent, which may run already; the message says which
+and never advises another start. The command alone never counts as a start. Each started member has `steps` in
+the JSON result: `paneOpenedAtMs`, `commandSentAtMs`, `launchBegunAtMs` (TMT began its launch in the pane) and `agentRecordedAtMs`
+(the restore first saw the agent recorded and alive). A step that was not seen is absent. A saved member that does not run at the end makes the
 restore partial, with exit 1, whatever the reason. A failed start whose conversation could not be opened names
 the plain `tmt resume`, which tries it again. Restore starts a
 server in `tmux-<uid>` only when it made that directory or finds a real one that belongs to this

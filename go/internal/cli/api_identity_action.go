@@ -80,7 +80,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		result.Outcome = "not-running"
 		return result, nil
 	}
-	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, false)
+	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil)
 	signalled := fence != nil && fence.signalled
 	switch report := report.(type) {
 	case stopReport:
@@ -101,23 +101,27 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 // driver, the binding's proven ownership and exact recorded session, then the
 // verified stop. The fence it returns records whether a signal was sent.
 func (app application) verifiedStop(ctx context.Context, root home.Root, binder bindingCLI, closePane bool,
-	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once bool,
+	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once *stopOnce,
 ) (output.Report, *stopAPIFence) {
 	if binding == nil {
 		stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
 		if closePane {
 			stopped.Pane = "none"
 		}
-		if !once {
-			stopped.StillListed = takeOut(ctx, root, identity.ID)
+		if once == nil {
+			stopped.StillListed = takeOut(ctx, root, identity.ID, identity.Name)
 		}
 		return stopped, nil
 	}
-	if resume == nil || resume.Selected == nil {
+	// TMT's own launcher proves a program that never recorded a conversation.
+	// A restart starts such a member another way and does not stop it here.
+	launched := once == nil && resume != nil && binding.Session.ProviderSessionID == nil &&
+		binding.Session.Runtime != nil && binding.Session.LaunchOwner != nil
+	if !launched && (resume == nil || resume.Selected == nil) {
 		return stopRefusal("RESUME_UNAVAILABLE", stopNoRememberedSession), nil
 	}
 	saved := resume.Selected
-	if !saved.Driver.HasNativeResumeRuntime() {
+	if !launched && !saved.Driver.HasNativeResumeRuntime() {
 		return stopRefusal("RESUME_UNSUPPORTED", fmt.Sprintf("The %s driver is not registered; no agent was stopped.", saved.Driver)), nil
 	}
 	probe := func(ctx context.Context) core.BindingEvidence {
@@ -129,30 +133,34 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	if state != core.BindingActive && state != core.BindingEndpointLost {
 		return stopVerification("RUNTIME_CONFLICT", "The old binding's ownership could not be verified."), nil
 	}
-	if binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession {
+	if !launched && (binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession) {
 		return stopVerification("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
 	}
-	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once}
+	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched}
 	report := app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence)
-	if stopped, ok := report.(stopReport); ok && !once {
-		stopped.StillListed = takeOut(ctx, root, identity.ID)
+	if stopped, ok := report.(stopReport); ok && once == nil {
+		stopped.StillListed = takeOut(ctx, root, identity.ID, identity.Name)
 		return stopped, fence
 	}
 	return report, fence
 }
 
-// takeOut keeps every later restore from starting a member that a person took
+// takeOut calls off a start that still waits, and keeps every later restore from starting a member that a person took
 // out. It answers the lists that could not be written.
-func takeOut(ctx context.Context, root home.Root, id core.IdentityID) []string {
+func takeOut(ctx context.Context, root home.Root, id core.IdentityID, name core.Name) []string {
+	var left []string
+	if err := workspace.CallOffStarts(root, id, name); err != nil {
+		left = append(left, filepath.Join(root.Dir, "starting"))
+	}
 	err := workspace.ForgetMember(context.WithoutCancel(ctx), root, id, uint64(wallClock{}.NowMs()))
 	var kept *workspace.TakenOutError
 	if errors.As(err, &kept) {
-		return kept.Files
+		return append(left, kept.Files...)
 	}
 	if err != nil {
-		return []string{filepath.Join(root.Dir, "workspace")}
+		return append(left, filepath.Join(root.Dir, "workspace"))
 	}
-	return nil
+	return left
 }
 
 func warnStillListed(w io.Writer, name core.Name, files []string) error {
