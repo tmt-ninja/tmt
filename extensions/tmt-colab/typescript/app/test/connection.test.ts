@@ -458,10 +458,13 @@ it.each([
       false,
       { resume: first.leave()!, retain: vi.fn() },
     );
+    expect(closedFolds).not.toHaveBeenCalled();
     Socket.current.receive({ ...scope, type: 'error', code });
     const error = await again.ready.catch((reason: unknown) => reason);
     if (!fresh) expect(error).toMatchObject({ message: code });
     expect(error instanceof ResumeRejected).toBe(fresh);
+    // Whatever ended it, the connection closes the decoder it was given.
+    expect(closedFolds).toHaveBeenCalledOnce();
   },
 );
 
@@ -490,6 +493,7 @@ it.each(['REMOTE_RATE_LIMITED', 'REMOTE_REPLAY', 'Decoder failed or exceeded its
       false,
       { resume: first.leave()!, retain: vi.fn() },
     );
+    expect(closedFolds).not.toHaveBeenCalled();
     again.close(new Error(message));
     const error = await again.ready.catch((reason: unknown) => reason);
     expect(error).toMatchObject({ message });
@@ -526,6 +530,7 @@ it.each([
       false,
       { resume: first.leave()!, retain: vi.fn() },
     );
+    expect(closedFolds).not.toHaveBeenCalled();
     const refusal = new Error(message);
     provenance.refusal = refusal;
     Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
@@ -533,6 +538,8 @@ it.each([
     if (fresh) expect(error).toMatchObject({ cause: refusal });
     else expect(error).toBe(refusal);
     expect(error instanceof ResumeRejected).toBe(fresh);
+    // Whatever ended it, the connection closes the decoder it was given.
+    expect(closedFolds).toHaveBeenCalledOnce();
   },
 );
 
