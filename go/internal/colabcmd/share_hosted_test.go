@@ -288,10 +288,16 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuse("its pages stay there", "deploy", "trial", "--host", "other.example.workers.dev")
+	installed := cloudflare.wrangler
 	for name, set := range map[string]func(bool){
 		"a change that does not spread": func(on bool) { s.stale = on },
 		"Cloudflare refuses":            func(on bool) { s.blocked = on },
 		"no login":                      func(on bool) { s.signed = !on },
+		"no Node": func(on bool) {
+			if cloudflare.wrangler = installed; on {
+				cloudflare.wrangler = func() (sharehost.Wrangler, error) { return sharehost.Wrangler{}, sharehost.ErrNode }
+			}
+		},
 	} {
 		set(true)
 		text, err := run("close", "trial")

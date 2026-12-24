@@ -268,12 +268,15 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 	if !sharehost.Bundled(dir) {
 		return says(errInputInvalid, "Nothing was changed: the program of %s is not on this computer. Run its tmt colab share hosted deploy command first. "+dashboard, w.Name, sharehost.Site{Host: w.Host()}.Worker())
 	}
+	// Now cuts the connections of the pages that are open.
+	site := sharehost.Site{Host: w.Host(), Closed: shut, Now: true}
 	tool, err := c.wrangler(dir)
+	if errors.Is(err, sharehost.ErrNode) && !in.dry {
+		return unconfirmedClose(shut, site, err)
+	}
 	if err != nil {
 		return err
 	}
-	// Now cuts the connections of the pages that are open.
-	site := sharehost.Site{Host: w.Host(), Closed: shut, Now: true}
 	if in.dry {
 		upload, err := tool.Check(ctx, dir, site, shares.NewKey())
 		if err != nil {
@@ -381,7 +384,7 @@ func hostedRefusal(err error) error {
 		sharehost.ErrElsewhere: "Cloudflare put the Worker at another address than --host says, so no page can be shared there. Delete it with tmt colab share hosted remove NAME, then deploy with the right --host.",
 	} {
 		if errors.Is(err, cause) {
-			return says(errInputInvalid, "%s", text)
+			return says(errors.Join(errInputInvalid, cause), "%s", text)
 		}
 	}
 	if failed := (*sharehost.Failed)(nil); errors.As(err, &failed) {
