@@ -2128,7 +2128,7 @@ followed again in that process, and the difference is reported without any conte
 
 - **Written back** five seconds after the last letter, at the latest 30 seconds after the first one,
   before a command or a button reads or writes the page, and when the serve stops. All of it becomes one
-  signed update. It is stored only if `space.db` still has the content that the text was typed on;
+  signed update, or several in one transaction when one may not hold it. It is stored only if `space.db` still has the content that the text was typed on;
   otherwise the page store follows that first and tries again.
 - **The mark.** Before the first such change of a page is stored, `space.db` gets a row for the page in
   `unwritten_pages` and its version becomes 31, one above the schema's. Writing back removes the row in

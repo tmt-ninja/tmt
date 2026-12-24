@@ -83,6 +83,8 @@ type Batch struct {
 	// OwnPage names the page when this owner's own writer signed every byte of
 	// its content, so it holds nothing a child has to contain. Else it is empty.
 	OwnPage string
+	// writeBack marks the edit that brings back the text typed since the last one.
+	writeBack bool
 }
 
 // Decoded is an admitted reply: the projection the owner checked again, and

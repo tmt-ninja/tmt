@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -280,6 +282,55 @@ func TestAWriteBackWaitsForNobody(t *testing.T) {
 	check(t, f.WriteBack(t.Context(), id(typedPage)))
 	if f.stored() != f.text || f.format(t) != colabstore.SchemaVersion {
 		t.Fatal(f.stored(), f.format(t))
+	}
+}
+
+// change is one change of the tab, which the page confirms.
+func (f *typist) change(ops ...colabschema.PageOp) {
+	f.t.Helper()
+	p, err := f.Pages.Open(f.t.Context(), id(typedPage), time.Now())
+	check(f.t, err)
+	_, revision := p.View()
+	f.number++
+	_, err = p.Change(f.t.Context(), f.sub, colabschema.PageChange{Number: f.number, Base: revision, Ops: ops}, Object{"writerId": id(2), "timeMs": json.Number("1")})
+	check(f.t, err)
+}
+
+// Many changes between two write-backs, or one alone, can be more than one
+// signed update holds.
+func TestAnyAmountOfTextIsWrittenBack(t *testing.T) {
+	inserts := func(from, count int) (edit colabschema.PageOp) {
+		var ops []any
+		for n := range count {
+			ops = append(ops, Object{"op": "insert", "id": id(from + n), "type": "paragraph", "text": strings.Repeat("w", 64_000)})
+		}
+		return colabschema.PageOp{Edit: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": ops}}}
+	}
+	for name, write := range map[string]func(*typist){
+		"one change": func(f *typist) { f.change(inserts(100, 15)) },
+		"many changes, up to a full page": func(f *typist) {
+			for n := range 64 {
+				f.change(inserts(100+n, 1))
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTypist(t)
+			write(f)
+			p, err := f.Pages.Open(t.Context(), id(typedPage), time.Now())
+			check(t, err)
+			typed, _ := p.View()
+			check(t, f.WriteBack(t.Context(), id(typedPage)))
+			v, err := f.readStored(t.Context(), id(typedPage))
+			check(t, err)
+			stored, err := pageowner.PageState(v.Content)
+			check(t, err)
+			if !reflect.DeepEqual(stored.Blocks, typed.Blocks) {
+				t.Fatal("space.db has other blocks than the page", len(stored.Blocks), len(typed.Blocks))
+			}
+			f.typed("More. ") // and it goes on
+			check(t, f.WriteBack(t.Context(), id(typedPage)))
+		})
 	}
 }
 

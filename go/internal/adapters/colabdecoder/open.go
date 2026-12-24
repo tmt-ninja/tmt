@@ -95,7 +95,7 @@ func (p *openPages) edit(batch Batch, before, next object, budget time.Duration,
 	if !reflect.DeepEqual(page.view, before) || stop != nil && stop() {
 		return nil
 	}
-	updates, err := contentUpdates(page.edits, false, before, next, updateBytes-1024)
+	updates, err := contentUpdates(page.edits, false, batch.writeBack, before, next, updateBytes-1024)
 	if err != nil {
 		return nil
 	}
