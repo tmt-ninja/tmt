@@ -371,8 +371,11 @@ for (const refusals of [1, 2]) {
   test(`unconfirmed admission retries once after a minute with ${refusals} refusal(s)`, async ({
     page,
   }) => {
-    await fixture(page);
-    await page.clock.install();
+    const start = Date.now();
+    await page.clock.install({ time: start - 60_000 });
+    await page.clock.pauseAt(start);
+    // Registration issues its one-minute certificate only after the retry.
+    await fixture(page, false, false, () => start + 60_000);
     await page.addInitScript(
       (count) => sessionStorage.setItem('test:refusals', String(count)),
       refusals,
@@ -380,9 +383,9 @@ for (const refusals of [1, 2]) {
     const attempts = () => page.evaluate(() => Number(sessionStorage.getItem('test:reopens')));
     await page.goto(mount);
     await expect(page.getByRole('alert')).toContainText(text.registrationRetry);
-    await page.clock.fastForward(50_000);
+    await page.clock.fastForward(59_999);
     expect(await attempts()).toBe(1);
-    await page.clock.fastForward(10_000);
+    await page.clock.fastForward(1);
     if (refusals === 1) await expect(workLanding(page)).toBeVisible();
     else await expect(page.getByRole('alert')).toContainText(text.registrationFailed);
     await page.clock.fastForward(120_000);
