@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vite-plus/test';
 import { applyOps } from '../src/block-apply.js';
-import { copiedBlocks, cutBlocks, lostBlocks } from '../src/block-copy.js';
+import { copiedBlocks, cutBlocks, lostBlocks, pasteOver } from '../src/block-copy.js';
 import { BlockHistory } from '../src/block-history.js';
 import { type BlockOp, type BlockRecord, PAGE_PARENT } from '../src/block-model.js';
 import { deleteBlocks, insertBlock } from '../src/block-ops.js';
@@ -146,6 +146,17 @@ describe('copied blocks (#9057)', () => {
     expect(written('todo', { due: 'soon', checked: 'yes', thread: 'a', assignee: 'ann' })).toEqual([
       { type: 'todo', ...words, props: { assignee: 'ann' } },
     ]);
+    // The page itself takes any day up to 31 (#9191).
+    for (const [due, kept] of [
+      ['2026-02-28', true],
+      ['2028-02-29', true],
+      ['2026-02-29', false],
+      ['2026-02-31', false],
+      ['2026-04-31', false],
+    ] as const)
+      expect(written('todo', { due, checked: true })).toEqual([
+        { type: 'todo', ...words, props: { checked: true, ...(kept && { due }) } },
+      ]);
     expect(written('heading', { level: 3, topic: true })).toEqual([
       { type: 'heading', ...words, props: { level: 3 } },
     ]);
@@ -185,6 +196,41 @@ describe('copied blocks (#9057)', () => {
     const { take, stay } = cutBlocks(cards, ['plain', 'mixed', 'ask', 'last']);
     expect(take).toEqual(['plain', 'words', 'goes', 'last']);
     expect(stay.map(({ id }) => id)).toEqual(['picture', 'ask']);
+  });
+
+  it('a paste takes the place of what a cut would take, and leaves the rest (#9191)', () => {
+    const over = new BlockTree([
+      block('first', 'B'),
+      block('picture', 'C', { type: 'image', text: undefined }),
+      block('table', 'D', { type: 'table', text: undefined }),
+      block('ask', 'E', { type: 'question', text: 'Which day?' }),
+      block('line', 'F', { type: 'divider', text: undefined }),
+      block('last', 'G'),
+    ]);
+    const words: PastedBlock[] = [{ type: 'paragraph', text: 'new', marks: [] }];
+    const paste = (ids: string[]) => {
+      const made = pasteOver(over, ids, words, () => 'new');
+      const after = new BlockTree(applyOps(over.flat(), made.ops));
+      return { order: after.children().map(({ id }) => id), stay: made.stay.map(({ id }) => id) };
+    };
+    expect(paste(['first', 'picture', 'table', 'ask', 'line'])).toEqual({
+      order: ['new', 'picture', 'ask', 'line', 'last'],
+      stay: ['picture', 'ask', 'line'],
+    });
+    // Nothing to take the place of, and one selected block: it goes in after them.
+    expect(paste(['ask', 'line']).order).toEqual([
+      'first',
+      'picture',
+      'table',
+      'ask',
+      'line',
+      'new',
+      'last',
+    ]);
+    expect(paste(['first'])).toEqual({
+      order: ['first', 'new', 'picture', 'table', 'ask', 'line', 'last'],
+      stay: [],
+    });
   });
 
   it('typing that follows a replacement is undone and made again with it', () => {

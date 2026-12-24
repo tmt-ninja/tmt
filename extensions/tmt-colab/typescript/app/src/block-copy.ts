@@ -1,6 +1,7 @@
 import { type BlockRecord, tableColumns, TEXT_TYPES } from './block-model.js';
 import type { BlockTree } from './block-tree.js';
-import { KEPT_PROPS } from './block-paste.js';
+import { deleteBlocks } from './block-ops.js';
+import { insertPasted, KEPT_PROPS, type PastedBlock } from './block-paste.js';
 import type { Mark } from './blocks.js';
 
 /**
@@ -109,6 +110,19 @@ export function cutBlocks(tree: BlockTree, ids: readonly string[]) {
   );
   const take = all.filter(({ id }) => !stay.some((kept) => tree.within(kept.id, id)));
   return { take: take.map(({ id }) => id), stay };
+}
+
+/** `blocks` pasted while `ids` are selected. They take the place of several, except of what a cut
+ * leaves (#9191). One is where the keys are, also after a cut: they go in after it. */
+export function pasteOver(
+  tree: BlockTree,
+  ids: readonly string[],
+  blocks: readonly PastedBlock[],
+  newId: () => string,
+) {
+  const { take, stay } = ids.length > 1 ? cutBlocks(tree, ids) : { take: [], stay: [] };
+  const made = insertPasted(tree, take.length ? ids[0] : ids.at(-1), blocks, newId);
+  return { ops: [...made.ops, ...deleteBlocks(tree, take)], last: made.ids.at(-1)!, take, stay };
 }
 
 /** What `ids` and everything in them put on the clipboard, in page order. */

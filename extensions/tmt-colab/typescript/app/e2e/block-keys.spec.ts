@@ -639,6 +639,33 @@ test.describe('with the clipboard', () => {
     expect(await drawn(page)).toEqual(before);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(held);
   });
+
+  test('a paste over blocks leaves what the clipboard cannot hold, and says so', async ({
+    page,
+  }) => {
+    await mount(page);
+    const before = await drawn(page);
+    await block(page, 'end').click();
+    await press(page, 'Shift+ArrowUp', 2);
+    expect(await at(page)).toEqual(['code', 'line', 'end']);
+    await press(page, 'ControlOrMeta+c');
+    await press(page, 'ControlOrMeta+v');
+    await expect(block(page, 'end')).toHaveCount(0);
+    await expect(block(page, 'code')).toHaveCount(0);
+    await expect(block(page, 'line')).toHaveCount(1);
+    await expect(page.getByText('1 block stays:')).toBeVisible();
+    await press(page, 'ControlOrMeta+z');
+    await expect.poll(() => drawn(page)).toEqual(before);
+    // The same blocks over themselves: a table comes back as its text, and the page says it.
+    await page.getByText('one', { exact: true }).click();
+    await press(page, 'Escape');
+    await press(page, 'Shift+ArrowDown');
+    expect((await at(page))?.[0]).toBe('table');
+    await press(page, 'ControlOrMeta+c');
+    await press(page, 'ControlOrMeta+v');
+    await expect(block(page, 'table')).toHaveCount(0);
+    await expect(page.getByText('A paste does not bring back: tables')).toBeVisible();
+  });
 });
 
 for (const colorScheme of ['light', 'dark'] as const)
