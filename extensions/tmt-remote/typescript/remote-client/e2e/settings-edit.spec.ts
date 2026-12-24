@@ -136,6 +136,20 @@ test('a setting outside the closed list keeps its value and says where to change
   await expect(name.getByRole('button', { name: /^Copy tmt config set user.name/ })).toBeVisible();
 });
 
+test('no row moves on a phone when Remote refuses this browser', async ({ page }) => {
+  await openSettings(page, host, origin, {
+    section: 'general',
+    state: 'injected',
+    width: 390,
+    theme: 'light',
+  });
+  await expect(row(page, 'ui.paneBadge')).toBeVisible();
+  const before = await tops(page);
+  await open(page, 'other-browser', 390);
+  expect(await tops(page)).toEqual(before);
+  await capture(page, 'edit-other-browser-390-light');
+});
+
 test('a browser that was not chosen sees the values and who can change them', async ({ page }) => {
   await open(page, 'other-browser');
   await expect(page.locator('.tmt-settings-access')).toContainText(

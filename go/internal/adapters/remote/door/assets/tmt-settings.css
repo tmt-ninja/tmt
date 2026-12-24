@@ -464,6 +464,9 @@
 .tmt-settings-other[hidden] {
   display: none;
 }
+.tmt-settings-value .tmt-settings-other {
+  margin: 0;
+}
 .tmt-settings-other > p {
   margin: 0;
 }
@@ -483,16 +486,29 @@
   padding-bottom: var(--tmt-ui-space-xl);
 }
 /* A narrow row keeps the name beside its control and gives every sentence the whole width. The line
-   that says "Saved" is the space under the row. */
+   that says "Saved" is the space under the row. A number and a switch have the width of their control
+   from the start, so no name breaks anew when Remote lets this browser change them. */
 @media (max-width: 760px) {
+  .tmt-settings-access {
+    min-height: 3.2em;
+  }
   .tmt-settings-value {
-    grid-template-columns: minmax(0, 1fr) fit-content(10.5rem);
+    grid-template-columns: minmax(0, 1fr) fit-content(10rem);
     grid-template-rows: none;
     column-gap: var(--tmt-ui-space-s);
     padding-block: var(--tmt-ui-space-s) var(--tmt-ui-space-xs);
   }
+  .tmt-settings-value[data-kind='number'] {
+    grid-template-columns: minmax(0, 1fr) 10rem;
+  }
+  .tmt-settings-value[data-kind='switch'] {
+    grid-template-columns: minmax(0, 1fr) minmax(4.25rem, max-content);
+  }
   .tmt-settings-value-side {
     display: contents;
+  }
+  .tmt-settings-value-body {
+    padding-block: 0 var(--tmt-ui-space-s);
   }
   .tmt-settings-value-side > :first-child {
     grid-area: 1 / 2;
@@ -506,8 +522,7 @@
     grid-area: 3 / 1 / auto / -1;
     justify-self: end;
   }
-  .tmt-settings-select {
-    width: 10.5rem;
+  .tmt-settings-value .tmt-settings-select {
     padding-inline-start: var(--tmt-ui-space-s);
   }
   .tmt-settings-other-line > input {

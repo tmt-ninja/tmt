@@ -85,6 +85,7 @@ class SettingRow {
     private setting: CoreSetting,
   ) {
     this.node.dataset.key = setting.key;
+    this.node.dataset.kind = setting.kind;
     const id = `tmt-setting-${setting.key.replaceAll('.', '-')}`;
     this.title = element('strong', undefined, setting.title);
     this.title.id = id;

@@ -10090,6 +10090,7 @@ var SettingRow = class {
 		this.group = group;
 		this.setting = setting;
 		this.node.dataset.key = setting.key;
+		this.node.dataset.kind = setting.kind;
 		const id = `tmt-setting-${setting.key.replaceAll(".", "-")}`;
 		this.title = element$1("strong", void 0, setting.title);
 		this.title.id = id;
