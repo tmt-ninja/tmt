@@ -1,6 +1,10 @@
 package ops
 
-import "github.com/tmt-ninja/tmt/go/internal/tui"
+import (
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
 
 // The Close and delete dialog's keys and requests (workspace/close_member
 // close_member_event, close_member_submit, Request::apply and
@@ -109,13 +113,18 @@ func (a *boardApp) closeMemberSubmit(deleteOnly bool) {
 	})
 }
 
+// closeStopWithin outlasts Core's whole stop: the quit, TERM and KILL with
+// their waits. An earlier end would cut Core off between two of them and leave
+// an agent that nobody stops.
+const closeStopWithin = 60 * time.Second
+
 // applyClose is close_member::Request::run: Core's verified stop, then its
 // guarded remove; a conflict or a missing member is "changed".
 func applyClose(core *Core, request closeRequest) closeOutcome {
 	invalid := newError("SQUAD_CLOSE_INVALID", "Core did not return a matching lifecycle result; the outcome is unknown. Nothing is retried.")
 	paneReason := request.paneReason
 	if !request.deleteOnly {
-		value, err := core.API("identity.stop", Obj("identityId", request.identity, "expectedName", request.expectedName, "close", true))
+		value, err := core.APIWithin("identity.stop", Obj("identityId", request.identity, "expectedName", request.expectedName, "close", true), closeStopWithin)
 		changed := false
 		if err == nil {
 			err = func() *SquadError {

@@ -157,15 +157,15 @@ shared Codex channel server. If the old agent does not exit, nothing new starts 
 binding stays put. Exit the old agent in its pane, then rerun the exact command
 printed in the error. TMT never force-kills it or falls back to a fresh session.
 
-To end a member's agent without moving it, run `tmt stop <name>`: the same verified
-one-TERM stop, no KILL or retry. The identity, binding and remembered session stay, so
+To end a member's agent without moving it, run `tmt stop <name>`: it lets the agent
+quit, then sends TERM and KILL to that proven process only. It also ends a suspended
+agent and a plain program that TMT started. The identity, binding and remembered session stay, so
 `tmt resume <name>` brings it back. `--close` also closes the pane, only when its host says
 TMT opened it; a pane you created, or one whose origin is unknown, stays open and the
 command says so. `resume`, `mv`, `rm` and `stop` also take the saved identity UUID.
 
 `tmt rm <name>` refuses `AGENT_RUNNING` (exit 5) while the member's recorded agent is
-alive, suspended or unobservable, and removes nothing: run `tmt stop <name>` first, or
-exit a suspended agent in its pane. When the host cannot be observed, the message says
+alive, suspended or unobservable, and removes nothing: run `tmt stop <name>` first. When the host cannot be observed, the message says
 so instead. A hand-bound pane with no recorded agent removes as before. `--force` only
 confirms removing a saved identity and never overrides this check.
 

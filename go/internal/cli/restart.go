@@ -58,10 +58,7 @@ const (
 	// restartStoppedWithin is how long the launcher waits for the worker to
 	// record the stop its agent has just ended by.
 	restartStoppedWithin = 5 * time.Second
-	// restartStopTries is how often a stop is tried while the member's record
-	// changes under it, as a turn that has just ended changes it.
-	restartStopTries = 5
-	restartPoll      = 150 * time.Millisecond
+	restartPoll          = 150 * time.Millisecond
 )
 
 type restartReport struct {
@@ -96,34 +93,37 @@ type restartView struct {
 	operation *core.MemberOperation
 }
 
-func readRestartView(ctx context.Context, store ports.Store, id core.IdentityID) (*restartView, error) {
-	var view *restartView
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
-		identity, err := tx.Identities().FindByID(id)
-		if err != nil || identity == nil {
-			return err
-		}
-		read := restartView{identity: *identity}
-		snapshot, err := tx.Bindings().ReadResume(id)
-		if err != nil {
-			return err
-		}
-		if snapshot != nil {
-			read.resume = *snapshot
-		}
-		if read.binding, err = tx.Bindings().FindByIdentity(id); err != nil {
-			return err
-		}
-		if read.display, err = tx.Bindings().ReadRuntimeDisplay(id); err != nil {
-			return err
-		}
-		if read.operation, err = readOperation(tx, id); err != nil {
-			return err
-		}
-		view = &read
-		return nil
+func readRestartView(ctx context.Context, store ports.Store, id core.IdentityID) (view *restartView, err error) {
+	err = store.Read(ctx, func(tx ports.StoreTx) error {
+		view, err = restartViewIn(tx, id)
+		return err
 	})
 	return view, err
+}
+
+func restartViewIn(tx ports.StoreTx, id core.IdentityID) (*restartView, error) {
+	identity, err := tx.Identities().FindByID(id)
+	if err != nil || identity == nil {
+		return nil, err
+	}
+	view := restartView{identity: *identity}
+	snapshot, err := tx.Bindings().ReadResume(id)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot != nil {
+		view.resume = *snapshot
+	}
+	if view.binding, err = tx.Bindings().FindByIdentity(id); err != nil {
+		return nil, err
+	}
+	if view.display, err = tx.Bindings().ReadRuntimeDisplay(id); err != nil {
+		return nil, err
+	}
+	if view.operation, err = readOperation(tx, id); err != nil {
+		return nil, err
+	}
+	return &view, nil
 }
 
 // current is the agent the member runs, or ran last.
@@ -509,53 +509,34 @@ func (w restartWorker) replace(ctx context.Context) (again bool, refused *output
 	return false, w.launchElsewhere(ctx, *view, binding)
 }
 
-// stop ends the old agent once and leaves view at the record it was stopped
-// by. Hooks write that record too, most often when a turn has just ended. A
-// stop that finds it changed has signalled nothing, so the same agent in the
-// same place is tried again; any other agent is left alone.
+// stop ends the old agent once. A restart that waits for the turn's end does not
+// end a turn that began in between: again then has the operation wait anew.
 func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) (again bool, refused *output.Failure) {
 	binder := newBindingCLI(w.app.store, nil)
 	binder.root = w.root
-	for try := 1; ; try++ {
-		report, fence := w.app.verifiedStop(ctx, w.root, binder, false, view.identity, view.binding, &view.resume, nil, true)
-		failure, failed := report.(*output.Failure)
-		if !failed {
-			return false, nil
-		}
-		if failure.Code == "PROCESS_ERROR" && fence != nil && fence.signalled {
-			return false, w.stopLate(ctx, binder, view)
-		}
-		if failure.Code != "IDENTITY_CONFLICT" || fence == nil || fence.signalled {
-			return false, restartStopFailure(view.identity.Name, failure)
-		}
-		if try == restartStopTries {
-			return false, restartRefusal(failure.Code, fmt.Sprintf("%s's record changed at each of %d tries to stop its agent, so nothing was stopped.", view.identity.Name, try))
-		}
-		waitForTalkTimer(ctx, restartPoll)
-		next, err := w.view(ctx)
-		if errors.Is(err, errOperationTaken) {
-			return true, nil
-		} else if err != nil {
-			return false, bindingFailure("IDENTITY_ERROR", "Could not access member state; nothing was stopped.", 1)
-		}
-		if !sameAgent(view.binding, next.binding) {
-			return false, restartRefusal("IDENTITY_CONFLICT", "The agent changed before the stop, so nothing was stopped.")
-		}
-		*view = *next
-		if waits && view.operation.WhenIdle && view.working() {
-			_ = w.advance(ctx, func(o *core.MemberOperation) {
-				o.State, o.Worker, o.Owner, o.Runtime = core.OperationWaiting, nil, nil, nil
-			})
+	once := &stopOnce{may: func(tx ports.StoreTx) (bool, error) {
+		if !waits || !view.operation.WhenIdle {
 			return true, nil
 		}
+		now, err := restartViewIn(tx, w.id)
+		return err == nil && now != nil && !now.working(), err
+	}}
+	report, fence := w.app.verifiedStop(ctx, w.root, binder, false, view.identity, view.binding, &view.resume, nil, once)
+	failure, failed := report.(*output.Failure)
+	switch {
+	case !failed:
+		return false, nil
+	case fence != nil && fence.refused:
+		_ = w.advance(ctx, func(o *core.MemberOperation) {
+			o.State, o.Worker, o.Owner, o.Runtime = core.OperationWaiting, nil, nil, nil
+		})
+		return true, nil
+	case failure.Code == "PROCESS_ERROR" && fence != nil && fence.signalled:
+		return false, w.stopLate(ctx, binder, view)
+	case failure.Code == "IDENTITY_CONFLICT":
+		return false, restartRefusal(failure.Code, "The agent changed before the stop, so nothing was stopped.")
 	}
-}
-
-// sameAgent: one process in one place. What its hooks report may differ.
-func sameAgent(a, b *core.Binding) bool {
-	return a != nil && b != nil && a.ID == b.ID && a.Server == b.Server && a.PaneID == b.PaneID && a.PanePID == b.PanePID &&
-		reflect.DeepEqual(a.PaneIncarnation, b.PaneIncarnation) && a.Session.Runtime != nil &&
-		reflect.DeepEqual(a.Session.Runtime, b.Session.Runtime) && reflect.DeepEqual(a.Session.LaunchOwner, b.Session.LaunchOwner)
+	return false, restartStopFailure(view.identity.Name, failure)
 }
 
 // stopLate waits for an agent that was asked to stop and did not end within the

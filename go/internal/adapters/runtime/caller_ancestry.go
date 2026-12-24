@@ -111,16 +111,24 @@ func (o Observer) CallerAncestryTo(ctx context.Context, processID, last int) ([]
 
 // HasChildren reports whether any process has pid as its parent.
 func (o Observer) HasChildren(ctx context.Context, pid int) (bool, error) {
+	children, err := o.ChildCommands(ctx, pid)
+	return len(children) > 0, err
+}
+
+// ChildCommands names the programs that have pid as their parent, in the order
+// of their process numbers.
+func (o Observer) ChildCommands(ctx context.Context, pid int) ([]string, error) {
 	table, err := o.readCallerPSTable(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	for _, row := range table.rows {
-		if row.parent == pid {
-			return true, nil
+	var commands []string
+	for _, child := range slices.Sorted(maps.Keys(table.rows)) {
+		if row := table.rows[child]; row.parent == pid {
+			commands = append(commands, row.command)
 		}
 	}
-	return false, nil
+	return commands, nil
 }
 
 func (table CallerProcessTable) Ancestry(processID int) ([]int, error) {

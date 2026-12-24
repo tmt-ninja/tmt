@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -65,7 +64,7 @@ func TestRunPlainProgramMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	modes := []string{"plain", "basic-path", "basic-abs", "replace", "exited", "stopped", "model", "recorded-ended", "term", "hup"}
+	modes := []string{"plain", "basic-path", "basic-abs", "plain-stop", "replace", "exited", "stopped", "model", "recorded-ended", "term", "hup"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -86,8 +85,10 @@ func TestRunPlainProgramMatchesNative(t *testing.T) {
 		"model": {"run=1 ", "--model and --effort need a known agent whose driver can apply them; pass other flags after the command instead. No agent was launched",
 			"final=none"},
 		"recorded-ended": {"stop=already_ended"},
-		"term":           {"run=0 ", fmt.Sprintf(running, "trapper"), `"executable":"<world>/trapper"`},
-		"hup":            {"run=0 ", fmt.Sprintf(running, "trapper"), `"executable":"<world>/trapper"`},
+		// The launcher proves it, though it recorded no conversation (#9085).
+		"plain-stop": {"stop=stopped final=ended/ended/plain=-/owned"},
+		"term":       {"run=0 ", fmt.Sprintf(running, "trapper"), `"executable":"<world>/trapper"`},
+		"hup":        {"run=0 ", fmt.Sprintf(running, "trapper"), `"executable":"<world>/trapper"`},
 	}
 	for mode, parts := range want {
 		for _, part := range parts {
@@ -136,7 +137,7 @@ PATH="$3"; export PATH
 /bin/stty -echo || exit
 W="$5"
 case "$4" in
-plain) "$1" run Worker "$W/waiter" "$2.p" 2> "$2.err" ;;
+plain|plain-stop) "$1" run Worker "$W/waiter" "$2.p" 2> "$2.err" ;;
 term|hup) "$1" run Worker "$W/trapper" "$2.p" 2> "$2.err" ;;
 basic-path) "$1" run Worker opencode "$2.p" 2> "$2.err" ;;
 basic-abs) "$1" run Worker "$W/alt/opencode" "$2.p" 2> "$2.err" ;;
@@ -203,18 +204,26 @@ IFS= read -r keep
 	}
 	during := ""
 	switch mode {
-	case "plain", "basic-path", "basic-abs", "replace":
+	case "plain", "plain-stop", "basic-path", "basic-abs", "replace":
 		poll("program ready", func() bool { return exists(waiter + ".ready") })
 		poll("program admitted", func() bool {
 			during = plainSessionRow(t, ctx, root)
 			return strings.HasPrefix(during, "running/")
 		})
 		if mode == "plain" {
-			assertPlainStopRefusal(t, ctx, root, "running", run, panePID)
 			if out := run("identity", "create", "Detached", "--json"); out.ExitCode != 0 {
 				t.Fatalf("create unbound control: %d %q %q", out.ExitCode, out.Stdout, out.Stderr)
 			}
 			assertPlainStopOutcome(t, run("stop", "Detached", "--close", "--json"), "not_running", "none")
+		}
+		if mode == "plain-stop" {
+			before := panePID()
+			assertPlainStopOutcome(t, run("stop", "Worker", "--json"), "stopped", "")
+			poll("run exit", func() bool { return exists(steps + ".out") })
+			if before == "" || panePID() != before {
+				t.Fatal("stopping the plain program changed its pane")
+			}
+			return "stop=stopped final=" + plainSessionRow(t, ctx, root)
 		}
 		if err := os.WriteFile(waiter+".go", nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -267,7 +276,7 @@ IFS= read -r keep
 	poll("run exit", func() bool { return exists(steps + ".out") })
 	final := plainSessionRow(t, ctx, root)
 	if mode == "exited" {
-		assertPlainStopRefusal(t, ctx, root, "ended", run, panePID)
+		assertPlainStopOutcome(t, run("stop", "Worker", "--json"), "already_ended", "")
 	}
 	if mode == "recorded-ended" {
 		before := panePID()
@@ -325,47 +334,6 @@ func readPlainStopSnapshot(t *testing.T, ctx context.Context, root home.Root) pl
 		t.Fatal(err)
 	}
 	return snapshot
-}
-
-func assertPlainStopRefusal(t *testing.T, ctx context.Context, root home.Root, state string,
-	run func(...string) ports.Bounded, panePID func() string) {
-	t.Helper()
-	const want = "The member has no recorded agent session, so its process cannot be proven; no agent was stopped."
-	before := readPlainStopSnapshot(t, ctx, root)
-	session := before.resume.PriorBinding.Session
-	pane := panePID()
-	if before.resume.Selected != nil || session.RuntimeState != state || pane == "" {
-		t.Fatalf("private plain stop precondition: state %q, pane %q, selection %+v", session.RuntimeState, pane, before.resume.Selected)
-	}
-	for _, options := range [][]string{nil, {"--close"}} {
-		args := append([]string{"stop", "Worker"}, options...)
-		out := run(append(args, "--json")...)
-		var report struct {
-			Error struct{ Code, Message string }
-		}
-		if out.ExitCode != 1 || len(out.Stderr) != 0 || json.Unmarshal(out.Stdout, &report) != nil ||
-			report.Error.Code != "RESUME_UNAVAILABLE" || report.Error.Message != want {
-			t.Fatalf("%v JSON: exit %d, %q %q", args, out.ExitCode, out.Stdout, out.Stderr)
-		}
-		human := run(args...)
-		if human.ExitCode != 1 || len(human.Stdout) != 0 ||
-			string(human.Stderr) != "error: "+strings.TrimSuffix(want, ".")+"\n" {
-			t.Fatalf("%v human: exit %d, %q %q", args, human.ExitCode, human.Stdout, human.Stderr)
-		}
-	}
-	if after := readPlainStopSnapshot(t, ctx, root); !reflect.DeepEqual(before, after) || panePID() != pane {
-		t.Fatal("plain stop refusal changed the stored snapshot, a change cursor, or the pane")
-	}
-	if state == "running" {
-		if session.Runtime == nil {
-			t.Fatal("running fixture has no recorded process")
-		}
-		expected := runtime.Incarnation{PID: int(session.Runtime.PID), Start: session.Runtime.StartIdentity}
-		observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, expected.PID)
-		if err != nil || observed.Match(expected) != runtime.Alive {
-			t.Fatalf("plain stop refusal changed the running process: %+v (%v)", observed, err)
-		}
-	}
 }
 
 func assertPlainStopOutcome(t *testing.T, out ports.Bounded, outcome, pane string) {

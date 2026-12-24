@@ -437,7 +437,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 	})
 	// A hook of the turn that just ended writes the member's record between the
 	// worker's read and its stop: "starting" is written exactly there.
-	run("a record that changes before the stop is read again", func(t *testing.T, w *restartWorld) {
+	run("a record that changes before the stop is no other agent", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		w.beforeStop("UPDATE identity_session_preferences SET stale_at_ms = COALESCE(stale_at_ms, 0) + 1")
 		check(t, w, w.restart("worker"), pane,
@@ -470,7 +470,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			})
 		}
 	}
-	run("a record that never settles stops nothing and says so", func(t *testing.T, w *restartWorld) {
+	run("a record that never settles is no other agent", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
 		store, err := storage.Open(w.ctx, w.root)
 		if err != nil {
@@ -501,8 +501,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatal(err)
 		}
 		again, failure := worker.stop(w.ctx, view, false)
-		const reason = "worker's record changed at each of 5 tries to stop its agent, so nothing was stopped."
-		if again || failure == nil || failure.Message != reason || changes != 5 || len(w.ended()) != 0 {
+		if again || failure != nil || changes == 0 || len(w.ended()) != 1 {
 			t.Fatalf("again %v, failure %+v, %d changes, ended %+v", again, failure, changes, w.ended())
 		}
 	})
