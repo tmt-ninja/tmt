@@ -3,6 +3,7 @@ import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from 'node:c
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { extCertSigningBytes } from '../src/canonical-bytes.js';
 import type { ExtCertificate } from '../src/device.js';
+import { catalogGroups } from './settings-general-source.js';
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
@@ -5235,6 +5236,61 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
   } finally {
     await page.close();
   }
+});
+
+test('only the chosen owner browser changes a Core setting, through Remote', async () => {
+  await writeFile(join(root, 'settings-catalog.json'), JSON.stringify({ groups: catalogGroups }));
+  const writes = async () =>
+    (await readFile(join(root, 'core-config-writes.jsonl'), 'utf8').catch(() => ''))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as string[]);
+  await withRegistryWorld(async ({ page, pairAt, identity }) => {
+    await pairAt(env, 'Settings browser');
+    await page.goto(`${origin}/settings/`);
+    const access = page.locator('.tmt-settings-access');
+    const status = (key: string) => page.locator(`[data-key="${key}"] .tmt-settings-value-status`);
+    const badge = page.getByRole('switch', { name: 'Agent names on panes' });
+    const keep = page.getByRole('combobox', { name: 'Keep messages' });
+    await expect(access).toContainText(
+      'Only the browser that you chose as owner browser can change these.',
+    );
+    await expect(page.locator('[data-key="ui.paneBadge"]')).toBeVisible();
+    await expect(badge).toHaveCount(0);
+
+    const { clientId } = (await identity()).paired as { clientId: string };
+    execFileSync(BINARY, ['members', 'designate', clientId, '--json'], { env });
+    await page.reload();
+    await expect(access).toHaveText('A change is saved at once.');
+    await expect(badge).toHaveAttribute('aria-checked', 'true');
+    expect(await writes()).toEqual([]);
+    await badge.click();
+    await expect(status('ui.paneBadge')).toHaveText('Saved');
+    await keep.selectOption({ label: '7 days' });
+    await expect(status('exchange.retentionDays')).toHaveText('Saved');
+    await page.reload();
+    await expect(badge).toHaveAttribute('aria-checked', 'false');
+    await expect(keep.locator('option:checked')).toHaveText('7 days');
+    await page.getByRole('button', { name: 'Keep messages' }).click();
+    await page.getByRole('button', { name: /^Back to default/ }).click();
+    await expect(keep.locator('option:checked')).toHaveText('90 days');
+    await expect(status('exchange.retentionDays')).toHaveText('Saved');
+    const sent = [
+      ['set', '--json', '--global', '--', 'ui.paneBadge', 'false'],
+      ['set', '--json', '--global', '--', 'exchange.retentionDays', '7'],
+      ['rm', '--json', '--global', '--', 'exchange.retentionDays'],
+    ];
+    expect(await writes()).toEqual(sent);
+
+    // The page still draws the switch, but Remote asks again who may change it.
+    execFileSync(BINARY, ['members', 'undesignate', '--json'], { env });
+    await badge.click();
+    await expect(page.locator('[data-key="ui.paneBadge"]').getByRole('alert')).toHaveText(
+      'This browser is no longer the one that you chose as owner browser.',
+    );
+    await expect(badge).toHaveAttribute('aria-checked', 'false');
+    expect(await writes()).toEqual(sent);
+  });
 });
 
 test('the rail shows the same items in the same order on every page', async () => {

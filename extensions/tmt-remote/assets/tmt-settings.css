@@ -408,7 +408,9 @@
   align-items: center;
   gap: var(--tmt-ui-space-s);
   min-height: 2rem;
-  padding: 0;
+  /* Room for the focus frame inside the box; the track still ends where the other values do. */
+  padding: 0 var(--tmt-ui-space-xs);
+  margin-inline: calc(-1 * var(--tmt-ui-space-xs));
   color: var(--tmt-ui-color-text);
   background: none;
   border: 0;
@@ -448,7 +450,7 @@
 }
 .tmt-settings-switch:focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  outline-offset: 2px;
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
 }
 .tmt-settings-select {
   width: 100%;

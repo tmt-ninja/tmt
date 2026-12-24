@@ -12,6 +12,33 @@ const agentId = '00000000-0000-0000-0000-000000000001';
 function output(value) {
   process.stdout.write(JSON.stringify(value));
 }
+/** `tmt config` over a catalog that the test wrote: a write changes its value and is recorded. */
+function config([command, ...rest]) {
+  const path = join(root, 'settings-catalog.json');
+  const catalog = JSON.parse(readFileSync(path, 'utf8'));
+  if (command === 'ls') {
+    assert.deepEqual(rest, ['--json']);
+    return output(catalog);
+  }
+  appendFileSync(join(root, 'core-config-writes.jsonl'), `${JSON.stringify([command, ...rest])}\n`);
+  assert.deepEqual(rest.slice(0, 3), ['--json', '--global', '--']);
+  const [key, text] = rest.slice(3);
+  const setting = catalog.groups
+    .flatMap(({ settings }) => settings)
+    .find((each) => each.key === key);
+  assert.ok(setting);
+  assert.equal(command, text === undefined ? 'rm' : 'set');
+  setting.value =
+    text === undefined
+      ? setting.default
+      : typeof setting.default === 'string'
+        ? text
+        : JSON.parse(text);
+  setting.valueLabel = setting.choices.find(({ value }) => value === setting.value).label;
+  setting.changed = setting.value !== setting.default;
+  writeFileSync(path, JSON.stringify(catalog));
+  output({ ok: true });
+}
 if (process.argv[2] === 'list') {
   assert.deepEqual(process.argv.slice(2), ['list', '--json']);
   appendFileSync(join(root, 'core-list-calls.jsonl'), `${JSON.stringify(process.argv.slice(2))}\n`);
@@ -31,6 +58,8 @@ if (process.argv[2] === 'list') {
           ],
         },
   );
+} else if (process.argv[2] === 'config' && existsSync(join(root, 'settings-catalog.json'))) {
+  config(process.argv.slice(3));
 } else {
   assert.deepEqual(process.argv.slice(2), ['api']);
   const request = JSON.parse(readFileSync(0, 'utf8'));
