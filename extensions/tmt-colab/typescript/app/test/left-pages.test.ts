@@ -21,6 +21,24 @@ describe('what a page was left with', () => {
     expect(left.take('a', 'depth')).toBe(600);
   });
 
+  it('leaves the keyboard to a person who went on elsewhere', () => {
+    const left = new LeftPages();
+    left.open(['a']);
+    left.note('a', {
+      depth: 600,
+      selection: { anchor: 'x', focus: 'y' },
+      caret: { id: 'x', at: 3 },
+    });
+    left.opening('a', true);
+    left.elsewhere();
+    expect(left.take('a', 'selection')).toBeUndefined();
+    expect(left.take('a', 'caret')).toBeUndefined();
+    expect(left.take('a', 'depth')).toBe(600);
+    // Only this time.
+    left.opening('a', true);
+    expect(left.take('a', 'caret')).toEqual({ id: 'x', at: 3 });
+  });
+
   it('is not given to a page that another one overtook', () => {
     const left = new LeftPages();
     left.open(['a', 'b']);

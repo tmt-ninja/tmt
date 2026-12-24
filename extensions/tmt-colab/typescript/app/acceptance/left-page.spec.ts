@@ -197,6 +197,91 @@ for (const { width, height, phone } of [
     });
   });
 
+  if (!phone)
+    test('a page that comes takes no key from what is being written', async () => {
+      test.setTimeout(150_000);
+      await withWorld(async (world) => {
+        const { page, plan, notes, block, live, press, show } = await threeTabs(world);
+        await live();
+        const selected = page.locator('[data-block-id][data-selected]');
+        const words = await block(20).textContent();
+        const leave = {
+          'selected blocks': async () => {
+            await block(20).click();
+            await page.keyboard.press('Escape');
+            await expect(selected).toHaveCount(1);
+          },
+          'the caret': async () => {
+            await block(20).click();
+            await page.keyboard.press('End');
+          },
+        };
+        const message = page.getByRole('combobox', { name: 'Message', exact: true });
+        const search = page.getByRole('dialog', { name: 'Search TMT', exact: true });
+        const field = search.getByRole('combobox', { name: 'Search TMT', exact: true });
+        const write = {
+          // A loading screen may take the box away, so the press and the way into it are one step of the
+          // page.
+          Chat: async () => {
+            const tab = page.locator(`[data-document-tab="${plan.id}"]`);
+            await tab.focus();
+            const [at, box] = [await tab.elementHandle(), await message.elementHandle()];
+            await page.evaluate(
+              ([at, box]) => {
+                (at as HTMLElement).click();
+                (box as HTMLElement).focus();
+              },
+              [at, box],
+            );
+          },
+          Search: async () => {
+            await press(plan);
+            await page.keyboard.press('ControlOrMeta+k');
+            await expect(field).toBeFocused();
+            await page.keyboard.type('Hello');
+            await expect(field).toContainText('Hello');
+          },
+        };
+        // Chat is open beside Notes, and stays so.
+        await show(notes);
+        await page
+          .getByRole('group', { name: 'Page tools' })
+          .getByRole('button', { name: 'Chat', exact: true })
+          .click();
+        await expect(message).toBeVisible();
+        await show(plan);
+        for (const [left, leaving] of Object.entries(leave))
+          for (const [where, writing] of Object.entries(write)) {
+            const what = `${left}, ${where}`;
+            await leaving();
+            await show(notes);
+            await expect(message).toBeVisible();
+            // Plan cannot come yet: what an opening asks first is not answered.
+            let answer = () => {};
+            const answered = new Promise<void>((resolve) => (answer = resolve));
+            await page.route(/\/api\/(pages|session)$/, async (route) => {
+              await answered;
+              await route.fallback();
+            });
+            await writing();
+            answer();
+            await expect(page).toHaveTitle(/Plan/);
+            await live();
+            // The person has not noticed yet.
+            await page.keyboard.press('Backspace');
+            await page.keyboard.type('stray');
+            if (where === 'Search') await expect(field, what).toContainText('Hellstray');
+            await expect(selected, what).toHaveCount(0);
+            await expect(page.locator('[data-block-id]'), what).toHaveCount(plan.ids.length);
+            await expect(block(20), what).toHaveText(words!);
+            await page.unrouteAll({ behavior: 'wait' });
+            if (where === 'Search')
+              await search.getByRole('button', { name: 'Close Search TMT', exact: true }).click();
+            await expect(search).toBeHidden();
+          }
+      });
+    });
+
   test(`a tab gives back the selected blocks and the caret, ${width}px wide`, async () => {
     test.setTimeout(150_000);
     await withWorld(async (world) => {
@@ -219,6 +304,11 @@ for (const { width, height, phone } of [
       await expect(selected).toHaveCount(2);
       expect(await selected.first().getAttribute('data-block-id')).toBe(plan.ids[20]);
       expect(await place()).toBe(left);
+      // The keyboard goes to them, not to the tab.
+      if (!phone) {
+        await page.keyboard.press('Shift+ArrowDown');
+        await expect(selected).toHaveCount(3);
+      }
 
       // The caret inside a word: what is typed next lands there.
       const caretIn = async () => {

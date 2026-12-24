@@ -89,7 +89,15 @@ export function useDocumentTabs(
         if (depth !== undefined) window.scrollTo(0, depth);
       }),
     ];
-    return () => ends.forEach((end) => end());
+    const focused = ({ target }: FocusEvent) => {
+      if (target instanceof Element && !target.closest('.tmt-ui-document-tabs'))
+        leftPages.elsewhere();
+    };
+    document.addEventListener('focusin', focused);
+    return () => {
+      ends.forEach((end) => end());
+      document.removeEventListener('focusin', focused);
+    };
   }, [router]);
   const [names, setNames] = useState<ReadonlyMap<string, { title: string; icon?: string }>>(
     new Map(),

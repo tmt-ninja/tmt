@@ -38,6 +38,13 @@ export class LeftPages {
   shown(id: string | undefined) {
     if (this.#back?.id !== id) this.#back = undefined;
   }
+  /** The person went on elsewhere since the press: the page may not take the keyboard from there, so
+   * its selection and caret stay behind. */
+  elsewhere() {
+    if (!this.#back) return;
+    const { id, page } = this.#back;
+    this.#back = { id, page: { ...page, selection: undefined, caret: undefined } };
+  }
   /** How the page on its way in was left, while it is gone back to. */
   back(id: string): LeftPage | undefined {
     return this.#back?.id === id ? this.#back.page : undefined;
