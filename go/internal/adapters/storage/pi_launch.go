@@ -125,8 +125,8 @@ func (r bindingRows) admitPlainPi(admission ports.LaunchAdmission, binding core.
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,
 		runtime_start_identity=?,observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=?,
-		runtime_start_refusal=NULL,plain_program=NULL WHERE id=?`, state, transition, runtime.PID,
-		runtime.StartIdentity, session, owner.PID, owner.StartIdentity, binding.ID))
+		runtime_start_refusal=NULL,plain_program=NULL,start_text_owed=? WHERE id=?`, state, transition, runtime.PID,
+		runtime.StartIdentity, session, owner.PID, owner.StartIdentity, stored.owedStartText(), binding.ID))
 	if err := requiredMutation(ok, err, "binding changed during Pi foreground admission"); err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func (r bindingRows) recordPiExit(admission ports.LaunchAdmission, binding core.
 	runtime, owner := admission.Runtime, admission.Intent.Owner
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='ended',last_transition='ended',runtime_pid=?,
 		runtime_start_identity=?,observed_provider_session_id=NULL,launch_owner_pid=?,launch_owner_start_identity=?,
-		plain_program=NULL WHERE id=?`, runtime.PID, runtime.StartIdentity, owner.PID, owner.StartIdentity, binding.ID))
+		plain_program=NULL,start_text_owed=NULL WHERE id=?`, runtime.PID, runtime.StartIdentity, owner.PID, owner.StartIdentity, binding.ID))
 	if err := requiredMutation(ok, err, "binding changed during Pi exit admission"); err != nil {
 		return nil, err
 	}

@@ -105,29 +105,33 @@ func hookCaptureAllowed(remaining time.Duration) bool {
 	return remaining.Milliseconds() > (hookCaptureBound + hookCaptureReserve).Milliseconds()
 }
 
-// runHookParent publishes the provider-facing result, then, for an admitted
-// observation, takes native workspace_hook::publish's advisory capture only
-// when the remaining budget leaves the capture bound and its reserve.
+// runHookParent publishes the provider-facing result, then takes the advisory
+// capture.
 func (app application) runHookParent(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	run := app.observeHook(ctx, root, inv, false)
 	if run.failed {
 		writeHookStorageDiagnostic(stderr, run.writeFailure)
 	}
 	status := publish(stdout, stderr, run.report, inv.json)
-	if run.failed || run.workspace == nil {
-		return status
-	}
-	if !hookCaptureAllowed(time.Until(run.publication)) {
-		return status
+	app.captureAfterHook(ctx, root, run)
+	return status
+}
+
+// captureAfterHook takes native workspace_hook::publish's advisory capture for
+// an admitted observation, only when the remaining budget leaves the capture
+// bound and its reserve. A callback that failed after its admission takes it too.
+func (app application) captureAfterHook(ctx context.Context, root home.Root, run hookRun) {
+	if run.workspace == nil || !hookCaptureAllowed(time.Until(run.publication)) {
+		return
 	}
 	var client tmux.Client
 	if run.workspace.Host == "tmux" {
 		if app.tmux == nil {
-			return status
+			return
 		}
 		current, err := app.tmux()
 		if err != nil {
-			return status
+			return
 		}
 		client = current
 	}
@@ -138,5 +142,4 @@ func (app application) runHookParent(ctx context.Context, root home.Root, inv in
 	bound, cancel := context.WithDeadline(context.WithoutCancel(ctx), limit)
 	defer cancel()
 	_, _ = workspace.CaptureHook(bound, root, *run.workspace, uint64(time.Now().UnixMilli()), client)
-	return status
 }

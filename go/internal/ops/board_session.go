@@ -600,6 +600,7 @@ func (b *BoardSession) ReloadDue(now, lastInput time.Time) bool {
 	if !a.reload.pending() {
 		return false
 	}
+	a.reload.judge(now)
 	if a.reloadBlocked() {
 		// Something opened after the answer: a new draft asks again.
 		if held := a.held(); held.terminal || held.open {
@@ -663,6 +664,9 @@ func (l *BoardLaunch) TerminalSettings() string {
 
 // Restarting: a due reload ended the session, with the board's state written.
 func (b *BoardSession) Restarting() bool { return b.restarting }
+
+// RestartsOlder: the next board does not know the carried terminal modes.
+func (b *BoardSession) RestartsOlder() bool { return b.restarting && b.app.reload.older }
 
 // Close writes the latest view once, after the lanes joined.
 func (b *BoardSession) Close() {

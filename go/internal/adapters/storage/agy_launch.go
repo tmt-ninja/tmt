@@ -161,17 +161,17 @@ func (r bindingRows) admitPlainAgy(admission ports.LaunchAdmission, binding core
 		ok, err := r.settleProviderLaunchIntent(binding.ID, owner, "settled", new("storage"), new("conflict"))
 		return nil, requiredMutation(ok, err, "Antigravity intent changed during foreground conflict")
 	}
-	state, transition, session := "running", "started", stored.session
+	state, transition, session, owed := "running", "started", stored.session, stored.owedStartText()
 	if resume != nil {
 		transition, session = "resumed", &resume.ProviderSession
 	}
 	if admission.Observed == ports.LaunchExited {
-		state, transition, session = "ended", "ended", nil
+		state, transition, session, owed = "ended", "ended", nil, nil
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,
 		runtime_start_identity=?,observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=?,
-		runtime_start_refusal=CASE WHEN ? THEN runtime_start_refusal END,plain_program=NULL WHERE id=?`,
-		state, transition, child.PID, child.StartIdentity, session, owner.PID, owner.StartIdentity, admission.Observed == ports.LaunchExited, binding.ID))
+		runtime_start_refusal=CASE WHEN ? THEN runtime_start_refusal END,plain_program=NULL,start_text_owed=? WHERE id=?`,
+		state, transition, child.PID, child.StartIdentity, session, owner.PID, owner.StartIdentity, admission.Observed == ports.LaunchExited, owed, binding.ID))
 	if err := requiredMutation(ok, err, "Antigravity binding changed during foreground admission"); err != nil {
 		return nil, err
 	}

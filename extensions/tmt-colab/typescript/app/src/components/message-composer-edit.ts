@@ -39,7 +39,7 @@ export type MessageComposerProps = {
   disabled: boolean;
   /** `disabled` only because a write is in flight; see RichInputControlProps. */
   busy?: boolean;
-  autoFocus?: boolean;
+  autoFocus?: boolean | (() => boolean);
   activation?: ComposerActivation;
   candidates?: readonly AgentDestination[];
   /** Explicit page preference transitions only; fresh defaults remain parent-owned. */

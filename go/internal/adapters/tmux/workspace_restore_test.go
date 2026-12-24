@@ -53,23 +53,24 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := restore.CreateSession(t.Context(), "restore-fixture", "owned", root, 80, 24, false)
+	first, err := restore.CreateSession(t.Context(), "restore-fixture", "owned", root, 80, 24, false, "unfinished 7/$1", "7/%1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := restore.SetWindowSize(t.Context(), first, 80, 24); err != nil {
+	if err := restore.PrepareWindow(t.Context(), first, "off", 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	if err := restore.SetBorderStatus(t.Context(), first, "off"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := restore.SplitWindow(t.Context(), first, true, 40, root, false); err != nil {
+	if _, err := restore.SplitWindow(t.Context(), first, true, 40, root, false, "7/%3"); err != nil {
 		t.Fatal(err)
 	}
 	if err := restore.MarkSession(t.Context(), first, "8/$0"); err != nil {
 		t.Fatal(err)
 	}
-	if len(process.traces) != 7 || process.traces[0][3] != "display-message" {
+	marks := socket.Run("list-panes", "-t", first.Window, "-F", "#{"+workspacePaneOption+"}")
+	if strings.TrimSpace(marks) != "7/%1\n7/%3" {
+		t.Fatalf("panes are marked %q as they open", marks)
+	}
+	if len(process.traces) != 5 || process.traces[0][3] != "display-message" {
 		t.Fatalf("unexpected restore trace: %q", process.traces)
 	}
 	pid, stamp := formatEqual("pid", strconv.Itoa(restore.server.PID)), formatEqual("start_time", restore.nativeTime)
@@ -92,7 +93,7 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 	if err := restore.MarkSession(t.Context(), first, "wrong"); !errors.Is(err, ErrWorkspaceRestoreChanged) {
 		t.Fatalf("old restore could target replacement: %v", err)
 	}
-	if len(process.traces) != 8 || process.traces[7][3] != "if-shell" {
+	if len(process.traces) != 6 || process.traces[5][3] != "if-shell" {
 		t.Fatal("replaced server was not tested inside the queued command")
 	}
 	if marker := strings.TrimSpace(socket.Run("show-options", "-qv", "-t", "=replacement", workspaceRestoredOption)); marker != "" {
@@ -102,7 +103,7 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 		t.Fatalf("replacement pane with the same ID acquired marker %q", marker)
 	}
 	if err := restore.MarkSession(t.Context(), first, "wrong"); !errors.Is(err, ErrWorkspaceRestoreChanged) ||
-		len(process.traces) != 8 {
+		len(process.traces) != 6 {
 		t.Fatalf("already replaced server reached a write: %v", err)
 	}
 }
@@ -128,7 +129,7 @@ func TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := restore.CreateSession(t.Context(), "release-fixture", "owned", root, 80, 24, false)
+	first, err := restore.CreateSession(t.Context(), "release-fixture", "owned", root, 80, 24, false, "unfinished 7/$1", "7/%1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize(t *testing.T) {
 		return strings.TrimSpace(socket.Run("show-options", "-wqv", "-t", first.Window, "window-size"))
 	}
 	global := strings.TrimSpace(socket.Run("show-options", "-gwqv", "window-size"))
-	if err := restore.SetWindowSize(t.Context(), first, 80, 24); err != nil {
+	if err := restore.PrepareWindow(t.Context(), first, "off", 80, 24); err != nil {
 		t.Fatal(err)
 	}
 	if got := size(); got != "manual" {
@@ -212,7 +213,7 @@ func TestWorkspaceRestoreBootstrapsOnlyAbsentPrivateSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := restore.CreateSession(t.Context(), "bootstrapped", "seed", root, 80, 24, false)
+	target, err := restore.CreateSession(t.Context(), "bootstrapped", "seed", root, 80, 24, false, "unfinished 7/$1", "7/%1")
 	if err != nil || target.Pane == "" {
 		t.Fatalf("bootstrap = %+v, %v", target, err)
 	}
@@ -276,7 +277,7 @@ func TestWorkspaceRestoreRefusesAReplacementWindowAtTheSavedIndex(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := restore.CreateSession(t.Context(), "selection-fixture", "owned", root, 80, 24, false)
+	target, err := restore.CreateSession(t.Context(), "selection-fixture", "owned", root, 80, 24, false, "unfinished 7/$1", "7/%1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +307,7 @@ func TestWorkspaceRevivalRefusesReplacedBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pane, err := restore.CreateSession(t.Context(), "fence-fixture", "owned", dir, 80, 24, true)
+	pane, err := restore.CreateSession(t.Context(), "fence-fixture", "owned", dir, 80, 24, true, "unfinished 7/$1", "7/%1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,15 +346,15 @@ func TestWorkspaceRevivalStartsOnlyInThePaneCreatedAsARevivalTarget(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := restore.CreateSession(t.Context(), "revival-fixture", "owned", root, 80, 24, false)
+	first, err := restore.CreateSession(t.Context(), "revival-fixture", "owned", root, 80, 24, false, "unfinished 7/$1", "7/%1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	selected, err := restore.SplitWindow(t.Context(), first, true, 40, root, true)
+	selected, err := restore.SplitWindow(t.Context(), first, true, 40, root, true, "7/%3")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := restore.SplitWindow(t.Context(), first, false, 10, root, false)
+	other, err := restore.SplitWindow(t.Context(), first, false, 10, root, false, "7/%3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +537,7 @@ func TestWorkspaceRestorePaneDirectoryKeepsALiteralNewline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := restore.CreateSession(t.Context(), "newline-fixture", "owned", dir, 80, 24, false)
+	first, err := restore.CreateSession(t.Context(), "newline-fixture", "owned", dir, 80, 24, false, "unfinished 7/$1", "7/%1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +580,7 @@ func TestWorkspaceRestorePaneDirectoryReadsTheRawPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := restore.CreateSession(t.Context(), "restore-fixture", "owned", dir, 80, 24, false)
+	first, err := restore.CreateSession(t.Context(), "restore-fixture", "owned", dir, 80, 24, false, "unfinished 7/$1", "7/%1")
 	if err != nil {
 		t.Fatal(err)
 	}

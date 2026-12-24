@@ -143,10 +143,10 @@ test('a person sees where an agent works, from the lock to the change', async ({
     });
     await each(async ({ page }) => {
       await expect(working(page)).toHaveCount(1);
-      // On a phone the frame in sight names the agent and there is no label.
-      await expect(
-        page.getByRole('button', { name: 'gui-claude is changing 3 blocks' }),
-      ).toHaveCount(page.viewportSize()!.width > 640 ? 1 : 0);
+      // The region in sight names the agent, so there is no label (#8818).
+      await expect(page.locator('.block-lock-chip:visible')).toHaveCount(1);
+      await expect(page.locator('.block-lock-chip:visible')).toContainText('gui-claude');
+      await expect(page.locator('.block-lock-who')).toHaveCount(0);
     });
     await still('lock');
     await shot('1-locked');
@@ -291,7 +291,14 @@ test('ten quick commands read as one calm change', async () => {
       () => (window as unknown as { seen: { at: number; state: string }[] }).seen,
     );
     console.log(JSON.stringify(seen));
-    expect(seen.map((row) => row.state)).toEqual(['', 'working', 'updated', '']);
+    // A first command that takes over a second shows its lock; from the first result on the mark says
+    // "updated" until it goes, however long a later command takes.
+    expect(['updated', 'working updated']).toContain(
+      seen
+        .map((row) => row.state)
+        .join(' ')
+        .trim(),
+    );
   });
 });
 
@@ -373,7 +380,8 @@ test("an agent's name never meets the document tabs", async ({ browserName }, in
             const name = page.locator('.block-lock-who:visible, .block-lock-chip:visible').first();
             // A phone names the agent only on the frame, and none is in sight at the top.
             if (width > 640 || place === 'inside') await expect(name).toBeInViewport({ ratio: 1 });
-            if (width === 1440)
+            // At 'above' the region's top is in sight, and the name is on its edge.
+            if (width === 1440 && place !== 'above')
               await expect
                 .poll(
                   async () => {

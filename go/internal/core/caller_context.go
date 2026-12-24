@@ -16,6 +16,9 @@ type CallerContextSnapshot struct {
 	OldestOpen []OpenRequest
 	// OpenCaptured counts the open requests whose reply the running turn records.
 	OpenCaptured uint64
+	// StartTextOwed is the provider session whose identity text its start
+	// did not deliver.
+	StartTextOwed *string
 }
 
 // OpenRequest is what a seat needs to answer a request it no longer remembers.

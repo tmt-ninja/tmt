@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -31,6 +30,7 @@ type builtinRestoreReport struct {
 	Members    []workspace.BuiltinRestoreRow `json:"members"`
 	Failures   []string                      `json:"failures"`
 	NotOpened  int                           `json:"notOpened,omitempty"`
+	Stopped    bool                          `json:"stopped,omitempty"`
 	Report     *string                       `json:"report"`
 	// document is what is printed once settle has run.
 	document json.RawMessage
@@ -46,8 +46,12 @@ func (r builtinRestoreReport) JSON() any {
 }
 func (r builtinRestoreReport) HumanStream() output.Stream { return output.Stdout }
 func (r builtinRestoreReport) ExitStatus() int {
+	if r.Stopped {
+		return restoreStopped
+	}
 	for _, row := range r.Members {
-		if row.Status == "failed" {
+		// One that was removed from TMT is not expected to run.
+		if row.Status == "failed" || row.Status == "needs_you" && row.Reason != "identity_missing" || row.Reason == "ended" {
 			return 1
 		}
 	}
@@ -79,6 +83,9 @@ func (r builtinRestoreReport) Human(w io.Writer) error {
 	}
 	if r.Report != nil && r.Status == "partial" {
 		fmt.Fprintf(&text, "  Full report: %s\n", *r.Report)
+	}
+	if r.Stopped && r.named == nil {
+		text.WriteString(restoreStoppedText)
 	}
 	_, err := io.WriteString(w, text.String())
 	return err
@@ -125,19 +132,27 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 // restoreBuiltinChoice starts the chosen members. NotOpened counts panes of
 // another host's snapshot that hold no member: this host has no plain panes.
 func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root, choice workspace.BuiltinRestoreChoice, fresh bool, notOpened int) output.Report {
-	starts, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
+	ctx, end, failure := beginRestore(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	defer end()
 	entry, _ := choice.Selection()
-	rows := choice.Restore(starts, root, fresh, func(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
+	rows := choice.Restore(ctx, root, fresh, func(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
 		return app.observeWorkspaceRestoreBinding(ctx, root, identity, binding)
 	}, func(ctx context.Context, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
 		return startWorkspaceBuiltinMember(ctx, root, id, folder, fresh)
 	})
 	choice.Confirm(ctx, root, rows)
+	stopped := ctx.Err() != nil
 	report := builtinRestoreReport{Version: 1, Host: "pty", Name: entry.Name, Generation: entry.Generation,
-		Digest: entry.Digest, Fresh: fresh, Status: "completed", Members: rows, Failures: []string{}, NotOpened: notOpened, told: choice.Progress != nil}
+		Digest: entry.Digest, Fresh: fresh, Status: "completed", Members: rows, Failures: []string{}, NotOpened: notOpened, told: choice.Progress != nil, Stopped: stopped}
+	if stopped {
+		report.Status = "partial"
+	}
 	for _, row := range rows {
-		if row.Status == "failed" || row.Status == "needs_you" {
+		// A member whose agent ended in a terminal that stayed does not run either.
+		if row.Status == "failed" || row.Status == "needs_you" || row.Reason == "ended" {
 			report.Status = "partial"
 			break
 		}
@@ -163,6 +178,7 @@ type builtinRestoreDocument struct {
 	Members    []workspace.BuiltinRestoreRow `json:"members"`
 	Failures   []string                      `json:"failures"`
 	NotOpened  int                           `json:"notOpened,omitempty"`
+	Stopped    bool                          `json:"stopped,omitempty"`
 }
 
 // settle writes the report file and fixes what is printed, as native does
@@ -173,7 +189,7 @@ type builtinRestoreDocument struct {
 // the file could not be written).
 func (r *builtinRestoreReport) settle(write func(document any) (string, error)) {
 	data, err := restoreJSON(builtinRestoreDocument{Version: r.Version, Host: r.Host, Name: r.Name, Generation: r.Generation,
-		Digest: r.Digest, Fresh: r.Fresh, Status: r.Status, Members: r.Members, Failures: r.Failures, NotOpened: r.NotOpened})
+		Digest: r.Digest, Fresh: r.Fresh, Status: r.Status, Members: r.Members, Failures: r.Failures, NotOpened: r.NotOpened, Stopped: r.Stopped})
 	if err == nil {
 		data, err = workspace.LimitRestoreReport(data)
 	}
@@ -200,7 +216,7 @@ func (app application) observeWorkspaceRestoreBinding(ctx context.Context, root 
 		if err != nil {
 			return false, err
 		}
-		probe, err := client.ProbeBindings(ctx, binding.Server, []string{binding.PaneID})
+		probe, err := startClient(client).ProbeBindings(ctx, binding.Server, []string{binding.PaneID})
 		evidence, _ := core.EvaluateBinding(identity, &binding, probe)
 		return bindingHolds(evidence), err
 	}

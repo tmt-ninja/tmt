@@ -184,7 +184,7 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 					Mode: core.ResumeRuntimeEmbedded, ProviderSession: event.Session, Model: event.Model,
 					ObservedAtMs: hookNowMs(),
 				})
-				return err
+				return oweStartText(tx, binding.ID, incarnation, committed, err)
 			}); err != nil || !committed || associateStartedPreset(ctx, store, binding, next) != nil {
 				return codexHookReport{}
 			}
@@ -226,7 +226,7 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 				Expected: binding, Fence: current.Fence, Runtime: incarnation, ProviderSession: event.Session,
 				Transition: transition, Model: event.Model, ObservedAtMs: now,
 			})
-			return err
+			return oweStartText(tx, binding.ID, incarnation, committed && starting, err)
 		})
 		if err != nil || !committed {
 			return codexHookReport{}

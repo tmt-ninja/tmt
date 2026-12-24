@@ -16,8 +16,8 @@ import (
 func TestSettleDirectoryRereadsAnyMismatchUntilTheSettleBound(t *testing.T) {
 	saved, server, other := t.TempDir(), t.TempDir(), t.TempDir()
 	native := func(actual, want string) string {
-		return "A restored pane opened in " + actual + " instead of " + want + ", so the restore stopped. " +
-			"Check that the directory is reachable and is not a link that moved, then restore again"
+		return "A restored pane opened in " + actual + " instead of " + want + ", so look before you use it. " +
+			"Check that the directory is reachable and is not a link that moved"
 	}
 	for _, row := range []struct {
 		name     string
@@ -68,26 +68,24 @@ func TestSettleDirectoryRereadsAnyMismatchUntilTheSettleBound(t *testing.T) {
 	}
 }
 
-func TestRestoreSessionFailureReportsOnlyProvedPartialSession(t *testing.T) {
-	const label = `Session "work": restore stopped`
-	refusal := errors.New("restore stopped")
-	punctuated := errors.New("restore stopped.")
+func TestRestoreSessionFailureNamesEachReasonOnceAndTheNextStep(t *testing.T) {
 	native, alternate := "$4", "work-restored"
+	late := errors.New("window \"a\": tmux did not answer new-window within 10 seconds")
 	for _, test := range []struct {
 		name           string
 		id, restoredAs *string
-		merge          bool
-		cause          error
+		failed         []error
 		want           string
 	}{
-		{"no session evidence", nil, nil, false, refusal, label},
-		{"created", &native, nil, false, refusal, label + ". Session work ($4) was left part restored; close that session yourself before restoring again"},
-		{"created beside existing", &native, &alternate, false, punctuated, label + ". Session work-restored ($4) was left part restored; close that session yourself before restoring again"},
-		{"merged", &native, &alternate, true, refusal, label + ". Windows already added to your session work-restored ($4) stay; close them yourself before restoring again"},
+		{"nothing opened", nil, nil, []error{late}, `Session "work": window "a": tmux did not answer new-window within 10 seconds. Run the restore again to open it`},
+		{"part opened", &native, nil, []error{late, errors.New("it stopped."), late},
+			`Session "work": window "a": tmux did not answer new-window within 10 seconds; it stopped. The rest of session work ($4) is open. Run the restore again; it completes the same session`},
+		{"beside another name", &native, &alternate, []error{errors.New("it stopped")},
+			`Session "work": it stopped. The rest of session work-restored ($4) is open. Run the restore again; it completes the same session`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			row := RestoreSessionResult{Name: "work", Native: test.id, RestoredAs: test.restoredAs}
-			if got := restoreSessionFailure(row, test.merge, test.cause); got != test.want {
+			if got := restoreSessionFailure(row, test.failed); got != test.want {
 				t.Fatalf("message = %q, want %q", got, test.want)
 			}
 		})

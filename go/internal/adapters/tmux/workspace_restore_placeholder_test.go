@@ -26,7 +26,7 @@ func scriptedPlaceholder(t *testing.T) (*WorkspaceRestoreHost, *scriptedRestoreT
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := host.CreateSession(t.Context(), "work", "tmt-restore-bootstrap", "/tmp", 80, 24, true)
+	target, err := host.CreateSession(t.Context(), "work", "tmt-restore-bootstrap", "/tmp", 80, 24, true, "unfinished 7/$1", "7/%1")
 	if err != nil {
 		t.Fatal(err)
 	}

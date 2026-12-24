@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -128,6 +129,9 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 			return "", app.capturePiSettled(ctx, root, store, *target, owner, candidate, event, activityOnly)
 		}
 		if event.Kind == pi.HookBeforeAgent {
+			if snapshot, err := storage.ReadCallerContext(ctx, root, key, hookNowMs()); err == nil && snapshot != nil {
+				noteOwedStartText(ctx, root, *snapshot, probe, event.Session)
+			}
 			return "", observePiPrompt(ctx, root, store, *target, owner, candidate, event)
 		}
 		var observed bool
@@ -179,6 +183,7 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 			StartupInput: launch != nil && launch.StartupInput, StartupReady: event.StartupReady, IncumbentEvidence: incumbent,
 			ObservedAtMs: uint64(time.Now().UnixMilli()),
 		})
+		err = oweStartText(tx, binding.ID, candidate, committed && kind != core.PiHookEnded, err)
 		if err != nil || !committed || kind == core.PiHookEnded || owner != nil ||
 			binding.Session.RuntimeState != "unknown" || binding.Session.Runtime != nil || binding.Session.PlainProgram != nil {
 			return err

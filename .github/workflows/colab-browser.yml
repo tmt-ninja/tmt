@@ -294,8 +294,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Daily runs, dispatches and whole-suite PRs run all fourteen; a PR that names specs runs fewer.
-        shard: ${{ fromJSON(needs.changes.outputs.colab_component_shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]') }}
+        # Daily runs, dispatches and whole-suite PRs run all fifteen; a PR that names specs runs fewer.
+        shard: ${{ fromJSON(needs.changes.outputs.colab_component_shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
     permissions:
       contents: read
     steps:
