@@ -342,6 +342,8 @@ func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
 		resume := "Continue (not paused now)"
 		if term.paused {
 			resume = "Continue"
+		} else if term.suspended {
+			resume = "Continue: type fg in the terminal"
 		}
 		idle := state.member && (ended || state.kind == framedLive && term.shell)
 		return []frameMenuRow{
@@ -349,7 +351,7 @@ func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
 			choice("Start a new session", when(idle, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew})),
 			choice("Restart, same conversation", when(state.member && state.kind == framedLive && !term.shell, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume})),
 			choice(resume, when(term.paused, frameHit{kind: hitResume})),
-			choice("Reset terminal…", when(state.member && !state.gone, frameHit{kind: hitReset})),
+			choice("Reset terminal…", when(state.member && !state.gone && !term.tmux, frameHit{kind: hitReset})),
 		}
 	}
 	var rows []frameMenuRow
