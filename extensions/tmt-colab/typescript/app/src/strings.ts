@@ -2374,7 +2374,9 @@ export const text = {
   readerOlderTitle: 'Link out of date',
   readerOlder:
     'This link was made by an older version. Ask the owner for a new link (tmt colab share link reset).',
-  readerFailed: 'Could not open this page. Open the full link again.',
+  readerFailedTitle: 'This page cannot be opened right now',
+  readerFailed:
+    'The computer that shares it may be off or offline, or too many people are reading right now. Your link still works.',
   readerNoteTitle: 'You can read this shared page.',
   readerNoteTitleEditor: 'You can edit this page.',
   readerNote:

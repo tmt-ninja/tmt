@@ -68,7 +68,6 @@ async function start() {
     return show({ kind: older ? 'older' : 'invalid' });
   }
   canEdit = link.role === 'editor';
-  const failure = (error: Error) => show({ kind: accessEnded(error) ? 'ended' : 'failed' });
   try {
     let session: ReaderSession | undefined;
     const opened = await ReaderSession.open(
@@ -78,7 +77,15 @@ async function start() {
         metadata = session?.metadata;
         show({ kind: 'ready', view, pageId: link.page });
       },
-      failure,
+      () => show({ kind: 'ended' }),
+      (retry) =>
+        show({
+          kind: 'failed',
+          retry: () => {
+            show({ kind: 'opening' });
+            retry();
+          },
+        }),
     );
     session = opened;
     files = opened.attachments;
@@ -87,7 +94,7 @@ async function start() {
     render();
     addEventListener('pagehide', () => opened.close());
   } catch (error) {
-    failure(error instanceof Error ? error : new Error('Reader unavailable'));
+    show({ kind: error instanceof Error && accessEnded(error) ? 'ended' : 'invalid' });
   }
 }
 void start();

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -108,6 +109,9 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 			fmt.Fprintln(os.Stderr, "The page changed while the file was being attached. Nothing was attached. Run the same command again.")
 			return err
 		}
+		if errors.As(err, &refused) && refused.code == "COLAB_STATE_MISSING" {
+			return says(err, "This page has no unfinished upload %q, so nothing was attached. tmt colab attachment pending lists them. To add a file, run tmt colab attachment attach PAGE FILE.", slot)
+		}
 		fmt.Fprintf(os.Stderr, "The outcome is uncertain. Rerun to finish without a second upload: tmt colab attachment attach %s --resume %s\n", id, slot)
 		return err
 	}
@@ -122,8 +126,11 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 // directory is refused as invalid input before anything is staged.
 func readAttachable(path string) ([]byte, error) {
 	link, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, says(errInputInvalid, "There is no file %s, so nothing was attached. Check the path.", path)
+	}
 	if err != nil || !link.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s is not a regular file", errInputInvalid, path)
+		return nil, says(errInputInvalid, "%s is a folder or a link, not a file, so nothing was attached. Give the file itself.", path)
 	}
 	f, err := os.Open(path)
 	if err != nil {
