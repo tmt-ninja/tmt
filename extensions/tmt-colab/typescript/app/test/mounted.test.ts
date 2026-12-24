@@ -57,7 +57,7 @@ const setup = vi.hoisted(() => {
   };
 });
 vi.mock('../src/bootstrap.js', () => ({
-  mountUrl: () => new URL('https://example.test/colab/'),
+  mountUrl: () => new URL('http://example.test/colab/'),
   discover: async (_mount: URL, verify: (space: string, owner: Uint8Array) => Promise<void>) => {
     await setup.discover();
     const owner = new Uint8Array(32);
@@ -860,11 +860,26 @@ it('reads Remote presence with the admitted mounted Session and exposes settings
   expect(presence.snapshot()).toMatchObject({
     kind: 'confirmed',
     count: 0,
-    settingsUrl: 'https://example.test/settings',
+    settingsUrl: 'http://example.test/settings',
   });
   expect(setup.register).toHaveBeenCalledTimes(1);
   mounted.close();
   expect(presence.snapshot()).toEqual({ kind: 'hidden' });
+});
+
+it('a browser on another machine has no Core client and asks for no device list', async () => {
+  setup.register.mockReset().mockResolvedValueOnce(setup.first);
+  setup.remote.mockReset().mockResolvedValue({});
+  setup.sdk.management.mockClear();
+  const mounted = await mountedTransport(undefined, {
+    mount: new URL('https://example.test/colab/'),
+  });
+  await mounted.transport.remotePresence!.refresh();
+  expect(mounted.transport.remotePresence!.snapshot()).toEqual({ kind: 'hidden' });
+  expect(mounted.transport.orderAgents).toBeUndefined();
+  expect(setup.remote).not.toHaveBeenCalled();
+  expect(setup.sdk.management).not.toHaveBeenCalled();
+  mounted.close();
 });
 
 it('a replacement Session reads once after the stale Remote snapshot settles', async () => {

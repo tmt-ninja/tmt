@@ -94,10 +94,24 @@ to `<prefix>/x/`.
 
 **Signing in again.** A session ends with the Remote process. A paired browser opens a new one
 without an invitation: it reads the current window from `POST /sdk/mount`, as on loopback. On the
-network entry that answer never names an extension or a mount.
+network entry of a released build that answer never names an extension or a mount.
 
-**Mount gate.** The network entry has no route to a mounted Colab, comments, answers or
-upgrades, also for mounts added after startup. Colab stays on the loopback entry.
+**Mount gate.** In a released build the network entry has no route to a mounted Colab, comments,
+answers or upgrades, also for mounts added after startup. Colab stays on the loopback entry. A
+build with the `networkcolab` tag, which no release step may name, adds the owner's mount for the
+browser proof and the security review of #8762:
+
+- It serves `/colab/…`, the redirect `/p/<id>`, `/sdk/shell.js` and `<prefix>/x/colab/`. The home, Remote,
+  settings, Digest and reader routes, the owner reads and diagnostics stay 404.
+- The first three carry no authority. Every request to the mount, including assets, file reads and
+  the WebSocket, needs a live session of a remote owner: role `owner`, kind person, a `browser`, and
+  `confirmed:true`. All others get 404 before Colab hears of the request. Headers of a proxy never count.
+- The shell read lists the Colab module for such a browser, and no module for any other owner.
+- Both entries share the object hub. A file read is bound to the session that asked for it.
+- The mount needs `--tls proxy`. With `--tls direct`, which has no WebSocket upgrade, Colab stays closed as in a released
+  build.
+- No Core operation becomes available, so no request from the network adds, changes or runs a job.
+
 The network device context extends the loopback fields with `memberId`,
 `memberRole` and `memberKind` (person or agent). Only an owner has `owner:true`. `confirmed:true`
 is added for a device whose key the local owner approved with `tmt remote members confirm`.

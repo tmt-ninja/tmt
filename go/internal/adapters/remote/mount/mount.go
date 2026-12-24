@@ -55,6 +55,10 @@ type Config struct {
 	// No object channel is a valid downgrade to an ordinary WebSocket.
 	Prepare    func(context.Context, string, *session.OwnerBinding) (string, Ticket)
 	ObjectRead func(http.ResponseWriter, *http.Request, string, string) error
+	// OwnerOnly is the mount of a network entry: every request, assets and file
+	// reads included, needs a live session of the owner's confirmed browser.
+	// Everyone else gets the same 404, before the extension hears of them.
+	OwnerOnly bool
 }
 
 type Mounts struct {
@@ -69,7 +73,11 @@ type Mounts struct {
 }
 
 func New(cfg Config) *Mounts {
-	return &Mounts{cfg: cfg, host: strings.TrimPrefix(cfg.Origin, "http://"), base: cfg.Prefix + "/x/", idle: tunnelIdle, slots: make(chan struct{}, maxTunnels), active: make(map[net.Conn]struct{})}
+	return &Mounts{cfg: cfg, host: originHost(cfg.Origin), base: cfg.Prefix + "/x/", idle: tunnelIdle, slots: make(chan struct{}, maxTunnels), active: make(map[net.Conn]struct{})}
+}
+func originHost(origin string) string {
+	_, host, _ := strings.Cut(origin, "://")
+	return host
 }
 func (m *Mounts) Base() string { return m.base }
 func (m *Mounts) path() string { return m.base + extension + "/" }
@@ -210,7 +218,7 @@ func (m *Mounts) admit(r *http.Request) (route, int) {
 	upgrade := r.Header.Get("Upgrade") != ""
 	target.upgrade = upgrade
 	switch {
-	case PublicEntry(r.RequestURI):
+	case PublicEntry(r.RequestURI) && !m.cfg.OwnerOnly:
 		target.rest = path
 		target.public = true
 	case path == m.base+"-/shell" && !hasQuery && m.cfg.Shell != nil:
@@ -347,6 +355,12 @@ func (m *Mounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer m.workers.Done()
+	if m.cfg.OwnerOnly {
+		if a, ok := m.owner(r, target.requested); !ok || !a.Context.RemoteOwner() {
+			refuse(w, 404)
+			return
+		}
+	}
 	if target.object != "" {
 		// ObjectRead owns every status. Errors after commitment must truncate the stream.
 		if err := m.cfg.ObjectRead(w, r, extension, target.object); err != nil {

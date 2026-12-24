@@ -108,6 +108,12 @@ type DeviceContext struct {
 	Confirmed bool
 }
 
+// RemoteOwner is the owner's browser on another machine, whose key the owner
+// confirmed here. Colab decides the same from the header that it gets.
+func (c DeviceContext) RemoteOwner() bool {
+	return remoteprotocol.NetworkOrigin(c.Origin) && c.MemberID != "" && c.MemberRole == "owner" && c.MemberKind == "person" && c.Kind == "browser" && c.Confirmed
+}
+
 // HeaderValue is compact JSON with every non-ASCII or control character
 // escaped, so the value is header-safe without a second encoding.
 func (c DeviceContext) HeaderValue() string {
