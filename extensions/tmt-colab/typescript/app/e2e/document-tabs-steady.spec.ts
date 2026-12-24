@@ -443,8 +443,11 @@ for (const [width, wait] of [
         .click();
     } else await tab(page, 3).click();
     if (wait) {
-      await expect(view.locator('[data-page-frame]')).toBeVisible();
+      await expect(view.locator('main[data-page-opening] > .page-on-its-way')).toBeVisible();
+      await expect(view.locator('main[data-page-opening] .workspace[inert]')).toHaveCSS('opacity','0');
       await reviewScreenshot(page, `8815-panel-while-loading-${width}.png`);
+      await shown(page, 3);
+      await expect(view.locator('main[data-page-opening]')).toHaveCount(0);
     }
     await expect(view.locator('[data-block-id]').first()).toBeAttached();
     await expect(opener).toBeEnabled();
@@ -469,7 +472,8 @@ for (const [action, after] of [
     const panel = view.getByRole('complementary', { name: 'Page panel' });
     await expect(panel).toBeVisible();
     await tab(page, 3).click();
-    await expect(view.locator('[data-page-frame]')).toBeVisible();
+    await expect(view.locator('main[data-page-opening] > .page-on-its-way')).toBeVisible();
+    await expect(view.locator('main[data-page-opening] .workspace[inert]')).toHaveCSS('opacity','0');
     // The empty panel takes no focus from the tab that was chosen.
     await expect(tab(page, 3)).toBeFocused();
     if (action === 'Escape') await page.keyboard.press('Escape');
@@ -480,9 +484,10 @@ for (const [action, after] of [
       else await expect(panel).toBeHidden();
     };
     await settled();
-    await expect(view.locator('[data-page-frame]')).toBeVisible();
+    await expect(view.locator('main[data-page-opening] > .page-on-its-way')).toBeVisible();
+    await expect(view.locator('main[data-page-opening] .workspace[inert]')).toHaveCSS('opacity','0');
     await shown(page, 3);
-    await expect(view.locator('[data-page-frame]')).toHaveCount(0);
+    await expect(view.locator('main[data-page-opening] > .page-on-its-way')).toHaveCount(0);
     await settled();
   });
 
@@ -499,7 +504,7 @@ for (const panel of ['chat', 'comments'])
     await shown(page, 1);
     await tab(page, 3).click();
     await shown(page, 3);
-    await expect(page.locator('#tabs-fixture [data-page-frame]')).toHaveCount(0);
+    await expect(page.locator('#tabs-fixture main[data-page-opening] > .page-on-its-way')).toHaveCount(0);
     await expect(tab(page, 3)).toBeFocused();
   });
 
