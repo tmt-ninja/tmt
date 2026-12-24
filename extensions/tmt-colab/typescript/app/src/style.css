@@ -861,7 +861,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .page-opening {
   display: grid;
   place-items: center;
-  min-height: calc(100dvh - var(--page-bar-size) - var(--tmt-ui-shell-lead, 0px));
+  /* Under the head, where the text will stand; never so tall that the window scrolls. */
+  min-height: 50dvh;
 }
 .page-opening-mark {
   display: block;
