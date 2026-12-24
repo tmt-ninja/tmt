@@ -1,3 +1,4 @@
+import { PageFactsProvider } from './page-facts.js';
 import './ticket-drawer.css';
 import { BrowserDrawer, BrowserIconAction } from '@tmt/browser-ui/react';
 import { ExternalLink } from 'lucide-react';
@@ -210,28 +211,28 @@ function TicketBlocks({
           ?.scrollIntoView({ block: 'nearest' });
       }}
     >
-      <StructuredPage
-        readonly
-        tree={tree}
-        sections={sections}
-        topicCodes={codes}
-        todoNumbers={snapshot.todoNumbers}
-        mountMockup={mountMockup}
-        {...sources}
-        imageSource={imageSource}
-        blockPageHref={(page, block) => routing.pageHref(page, { anchor: 'block-' + block })}
-        onLink={(href, newTab) => {
-          links.request(
-            {
-              type: 'colab.render.link',
-              renderId: crypto.randomUUID(),
-              href,
-              newTab,
-            },
-            true,
-          );
-        }}
-      />
+      <PageFactsProvider
+        facts={{ ...sources, sections, todoNumbers: snapshot.todoNumbers, imageSource }}
+      >
+        <StructuredPage
+          readonly
+          tree={tree}
+          topicCodes={codes}
+          mountMockup={mountMockup}
+          blockPageHref={(page, block) => routing.pageHref(page, { anchor: 'block-' + block })}
+          onLink={(href, newTab) => {
+            links.request(
+              {
+                type: 'colab.render.link',
+                renderId: crypto.randomUUID(),
+                href,
+                newTab,
+              },
+              true,
+            );
+          }}
+        />
+      </PageFactsProvider>
       {links.bar}
     </div>
   );
