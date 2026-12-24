@@ -13,7 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,7 +25,16 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
+// rexTeam is a private Rex server beside the saved tmux workspace of a team.
+type rexTeam struct {
+	*restoreWorld
+	claude             string // the program of every member
+	start, stop, crash func()
+	client             func(args ...string) []byte
+	open               func(round, members, others string) openedTeam
+}
+
+func withRexTeam(t *testing.T, body func(t *testing.T, r rexTeam)) {
 	rex, err := exec.LookPath("rex")
 	if err != nil {
 		t.Fatal("the rex command is needed for live tests")
@@ -150,13 +162,19 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 			w.requireOK(res, round+" open")
 			return opened
 		}
-		claude := filepath.Join(w.wrapperDir, "claude")
-		if err := os.Rename(claude, claude+".off"); err != nil {
+		body(t, rexTeam{restoreWorld: w, claude: filepath.Join(w.wrapperDir, "claude"), start: startServer, stop: stopServer,
+			crash: func() { _ = server.Process.Kill(); <-ended }, client: client, open: open})
+	})
+}
+
+func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
+	withRexTeam(t, func(t *testing.T, r rexTeam) {
+		if err := os.Rename(r.claude, r.claude+".off"); err != nil {
 			t.Fatal(err)
 		}
 		var refused openedTeam
 		began := time.Now()
-		res := w.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &refused, "workspace", "restore", "--host", "rex")
+		res := r.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &refused, "workspace", "restore", "--host", "rex")
 		failed := 0
 		for _, pane := range refused.Panes {
 			if pane.Status == "failed" {
@@ -167,28 +185,28 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 			t.Fatalf("open without the provider = exit %d, %s, %d failed: %s", res.ExitCode, refused.Status, failed, res.Stdout)
 		}
 		t.Logf("%d failed starts were known after %s", failed, time.Since(began).Round(time.Millisecond))
-		if err := os.Rename(claude+".off", claude); err != nil {
+		if err := os.Rename(r.claude+".off", r.claude); err != nil {
 			t.Fatal(err)
 		}
 		// Their panes are open with the reason in them, so the person closes
 		// those sessions and asks again.
 		for _, session := range scaleSessions {
-			client("kill", session.name)
+			r.client("kill", session.name)
 		}
-		open("first", "started", "opened")
-		second := open("second", "skipped", "skipped")
+		r.open("first", "started", "opened")
+		second := r.open("second", "skipped", "skipped")
 		if second.From.Host != "rex" {
 			t.Fatalf("Rex did not save its members: the second open is of %+v", second.From)
 		}
 
 		// A restart ends every agent and keeps every pane. One plain restore
 		// brings all of them back, each where it was.
-		places := memberPlaces(t, w)
-		stopServer()
-		startServer()
+		places := memberPlaces(t, r.restoreWorld)
+		r.stop()
+		r.start()
 		var back openedTeam
 		began = time.Now()
-		res = w.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &back, "workspace", "restore")
+		res = r.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &back, "workspace", "restore")
 		t.Logf("the restore after a Rex restart took %s", time.Since(began).Round(time.Millisecond))
 		started := 0
 		for _, pane := range back.Panes {
@@ -198,22 +216,86 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 					t.Errorf("%s: %s", pane.Name, pane.Message)
 				}
 			} else if pane.Status == "failed" && !t.Failed() {
-				t.Errorf("%s's pane:\n%s", pane.Name, client("capture", "-b", rexBlock(pane.Native), "--trim"))
+				t.Errorf("%s's pane:\n%s", pane.Name, r.client("capture", "-b", rexBlock(pane.Native), "--trim"))
 			}
 		}
 		if res.ExitCode != 0 || back.From.Host != "rex" || started != scaleMembers {
 			t.Fatalf("restore after a restart: exit %d, %d started: %s%s", res.ExitCode, started, res.Stdout, res.Stderr)
 		}
-		if got := memberPlaces(t, w); !maps.Equal(got, places) {
+		if got := memberPlaces(t, r.restoreWorld); !maps.Equal(got, places) {
 			t.Fatalf("members are in %v, and were in %v", got, places)
 		}
 
-		out := client("ls", "--json")
+		out := r.client("ls", "--json")
 		var listed any
 		if json.Unmarshal(out, &listed) != nil {
 			t.Fatalf("sessions = %s", out)
 		}
 		t.Logf("Rex sessions: %s", out)
+	})
+}
+
+// A block where somebody typed is left alone, and an agent that outlived
+// Rex is not started a second time.
+func TestWorkspaceOpensInRexAfterACrashBesideWhatIsInUse(t *testing.T) {
+	withRexTeam(t, func(t *testing.T, r rexTeam) {
+		r.open("first", "started", "opened")
+		places := memberPlaces(t, r.restoreWorld)
+		typed := slices.Sorted(maps.Keys(places))[:2]
+		if err := os.WriteFile(r.claude+".deaf", nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Rex kills what is left when it stops, so only its own crash leaves one.
+		r.crash()
+		r.waitFor(10*time.Second, "an agent to outlive Rex", func() bool {
+			claimed, _ := filepath.Glob(r.claude + ".deaf-*")
+			return len(claimed) == 1
+		})
+		claimed, err := filepath.Glob(r.claude + ".deaf-*")
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("agents that ignored the end of Rex: %v, %v", claimed, err)
+		}
+		pid, err := strconv.Atoi(strings.TrimPrefix(claimed[0], r.claude+".deaf-"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+		r.start()
+		time.Sleep(6 * time.Second) // What a shell reads in its first four seconds counts as its own.
+		for _, name := range typed {
+			r.client("send", "-b", rexBlock(places[name]), "half a line")
+		}
+		var third openedTeam
+		res := r.runJSON(restoreRun{outside: true, limit: 90 * time.Second}, &third, "workspace", "restore")
+		alive := 0
+		for _, pane := range third.Panes {
+			switch {
+			case pane.Status == "skipped": // a plain pane
+			case pane.Status != "started":
+				alive++
+				shown := pane.Message
+				if pane.Native != "" {
+					shown += string(r.client("capture", "-b", rexBlock(pane.Native), "--trim"))
+				}
+				t.Logf("%s is %s in %q: %s", pane.Name, pane.Status, pane.Native, shown)
+				if !strings.Contains(shown, strconv.Itoa(pid)) {
+					t.Errorf("%s: the answer does not name process %d", pane.Name, pid)
+				}
+			case slices.Contains(typed, pane.Name) == (pane.Native == places[pane.Name]):
+				t.Errorf("%s, typed %v: %s, was in %s and is in %s", pane.Name, typed, pane.Message, places[pane.Name], pane.Native)
+			}
+		}
+		if alive != 1 || res.ExitCode != 1 {
+			t.Fatalf("exit %d, %d members not started, want the one whose agent still runs: %s", res.ExitCode, alive, res.Stdout)
+		}
+		if err := syscall.Kill(pid, 0); err != nil {
+			t.Fatalf("the agent that still ran was ended: %v", err)
+		}
+		for _, name := range typed {
+			if screen := r.client("capture", "-b", rexBlock(places[name]), "--trim"); !strings.Contains(string(screen), "half a line") || strings.Contains(string(screen), "resume") {
+				t.Errorf("the block with typed text changed:\n%s", screen)
+			}
+		}
 	})
 }
 
