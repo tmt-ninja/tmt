@@ -192,10 +192,11 @@ type convSession struct {
 	draftUntilMS  uint64
 	answeredDraft string
 	leftOut       map[string]bool
-	// turn is the state of the agent's turn at the last prepare; passedNotes
-	// are notes of older turns that have no place.
-	turn        turnState
-	passedNotes map[string]bool
+	// turn is the state of the agent's turn at the last prepare; notesSeen is
+	// whether that one had the notes of the agent.
+	turn      turnState
+	notesSeen bool
+	noteAges  map[string]noteAge
 	// awaited are the input batches that a note named before the stream had
 	// them, and how many reads the note still waits for.
 	awaited       map[string]int
@@ -481,15 +482,9 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 		s.giveBack()
 	}
 	turn, until := a.turnOf(s.context.member)
-	if notes := s.working != nil && len(s.working.items) > 0; notes {
-		if s.turn != turn {
-			s.stale = true
-		}
-		if until > 0 {
-			a.clock.changesAt(until)
-		}
+	if s.observeTurn(turn); until > 0 && s.working != nil && len(s.working.items) > 0 {
+		a.clock.changesAt(until)
 	}
-	s.turn = turn
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
 	sameInputs := rendered != nil && rendered.width == width && rendered.look == look && rendered.glyphs == glyphs &&

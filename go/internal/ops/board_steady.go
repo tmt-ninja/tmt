@@ -99,30 +99,60 @@ func (a *boardApp) turnOf(id string) (turnState, uint64) {
 	return turnOver, 0
 }
 
+// noteAge is what the board knows of a note's turn from when it saw the note.
+type noteAge uint8
+
+const (
+	// noteOpened was there when the chat was opened on a turn that ran.
+	noteOpened noteAge = iota + 1
+	// noteEnded was there when its turn was seen to end.
+	noteEnded
+)
+
+// observeTurn takes the state of the turn for the next paint. The roster can
+// be older than the notes, so a note that comes while the agent looks idle
+// may be the first one of a new turn.
+func (s *convSession) observeTurn(turn turnState) {
+	if s.working == nil || !s.working.available {
+		s.turn = turn
+		return
+	}
+	s.stale = s.stale || s.turn != turn && len(s.working.items) > 0
+	ends := turn != turnRuns && s.turn == turnRuns
+	if ends || !s.notesSeen {
+		if s.noteAges == nil {
+			s.noteAges = map[string]noteAge{}
+		}
+		for _, note := range s.working.items {
+			if turn != turnRuns {
+				s.noteAges[note.id] = noteEnded
+			} else {
+				s.noteAges[note.id] = noteOpened
+			}
+		}
+	}
+	s.turn, s.notesSeen = turn, true
+}
+
 // passed: this note is of an older turn and nothing says of which, so it has
 // no place in the chat, and the end of the chat is only for the turn that
-// runs. A note that was there when the turn ended waits for its answer.
+// runs. A note that was shown when the turn ended waits for its answer.
 func (s *convSession) passed(p *convPaint, index int) bool {
 	items := s.working.items
 	note := items[index]
 	if note.batch != nil && p.batches[*note.batch] {
 		return false // it stands with its message
 	}
-	if s.passedNotes[note.id] {
-		return true
+	// Core names the batch of the turn that runs with the first answer.
+	if s.noteAges[note.id] == noteOpened && note.batch == nil && p.openBatch != nil {
+		s.noteAges[note.id] = noteEnded
 	}
-	shown := s.rendered != nil && slices.Contains(s.rendered.liveNotes, note.id)
-	over := s.turn == turnOver || s.turn == turnEnding && !shown || note.batch == nil && p.openBatch != nil ||
-		slices.ContainsFunc(items[index+1:], func(next workingItem) bool {
-			return next.batch != nil && !sameOptional(next.batch, note.batch) && (note.batch == nil || p.batches[*next.batch])
-		})
-	if over {
-		if s.passedNotes == nil {
-			s.passedNotes = map[string]bool{}
-		}
-		s.passedNotes[note.id] = true
+	if s.noteAges[note.id] == noteEnded {
+		return s.turn != turnEnding || s.rendered == nil || !slices.Contains(s.rendered.liveNotes, note.id)
 	}
-	return over
+	return s.turn != turnRuns || slices.ContainsFunc(items[index+1:], func(next workingItem) bool {
+		return next.batch != nil && !sameOptional(next.batch, note.batch) && (note.batch == nil || p.batches[*next.batch])
+	})
 }
 
 // readTurns notes the batches of the page, and the one that has no answer.

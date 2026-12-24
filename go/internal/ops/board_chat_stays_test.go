@@ -650,6 +650,40 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 			idle(f)
 			f.above("question-one", "note-a")
 		}},
+		{"a new turn before the roster knows it", func(f *chatFilm) {
+			for _, batch := range []string{"", "elsewhere"} { // neither names a message in the page
+				first, next := "note-x"+batch, "note-y"+batch
+				f.phase(PhaseIdle)
+				f.refresh(30, func() { f.works("", "", nil) })
+				f.refresh(1, func() { f.works(batch, "", nil, first) })
+				f.refresh(3, func() { f.works("", "", nil) })
+				f.shows(first, false)
+				f.phase(PhaseWorking)
+				f.refresh(1, func() { f.works("", "", bash) })
+				f.shows("● "+first, !f.app.onlyUs)
+				f.refresh(1, func() { f.works(batch, "", bash, next) })
+				f.refresh(3, func() { f.works("", "", bash) })
+				f.shows("○ "+first, !f.app.onlyUs)
+				f.shows("● "+next, !f.app.onlyUs)
+				idle(f)
+				f.shows("note-", false)
+			}
+		}},
+		{"opened while a turn runs", func(f *chatFilm) {
+			ask(f, "one", "one")
+			ask(f, "two", "two")
+			f.phase(PhaseWorking)
+			f.works("", "", bash, "note-a")
+			f.refresh(3, func() { f.works("", "", bash) })
+			f.shows("note-a", false)
+			f.refresh(1, func() { f.works("two", "", bash, "note-b") })
+			f.shows("● note-b", true)
+			f.answer("two", "the answer-two")
+			f.refresh(1, func() { f.works("", "", nil) })
+			f.shows("note-a", false)
+			idle(f)
+			f.above("question-two", "note-b", "the answer-two")
+		}},
 		{"work that nobody asked for", func(f *chatFilm) {
 			f.phase(PhaseWorking)
 			f.refresh(3, func() { f.works("", "", bash) })

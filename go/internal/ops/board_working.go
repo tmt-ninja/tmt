@@ -522,6 +522,11 @@ func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
 		session.working = view
 		if items {
 			session.awaitInputs()
+			for id := range session.noteAges {
+				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
+					delete(session.noteAges, id)
+				}
+			}
 			for id := range session.beforeInput {
 				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
 					delete(session.beforeInput, id)
