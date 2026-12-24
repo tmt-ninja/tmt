@@ -869,7 +869,9 @@ func (s *Server) homeContent(base object, home *shares.Home, comments []any) (ob
 
 // commentsAsBlocks are the comments made while the page was shared, as a list
 // for its end. Their IDs come from the comments, so that a second try makes the
-// same blocks.
+// same blocks. Every comment gets a block: where that ID is taken, it comes from
+// the writers too. The others keep theirs, as a page of comments that an earlier
+// try made is only added to.
 func commentsAsBlocks(remote string, threads json.RawMessage) ([]any, error) {
 	var all []page.Thread
 	if err := json.Unmarshal(threads, &all); err != nil {
@@ -892,6 +894,7 @@ func commentsAsBlocks(remote string, threads json.RawMessage) ([]any, error) {
 		return r
 	}
 	var ops []any
+	used := map[string]bool{}
 	for _, t := range all {
 		for _, m := range t.Comments {
 			if t.Deleted || m.Deleted || strings.TrimSpace(m.Body) == "" {
@@ -905,7 +908,12 @@ func commentsAsBlocks(remote string, threads json.RawMessage) ([]any, error) {
 			if at, err := strconv.ParseInt(m.At, 10, 64); err == nil {
 				text += ", " + time.UnixMilli(at).UTC().Format("2006-01-02 15:04") + " UTC"
 			}
-			ops = append(ops, object{"op": "insert", "id": workID("share-comment", remote, t.Id+m.Id), "type": "list", "text": strings.Map(plain, text+": "+m.Body)})
+			block := workID("share-comment", remote, t.Id+m.Id)
+			if used[block] {
+				block = workID("share-comment", remote, t.Writer+t.Id+m.Writer+m.Id)
+			}
+			used[block] = true
+			ops = append(ops, object{"op": "insert", "id": block, "type": "list", "text": strings.Map(plain, text+": "+m.Body)})
 		}
 	}
 	if len(ops) == 0 {
