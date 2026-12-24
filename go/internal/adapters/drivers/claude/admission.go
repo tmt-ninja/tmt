@@ -73,7 +73,10 @@ func admitStartup(ctx context.Context, payload []byte, capture StartupCapture, o
 	err = store.Write(ctx, func(tx ports.StoreTx) error {
 		var err error
 		recordedOK, err = tx.Bindings().ObserveLaunchActivity(observation)
-		return err
+		if err != nil || !recordedOK {
+			return err
+		}
+		return tx.Bindings().OweStartText(binding.ID, observation.Runtime)
 	})
 	if err != nil {
 		return false, err

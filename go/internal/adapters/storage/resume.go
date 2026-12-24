@@ -697,7 +697,7 @@ func (r bindingRows) recordResumeExit(exit ports.ResumeLaunchExit, binding core.
 	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = 'ended', last_transition = ?,
 		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
-		launch_owner_pid = ?, launch_owner_start_identity = ?, plain_program = NULL
+		launch_owner_pid = ?, launch_owner_start_identity = ?, plain_program = NULL, start_text_owed = NULL
 		WHERE id = ? AND identity_id = ? AND runtime_state = ? AND runtime_pid IS ? AND runtime_start_identity IS ?`,
 		launchTransitionEnded, exit.Runtime.PID, exit.Runtime.StartIdentity, intent.Resume.ProviderSession,
 		intent.Owner.PID, intent.Owner.StartIdentity, binding.ID, binding.IdentityID,

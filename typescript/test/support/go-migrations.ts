@@ -148,6 +148,7 @@ export const AFTER_SCHEMA_8 = [
     name: 'let the user lift the daily limits and the approval of check jobs',
   },
   { version: 115, name: 'record when a scheduled job was last changed' },
+  { version: 116, name: 'remember a start whose identity text was not delivered' },
 ];
 
 export const EXPECTED_GO_SCHEMA_VERSION = 8 + AFTER_SCHEMA_8.length;
