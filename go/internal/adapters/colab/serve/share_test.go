@@ -44,6 +44,26 @@ const (
 // picture is a small PNG header with a mark to find.
 var picture = append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"), "find this picture"...)
 
+// diesWithAFile, added to a service's folder, names what makes its process die
+// as soon as a file is stored.
+const diesWithAFile = ".dies"
+
+type lastFile struct{ sharepage.Files }
+
+func (f lastFile) Put(id string, sealed []byte) error {
+	if err := f.Files.Put(id, sealed); err != nil {
+		return err
+	}
+	self, err := os.FindProcess(os.Getpid())
+	if err == nil {
+		err = self.Kill()
+	}
+	if err != nil {
+		return err
+	}
+	select {} // the signal may take a moment
+}
+
 func shareUntilKilled(dir string) int {
 	exe, err := os.Executable()
 	if err == nil {
@@ -51,6 +71,9 @@ func shareUntilKilled(dir string) int {
 		app, e := testApp()
 		if err = e; err == nil {
 			if h, err = OpenShare(context.Background(), dir, exe, 0, app); err == nil {
+				if _, e := os.Stat(dir + diesWithAFile); e == nil {
+					h.pages.Files = lastFile{h.pages.Files}
+				}
 				fmt.Println(h.Address())
 				err = h.Run(context.Background())
 			}
@@ -1133,6 +1156,48 @@ func TestWhatWasConfirmedLastsThroughAKillAndACopy(t *testing.T) {
 			t.Fatal(names)
 		}
 		kill()
+	}
+}
+
+func TestAKillBetweenAPagesFilesAndItsTextLeavesNoPage(t *testing.T) {
+	s := &sharer{t: t, dir: newShareFolder(t)}
+	must(t, os.WriteFile(s.dir+diesWithAFile, nil, 0o600))
+	kill := s.killedShare()
+	page := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []givenAddress{givenLink(editLink, true, "browser", "")}}
+	files := map[string][]byte{id(pictureID): picture}
+	body, header := s.publishForm(page, files)
+	r, err := http.NewRequestWithContext(t.Context(), "POST", s.base+"/owner/pages/"+id(sharedPageID), body)
+	must(t, err)
+	r.Header = header.Clone()
+	r.Header.Set("Authorization", "Bearer "+s.ownerKey)
+	if resp, err := http.DefaultClient.Do(r); err == nil {
+		resp.Body.Close()
+		t.Fatal("the service answered", resp.StatusCode)
+	}
+	kill()
+	stored := func() int {
+		t.Helper()
+		names, err := os.ReadDir(filepath.Join(s.dir, "colab", filesFolder))
+		must(t, err)
+		return len(names)
+	}
+	if stored() != 1 {
+		t.Fatal("the kill came before the file:", stored())
+	}
+	must(t, os.Remove(s.dir+diesWithAFile))
+	s.killedShare()
+	s.read(404)
+	if code, _ := s.ask("GET", "/api/guest/"+id(sharedPageID), linkSecret(editLink), nil, nil); code != 401 {
+		t.Fatal("an address without a page opened", code)
+	}
+	if stored() != 0 {
+		t.Fatal("files of no page stayed:", stored())
+	}
+	if code, raw := s.post(sharedPageID, page, files); code != 204 {
+		t.Fatal(code, string(raw))
+	}
+	if code, raw := s.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(editLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+		t.Fatal(code)
 	}
 }
 

@@ -158,3 +158,51 @@ func TestEveryAddressOfAPageEndsAtOnceAndGoesWithIt(t *testing.T) {
 		t.Fatalf("%+v", list)
 	}
 }
+
+// Where a page is hosted, stored rows are what a day has a number of.
+func TestEachChangeOfASharedPageStoresFewRows(t *testing.T) {
+	ctx, s := t.Context(), openAt(t, newRoot(t))
+	must(t, s.AllowAddresses(ctx))
+	rows := func(name string, most int, change func() error) {
+		t.Helper()
+		count := func() (n int) {
+			must(t, s.db.QueryRowContext(ctx, "SELECT total_changes()").Scan(&n))
+			return n
+		}
+		before := count()
+		must(t, change())
+		stored := count() - before
+		if stored < 1 || stored > most {
+			t.Errorf("%s stored %d rows, not 1 to %d", name, stored, most)
+		}
+	}
+	address := threeAddresses()[0]
+	fresh, err := s.Fresh(page)
+	must(t, err)
+	address.Page = page
+	rows("a page with an address", 5, func() error {
+		return s.Publish(ctx, fresh, now, parts("One"), [][32]byte{secretOf(1)}, []colabpage.Address{address})
+	})
+	p := load(t, s, page)
+	step := func(changed map[string][]byte) func() error {
+		return func() error {
+			return s.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1, At: now}, Guest: address.ID, Parts: changed}})
+		}
+	}
+	rows("typed text", 4, step(parts("Two")))
+	rows("a file in the page's list", 2, step(map[string][]byte{"meta": []byte(`{"title":"Two"}`)}))
+	const writer, first, second = "20000000-0000-4000-8000-000000000001", "30000000-0000-4000-8000-000000000001", "30000000-0000-4000-8000-000000000002"
+	say := func(id string, g colabpage.GuestComment) func() error {
+		return func() error {
+			threads, err := s.Threads(ctx, p)
+			must(t, err)
+			placed, err := g.Place(threads, func(string) bool { return true }, writer, [2]string{id, id})
+			must(t, err)
+			return s.Say(ctx, p, colabpage.Said{Guest: address.ID, Writer: writer, Name: "Sam", At: now, Placed: placed})
+		}
+	}
+	rows("a comment on a block", 2, say(first, colabpage.GuestComment{Block: "block-0", Body: "Why?"}))
+	rows("an answer", 1, say(second, colabpage.GuestComment{Thread: &colabpage.Reference{Writer: writer, Id: first}, Body: "So."}))
+	// The second row notes that the old text has to be overwritten.
+	rows("a changed comment", 2, say(first, colabpage.GuestComment{Message: first, Revision: "1", Body: "How?"}))
+}

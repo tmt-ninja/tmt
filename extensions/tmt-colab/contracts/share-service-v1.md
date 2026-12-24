@@ -14,12 +14,12 @@ A shared page has one home, the service. The page it was copied from stays where
 refuses one that others can read. It writes nowhere else, temporary files too. A second process for the
 same folder does not start, nor does one that cannot write there, and each says why.
 
-| In `DIR/colab`         | What it is                                                                                               |
-| ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `pages.db`             | The page store: the pages, their addresses and their comments                                            |
-| `pages.key`            | The key of the page store, which lies in the folder here and nowhere else                                |
-| `share.key`            | The key of whoever shares, made at the first start. The start prints this path, not the key              |
-| `files/<object ID>`    | A picture or file: one sealed object each, in the [binary form](colab-v1.md#immutable-encrypted-objects) |
+| In `DIR/colab`      | What it is                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `pages.db`          | The page store: the pages, their addresses and their comments                                            |
+| `pages.key`         | The key of the page store, which lies in the folder here and nowhere else                                |
+| `share.key`         | The key of whoever shares, made at the first start. The start prints this path, not the key              |
+| `files/<object ID>` | A picture or file: one sealed object each, in the [binary form](colab-v1.md#immutable-encrypted-objects) |
 
 - **The folder is as secret as the pages.** It holds every key. All files have mode 0600.
 - **Confirmed means on the disk.** Nobody hears of a change, a comment, an address or its end before it is stored, as
@@ -38,15 +38,15 @@ The tables for addresses and comments exist only in a service's page store. They
 
 An address opens **one page**, to view or to edit, for a browser or for MCP. Its secret is 32 random bytes, as base64url.
 
-| Column          | Holds                                                                   |
-| --------------- | ----------------------------------------------------------------------- |
-| `id`            | A random UUID                                                           |
-| `hash`          | SHA-256 of the secret, unique. The service stores nothing else of it    |
-| `page`          | The page                                                                |
-| `edit`          | 1 or 0                                                                  |
-| `kind`          | `browser` or `mcp`                                                      |
-| `name`          | For MCP: whose name its comments have. Sealed with the page's key       |
-| `made`, `ended` | Times in milliseconds. `ended` is null while it is open                 |
+| Column          | Holds                                                                |
+| --------------- | -------------------------------------------------------------------- |
+| `id`            | A random UUID                                                        |
+| `hash`          | SHA-256 of the secret, unique. The service stores nothing else of it |
+| `page`          | The page                                                             |
+| `edit`          | 1 or 0                                                               |
+| `kind`          | `browser` or `mcp`                                                   |
+| `name`          | For MCP: whose name its comments have. Sealed with the page's key    |
+| `made`, `ended` | Times in milliseconds. `ended` is null while it is open              |
 
 ```text
 http://127.0.0.1:7444/<page ID>#<secret>        browser
