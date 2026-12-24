@@ -81,6 +81,11 @@ function ownBlock(node: Element): PastedBlock | undefined {
       values.get(name),
     ]),
   );
+  // The page takes any day up to 31; a date that no month has is not one (#9191).
+  if (typeof props.due === 'string') {
+    const [year, month, day] = props.due.split('-').map(Number);
+    if (day! > new Date(Date.UTC(year!, month!, 0)).getUTCDate()) delete props.due;
+  }
   // Only an H2 is a topic.
   if ((props.level ?? 2) !== 2) delete props.topic;
   return {

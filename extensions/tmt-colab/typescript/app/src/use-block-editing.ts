@@ -85,8 +85,8 @@ import {
   stops,
   textElement,
 } from './block-caret.js';
-import { copiedBlocks, cutBlocks, lostBlocks } from './block-copy.js';
-import { insertPasted, PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
+import { copiedBlocks, cutBlocks, lostBlocks, type LostKind, pasteOver } from './block-copy.js';
+import { PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
 import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
@@ -610,6 +610,12 @@ function askBeforeLeaving(landed: Promise<unknown>) {
   const done = () => window.removeEventListener('beforeunload', ask);
   landed.then(done, done);
 }
+
+/** What a cut or a paste over blocks says of those that stay, and of what does not come back. */
+const keptNotice = (stay: number, lost: readonly LostKind[]) =>
+  [stay && strings.blockDelete.kept(stay), lost.length && strings.blockDelete.lost(lost)]
+    .filter(Boolean)
+    .join(' ') || undefined;
 
 /** A promise that somebody else resolves. */
 function signal() {
@@ -3027,31 +3033,24 @@ export function useBlockEditing(
           noticeRef.current(strings.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
           return true;
         }
-        // Several selected blocks are replaced, as letters are. One is where the keys are, also
-        // after a cut: the paste goes in after it.
-        const replaced = ids.length > 1;
-        const made = insertPasted(tree, replaced ? ids[0] : ids.at(-1), pastable(blocks), () =>
-          crypto.randomUUID(),
-        );
-        const ops = [...made.ops, ...(replaced ? deleteBlocks(tree, ids) : [])];
-        const tooBig = over?.(ops);
+        const made = pasteOver(tree, ids, pastable(blocks), () => crypto.randomUUID());
+        const tooBig = over?.(made.ops);
         if (tooBig) noticeRef.current(strings.blockEdit.pasteTooBig(tooBig));
-        // The next paste goes on after this one.
-        else if (gesture(ops)) setSelection(selectBlock(made.ids.at(-1)!));
+        else if (gesture(made.ops)) {
+          // The next paste goes on after this one.
+          setSelection(selectBlock(made.last));
+          // The same blocks over themselves: the table among them, say, is only its text now.
+          const same = plain === copiedBlocks(tree, ids).text;
+          const kept = keptNotice(made.stay.length, same ? lostBlocks(tree, made.take) : []);
+          if (kept) noticeRef.current(kept);
+        }
         return true;
       }
       // Letters selected in a drawn text are the browser's own copy.
       if (event.type === 'copy' && getSelection()?.isCollapsed === false) return false;
       const cut = event.type === 'cut' ? cutBlocks(tree, ids) : undefined;
       if (cut && guestRefused(deleteBlocks(tree, ids))) return true;
-      const lost = lostBlocks(tree, cut?.take ?? []);
-      const kept =
-        [
-          cut?.stay.length && strings.blockDelete.kept(cut.stay.length),
-          lost.length && strings.blockDelete.lost(lost),
-        ]
-          .filter(Boolean)
-          .join(' ') || undefined;
+      const kept = cut && keptNotice(cut.stay.length, lostBlocks(tree, cut.take));
       if (cut && !cut.take.length) {
         if (kept) noticeRef.current(kept);
         return true;

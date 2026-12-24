@@ -297,7 +297,8 @@ IDs are never reused. A removed case leaves a gap.
       Start a drag left of the text, right of it, and between two blocks.
   12. Cut a to-do with a date and an assignee, a topic, a quote, code with a file name, and words
       with a color and a green highlight. Paste them. Copy two blocks and paste them over three
-      others, undo once.
+      others, undo once. Copy a table, a line, a picture, a question and a mockup, paste them over
+      themselves, undo once.
   13. With blocks selected press Escape, then Down and Enter.
   14. With Zhuyin or Pinyin, select three blocks and type a word from its first key, then undo once.
       Repeat, but press Escape in the middle of the word.
@@ -314,8 +315,11 @@ IDs are never reused. A removed case leaves a gap.
   a text in a closed card is never selected by itself. In step 11 the word ends the selection of the
   blocks and Delete removes none of them; each drag selects whole blocks. In step 12 all of it comes
   back as it was, the cut's notice names what a paste does not bring back, and the pasted blocks take
-  the place of the three. In step 13 the keys go on from the last block. In step 14 the word takes the place of the blocks, with every key in it; after Escape the blocks are there and still selected. A guest's change that would
-  remove the question is refused with the reason and changes nothing.
+  the place of the three. The line, the picture, the question and the mockup stay, and the notice
+  says so and names the table; one undo restores the page. In step 13 the keys go on from the last
+  block. In step 14 the word takes the place of the blocks, with every key in it; after Escape the
+  blocks are there again, still selected. A guest's change that would remove the question is refused
+  with the reason and changes nothing.
 
 ### QA-010 Recover from a refused Chat send
 
