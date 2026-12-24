@@ -1016,6 +1016,7 @@ IDs are never reused. A removed case leaves a gap.
      press the other tab at once with the mouse. If the page asks about leaving, choose Cancel.
   2. Repeat with Close, Back, a link in the page and "+". Then repeat step 1 and choose OK.
   3. Type again and at once drag the open tab to another place.
+  4. While the text is being stored, drag another tab, then repeat with a double click (QA-074).
 - **Expected:** One press asks at most once. Cancel keeps the page and the text; OK opens the other page.
   A new order of the tabs asks nothing. Text that is stored in time asks nothing either.
 
@@ -1039,6 +1040,20 @@ IDs are never reused. A removed case leaves a gap.
   keyboard does not come up by itself. The page opened from the list starts at its top, with nothing
   selected. In step 8 one page takes the other's place whole: no empty screen and no ring in between,
   and the comment count, status and to-do numbers are there from the first moment.
+
+### QA-074 Change tabs while the first page is storing text
+
+- **Kind:** functional
+- **Severity:** low
+- **Steps:**
+  1. Open A, B and C in order in the built app. Type in A and delay completion of the draft write.
+  2. Drag B past C. Let the write finish and press Back once.
+  3. Start again, double-click B during the write, let it finish and press Back once.
+  4. Repeat step 3 choosing B then C. Record each tab’s position and size from the drop or last
+     press through the first live frames of the chosen page.
+- **Expected:** The drop leaves A, C, B with B selected. The double click visits B once. Choosing
+  B then C visits only C. Each time the router and browser add one entry, Back returns to A with
+  the typed words, and every tab keeps its position and size (0 px change).
 
 ## Page store and backup
 
