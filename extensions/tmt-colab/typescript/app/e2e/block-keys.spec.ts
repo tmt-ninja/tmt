@@ -425,3 +425,120 @@ test('the text of a numbered to-do does not move when the caret enters it', asyn
   expect(Math.abs(typing.left - rest.left)).toBeLessThan(1.5);
   expect(Math.abs(typing.top - rest.top)).toBeLessThan(1);
 });
+
+test.use({video:'on', permissions:['clipboard-read','clipboard-write'],hasTouch:true})
+for(const width of [1440,390]) test('9057 attack '+width,async({page:p},info)=>{
+ test.setTimeout(150000)
+ const fs=await import('node:fs'), errors:string[]=[]
+ const log=(x:any)=>fs.appendFileSync(info.outputPath('events.jsonl'),JSON.stringify(x)+'\n')
+ await p.setViewportSize({width,height:844})
+ p.setDefaultTimeout(3000)
+ p.on('pageerror',e=>log({pageError:e.message}))
+ const b=(id:string)=>id.startsWith('row')?p.locator('[data-cell-row="'+id.slice(0,4)+'"][data-cell-column="'+id.slice(4)+'"]').first():block(p,id).first()
+ const start=async(content='keys',options={})=>{await mount(p,content,options);await p.locator('[data-block-id]').first().waitFor({state:'attached'})}
+ const frame=()=>p.evaluate(()=>new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
+ const pos=async(id:string,x=54)=>{const r=(await b(id).boundingBox())!;return {x:r.x+Math.min(x,r.width/2),y:r.y+Math.min(13,r.height/2)}}
+ let seq=0
+ async function read(action:string){
+   await frame()
+   const state=await p.evaluate(()=>{
+     const a=document.activeElement!,s=getSelection()!, f=s.focusNode
+     const e=a.closest('[contenteditable=true]'),r=document.createRange()
+     if(f)r.setStart(f,s.focusOffset)
+     const rect=r.getClientRects()[0],cell=e?.closest<HTMLElement>('[data-cell-row]')?.dataset
+     const id=(n:Element|null)=>n?.closest('[data-block-id]')?.getAttribute('data-block-id')
+     return {focus:id(a),editor:!!e,cell:cell&&[cell.cellRow,cell.cellColumn],offset:s.focusOffset,xy:rect&&[rect.x,rect.y],text:s.toString().slice(0,100),selected:[...document.querySelectorAll('[data-block-id][data-selected]')].map(id),scroll:scrollY,menu:document.querySelector('[role=option][aria-selected=true]')?.textContent,notice:document.querySelector('[role=status]')?.textContent?.slice(0,120),count:document.querySelectorAll('[data-block-id]').length,sent:window.sent?.length}
+   })
+   log({seq:++seq,action,...state})
+ }
+ async function visit(name:string,id:string,steps:string,x=54){
+  try{
+   await b(id).evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}))
+   await frame()
+   const a=await pos(id,x)
+   if(!steps.startsWith('static:'))await p.mouse.click(a.x,a.y)
+   await read(name+' '+id)
+   for(const key of steps.split(' ')){
+     const [op,to]=key.split(':')
+     if(op==='shot'){await p.screenshot({path:info.outputPath(seq+'-'+name+'.png')});continue}
+     if(op==='drag'||op==='static'||op==='shift'){
+       const z=await pos(to!)
+       log({gesture:key,a,z})
+       if(op==='shift'){await p.keyboard.down('Shift');try{await p.mouse.click(z.x,z.y)}finally{await p.keyboard.up('Shift')}}
+       else{await p.mouse.move(a.x,a.y);await p.mouse.down();try{await p.mouse.move(z.x,z.y,{steps:18})}finally{await p.mouse.up()}}
+     }else if(op==='copy'){await p.keyboard.press('Control+c');log({name,clipboard:await p.evaluate(()=>navigator.clipboard.readText())})}
+     else if(op==='edit'){await p.evaluate(()=>window.agentReplace('l2','滑過','Remote change '))}
+     else if(op==='del'){await p.evaluate(id=>window.agentBatch([{op:'delete',id}]),to!)}
+     else if(op==='mention'){await p.keyboard.type(' @');await p.getByRole('listbox',{name:'@ mention'}).waitFor()}
+     else if(op==='query'){await p.keyboard.insertText('先做')}
+     else if(op==='tap'){const t=await pos(to!);await p.touchscreen.tap(t.x,t.y)}
+     else if(op==='ime'){
+       const c=await p.context().newCDPSession(p)
+       await c.send('Input.imeSetComposition',{text:'ㄓㄨ',selectionStart:2,selectionEnd:2})
+       for(const k of ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight']){
+         for(const type of ['rawKeyDown','keyUp'] as const)await c.send('Input.dispatchKeyEvent',{type,key:k,code:k,windowsVirtualKeyCode:229})
+         await read(name+' '+k)
+       }
+       await c.send('Input.insertText',{text:'中'});await c.detach()
+     }else if(op==='saved'){await p.waitForFunction(()=>window.heldCommits()===0 && !window.blockDrafts().length,undefined,{timeout:1800})}
+     else await p.keyboard.press(key)
+     await read(name+' '+key)
+   }
+   await p.screenshot({path:info.outputPath(seq+'-'+name+'-end.png')})
+  }catch(e){errors.push(name+' '+String(e));log({error:errors.at(-1)})}
+ }
+ await start()
+ await visit('column','han','Control+End ArrowUp ArrowDown ArrowDown ArrowDown ArrowDown ArrowDown shot ArrowDown ArrowDown ArrowDown ArrowDown ArrowDown ArrowUp ArrowUp ArrowUp',210)
+ await visit('card','inside','Control+End ArrowDown ArrowUp Escape ArrowUp shot ArrowDown')
+ await visit('cells','row1b','End ArrowRight Home ArrowLeft ArrowDown ArrowDown ArrowUp Shift+ArrowDown Shift+ArrowDown')
+ await visit('code','code','Control+Home ArrowDown ArrowDown ArrowDown shot ArrowDown ArrowDown ArrowUp')
+ await visit('line','line','ArrowDown ArrowUp')
+ await visit('blank','blank','ArrowLeft ArrowRight ArrowRight ArrowRight ArrowLeft')
+ await visit('dragCard','inside','drag:row2b shot copy Shift+ArrowUp')
+ await visit('reverseCard','row2b','drag:inside shot copy')
+ await visit('shiftWrap','wrapped','Control+Home ArrowDown Shift+ArrowUp Shift+ArrowUp shot Shift+ArrowDown Shift+ArrowDown')
+ await visit('menu','blank','/ ArrowDown shot Escape Backspace')
+ await visit('composition','short','End ime')
+ await start('spec')
+ await visit('object','order','Escape ArrowUp shot ArrowUp shot ArrowUp shot ArrowDown')
+ await visit('picture','pics','ArrowDown ArrowUp')
+ await visit('fromtext','order','Control+Home ArrowLeft ArrowLeft ArrowLeft ArrowRight')
+ await visit('question','7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b','ArrowDown')
+ await visit('mock','mock','ArrowDown')
+ await visit('links','first','Control+End ArrowLeft ArrowLeft ArrowDown ArrowUp Home ArrowUp')
+ await visit('active','l1','drag:l3 shot copy Shift+ArrowUp')
+ await visit('plain','l3','static:l1 shot copy')
+ await visit('click','l1','shift:l3 shot Shift+ArrowUp Shift+ArrowUp Shift+ArrowUp')
+ await visit('escape','l3','Escape shift:l1 shot Control+a shot Escape')
+ await visit('touch','l1','tap:l3 shot ArrowUp')
+ await visit('mention','l2','End mention ArrowDown shot query Enter shot End ArrowRight ArrowLeft ArrowUp ArrowDown')
+ await start('spec')
+ await visit('remote','l1','shift:l3 edit shot copy del:l2 shot copy del:l3 shot Shift+ArrowDown copy')
+ await start('spec')
+ await visit('anchor','l3','shift:l1 del:l3 shot Shift+ArrowDown copy')
+ await start('spec')
+ await visit('paste','l3','shift:l1 copy Control+v shot Control+z shot ArrowDown')
+ await start('spec')
+ await visit('cut','l1','shift:l2 Control+x shot Control+z shot ArrowDown')
+ await start('spec')
+ await visit('indent','n2','shift:n3 Tab shot Control+z')
+ await visit('replacement','l1','shift:l3 x y z shot Control+z')
+ await start('spec')
+ await visit('delete','l1','Escape Shift+ArrowDown Delete shot Control+z')
+ await visit('back','n1','Escape Shift+ArrowDown Backspace shot Control+z')
+ await start('keys',{guest:true})
+ await visit('guest','end','Control+End Shift+ArrowDown x Control+x Delete')
+ await start('spec',{readerTrial:true})
+ await visit('reader','l1','drag:l3 shot copy')
+ await start('keys',{unicodeTrial:true})
+ await visit('rtl','short','Home ArrowRight ArrowRight End ArrowLeft ArrowLeft Home ArrowDown ArrowUp')
+ await visit('emoji','item','Control+Home ArrowRight ArrowRight ArrowRight ArrowRight ArrowLeft ArrowDown ArrowUp End ArrowRight')
+ await start('long')
+ await visit('held','p0','Home')
+ await p.evaluate(()=>{const w=window as any;w.samples=[];const tick=(t:number)=>{if(w.samples) {w.samples.push([t,document.activeElement?.closest('[data-block-id]')?.getAttribute('data-block-id'),scrollY]);requestAnimationFrame(tick)}};requestAnimationFrame(tick)})
+ try{for(let i=0;i<199;i++)await p.keyboard.down('ArrowDown')}finally{await p.keyboard.up('ArrowDown')}
+ await read('held down end')
+ log({frames:await p.evaluate(()=>{const w=window as any;const a=w.samples;delete w.samples;return a})})
+ await p.screenshot({path:info.outputPath('end.png')})
+ expect(errors).toEqual([])
+})

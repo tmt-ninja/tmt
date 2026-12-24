@@ -374,3 +374,22 @@ test('a lock let go without a change fades as it was and never says it updated',
     new Set(['working']),
   );
 });
+
+test.use({video:'on',permissions:['clipboard-read','clipboard-write']})
+for(const width of [1440,390]) test('9057 attack outline '+width,async({page},info)=>{
+ await open(page,width)
+ await run(page,'setEditLocks',[lock([id(2),id(3)])])
+ await expect(frames(page).first()).toBeVisible()
+ const b=(n:number)=>page.locator('[data-block-id="'+id(n)+'"]').first()
+ await b(1).click({position:{x:48,y:14}})
+ const strip=page.locator('.page-outline-strip')
+ if(await strip.isVisible())await strip.hover()
+ const fs=await import('node:fs')
+ let i=0
+ for(const key of ['ArrowDown','Control+End','Shift+ArrowDown','Control+c','ArrowDown','ArrowUp','Enter']){
+   await page.keyboard.press(key)
+   const state=await page.evaluate(()=>({active:document.activeElement?.closest('[data-block-id]')?.getAttribute('data-block-id'),selected:[...document.querySelectorAll('[data-block-id][data-selected]')].map(e=>e.getAttribute('data-block-id')),outline:document.querySelector('.page-outline-list')?.getBoundingClientRect().width,scroll:scrollY}))
+   fs.appendFileSync(info.outputPath('outline.jsonl'),JSON.stringify({key,...state,clip:key==='Control+c'?await page.evaluate(()=>navigator.clipboard.readText()):undefined})+'\n')
+   await page.screenshot({path:info.outputPath(++i+'-outline.png')})
+ }
+})

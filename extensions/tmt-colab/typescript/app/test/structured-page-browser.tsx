@@ -784,6 +784,9 @@ export function mount(
                       : content.startsWith('empty')
                         ? []
                         : start;
+  if ((options as any).unicodeTrial) blocks = blocks.map(b =>
+    b.id === 'short' ? {...b,text:'שלום עולם'} :
+    b.id === 'item' ? {...b,text:'👩🏽‍💻🚀é 中文 🏳️‍🌈 final'} : b)
   if (options.mockup) {
     const props = options.mockup;
     blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
@@ -1612,7 +1615,7 @@ export function mount(
           onInsertFirst={insertFirst}
           onOpenFirstPicker={openFirstPicker}
           failedFirstText={failedFirstText}
-          readonly={content === 'empty-reader' || blocked}
+          readonly={(options as any).readerTrial || content === 'empty-reader' || blocked}
           onMove={move}
           mention={mention}
           onPickMention={pickMention}
