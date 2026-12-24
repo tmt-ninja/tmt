@@ -13008,6 +13008,7 @@ async function networkWayIn(address, status, signal) {
 	link.href = "/colab/";
 	link.className = "tmt-ui-action";
 	link.dataset.variant = "primary";
+	link.style.textDecoration = "none";
 	const label = document.createElement("span");
 	label.className = "tmt-ui-action-label";
 	label.textContent = "Open Work";
