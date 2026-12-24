@@ -1,3 +1,4 @@
+import { watchMeasure } from '../measure.js';
 import {
   useCallback,
   useEffect,
@@ -329,11 +330,10 @@ export function MockupBlock({
   useLayoutEffect(() => {
     const node = well.current;
     if (!node) return;
-    const update = () => setAvailable(contentWidth(node));
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    return () => observer.disconnect();
+    return watchMeasure(node, () => {
+      const width = contentWidth(node);
+      return () => setAvailable(width);
+    }).dispose;
   }, [unavailable]);
   const openFull = (screen = at) => {
     show(screen);
@@ -407,16 +407,15 @@ export function MockupBlock({
       setStripHeight(undefined);
       return;
     }
-    const style = getComputedStyle(node);
-    const inset =
-      style.boxSizing === 'border-box'
-        ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
-        : 0;
-    const update = () => setStripHeight(slide.getBoundingClientRect().height + inset);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(slide);
-    return () => observer.disconnect();
+    return watchMeasure(slide, () => {
+      const style = getComputedStyle(node);
+      const inset =
+        style.boxSizing === 'border-box'
+          ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+          : 0;
+      const height = slide.getBoundingClientRect().height + inset;
+      return () => setStripHeight(height);
+    }).dispose;
   }, [at, several, layout, full, available]);
   // Back from full screen, the strip shows the screen that was shown there.
   const shownRef = useRef(at);
@@ -864,10 +863,6 @@ function MockupStage({
     const node = content.current;
     if (!node) return;
     const update = () => {
-      if (fit) {
-        if (measure) fillCollapsingRoots(node);
-        needRef.current?.(measure ? Math.max(reported, minContentWidth(node)) : reported);
-      }
       const stage = node.parentElement;
       const drawn = Math.min(
         8192,
@@ -880,34 +875,29 @@ function MockupStage({
       // measures nothing and keeps its height too.
       const busy = node.querySelector('[aria-busy="true"]') !== null;
       const sized = drawn > 1;
-      setHeight((now) => ((busy || !sized) && drawn < now ? now : drawn));
-      if (!busy && sized && heightKey) rememberHeight(heightKey, Math.round(drawn));
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    // A frame holds its own overlays and reports its own size: watch only its busy state so a
-    // height reported before `aria-busy` clears still sizes the stage once the frame is ready (#8043).
-    if (!measure) {
-      const busyObserver = new MutationObserver(update);
-      busyObserver.observe(node, { subtree: true, attributeFilter: ['aria-busy'] });
       return () => {
-        observer.disconnect();
-        busyObserver.disconnect();
+        // Inline Auto temporarily changes width. Keep that probe out of shared box reads.
+        if (fit && measure) fillCollapsingRoots(node);
+        if (fit) needRef.current?.(measure ? Math.max(reported, minContentWidth(node)) : reported);
+        setHeight((now) => ((busy || !sized) && drawn < now ? now : drawn));
+        if (!busy && sized && heightKey) rememberHeight(heightKey, Math.round(drawn));
       };
-    }
-    // Any change deep in the stage can change its content's width or height, or open an overlay in
-    // the stage's portal beside the content.
-    const mutations = new MutationObserver(update);
-    mutations.observe(node.parentElement ?? node, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributeFilter: ['style', 'class', 'hidden', 'width', 'height', 'aria-busy'],
-    });
+    };
+
+    // Frames report their own sizes. Inline stages also own overlays and intrinsic widths.
+    const { refresh, dispose } = watchMeasure(node, update);
+    const mutations = new MutationObserver(refresh);
+    if (measure)
+      mutations.observe(node.parentElement ?? node, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributeFilter: ['style', 'class', 'hidden', 'width', 'height', 'aria-busy'],
+      });
+    else mutations.observe(node, { subtree: true, attributeFilter: ['aria-busy'] });
     return () => {
-      observer.disconnect();
       mutations.disconnect();
+      dispose();
     };
   }, [fit, measure, width, reported, heightKey]);
   return (
