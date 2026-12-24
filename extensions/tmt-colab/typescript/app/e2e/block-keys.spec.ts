@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixturePage } from './ask-fixture.js';
+import { reviewScreenshot } from './captures.js';
 import { servePageRuntime } from './page-runtime.js';
 
 /** Arrow keys over blocks (#9057), with real key presses on a page that has every kind of block. */
@@ -197,6 +198,43 @@ const drawn = (page: Page) =>
   page
     .locator('[data-block-id]')
     .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.blockId));
+
+for (const width of [1440, 390])
+  for (const colorScheme of ['light', 'dark'] as const)
+    test(`move three selected blocks by one place at ${width} in ${colorScheme} (#9139)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme });
+      await mount(page, 'lists');
+      const selected = ['scope', 'links', 'notes'];
+      const order = () => page.evaluate(() => window.serveOrder());
+      await block(page, 'scope').click();
+      const before = await order();
+      expect(before.slice(0, 5)).toEqual(['bullets', ...selected, 'todos']);
+      await press(page, 'Escape');
+      await press(page, 'Shift+ArrowDown', 2);
+      expect(await at(page)).toEqual(selected);
+      await page.mouse.move(1, 1);
+      for (const direction of ['Down', 'Up']) {
+        const moved =
+          direction === 'Down'
+            ? ['bullets', 'todos', ...selected, ...before.slice(5)]
+            : [...selected, 'bullets', ...before.slice(4)];
+        await press(page, `Alt+Shift+Arrow${direction}`);
+        await expect.poll(order).toEqual(moved);
+        expect(await drawn(page)).toEqual(moved);
+        expect(await at(page)).toEqual(selected);
+        await expect(block(page, 'notes')).toBeFocused();
+        await reviewScreenshot(page, `move-selection-${width}-${colorScheme}-${direction}.png`);
+        await press(page, 'ControlOrMeta+z');
+        await expect.poll(order).toEqual(before);
+        expect(await drawn(page)).toEqual(before);
+        expect(await at(page)).toEqual(selected);
+      }
+      expect(await page.evaluate(() => window.attempts)).toHaveLength(4);
+    });
+
 const center = async (page: Page, id: string, dx = 40) => {
   const box = (await block(page, id).boundingBox())!;
   return { x: box.x + dx, y: box.y + box.height / 2 };
