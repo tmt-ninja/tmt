@@ -13,6 +13,10 @@ on:
     - cron: '37 2 * * 0,2-6'
   workflow_dispatch:
     inputs:
+      tabs_trial:
+        description: Use the short seed and switch for two minutes in the isolated profile
+        type: boolean
+        default: true
       profile_tabs:
         description: Run only the isolated 9038 long measurement on its disposable branch
         type: boolean
@@ -674,6 +678,7 @@ jobs:
     permissions:
       contents: read
     env:
+      TABS_TRIAL: ${{ inputs.tabs_trial }}
       GOFLAGS: -trimpath
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries

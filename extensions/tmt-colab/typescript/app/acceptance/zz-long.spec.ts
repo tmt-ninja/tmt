@@ -9,6 +9,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 test.afterEach(disposeActiveWorlds);
 const output = () => join(process.env.SPEED_DIR!, 'observations.jsonl');
 const record = (data: object) => appendFileSync(output(), JSON.stringify(data) + '\n');
+const trial = process.env.TABS_TRIAL === 'true';
 const minute = 60_000;
 const names = ['Small1', 'Text', 'Comments', 'Pictures', 'Mockups', 'HTML', 'Small2', 'Small3'];
 const ticks = Number(execFileSync('getconf', ['CLK_TCK']));
@@ -49,14 +50,19 @@ function processes(profile: string) {
 test('9038 idle CPU and one hour of switching', async () => {
   test.setTimeout(112 * minute);
   await withWorld(async world => {
-    const { door, owner, pages } = await buildTabWorld(world);
+    const { door, owner, pages: seeded } = await buildTabWorld(world, {fewComments: trial});
+    const pages: Record<string, {id: string; path: string}> = seeded;
+    for (const name of names) {
+      expect(pages[name].id).toBeTruthy();
+      expect(pages[name].path).toBeTruthy();
+    }
     const page = await owner.context.newPage();
     for (const other of owner.context.pages()) if (other !== page) await other.close();
     await page.setViewportSize({ width: 1920, height: 1000 });
     page.setDefaultTimeout(minute);
     const cdp = await owner.context.newCDPSession(page);
     await cdp.send('Performance.enable');
-    record({ head: process.env.GITHUB_SHA, version: await cdp.send('Browser.getVersion'), ticks, names });
+    record({ trial, head: process.env.GITHUB_SHA, version: await cdp.send('Browser.getVersion'), ticks, names });
     const sample = async () => {
       const { metrics } = await cdp.send('Performance.getMetrics');
       return { time: performance.now(), processes: processes(owner.profile),
@@ -65,12 +71,14 @@ test('9038 idle CPU and one hour of switching', async () => {
         frames: page.frames().length, workers: page.workers().length,
         visibility: await page.evaluate(() => document.visibilityState) };
     };
-    const live = async () => expect(page.locator('.status.live').first()).toBeAttached({timeout: minute});
+    const live = async () => {
+      await page.waitForSelector('.status.live', {state:'attached',timeout:minute});
+    };
     const idle = async (name: string) => {
       // Discard the first interval as warmup. No in-page observer or animation loop.
       let previous = await sample();
-      for (let i = 0; i <= 5; i++) {
-        await interval(30_000);
+      for (let i = 0; i <= (trial ? 1 : 5); i++) {
+        await interval(trial ? 1000 : 30_000);
         const current = await sample();
         const elapsed = (current.time - previous.time) / 1000;
         const task = (current.metrics.TaskDuration - previous.metrics.TaskDuration) / elapsed;
@@ -90,14 +98,17 @@ test('9038 idle CPU and one hour of switching', async () => {
     await page.goto(url.href);
     await expect(page.locator('[data-document-tab]')).toHaveCount(8, {timeout: minute});
     const check = async (name: string) => {
-      await expect(page.locator('[data-document-tab="' + pages[name].id + '"]')).toHaveAttribute('aria-selected','true',{timeout:minute});
+      await page.waitForFunction(id =>
+        document.querySelector('[data-document-tab][aria-selected="true"]')?.getAttribute('data-document-tab') === id,
+        pages[name].id, {polling:100,timeout:minute});
       if (name === 'HTML') {
         await expect.poll(async () => (await Promise.all(page.frames().slice(1).map(f =>
           f.locator('#measured').isVisible().catch(() => false)))).some(Boolean), {timeout: minute}).toBeTruthy();
       } else {
-        const first = page.locator('[data-block-id]').first();
-        await expect(first).toContainText(name + ' 0', {timeout: minute});
-        await expect(first).toBeVisible({timeout:minute});
+        await page.waitForFunction(prefix => {
+          const first = document.querySelector('[data-block-id]');
+          return first?.textContent?.startsWith(prefix) && first.getBoundingClientRect().height > 0;
+        }, name + ' 0', {polling:100,timeout:minute});
       }
       await live();
     };
@@ -129,12 +140,12 @@ test('9038 idle CPU and one hour of switching', async () => {
         switches++;
         record({phase:'visit', name, switches, ready:performance.now()-press, elapsed:performance.now()-start});
         // Fixed workload cadence. A slow switch lengthens the cycle and never counts as ready by time.
-        await interval(Math.max(0, 10_000 - (performance.now()-press)));
+        await interval(Math.max(0, (trial ? 3_000 : 10_000) - (performance.now()-press)));
       }
       await memory(start);
-    } while (performance.now()-start < 60*minute);
+    } while (performance.now()-start < (trial ? 2 : 60)*minute);
     await check('Small1');
-    expect(switches).toBeGreaterThanOrEqual(8*20);
+    expect(switches).toBeGreaterThanOrEqual(trial ? 8 : 8*20);
     record({phase:'end', switches, elapsed:performance.now()-start});
     await page.close();
   });
