@@ -28,7 +28,7 @@ func (a *boardApp) previewCron(d *cronDraft, req cronRequest) {
 	if a.cron.failure != nil {
 		clock += " · latest read failed: " + *a.cron.failure
 	} else if a.cron.cron != nil {
-		clock = a.cron.clockText(a.nowMS)
+		clock = a.cron.clockText(a.nowMS, nil)
 	}
 	a.submit("", func(*Core) func(*boardApp) {
 		text, problem := req.project(old, int64(nowMS()))

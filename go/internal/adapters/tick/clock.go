@@ -70,6 +70,8 @@ type clockWork struct {
 	cleanupUnconfirmed func(error) bool
 	// ending is set for a background clock: no new work starts once it is true.
 	ending func() bool
+	// decide makes that end final, or reports that it was taken back.
+	decide func() bool
 	// missedFrom is where the last clock left off, or 0.
 	missedFrom uint64
 	// idleScan reports whether Ops wants its idle members looked for.
@@ -109,6 +111,9 @@ type componentReport struct {
 	CleanupConfirmed *bool          `json:"cleanupConfirmed,omitzero"`
 }
 
+// componentUnconfirmed is the code of a child whose end is not proven.
+const componentUnconfirmed = "TICK_COMPONENT_UNCONFIRMED"
+
 var errClockChildCleanup = errors.New("Clock child cleanup could not be confirmed.")
 
 func (c clockWork) isEnding() bool { return c.ending != nil && c.ending() }
@@ -119,10 +124,12 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 	if err != nil {
 		return false, err
 	}
-	window.missedFrom = int64(c.missedFrom)
+	if c.missedFrom != 0 {
+		window.previous = int64(c.missedFrom)
+	}
 	beat := &heartbeat{time: c.time, lease: c.lease, last: first}
 	var previous uint64
-	for ctx.Err() == nil && !c.isEnding() {
+	for ctx.Err() == nil && !(c.isEnding() && (c.decide == nil || c.decide())) {
 		start := c.time.now()
 		if start.wallMs == 0 || !core.ValidJSSafeInteger(start.wallMs) {
 			return false, ErrInvalid
@@ -222,7 +229,9 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 			checks <- err
 		}()
 	}
-	err := c.runMinuteWork(ctx, window, within, end, beat, runner, &report)
+	work := make(chan error, 1)
+	go func() { work <- c.runMinuteWork(ctx, window, within, end, beat, runner, &report) }()
+	err := await(beat, work, cancel)
 	if err != nil {
 		cancel()
 	}
@@ -250,7 +259,7 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	if runner.cleanupFailed.Load() {
 		return report, errClockChildCleanup
 	}
-	if err = cmp.Or(err, beat.lost); err != nil {
+	if err = cmp.Or(err, beat.failed()); err != nil {
 		return report, err
 	}
 	report.EndedAtMs = c.time.now().wallMs
@@ -272,8 +281,8 @@ func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within fun
 	beating := func() bool { return beat.keep() == nil && within() }
 	for ctx.Err() == nil && beating() {
 		part, err := c.jobPass(ctx, window, runner, c.time.now().wallMs, beating)
-		if beat.lost != nil {
-			return beat.lost
+		if err := beat.failed(); err != nil {
+			return err
 		}
 		if err != nil {
 			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -289,7 +298,7 @@ func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within fun
 			return err
 		}
 	}
-	return beat.lost
+	return beat.failed()
 }
 
 func (c clockWork) componentSpec(args []string, input []byte, timeout time.Duration) ports.ProcessSpec {
@@ -339,7 +348,7 @@ func runComponent(ctx context.Context, runner ports.Process, spec ports.ProcessS
 	output, err := runner.Run(ctx, spec)
 	if err != nil || output.ExitCode != 0 || output.Truncated {
 		confirmed := !errors.Is(err, errClockChildCleanup)
-		return componentReport{State: "failed", Code: "TICK_COMPONENT_UNCONFIRMED", CleanupConfirmed: &confirmed}
+		return componentReport{State: "failed", Code: componentUnconfirmed, CleanupConfirmed: &confirmed}
 	}
 	if len(output.Stdout) == 0 {
 		return componentReport{State: "completed"}

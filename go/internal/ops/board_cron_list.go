@@ -154,8 +154,11 @@ func (a *boardApp) cronScopeName(room string) string {
 	return room
 }
 
-func (s *cronState) clockText(now uint64) string {
+func (s *cronState) clockText(now uint64, clock *frameClock) string {
 	c := s.cron
+	if s.idle() {
+		return s.idleText(now, clock)
+	}
 	if s.service != nil && !s.stale && (c.clock.kind != clockRunning || s.service.stopping(now)) {
 		if c.clock.kind == clockRunning {
 			return "clock: stopping"
@@ -210,7 +213,13 @@ func (a *boardApp) openClock() {
 	for _, line := range details {
 		lines = append(lines, noteWrap(line, 72)...)
 	}
-	if start {
+	if command := service.coreCommand(); service.refused() {
+		if command == "" {
+			a.confirmWith("Background clock", lines, "Close", false, back)
+		} else {
+			a.confirmWith("Background clock", lines, "Copy command", false, func(a *boardApp) { back(a); a.copyJob(command, copyDestination) })
+		}
+	} else if start {
 		a.confirmReviewed("Background clock", lines, "Start clock", func(a *boardApp) { back(a); a.changeClock("service.start") })
 	} else {
 		a.confirmWith("Background clock", lines, "Stop clock", false, func(a *boardApp) { back(a); a.changeClock("service.stop") })
@@ -321,7 +330,9 @@ func (a *boardApp) paintCronList(buffer *tui.Buffer, body tui.Rect) {
 		case "no owner":
 			mark, role, ownerRole, next, nextRole = "✕", "blocked", "blocked", "no owner", "blocked"
 		case "on":
-			if len(v.NextMS) > 0 {
+			if s.idle() {
+				mark, role, next, nextRole = "○", "waiting", "waits", "waiting"
+			} else if len(v.NextMS) > 0 {
 				if zone := a.cron.cron.zones[v.Job.Schedule.s.Zone()]; zone != nil {
 					next = a.clock.timeIn(uint64(v.NextMS[0]), a.nowMS, zone)
 				}
@@ -350,7 +361,15 @@ func (a *boardApp) paintCronList(buffer *tui.Buffer, body tui.Rect) {
 	l.layout(title, width, uint16(min(int(body.Height), height)), inside-76)
 	status := "no jobs read"
 	if s.cron != nil {
-		status = fmt.Sprintf("%d jobs · %s", len(jobs), s.clockText(a.nowMS))
+		status = fmt.Sprintf("%d jobs · %s", len(jobs), s.clockText(a.nowMS, &a.clock))
+		if s.idle() {
+			if n := s.service.waiting; n != nil && *n > 0 {
+				status += " · " + waitingJobs(*n)
+			}
+			if s.service.startable() {
+				status += " · c starts the clock"
+			}
+		}
 	}
 	if s.failure != nil {
 		status += " · ! " + firstLine(*s.failure)

@@ -62,7 +62,7 @@ vi.mock('../src/bootstrap.js', () => ({
     await setup.discover();
     const owner = new Uint8Array(32);
     await verify('space', owner);
-    return { space: 'space', owner, pageIds: [], pages: setup.pages };
+    return { space: 'space', owner, pages: setup.pages };
   },
 }));
 vi.mock('../src/registration.js', async (original) => ({
@@ -130,7 +130,7 @@ vi.mock('../src/management.js', () => ({
     async snapshot(signal?: AbortSignal) {
       setup.snapshotSignals.push(signal);
       await setup.snapshotGate;
-      return { boot: { pages: setup.snapshotPages, pageIds: [] }, log: [] };
+      return { boot: { pages: setup.snapshotPages }, log: [] };
     }
   },
 }));

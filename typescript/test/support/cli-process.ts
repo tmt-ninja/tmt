@@ -273,7 +273,7 @@ const traceLimit = 128 * 1024;
 
 // Keep symbols and goroutine numbers only. Arguments, registers, source paths
 // and arbitrary stderr must never reach the diagnostic report.
-function goFrames(text: string, limit: number): string[] {
+export function goFrames(text: string, limit: number): string[] {
   const frames: string[] = [];
   const runtime: string[] = [];
   let goroutine = '';
@@ -290,11 +290,17 @@ function goFrames(text: string, limit: number): string[] {
     if (frame && frame[1].length <= 88) {
       // The signal can land on an idle runtime thread before the worker.
       const target = frame[1].startsWith('runtime.') ? runtime : frames;
-      if (target.length < limit) target.push(`g${goroutine} ${frame[1]}`);
+      target.push(`g${goroutine} ${frame[1]}`);
     }
-    if (frames.length === limit) break;
   }
-  return frames.concat(runtime).slice(0, limit);
+  // A deep stack is cut in the libraries, never in TMT's own frames: they say
+  // where the program stood, and SQLite alone can fill the whole budget (#8915).
+  const own = /^g\d+ (?:adapters\/storage|cli|invoke)\./;
+  let room = Math.max(limit - frames.filter((frame) => own.test(frame)).length, 0);
+  return frames
+    .filter((frame) => own.test(frame) || room-- > 0)
+    .concat(runtime)
+    .slice(0, limit);
 }
 
 // Separate from launcher control and CLI output. A nested Core's stderr may

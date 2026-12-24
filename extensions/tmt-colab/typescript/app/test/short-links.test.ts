@@ -1,6 +1,7 @@
 import { expect, it } from 'vite-plus/test';
 import {
   carriesThreadFragment,
+  listedPage,
   pageHandle,
   pageSelector,
   shortLocation,
@@ -12,15 +13,18 @@ import {
 } from '../src/short-links.js';
 import { FrozenAsk } from '../src/ask-intent.js';
 import { destination, selection } from './ask-fixtures.js';
-it('a historical Ask link becomes a chooser prefix after catalog growth', () => {
+it('a historical Ask link names no page for certain once another ID starts the same', () => {
   const page = '12345678-0000-4000-8000-000000000001';
-  const ids = [page];
-  const historical = shortPageId(page, ids);
+  const historical = shortPageId({ pageId: page });
   expect(historical).toBe('12345678');
-  ids.push('12345678-1000-4000-8000-000000000002');
-  expect(ids.filter((id) => id.startsWith(historical))).toEqual(ids);
-  expect(shortPageId(page, ids)).toBe('12345678-0');
-  expect(shortPageId(page, [])).toBe(page);
+  expect(listedPage([{ pageId: page }], historical)).toBe(page);
+  // The owner says how much of the ID is its own now. The other page may be a deleted one, which
+  // no list has, so the old link opens neither by itself.
+  const grown = { pageId: page, shortLength: 10 };
+  expect(listedPage([grown], historical)).toBeUndefined();
+  expect(shortPageId(grown)).toBe('12345678-0');
+  expect(listedPage([grown], '12345678-0')).toBe(page);
+  expect(listedPage([grown], page)).toBe(page);
   expect(shortPageUrl('http://127.0.0.1:1234', page, historical)).toBe(
     'http://127.0.0.1:1234/p/12345678',
   );
@@ -82,9 +86,12 @@ it('names a numbered page by its work number in every short link (#7677)', () =>
   expect(pageSelector('W-116')).toBe('W-116');
   expect(pageSelector('12345678')).toBe('12345678');
   expect(pageSelector('ABCDEF12')).toBeUndefined();
-  expect(pageHandle(page, [page], 'W-116')).toBe('W-116');
-  expect(pageHandle(page, [page], undefined)).toBe('12345678');
-  expect(pageHandle(page, [page], 'not a number')).toBe('12345678');
+  expect(pageHandle({ pageId: page, workNumber: 'W-116' })).toBe('W-116');
+  expect(pageHandle({ pageId: page })).toBe('12345678');
+  expect(pageHandle({ pageId: page, workNumber: 'not a number' })).toBe('12345678');
+  const listed = [{ pageId: page, workNumber: 'W-116' }];
+  expect(listedPage(listed, 'w-116')).toBe(page);
+  expect(listedPage(listed, 'W-11')).toBeUndefined();
   expect(shortLocation('W-7', true)).toBe('/colab/p/W-7');
   expect(() => shortLocation('w-7', true)).toThrow();
   expect(shortLocationPrefix('/colab/p/W-116', true)).toBe('W-116');

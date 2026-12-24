@@ -373,6 +373,7 @@ func (a *boardApp) renderBoardOverlays(buffer *tui.Buffer, body tui.Rect) {
 	}
 	a.renderMenu(buffer, body)
 	a.renderThemePicker(buffer, body)
+	a.renderCoreSettings(buffer, body)
 	if a.panels != nil {
 		a.panels.render(buffer, a.look, body)
 	}

@@ -54,7 +54,7 @@ export function startMounted(options: { session?: SharedSession } = {}) {
       mounted = next;
       publish({
         state: 'ready',
-        router: createAppRouter(next.transport, next.space, next.pageIds),
+        router: createAppRouter(next.transport, next.space, next.pages),
       });
     } catch (error) {
       // A device at its Remote session limit is refused with a reason a reload can clear.

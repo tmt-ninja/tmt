@@ -1575,9 +1575,6 @@ export async function mount(
           : projectState
             ? projectPages()
             : (listedPages ?? []),
-        ...(options.ticketReferences
-          ? { pageIds: [id(1), id(2)].map((pageId) => ({ pageId, deleted: false as const })) }
-          : {}),
       };
     },
     async page(pageId) {

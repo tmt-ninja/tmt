@@ -1018,7 +1018,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(errorCode(beforeApply)).toBe('ROOM_NOT_FOUND');
       expect(requestAttempts(fixture)).toEqual(beforeRequests);
       // The review opens on Create squad, so Enter applies what was reviewed.
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      // It creates something, so Enter within 700 ms of typed text does nothing (#8932).
+      // End types nothing and ends that wait; a person has read the review by then.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'End', 'Enter']);
       await fixture.waitForCapture(
         (screen) => /^[ ▌][▸▾] product {2}· 2/m.test(screen),
         shell.pane
@@ -2068,7 +2070,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['set-buffer', '-b', 'run-form', '--', 'echo run-form-ok']);
       fixture.tmux(['paste-buffer', '-p', '-r', '-d', '-b', 'run-form', '-t', shell.pane]);
       await fixture.waitForCapture((screen) => screen.includes('echo run-form-ok'), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      // Enter within 700 ms of text typed after `!` runs no command (#8932). End types
+      // nothing and ends that wait.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'End', 'Enter']);
       await fixture.waitForCapture((screen) => screen.includes('exited 0'), shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'K']);
 

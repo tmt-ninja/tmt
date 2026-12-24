@@ -75,7 +75,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	if failure != nil {
 		return fail(failure)
 	}
-	var moving *core.ProcessIncarnation
+	var moving *replacedAgent
 	if !elsewhere {
 		// move_session.rs:131-140 (run.rs:425): a same-pane switch refuses
 		// while the old runtime may live (check_process), whichever session

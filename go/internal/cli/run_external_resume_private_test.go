@@ -260,7 +260,12 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 	}
 	writeFile := func(name, body string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(world, name), []byte(body), 0o600); err != nil {
+		// The pane runner reads a command as soon as its file exists.
+		path := filepath.Join(world, name)
+		if err := os.WriteFile(path+".tmp", []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".tmp", path); err != nil {
 			t.Fatal(err)
 		}
 	}

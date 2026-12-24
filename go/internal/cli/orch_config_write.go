@@ -299,12 +299,23 @@ func orchPlanMutation(inv invocation) (orchestration.ConfigMutation, *output.Fai
 		mutation, err = orchestration.NewPlanSet(inv.operands[0], plan)
 	}
 	if problem != nil {
-		return nil, orchInputFailure(problem)
+		failure := orchInputFailure(problem)
+		if inv.path[2] == "set" && lacksPlanVersion(problem) {
+			failure.Message += " The file must say which version of the plan it replaces, so that nobody's later change is lost. " +
+				"The present plan with its id and revision: " + clistyle.ShellLine([]string{flavor.Binary, "orch", "plan", "show", inv.operands[0], "--json"})
+		}
+		return nil, failure
 	}
 	if err != nil {
 		return nil, bindingFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	return mutation, nil
+}
+
+// lacksPlanVersion tells whether a plan file was refused because it does not
+// say which plan, or which revision of it, it is about.
+func lacksPlanVersion(problem *core.RequestFailure) bool {
+	return problem.Input != nil && problem.Input.Reason == "missing" && (problem.Input.Field == "id" || problem.Input.Field == "revision")
 }
 
 // orchInputFailure presents a refusal with the plan field or file position it

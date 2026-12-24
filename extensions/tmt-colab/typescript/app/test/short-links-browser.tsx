@@ -58,16 +58,25 @@ export function mount(
       sharing: 'private',
       source: '<h1>Later content</h1>',
     });
-  const pageIds = pages.map((page, index) => ({
+  const known = pages.map((page, index) => ({
     pageId: page.id,
     deleted: deleted && index === 0,
   }));
+  // The two IDs part at their tenth character.
+  const shortLength = collision ? 10 : undefined;
   const transport = localTransport(
     'Colab',
     pages.filter((_page, index) => !deleted || index !== 0),
   );
   const spaceHome = transport.spaceHome;
-  transport.spaceHome = async () => ({ ...(await spaceHome()), pageIds });
+  transport.spaceHome = async () => {
+    const home = await spaceHome();
+    return { ...home, pages: home.pages.map((page) => ({ ...page, shortLength })) };
+  };
+  transport.namedPages = async (selector) => ({
+    pages: known.filter((page) => page.pageId.startsWith(selector)),
+    more: false,
+  });
   root = createRoot(host);
   // The router starts with no catalog, so a public path resolves against the freshly loaded one;
   // a fragment case starts from the catalog the real boot hands it, so an anchor can ride.
@@ -76,7 +85,7 @@ export function mount(
       router={createAppRouter(
         transport,
         publicPath || read ? space : undefined,
-        fragment === undefined ? [] : pageIds,
+        fragment === undefined ? [] : [{ pageId: pages[0]!.id, shortLength }],
       )}
     />,
   );

@@ -104,8 +104,11 @@ func (t moveTarget) builtinDriverRefusal(driver core.DriverName) *output.Failure
 	return nil
 }
 
+// ended are the rows of a plain resume that found the member's agent ended, or
+// nil for --move. A plain resume takes over only that agent's binding: an agent
+// that another command started since is never stopped.
 func (app application) runResumeMove(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
-	store ports.Store, selection identitySelection, target moveTarget, closeStore func() error, stdout, stderr io.Writer,
+	store ports.Store, selection identitySelection, target moveTarget, ended *core.ResumeSnapshot, closeStore func() error, stdout, stderr io.Writer,
 ) int {
 	var name string
 	if len(inv.operands) > 0 {
@@ -120,6 +123,23 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 		return fail(failure)
 	}
 	name = string(snapshot.Identity.Name)
+	checked := snapshot.PriorBinding
+	if ended != nil {
+		checked = ended.PriorBinding
+	}
+	// lost answers for a start that came first, else for the failure itself.
+	lost := func(failure *output.Failure) int {
+		if other := bindings.startedInstead(ctx, snapshot.Identity.ID, checked); other != nil {
+			if effect == effectOldStopped {
+				other.Message = "The old agent was stopped. " + other.Message
+			}
+			return app.refuseLaunch(stdout, stderr, other)
+		}
+		return fail(failure)
+	}
+	if ended != nil && (checked == nil || !sameMovedAttachment(snapshot.PriorBinding, *checked)) {
+		return lost(resumeConflict())
+	}
 	if failure := moveSelectFailure(snapshot); failure != nil {
 		return fail(failure)
 	}
@@ -140,14 +160,14 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	plan.closeStore = closeStore
 	moving, failure := app.moveBinding(ctx, bindings, store, target, *snapshot, &effect, nil)
 	if failure != nil {
-		return fail(failure)
+		return lost(failure)
 	}
 	// No old binding: the ordinary bind (run.rs:486-494).
 	unresumed := plan.binding
 	unresumed.resume, unresumed.moving = nil, moving
 	entry, failure := target.bind(ctx, unresumed)
 	if failure != nil {
-		return fail(resumeOutputFailure(failure))
+		return lost(resumeOutputFailure(failure))
 	}
 	if entry.binding == nil {
 		return fail(resumeConflict())
@@ -168,6 +188,9 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	plan.launchFailure = func(failure *output.Failure, spawned bool) *output.Failure {
 		if spawned {
 			return moveLaunchFailure(failure, name, effectLaunched)
+		}
+		if other := bindings.startedInstead(ctx, entry.identity.ID, entry.binding); other != nil {
+			return other
 		}
 		return moveLaunchFailure(failure, name, effectBoundHere)
 	}
@@ -199,7 +222,7 @@ func moveRefusal(code, reason string) *output.Failure {
 // no binding (an ordinary bind).
 func (app application) moveBinding(ctx context.Context, bindings bindingCLI, store ports.Store, target moveTarget,
 	captured core.ResumeSnapshot, effect *launchEffect, handoff func(core.Binding) *output.Failure,
-) (*core.ProcessIncarnation, *output.Failure) {
+) (*replacedAgent, *output.Failure) {
 	refreshed, failure := readResumeSnapshot(ctx, store, identitySelection{explicit: new(string(captured.Identity.ID))}, false)
 	if failure != nil {
 		return nil, failure
@@ -211,8 +234,13 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if old == nil {
 		return nil, bindings.unboundSessionRunning(ctx, refreshed)
 	}
+	if captured.PriorBinding == nil || !sameMovedAttachment(old, *captured.PriorBinding) {
+		return nil, moveRefusal("IDENTITY_CONFLICT", "The old binding changed before moving, so nothing was stopped.")
+	}
+	var starting *core.ProcessIncarnation
 	if old.Session.Runtime != nil {
-		if other := bindings.startedElsewhere(ctx, identitySelection{explicit: new(string(captured.Identity.ID))}); other != nil {
+		var other *output.Failure
+		if starting, other = bindings.startedElsewhere(ctx, identitySelection{explicit: new(string(captured.Identity.ID))}); other != nil {
 			return nil, other
 		}
 	}
@@ -255,7 +283,9 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if failure := requestMoveStop(ctx, bindings, store, *refreshed, source, target, server, destination); failure != nil {
 		return nil, failure
 	}
-	*effect = effectOldStopped
+	if source.alive {
+		*effect = effectOldStopped
+	}
 	after, failure := readResumeSnapshot(ctx, store, identitySelection{explicit: new(string(captured.Identity.ID))}, false)
 	if failure != nil {
 		return nil, failure
@@ -263,8 +293,7 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if !sameMovedAttachment(after.PriorBinding, *old) || !sameMovedSession(after, *refreshed) {
 		return nil, moveRefusal("IDENTITY_CONFLICT", "The old binding or remembered session changed after the stop.")
 	}
-	stopped := *old.Session.Runtime
-	return &stopped, nil
+	return &replacedAgent{agent: *old.Session.Runtime, starting: starting}, nil
 }
 
 // moveByHand refuses a stop that TMT cannot prove, and names the steps that a

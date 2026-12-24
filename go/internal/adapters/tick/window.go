@@ -1,6 +1,10 @@
 package tick
 
-import "github.com/tmt-ninja/tmt/go/internal/core"
+import (
+	"maps"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
 
 const minuteMillis int64 = 60_000
 
@@ -8,14 +12,19 @@ const minuteMillis int64 = 60_000
 // foreground clock starts at its current time, and a finite clock scans the
 // preceding minute on its first pass.
 type Window struct {
+	minute uint64
+	begun  bool
+	failed map[string]struct{}
+	// A round looks at each job once. One that a minute cut short goes on in the
+	// next pass with the jobs that it did not reach.
+	round int64 // when the current round began, or 0
+	last  int64 // the last pass
+	// looked is until when the times of each job were handled, and previous the
+	// same for a job that no round has reached yet.
+	looked   map[string]int64
 	previous int64
-	minute   uint64
-	begun    bool
-	failed   map[string]struct{}
-	// missedFrom is where the last clock left off, until each job was looked at
-	// once; 0 for none.
-	missedFrom int64
-	recovered  map[string]struct{}
+	// first is where the scan of a clock without a gap would begin.
+	first int64
 }
 
 func NewWindow(now uint64, foreground bool) (*Window, error) {
@@ -26,7 +35,7 @@ func NewWindow(now uint64, foreground bool) (*Window, error) {
 	if !foreground {
 		previous -= minuteMillis
 	}
-	return &Window{previous: previous}, nil
+	return &Window{previous: previous, first: previous, last: int64(now), looked: make(map[string]int64)}, nil
 }
 
 // BeginMinute admits jobs, Digest and capture together at most once for each
@@ -44,14 +53,33 @@ func (w *Window) BeginMinute(now uint64) bool {
 	return true
 }
 
-// Observe returns the exclusive lower slot boundary for a pass at now. A
-// backwards clock starts a fresh baseline. A stalled clock drops older slots.
-func (w *Window) Observe(now uint64) (int64, error) {
+// Observe begins a pass at now. A backwards clock starts a fresh baseline.
+func (w *Window) Observe(now uint64) error {
 	if now == 0 || !core.ValidJSSafeInteger(now) {
-		return 0, ErrInvalid
+		return ErrInvalid
 	}
-	through := int64(now)
-	after := min(through, max(w.previous, through-core.OrchJobObservationMs))
-	w.previous = through
-	return after, nil
+	at := int64(now)
+	if at < w.last {
+		clear(w.looked)
+		w.previous, w.round = at, 0
+	}
+	if w.last = at; w.round == 0 {
+		w.round = at
+	}
+	return nil
+}
+
+// from is the exclusive lower boundary for the times of a job. It is false when
+// this round already looked at the job.
+func (w *Window) from(id string) (int64, bool) {
+	if at, seen := w.looked[id]; seen {
+		return at, at < w.round
+	}
+	return w.previous, true
+}
+
+// endRound ends a round that reached every job.
+func (w *Window) endRound() {
+	maps.DeleteFunc(w.looked, func(_ string, at int64) bool { return at < w.round })
+	w.previous, w.round = w.round, 0
 }

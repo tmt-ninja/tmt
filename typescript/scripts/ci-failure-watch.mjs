@@ -140,6 +140,7 @@ function normalizeRun(run, repo) {
       'name',
       'event',
       'head_branch',
+      'head_sha',
       'status',
       'conclusion',
       'created_at',
@@ -220,6 +221,7 @@ export function observeRun(state, run, jobs, routing, now) {
       lastFailure: ended,
       count: (old?.count ?? 0) + 1,
       runUrl: run.html_url,
+      sha: run.head_sha,
       runId: run.id,
       attempt: run.run_attempt,
       pending: Boolean(old?.pending || notify),
@@ -306,7 +308,9 @@ export function formatNotification(group) {
         (a) =>
           `${clean(a.workflow, 80)} / ${noticeJobNames(a)
             .map((job) => clean(job, 2011))
-            .join(', ')} — ${a.runUrl}${a.issueUrl ? ` (${a.issueUrl})` : ''}`
+            .join(
+              ', '
+            )}${a.sha ? ` at ${clean(a.sha, 8)}` : ''} — ${a.runUrl}${a.issueUrl ? ` (${a.issueUrl})` : ''}`
       )
       .join('; ')
   );

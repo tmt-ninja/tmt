@@ -394,7 +394,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 			return err
 		}
 	}
-	caller, publisher := serve.EditCaller(c.core, c.stop.Load)
+	caller, publisher, _ := serve.EditCaller(c.core, c.stop.Load)
 	agent := os.Getenv("TMT_AGENT") != ""
 	var automatic, release []string
 	var findings []pagecheck.Finding

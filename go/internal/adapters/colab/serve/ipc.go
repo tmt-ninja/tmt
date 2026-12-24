@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -185,18 +186,16 @@ func (s *Server) removePageFiles(ctx context.Context, page string) string {
 	return "unknown"
 }
 
-// deletedPolicy reads a page's deletion from the owner's verified catalog.
+// deletedPolicy reads a page's deletion from the owner's verified log.
 func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.Policy, error) {
-	catalog, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	named, err := s.owner.Store.NamedPages(ctx, s.owner.Key, page)
 	if err != nil {
 		return objectchannel.Policy{}, err
 	}
-	for _, p := range catalog.All {
-		if p.ID == page {
-			return objectchannel.Policy{Space: s.Space(), Deleted: p.Deleted}, nil
-		}
+	if len(named.Pages) != 1 || named.Pages[0].ID != page {
+		return objectchannel.Policy{}, colabstore.ErrDenied
 	}
-	return objectchannel.Policy{}, colabstore.ErrDenied
+	return objectchannel.Policy{Space: s.Space(), Deleted: named.Pages[0].Deleted}, nil
 }
 
 func (s *Server) commitManagement(ctx context.Context, raw []byte, device string) (any, error) {
@@ -223,7 +222,8 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	if err != nil {
 		return nil, err
 	}
-	if m.Revision != catalog.Revision && !(m.Operation == "page.create" && m.Revision == "0" && catalog.Revision == "1") {
+	// A new page depends on nothing that another command changed meanwhile (#8997).
+	if m.Revision != catalog.Revision && m.Operation != "page.create" {
 		return nil, colabstore.ErrConflict
 	}
 	if m.Operation == "agent.create" {
@@ -451,6 +451,12 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	combine := false
+	defer func() {
+		if combine { // with the hub released
+			s.combineTails(ctx, m.PageID)
+		}
+	}()
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	if s.owner.Away.Has(m.PageID) && slices.ContainsFunc(m.Entries, func(e colabmodel.PublicationEntry) bool { return e.Namespace == "content" }) {
@@ -494,7 +500,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 			s.nameEdit(ctx, base, req.Agent)
 		}
 		s.announceUpdates(ctx, m, updates, base.Devices[s.local.ID], false)
-		s.combineTails(ctx, m.PageID)
+		combine = true
 	}
 	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
 }
@@ -632,37 +638,87 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 }
 
 // combineTails is best effort: the write is already durable, and the next
-// write tries again. Open pages are told which checkpoints it stored.
-func (s *Server) combineTails(ctx context.Context, page string) {
-	s.combineLocal(ctx, page)()
+// write tries again. The caller holds the write lock and not the hub: open
+// tabs wait for the commits only (#8993).
+func (s *Server) combineTails(ctx context.Context, id string) {
+	s.combineDue(ctx, id, func(store func() error, tell func()) error {
+		s.hub.Lock()
+		defer s.hub.Unlock()
+		if err := store(); err != nil {
+			return err
+		}
+		tell()
+		return nil
+	})
 }
 
-// combineLocal stores what is due and returns its announcement, for a caller
-// that announces its own write first.
-func (s *Server) combineLocal(ctx context.Context, id string) func() {
-	nothing := func() {}
-	v, err := s.owner.Read(ctx, id)
-	if err != nil {
-		return nothing
-	}
-	if len(v.DueTails(s.local)) == 0 {
-		s.rememberHTML(id, v)
-		return nothing
-	}
-	v, _, purged, err := s.purgeDeleted(ctx, v)
-	if err != nil {
-		return purged
-	}
-	var stored []colabstore.Envelope
-	_, _ = s.owner.CombineTails(ctx, v, s.local, v.DueTails(s.local), func(stream string, _ int, after *page.View) {
-		stored = append(stored, after.Cut(stream)...)
+// combineHeld is combineTails for a caller that holds the hub and tells open
+// tabs of its own write first. It returns the notices.
+func (s *Server) combineHeld(ctx context.Context, id string) func() {
+	var tells []func()
+	s.combineDue(ctx, id, func(store func() error, tell func()) error {
+		if err := store(); err != nil {
+			return err
+		}
+		tells = append(tells, tell)
+		return nil
 	})
 	return func() {
-		purged()
-		for _, cp := range stored {
-			s.notifyCheckpoint(ctx, cp)
+		for _, tell := range tells {
+			tell()
 		}
 	}
+}
+
+func (s *Server) combineDue(ctx context.Context, id string, commit commitCombined) {
+	v, err := s.owner.Read(ctx, id)
+	if err != nil {
+		return
+	}
+	due := func(v *page.View) []string { return v.DueTails(s.local) }
+	if len(due(v)) == 0 {
+		s.rememberHTML(id, v)
+		return
+	}
+	_ = s.combine(ctx, s.owner, v, id, time.Now(), due, commit)
+	// The next edit finds the combined page read.
+	_, _ = s.owner.Read(ctx, id)
+}
+
+// commitCombined takes the locks that its caller does not hold, stores one
+// prepared change, and tells open tabs of it.
+type commitCombined func(store func() error, tell func()) error
+
+// combine removes blocks past their retention, then combines the streams that
+// due names. It prepares each change before commit takes a lock.
+func (s *Server) combine(ctx context.Context, o *page.Owner, v *page.View, id string, now time.Time, due func(*page.View) []string, commit commitCombined) error {
+	purge, err := o.PreparePurge(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(now.UnixMilli()))
+	if err != nil && !errors.Is(err, colabstore.ErrCapacity) {
+		return err
+	}
+	if purge != nil {
+		if err := commit(func() error { return o.CommitPurge(ctx, purge) }, func() { s.announce(ctx, purge) }); err != nil {
+			return err
+		}
+		if v, err = o.Read(ctx, id); err != nil {
+			return err
+		}
+	}
+	// One device's changes that cannot be combined do not keep the others.
+	var failed error
+	for i, stream := range due(v) {
+		if i > 0 {
+			if v, err = o.Read(ctx, id); err != nil {
+				return err
+			}
+		}
+		compaction, err := o.PrepareCompact(ctx, v, s.local, stream)
+		if err == nil && compaction.Merged > 0 {
+			err = commit(func() error { return o.CommitCompact(ctx, compaction) }, func() { s.announceCheckpoints(ctx, id, stream) })
+		}
+		failed = cmp.Or(failed, err)
+	}
+	return failed
 }
 
 // purgeDeleted removes blocks deleted past their retention where the page

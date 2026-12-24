@@ -54,6 +54,25 @@ IDs are never reused. A removed case leaves a gap.
   and stops trying on its own. An unreadable image shows a reason and offers Retry.
   The tile never stays on "Opening".
 
+### QA-054 Reload Chat with a picture while the disk is busy
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Pair two browsers with one page. In the first, send a picture and a text file in Chat.
+  2. In the second, open Chat. Keep the disk of the computer that runs TMT busy, for example by
+     copying a large folder.
+  3. Reload the second browser and open Chat again. Do this 20 times. Each time also open the picture
+     and download both files.
+- **Expected:** The picture appears by itself after every reload. It never stays on "Opening…", and no
+  message says that it could not be opened. Both downloads equal the files that were sent.
+- **Reproduce:** `TestAGrantOutlastsAHeldSessionLock` in `go/internal/adapters/remote/objecthub` fails
+  on a version without the fix. By hand it is rare: 240 rounds on test machines did not show it.
+- **Verify:** 20 rounds out of 20 as expected.
+- **Automated by:** the same test. It holds the session for longer than one check waits, in one
+  process. The paired-device test in `acceptance/attachments.spec.ts` covers the reload in a browser.
+- **Origin:** #7859
+
 ### QA-004 Open a long page with many comments
 
 - **Kind:** performance
@@ -102,6 +121,24 @@ IDs are never reused. A removed case leaves a gap.
   4. In the open page, add a comment, and send a Chat message with an image.
 - **Expected:** The new block appears within a second, and the page never says that it is reconnecting.
   The comment and the message are sent the first time.
+
+### QA-055 Make pages and add blocks at the same moment
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Start Colab in a private store. Make eight pages at the same moment:
+     `for n in 1 2 3 4 5 6 7 8; do tmt colab page create --title "P$n" & done; wait`
+  2. Add eight paragraphs to one page at the same moment, with `tmt colab block insert`.
+  3. Stop Colab and do both again.
+- **Expected:** Every command succeeds. There are eight new pages each time, and each paragraph is on
+  the page once.
+- **Reproduce:** On a version without the fix, step 1 refuses seven of eight with `COLAB_DENIED`, step
+  2 some with `COLAB_STALE_BASE`, and step 3 most with "Colab is not running".
+- **Verify:** Three rounds out of three as expected.
+- **Automated by:** `TestCommandsAtTheSameMomentAllSucceed` in `go/internal/colabcmd`. It fails on
+  commit `fa24af41e2`.
+- **Origin:** #8997
 
 ### QA-008 Create a design system
 
@@ -468,6 +505,25 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Every draft matches the sentence exactly. Focus stays in Chat as the comments
   settle. Each typing interval has at most two long tasks over 50 ms.
 
+### QA-056 Keep a page open while Colab is upgraded
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page on two devices. On one, type in a paragraph for a minute, with short pauses, and
+     leave a Chat draft. On the other, open a comment and type in it without sending.
+  2. Upgrade Colab with `tmt upgrade` while both pages stay open. Type on during the upgrade.
+  3. Wait until `tmt colab ls` names no difference between the installed and the running release.
+- **Expected:** Colab moves to the new release by itself within about ten seconds. Neither page shows
+  "Preview stopped" or needs a reload, and both show every letter that was typed, once. The Chat
+  draft and the open comment are kept.
+- **Reproduce:** On a version without the fix, type in a page for 45 seconds, then restart
+  `tmt colab serve`. The page ends with "Preview stopped". With little typing it does not happen.
+- **Verify:** 3 upgrades out of 3 as expected.
+- **Automated by:** "a page with many changes stays open over a restart and keeps every typed text"
+  in `acceptance/connection-reconnect.spec.ts`. It restarts the serve and does not upgrade it.
+- **Origin:** #8716
+
 ## Sharing
 
 ### QA-039 Keep working when another owner tab enables a link
@@ -632,6 +688,27 @@ IDs are never reused. A removed case leaves a gap.
   3. Delete one page and make a page again.
 - **Expected:** Step 1 makes nothing, and each refusal says that the space holds at most 1,000 pages and
   that deleting pages makes room. Everything in step 2 works. Step 3 makes the page.
+
+### QA-053 Delete many pages, then go on working in the space
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a space of its own, make a page and copy its short link. Delete the page.
+  2. Make and delete pages until the space has had more than 4,000 of them (the test does this with
+     prepared rows). Keep the page list open in a browser meanwhile.
+  3. Make one more page in the browser and one with `tmt colab page create`.
+  4. Open the short link of step 1.
+- **Expected:** The list never shows a deleted page, also after the browser was offline while one was
+  deleted. Both new pages are made. The old link says "This page was deleted" and never opens
+  another page.
+- **Reproduce:** On a version without the fix, step 3 is refused with "This space can take no new
+  pages".
+- **Verify:** Steps 3 and 4 as expected, and the list opens as fast as in a space with no deleted
+  pages (`TestASpaceWithThousandsOfDeletedPagesStillTakesNewOnes` compares the size of the reply).
+- **Automated by:** that test, `TestAShortLinkOfADeletedPageNeverNamesAnotherPage`, and
+  `short-links.spec.ts`.
+- **Origin:** #8678
 
 ### QA-043 Open Colab again in Safari
 

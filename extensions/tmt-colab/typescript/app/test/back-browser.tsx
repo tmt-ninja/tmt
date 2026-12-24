@@ -41,7 +41,6 @@ export function mount(start: string, scope?: string) {
       ...(await spaceHome()),
       projects: ['design'],
       pages: snapshots.map(({ source: _source, ...summary }) => summary),
-      pageIds: pages.map((pageId) => ({ pageId, deleted: false })),
     };
   };
   loads = 0;

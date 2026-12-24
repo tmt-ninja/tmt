@@ -156,6 +156,22 @@ func (s *cronState) syncClock() {
 	}
 }
 
+// idle: jobs are on, but no clock runs them, so no page calls them ready.
+func (s *cronState) idle() bool {
+	return s.service != nil && !s.stale && (s.service.gone() || s.service.state == "unconfirmed" || s.service.state == "starting" || s.service.state == "stopped_by_user")
+}
+
+// idleText says why, for a page that lists jobs.
+func (s *cronState) idleText(now uint64, clock *frameClock) string {
+	switch s.service.state {
+	case "stopped_by_user":
+		return "clock stopped"
+	case "starting":
+		return "clock starting"
+	}
+	return s.service.goneText(now, clock)
+}
+
 // runsClock: an older Core leaves the clock to open boards. Until the first
 // read nothing is known, so nothing starts.
 func (s *cronState) runsClock() bool {
@@ -257,12 +273,20 @@ func (a *boardApp) projectTimers(room *string, title, query string) timersModel 
 	if stale {
 		note = "stale"
 	} else if count, ok := a.cron.counts.count(scope); ok {
-		note = fmt.Sprintf("%d on · %d paused", count.active, paused)
+		on := "on"
+		if a.cron.idle() {
+			on = "waiting"
+		}
+		note = fmt.Sprintf("%d %s · %d paused", count.active, on, paused)
 		if unassigned := int(count.total) - int(count.active) - paused; unassigned > 0 {
 			note += fmt.Sprintf(" · %d no owner", unassigned)
 		}
 	}
-	if !stale {
+	switch {
+	case stale:
+	case a.cron.idle():
+		note += " · " + a.cron.idleText(a.nowMS, &a.clock)
+	default:
 		switch cron.clock.kind {
 		case clockNone:
 			if a.cron.service.settling(a.nowMS) {

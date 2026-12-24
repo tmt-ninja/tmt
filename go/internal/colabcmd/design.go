@@ -97,7 +97,9 @@ func (c *command) designSystems(ctx context.Context, name string) (space *string
 		}
 		space = &catalog.Space
 		if name != "" {
-			direct, _ = resolvePage(catalog, name)
+			if id, err := resolvePage(ctx, o, name); err == nil {
+				direct = id
+			}
 		}
 		for _, p := range catalog.Pages {
 			if !slices.Contains(p.Projects, "tmt:design-system") {

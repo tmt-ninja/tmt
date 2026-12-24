@@ -27,7 +27,7 @@ func mayReturn(root home.Root, at Moment) bool {
 		return false
 	}
 	clock, err := Status(root, at.WallMs)
-	return err == nil && (record.EndedAtMs != nil || clock.Holder != nil)
+	return err == nil && (record.EndedAtMs != nil || clock.Holder != nil || clock.Damaged)
 }
 
 // Watch looks after the clock until ctx ends: a long-lived process of the user

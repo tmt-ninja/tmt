@@ -20,6 +20,8 @@ const (
 	// startReport is how long a requested start waits for the clock's report.
 	// A hung clock ends first.
 	startReport = 10 * time.Second
+	// startTurn is how long it waits for a stopped clock to finish its work.
+	startTurn = backgroundGrace + 5*time.Second
 	// systemPath follows the installation's own folder when no person's PATH is
 	// recorded.
 	systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -74,7 +76,7 @@ func (s Starter) spawn(root home.Root, now uint64) error {
 func MayStart(root home.Root, at Moment) bool {
 	now := at.WallMs
 	record, err := ReadService(root)
-	if err != nil || record.StoppedAtMs != nil || record.attempted(now, serviceStartEvery) {
+	if err != nil || record.StoppedAtMs != nil || record.tooSoon(now) {
 		return false
 	}
 	clock, err := Status(root, now)
@@ -110,12 +112,26 @@ func (s Starter) Request(root home.Root, now uint64) error {
 	if err != nil {
 		return err
 	}
-	begun, err := BeginRequestedStart(root, mode, now)
-	if err != nil || !begun {
-		return err
-	}
-	if err := s.spawn(root, now); err != nil {
-		return err
+	began := time.Now()
+	for {
+		at := now + uint64(time.Since(began).Milliseconds())
+		begun, err := BeginRequestedStart(root, mode, at)
+		if err != nil {
+			return err
+		}
+		if begun {
+			if err := s.spawn(root, at); err != nil {
+				return err
+			}
+			break
+		}
+		if wait, err := ending(root, at); err != nil || !wait {
+			return err
+		}
+		if time.Since(began) >= startTurn {
+			return errClockEnding
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	for deadline := time.Now().Add(startReport); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
 		record, err := ReadService(root)
@@ -128,6 +144,8 @@ func (s Starter) Request(root home.Root, now uint64) error {
 	}
 	return nil
 }
+
+var errClockEnding = errors.New("The stop was taken back, but no new clock was started yet, because the stopped one still finishes its last work. Run `" + flavor.Binary + " service start` again in a minute.")
 
 // ErrServiceSandboxed refuses a start from a provider's sandbox.
 var ErrServiceSandboxed = errors.New("The background clock was not started, because this command runs in a provider's sandbox, where the clock could not work. Run `" + flavor.Binary + " service start` in your own terminal.")

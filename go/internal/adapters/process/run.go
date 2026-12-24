@@ -4,6 +4,7 @@ package process
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,9 @@ import (
 // Runner executes bounded foreground captures in invocation-owned groups.
 type Runner struct {
 	underSupervisor bool
+	// ReapWait is how long a killed child may take to end before its cleanup
+	// counts as unconfirmed; 0 is one second.
+	ReapWait time.Duration
 }
 
 // SupervisedProbes keeps bounded leaf probes inside a worker's outer owned
@@ -300,7 +304,7 @@ func (r Runner) stop(child *os.Process, cause error) error {
 	} else {
 		signalErr = sys.KillChildGroup(pid)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(r.ReapWait, time.Second))
 	defer cancel()
 	_, waitErr := sys.WaitChild(ctx, child)
 	if errors.Is(waitErr, context.DeadlineExceeded) {

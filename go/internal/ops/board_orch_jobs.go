@@ -287,6 +287,17 @@ type cronJobRows struct {
 	approvalOff bool
 }
 
+// count is the one count of jobs in a state, for every page.
+func (r *cronJobRows) count(state cronJobState) int {
+	n := 0
+	for _, row := range r.rows {
+		if row.state == state {
+			n++
+		}
+	}
+	return n
+}
+
 // readCronJobRows lists every job through Core's public API, in pages. An
 // older Core without the view refuses it: nil, not an error.
 func readCronJobRows(api func(operation string, input any) (any, *SquadError)) (*cronJobRows, string) {

@@ -139,8 +139,11 @@ export function createBuildWatch(
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    async check(): Promise<boolean> {
-      if (stale || older || checking || sources.now() - last < CHECK_INTERVAL_MS) return stale;
+    /** `unread` is a reply this build cannot read, the sign of an upgrade: it does not wait out the
+     * interval, so the reader is told to reload at once. */
+    async check(unread = false): Promise<boolean> {
+      if (stale || older || checking || (!unread && sources.now() - last < CHECK_INTERVAL_MS))
+        return stale;
       checking = true;
       last = sources.now();
       try {

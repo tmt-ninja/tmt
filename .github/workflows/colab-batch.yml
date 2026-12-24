@@ -1,7 +1,7 @@
 name: Colab batch run
 
-# Main runs the full Colab suite once per batch of merges (#8829). main's CI is the debounce: a new
-# push cancels it (ci.yml), so its finishing means main was quiet. Runs trusted main code only.
+# Main runs the full Colab suite once per batch of merges (#8829). main's CI is the debounce: main is
+# quiet when the newest push run has finished and is the head's. Runs trusted main code only.
 on:
   workflow_run:
     workflows: [CI, Colab browser verification]

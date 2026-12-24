@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
+	"net"
 	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
@@ -66,6 +70,40 @@ func readLocal(ctx context.Context, root, exe, about string, read func(*page.Own
 	}})
 }
 
+// WriteWait bounds how long a command waits for others that write at the same
+// moment.
+const WriteWait = 20 * time.Second
+
+// openToWrite opens the space for one command. It returns ErrAlreadyServing
+// when a serve answers, which then does the write. Without a serve another
+// command holds the space for a moment only, so this one waits for it.
+func openToWrite(ctx context.Context, root, exe string) (*Server, error) {
+	for start := time.Now(); ; {
+		s, err := openOwner(ctx, root, exe, false)
+		if !errors.Is(err, colabstore.ErrAlreadyServing) || time.Since(start) > WriteWait {
+			return s, err
+		}
+		if conn, e := net.DialTimeout("unix", filepath.Join(root, "colab", "door.sock"), time.Second); e == nil {
+			conn.Close()
+			return nil, err
+		}
+		if e := Pause(ctx); e != nil {
+			return nil, e
+		}
+	}
+}
+
+// Pause is a short wait before a command tries again. It differs each time, so
+// commands that met once do not meet again.
+func Pause(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(20*time.Millisecond + rand.N(100*time.Millisecond)):
+		return nil
+	}
+}
+
 // Manage selects the writer once. In particular an uncertain IPC outcome
 // never triggers a second submission under the local lock.
 func Manage(ctx context.Context, root, exe string, m Management) (string, []byte, error) {
@@ -75,7 +113,7 @@ func Manage(ctx context.Context, root, exe string, m Management) (string, []byte
 // ManageWithAssets supplies packaged templates only to the offline owner.
 // A running server admits creations against its own embedded assets.
 func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree fs.FS) (string, []byte, error) {
-	s, err := openOwner(ctx, root, exe, false)
+	s, err := openToWrite(ctx, root, exe)
 	if s != nil && tree != nil {
 		s.app = &App{embedded: tree}
 	}
@@ -188,12 +226,16 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 				return "", nil, pageowner.ErrShared
 			case spaceFull:
 				return "", nil, colabstore.ErrSpaceFull
-			case spaceUsedUp:
-				return "", nil, colabstore.ErrSpaceUsedUp
 			case "STOPPED":
 				return "", nil, colabstore.ErrUnsigned
 			case "CAPACITY":
 				return "", nil, colabstore.ErrCapacity
+			case "CONFLICT":
+				return "", nil, colabstore.ErrConflict
+			case "INVALID":
+				return "", nil, colabstore.ErrInvalid
+			case "UNAVAILABLE":
+				return "", nil, ErrUnavailable
 			}
 		}
 		return "", nil, colabstore.ErrDenied
@@ -244,7 +286,7 @@ func EditAs(ctx context.Context, root, exe, id, operation string, agent func() s
 // snapshot and signature before publication, then broadcasts the commit. A nil
 // publication leaves the page unchanged.
 func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner, *page.View, page.Writer) (*page.Publication, error)) (*colabstore.Outcome, error) {
-	s, err := openOwner(ctx, root, exe, false)
+	s, err := openToWrite(ctx, root, exe)
 	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
 		return nil, err
 	}

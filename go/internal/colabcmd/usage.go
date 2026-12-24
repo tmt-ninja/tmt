@@ -17,7 +17,7 @@ agents sync
 spaces
 open [PAGE] [--block BLOCK] [--open | --no-open]
 ls [--project NAME] [--state todo|in-progress|done] [--expiring] [--archived] [--work --json]
-ls --deleted --json
+ls --deleted --json [--after <revision>]
 show PAGE [--json]
 page ls [--project NAME] [--state todo|in-progress|done] [--expiring] [--archived] [--work --json]
 page show PAGE [--json]

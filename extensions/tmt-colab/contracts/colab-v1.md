@@ -1185,7 +1185,7 @@ document. The following roots are exhaustive:
 bytes without control characters. It is a publisher-asserted display-only label,
 never an identity binding, agent ID or publication authority. CLI page create/write
 captures it best-effort through the fixed public `identity show --json` command via
-`tmt_invoke` and the invoking TMT executable (one-second deadline, 64 KiB output
+`tmt_invoke` and the invoking TMT executable (five-second deadline, 64 KiB output
 cap). Unknown/unbound callers, invalid output and invocation failures produce no
 label; an unknown CLI writer removes the previous label. Browser Save carries no
 CLI label and so removes it the same way. Content folding and epoch baselines preserve it in the
@@ -2479,7 +2479,9 @@ it. The tail of each owner device is due from 50 changes or 1 MiB, and all of th
 changes or 2 MiB, whether the page's history is shared or not; another device's tail is combined by an
 [owner fold](#owner-fold-3983). Writing without a pause, from any number of owner devices, therefore
 does not fill the page's limit of recent changes. A write that still meets that limit, of whatever
-kind, has every owner device's tail combined once and goes on. The serve also cleans idle pages, one page a minute at most and
+kind, has every owner device's tail combined once and goes on. Combining keeps other writes waiting
+until it is done, but open tabs only while each combined tail is stored; an HTML save in the browser
+keeps both waiting, since its receipt comes after. The serve also cleans idle pages, one page a minute at most and
 without requiring an object channel. A page is idle after five minutes with no write, or after an hour while it holds an
 unreleased edit lock. The visit reads the page and prepares its changes on a decoder of its own with
 no lock held. The serving path's locks cover only each commit, whose equality guard and publication
@@ -3933,10 +3935,11 @@ normalized steps as granular Yjs edits and refuses a projection that differs fro
 A batch carries no revision: ops address blocks by ID and merge into the current page, so two
 writers' batches converge without a fence the caller supplies. The commit still rechecks the base
 its preparation froze: a page that moved between the two refuses `COLAB_STALE_BASE` and writes
-nothing. `tmt colab block` then prepares the same ops again from a fresh snapshot, at most 3 more
-times, as `page patch` does, and only after that confirmed refusal. An outcome in doubt is never
+nothing. `tmt colab block` then prepares the same ops again from a fresh snapshot, after a short
+random pause and for at most 20 seconds, and only after that confirmed refusal, so agents that write
+to one page at the same moment all succeed. An outcome in doubt is never
 retried, and the refusal of the last attempt is the command's. The browser sends a batch refused
-that way again as a new batch, the same number of times and inside its turn: a later batch of the
+that way again as a new batch, at most 3 more times and inside its turn: a later batch of the
 same tab waits until it settles, so a retry never lands behind a newer one. A batch that adds files
 keeps its own recovery. After the last refusal the page says the change was not saved and offers
 Retry; a batch whose outcome is in doubt is said to be, with no Retry.
@@ -5904,7 +5907,8 @@ sends the missing tail under the existing rules.
 
 If the retained state is incompatible, incomplete or over the cursor bound, the
 tab discards it and opens with empty cursors. If a resume attempt cannot prove
-its baseline or receives `RESYNC_REQUIRED` for its position, the tab discards
+its baseline, receives `RESYNC_REQUIRED` for its position or receives a valid
+checkpoint of updates the retained fold already applied, the tab discards
 that state and tries full catch-up with empty cursors at most once for that
 reconnect. A typed unreachable error during offline session replacement MAY leave the fold
 inert until a fresh admission succeeds. An admission refusal or revocation MUST
@@ -6068,9 +6072,11 @@ Session returns exactly `{deviceId, publicKey, grantRevision, name}`; revision
 is decimal text. It works before Colab extension-key registration and forwards
 no credential. Pages returns exactly `{spaceId, ownerKey, revision, projects, pages, pageIds}`;
 `projects` is the space's [project names](#projects-3747), sorted by code point;
-`pageIds` is sorted, at most 4,000 entries ([Page limit](#page-limit-8658)), each exactly `{pageId, deleted}`. It includes
-the existing retained deleted-page IDs solely to prevent historical prefixes rebinding;
-no title/content of deleted pages is exposed. Its non-deleted IDs exactly match `pages`.
+`pages` names no deleted page. A row carries `shortLength`, 9 to 36, when the first 8 characters of
+its ID do not name it alone among all pages the space has had, deleted ones included; that many do.
+`pageIds` repeats the IDs of `pages`, in ID order, each exactly `{pageId, deleted: false}`. Only an app
+loaded before #8678 uses it: it refuses a list without it, and its reader would then see an error
+in place of the notice to reload. It goes once no release before #8678 is upgraded from.
 Browser discovery caps the complete serialized metadata response at 2 MiB.
 
 ### Live page list
@@ -6642,9 +6648,10 @@ Previously copied aliases can become ambiguous when another page is created; the
 choose an arbitrary match.
 
 After admission, the parent resolves 8–36 canonical lowercase UUID-prefix characters
-against the complete verified metadata catalog, without decoding Yjs. A unique live match
+against the page list, and what that cannot tell against the owner's lookup of every ID
+([Page limit](#page-limit-8658)), without decoding Yjs. A unique live match
 opens the internal full-page route while retaining the short public path. Ambiguous aliases
-show every matching page as a plain link row; missing or malformed aliases show the existing
+show the matching pages, at most 20, as plain link rows; missing or malformed aliases show the existing
 unavailable-page view. A sole deleted match shows "This page was deleted"; deleted chooser
 rows are disabled and have no title. Choosing a live row emits its shortest unique public
 alias. Display title hints and thread, reading and anchor fragments confer no authority. Unexpected fragments
@@ -6861,7 +6868,7 @@ Sync rechecks live subscriptions after the callback before sending queued data.
 Success is JSON `{operationId, membershipHead:{revision, statementHash}}`, using the
 operation's committed head even after later mutations. Clients refresh and verify
 the owner log/wraps through bounded catchup; this reply is not authority. Errors are
-400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/STOPPED/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN/COLAB_SPACE_FULL/COLAB_SPACE_USED_UP and 503 CAPACITY/UNAVAILABLE.
+400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/STOPPED/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN/COLAB_SPACE_FULL and 503 CAPACITY/UNAVAILABLE.
 `STOPPED` answers a link removal or replacement that is in force and whose statement did not
 follow yet ([Ending access](#ending-access)); no replacement was made. The browser takes it as an
 unknown outcome and offers the same request again. That goes on from there, or answers the changed
@@ -7173,11 +7180,20 @@ page checks this in the transaction that makes it, before anything is written: 4
 `COLAB_SPACE_FULL` from the CLI. A `subpage.createBatch` counts all the pages it still has to make
 first and is refused whole.
 
-A deleted page keeps its row, so that its short link never names another page. One list therefore
-reads up to 4,000 page IDs, deleted ones included. A page that would pass that is refused the same way
-with `COLAB_SPACE_USED_UP`, also when the space is full; deleting pages makes no room for it. A space that an earlier version let
-past 1,000 pages still lists, opens, archives, deletes, exports and backs up its pages. It takes new
-pages once it is under the limit.
+However many pages were deleted before, the space takes new ones up to that limit. A deleted page
+keeps its ID, so that its short link never names another page: the list reads that ID and nothing
+else of it, and does not send it.
+
+`GET /api/pages/named/<selector>`, owner-only like the list, answers what a selector names: the start
+of a page ID, at least 8 characters, or a work number. The answer is exactly `{pages, more}`: at most
+20 entries `{pageId, deleted}` in ID order, and whether there are more. It carries no title. A selector
+that is neither, or that names no page, gets an empty `pages`. The
+browser opens a listed page by itself only when the selector is at least as long as that page's
+`shortLength` (else 8), or is its work number, and asks here otherwise. The CLI resolves every page
+operand the same way. `tmt colab ls --deleted` lists the deleted pages in parts.
+
+A space that an earlier version let past 1,000 pages still lists, opens, archives, deletes, exports
+and backs up its pages. It takes new pages once it is under the limit.
 
 ### Local management CLI (#1307)
 
@@ -7192,7 +7208,7 @@ Command names precede operands, following the shared CLI style audit (the lead's
 
 ```text
 ls [--archived] [--expiring]
-ls --deleted --json
+ls --deleted --json [--after <revision>]
 show <page>
 share mode <page> <private|link|public>
 share link list <page>
@@ -7213,7 +7229,8 @@ project delete <name>
 
 `ls --deleted --json` (#6739) lists every `page.delete` in the verified owner log, in log order, as
 `{pageId, revision}` (the statement's own revision), plus the log's `membershipHead` and `spaceId`. A
-delete statement carries no time, device or title. Since store schema 29 the owner records each delete
+delete statement carries no time, device or title. One answer has at most 1,000 of them; when there are
+more it carries `next`, the revision to pass as `--after` for the next part. Since store schema 29 the owner records each delete
 in its own transaction, owner-locally (never a statement, never synced or exported), and the row adds
 `deletedAt` (the owner's clock, ms) and `by`: `{kind:"device", id}` for a browser's verified sender
 device, or `{kind:"cli", id}` for a local command, `id` being the TMT caller it ran as (the same source
@@ -7917,7 +7934,7 @@ The cache holds each page's _own_ work (its manual state and direct sub-pages); 
 never cached, because a page's progress changes when a sub-page's state does.
 `summary` is at most `{comments:4294967295, waiting, needsYou:350, author:128 bytes, work:{counts
 to 256}, parent}` per page (the author escapes to at most 256 bytes on the wire), so a full space of
-1,000 pages with the longest labels measures 1,005,197 bytes before titles and revision pairs.
+1,000 pages with the longest labels measures 1,022,197 bytes before titles and revision pairs.
 The browser boundary test also checks the 2 MiB discovery cap with revision pairs.
 The owner adds titles only while the encoded reply fits.
 
@@ -8269,7 +8286,9 @@ operation authority. Private material stays in Keyring.
 After preparation releases the read snapshot, the caller tries the serve lifecycle
 lock. Holding it selects the offline existing-state writer: `page::commit_publication`,
 then a best-effort combine of this device's own tail. A held lock selects the running
-serve through the existing owned 0600 Unix socket. One device transaction checks the
+serve through the existing owned 0600 Unix socket. When no serve answers there, another command holds
+the lock for its own write, and this one waits for it, at most 20 seconds. A creation follows the same
+rule, and it is not refused for what else changed in the space since the command read it. One device transaction checks the
 pinned chain and the frozen base/head/epoch/positions, then commits the device chain,
 every signed encrypted append of the batch and the scoped terminal outcome together, or
 records a terminal rejection and no content; a commit never splits a batch. Exact frozen
@@ -8574,11 +8593,12 @@ lock, and neither does an insert into an empty page. Removing an attachment need
 The check reads the same view the change is prepared from, again on each stale retry, so a lock that
 went away meanwhile refuses the change.
 
-| Code                      | When                                                                                                                                                        | Written                   |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `COLAB_LOCK_REQUIRED`     | A needed block is not locked by the caller. The message ends with the exact `block lock` command, which names every block of the change and repeats `--as`. | Nothing; locks held stay. |
-| `COLAB_REGION_LOCKED`     | `block lock` names a block, or one inside or around it, that another live holder has locked.                                                                | Nothing.                  |
-| `COLAB_IDENTITY_REQUIRED` | The agent has no identity. `--as NAME` names a saved identity for one command.                                                                              | Nothing.                  |
+| Code                        | When                                                                                                                                                        | Written                   |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `COLAB_LOCK_REQUIRED`       | A needed block is not locked by the caller. The message ends with the exact `block lock` command, which names every block of the change and repeats `--as`. | Nothing; locks held stay. |
+| `COLAB_REGION_LOCKED`       | `block lock` names a block, or one inside or around it, that another live holder has locked.                                                                | Nothing.                  |
+| `COLAB_IDENTITY_REQUIRED`   | The agent has no identity. `--as NAME` names a saved identity for one command.                                                                              | Nothing.                  |
+| `COLAB_IDENTITY_UNVERIFIED` | The agent could not be checked in time, or the check failed. The same command can be run again.                                                             | Nothing.                  |
 
 A successful change releases every lock its caller held on the page, in the follow-up publication and with
 the `lockRelease` receipt that `page patch` has. A failed change keeps them. There is no automatic lock:

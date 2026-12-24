@@ -43,7 +43,7 @@ func TestOwnerReadVectors(t *testing.T) {
 	if err := json.Unmarshal(data, &v); err != nil || len(v.Cases) == 0 || len(v.Forbidden) == 0 {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(v.Bounds, map[string]int64{"waitMs": readWait.Milliseconds(), "freshMs": readFresh.Milliseconds(), "subprocessStdoutBytes": commandBytes, "digestBytes": digestBytes, "limitsBytes": limitsBytes}) || strings.Join(v.Reasons, ",") != "not_installed,core_unavailable,timeout,read_failed,too_large,not_sampled" {
+	if !reflect.DeepEqual(v.Bounds, map[string]int64{"waitMs": readWait.Milliseconds(), "freshMs": readFresh.Milliseconds(), "subprocessStdoutBytes": commandBytes, "digestBytes": digestBytes, "limitsBytes": limitsBytes, "configBytes": configBytes}) || strings.Join(v.Reasons, ",") != "not_installed,core_unavailable,timeout,read_failed,too_large,not_sampled" {
 		t.Fatal(v.Bounds, v.Reasons)
 	}
 	for _, row := range v.Cases {
@@ -149,7 +149,7 @@ func TestReadSingleFlightFreshFailuresAndKeyIsolation(t *testing.T) {
 	r.body(t.Context(), readTarget{})
 	for _, since := range []string{"24h", "7d", "30d"} {
 		for _, interval := range []string{"", "2m", "5m", "10m", "15m"} {
-			key := readTarget{since, interval}
+			key := readTarget{since: since, interval: interval}
 			if interval != "" && strings.Join(key.args(), " ") != "digest decisions --report --since "+since+" --recompute "+interval+" --json" {
 				t.Error(key)
 			}
@@ -281,7 +281,7 @@ func TestDisabledAndUnknownReadsNeverReachCore(t *testing.T) {
 	exchange(t, d, request(d, "GET", prefix+"/x/-/shell", ownerCookie, ""), 200)
 }
 func TestWrongVersionRangeOrSimulationShapeNeverReturnsOK(t *testing.T) {
-	simulation := readTarget{"7d", "5m"}
+	simulation := readTarget{since: "7d", interval: "5m"}
 	const valid = `{"version":1,"since":"7d","members":[],"total":{},"recompute":{"intervalMs":300000,"estimate":true}}`
 	for _, bad := range [][2]string{{"1,", "2,"}, {"7d", "24h"}, {"[]", "null"}, {"{}", "[]"}, {"300000", "120000"}, {"true", "false"}, {"estimate", "other"}} {
 		b := simulation.answer(&invoke.Output{Stdout: []byte(strings.Replace(valid, bad[0], bad[1], 1))})

@@ -173,11 +173,16 @@ func (a *boardApp) paintRoutingMetrics(b *tui.Buffer, r tui.Rect) {
 						}
 					}
 					jobs.value = fmt.Sprintf("%d ready", jobs.part)
-					if next != nil {
+					if a.cron.idle() && jobs.part > 0 {
+						jobs.value, jobs.role = fmt.Sprintf("%d waiting", jobs.part), clistyle.RoleWaiting
+					}
+					if a.cron.idle() && jobs.part > 0 {
+						jobs.detail = capitalize(a.cron.idleText(a.nowMS, &a.clock))
+					} else if next != nil {
 						jobs.detail = "Next " + snap.shortTime(*next)
 					}
 					if jobs.total > 0 && next == nil {
-						jobs.detail = a.orch.jobNote(j)
+						jobs.detail = a.jobNote(j)
 					}
 				}
 				tiles = append(tiles, jobs)

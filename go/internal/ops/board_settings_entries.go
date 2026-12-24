@@ -42,6 +42,7 @@ func (a *boardApp) workspaceSettingEntries() []workspaceSetting {
 		return "✓ On"
 	}
 	entries := []workspaceSetting{
+		{"tmt", coreSettingsTitle, "Name, messages, agents", "Your name, messages, agents and the saved workspace"},
 		{"layout", "Layout", workspaceLayouts[pref.Layout], "Place Talk beside or below the agent list"},
 		{"motion", "Motion", toggle(pref.MotionOff), "Animate the board without changing its layout"},
 		{"live", "Live board", toggle(pref.LiveBoardOff), "Show usage, Flow and Reminders"},
@@ -74,7 +75,7 @@ func (a *boardApp) workspaceSettingEntries() []workspaceSetting {
 }
 
 var workspaceSettingsTemplate = sync.OnceValue(func() *tui.SurfaceTemplate[struct{}] {
-	const markup = `<tmt-view version="1"><tmt-modal id="settings" title="Settings" placement="center" class="w-64 h-16"><tmt-scroll id="body"><tmt-list id="choices" bind="$.rows" empty="Loading workspace…"><tmt-row class="grid grid-cols-[1_19_1fr] gap-x-1"><tmt-text bind="row.cursor"/><tmt-text bind="row.label" token="text" class="truncate"/><tmt-text bind="row.value" token="muted" class="truncate-middle"/></tmt-row></tmt-list></tmt-scroll><tmt-text slot="status" token="dim" bind="$.status" wrap="true"/><tmt-text slot="footer" token="muted" bind="$.footer"/></tmt-modal></tmt-view>`
+	const markup = `<tmt-view version="1"><tmt-modal id="settings" title="Settings" placement="center" class="w-64 h-17"><tmt-scroll id="body"><tmt-list id="choices" bind="$.rows" empty="Loading workspace…"><tmt-row class="grid grid-cols-[1_19_1fr] gap-x-1"><tmt-text bind="row.cursor"/><tmt-text bind="row.label" token="text" class="truncate"/><tmt-text bind="row.value" token="muted" class="truncate-middle"/></tmt-row></tmt-list></tmt-scroll><tmt-text slot="status" token="dim" bind="$.status" wrap="true"/><tmt-text slot="footer" token="muted" bind="$.footer"/></tmt-modal></tmt-view>`
 	return compilePicker(helpFile, markup, pickerSchema([]string{"cursor", "label", "value"}, nil))
 })
 

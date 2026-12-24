@@ -1,6 +1,7 @@
 /** Stateless DOM pieces shared by TMT Settings sections. */
 import { browserUiClasses } from '@tmt/browser-ui/static';
 import { createIcon } from '@tmt/browser-ui/glyph';
+import { notAvailable } from './not-available.js';
 import type { SettingsIcon } from './tmt-settings-copy.js';
 
 export function element<K extends keyof HTMLElementTagNameMap>(
@@ -48,7 +49,9 @@ export function settingsNotice(
     createIcon(tone === 'waiting' ? 'triangle-alert' : 'terminal'),
     element('span', undefined, title),
   );
-  warning.append(lead, element('p', undefined, description));
+  const line = element('p');
+  notAvailable(line, description);
+  warning.append(lead, line);
   return warning;
 }
 

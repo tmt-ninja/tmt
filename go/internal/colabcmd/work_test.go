@@ -358,6 +358,12 @@ echo '{"identity":{"name":"second-caller"}}'
 	if again["pageId"] != id || again["storage"] != "pending" || fmt.Sprint(again["membershipHead"]) != fmt.Sprint(out["membershipHead"]) {
 		t.Fatal("repeated delete", again, out)
 	}
+	if got := run("ls", "--deleted", "--after", row["revision"].(string))["deleted"].([]any); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if err := c.local(t.Context(), []string{"ls", "--deleted", "--after", "x"}); !errors.Is(err, errInputInvalid) {
+		t.Fatal(err)
+	}
 	if got := run("list", "--deleted"); fmt.Sprint(got) != fmt.Sprint(list) {
 		t.Fatal("replay changed audit", got)
 	}

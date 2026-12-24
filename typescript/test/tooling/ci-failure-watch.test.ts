@@ -401,6 +401,14 @@ describe('notification and crash boundaries', () => {
     expect(notificationGroups(state, now)).toEqual([]);
     expect(notificationGroups(state, now + 3600_000)).toHaveLength(1);
   });
+  it('names the commit of a red main run behind the head (#9007)', () => {
+    const state = newWatchState(now);
+    const behind = run({ event: 'push', head_branch: 'main', head_sha: 'a'.repeat(40) });
+    observeRun(state, behind, jobs, routing, now);
+    const alerts = Object.values(state.alerts);
+    expect(alerts[0].sha).toBe(behind.head_sha);
+    expect(formatNotification(alerts)).toContain(`at aaaaaaaa — ${behind.html_url}`);
+  });
   it('links an existing searched issue in the notification', () => {
     const state = newWatchState(now);
     const e = effects();

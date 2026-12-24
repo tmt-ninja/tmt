@@ -8,6 +8,7 @@ import {
   UPDATE_ENVELOPE_BYTES,
   type ObjectEntry,
 } from '../src/objects.js';
+import { ResumeRejected } from '../src/connection-state.js';
 import { Frames } from '../src/frames.js';
 import type { Admission } from '../src/admission.js';
 const v = JSON.parse(
@@ -474,6 +475,47 @@ it('paired checkpoints bind one prefix and preserve the cross-namespace tail cha
     ['own', '5'],
   ]);
   objects.finish();
+});
+it('a resumed view gives way to a checkpoint of updates it had applied one by one (#8716)', async () => {
+  const f = await fixture(),
+    stream = f.context.authorDevice,
+    before = new Objects(f.admission),
+    update = await f.seal(),
+    checkpoint = async (
+      streamSeq: string,
+      prevHash: Uint8Array,
+      namespace: 'content' | 'own' = 'own',
+    ) =>
+      f.entry(await f.seal({ ...f.context, kind: 'checkpoint', namespace, streamSeq, prevHash }));
+  await before.admit(stream, await f.entry(update));
+  // The serve combined the stream and restarted. The tab names its content position, so the
+  // serve sends the one checkpoint of a namespace the tab has no position in.
+  const own = await checkpoint('1', await update.hash());
+  await expect(
+    before.continueWith(f.admission).admit(stream, own, 'checkpoint', 'own'),
+  ).rejects.toBeInstanceOf(ResumeRejected);
+  // A forged one is still refused as such, and a view that was not resumed takes neither.
+  const forged = { ...own, envelopeHash: c.encodeBinary(new Uint8Array(32)) };
+  for (const [view, entry] of [
+    [before.continueWith(f.admission), forged],
+    [before, own],
+  ] as const) {
+    const refused = await view.admit(stream, entry, 'checkpoint', 'own').catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(ResumeRejected);
+  }
+  // A stream that is new to the resumed view arrives as its checkpoints, as in a first load.
+  const resumed = new Objects(f.admission).continueWith(f.admission),
+    prefix = new Uint8Array(32).fill(4);
+  for (const namespace of ['content', 'own'] as const)
+    expect(
+      await resumed.admit(
+        stream,
+        await checkpoint('4', prefix, namespace),
+        'checkpoint',
+        namespace,
+      ),
+    ).toMatchObject({ namespace });
 });
 it('a notice of a stored checkpoint is unseen until catch-up admits that checkpoint', async () => {
   const f = await fixture(),

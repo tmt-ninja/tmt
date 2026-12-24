@@ -414,7 +414,8 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   owns the stable kernel lock, advisory holder, sub-minute slots, one-minute Digest/capture
   composition and rollback gate. Ops neither renews that lock nor preempts another owner.
   Continuous UIs reoffer ownership on the next minute after a refusal or joined end,
-  backing off consecutive failures to at most one attempt per five minutes. Slot receipts
+  backing off consecutive failures to at most one attempt per five minutes. A clock that ends
+  with `TICK_SCHEMA_CHANGED` is replaced at once, one time until a clock reports, so an upgrade holds no messages. Slot receipts
   fence repeated work; unconfirmed cleanup ends only a foreground clock. A board runs this feed only in
   manual mode or with an older Core; see [Clock lease](board-cron.md#clock-lease).
 - **Idle alerts.** Core's clock runs the one-shot scan while the `idle-scan` duty is active.

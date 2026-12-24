@@ -71,6 +71,7 @@ func (a *boardApp) unsent() []string {
 	keep(a.idleEditor != nil, "an idle alert")
 	keep(a.cron.draft != nil, "a timer")
 	keep(a.orch.form != nil, "a rule")
+	keep(a.unsavedCoreSetting(), "a tmt setting")
 	keep(a.terminalKeysDraft != nil && !a.terminalKeysDraft.untouched(), "a terminal key")
 	keep(a.recovery != nil && a.recovery.reopened, "a snapshot name")
 	keep(a.recovery != nil && a.recovery.unknown != nil, "a workspace restore to check")

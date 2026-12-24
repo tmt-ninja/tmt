@@ -94,7 +94,7 @@ type Authority struct {
 	// missed only confined statements still agrees on it.
 	PageHead   StatementHead
 	Policy     PagePolicy
-	policies   []PagePolicy
+	policies   []policyFrom
 	reductions []reduction
 	seals      []VerifiedStatement
 	issuers    map[[2]string][]grant
@@ -102,18 +102,29 @@ type Authority struct {
 	revoked    map[string]VerifiedStatement
 }
 
+// policyFrom is the page's policy from one revision until the next entry's.
+type policyFrom struct {
+	revision uint64
+	PagePolicy
+}
+
 // VerifiedLog separates space-wide chain verification from the page-specific
 // policy fold. Its statements are private so one page cannot change another.
 type VerifiedLog struct {
 	space      string
 	statements []VerifiedStatement
+	// Which statements a page's fold reads, in order: those that can concern any
+	// page, and those confined to one. A fold's cost does not grow with others.
+	shared  []int
+	own     map[string][]int
+	deleted map[string]bool
 }
 
 func VerifyLog(space string, owner [32]byte, member OwnerMember, log [][]byte) (*VerifiedLog, error) {
 	if len(log) == 0 {
 		return nil, ErrInvalid
 	}
-	v := &VerifiedLog{space: space, statements: make([]VerifiedStatement, len(log))}
+	v := &VerifiedLog{space: space, statements: make([]VerifiedStatement, len(log)), own: map[string][]int{}, deleted: map[string]bool{}}
 	var prior *StatementHead
 	for i, raw := range log {
 		e, err := ParseStatementJSON(raw)
@@ -125,6 +136,14 @@ func VerifyLog(space string, owner [32]byte, member OwnerMember, log [][]byte) (
 			return nil, ErrInvalid
 		}
 		prior = &v.statements[i].Head
+		if page := statementPage(v.statements[i].Payload); page == "" {
+			v.shared = append(v.shared, i)
+		} else {
+			v.own[page] = append(v.own[page], i)
+			if v.statements[i].Header.Operation == "page.delete" {
+				v.deleted[page] = true
+			}
+		}
 	}
 	if prior.OwnerMember != member {
 		return nil, ErrInvalid
@@ -154,18 +173,34 @@ func (v *VerifiedLog) Fold(page string) (*Authority, error) {
 		return nil, ErrInvalid
 	}
 	days := uint64(30)
-	a := &Authority{Space: v.space, Page: page, Policy: PagePolicy{Epoch: 1, RetentionDays: &days}, issuers: map[[2]string][]grant{}, revoked: map[string]VerifiedStatement{}, policies: make([]PagePolicy, 0, len(v.statements))}
-	for _, s := range v.statements {
+	a := &Authority{Space: v.space, Page: page, Policy: PagePolicy{Epoch: 1, RetentionDays: &days}, issuers: map[[2]string][]grant{}, revoked: map[string]VerifiedStatement{}, Head: v.Head()}
+	a.policies = []policyFrom{{1, a.Policy}}
+	shared, own := v.shared, v.own[page]
+	for len(shared)+len(own) > 0 {
+		next := &shared
+		if len(shared) == 0 || len(own) > 0 && own[0] < shared[0] {
+			next = &own
+		}
+		s := v.statements[(*next)[0]]
+		*next = (*next)[1:]
 		if a.Policy.apply(page, s) != nil || a.enroll(s) != nil {
 			return nil, ErrInvalid
 		}
-		if named := statementPage(s.Payload); named == "" || named == page {
-			a.PageHead = s.Head
+		a.PageHead = s.Head
+		if next == &own {
+			a.policies = append(a.policies, policyFrom{s.Head.Revision, a.Policy})
 		}
-		a.Head = s.Head
-		a.policies = append(a.policies, a.Policy)
 	}
 	return a, nil
+}
+
+// policyAt is the page's policy once the statement at a revision has applied.
+func (a *Authority) policyAt(revision uint64) PagePolicy {
+	i := len(a.policies) - 1
+	for i > 0 && a.policies[i].revision > revision {
+		i--
+	}
+	return a.policies[i].PagePolicy
 }
 
 // Only a statement confined to one other page can be unrelated.
@@ -283,7 +318,7 @@ func (a *Authority) Writer(chain *CertificateChain, device, namespace string, re
 		}
 		g = h
 	}
-	policy := a.policies[rev-1]
+	policy := a.policyAt(rev)
 	owner := cert.IssuerKind == "member" && cert.IssuerID == a.Head.OwnerMember.ID
 	if !policy.Writable() || g.revoked || !owner && !slices.Contains(g.pages, a.Page) || cert.IssuerKind == "link" && !policy.Link || g.role != "editor" && !(namespace == "own" && g.role == "commenter") || chain.Verify(g.hash, cert, g.sign) != nil {
 		return Certificate{}, ErrInvalid
@@ -335,7 +370,7 @@ func (a *Authority) RetainedPolicy(epoch uint64) (PagePolicy, error) {
 	if epoch > 0 && epoch < a.Policy.Epoch && !a.Policy.Deleted && !a.Policy.CurrentHistory {
 		for i := len(a.policies) - 1; i >= 0; i-- {
 			if a.policies[i].Epoch == epoch {
-				return a.policies[i], nil
+				return a.policies[i].PagePolicy, nil
 			}
 		}
 	}
@@ -464,7 +499,7 @@ func findCut(cuts []StatementCut, c ObjectContext, stream string) (StreamCut, bo
 // reduction must bind the prefix itself or follow an epoch seal that does.
 func (a *Authority) AdmitsPrefix(cert Certificate, h ObjectHeader, hash [32]byte, revision uint64) bool {
 	c := h.Context
-	if revision == 0 || revision > a.Head.Revision || c.Epoch != strconv.FormatUint(a.policies[revision-1].Epoch, 10) {
+	if revision == 0 || revision > a.Head.Revision || c.Epoch != strconv.FormatUint(a.policyAt(revision).Epoch, 10) {
 		return false
 	}
 	seq, _ := Decimal(c.StreamSeq, false)
@@ -480,7 +515,7 @@ func (a *Authority) AdmitsPrefix(cert Certificate, h ObjectHeader, hash [32]byte
 				}
 				advance := seal.Payload.(StatementEpochAdvance)
 				epoch, _ := Decimal(advance.Epoch, false)
-				if epoch != a.policies[revision-1].Epoch+1 {
+				if epoch != a.policyAt(revision).Epoch+1 {
 					continue
 				}
 				cut, ok = findCut(advance.Cuts, c, cert.DeviceID)
@@ -586,9 +621,16 @@ type Deletion struct {
 	Revision string `json:"revision"`
 }
 
-func (v *VerifiedLog) Deletions() []Deletion {
+// Deleted reports whether the owner's signed log deletes a page. A nil log has
+// no statements.
+func (v *VerifiedLog) Deleted(page string) bool { return v != nil && v.deleted[page] }
+
+// Deletions are the deletions after a revision, in log order. It stops one past
+// the limit, so that a caller knows of more.
+func (v *VerifiedLog) Deletions(after uint64, limit int) []Deletion {
 	var result []Deletion
-	for _, s := range v.statements {
+	for i := int(min(after, uint64(len(v.statements)))); i < len(v.statements) && len(result) <= limit; i++ {
+		s := v.statements[i]
 		if p, ok := s.Payload.(StatementPage); ok && s.Header.Operation == "page.delete" {
 			result = append(result, Deletion{p.PageID, strconv.FormatUint(s.Head.Revision, 10)})
 		}

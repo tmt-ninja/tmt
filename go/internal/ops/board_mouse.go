@@ -674,6 +674,10 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		a.themePickerEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 		return true
 	}
+	if a.coreSettings != nil {
+		a.coreSettingsEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
+	}
 	if o := a.settings; o != nil {
 		state := o.ui
 		if o.editing != nil && o.prompt != nil {
