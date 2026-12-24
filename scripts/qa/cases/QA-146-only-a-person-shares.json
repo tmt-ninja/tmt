@@ -20,7 +20,7 @@
   "expect": [
     "Each try of the agent is refused, with the command to show the person. The person can do each of them.",
     "The agent edits the shared page over MCP like any other client.",
-    "The present commands work as before, on both pages. On the local page, everything that writes is refused while it is shared, and the message says where the shared one is.",
+    "The present commands work as before, on both pages. On the local page, everything that writes is refused while it is shared, in the browser and for `tmt colab`. The message names the shared page and how to stop sharing.",
     "No secret is in the output of a command except the address that the person just made, and never in a command line (`ps`).",
     "Text in a page or a comment of a visitor never wakes an agent."
   ],
