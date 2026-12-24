@@ -235,7 +235,28 @@ for (const width of [1440, 390])
       expect(await page.evaluate(() => window.attempts)).toHaveLength(4);
     });
 
-test('Move up keeps a backward selection and the page edge takes no Undo step (#9139)', async ({
+test('opening a menu within a selection marks and moves only its own block (#9139)', async ({
+  page,
+}) => {
+  await mount(page, 'lists');
+  await block(page, 'scope').click();
+  await press(page, 'Escape');
+  await press(page, 'Shift+ArrowDown', 2);
+  expect(await drawn(page, '[data-selected]')).toEqual(['scope', 'links', 'notes']);
+  const before = await committedOrder(page);
+  await block(page, 'links').hover();
+  await block(page, 'links').getByRole('button', { name: 'Block actions' }).click();
+  const up = page.getByRole('menuitem', { name: /Move up/ });
+  await expect(up).toBeVisible();
+  expect(await drawn(page, '[data-selected]')).toEqual(['links']);
+  await up.click();
+  await expect
+    .poll(() => committedOrder(page))
+    .toEqual(['bullets', 'links', 'scope', ...before.slice(3)]);
+  expect(await drawn(page, '[data-selected]')).toEqual(['links']);
+});
+
+test('Alt+Shift+Up keeps a backward selection and the page edge takes no Undo step (#9139)', async ({
   page,
 }) => {
   await mount(page, 'lists');
@@ -245,9 +266,7 @@ test('Move up keeps a backward selection and the page edge takes no Undo step (#
   const before = await committedOrder(page);
   const selected = ['scope', 'links', 'notes'];
   expect(await drawn(page, '[data-selected]')).toEqual(selected);
-  await block(page, 'links').hover();
-  await block(page, 'links').getByRole('button', { name: 'Block actions' }).click();
-  await page.getByRole('menuitem', { name: /Move up/ }).click();
+  await press(page, 'Alt+Shift+ArrowUp');
   await expect
     .poll(() => committedOrder(page))
     .toEqual([...selected, 'bullets', ...before.slice(4)]);

@@ -84,7 +84,7 @@ export function moveBlock(tree: BlockTree, id: string, parent: Parent, index: nu
   return [{ op: 'move', id, parent, after: afterAt(tree, parent, target, id) }];
 }
 
-/** ⌥⇧↑ / ⌥⇧↓ and the menu move the selection one sibling place. The IDs are in reading
+/** ⌥⇧↑ / ⌥⇧↓ move the selection, and the menu moves its one block. The IDs are in reading
  * order. Cards cannot nest, so the ends either share a parent or meet at the page, where
  * a selected part of a card travels with the whole card. Topics are runs of page siblings. */
 export function nudgeBlocks(
