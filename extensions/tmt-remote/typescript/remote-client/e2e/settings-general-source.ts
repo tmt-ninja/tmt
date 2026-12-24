@@ -575,6 +575,17 @@ const WRITABLE = [
   'exchange.retentionDays',
 ];
 
+/** What the settings read and the signed operations both hold when the page opens. */
+export function sampleGroups(mode: string): readonly CoreSettingGroup[] {
+  if (!mode.startsWith('strained')) return catalogGroups;
+  const groups = structuredClone(strainedGroups());
+  if (mode === 'strained-editable')
+    for (const setting of groups.flatMap(({ settings }) => settings))
+      if (setting.key === 'exchange.retentionDays')
+        Object.assign(setting, { changed: true, invalid: true });
+  return groups;
+}
+
 export const sampleAccess = (mode: string): CoreAccess =>
   mode === 'other-browser'
     ? { writable: [], readOnlyReason: 'local_cli_required' }
@@ -586,11 +597,9 @@ export function sampleRemote(mode: string): CoreSettings | undefined {
     !['editable', 'other-browser', 'stale', 'refused', 'lost', 'strained-editable'].includes(mode)
   )
     return undefined;
-  const groups = structuredClone(mode === 'strained-editable' ? strainedGroups() : catalogGroups);
+  const groups = structuredClone(sampleGroups(mode));
   const find = (key: string) =>
     groups.flatMap(({ settings }) => settings).find((setting) => setting.key === key)!;
-  if (mode === 'strained-editable')
-    Object.assign(find('exchange.retentionDays'), { changed: true, invalid: true });
   const put = (key: string, value: CoreValue | null) => {
     const setting = find(key);
     const { unit } = setting;

@@ -4,12 +4,7 @@ import { applyStoredTheme } from '@tmt/browser-ui/theme';
 import { setRouteTitle, type RemoteShell } from '../src/remote-shell.js';
 import { unavailableSettings } from '../src/settings-source.js';
 import { tmtSettingsPage } from '../src/tmt-settings-page.js';
-import {
-  catalogGroups,
-  sampleAccess,
-  sampleRemote,
-  strainedGroups,
-} from './settings-general-source.js';
+import { sampleAccess, sampleGroups, sampleRemote } from './settings-general-source.js';
 
 applyStoredTheme();
 const controller = new AbortController();
@@ -49,7 +44,7 @@ tmtSettingsPage(
       if (mode === 'unavailable') settings.general = { rows: [], unavailable: oldCore };
       else
         settings.general = {
-          rows: mode.startsWith('strained') ? strainedGroups() : catalogGroups,
+          rows: sampleGroups(mode),
           access: sampleAccess(mode),
         };
       return settings;
