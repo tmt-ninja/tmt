@@ -90,7 +90,10 @@ func rawBoardReads(t *testing.T, raw string) [][]tui.Event {
 	}
 	out.Close()
 	reads := make(chan []tui.Event, 8)
-	go readInput(in, reads, nil)
+	go func() {
+		defer close(reads)
+		readInput(in, nil, reads, nil, func() bool { return true })
+	}()
 	var got [][]tui.Event
 	for batch := range reads {
 		got = append(got, batch)

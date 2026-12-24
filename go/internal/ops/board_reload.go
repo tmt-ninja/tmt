@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -127,6 +128,8 @@ type reloadWatch struct {
 	reason    reloadReason
 	// now: the person asked for the due reload, unsent text or not.
 	now bool
+	// uncarried: the Talk drafts could not be written for the next process.
+	uncarried bool
 	// noted: the reload became due since the last frame.
 	noted bool
 }
@@ -186,19 +189,25 @@ func (w *reloadWatch) requested() bool {
 	return err == nil && asked > w.startedMS
 }
 
-// restart writes the resume for this pid and replaces the process; it
-// returns only why it could not.
-func (w *reloadWatch) restart(resume *boardResume, nowMS uint64, exec func(*reloadLauncher) error) *SquadError {
+// carry writes the resume for the process this pid becomes; false when
+// drafts would be lost with it.
+func (w *reloadWatch) carry(resume *boardResume, nowMS uint64) bool {
+	err := errors.New("There is no cache directory.")
+	if w.directory != "" {
+		err = resume.write(w.directory, os.Getpid(), nowMS)
+	}
+	return err == nil || len(resume.drafts) == 0
+}
+
+// restart replaces the process, which reads what carry wrote; it returns
+// only why it could not.
+func (w *reloadWatch) restart(exec func(*reloadLauncher) error) *SquadError {
 	if w.launcher == nil {
 		return newError("SQUAD_RELOAD_FAILED", "The board has no command to restart.")
 	}
-	pid := os.Getpid()
-	if w.directory != "" {
-		_ = resume.write(w.directory, pid, nowMS)
-	}
 	err := exec(w.launcher)
 	if w.directory != "" {
-		_ = os.Remove(resumePath(w.directory, pid))
+		_ = os.Remove(resumePath(w.directory, os.Getpid()))
 	}
 	return newError("SQUAD_RELOAD_FAILED", "The board could not restart ("+w.launcher.program+"): "+rustIOError(err))
 }

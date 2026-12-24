@@ -28,17 +28,18 @@ const (
 	leaveScreen  = "\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
 )
 
-// readInput decodes the terminal's bytes into events until the read
-// fails. An unfinished sequence or character waits for the next read; a
+// readInput decodes the terminal's bytes, after those of buffer, into events
+// until the read fails or wait ends it. An unfinished sequence or character waits for the next read; a
 // byte that starts nothing is dropped.
-func readInput(in *os.File, reads chan<- []tui.Event, report chan<- struct{}) {
-	defer close(reads)
-	var buffer []byte
+func readInput(in *os.File, buffer []byte, reads chan<- []tui.Event, report chan<- struct{}, wait func() bool) (rest []byte, unreported chan<- struct{}, ended bool) {
 	chunk := make([]byte, 4096)
 	for {
+		if !wait() {
+			return buffer, report, false
+		}
 		n, err := in.Read(chunk)
 		if err != nil {
-			return
+			return nil, report, true
 		}
 		buffer = append(buffer, chunk[:n]...)
 		var events []tui.Event
@@ -105,7 +106,17 @@ func UI(core *ops.Core, options ops.BoardOptions, streams ops.Streams) (int, *op
 		trace.Close(streams.Stderr)
 		return 1, err
 	}
-	board, status, err := terminalSession(core, launch, streams, trace)
+	tty := &boardTTY{}
+	defer tty.leave()
+	board, status, err := terminalSession(core, launch, tty, streams, trace)
+	// A reload keeps the raw mode: in the shell's mode a key typed before the
+	// next board is there could end it or arrive as another key.
+	if board == nil || !board.Restarting() {
+		tty.leave()
+	} else {
+		// The next board asks for its own keyboard mode.
+		streams.Stdout.WriteString(tty.keyboard.disable())
+	}
 	if board == nil {
 		trace.Close(streams.Stderr)
 		return status, err
@@ -120,7 +131,8 @@ func UI(core *ops.Core, options ops.BoardOptions, streams ops.Streams) (int, *op
 	if err != nil {
 		return 1, err
 	}
-	if unreadErr != nil {
+	// The reloaded board reads the unread state again; it must get its drafts.
+	if unreadErr != nil && !board.Restarting() {
 		return 1, unreadErr
 	}
 	if err := board.Restart(); err != nil {
@@ -139,19 +151,21 @@ func startProgram(argv []string) error {
 }
 
 type boardTTY struct {
-	in, out  *os.File
-	state    *term.State
+	in, out *os.File
+	// settings are the terminal's modes from before the board, and before
+	// every process that this one was.
+	settings string
+	raw      bool
 	keyboard keyboardMode
 }
 
 func (tty *boardTTY) leave() error {
-	if tty.state == nil {
+	if !tty.raw {
 		return nil
 	}
-	state := tty.state
-	tty.state = nil
+	tty.raw = false
 	_, err := tty.out.WriteString(tty.keyboard.disable() + leaveScreen)
-	return errors.Join(err, term.Restore(int(tty.in.Fd()), state))
+	return errors.Join(err, sys.SetTerminalSettings(tty.in, tty.settings))
 }
 
 func (tty *boardTTY) suspend() error {
@@ -161,28 +175,38 @@ func (tty *boardTTY) suspend() error {
 	if err := sys.SuspendSelf(); err != nil {
 		return err
 	}
-	state, err := term.MakeRaw(int(tty.in.Fd()))
+	settings, err := sys.TerminalSettings(tty.in)
 	if err != nil {
 		return err
 	}
-	tty.state = state
+	tty.settings = settings
+	if _, err := term.MakeRaw(int(tty.in.Fd())); err != nil {
+		return err
+	}
+	tty.raw = true
 	// The input reader is still live. Restore the negotiated mode without
 	// sending another keyboard query into the draft.
 	_, err = tty.out.WriteString(enterScreen + tty.keyboard.enable())
 	return err
 }
 
-func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Streams, trace *ops.BoardTrace) (*ops.BoardSession, int, *ops.SquadError) {
+func terminalSession(core *ops.Core, launch *ops.BoardLaunch, tty *boardTTY, streams ops.Streams, trace *ops.BoardTrace) (*ops.BoardSession, int, *ops.SquadError) {
 	in, out := streams.Stdin, streams.Stdout
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, append(sys.TerminalSignals(), sys.TerminalSuspendSignal())...)
 	defer signal.Stop(signals)
-	state, err := term.MakeRaw(int(in.Fd()))
-	if err != nil {
+	settings := launch.TerminalSettings()
+	if settings == "" {
+		var err error
+		if settings, err = sys.TerminalSettings(in); err != nil {
+			return nil, 1, &ops.SquadError{Code: "SQUAD_UI", Message: err.Error()}
+		}
+	}
+	tty.in, tty.out, tty.settings = in, out, settings
+	if _, err := term.MakeRaw(int(in.Fd())); err != nil {
 		return nil, 1, &ops.SquadError{Code: "SQUAD_UI", Message: err.Error()}
 	}
-	tty := &boardTTY{in: in, out: out, state: state}
-	defer tty.leave()
+	tty.raw = true
 	started := time.Now()
 	w, h, err := term.GetSize(int(out.Fd()))
 	if err == nil {
@@ -215,6 +239,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, streams ops.Stream
 	if problem != nil {
 		return nil, 1, problem
 	}
+	board.SetTerminalSettings(settings)
 	board.RegisterPane(core)
 	gate := &clockGate{}
 	clock := startBoardClock(core, board.ClockConfig(), gate)
@@ -252,9 +277,10 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		}
 		board.SetKeyboardEnhanced(true)
 	}
-	// The reader stays in Read until the process exits; it only sends.
-	input := make(chan []tui.Event, 64)
-	go readInput(in, input, report)
+	input := &inputReader{in: in, events: make(chan []tui.Event, 64), report: report}
+	if input.start() != nil {
+		return 1
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	actions.Submit(board.StartJobs()...)
@@ -278,7 +304,7 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 	}
 	loop = &boardLoop{
 		board:   board,
-		input:   input,
+		input:   input.events,
 		ticks:   ticker.C,
 		signals: signals,
 		report:  report,
@@ -346,8 +372,15 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 			return err
 		},
 		suspend:    tty.suspend,
+		readOn:     input.start,
 		invalidate: func() { output.previous = nil },
 	}
+	// A reload leaves what is typed from now on to the next process.
+	board.HoldInput(func() bool {
+		kept, quiet := input.hold()
+		loop.pending = append(loop.pending, kept...)
+		return quiet && len(loop.pending) == 0
+	})
 	status := loop.run()
 	trace.Loop(loop.draws, loop.pulses, loop.causes, loop.laneAt)
 	return status
