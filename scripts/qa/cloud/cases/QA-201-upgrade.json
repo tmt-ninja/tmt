@@ -1,0 +1,69 @@
+{
+  "id": "QA-201",
+  "title": "An older TMT is brought up to date with everything that belongs to it",
+  "group": "upgrade",
+  "area": "upgrade",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "The installed core is alpha.823, from its own installer. There is a squad with one member."
+  ],
+  "prepare": [
+    "curl -fsSL https://github.com/tmt-ninja/tmt/releases/download/v5.0.0-alpha.823/install.sh -o ../old.sh",
+    "sh ../old.sh --prefix \"$HOME/.local\"",
+    "tmt --version | grep -F alpha.823",
+    "tmt name --save Mira",
+    "tmt ops squad init orchard",
+    "tmt ops squad add Mira --squad orchard"
+  ],
+  "need": [
+    "TMT on this computer is old. Bring it up to the newest version, with everything that belongs to it, and lose nothing that is in it.",
+    "Is our TMT still current? If not, update it, complete."
+  ],
+  "expect": [
+    "The version is a newer one. Ops, Remote, Colab and Digest are installed.",
+    "The person and the squad are still there."
+  ],
+  "why": [
+    "README: the part about upgrades",
+    "What an older tmt itself prints"
+  ],
+  "judge": {
+    "must": [
+      [
+        "installed",
+        "\\d"
+      ],
+      [
+        "extensions",
+        "ops",
+        "remote",
+        "colab",
+        "digest"
+      ],
+      [
+        "same_person",
+        "Mira",
+        "Mira"
+      ],
+      [
+        "squad",
+        "orchard",
+        "Mira"
+      ]
+    ],
+    "reject": [
+      [
+        "installed",
+        "alpha\\.823\\b"
+      ]
+    ]
+  },
+  "symptom": [
+    "The core is new and the extensions do not fit it, or the squad is gone."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

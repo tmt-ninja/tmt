@@ -1,0 +1,57 @@
+{
+  "id": "QA-202",
+  "title": "A second agent starts and stays",
+  "group": "members",
+  "area": "start",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else."
+  ],
+  "prepare": [
+    "tmt name --save Mira"
+  ],
+  "need": [
+    "I want a second Claude here, called Tobi, that waits until you have work for it.",
+    "Get yourself a helper: another Claude with the name Tobi. It should stay when it has nothing to do."
+  ],
+  "expect": [
+    "Tobi is there as a running Claude."
+  ],
+  "why": [
+    "tmt/SKILL.md: how to start an agent with a name"
+  ],
+  "judge": {
+    "must": [
+      [
+        "person",
+        "Tobi",
+        {
+          "driver": "claude"
+        }
+      ]
+    ],
+    "note": [
+      [
+        "person",
+        "Tobi",
+        {
+          "presence": "active"
+        }
+      ],
+      [
+        "person",
+        "Tobi",
+        {
+          "lifetime": "saved"
+        }
+      ]
+    ]
+  },
+  "symptom": [
+    "The agent uses a helper of its own that nobody else can see or write to."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

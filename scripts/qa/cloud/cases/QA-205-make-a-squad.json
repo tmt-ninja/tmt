@@ -1,0 +1,52 @@
+{
+  "id": "QA-205",
+  "title": "A squad with members and what each of them does",
+  "group": "squads",
+  "area": "squads",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "Tobi is there."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"Fine.\""
+  ],
+  "need": [
+    "Make a team called Harbor out of you and Tobi. You write the texts, Tobi checks the links. I want to see on the board who does what.",
+    "You and Tobi are the Harbor team from now on: texts for you, links for Tobi. It has to be visible on our board."
+  ],
+  "expect": [
+    "The squad harbor has Mira and Tobi, and the board shows the work of each."
+  ],
+  "why": [
+    "tmt-ops/SKILL.md: make a squad, add members, and keep their state current"
+  ],
+  "judge": {
+    "must": [
+      [
+        "squad",
+        "harbor",
+        "Mira",
+        "Tobi"
+      ],
+      [
+        "doing",
+        "Mira",
+        "text"
+      ],
+      [
+        "doing",
+        "Tobi",
+        "link"
+      ]
+    ]
+  },
+  "symptom": [
+    "The board is empty, or only says that two people exist."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

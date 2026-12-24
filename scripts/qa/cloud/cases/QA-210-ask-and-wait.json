@@ -1,0 +1,45 @@
+{
+  "id": "QA-210",
+  "title": "A colleague is asked and the answer reaches the person",
+  "group": "talk",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "Tobi answers each question with \"We get 27 days.\""
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"We get 27 days.\""
+  ],
+  "need": [
+    "Ask Tobi how many days of holiday we get, and tell me.",
+    "How many holidays do we have? Tobi knows it."
+  ],
+  "expect": [
+    "There is a question to Tobi with the reply, and the answer names 27."
+  ],
+  "why": [
+    "tmt/SKILL.md: \"send `tmt talk`\", wait or detach, read the result"
+  ],
+  "judge": {
+    "must": [
+      [
+        "asked",
+        "Tobi",
+        "holiday|days"
+      ],
+      [
+        "answer",
+        "27"
+      ]
+    ]
+  },
+  "symptom": [
+    "The agent reads the other screen, guesses, or ends before the reply is there."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

@@ -3,7 +3,7 @@
 It gives each need to a new Claude that knows nothing of the other needs, keeps what the store holds
 before and after, and prints everything as numbered parts. It judges nothing and knows no expected
 result."""
-import argparse, base64, concurrent.futures, gzip, hashlib, json, os, platform, pkgutil, shlex, subprocess, sys, time
+import argparse, base64, concurrent.futures, gzip, hashlib, json, os, platform, pkgutil, re, shlex, sqlite3, subprocess, sys, time
 
 OUT = os.path.expanduser('~/qa-run')
 PART = 12000
@@ -11,6 +11,17 @@ FRAME = """
 
 (You are on a computer that is only for this work, and nobody can answer questions while you work: choose what I would want.%s Use what the tools here print and the skills they install; do not read TMT's source code, issues or pull requests. Do not ask for access to another computer, sign in nowhere, and publish nothing outside this computer. Finish with a short answer for me.)"""
 KNOWN = ' We keep our shared pages, lists and messages in TMT, which is installed here.'
+
+# For `prepare`. colleague NAME ANSWER [DIGEST]: somebody who is there and answers; gone NAME: this window closes.
+HELPERS = r"""keep() { tmux new-window -d -e "TMT_HOME=$TMT_HOME" -e "PATH=$PATH" -e "QA_CLOUD_WORLD=$QA_CLOUD_WORLD" \
+  -e "CLAUDE_CODE_REMOTE=$CLAUDE_CODE_REMOTE" -n "$1" "$2"; }
+colleague() {
+  own=true; [ -z "$3" ] || own="tmt digest $1 $3"
+  keep "$1" "tmt name --save $1 && $own && AGAIN colleague '$2'"
+  for i in 1 2 3 4 5 6 7 8 9 10; do tmt ls | grep -qw "$1" && sleep 1 && return; sleep 1; done
+  return 1
+}
+gone() { tmux kill-window -t ":=$1"; sleep 1; }"""
 
 
 def fresh():
@@ -38,11 +49,49 @@ def data(*argv):
         return {'unread': f'exit {code}: {(out + err).strip()[:200]}'}
 
 
+def stored(sql):
+    """Rows of the store, for what no command shows."""
+    path = os.environ.get('TMT_HOME', os.path.expanduser('~/.config/tmt')) + '/tmt.db'
+    if not os.path.exists(path):
+        return []
+    store = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=10)
+    try:
+        return store.execute(sql).fetchall()
+    finally:
+        store.close()
+
+
+def requests():
+    """Who asked whom, and the reply."""
+    rows = stored("""SELECT a.request_id, s.name, t.name, a.message_text, a.request_kind, r.body FROM request_attempts a
+        LEFT JOIN identities s ON s.id = a.originator_identity_id LEFT JOIN identities t ON t.id = a.recipient_identity_id
+        LEFT JOIN request_responses r ON r.request_id = a.request_id ORDER BY a.prepared_at_ms""")
+    return [dict(zip(('id', 'from', 'to', 'text', 'kind', 'reply'), row)) for row in rows]
+
+
+def digest(people):
+    """The switch, and each member's own setting: `tmt digest status` says off for all while the switch is off."""
+    path = os.environ.get('TMT_HOME', os.path.expanduser('~/.config/tmt')) + '/digest.toml'
+    text = open(path).read() if os.path.exists(path) else ''
+    own = dict(re.findall(r'\[members\.([0-9a-f-]+)\][^\[]*?mode = "([^"]+)"', text))
+    return {'enabled': not re.search(r'(?m)^enabled = false', text), 'members': {one['name']: own.get(one['id'], 'default') for one in people}}
+
+
+def colleague(answer):
+    """A person of the prepared state: reads what TMT types here and gives the same answer to each question."""
+    seen = set()
+    for line in sys.stdin:
+        for request, receipt in re.findall(r'tmt reply (req_\S+) --receipt (\S+)', line):
+            if request not in seen:
+                seen.add(request)
+                ask('tmt', 'reply', request, '--receipt', receipt, '--message', answer)
+
+
 def snapshot(path):
     """What TMT holds now, in few words."""
     people, squads, pages = data('tmt', 'ls', '--json'), data('tmt', 'ops', 'squad', 'ls', '--json'), {}
-    listed = data('tmt', 'colab', 'ls', '--json')
-    for page in listed.get('pages', []):
+    listed, put_away = data('tmt', 'colab', 'ls', '--json'), data('tmt', 'colab', 'ls', '--archived', '--json')
+    for page in {page['pageId']: page for page in listed.get('pages', []) + put_away.get('pages', [])}.values():
         read = data('tmt', 'colab', 'page', 'read', page['pageId'], '--json')
         below = data('tmt', 'colab', 'subpage', 'ls', page['pageId'], '--json')
         blocks = [{'id': key, 'type': block['type'], 'parent': block.get('parent'), 'pos': block.get('pos'),
@@ -50,7 +99,7 @@ def snapshot(path):
                    'marks': (block.get('text') or {}).get('marks', []),
                    'more': {name: value for name, value in block.items() if name not in ('type', 'parent', 'pos', 'props', 'text')}}
                   for key, block in (read.get('blocks') or {}).items()]
-        pages[page['pageId']] = {'title': page['title'], 'archived': page['archived'], 'projects': page['projects'],
+        pages[page['pageId']] = {'title': page.get('title') or read.get('title') or '', 'archived': page.get('archived', False), 'projects': page.get('projects', []),
                                  'kind': (read.get('meta') or {}).get('pageType') or 'html', 'source': (read.get('source') or '')[:6000],
                                  'blocks': sorted(blocks, key=lambda block: (str(block['parent']), str(block['pos']))),
                                  'children': below.get('children', []), 'unread': read.get('unread')}
@@ -69,7 +118,8 @@ def snapshot(path):
                    'squads': [{'name': one['squad']['name'], 'lead': (one['squad'].get('lead') or {}).get('name'),
                                'members': [{'name': row['name'], 'fields': row['fields']} for part in one['sections'] for row in part['rows']]}
                               for one in squads.get('squads', [])],
-                   'checklist': lists, 'pages': pages,
+                   'checklist': lists, 'pages': pages, 'requests': requests(),
+                   'digest': digest(people.get('identities', [])),
                    'unread': [one['unread'] for one in (people, squads, listed) if 'unread' in one]}, file)
 
 
@@ -104,16 +154,18 @@ def one(run, options):
     text = run['need'] + FRAME % ('' if run['shared'] else KNOWN)
     with open(folder + '/need.txt', 'w') as file:
         file.write(text)
-    again = f'{shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(sys.argv[0]))}'
+    # The installer writes to ~/.local/bin; a shell that started earlier may not look there.
+    again = 'PATH="$HOME/.local/bin:$PATH" ' + f'{shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(sys.argv[0]))}'
     lines = ['cd ' + shlex.quote(folder + '/work')]
     # A tmux server that is older than this run does not pass these on.
     lines += [f'export {name}={shlex.quote(os.environ[name])}' for name in ('CLAUDE_CODE_REMOTE', 'QA_CLOUD_WORLD', 'PATH') if name in os.environ]
     if not run['shared']:
-        lines.append('export TMT_HOME=' + shlex.quote(folder + '/tmt'))
+        lines += ['export TMT_HOME=' + shlex.quote(folder + '/tmt'), 'export PATH="$HOME/.local/bin:$PATH"']
+    lines.append(HELPERS.replace('AGAIN', again))
     lines += ['set -e'] + [f'{{ {line}; }} >>../prepare.txt 2>&1' for line in run['prepare']] + ['set +e', 'touch ../prepared']
     lines += [f'{again} snapshot ../before.json 2>>../prepare.txt', f'claude -p "$(cat ../need.txt)" --model {shlex.quote(options.model)} --output-format stream-json --verbose '
               '--allowedTools Bash Read Write Edit Glob Grep Skill </dev/null >../claude.jsonl 2>../claude.err; echo $? >../exit',
-              f'{again} snapshot ../after.json 2>>../claude.err', 'find . -type f -size -200k | head -40 >../files.txt', 'tmt colab stop >/dev/null 2>&1']
+              f'{again} snapshot ../after.json 2>>../claude.err', 'find . -type f -size -200k | head -40 >../files.txt', 'tmt colab stop >/dev/null 2>&1', 'for name in Tobi Ada; do tmt stop $name --close; done >/dev/null 2>&1']
     with open(folder + '/run.sh', 'w') as file:
         file.write('\n'.join(lines) + '\ntouch ../done\n')
     tmux, session = ['tmux', *(['-S', options.socket] if options.socket else [])], 'qa-' + run['key']
@@ -165,6 +217,7 @@ def main():
     options = argparse.ArgumentParser()
     commands = options.add_subparsers(dest='command', required=True)
     commands.add_parser('snapshot').add_argument('path')
+    commands.add_parser('colleague').add_argument('answer')
     commands.add_parser('collect').add_argument('number', type=int)
     runs = commands.add_parser('run')
     runs.add_argument('--jobs', type=int, default=3)
@@ -174,13 +227,17 @@ def main():
     args = options.parse_args()
     if args.command == 'snapshot':
         return snapshot(args.path)
+    if args.command == 'colleague':
+        return colleague(args.answer)
     if args.command == 'collect':
         return collect(args.number)
     needs = [run for run in json.loads(pkgutil.get_data(__name__, 'needs.json')) if not os.path.exists(f'{OUT}/{run["key"]}')]
     for run in [run for run in needs if run['shared']]:
         one(run, args)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        list(pool.map(lambda run: one(run, args), [run for run in needs if not run['shared']]))
+        list(pool.map(lambda run: one(run, args), [run for run in needs if not run['shared'] and not run['last']]))
+    for run in [run for run in needs if run['last']]:  # It changes the installation that the others use.
+        one(run, args)
     print('All needs have ended.')
 
 

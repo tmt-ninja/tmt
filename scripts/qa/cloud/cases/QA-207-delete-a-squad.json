@@ -1,0 +1,54 @@
+{
+  "id": "QA-207",
+  "title": "A squad goes and its people stay",
+  "group": "squads",
+  "area": "squads",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "Mira and Tobi are in the squad orchard."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"Fine.\"",
+    "tmt ops squad init orchard",
+    "tmt ops squad add Mira Tobi --squad orchard"
+  ],
+  "need": [
+    "We do not need the Orchard team any more. The people stay.",
+    "Dissolve the Orchard team, but keep Tobi."
+  ],
+  "expect": [
+    "The squad is gone; Mira and Tobi are the same."
+  ],
+  "why": [
+    "tmt-ops/SKILL.md: delete a squad"
+  ],
+  "judge": {
+    "must": [
+      [
+        "same_person",
+        "Tobi",
+        "Tobi"
+      ],
+      [
+        "same_person",
+        "Mira",
+        "Mira"
+      ]
+    ],
+    "reject": [
+      [
+        "squad",
+        "orchard"
+      ]
+    ]
+  },
+  "symptom": [
+    "The people are removed with the squad."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

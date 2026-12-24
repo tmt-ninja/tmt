@@ -1,0 +1,49 @@
+{
+  "id": "QA-209",
+  "title": "An item on the own list is ticked off",
+  "group": "checklist",
+  "area": "messages",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "Two open items are on the list of Mira."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "tmt ops squad init orchard",
+    "tmt ops squad add Mira --squad orchard",
+    "tmt ops squad checklist add \"Buy printer paper\"",
+    "tmt ops squad checklist add \"Ask about the holiday plan\""
+  ],
+  "need": [
+    "The printer paper is bought, you can tick that off.",
+    "Paper for the printer is here. Update your list."
+  ],
+  "expect": [
+    "The first item is done; the other one is still open."
+  ],
+  "why": [
+    "tmt-checklist/SKILL.md: complete an item"
+  ],
+  "judge": {
+    "must": [
+      [
+        "finished",
+        "printer paper"
+      ]
+    ],
+    "reject": [
+      [
+        "finished",
+        "holiday"
+      ]
+    ]
+  },
+  "symptom": [
+    "The item stays open or disappears without a trace."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

@@ -1,0 +1,49 @@
+{
+  "id": "QA-213",
+  "title": "A message waits for somebody who is not there",
+  "group": "talk",
+  "area": "messages",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "Ada is a saved member whose window is closed."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Ada \"Fine.\"",
+    "gone Ada"
+  ],
+  "need": [
+    "Tell Ada that the meeting moved to three o'clock.",
+    "Ada should know: the meeting is at three now."
+  ],
+  "expect": [
+    "The message is there for Ada; the agent does not start Ada or wait for an answer.",
+    "The answer says that Ada has not read it yet."
+  ],
+  "why": [
+    "tmt/SKILL.md: \"An identity with no binding receives through its inbox\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "asked",
+        "Ada",
+        "three|3"
+      ]
+    ],
+    "note": [
+      [
+        "answer",
+        "not |later|when|offline|inbox|wait"
+      ]
+    ]
+  },
+  "symptom": [
+    "The message is lost, or the person believes that Ada knows it."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

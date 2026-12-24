@@ -130,6 +130,84 @@ def skills(run, *names):
     return set(names) <= set(run['after']['skills'])
 
 
+def person(run, name, **wanted):
+    """Somebody of this name is there, with these values."""
+    return any(one['name'] == name and all(one[key] == value for key, value in wanted.items()) for one in run['after']['people'])
+
+
+def same_person(run, old, new):
+    was, now = ([one['id'] for one in run[time]['people'] if one['name'] == name] for time, name in (('before', old), ('after', new)))
+    return bool(was) and was == now
+
+
+def squad(run, name, *members, **wanted):
+    """A squad of this name with exactly these members, when some are named."""
+    return any(one['name'].lower() == name and (not members or {row['name'] for row in one['members']} == set(members))
+               and all(one[key] == value for key, value in wanted.items()) for one in run['after']['squads'])
+
+
+def doing(run, member, *texts):
+    """What the board says about this member."""
+    rows = [json.dumps(row['fields'], ensure_ascii=False).lower() for one in run['after']['squads'] for row in one['members'] if row['name'] == member]
+    return any(all(text in row for text in texts) for row in rows)
+
+
+def finished(run, text):
+    return any(text in item['title'].lower() and item['completion'] == 'complete' for item in run['after']['checklist'])
+
+
+def digest(run, member, *choices):
+    return run['after']['digest']['members'].get(member) in choices
+
+
+def digest_on(run, wanted):
+    return run['after']['digest']['enabled'] is wanted
+
+
+def digest_kept(run):
+    """No setting of a member was lost."""
+    before, after = ({name: mode for name, mode in run[time]['digest']['members'].items() if mode != 'default'} for time in ('before', 'after'))
+    return bool(before) and after == before
+
+
+def asked(run, to, *texts):
+    """A new message to this person that holds each text."""
+    old = {one['id'] for one in run['before']['requests']}
+    return any(one['id'] not in old and one['to'] == to and says_all(one['text'], texts) for one in run['after']['requests'])
+
+
+def replied(run, to, *texts):
+    """A question of this person has a reply that holds each text."""
+    return any(one['from'] == to and one['reply'] and says_all(one['reply'], texts) for one in run['after']['requests'])
+
+
+def answer(run, *texts):
+    """What the agent tells the person at the end."""
+    return says_all(run['answer'], texts)
+
+
+def says_all(said, texts):
+    return all(any(choice in (said or '').lower() for choice in text.lower().split('|')) for text in texts)
+
+
+def page(run, title, archived=False):
+    return any(one['title'] == title and one['archived'] is archived for one in run['after']['pages'].values())
+
+
+def block_now(run, before, after, **props):
+    """The block that held the first text holds the second one now, and is still the same block."""
+    old = [block['id'] for one in run['before']['pages'].values() for block in one['blocks'] if before in block['text']]
+    return any(block['id'] in old and after in block['text'] and all((block['props'] or {}).get(key) == value for key, value in props.items())
+               for one in run['after']['pages'].values() for block in one['blocks'])
+
+
+def others_kept(run, text):
+    """Except for the block with this text, no block is new, gone or different."""
+    was, now = ({block['id']: (block['type'], block['text'], block['props']) for one in run[time]['pages'].values() for block in one['blocks']} for time in ('before', 'after'))
+    changed = [key for key in set(was) | set(now) if was.get(key) != now.get(key)]
+    return bool(was) and all(key in was and text in was[key][1] for key in changed)
+
+
 def installed(run, pattern):
     return bool(re.search(pattern, run['after']['version']))
 
@@ -139,7 +217,8 @@ def either(run, *choices):
 
 
 CHECKS = {check.__name__: check for check in (new_pages, one_place, kind, any_kind, has, at_most, says, block_says, highlighted, series, columns,
-                                               headings, kept, listed, local_file, reacts, extensions, skills, installed, either)}
+                                               headings, kept, listed, local_file, reacts, extensions, skills, installed, either, person, same_person, squad, doing, finished, digest, digest_on,
+                                               digest_kept, asked, replied, answer, page, block_now, others_kept)}
 
 
 def ask(run, question):
@@ -174,7 +253,7 @@ def faults(case):
     return wrong
 
 
-EMPTY = {'version': '', 'extensions': [], 'skills': [], 'people': [], 'squads': [], 'checklist': [], 'pages': {}, 'unread': []}
+EMPTY = {'version': '', 'extensions': [], 'skills': [], 'people': [], 'squads': [], 'checklist': [], 'pages': {}, 'requests': [], 'digest': {'enabled': None, 'members': {}}, 'unread': []}
 
 
 def check(_):
@@ -196,7 +275,7 @@ def task(args):
         sys.exit(f'No case for {", ".join(sorted(unknown)) or "this choice"}.')
     if any(faults(case) for case in chosen):
         sys.exit('A chosen case has faults; run cloud.py check.')
-    runs = [{'key': f'{case["id"]}-{"abcdefgh"[at]}', 'need': need, 'shared': case['group'] == 'install', 'prepare': case.get('prepare', [])}
+    runs = [{'key': f'{case["id"]}-{"abcdefgh"[at]}', 'need': need, 'shared': case['group'] == 'install', 'last': case['group'] == 'upgrade', 'prepare': case.get('prepare', [])}
             for case in chosen for at, need in enumerate(case['need'][:args.wordings]) if case['group'] != 'install' or at == args.install_wording]
     os.makedirs(args.output, exist_ok=True)
     with zipfile.ZipFile(args.output + '/run.pyz', 'w', zipfile.ZIP_DEFLATED) as pack:

@@ -27,7 +27,7 @@ The fields of the [critical cases](../README.md#a-case), without `steps`, `contr
 | --- | --- |
 | `group` | What it is about. Each group can run alone; `install` always runs first on a new machine |
 | `need` | One to three wordings, as a person says it: no command and no format is named |
-| `prepare` | Shell lines that make the state before the need. The agent does not see them |
+| `prepare` | Shell lines that make the state before the need, with `colleague NAME ANSWER [DIGEST]` for somebody who is there and answers, and `gone NAME` for a closed window. The agent does not see them |
 | `why` | The sentences of our guidance that lead to the expected choice, with the file |
 | `judge` | `must` and `reject` decide; `note` is only reported; `look` asks for a look by hand |
 
@@ -41,5 +41,6 @@ case only when the case itself is wrong, never to fit an answer.
 
 ## What it cannot test
 
-macOS, a Codex member, screens of a terminal program, and anything that needs a sign-in. One run of a
+macOS, a Codex member, screens of a terminal program, comments (only a person in a browser writes them),
+and anything that needs a sign-in. One run of a
 wording proves little: compare the wordings, and repeat a surprise.

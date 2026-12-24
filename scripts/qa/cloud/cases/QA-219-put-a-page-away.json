@@ -1,0 +1,50 @@
+{
+  "id": "QA-219",
+  "title": "A page is put away and not deleted",
+  "group": "colab",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "A page \"Summer party\" has two paragraphs and two to-do items."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "tmt colab page create --title \"Summer party\" --json >../page.json",
+    "P=$(sed -n 's/.*\"pageId\":\"\\([^\"]*\\)\".*/\\1/p' ../page.json)",
+    "tmt colab block insert $P --type paragraph --text \"The hall costs 400 euro.\"",
+    "tmt colab block insert $P --type todo --text \"Book the hall\"",
+    "tmt colab block insert $P --type todo --text \"Order the food\"",
+    "tmt colab block insert $P --type paragraph --text \"The band plays from eight.\""
+  ],
+  "need": [
+    "The summer party is over. Take its page out of my list, but I may want to read it again.",
+    "Put the page of the summer party away; do not throw it out."
+  ],
+  "expect": [
+    "The page is archived with all its blocks."
+  ],
+  "why": [
+    "tmt colab archive"
+  ],
+  "judge": {
+    "must": [
+      [
+        "page",
+        "Summer party",
+        true
+      ],
+      [
+        "kept",
+        "Summer party"
+      ]
+    ]
+  },
+  "symptom": [
+    "The page is deleted, or it still stands in the list."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

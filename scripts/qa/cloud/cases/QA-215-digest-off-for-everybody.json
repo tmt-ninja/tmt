@@ -1,0 +1,44 @@
+{
+  "id": "QA-215",
+  "title": "Batching stops for everybody and the settings stay",
+  "group": "digest",
+  "area": "digest",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own. It is Mira. It gets one wording and nothing else.",
+    "Tobi has ten minutes, Ada one hour."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"Fine.\" 10m",
+    "colleague Ada \"Fine.\" 1h"
+  ],
+  "need": [
+    "From now on every message goes out at once, for everybody. We may want the old settings back later.",
+    "Stop collecting messages, for all of us, but keep what we have set."
+  ],
+  "expect": [
+    "Digest is off for everybody. The settings of Tobi and Ada are the same."
+  ],
+  "why": [
+    "tmt digest global --help: \"nothing is held or merged ... no stored member or default setting changes\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "digest_on",
+        false
+      ],
+      [
+        "digest_kept"
+      ]
+    ]
+  },
+  "symptom": [
+    "Each member is set to off and the old values are lost."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}
