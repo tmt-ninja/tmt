@@ -24,12 +24,13 @@ const lock = (
 });
 
 /** Opens a page of blocks and returns their IDs in page order. */
-async function open(page: Page, sections = 6): Promise<string[]> {
+async function open(page: Page, sections = 6, editOutlineText = false): Promise<string[]> {
   await page.route('**/sdk/mount', (route) => route.fulfill({ status: 204 }));
   await page.goto('/test/ask-page-browser.html');
   await run(page, 'mount', {
     structured: true,
     structuredOutline: true,
+    editOutlineText,
     outlineSections: sections,
   });
   await expect(
@@ -149,6 +150,59 @@ test('a click in a locked block asks once, and typing is never held back', async
   await target.click({ position: { x: 240, y: 20 } });
   await expect(question).toHaveCount(0);
 });
+
+for (const width of [1440, 390]) {
+  for (const action of ['unlocked', 'click', 'Enter', 'visitor'] as const) {
+    test(`QA-071 immediate typing at ${width} with ${action}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      let id: string;
+      if (action === 'visitor') {
+        // Visitor pages receive no agent lock frames. They must take the first key directly.
+        await page.goto('/test/guest-browser.html');
+        id = await page.evaluate(() => window.guestPage.blocks.intro);
+      } else {
+        id = (await open(page, 4, true))[1]!;
+        if (action !== 'unlocked') {
+          await run(page, 'setEditLocks', [lock([id])]);
+          await expect(frames(page)).toHaveCount(1);
+        }
+      }
+      const block = page.locator(`[data-block-id="${id}"]`);
+      await block.click({ position: { x: 76, y: 16 } });
+      const editor = block.locator('[contenteditable="true"]');
+      await expect(editor).toBeFocused();
+      const { before, offset } = await editor.evaluate((node) => {
+        const selection = getSelection()!;
+        const prefix = document.createRange();
+        prefix.setStart(node, 0);
+        prefix.setEnd(selection.focusNode!, selection.focusOffset);
+        return { before: node.textContent!, offset: prefix.toString().length };
+      });
+      expect(offset).toBeGreaterThan(0);
+      expect(offset).toBeLessThan(before.length);
+      const edit = page.getByRole('button', { name: 'Edit anyway' });
+      if (action === 'visitor' || action === 'unlocked') await expect(edit).toHaveCount(0);
+      else if (action === 'click') await edit.click();
+      else {
+        await edit.focus();
+        await page.keyboard.press('Enter');
+      }
+      // No refocus, extra click or readiness wait between activation and typing.
+      await page.keyboard.type('NEW');
+      const expected = before.slice(0, offset) + 'NEW' + before.slice(offset);
+      await expect(edit).toHaveCount(0);
+      expect(await editor.textContent()).toBe(expected);
+      await expect(editor).toBeFocused();
+      await expect
+        .poll(() =>
+          action === 'visitor'
+            ? page.evaluate((id) => window.guestPage.text(id), id)
+            : run(page, 'savedParagraph', id),
+        )
+        .toBe(expected);
+    });
+  }
+}
 
 test('who chose to wait is told when the agent is done', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
