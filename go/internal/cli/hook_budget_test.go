@@ -430,8 +430,10 @@ func TestClaudeStartupDiscoversDefaultCallerWithoutStore(t *testing.T) {
 	}
 }
 
-// Hold the flusher's writer past the ordinary 500 ms busy
-// timeout, but inside the embedded callback's 1.8 s work window.
+// Hold the flusher's writer past the ordinary 500 ms busy timeout. Both
+// commits must take their wait from the callback's deadline instead. That
+// deadline is far away here, so a slow machine cannot spend it between them;
+// TestHookWorkDeadlineMatchesNative owns its real length.
 func TestEmbeddedCodexResumeWaitsForFlusher(t *testing.T) {
 	root := callerSessionRoot(t)
 	flusher, err := storage.OpenHookFlusher(t.Context(), root)
@@ -463,7 +465,7 @@ func TestEmbeddedCodexResumeWaitsForFlusher(t *testing.T) {
 		}
 	}
 	evidence.observedAt = 3010
-	ctx, cancel := context.WithDeadline(t.Context(), hookWorkDeadline(time.Now(), false))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	store, err := openExistingHookStore(ctx, root)
 	if err != nil || store == nil {
