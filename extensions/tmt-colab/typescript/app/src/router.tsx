@@ -220,14 +220,21 @@ import { isOpenThread, isStatusThread, openThreadCount } from './thread-status-v
 import { cardOrder, listedThreads, threadKey, type ThreadFilter } from './comments-listing.js';
 import { useThreadFilter } from './use-thread-filter.js';
 import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
-import { Home, validateHomeSearch } from './home.js';
-import { WorkHome } from './work-home.js';
+import { validateHomeSearch } from './page-list-filter.js';
+import { whenIdle } from './when-idle.js';
+// WorkSurface also draws the pending frame. Keep its styles in the original cascade.
+import '@tmt/browser-ui/manage-list.css';
+import './shortcut-dialogs.css';
+import '@tmt/browser-ui/ui.css';
+import './page-list.css';
+import '@tmt/browser-ui/work.css';
+import './work-home.css';
+import './team-work.css';
 import { WorkFrame, WorkSurface } from './work-frame.js';
 import { validateWorkSearch } from './work-home-model.js';
 import { HomeReadFailure, isOrdinaryListReadFailure } from './home-load-error.js';
 import { ColdPageList } from './home-cold.js';
 import { PageListError } from '@tmt/browser-ui/data-table';
-import '@tmt/browser-ui/ui.css';
 import { getTheme, subscribeTheme } from './theme.js';
 import './about-drawer.css';
 import { mountRenderer, MAX_RENDER_SOURCE_BYTES } from './renderer.js';
@@ -1064,6 +1071,36 @@ function HomePending() {
   return <WorkSurface />;
 }
 
+// The router preloads the matched component alongside the parent catalog read.
+// A missing chunk must offer Reload, never reload an open document automatically.
+const loadHomeViews = () => import('./home.js');
+function HomeUnavailable() {
+  return (
+    <NoticeCard
+      view
+      state="blocked"
+      eyebrow={text.product}
+      title={text.lateDialog.failedTitle}
+      actions={
+        <BrowserAction
+          type="button"
+          variant="primary"
+          label={text.reload}
+          onActivate={() => location.reload()}
+        />
+      }
+    >
+      {text.homeLoadFailed}
+    </NoticeCard>
+  );
+}
+function homeViews() {
+  return loadHomeViews().catch(() => {
+    void buildWatch.check(true);
+    return { Home: HomeUnavailable, WorkHome: HomeUnavailable };
+  });
+}
+
 const work = createRoute({
   getParentRoute: () => root,
   id: '_work',
@@ -1079,7 +1116,7 @@ const workOverview = createRoute({
   getParentRoute: () => work,
   path: WORK_HOME_PATH,
   validateSearch: validateWorkSearch,
-  component: WorkHome,
+  component: lazyRouteComponent(homeViews, 'WorkHome'),
 });
 const oldWork = createRoute({
   getParentRoute: () => root,
@@ -1092,7 +1129,7 @@ const workList = createRoute({
   getParentRoute: () => work,
   path: WORK_LIST_PATH,
   validateSearch: validateHomeSearch,
-  component: Home,
+  component: lazyRouteComponent(homeViews, 'Home'),
 });
 const allPages = createRoute({
   getParentRoute: () => root,
@@ -2474,6 +2511,9 @@ function OpenPage({
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
   const [state, setState] = useState<RenderState | 'loading'>('loading');
+  useEffect(() => {
+    if (state === 'ready') return whenIdle(loadHomeViews);
+  }, [state]);
   // The Colab tells after the page opened that it can share.
   useSharing();
   // Read again when the Share dialog closes.

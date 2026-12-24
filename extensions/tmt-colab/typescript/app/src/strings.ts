@@ -1487,6 +1487,7 @@ export const text = {
     failed:
       'Its files could not be loaded. Work may have been updated since you opened this page. Close this to finish what you are writing, then reload the page.',
   },
+  homeLoadFailed: 'Work may have been updated. Reload the page to open this view.',
   updated: 'Work has been updated.',
   /** One sentence in three parts so the command can be shown as code. */
   serveOlder: {

@@ -2,6 +2,77 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePath, reviewScreenshot } from './captures.js';
 import { openModuleNavigation, workTabs } from '../test/home-list.js';
 
+// Start with the fixture alone. Booting the preview app at / would already load Work.
+const homeEntry = /\/assets\/home-[\w-]+\.js$/;
+async function mountHomeRoute(page: Page, route: string) {
+  await page.route('**/home-fixture', (request) =>
+    request.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }),
+  );
+  await page.goto('/home-fixture');
+  await page.evaluate(async (route) => {
+    const path = '/test/page-list-browser.tsx';
+    await (await import(path)).mountPageList('work-home', route);
+  }, route);
+}
+
+test('a direct page leaves both home views until idle and the first switch reuses them', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const idle = window.requestIdleCallback;
+    const waiting = new Map<number, IdleRequestCallback>();
+    let next = 0;
+    window.requestIdleCallback = (callback) => {
+      waiting.set(++next, callback);
+      return next;
+    };
+    window.cancelIdleCallback = (key) => {
+      waiting.delete(key);
+    };
+    window.addEventListener(
+      'release-idle',
+      () => {
+        window.requestIdleCallback = idle;
+        for (const callback of waiting.values()) window.requestIdleCallback(callback);
+      },
+      { once: true },
+    );
+  });
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (homeEntry.test(request.url())) requests.push(request.url());
+  });
+  await mountHomeRoute(page, '/pages/c0000002-1111-4111-8111-000000000001');
+  await expect(page.getByText('Document line 1', { exact: true })).toBeVisible();
+  expect(requests).toEqual([]);
+  const loaded = page.waitForResponse(homeEntry);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-idle')));
+  expect(await (await loaded).finished()).toBeNull();
+  await page.evaluate(() => {
+    location.hash = '/work/list';
+  });
+  await expect(page.locator('.page-list-table [data-page-id]').first()).toBeVisible();
+  await page.evaluate(() => {
+    location.hash = '/';
+  });
+  await expect(page.locator('.work-landing')).toBeVisible();
+  expect(requests).toHaveLength(1);
+});
+
+test('a missing home view offers Reload without automatically discarding the tab', async ({
+  page,
+}) => {
+  let visits = 0;
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame() && !frame.url().includes('#')) visits++;
+  });
+  await page.route(homeEntry, (route) => route.fulfill({ status: 404, body: '' }));
+  await mountHomeRoute(page, '/work/list');
+  await expect(page.getByText(/Work may have been updated/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
+  expect(visits).toBe(1);
+});
+
 /** Pages of tests whose cases run as steps, each case with one mount. */
 const stepped = new WeakSet<Page>();
 async function mount(

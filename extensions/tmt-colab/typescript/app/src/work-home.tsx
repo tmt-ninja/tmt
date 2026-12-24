@@ -1,8 +1,5 @@
 import { openPrStatus } from './open-pr-status.js';
 import { WorkRow as WorkRowPart, WorkDoneCellContent } from '@tmt/browser-ui/work-display';
-import '@tmt/browser-ui/work.css';
-import './page-list.css';
-import './work-home.css';
 import {
   BrowserAvatar,
   BrowserList,

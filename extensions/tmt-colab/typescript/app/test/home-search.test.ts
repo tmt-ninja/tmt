@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test';
-import { validateHomeSearch } from '../src/home.js';
+import { validateHomeSearch } from '../src/page-list-filter.js';
 import { DEFAULT_VIEW, takeStage } from '../src/list-stage.js';
 import {
   editFromSearch,

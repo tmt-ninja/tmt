@@ -4,8 +4,6 @@ import { workItems } from './work-home-model.js';
 import { useShortcuts } from './use-shortcuts.js';
 import { WorkFieldDetails } from './work-band.js';
 import { useMedia } from './use-media.js';
-import '@tmt/browser-ui/manage-list.css';
-import './shortcut-dialogs.css';
 import type { Shortcut } from './shortcuts.js';
 import { rereadInPlace, useSummaryFill } from './home-fill.js';
 import { useHomeSpace } from './home-space.js';
@@ -113,11 +111,9 @@ import {
 } from '@tmt/browser-ui/data-table';
 import { countText } from '@tmt/browser-ui/static';
 import { pageUpdate } from './page-index.js';
-import '@tmt/browser-ui/ui.css';
 import { getTheme, subscribeTheme } from './theme.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
-import './page-list.css';
 
 const t = text.pageList;
 // The table counts actions for every matching page to reserve the column width.
@@ -131,7 +127,7 @@ const actionIcons = {
 const rootRoute = getRouteApi('__root__');
 /** The list's row heights outlive it, so Back puts every row where it was (#8655). */
 const rowHeights = { table: new Map<string, number>(), cards: new Map<string, number>() };
-export { validateHomeSearch, type HomeSearch } from './page-list-filter.js';
+export { WorkHome } from './work-home.js';
 import { pageListFilter, type HomeSearch } from './page-list-filter.js';
 
 /**

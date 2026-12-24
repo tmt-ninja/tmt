@@ -830,9 +830,10 @@ group and socket after stop.
 
 ## The page list (space home)
 
-The home route `/` is the page list (`home.tsx`); there is no Today view. `/all`, the list's former
-route, redirects to `/` with its search (`beforeLoad`), so an old link or history entry still lands
-on it. The list reads the loader's `spaceHome()` pages through `useHomeSpace` (`home-space.ts`),
+Work (`/`) and the list (`/work/list`) share one late entry (`home.tsx`). The router loads it
+alongside the catalog read or at idle after a direct page renders. The frame's styles and search
+validators stay eager. A missing entry offers Reload. `/all` redirects to the list with its search.
+The list reads the loader's `spaceHome()` pages through `useHomeSpace` (`home-space.ts`),
 which fills a missing title by the bounded hint read; the ⌘K search is the header's control.
 The native summary derives pending target IDs from the admitted owner fold and
 `page_check::summary`'s static-source quote associations (200 ms projection bound), without
