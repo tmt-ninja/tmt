@@ -173,7 +173,7 @@ func (e *exchange) execute() (wire.Success, *wire.ErrorCode) {
 		return e.refuse(wire.CodeUnavailable)
 	}
 	var code wire.Code
-	if e.principal, code = e.standing(e.request.Origin); code != 0 {
+	if e.principal, code = e.settled(); code != 0 {
 		return e.refuse(code)
 	}
 	if code := e.prepare(); code != 0 {

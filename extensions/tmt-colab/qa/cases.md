@@ -54,6 +54,25 @@ IDs are never reused. A removed case leaves a gap.
   and stops trying on its own. An unreadable image shows a reason and offers Retry.
   The tile never stays on "Opening".
 
+### QA-054 Reload Chat with a picture while the disk is busy
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Pair two browsers with one page. In the first, send a picture and a text file in Chat.
+  2. In the second, open Chat. Keep the disk of the computer that runs TMT busy, for example by
+     copying a large folder.
+  3. Reload the second browser and open Chat again. Do this 20 times. Each time also open the picture
+     and download both files.
+- **Expected:** The picture appears by itself after every reload. It never stays on "Opening…", and no
+  message says that it could not be opened. Both downloads equal the files that were sent.
+- **Reproduce:** `TestAGrantOutlastsAHeldSessionLock` in `go/internal/adapters/remote/objecthub` fails
+  on a version without the fix. By hand it is rare: 240 rounds on test machines did not show it.
+- **Verify:** 20 rounds out of 20 as expected.
+- **Automated by:** the same test. It holds the session for longer than one check waits, in one
+  process. The paired-device test in `acceptance/attachments.spec.ts` covers the reload in a browser.
+- **Origin:** #7859
+
 ### QA-004 Open a long page with many comments
 
 - **Kind:** performance

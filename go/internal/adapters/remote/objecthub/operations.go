@@ -225,11 +225,28 @@ func key(ns, k wire.Bytes32) objects.Key {
 	return objects.Key{Namespace: objects.ID(ns), Object: objects.ID(k)}
 }
 
+// settled checks the session. A read grant asks again while that could not be
+// done: a reload opens a new session, and writing it down can hold the session
+// lock for longer than one check waits (#7859). Only a yes lets it go on.
+func (e *exchange) settled() (wire.Context, wire.Code) {
+	// From the arrival, so that grants waiting in the queue do not add up.
+	settleBy := e.until.Add(e.service.bounds.settle - e.service.bounds.request)
+	for {
+		c, code := e.standing(e.request.Origin)
+		if code != wire.CodeUnavailable || e.request.Call.Method() != wire.MethodMintRead {
+			return c, code
+		}
+		if !time.Now().Before(settleBy) || !pause(e.ctx) {
+			return c, code
+		}
+	}
+}
+
 func (e *exchange) fence() wire.Code {
 	if e.ctx.Err() != nil || !time.Now().Before(e.until) {
 		return wire.CodeUnavailable
 	}
-	if c, code := e.standing(e.request.Origin); code != 0 {
+	if c, code := e.settled(); code != 0 {
 		return code
 	} else if c != e.principal {
 		return wire.CodeDenied
