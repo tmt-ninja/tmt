@@ -224,11 +224,13 @@ success or manual-copy feedback. It never executes the command.
 General uses the shared shell module menu and page inset. Its appearance previews keep the existing
 browser-only System/Light/Dark theme owner and keyboard choice. General follows the active root theme
 when the shell menu changes it. A choice that applied but could not be stored has a page-only notice.
-Core configuration remains read-only:
-observed source rows are shown as supplied; without a browser read, the amber card names
-`tmt config show` and its Copy control reports success or manual-copy guidance. Copy never executes
-commands. No reference defaults or sample records are substituted for machine values. Specific source
-refusals remain visible, and sample injection stays labelled. The route signal still fences late reads.
+Core's settings come from the owner read `config`: one search, then one card per group in the
+catalog's order and words, the same as on the Ops board. `src/tmt-settings-core.ts` knows no
+setting by name; Core owns the titles, limits, defaults and commands. A row opens on its default,
+when a change takes effect and the command that changes it. The Advanced group is folded; a search
+looks into it. An invalid stored value is named beside the default in use. When the read fails, a
+notice says why and names `tmt config ls`. No default or sample stands in for a machine value, and
+injected samples stay labelled. The route signal still fences late reads.
 The module card links to Modules without a source read. A rejected source read keeps browser
 appearance, navigation and terminal guidance usable, with a read failure and no machine values.
 
