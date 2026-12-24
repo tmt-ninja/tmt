@@ -34,7 +34,8 @@ func parseServe(args []string) (serveOptions, error) {
 	values := bindingFlags(b)
 	for flag, p := range values {
 		// A worker gets the whole binding from its launcher. Its environment is that
-		// of any command that starts Remote, and only serve may open the network entry.
+		// of any command that starts Remote, and only serve may open the network entry;
+		// a restart passes on the one that is open.
 		if slices.Contains(args, "--worker") {
 			break
 		}
