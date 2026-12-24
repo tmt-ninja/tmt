@@ -34,6 +34,9 @@ type Owner struct {
 	Key     *colabstore.Keyring
 	Decoder *colabdecoder.Owner
 	Pages   *Pages // nil while the page store is off
+	// Away are the pages whose text is on a share service. Only a whole
+	// text that comes from elsewhere is written to them.
+	Away *pageowner.Away
 	// Rekeyed hears of a page that got a new key because access to it ended.
 	Rekeyed func(page string)
 }

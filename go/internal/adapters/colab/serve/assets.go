@@ -183,7 +183,7 @@ func (a *App) serveGuest(w http.ResponseWriter, r *http.Request) {
 	a.serveTo(w, r, true, `<meta name="tmt-colab-guest" content="">`)
 }
 func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
-	a.serveTo(w, r, owner, "")
+	a.serveTo(w, r, owner, sharingMark)
 }
 func (a *App) serveTo(w http.ResponseWriter, r *http.Request, owner bool, mark string) {
 	name := r.URL.Path

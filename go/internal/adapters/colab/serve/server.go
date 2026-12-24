@@ -70,6 +70,7 @@ type Server struct {
 	holds       chan struct{}
 	typed       typedPages
 	switched    pageSwitch
+	sharing     sync.Mutex // one change of what is shared at a time
 	rekeyDue    chan struct{}
 	endedDue    chan struct{}
 }
@@ -126,6 +127,9 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	}
 	if err = s.startPages(ctx, root, copy...); err != nil {
 		return nil, err
+	}
+	if len(copy) == 0 {
+		s.knowShared(root)
 	}
 	ok = true
 	return s, nil

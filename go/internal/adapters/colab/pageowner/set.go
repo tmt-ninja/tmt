@@ -38,6 +38,7 @@ type Set struct {
 	stopped   map[string]bool
 	recovered map[string]bool // unwritten when this process started, and not opened yet
 	admits    func(page string) bool
+	away      *Away
 	tended    time.Time
 }
 
@@ -120,6 +121,7 @@ func (s *Set) open(ctx context.Context, id string, now time.Time) (*Page, error)
 			p.first, p.last = now, now
 			delete(s.recovered, id)
 		}
+		p.away = s.away
 		s.pages[id] = p
 	}
 	s.used[id] = now

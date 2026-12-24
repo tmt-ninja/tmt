@@ -2,6 +2,7 @@ package colabschema
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -183,4 +184,26 @@ func editAttachments(before, after, meta fieldsMap, value any, source string) er
 	}
 	meta["attachments"] = values
 	return nil
+}
+
+// MissingFiles names the files that a block shows and that ids does not have:
+// by the name the block gives, or else by the reference.
+func MissingFiles(blocks map[string]any, ids []string) []string {
+	names := map[string]string{}
+	for _, raw := range blocks {
+		list, _ := obj(obj(raw)["props"])["files"].([]any)
+		for _, item := range list {
+			if token, ok := strings.CutPrefix(stringOf(obj(item)["href"]), "colab-attachment:"); ok {
+				names[token] = stringOf(obj(item)["name"])
+			}
+		}
+	}
+	missing := []string{}
+	for token := range references(blocks, false) {
+		if !slices.ContainsFunc(ids, func(id string) bool { return matches(token, id) }) {
+			missing = append(missing, cmp.Or(names[token], token))
+		}
+	}
+	slices.Sort(missing)
+	return missing
 }

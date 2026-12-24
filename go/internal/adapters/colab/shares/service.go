@@ -113,8 +113,47 @@ func (w Workspace) tell(ctx context.Context, method, path string, value any) err
 
 // Reach reports whether the service answers and takes the key.
 func (w Workspace) Reach(ctx context.Context) error {
-	_, err := w.ask(ctx, http.MethodGet, "pages", "", nil, 3*time.Second, pageBytes)
+	_, err := w.list(ctx)
 	return err
+}
+
+type listed struct {
+	Page      string `json:"page"`
+	Addresses []struct {
+		ID string `json:"id"`
+	} `json:"addresses"`
+}
+
+func (w Workspace) list(ctx context.Context) ([]listed, error) {
+	raw, err := w.ask(ctx, http.MethodGet, "pages", "", nil, 5*time.Second, pageBytes)
+	if err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Version int      `json:"version"`
+		Pages   []listed `json:"pages"`
+	}
+	if json.Unmarshal(raw, &answer) != nil || answer.Version != 1 {
+		return nil, ErrUnreachable
+	}
+	return answer.Pages, nil
+}
+
+// Addresses lists the addresses of a page that are open now.
+func (w Workspace) Addresses(ctx context.Context, p Page) ([]string, error) {
+	pages, err := w.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	open := []string{}
+	for _, x := range pages {
+		if x.Page == p.Remote {
+			for _, a := range x.Addresses {
+				open = append(open, a.ID)
+			}
+		}
+	}
+	return open, nil
 }
 
 func given(a Address) map[string]any {
@@ -207,12 +246,8 @@ func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
 	return &home, nil
 }
 
-// Drop takes a page out of the service. It refuses while an address is open.
+// Drop takes a page out of the service, also one that is out already. The service
+// refuses while an address is open.
 func (w Workspace) Drop(ctx context.Context, p Page) error {
-	err := w.tell(ctx, http.MethodDelete, "pages/"+p.Remote, nil)
-	var refused *Refused
-	if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
-		return nil // an earlier try took it out
-	}
-	return err
+	return w.tell(ctx, http.MethodDelete, "pages/"+p.Remote, nil)
 }

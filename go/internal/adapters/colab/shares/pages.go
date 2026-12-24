@@ -21,7 +21,8 @@ var (
 const (
 	Starting = "starting" // it may be in the service
 	Shared   = "shared"
-	Stopping = "stopping" // its addresses may have ended; the text is not home yet
+	Stopping = "stopping" // its addresses have ended; the text is not home yet
+	AtHome   = "home"     // the text is home; the service may still have the page
 )
 
 // Kinds of address.
@@ -38,6 +39,7 @@ type Page struct {
 	Remote    string    `json:"remote"`
 	State     string    `json:"state"`
 	Addresses []Address `json:"addresses"`
+	Saved     string    `json:"saved,omitempty"` // the new page that has the text, if not this one
 }
 
 // Address opens a shared page. The service has only the hash of Secret.

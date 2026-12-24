@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -177,6 +178,9 @@ func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
 func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
+	if edit.Structured["kind"] != "content" && o.Away.Has(v.snapshot.Authority.Page) {
+		return nil, pageowner.ErrShared
+	}
 	attachments := edit.Attachments
 	if edit.Structured["kind"] == "blocks" {
 		if value, ok := object(edit.Structured["body"])["attachments"]; ok {
