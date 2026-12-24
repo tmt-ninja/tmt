@@ -70,6 +70,11 @@ export type FoldCommand =
       sourceDigest: Uint8Array;
       commitment: Uint8Array;
     };
+/** Unpublished steps of an opening. The final apply still requires complete documents. */
+export interface FoldPrefix {
+  baseline?: Extract<FoldCommand, { type: 'baseline' }>;
+  checkpoints: Extract<FoldCommand, { type: 'checkpoint' }>[];
+}
 export interface OwnRecord {
   root: OwnRoot;
   key: string;

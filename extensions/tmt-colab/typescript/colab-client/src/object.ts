@@ -259,27 +259,35 @@ export class Envelope {
     /** The covered device of a `fold`, which only opens with it; refused for any other kind. */
     coveredDevice?: string,
   ): Promise<Bytes> {
+    const root = rootSecret(secret);
+    const decrypt = await this.authenticate(expected, devicePublic, coveredDevice);
+    return decrypt(root);
+  }
+  /** A stream can admit a signed link before decryption finishes. The returned function
+   * opens only the exact bytes checked here, even if the caller changes its inputs. */
+  async authenticate(expected: Context, devicePublic: Uint8Array, coveredDevice?: string) {
     const h = copy(this.#header),
       ct = copy(this.#ciphertext),
       sig = copy(this.#signature);
     requireValue(equal(h, header(expected, decodeHeader(h).objectId, coveredDevice)));
-    const root = rootSecret(secret),
-      publicKey = copy(devicePublic, 32);
+    const publicKey = copy(devicePublic, 32);
     requireValue(await strictVerify(publicKey, sig, await signatureInput(h, ct)));
-    const key = await crypto.subtle.importKey(
-      'raw',
-      await hkdf(root, frame(text('tmt-colab-object-key-v1'), h)),
-      'AES-GCM',
-      false,
-      ['decrypt'],
-    );
-    return new Uint8Array(
-      await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: h, tagLength: 128 },
-        key,
-        ct,
-      ),
-    );
+    return async (root: RootSecret): Promise<Bytes> => {
+      const key = await crypto.subtle.importKey(
+        'raw',
+        await hkdf(root, frame(text('tmt-colab-object-key-v1'), h)),
+        'AES-GCM',
+        false,
+        ['decrypt'],
+      );
+      return new Uint8Array(
+        await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: h, tagLength: 128 },
+          key,
+          ct,
+        ),
+      );
+    };
   }
 }
 /** The anchor of a fold: the covered stream's `update` envelope at the fold's sequence, whose hash

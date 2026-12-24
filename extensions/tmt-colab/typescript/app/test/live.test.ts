@@ -2585,6 +2585,40 @@ const committed = (operationId: string): SaveResult => ({
 });
 const shows = (source: string) => ({ source, title: 'Page' }) as PageView;
 
+it('shares read-only document trees without letting a listener change another view', async () => {
+  const live = openLive();
+  try {
+    await live.snapshot();
+    connections.at(-1)!.publish({
+      ...shows('shared'),
+      blocks: {
+        a: {
+          type: 'paragraph',
+          parent: '',
+          pos: 'a',
+          props: {},
+          text: { s: 'initial', marks: [] },
+        },
+      },
+    });
+    await vi.waitFor(async () => expect((await live.snapshot()).source).toBe('shared'));
+    const views: PageView[] = [];
+    for (let i = 0; i < 2; i++)
+      live.subscribe(
+        (view) => views.push(view),
+        () => {},
+      );
+    const [first, second] = views;
+    expect(first).not.toBe(second);
+    expect(first!.blocks).toBe(second!.blocks);
+    expect(Reflect.set(first!.blocks!.a!.text!, 's', 'changed')).toBe(false);
+    expect(second!.blocks!.a).toMatchObject({ text: { s: 'initial' } });
+    expect((await live.snapshot()).blocks!.a).toMatchObject({ text: { s: 'initial' } });
+  } finally {
+    live.close();
+  }
+});
+
 it('a save resolves once the page shows the saved source, with one operation ID and no status request', async () => {
   const live = openLive();
   try {

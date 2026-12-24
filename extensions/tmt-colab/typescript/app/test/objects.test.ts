@@ -189,6 +189,27 @@ it('verifies scope/signature/hash and chain continuity; exact replay applies not
     new Objects(f.admission).admit(f.context.authorDevice, await f.entry(envelope)),
   ).rejects.toThrow();
 });
+it('checks the signature once per admission, including replays with a changed author key', async () => {
+  const f = await fixture();
+  const objects = new Objects(f.admission);
+  const row = await f.entry(await f.seal());
+  const verify = vi.spyOn(crypto.subtle, 'verify');
+  try {
+    await objects.admit(f.context.authorDevice, row);
+    expect(verify).toHaveBeenCalledOnce();
+    expect(await objects.admit(f.context.authorDevice, row)).toBeNull();
+    expect(verify).toHaveBeenCalledTimes(2);
+    vi.spyOn(f.admission, 'readAuthor').mockReturnValue({
+      key: new Uint8Array(32),
+      ownerDevice: true,
+    });
+    await expect(objects.admit(f.context.authorDevice, row)).rejects.toThrow();
+    expect(objects.head(f.context.authorDevice).seq).toBe(1n);
+  } finally {
+    verify.mockRestore();
+  }
+});
+
 it('opens consecutive authenticated broadcasts concurrently and commits their cursors in order', async () => {
   const f = await fixture();
   const objects = new Objects(f.admission);

@@ -654,24 +654,10 @@ export class Connection {
           this.#resolve(this.#projection);
           return;
         }
-        if (baseline && !resume) {
-          // The owner signed the baseline, but it may carry source authored in an earlier epoch.
-          const result = await this.fold.run({
-            type: 'baseline',
-            update: baseline.update,
-            title: baseline.title,
-            sourceDigest: baseline.sourceDigest,
-            commitment: baseline.commitment,
-          });
-          requireValue(result.source === baseline.source && result.title === baseline.title);
-        }
-        for (const update of this.#catchup.checkpoints)
-          await this.fold.run({
-            type: 'checkpoint',
-            update: update.update,
-            writer: update.namespace === 'own' ? update.writer : undefined,
-          });
-        const projection = await this.fold.run({ type: 'apply', ...this.#batch(updates) });
+        const projection = await this.fold.run({ type: 'apply', ...this.#batch(updates) }, false, {
+          baseline: resume ? null : baseline,
+          checkpoints: this.#catchup.checkpoints,
+        });
         requireValue(!this.#stopped);
         this.#complete = true;
         this.#emit(projection);

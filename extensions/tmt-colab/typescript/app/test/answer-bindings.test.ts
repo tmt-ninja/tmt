@@ -12,8 +12,13 @@ const answer = (id: string, options: object = {}) => ({
 const threads = (...comments: object[]) => [{ comments }] as unknown as ThreadView[];
 
 it('supersedes only an answer the serve was asked about and left out', () => {
-  const list = threads(answer('old'), answer('bound'), answer('new'));
-  bindAnswers(list, [['me', 'bound', 'form', 'Title']], new Set(['me:old', 'me:bound']));
+  const input = threads(answer('old'), answer('bound'), answer('new'));
+  const list = bindAnswers(
+    input,
+    [['me', 'bound', 'form', 'Title']],
+    new Set(['me:old', 'me:bound']),
+  );
+  expect(input[0]!.comments.every((comment) => comment.formBinding === undefined)).toBe(true);
   expect(list[0]!.comments.map((comment) => comment.formBinding)).toEqual([
     'superseded',
     { digest: 'form', prompt: 'Title' },
@@ -31,8 +36,9 @@ it('leaves comments that answer no question alone', () => {
     answer('a', { questionId: undefined }),
     answer('b', { deviceAuthor: false }),
   );
-  bindAnswers(list, [], new Set(['me:a', 'me:b']));
-  expect(list[0]!.comments.every((comment) => comment.formBinding === undefined)).toBe(true);
+  const bound = bindAnswers(list, [], new Set(['me:a', 'me:b']));
+  expect(bound[0]).toBe(list[0]);
+  expect(bound[0]!.comments.every((comment) => comment.formBinding === undefined)).toBe(true);
 });
 
 it('replaces the connection of a late save reply, where its outcome is looked up', () => {
