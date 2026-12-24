@@ -145,7 +145,22 @@ async function start() {
           clearTimeout(timer);
           reject(new Error('App unavailable'));
         };
-        document.head.append(...styles, script);
+        // The app starts once its styles apply: it is never drawn without them (#8762).
+        const styled = styles.map(
+          (style) =>
+            new Promise<void>((loaded, failed) => {
+              style.onload = () => loaded();
+              style.onerror = () => failed(new Error('App unavailable'));
+            }),
+        );
+        document.head.append(...styles);
+        Promise.all(styled).then(
+          () => document.head.append(script),
+          (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
       });
       return;
     } catch (error) {
