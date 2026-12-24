@@ -3,7 +3,9 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
-import { freePort } from './harness/ask.js';
+import { textEnd } from './harness/structured-page.js';
+import { capturePath } from '../e2e/captures.js';
+import { freePort, run } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -189,5 +191,153 @@ for (const viewport of [
       );
       expect(shorter.at(-1)).toBe(end);
       expect(shorter.length).toBeLessThanOrEqual(2);
+    });
+  });
+
+// Hold the completion notification of a real draft write until all pointer events have arrived.
+type HeldVisit = Window & { releaseDraft?: () => void; pushes: string[] };
+for (const action of ['drag', 'double click', 'B then C'] as const)
+  test(`QA-074 tab choice while storing text: ${action}`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const owner = await pairBrowser(world, 'owner');
+      const create = (title: string) =>
+        JSON.parse(
+          run(world, world.binaries.colab, [
+            'page',
+            'create',
+            '--title',
+            title,
+            '--structured',
+            '--no-open',
+            '--json',
+          ]),
+        ) as { pageId: string; path: string };
+      const a = create('First draft');
+      const b = create('Second draft');
+      const c = create('Third draft');
+      const paragraph = (
+        JSON.parse(
+          run(world, world.binaries.colab, [
+            'block',
+            'insert',
+            a.pageId,
+            '--type',
+            'paragraph',
+            '--text',
+            'Plan',
+            '--json',
+          ]),
+        ) as { blockIds: string[] }
+      ).blockIds[0]!;
+      const page = await owner.context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.addInitScript(() => {
+        const visit = window as unknown as HeldVisit;
+        visit.pushes = [];
+        const push = history.pushState;
+        history.pushState = function (...args) {
+          push.apply(this, args);
+          visit.pushes.push(location.pathname);
+        };
+      });
+      const url = new URL(a.path, door.origin);
+      url.searchParams.set('tabs', `-,${b.pageId},${c.pageId}`);
+      await page.goto(url.href);
+      const live = page.locator('.page-connection .status-label');
+      await expect(live).toHaveText('Live');
+      const tab = (id: string) => page.locator(`[data-document-tab="${id}"]`);
+      await expect(tab(c.pageId)).toBeVisible();
+      const block = page.locator(`[data-block-id="${paragraph}"]`);
+      await block.click();
+      await block.locator('[contenteditable="true"]').press(textEnd);
+      const before = await page.evaluate(() => {
+        const visit = window as unknown as HeldVisit;
+        visit.pushes = [];
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+          const request = put.call(this, value, key);
+          if (typeof key === 'string' && /^(owner-)?block-drafts:/.test(key)) {
+            IDBObjectStore.prototype.put = put;
+            const tx = this.transaction;
+            tx.addEventListener(
+              'complete',
+              (event) => {
+                event.stopImmediatePropagation();
+                visit.releaseDraft = () => tx.oncomplete?.call(tx, event);
+              },
+              { capture: true, once: true },
+            );
+          }
+          return request;
+        };
+        return history.length;
+      });
+      await page.keyboard.insertText(' tomorrow');
+      await page.waitForFunction(() => !!(window as unknown as HeldVisit).releaseDraft, undefined, {
+        timeout: 10000,
+      });
+      if (action === 'drag') {
+        const start = (await tab(b.pageId).boundingBox())!;
+        const end = (await tab(c.pageId).boundingBox())!;
+        await page.mouse.move(start.x + 40, start.y + 10);
+        await page.mouse.down();
+        await page.mouse.move(end.x + 40, start.y + 10, { steps: 8 });
+        await page.mouse.up();
+        await expect.poll(async () => (await tab(b.pageId).boundingBox())?.x).toBe(end.x);
+      } else if (action === 'double click') await tab(b.pageId).dblclick();
+      else {
+        await tab(b.pageId).click();
+        await tab(c.pageId).click();
+      }
+      await expect(tab(a.pageId)).toHaveAttribute('aria-selected', 'true');
+      const frames = await page.evaluateHandle(() => {
+        const frames: number[][] = [];
+        let frame: number;
+        const read = () => {
+          frames.push(
+            Array.from(document.querySelectorAll('[data-document-tab]')).flatMap((el) => {
+              const { x, y, width, height } = el.getBoundingClientRect();
+              return [x, y, width, height];
+            }),
+          );
+          frame = requestAnimationFrame(read);
+        };
+        read();
+        (window as unknown as HeldVisit).releaseDraft!();
+        return { frames, stop: () => cancelAnimationFrame(frame) };
+      });
+      const chosen = action === 'B then C' ? c : b;
+      await expect(tab(chosen.pageId)).toHaveAttribute('aria-selected', 'true');
+      await expect(live).toHaveText('Live');
+      const result = await frames.evaluate(async (recording) => {
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+        recording.stop();
+        return {
+          frames: recording.frames,
+          pushes: (window as unknown as HeldVisit).pushes,
+          length: history.length,
+          tabs: new URL(location.href).searchParams.get('tabs'),
+        };
+      });
+      writeFileSync(capturePath(`tabs-${action}.json`), JSON.stringify(result));
+      expect.soft(result.pushes).toHaveLength(1);
+      expect.soft(result.length).toBe(before + 1);
+      expect
+        .soft(result.tabs)
+        .toBe(
+          action === 'drag'
+            ? `${a.pageId},${c.pageId},-`
+            : action === 'double click'
+              ? `${a.pageId},-,${c.pageId}`
+              : `${a.pageId},${b.pageId},-`,
+        );
+      expect(result.frames[0]).toHaveLength(12);
+      expect(new Set(result.frames.map((frame) => JSON.stringify(frame))).size).toBe(1);
+      await page.goBack();
+      await expect(tab(a.pageId)).toHaveAttribute('aria-selected', 'true');
+      await expect(block).toContainText('Plan tomorrow');
     });
   });
