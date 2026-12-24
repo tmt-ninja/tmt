@@ -107,10 +107,7 @@
     {
       "name": "coldls",
       "runs": 20,
-      "what": "a reboot, then an upgrade; the person types `tmt ls` first",
-      "open": [
-        8927
-      ]
+      "what": "a reboot, then an upgrade; the person types `tmt ls` first"
     },
     {
       "name": "coldboard",

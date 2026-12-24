@@ -180,7 +180,16 @@ def comes_back(stop):
         holder = lambda: (status().get('holder') or {}).get('pid')
         board = Terminal(w, 'tmt', 'ops', 'ui', cols=170)
         board.wait('Actions')
-        old = until('a clock that nobody started', holder, 90)
+        try:
+            old = until('a clock that nobody started', holder, 90)
+        except NotTested:
+            seen = [json.dumps(status())]
+            for n in range(3):  # Does the next action of an agent start it?
+                began = time.time()
+                w.must('talk', 'worker', f'hello-{n}', '--detach')
+                time.sleep(6)
+                seen.append(f'{time.time() - began:.1f} s after a message to the agent: {json.dumps(status())}')
+            raise NotTested('control: no clock starts by itself:\n' + '\n'.join(seen) + f'\nload {os.getloadavg()}\n{board.text().splitlines()[0]}') from None
         if status()['mode'] != 'auto' or not more(w, 1, 130):
             raise NotTested('control: no job runs in auto mode:\n' + json.dumps(status()))
         time.sleep(5)
