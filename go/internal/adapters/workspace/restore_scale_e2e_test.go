@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -330,10 +332,13 @@ func (s *scaleTeam) closeSession(name string) {
 		s.w.t.Fatalf("no member runs in %q", name)
 	}
 	s.w.tmux("kill-session", "-t", "="+name)
-	s.w.waitFor(10*time.Second, "every member of the closed session to end", func() bool {
-		// ps exits 1 when it finds none of them.
+	s.w.waitFor(30*time.Second, "every member of the closed session to end", func() bool {
+		// ps exits 1 when it finds none of them, and is asked again when a busy computer keeps it waiting.
 		res, err := clitest.RunSpec(s.w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-o", "pid=", "-p", strings.Join(pids, ",")},
 			Env: s.w.env(restoreRun{outside: true}), Timeout: 5 * time.Second, MaxOut: 1 << 20})
+		if errors.Is(err, context.DeadlineExceeded) && s.w.ctx.Err() == nil {
+			return false
+		}
 		if err != nil || res.ExitCode > 1 || len(res.Stderr) != 0 {
 			s.w.t.Fatalf("list processes: exit %d, %v: %s", res.ExitCode, err, res.Stderr)
 		}
