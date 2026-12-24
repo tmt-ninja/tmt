@@ -67,6 +67,7 @@ func (choice BuiltinRestoreChoice) Confirm(ctx context.Context, root home.Root, 
 		}
 	}) {
 		row := &rows[index]
+		row.Steps = result.Steps
 		switch result.Status {
 		case "started":
 			if row.Reason != "fresh" {
@@ -152,6 +153,7 @@ type BuiltinRestoreRow struct {
 	Message    string          `json:"message"`
 	Retry      *string         `json:"retry"`
 	Tail       *string         `json:"tail"`
+	Steps      *StartSteps     `json:"steps,omitempty"`
 }
 
 type BuiltinRestoreStarter func(context.Context, core.IdentityID, string, bool) BuiltinRestoreStart

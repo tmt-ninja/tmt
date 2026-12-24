@@ -790,6 +790,12 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 	var identity *core.Identity
 	var created bool
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		// The lease begins with the write, which may have waited for the store.
+		now = b.now()
+		if expires, ok = core.CheckedDeadline(now, bindingLeaseMs); !ok {
+			return bindingUnverified()
+		}
+		reservation.CreatedAtMs, reservation.ExpiresAtMs = now, expires
 		// Native reserve (binding/operations.rs:519-543), before any
 		// release: the target pane's reservation must be the observed one
 		// (one present now is PaneAlreadyBound, an observed one that
@@ -1607,7 +1613,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		// removed member's kept terminal, advisory.
 		_ = pty.CloseRemovedMember(ctx, b.root, *binding)
 	}
-	still := takeOut(ctx, b.root, identity.ID)
+	still := takeOut(ctx, b.root, identity.ID, identity.Name)
 	return bindingReport{
 		server: workspaceBindingServer(binding), badge: &paneBadgeUpdate{binding: binding, identity: identity, ended: true},
 		document: struct {

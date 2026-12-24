@@ -466,7 +466,10 @@ the starts, restore reads each member's own binding until every start is settled
 host: `started` means that the binding is for the new pane on the running server and that the
 recorded agent process lived there for 3 seconds, `failed` that its command or agent ended, and
 `unconfirmed` that neither was seen in time, for example because an older agent of the member has
-not ended yet. The command alone never counts as a start. A saved member that does not run at the end makes the
+not ended yet, or because its launch lives and has not recorded its agent, which may run already; the message says which
+and never advises another start. The command alone never counts as a start. Each started member has `steps` in
+the JSON result: `paneOpenedAtMs`, `commandSentAtMs`, `launchBegunAtMs` (TMT began its launch in the pane) and `agentRecordedAtMs`
+(the restore first saw the agent recorded and alive). A step that was not seen is absent. A saved member that does not run at the end makes the
 restore partial, with exit 1, whatever the reason. A failed start whose conversation could not be opened names
 the plain `tmt resume`, which tries it again. Restore starts a
 server in `tmux-<uid>` only when it made that directory or finds a real one that belongs to this

@@ -252,7 +252,7 @@ func (app application) presentMembers(ctx context.Context, root home.Root) (rows
 }
 
 func memberRuns(row bindingPresence) bool {
-	return row.presence == "active" && (row.binding.Session.RuntimeState != "ended" || row.program != nil)
+	return row.presence == "active" && (row.binding.Session.RuntimeState != "ended" || row.program != nil || row.starting)
 }
 
 // missingMembers compares the snapshots with the members that run now. The

@@ -106,8 +106,12 @@ func Upgrade(ctx context.Context, root home.Root) error {
 	return store.Close()
 }
 
-func Open(ctx context.Context, root home.Root) (*Storage, error) {
-	return openStorage(ctx, root, sys.AvailableFilesystemBytes)
+func Open(ctx context.Context, root home.Root) (store *Storage, err error) {
+	err = patiently(ctx, func() (err error) {
+		store, err = openStorage(ctx, root, sys.AvailableFilesystemBytes)
+		return err
+	})
+	return store, err
 }
 
 func openStorage(ctx context.Context, root home.Root, available func(string) (uint64, error)) (*Storage, error) {
