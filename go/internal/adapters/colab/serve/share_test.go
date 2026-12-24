@@ -653,6 +653,33 @@ func TestAPageTakesCommentsBeyondWhatItHoldsUncombined(t *testing.T) {
 	}
 }
 
+func TestOneLargeEditIsKeptAndTheServiceGoesOn(t *testing.T) {
+	dir := newShareFolder(t)
+	s := startShare(t, dir)
+	s.sharePlan()
+	agent := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	var ops []any
+	for n := range 6 {
+		ops = append(ops, object{"op": "insert", "id": id(6000 + n), "type": "paragraph", "text": strings.Repeat("w", 50_000)})
+	}
+	p := must2(agent.Read(t.Context()))(t)
+	_, _, err := agent.Edit(t.Context(), p.Revision, object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}})
+	must(t, err)
+	must2(agent.Read(t.Context()))(t)
+	if n := len(s.read(200).Blocks); n != 8 {
+		t.Fatal(n)
+	}
+	link := []givenAddress{givenLink(400, true, "browser", "")}
+	if code, raw := s.post(300, object{"title": "Another", "blocks": blocksOf(t, object{"op": "insert", "id": id(41), "type": "paragraph", "text": "Here."}), "addresses": link}, nil); code != 204 {
+		t.Fatal(code, string(raw))
+	}
+	must(t, agent.Comment(t.Context(), id(1000), pageops.Written{Block: id(6005), Text: "Long."}))
+	s.stop()
+	if n := len(startShare(t, dir).read(200).Blocks); n != 8 {
+		t.Fatal("after a restart", n)
+	}
+}
+
 func TestEveryPageThatColabHoldsCanBeShared(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	// JSON writes each of these characters as six bytes.

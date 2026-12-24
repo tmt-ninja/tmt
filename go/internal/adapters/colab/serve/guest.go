@@ -591,11 +591,12 @@ func (s *Server) removeGuest(ctx context.Context, page, member string) error {
 	return nil
 }
 
-// readForGuest reads a page. A share service also reads it on a full disk, and
-// then its text can be behind the page's owner.
+// readForGuest reads a page. A share service also reads it when its newest text
+// cannot be written back, as on a full disk: that text is then behind the
+// page's owner.
 func (s *Server) readForGuest(ctx context.Context, id string) (*page.View, error) {
 	v, err := s.owner.Read(ctx, id)
-	if s.files != nil && colabstore.DiskRefuses(err) {
+	if s.files != nil && (colabstore.DiskRefuses(err) || errors.Is(err, page.ErrNotWrittenBack)) {
 		return s.owner.ReadBehind(ctx, id)
 	}
 	return v, err
