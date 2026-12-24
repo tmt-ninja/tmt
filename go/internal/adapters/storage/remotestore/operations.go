@@ -97,18 +97,56 @@ func nonNil(values []string) []string {
 // commit with the bounded Core call.
 func SendNowFence[T any](ctx context.Context, s *Store, grant remoteprotocol.Grant, envelope, request string, digest []byte,
 	clock func() (uint64, error), action func() T) (T, error) {
-	return auditedCall(ctx, s, grant, envelope, "requests.sendNow", request, digest, clock, true, action)
+	return auditedCall(ctx, s, grant, envelope, "requests.sendNow", []string{request}, digest, clock, sentBy(ctx, grant, request), action)
 }
 
 // TerminalSendFence orders the person's answer to a terminal send against
 // revocation; authority and the audit row commit with the Core call.
 func TerminalSendFence[T any](ctx context.Context, s *Store, grant remoteprotocol.Grant, envelope, send string, digest []byte,
 	clock func() (uint64, error), action func() T) (T, error) {
-	return auditedCall(ctx, s, grant, envelope, "terminalSends.answer", send, digest, clock, false, action)
+	return auditedCall(ctx, s, grant, envelope, "terminalSends.answer", []string{send}, digest, clock, nil, action)
 }
 
-func auditedCall[T any](ctx context.Context, s *Store, grant remoteprotocol.Grant, envelope, operation, resource string, digest []byte,
-	clock func() (uint64, error), sentByDevice bool, action func() T) (T, error) {
+// CoreSettingFence orders a change of one Core setting against revocation and
+// against the end of the owner browser's designation: both are checked, and the
+// audit row commits, with the bounded Core calls. Audit resources are identity
+// UUIDs, so the setting is only in the digest of the signed request.
+func CoreSettingFence[T any](ctx context.Context, s *Store, grant remoteprotocol.Grant, envelope string, digest []byte,
+	clock func() (uint64, error), action func() T) (T, error) {
+	return auditedCall(ctx, s, grant, envelope, "core.settings.set", nil, digest, clock, func(tx *sql.Tx, now uint64) error {
+		scope, err := access(ctx, tx, &grant, now)
+		if err == nil && !scope.admin() {
+			err = readOnly()
+		}
+		return err
+	}, action)
+}
+
+// Administers reports whether grant is the designated owner browser now.
+func (s *Store) Administers(ctx context.Context, grant remoteprotocol.Grant) (bool, error) {
+	return writeLocal(ctx, s, func(tx *sql.Tx, now uint64) (bool, error) {
+		scope, err := access(ctx, tx, &grant, now)
+		return err == nil && scope.admin(), err
+	})
+}
+
+func sentBy(ctx context.Context, grant remoteprotocol.Grant, request string) func(*sql.Tx, uint64) error {
+	return func(tx *sql.Tx, _ uint64) error {
+		var sent bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations o, json_each(o.references_json) r
+			WHERE o.client_id=?1 AND o.operation='dispatch.create' AND r.value=?2 AND `+currentOperationMember+`)`,
+			grant.ClientID, request).Scan(&sent); err != nil {
+			return remoteprotocol.StateUnavailable(err)
+		}
+		if !sent {
+			return remoteprotocol.NewError("REMOTE_SCOPE_DENIED", "Request was not sent by this device.")
+		}
+		return nil
+	}
+}
+
+func auditedCall[T any](ctx context.Context, s *Store, grant remoteprotocol.Grant, envelope, operation string, resources []string, digest []byte,
+	clock func() (uint64, error), allowed func(*sql.Tx, uint64) error, action func() T) (T, error) {
 	var zero T
 	tx, cancel, err := s.immediate(ctx)
 	if err != nil {
@@ -123,19 +161,13 @@ func auditedCall[T any](ctx context.Context, s *Store, grant remoteprotocol.Gran
 	if err := requireAuthority(ctx, tx, grant, now); err != nil {
 		return zero, err
 	}
-	if sentByDevice {
-		var sent bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations o, json_each(o.references_json) r
-			WHERE o.client_id=?1 AND o.operation='dispatch.create' AND r.value=?2 AND `+currentOperationMember+`)`,
-			grant.ClientID, resource).Scan(&sent); err != nil {
-			return zero, remoteprotocol.StateUnavailable(err)
-		}
-		if !sent {
-			return zero, remoteprotocol.NewError("REMOTE_SCOPE_DENIED", "Request was not sent by this device.")
+	if allowed != nil {
+		if err := allowed(tx, now); err != nil {
+			return zero, err
 		}
 	}
 	if err := appendAudit(ctx, tx, auditEvent{time: now, client: grant.ClientID, request: envelope, operation: operation,
-		resources: []string{resource}, digest: digest, revision: grant.Revision, decision: "dispatching"}); err != nil {
+		resources: resources, digest: digest, revision: grant.Revision, decision: "dispatching"}); err != nil {
 		return zero, err
 	}
 	result := action()

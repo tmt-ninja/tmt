@@ -33,6 +33,7 @@ func TestOwnerReadVectors(t *testing.T) {
 		Cases []struct {
 			Name     string             `json:"name"`
 			Target   string             `json:"target"`
+			Chosen   bool               `json:"chosen"`
 			Commands map[string]command `json:"commands"`
 			Expect   map[string]any     `json:"expect"`
 		} `json:"cases"`
@@ -71,6 +72,15 @@ func TestOwnerReadVectors(t *testing.T) {
 				t.Fatal(row.Target)
 			}
 			b := r.body(t.Context(), key)
+			if key.config {
+				if bytes.Contains(b, []byte("writable")) {
+					t.Fatal("the shared answer says what one browser may change")
+				}
+				var err error
+				if b, err = withAccess(b, func() (bool, error) { return row.Chosen, nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for _, secret := range v.Forbidden {
 				if bytes.Contains(b, []byte(secret)) {
 					t.Fatal("private evidence")
@@ -292,6 +302,22 @@ func TestWrongVersionRangeOrSimulationShapeNeverReturnsOK(t *testing.T) {
 	for _, key := range []readTarget{{since: "24h"}, {since: "7d", interval: "2m"}} {
 		if b := key.answer(&invoke.Output{Stdout: []byte(valid)}); !bytes.Contains(b, []byte("read_failed")) {
 			t.Error(string(b))
+		}
+	}
+}
+
+// A page that is loaded again right after a change shows the change.
+func TestASettingsAnswerIsNeverKept(t *testing.T) {
+	calls := 0
+	r := NewReads("fixed")
+	r.run = func(invoke.Request, func() bool) (*invoke.Output, *invoke.Error) {
+		calls++
+		return &invoke.Output{Stdout: fmt.Appendf(nil, `{"version":1,"groups":[{"id":"all","title":"All","settings":[{"key":"preambleEvery","default":3,"value":%d}]}]}`, calls)}, nil
+	}
+	key, _ := parseRead("config")
+	for want := 1; want <= 2; want++ {
+		if b := r.body(t.Context(), key); !bytes.Contains(b, fmt.Appendf(nil, `"value":%d`, want)) {
+			t.Fatalf("read %d: %s", want, b)
 		}
 	}
 }

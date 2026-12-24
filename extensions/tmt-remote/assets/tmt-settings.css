@@ -234,33 +234,69 @@
   }
 }
 
-/* Core's settings: a search over the group cards; a setting is one row that opens on its detail. */
+/* Core's settings: a search over the group cards; a setting is one row with its control or its value
+   at the end. The line under it is always there, so a saved value moves no row. */
+.tmt-settings-find {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+}
 .tmt-settings-search {
   display: flex;
 }
+.tmt-settings-access {
+  min-height: 1.6em;
+}
+.tmt-settings-access,
 .tmt-settings-none {
   margin: 0;
 }
 .tmt-settings-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(11.5rem);
+  grid-template-rows: auto 1fr;
+  column-gap: var(--tmt-ui-space-l);
+  padding-block: var(--tmt-ui-space-m);
   border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
-.tmt-settings-card > .tmt-ui-card-title + .tmt-settings-value {
-  margin-top: var(--tmt-ui-space-m);
+/* What can change here has a fixed width, so "Saved" and a new value never break a sentence anew. */
+.tmt-settings-value[data-kind='number'] {
+  grid-template-columns: minmax(0, 1fr) 11.5rem;
+}
+.tmt-settings-value[data-kind='switch'] {
+  grid-template-columns: minmax(0, 1fr) 7.5rem;
+}
+.tmt-settings-value[hidden],
+.tmt-settings-value-body[hidden],
+.tmt-settings-value-problem[hidden] {
+  display: none;
+}
+/* The first row that a search leaves has the space of the title, not a line. */
+.tmt-settings-value[data-first='true'] {
+  margin-top: var(--tmt-ui-space-s);
   border-top: 0;
 }
 .tmt-settings-card:has(> .tmt-settings-value) {
   padding-bottom: var(--tmt-ui-space-s);
 }
+/* Name, value and control share one line of 2rem, and a longer text grows down from it. */
 .tmt-settings-value-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) 1rem;
-  align-items: center;
-  gap: var(--tmt-ui-space-l);
-  padding-block: var(--tmt-ui-space-m);
-  list-style: none;
+  grid-area: 1 / 1;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  align-items: start;
+  align-self: start;
+  gap: var(--tmt-ui-space-s);
+  padding: calc((2rem - 1lh) / 2) 0;
+  color: var(--tmt-ui-color-text);
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: start;
   cursor: pointer;
 }
-.tmt-settings-value-head::-webkit-details-marker,
+.tmt-settings-value-head > strong {
+  font-weight: 550;
+}
 .tmt-settings-advanced > summary::-webkit-details-marker {
   display: none;
 }
@@ -269,26 +305,35 @@
   border-radius: var(--tmt-ui-radius-field);
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
 }
-.tmt-settings-value-name {
-  display: grid;
-  gap: var(--tmt-ui-space-xs);
-  min-width: 0;
+.tmt-settings-value-summary,
+.tmt-settings-value-problem,
+.tmt-settings-value-body {
+  margin: 0;
+  padding-inline-start: calc(1rem + var(--tmt-ui-space-s));
 }
-.tmt-settings-value-name > strong {
-  font-weight: 550;
+.tmt-settings-value-summary {
+  grid-column: 1;
+  cursor: pointer;
 }
 .tmt-settings-value-side {
   display: grid;
+  grid-area: 1 / 2 / span 2;
+  align-content: start;
   justify-items: end;
   gap: var(--tmt-ui-space-xs);
-  max-width: 16rem;
+  min-width: 0;
   text-align: end;
+}
+.tmt-settings-value[data-editable='false'] > .tmt-settings-value-side {
+  cursor: pointer;
 }
 .tmt-settings-value-now {
   display: inline-flex;
   align-items: center;
   gap: var(--tmt-ui-space-s);
+  max-width: 100%;
   min-width: 0;
+  padding-block: calc((2rem - 1lh) / 2);
   overflow-wrap: anywhere;
 }
 .tmt-settings-value-now[data-state='on'] > .tmt-ui-state-mark {
@@ -298,73 +343,234 @@
   color: var(--tmt-ui-color-secondary);
 }
 .tmt-settings-value-now[data-state='invalid'],
-.tmt-settings-value-body > [data-tone='blocked'] {
+.tmt-settings-value-status[data-state='failed'],
+.tmt-settings-value-problem,
+.tmt-settings-value-facts > [data-tone='blocked'] {
   color: var(--tmt-ui-color-blocked);
 }
-.tmt-settings-value-body > [data-tone='waiting'] {
+.tmt-settings-value-facts > [data-tone='waiting'] {
   color: var(--tmt-ui-color-waiting);
 }
-.tmt-settings-value-chevron {
-  display: flex;
+.tmt-settings-value-status {
+  min-height: 1.4em;
+  max-width: 100%;
+  overflow: hidden;
   color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-:is(.tmt-settings-value, .tmt-settings-advanced)[open]
-  > summary
-  > .tmt-settings-value-chevron {
-  transform: rotate(180deg);
+.tmt-settings-value-status[data-state='saved'] {
+  color: var(--tmt-ui-color-working);
+}
+.tmt-settings-value-problem {
+  grid-column: 1 / -1;
+  margin-top: var(--tmt-ui-space-xs);
+  font-size: var(--tmt-ui-header-action-size);
+}
+.tmt-settings-value-chevron {
+  display: grid;
+  place-items: center;
+  width: 1rem;
+  height: 1lh;
+  color: var(--tmt-ui-color-secondary);
+  rotate: -90deg;
+}
+.tmt-settings-value-head[aria-expanded='true'] > .tmt-settings-value-chevron,
+.tmt-settings-advanced[open] > summary > .tmt-settings-value-chevron {
+  rotate: none;
 }
 .tmt-settings-value-body {
   display: grid;
-  gap: var(--tmt-ui-space-s);
-  padding-bottom: var(--tmt-ui-space-l);
+  grid-column: 1 / -1;
+  gap: var(--tmt-ui-space-m);
+  padding-block: var(--tmt-ui-space-m) var(--tmt-ui-space-xs);
 }
-.tmt-settings-value-body > p {
+.tmt-settings-value-facts {
+  display: grid;
+  justify-items: start;
+  gap: var(--tmt-ui-space-s);
+}
+.tmt-settings-value-facts:empty {
+  display: none;
+}
+.tmt-settings-value-facts > p {
+  margin: 0;
+}
+.tmt-settings-value-facts > .tmt-ui-command {
+  justify-self: stretch;
+}
+
+/* A switch is drawn as a track with its word beside it, so its state never rests on color alone. */
+.tmt-settings-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  min-height: 2rem;
+  /* Room for the focus frame inside the box; the track still ends where the other values do. */
+  padding: 0 var(--tmt-ui-space-xs);
+  margin-inline: calc(-1 * var(--tmt-ui-space-xs));
+  color: var(--tmt-ui-color-text);
+  background: none;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-pill);
+  font: inherit;
+  cursor: pointer;
+}
+.tmt-settings-switch-track {
+  box-sizing: border-box;
+  width: 2.25rem;
+  height: 1.25rem;
+  padding: 2px;
+  background: var(--tmt-ui-surface-sheet);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
+  border-radius: var(--tmt-ui-radius-pill);
+  transition: background-color var(--tmt-ui-motion-fast) var(--tmt-ui-motion-ease-out);
+}
+.tmt-settings-switch-track::before {
+  content: '';
+  display: block;
+  height: 100%;
+  aspect-ratio: 1;
+  background: var(--tmt-ui-color-edge);
+  border-radius: var(--tmt-ui-radius-pill);
+  transition: translate var(--tmt-ui-motion-fast) var(--tmt-ui-motion-ease-out);
+}
+.tmt-settings-switch[aria-checked='true'] > .tmt-settings-switch-track {
+  background: var(--tmt-ui-color-accent-fill);
+  border-color: var(--tmt-ui-color-accent-fill);
+}
+.tmt-settings-switch[aria-checked='true'] > .tmt-settings-switch-track::before {
+  background: var(--tmt-ui-color-on-accent);
+  translate: 1rem 0;
+}
+.tmt-settings-switch:hover > .tmt-settings-switch-track {
+  border-color: var(--tmt-ui-color-secondary);
+}
+.tmt-settings-switch:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+.tmt-settings-select {
+  width: 100%;
+  min-height: 2rem;
+  padding-block: var(--tmt-ui-space-xs);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.tmt-settings-select[data-state='invalid'] {
+  border-color: var(--tmt-ui-color-blocked);
+}
+.tmt-settings-other-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+}
+.tmt-settings-other-line > input {
+  width: 6rem;
+}
+.tmt-settings-other[hidden] {
+  display: none;
+}
+.tmt-settings-value .tmt-settings-other {
+  margin: 0;
+}
+.tmt-settings-other > p {
   margin: 0;
 }
 .tmt-settings-advanced > summary {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 1rem auto minmax(0, 1fr);
   align-items: center;
-  column-gap: var(--tmt-ui-space-m);
+  column-gap: var(--tmt-ui-space-s);
   list-style: none;
   cursor: pointer;
 }
 .tmt-settings-advanced > summary > .tmt-settings-fact {
+  padding-inline-start: var(--tmt-ui-space-xs);
   font-weight: 400;
 }
 .tmt-settings-advanced:not([open]) {
   padding-bottom: var(--tmt-ui-space-xl);
 }
+/* A narrow row keeps the name beside its control and gives every sentence the whole width. The line
+   that says "Saved" is the space under the row. A number and a switch have the width of their control
+   from the start, so no name breaks anew when Remote lets this browser change them. */
 @media (max-width: 760px) {
-  .tmt-settings-advanced > summary {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .tmt-settings-access {
+    min-height: 3.2em;
   }
-  .tmt-settings-advanced > summary > .tmt-settings-fact {
-    grid-row: 2;
+  .tmt-settings-value {
+    grid-template-columns: minmax(0, 1fr) fit-content(10rem);
+    grid-template-rows: none;
+    column-gap: var(--tmt-ui-space-s);
+    padding-block: var(--tmt-ui-space-s) var(--tmt-ui-space-xs);
   }
-  .tmt-settings-advanced > summary > .tmt-settings-value-chevron {
-    grid-area: 1 / 2 / span 2;
+  .tmt-settings-value[data-kind='number'] {
+    grid-template-columns: minmax(0, 1fr) 10rem;
   }
-  /* A value that does not fit beside the text on one line goes under it. */
-  .tmt-settings-value-head {
-    position: relative;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
-    padding-inline-end: calc(1rem + var(--tmt-ui-space-m));
-  }
-  .tmt-settings-value-name {
-    flex: 1 1 11rem;
+  .tmt-settings-value[data-kind='switch'] {
+    grid-template-columns: minmax(0, 1fr) minmax(4.25rem, max-content);
   }
   .tmt-settings-value-side {
-    justify-items: start;
-    max-width: 100%;
-    text-align: start;
+    display: contents;
   }
-  .tmt-settings-value-head > .tmt-settings-value-chevron {
-    position: absolute;
-    inset-block-start: calc(50% - 0.5rem);
-    inset-inline-end: 0;
+  /* A value that is only shown goes under the name when one line cannot hold both. */
+  .tmt-settings-value:where(:not([data-kind='number'], [data-kind='switch'])) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .tmt-settings-value > .tmt-settings-value-head {
+    flex: 1 1 8rem;
+  }
+  .tmt-settings-value-side > .tmt-settings-value-now {
+    max-width: calc(100% - 1rem - var(--tmt-ui-space-s));
+    margin-inline-start: auto;
+  }
+  .tmt-settings-value > :is(.tmt-settings-value-summary, .tmt-settings-value-body) {
+    flex: 0 0 100%;
+    box-sizing: border-box;
+    order: 1;
+  }
+  .tmt-settings-value > .tmt-settings-value-body {
+    order: 3;
+  }
+  .tmt-settings-value-side > .tmt-settings-value-status {
+    margin-inline-start: auto;
+    order: 2;
+  }
+  .tmt-settings-value-body {
+    padding-block: 0 var(--tmt-ui-space-s);
+  }
+  .tmt-settings-value-side > :first-child {
+    grid-area: 1 / 2;
+    align-self: start;
+    justify-self: end;
+  }
+  .tmt-settings-value-summary {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .tmt-settings-value-status {
+    grid-area: 3 / 1 / auto / -1;
+    justify-self: end;
+  }
+  .tmt-settings-value .tmt-settings-select {
+    padding-inline-start: var(--tmt-ui-space-s);
+  }
+  .tmt-settings-other-line > input {
+    width: 5rem;
+  }
+  .tmt-settings-advanced > summary {
+    grid-template-columns: 1rem minmax(0, 1fr);
+  }
+  .tmt-settings-advanced > summary > .tmt-settings-fact {
+    grid-area: 2 / 2;
+    padding: 0;
+  }
+  .tmt-settings-advanced:not([open]) {
+    padding-bottom: var(--tmt-ui-space-l);
   }
 }
 

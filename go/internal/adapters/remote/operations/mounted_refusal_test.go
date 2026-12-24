@@ -179,6 +179,9 @@ func loopbackWithCore(t *testing.T, kind string, limit int, core *coreFixture) *
 	routes.WithSessions(d.sessions).WithMessages(session.NewMessageService(d.sessions, 65536, h.ops))
 	site := door.NewSite(routes, mount.Config{Root: dir, Origin: h.origin, Prefix: testPrefix, Sessions: d.sessions}, nil)
 	h.mounts = site.Mounts
+	if core != nil {
+		site.Reads = door.NewReads(filepath.Join(core.root, "tmt"))
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	exit := make(chan error, 1)
 	go func() { exit <- server.Run(ctx, site) }()

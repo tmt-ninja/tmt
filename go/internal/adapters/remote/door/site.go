@@ -233,7 +233,19 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if target, ok := parseRead(key); ok && s.Reads != nil {
-			s.Mounts.ReadOwner(w, r, func(session.Admitted) ([]byte, error) { return s.Reads.body(r.Context(), target), nil })
+			s.Mounts.ReadOwner(w, r, func(a session.Admitted) ([]byte, error) {
+				answer := s.Reads.body(r.Context(), target)
+				if !target.config {
+					return answer, nil
+				}
+				return withAccess(answer, func() (bool, error) {
+					sessions, ok := s.cfg.Sessions.(*session.Sessions)
+					if !ok {
+						return false, nil
+					}
+					return sessions.ChosenBrowser(r.Context(), a.Context)
+				})
+			})
 			return
 		}
 		respond(w, Empty(404))
