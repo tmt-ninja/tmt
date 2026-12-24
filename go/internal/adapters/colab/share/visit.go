@@ -1,12 +1,12 @@
 // Package share is the seam between the door of the share service and the
-// operations on a page. See share-service-v1.md.
+// operations on a page. It knows no store, file or request. See
+// share-service-v1.md.
 package share
 
 import (
 	"context"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
@@ -18,6 +18,10 @@ var (
 	// ErrTooOld reports an edit from a revision that is no longer kept. Whoever
 	// makes it reads the page again.
 	ErrTooOld = errors.New("the page has moved on too far; read it again")
+	// ErrInvalid reports a comment that names nothing on the page, or has no text.
+	ErrInvalid = errors.New("the comment does not fit the page")
+	// ErrFull reports a page that takes no more.
+	ErrFull = errors.New("the page is full")
 	// ErrDisk reports a disk that is full or read-only. Nothing was stored.
 	ErrDisk = errors.New("the disk of the share service is full or read-only")
 )
@@ -27,8 +31,31 @@ type Page struct {
 	ID       string
 	Revision uint64
 	colabschema.PageState
-	Threads []page.Thread
-	Replies []page.GuestReply
+	Threads []Thread
+}
+
+// Thread is the comments on a block, or on some words in it.
+type Thread struct {
+	ID, Block string
+	Quote     string // the words, or empty for the whole block
+	Resolved  bool
+	Comments  []Comment
+}
+
+// Comment is what one person or agent wrote. At is in milliseconds.
+type Comment struct {
+	ID, Author, Text string
+	At               uint64
+}
+
+// Written is a new comment: an answer in Thread, or the first of a new thread on
+// Block, about Quote if it has one. Before and After are the text beside the
+// quote, which tell it from the same words elsewhere in the block.
+type Written struct {
+	Thread               string
+	Block                string
+	Quote, Before, After string
+	Text                 string
 }
 
 // Visit is one address in use. It reaches one page and nothing else. Every call
@@ -40,10 +67,10 @@ type Visit interface {
 	Read(ctx context.Context) (*Page, error)
 	// Edit makes one structured edit, as colabschema.PageOp has it, on the page
 	// as it was at revision base. What the rules refuse is a
-	// *colabschema.BlockRefused, and a base that is gone is ErrTooOld. It returns the new revision, and what the edit
-	// made and did not take.
+	// *colabschema.BlockRefused, and a base that is gone is ErrTooOld. It
+	// returns the new revision, and what the edit made and did not take.
 	Edit(ctx context.Context, base uint64, edit map[string]any) (uint64, colabschema.BlockReceipt, error)
-	// Comment stores one comment. operation is a UUID chosen by the caller; it
-	// becomes the ID of a new comment, and again it stores nothing more.
-	Comment(ctx context.Context, operation string, c page.GuestComment) error
+	// Comment stores a new comment. operation is a UUID chosen by the caller and
+	// becomes its ID, so the same one again stores nothing more.
+	Comment(ctx context.Context, operation string, c Written) error
 }

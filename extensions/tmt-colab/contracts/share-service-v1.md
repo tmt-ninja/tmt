@@ -20,12 +20,14 @@ same folder does not start, nor does one that cannot write there, and each says 
 | `owner.key`            | The space's key, as in any space                                                                         |
 | `pages.key`            | The key of the page store, which lies in the folder here and nowhere else                                |
 | `share.key`            | The key of whoever shares, made at the first start. The start prints this path, not the key              |
-| `files/<object ID>`    | A picture or file: one sealed object each, in the [binary form](colab-v1.md#immutable-encrypted-objects) |
+| `files/<file ID>`      | A picture or file: one sealed object each, in the [binary form](colab-v1.md#immutable-encrypted-objects) |
 
 - **The folder is as secret as the pages.** It holds every key. All files have mode 0600.
 - **Confirmed means on the disk.** Nobody hears of a change, a comment, an address or its end before it is stored, as
   [a change](colab-v1.md#a-change) says. When the disk is full or read-only, the write is refused with `SHARE_DISK`, also in `page-refused` and `commented`. A file is written and synced, and so is its folder, before the page that shows it.
-- **After a stop, a kill or a start from a copy** everything confirmed is there, and an ended address stays ended.
+- **After a stop or a kill** everything confirmed is there, and an ended address stays ended.
+- **A start from a backup or a copy** brings everything back as it was then. An address that was ended later is open again. The start says how
+  many addresses are open.
 - **Backup:** `tmt colab backup TO --service DIR`, also while the service runs, or a copy of the whole `DIR` while it is stopped.
   Both hold keys, addresses and files. The first is checked as [a backup](colab-v1.md#backups-8101) is.
 - The space is marked, so that an older release and `tmt colab serve` refuse it.
@@ -47,14 +49,15 @@ An address opens **one page**, to view or to edit, for a browser or for MCP. Its
 | `made`, `ended` | Times in milliseconds. `ended` is null while it is open                 |
 
 ```text
-http://127.0.0.1:7444/#<secret>       browser
-http://127.0.0.1:7444/mcp/<secret>    MCP
+http://127.0.0.1:7444/<page ID>#<secret>        browser
+http://127.0.0.1:7444/mcp/<page ID>/<secret>    MCP
 ```
 
 - **Checked** when a request or connection starts, with every message, and again in the transaction that stores a change. A comment
   is stored under the same lock that an end takes.
 - **Ending** one closes its open connections. Once it is answered, nothing more is stored or sent through it.
-- An unknown secret, an ended one and one of the other kind get the same answer.
+- An unknown page, an unknown secret, an ended one, one of the other kind and one of another page get the same answer.
+- One write touches one page: the check of the address and the change are in one transaction. No request needs two pages.
 - **What it may do** follows [a guest](colab-v1.md#a-guest-8764): `GuestMay` checks the result of each change, for everybody. An
   address to view changes nothing and writes no comment.
 - A comment is changed or deleted only through the address that made it.
@@ -66,18 +69,18 @@ be missing, or has to be the same address; MCP and `/owner/` follow the same rul
 
 ### For a browser
 
-The app's files are the same for everyone and tell nothing about a page. The secret stays in the browser's address, so that reloading, a bookmark
+The app and its files are the same for every page ID and tell nothing about a page. The secret stays in the browser's address, so that reloading, a bookmark
 and copying it work. A browser sends no fragment to a server. Every answer has `Referrer-Policy: no-referrer` and `frame-ancestors 'none'`, and a
 block with code runs in a frame of another origin, which cannot read the address.
 
-| Request                          | Answer                                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------------------------ |
-| `GET /` and the app's files      | The app, marked `<meta name="tmt-colab-guest">` as for [a guest](colab-v1.md#a-guest-8764) |
-| `GET /api/guest`                 | 200 with `right`: `edit` or `view`                                                         |
-| `GET /api/guest/files/<file ID>` | The bytes of a file that a block on the page shows                                         |
-| WebSocket `/api/guest`           | The protocol `colab-guest-v1`                                                              |
+| Request                                    | Answer                                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `GET /<page ID>` and the app's files       | The app, marked `<meta name="tmt-colab-guest">` as for [a guest](colab-v1.md#a-guest-8764) |
+| `GET /api/guest/<page ID>`                 | 200 with `right`: `edit` or `view`                                                         |
+| `GET /api/guest/<page ID>/files/<file ID>` | The bytes of a file that a block on the page shows                                         |
+| WebSocket `/api/guest/<page ID>`           | The protocol `colab-guest-v1`                                                              |
 
-The two `GET` requests of `/api/guest` carry `Authorization: Bearer <secret>`. 401 means that the address was ended or never was one.
+The two `GET` requests of `/api/guest/` carry `Authorization: Bearer <secret>`. 401 means that the address was ended or never was one.
 Any other failure means: try again.
 
 On the WebSocket a tab first sends `{type:"open", secret, person}`. `person` is a random UUID that this browser keeps. Then the messages
@@ -88,12 +91,13 @@ of a guest follow as they are, with these differences:
   changed or deleted. Nobody gets the `person` of somebody else. This separates people who hold one address. It is a convenience, no
   protection: the service believes whoever holds the address.
 - An address to view joins with an empty `writer`. The connection ends if it sends a change or a comment.
-- At most 16 connections of one address and 64 in all are open. One more gets 503.
-- When an address ends, its connections close. The tab then asks `GET /api/guest` and gets 401.
+- At most 16 connections of one address and 64 in all are open. One more is closed with the
+  code 1013, and a request for MCP gets 503. One address cannot use up the places of the others.
+- When an address ends, its connections close. The tab then asks `GET /api/guest/<page ID>` and gets 401.
 
 ### For MCP
 
-`POST /mcp/<secret>`: streamable HTTP with plain JSON answers, no session and no server push. `GET` and `DELETE` are 405. An address
+`POST /mcp/<page ID>/<secret>`: streamable HTTP with plain JSON answers, no session and no server push. `GET` and `DELETE` are 405. An address
 that does not open is 404, as an MCP client takes 401 for the start of a sign-in. The tools and their forms are the operations module's.
 
 ### For whoever shares

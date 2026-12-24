@@ -43,7 +43,7 @@ func TestOnlyAShareServiceHasAddresses(t *testing.T) {
 	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, threeAddresses()[:1]), ErrDenied)
 	_, err := s.EndAddresses(t.Context(), editing, "", now)
 	want(t, err, ErrDenied)
-	_, err = s.FindAddress(t.Context(), secretOf(1), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
 	want(t, err, ErrDenied)
 	var tables, version int
 	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name='addresses'), user_version FROM pragma_user_version").Scan(&tables, &version))
@@ -59,14 +59,16 @@ func TestOnlyAShareServiceHasAddresses(t *testing.T) {
 
 func TestAnAddressIsFoundByItsSecretAndKind(t *testing.T) {
 	root, s := sharing(t)
-	got, err := s.FindAddress(t.Context(), secretOf(3), MCPAddress)
+	got, err := s.FindAddress(t.Context(), page, secretOf(3), MCPAddress)
 	must(t, err)
 	if got != threeAddresses()[2] {
 		t.Fatalf("%+v", got)
 	}
-	_, err = s.FindAddress(t.Context(), secretOf(3), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(3), BrowserAddress)
 	want(t, err, ErrDenied)
-	_, err = s.FindAddress(t.Context(), secretOf(4), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(4), BrowserAddress)
+	want(t, err, ErrDenied)
+	_, err = s.FindAddress(t.Context(), otherPage, secretOf(1), BrowserAddress)
 	want(t, err, ErrDenied)
 	if bytes.Contains(files(t, root), []byte("Secretname")) {
 		t.Fatal("the name can be read on the disk")
@@ -79,7 +81,7 @@ func TestMakingAnAddressAgainChangesNothing(t *testing.T) {
 	_, err := s.EndAddresses(t.Context(), editing, "", now)
 	must(t, err)
 	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, all[:1])) // a late repeat
-	_, err = s.FindAddress(t.Context(), secretOf(1), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
 	want(t, err, ErrDenied)
 
 	fresh := Address{ID: phone, Page: page, Edit: true, Kind: BrowserAddress, Made: now}
@@ -130,7 +132,7 @@ func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
 	s = openAt(t, root)
 	p = load(t, s, page)
 	want(t, s.Save(t.Context(), p, throughAddress(p, editing, 2)), ErrDenied)
-	_, err = s.FindAddress(t.Context(), secretOf(1), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
 	want(t, err, ErrDenied)
 	if a, err := s.OpenAddress(t.Context(), agents); err != nil || a.Ended != 0 {
 		t.Fatal(a, err)

@@ -105,10 +105,10 @@ func (s *Store) EndAddresses(ctx context.Context, id, page string, now uint64) (
 	return ended, nil
 }
 
-// FindAddress returns the open address of a kind that has this secret, and
+// FindAddress returns a page's open address of a kind that has this secret, and
 // ErrDenied for anything else.
-func (s *Store) FindAddress(ctx context.Context, hash [32]byte, kind string) (Address, error) {
-	return s.oneAddress(ctx, "hash=? AND kind=?", hash[:], kind)
+func (s *Store) FindAddress(ctx context.Context, page string, hash [32]byte, kind string) (Address, error) {
+	return s.oneAddress(ctx, "page=? AND hash=? AND kind=?", page, hash[:], kind)
 }
 
 // OpenAddress returns an address that is still open.
