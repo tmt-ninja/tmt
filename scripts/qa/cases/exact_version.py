@@ -2,7 +2,7 @@
 
 It runs the public installer and the real upgrade, so it runs only on a hosted CI runner that is thrown away
 afterwards. Everywhere else it changes nothing and reports "not tested". It needs the release tags of the repository."""
-import os, re, subprocess, sys
+import json, os, re, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from first_start import hosted
 from world import PRODUCTS, NotTested, main
@@ -45,6 +45,20 @@ def installed(w):
     return {name: (re.search(VERSION, text) or [None])[0] for name, text in said.items()}
 
 
+def unpin(w, name):
+    """`--to` pins, and a pinned extension stays where it is. A person who followed the channel up to this version has no pin."""
+    path = f'{w.home}/.local/lib/tmt-{name}/current/receipt.json'
+    with open(path) as file:
+        text = file.read()
+    fields = json.loads(text)
+    if fields.get('pinned_version') is None:
+        return
+    fields['pinned_version'] = None
+    with open(path, 'w') as file:
+        file.write(json.dumps(fields, indent=2) + '\n')
+    w.must('extension', 'ls')
+
+
 def start(w, core, own):
     """An account with this core and the extensions that were released with it."""
     for name in PRODUCTS:
@@ -57,7 +71,7 @@ def start(w, core, own):
         raise NotTested(f'the installer of {core}: {said[-600:]}')
     for name in EXTENSIONS:
         w.must('extension', 'install', name, '--to', own[name], '--yes', timeout=120)
-        w.tmt('extension', 'upgrade', name, '--unpin', '--to', own[name], '--yes', timeout=120)
+        unpin(w, name)
     if installed(w) != {'core': core, **own}:
         raise NotTested(f'control: the start is not {core} with {own}: {installed(w)}')
 
@@ -76,6 +90,7 @@ def exact(w):
     start(w, *old)
     code, said = w.tmt('upgrade', '--to', target[0], '--yes', timeout=300)
     now = installed(w)
+    print(f'     exit {code}, now {now}\n{said}')
     w.check(code == 0 and now['core'] == target[0], 'the named core is installed', f'{now}\n{said}')
     wrong = {name: now[name] for name in EXTENSIONS if now[name] not in (target[1][name], old[1][name])}
     w.check(not wrong, 'every extension stays as it was or is the one that was released with that core', f'{wrong}\n{said}')
@@ -89,11 +104,16 @@ def down(w):
     start(w, *newest)
     code, said = w.tmt('extension', 'upgrade', 'colab', '--to', older[1]['colab'], '--yes', timeout=120)
     now = installed(w)
-    if code == 0:
-        w.check(now['colab'] == older[1]['colab'], 'the older version is installed', f'{now}\n{said}')
-    else:
+    print(f'     exit {code}, now {now}\n{said}')
+    if code:
         w.check(now == {'core': newest[0], **newest[1]}, 'a refusal changes nothing', now)
-        w.check(re.search(r'\btmt (extension|upgrade|colab)\b', said), 'a refusal names the command that leads to the older version', said)
+        named = re.search(r'\b(tmt (?:extension|upgrade|colab)\b[^\n`]*)', said)
+        if not w.check(named, 'a refusal names the command that leads to the older version', said):
+            return works(w)
+        code, said = w.run('sh', '-c', named[1] + ('' if '--yes' in named[1] else ' --yes'), timeout=300)
+        now = installed(w)
+        print(f'     {named[1]}: exit {code}, now {now}\n{said}')
+    w.check(now['colab'] == older[1]['colab'], 'the older version is installed', f'{now}\n{said}')
     works(w)
 
 
