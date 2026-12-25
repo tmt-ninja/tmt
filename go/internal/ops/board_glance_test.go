@@ -195,3 +195,56 @@ func TestStatusLineSaysWhatBecameOfMyMessage(t *testing.T) {
 		t.Fatalf("answered: %q", got)
 	}
 }
+
+// Core says after a minute that an idle agent shows no sign of a text. Nothing
+// changes in Core at that moment, so the open board has to ask again itself.
+func TestOpenBoardReadsASilentMessageAgain(t *testing.T) {
+	a, _ := glanceScene(t)
+	a.setGlance(sceneMember, nil)
+	target, member := *a.workspace.Selected, a.snapshot().Roster.Members[sceneMember]
+	session := a.conversation.session(keyOf(a.viewerID(), sceneMember))
+	session.outgoing = nil
+	asks := func(sentAgo, idleFor uint64, phase Phase, feedback deliveryFeedback) bool {
+		now := nowMS()
+		since := now - idleFor
+		member.Activity = ObservedActivity{Phase: phase, SinceMS: &since}
+		session.sent = []restoredSend{{request: "r", atMS: now - sentAgo, messageState: &feedback}}
+		session.silent, a.rowDetails.sentStale = silentRead{}, false
+		a.workingStatusFor(target)
+		first := a.rowDetails.sentStale
+		a.rowDetails.sentStale = false
+		a.workingStatusFor(target)
+		if a.rowDetails.sentStale {
+			t.Error("the same moment is read twice")
+		}
+		return first
+	}
+	delivered := deliveryFeedback{state: feedbackDelivered, text: "delivered"}
+	for _, test := range []struct {
+		name             string
+		sentAgo, idleFor uint64
+		phase            Phase
+		feedback         deliveryFeedback
+		want             bool
+	}{
+		{"a minute has passed", 63_000, 90_000, PhaseIdle, delivered, true},
+		{"not yet", 55_000, 90_000, PhaseIdle, delivered, false},
+		{"idle only now", 90_000, 5_000, PhaseIdle, delivered, false},
+		{"idle for a minute after another turn", 200_000, 63_000, PhaseIdle, delivered, true},
+		{"at work", 90_000, 80_000, PhaseWorking, delivered, false},
+		{"answered", 90_000, 95_000, PhaseIdle, deliveryFeedback{state: feedbackAnswered, text: "answered"}, false},
+		{"long ago", unseenLimitMS + 60_000, unseenLimitMS + 90_000, PhaseIdle, delivered, false},
+	} {
+		if got := asks(test.sentAgo, test.idleFor, test.phase, test.feedback); got != test.want {
+			t.Errorf("%s: asks again %t", test.name, got)
+		}
+	}
+	command := deliveryFeedback{state: feedbackDelivered, text: "sent, a command of the agent's own"}
+	now := nowMS()
+	since := now - 90_000
+	member.Activity = ObservedActivity{Phase: PhaseIdle, SinceMS: &since}
+	session.sent = []restoredSend{{request: "r", atMS: now - 70_000, messageState: &command}}
+	if got := a.workingStatusFor(target); got != "" {
+		t.Errorf("a command waits for no turn: %q", got)
+	}
+}

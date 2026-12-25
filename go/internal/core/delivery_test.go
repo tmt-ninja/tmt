@@ -47,6 +47,12 @@ func TestDeliveryProjectionPrecedence(t *testing.T) {
 			"answered", "answered_by_folded_turn", false, false},
 		{"captured reply not recorded", func(f *DeliveryFacts) { f.Answer = DeliveryReplyNotRecorded },
 			"unconfirmed", "reply_not_recorded", false, false},
+		{"typed, an idle agent has time left", func(f *DeliveryFacts) {
+			f.Wake, f.Activity, f.Typed = WakeSent, &idle, &DeliveryTyped{AtMs: 10_000}
+		}, "delivered", "reached_the_agent", false, false},
+		{"typed, another turn runs", func(f *DeliveryFacts) {
+			f.Wake, f.Activity, f.Typed = WakeSent, &working, &DeliveryTyped{AtMs: 10_000}
+		}, "delivered", "reached_the_agent", false, false},
 		{"first-party start refusal", func(f *DeliveryFacts) {
 			f.Wake, f.Activity, f.RecipientStartRefusal = WakeSent, &working, "previous_session_live"
 			f.RecipientName = "two words"
@@ -83,5 +89,55 @@ func TestDeliveryProjectionPrecedence(t *testing.T) {
 				t.Fatalf("start refusal recovery = %q", view.ReasonText)
 			}
 		})
+	}
+}
+
+func TestTypedTextNeedsASignFromAnIdleAgent(t *testing.T) {
+	const typed = 10_000
+	for _, test := range []struct {
+		name      string
+		phase     DigestPhase
+		since     uint64
+		now       uint64
+		command   bool
+		state     string
+		reason    string
+		unbound   bool
+		uncertain bool
+	}{
+		{name: "at the limit", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs, state: "delivered", reason: "reached_the_agent"},
+		{name: "past the limit", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs + 1, state: "unconfirmed", reason: "no_sign_of_it"},
+		{name: "a command", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs + 1, command: true, state: "delivered", reason: "command_sent"},
+		{name: "idle only now", phase: DigestPhaseIdle, since: 60_000, now: typed + DeliverySignWindowMs + 1, state: "delivered", reason: "reached_the_agent"},
+		{name: "still at work", phase: DigestPhaseWorking, since: 11_000, now: 5_000_000, state: "delivered", reason: "reached_the_agent"},
+		{name: "asks for approval", phase: DigestPhaseWaiting, since: 11_000, now: 5_000_000, state: "delivered", reason: "reached_the_agent"},
+		{name: "the hand-over is uncertain", phase: DigestPhaseIdle, since: 5_000, now: 5_000_000, uncertain: true, state: "unconfirmed", reason: "handed_over"},
+		{name: "its session is not bound", phase: DigestPhaseIdle, since: 5_000, now: 5_000_000, unbound: true, state: "delivered", reason: "session_not_bound"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := DeliveryFacts{Attempt: RequestAttempt{Status: AttemptQueued, PreparedAtMs: 9_000, Route: RequestRoute{Kind: RequestRouteInbox}},
+				Wake: WakeSent, Activity: &DeliveryActivity{Phase: test.phase, SinceMs: test.since}, Typed: &DeliveryTyped{AtMs: typed, Command: test.command}}
+			if test.uncertain {
+				f.Wake = WakeUncertain
+			}
+			if test.unbound {
+				f.RecipientStartRefusal = "previous_session_live"
+			}
+			if view := ProjectDelivery(f, test.now); view.State != test.state || view.Reason != test.reason || view.CanSendNow || len(view.ReasonText) > 256 {
+				t.Errorf("%+v, want %s %s", view, test.state, test.reason)
+			}
+		})
+	}
+}
+
+func TestProviderCommandIsNoPath(t *testing.T) {
+	for text, want := range map[string]bool{
+		"/compact": true, " /compact keep the plan\nand more": true, "/tmt:lead": true, "/code-review\nnow": true,
+		"/Users/ben/notes.md": false, "/etc/hosts is wrong": false, "/usr": true, "/": false, "/ compact": false, "/1": false,
+		"see /compact": false, "": false, "/tmp/x": false, "/Users": false,
+	} {
+		if got := ProviderCommand(text); got != want {
+			t.Errorf("%q is a command: %t", text, got)
+		}
 	}
 }

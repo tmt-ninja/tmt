@@ -771,14 +771,23 @@ and `requests.show` items with `mode: "passthrough"` carry
   start one turn with several pending reply captures from the same identified sender. Their
   complete normalized prompts, in delivery order with one newline between them, must account
   for the entire input. Each request binds to this new turn and shares its final message
-  (`folded: false`). A prompt that matches nothing binds nothing, and no turn
+  (`folded: false`). On Claude, texts that TMT typed at one moment can reach the agent by one
+  Enter and be reported as one prompt. If no single delivery matches, the prompt is read as a
+  row of such texts, each starting a line: pending texts of a person in their order of delivery,
+  Digest notices and checklists, and framed messages of agents. A notice counts by the id of a
+  checklist that was handed to this agent, a full checklist by the request id of each of its
+  items, and a frame by its stored message. Every pending text in the row binds to the turn.
+  A part that TMT did not type to this agent leaves the whole prompt unmatched, so a message
+  that quotes another binds nothing. A prompt that matches nothing binds nothing, and no turn
   starting within 10 minutes of delivery settles `no_answer` (a read says so before anything
   writes it).
 - `bound`: a turn started with that prompt, or the text was typed into a turn that was already
   running (`folded: true`). A running turn is one the recipient's verified binding shows
   `Working` since before the send began. The capture binds to that turn when the text is typed
   or, on a provider that reports such text as one more prompt without a turn ID (Claude), when
-  that prompt arrives first. That prompt starts no turn, so it releases nothing. The turn's final
+  that prompt arrives first. That prompt starts no turn, so it releases nothing. The same holds for
+  Claude's own `<task-notification>` and for a row of texts that TMT typed, when they arrive while
+  a turn runs; text typed by hand starts a new turn. The turn's final
   message answers it
   together with the message that started the turn (both read `answered`, the folded one with
   reason `answered_by_folded_turn`). Only a driver that declares `folds_queued_text` folds,
@@ -1046,26 +1055,34 @@ retained, so `not_sent` carries one of the two generic reasons, except a talk-li
 expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`, see
 [orchestration](orchestration-v1.md)) has no deadline and no send-now; only a talk resume releases it.
 
-| `reason.code`               | `state`       | `reason.text`                                                                                       |
-| --------------------------- | ------------- | --------------------------------------------------------------------------------------------------- |
-| `waiting_for_delivery`      | `sent`        | waiting for delivery                                                                                |
-| `awaiting_approval`         | `sent`        | waiting for the agent's approval prompt to clear                                                    |
-| `held_to_save_usage`        | `batched`     | batched to save usage, sends when the agent finishes this turn                                      |
-| `held_at_talk_limit`        | `batched`     | held at the talk limit, sends when a person or a lead resumes the pair                              |
-| `talk_hold_expired`         | `not_sent`    | not sent, the talk-limit hold was not resumed in time                                               |
-| `waiting_for_person`        | `delivered`   | waiting for the person                                                                              |
-| `reached_the_agent`         | `delivered`   | delivered                                                                                           |
-| `agent_working`             | `working`     | the agent has started on it                                                                         |
-| `handed_over`               | `unconfirmed` | handed to the agent, delivery unconfirmed, do not resend                                            |
-| `unreachable`               | `not_sent`    | queued, the agent could not be reached                                                              |
-| `refused`                   | `not_sent`    | not sent, nothing reached the agent                                                                 |
-| `answered_by_reply`         | `answered`    | answered                                                                                            |
-| `answered_by_turn`          | `answered`    | answered, the agent's turn ended with this reply                                                    |
-| `answered_by_folded_turn`   | `answered`    | answered together with the earlier message: it was typed into the running turn                      |
-| `no_turn_started`           | `unconfirmed` | no answer captured: no turn started with this text, the agent may have taken it into a running turn |
-| `turn_ended_without_answer` | `unconfirmed` | no answer captured: the agent's turn ended without a final message                                  |
-| `reply_not_recorded`        | `unconfirmed` | no reply recorded: the agent's turn ended, but its final could not be kept as the reply             |
-| `turn_ended_without_reply`  | `unconfirmed` | no reply yet: the agent's turn ended without one                                                    |
+| `reason.code`               | `state`       | `reason.text`                                                                                        |
+| --------------------------- | ------------- | ---------------------------------------------------------------------------------------------------- |
+| `waiting_for_delivery`      | `sent`        | waiting for delivery                                                                                 |
+| `awaiting_approval`         | `sent`        | waiting for the agent's approval prompt to clear                                                     |
+| `held_to_save_usage`        | `batched`     | batched to save usage, sends when the agent finishes this turn                                       |
+| `held_at_talk_limit`        | `batched`     | held at the talk limit, sends when a person or a lead resumes the pair                               |
+| `talk_hold_expired`         | `not_sent`    | not sent, the talk-limit hold was not resumed in time                                                |
+| `waiting_for_person`        | `delivered`   | waiting for the person                                                                               |
+| `reached_the_agent`         | `delivered`   | delivered                                                                                            |
+| `agent_working`             | `working`     | the agent has started on it                                                                          |
+| `no_sign_of_it`             | `unconfirmed` | typed, but the agent shows no sign of it: look at its terminal, and send it again if it is not there |
+| `command_sent`              | `delivered`   | sent, a command of the agent's own                                                                   |
+| `handed_over`               | `unconfirmed` | handed to the agent, delivery unconfirmed, do not resend                                             |
+| `unreachable`               | `not_sent`    | queued, the agent could not be reached                                                               |
+| `refused`                   | `not_sent`    | not sent, nothing reached the agent                                                                  |
+| `answered_by_reply`         | `answered`    | answered                                                                                             |
+| `answered_by_turn`          | `answered`    | answered, the agent's turn ended with this reply                                                     |
+| `answered_by_folded_turn`   | `answered`    | answered together with the earlier message: it was typed into the running turn                       |
+| `no_turn_started`           | `unconfirmed` | no answer captured: no turn started with this text, the agent may have taken it into a running turn  |
+| `turn_ended_without_answer` | `unconfirmed` | no answer captured: the agent's turn ended without a final message                                   |
+| `reply_not_recorded`        | `unconfirmed` | no reply recorded: the agent's turn ended, but its final could not be kept as the reply              |
+| `turn_ended_without_reply`  | `unconfirmed` | no reply yet: the agent's turn ended without one                                                     |
+
+A passthrough still `pending` for an agent that reports each prompt it takes (Claude) says only
+what is known. Another turn of the agent never makes it `working`. Once the agent has been idle
+for 60 seconds since the text was typed, it reads `no_sign_of_it`, or `command_sent` when the text
+starts with a command such as `/compact` (a path is not one). Nothing is sent again, and a prompt
+event that still comes corrects the state. For such an agent these replace `no_turn_started`.
 
 A delivered message has reason `session_not_bound` when its current binding records
 an unadmitted provider SessionStart newer than its admitted session. Core supplies

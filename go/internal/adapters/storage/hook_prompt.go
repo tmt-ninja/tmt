@@ -47,6 +47,21 @@ func beginPromptBatch(r records, boundary promptBoundary) (string, error) {
 	return batch, pruneCaptureTimeline(r, id, boundary.now)
 }
 
+// runsTurn says that this prompt met a turn of the same session.
+func (b promptBoundary) runsTurn() bool {
+	return b.running != nil && b.running.State == string(core.DigestPhaseWorking) && b.running.Session == b.session
+}
+
+// openPromptBatch is the batch of the turn that runs, "" without one.
+func openPromptBatch(r records, id core.IdentityID) (string, error) {
+	var batch string
+	err := r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", id).Scan(&batch)
+	if isNoRows(err) {
+		return "", nil
+	}
+	return batch, err
+}
+
 func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, keepOwner *core.IdentityID) error {
 	if prompt == nil {
 		_, err := beginPromptBatch(r, boundary)
@@ -57,7 +72,11 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 	if plain, marked := withoutPasteMarks(*prompt); err == nil && !bound && marked {
 		bound, err = joinRunningTurn(r, boundary, plain)
 	}
-	if err == nil && !bound {
+	var continues bool
+	if err == nil && !bound && boundary.driver.JoinsTypedTexts() && boundary.runsTurn() {
+		bound, continues, err = continueRunningTurn(r, boundary, *prompt)
+	}
+	if err == nil && !bound && !continues {
 		bound, err = bindPassthroughPrompt(r, boundary.driver, id, boundary.session, boundary.turn, *prompt, now)
 	}
 	if err != nil {
@@ -67,7 +86,13 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 	if err != nil {
 		return err
 	}
-	batch, err := beginPromptBatch(r, boundary)
+	var batch string
+	if continues {
+		batch, err = openPromptBatch(r, id)
+	}
+	if err == nil && batch == "" {
+		batch, err = beginPromptBatch(r, boundary)
+	}
 	if err != nil {
 		return err
 	}
@@ -105,7 +130,7 @@ const runningTurnMessagesSQL = `SELECT p.request_id,COALESCE(p.prompt_text,a.mes
 func joinRunningTurn(r records, boundary promptBoundary, prompt string) (bool, error) {
 	running := boundary.running
 	wanted := normalizedPassthroughPrompt(prompt)
-	if running == nil || running.State != string(core.DigestPhaseWorking) || running.Session != boundary.session || wanted == "" {
+	if !boundary.runsTurn() || wanted == "" {
 		return false, nil
 	}
 	// The event and the sender's own settlement race, so the message may
@@ -138,6 +163,26 @@ func joinRunningTurn(r records, boundary promptBoundary, prompt string) (bool, e
 	return true, err
 }
 
+// continueRunningTurn recognizes the other prompts that a turn takes in while it
+// runs: a report of the provider to itself, and texts that TMT typed. The turn
+// goes on, so nothing is released. Text typed by hand still starts a new turn.
+func continueRunningTurn(r records, boundary promptBoundary, prompt string) (bound, continues bool, err error) {
+	if isProviderNotice(prompt) {
+		return false, true, nil
+	}
+	typed, err := readTypedPrompt(r, boundary.binding.IdentityID, prompt, boundary.now)
+	if err != nil || typed == nil {
+		return false, false, err
+	}
+	for _, request := range typed.messages {
+		if _, err := r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_at_ms=?,folded=1
+			WHERE request_id=? AND state='pending'`, boundary.session, boundary.now, request); err != nil {
+			return false, false, err
+		}
+	}
+	return len(typed.messages) != 0, true, nil
+}
+
 func bindPassthroughPrompt(r records, driver core.DriverName, id core.IdentityID, session string, turn *string, prompt string, now uint64) (bool, error) {
 	// Native release_unseen_ends first releases captures whose session or
 	// age rules out a matching end, then captures overtaken by this turn.
@@ -166,6 +211,15 @@ func bindPassthroughPrompt(r records, driver core.DriverName, id core.IdentityID
 	if err != nil {
 		return false, err
 	}
+	if len(requests) == 0 && driver.JoinsTypedTexts() {
+		typed, err := readTypedPrompt(r, id, prompt, now)
+		if err != nil {
+			return false, err
+		}
+		if typed != nil {
+			requests = typed.messages
+		}
+	}
 	for _, request := range requests {
 		ok, err := affectedOne(r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=?,bound_at_ms=?
 			WHERE request_id=? AND state='pending'`, session, turn, now, request))
@@ -191,7 +245,10 @@ const (
 // pasted text between marks with an id, on lines of their own; seen in the
 // input of its UserPromptSubmit hook, 2.1.358. Only a complete pair goes, so
 // it is for the reported prompt alone and never for a text that was sent.
-func withoutPasteMarks(prompt string) (string, bool) {
+func withoutPasteMarks(prompt string) (string, bool) { return cutPasteMarks(prompt, "") }
+
+// cutPasteMarks puts edge on both sides of each pasted text.
+func cutPasteMarks(prompt, edge string) (string, bool) {
 	rest, marked := promptNewlines.Replace(prompt), false
 	var typed strings.Builder
 	for {
@@ -207,7 +264,7 @@ func withoutPasteMarks(prompt string) (string, bool) {
 			rest = rest[len(before)+len(pasteOpens):]
 			continue
 		}
-		typed.WriteString(strings.TrimSuffix(before, "\n\n") + pasted)
+		typed.WriteString(strings.TrimSuffix(before, "\n\n") + edge + pasted + edge)
 		trimmed, between := strings.CutPrefix(after, "\n\n")
 		if !between {
 			trimmed = strings.TrimPrefix(after, "\n")

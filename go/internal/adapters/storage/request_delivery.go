@@ -42,7 +42,7 @@ func (p *deliveryProjector) project(attempt core.RequestAttempt) (core.DeliveryV
 	if err != nil {
 		return core.DeliveryView{}, err
 	}
-	if facts.Answer != core.DeliveryNoAnswer {
+	if facts.Answer != core.DeliveryNoAnswer && facts.Answer != core.DeliveryNoTurnStarted {
 		return core.ProjectDelivery(facts, p.now), nil
 	}
 	wake, err := readRequestWake(p.r, attempt.RequestID)
@@ -66,7 +66,37 @@ func (p *deliveryProjector) project(attempt core.RequestAttempt) (core.DeliveryV
 	return p.projectFacts(facts)
 }
 
+// readTyped is the person's own text that waits for its prompt event, nil for
+// any other message and for an agent whose silence says nothing.
+func (p *deliveryProjector) readTyped(id core.RequestID) (*core.DeliveryTyped, error) {
+	var typed core.DeliveryTyped
+	var driver core.DriverName
+	var opening *string
+	err := p.r.one(`SELECT p.delivered_at_ms,s.remembered_harness,substr(a.message_text,1,128)
+		FROM request_passthrough p JOIN request_attempts a ON a.request_id=p.request_id
+		JOIN identity_session_preferences s ON s.identity_id=a.recipient_identity_id
+		WHERE p.request_id=? AND p.state='pending' AND p.records_reply=0 AND s.remembered_harness IS NOT NULL`, id).
+		Scan(&typed.AtMs, &driver, &opening)
+	if isNoRows(err) || err == nil && !driver.JoinsTypedTexts() {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	typed.Command = opening != nil && core.ProviderCommand(*opening)
+	return &typed, nil
+}
+
 func (p *deliveryProjector) projectFacts(facts core.DeliveryFacts) (core.DeliveryView, error) {
+	if facts.Answer == core.DeliveryNoAnswer || facts.Answer == core.DeliveryNoTurnStarted {
+		var err error
+		if facts.Typed, err = p.readTyped(facts.Attempt.RequestID); err != nil {
+			return core.DeliveryView{}, err
+		}
+		if facts.Typed != nil && facts.Wake == core.WakeSent {
+			facts.Answer = core.DeliveryNoAnswer
+		}
+	}
 	if facts.Answer == core.DeliveryNoAnswer && facts.Attempt.Recipient != nil {
 		if err := p.addRecipientFacts(&facts, *facts.Attempt.Recipient); err != nil {
 			return core.DeliveryView{}, err
