@@ -333,6 +333,22 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** `test/live.test.ts` for the status, `acceptance/block-locks.spec.ts` for the
   movement (#9224).
 
+### QA-080 Answer a question on an HTML page that draws itself again
+
+- **Kind:** visual
+- **Severity:** high
+- **Steps:**
+  1. Make an HTML page with its own style, five buttons that each draw a picture in another height,
+     a question under it and a footer with a line and words. Press the buttons ten times.
+  2. Answer the question. Press the buttons ten times again, with the answer folded and opened.
+  3. Go to another browser tab, come back and press a button.
+  4. Repeat at 390 px, and with a review and a reading in place of the question.
+- **Expected:** After each press the card stands in the empty space that the page keeps for it. It
+  never lies on the line, the words or the picture, and no empty space is left beside it.
+- **Reproduce:** On published alpha.771 the card stops at an earlier place after a few presses
+  (#9245).
+- **Automated by:** `e2e/card-in-its-space.spec.ts`, except the step to another browser tab.
+
 ### QA-060 Walk and select over blocks with the keys and the mouse
 
 - **Kind:** functional

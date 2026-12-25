@@ -1638,8 +1638,10 @@ Answer geometry is not admitted for an unrequested group. `left` and `width` are
 iframe-viewport CSS pixels measured from the actual authored group (or standalone
 question) bounds; `left` is nonnegative and `width` is positive. Their sum must fit
 the current frame width, each value must fit the existing 1,000,000px cosmetic
-rectangle bound, and the resulting horizontal bounds must fit the parent
-viewport. Invalid claims are rejected, not normalized into admitted placement.
+rectangle bound. Invalid claims are rejected, not normalized into admitted placement.
+A valid place whose horizontal bounds do not fit the frame or the parent viewport is refused: the
+card follows its space at its last width for up to 400 ms, as in a panel's movement, and then detaches
+until a place fits. A report that only moves cards redraws their boxes alone.
 Top values are
 finite and within 0–1,000,000; `beforeTop` is at most `top`, and `descriptionHeight` is
 finite within 0–2000. Unknown,
@@ -1649,9 +1651,9 @@ The parent leaves a transparent description gap between its trusted bands; autho
 stays in the frame. Parent ResizeObserver measurement coalesces to one update per animation frame and
 only sends changed integer heights. Height requests retain admitted positions and
 composer focus until a valid reply detaches a slot. Changed normalized parent-owned slot dimensions restart the viewport-growth baseline; identical requests and frame reports do not.
-Cosmetic top convergence stops after three
-changing rounds per trigger until the next trigger. Malformed, duplicate, stale
-or over-budget reports are ignored; geometry grants no publication, dispatch or
+The frame watches the places of its spacers and reports again in the frame in which one of them
+moves, whatever moved it, so at most once per drawn frame. The newest report counts; there is no
+limit on their number. Malformed, duplicate or stale reports are ignored; geometry grants no publication, dispatch or
 focus authority.
 
 Changing the parent-selected question requests current cosmetic placement on the

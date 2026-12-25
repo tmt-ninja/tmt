@@ -66,6 +66,7 @@ export function usePageLayers({
     discussionBlocked,
     statusCoordinator,
     slotPositions: inlineSlots.positions,
+    places: inlineSlots.places,
     questionThreads: associatedQuestionThreads,
   });
   const readingLayer = useReadingLayer({
@@ -78,6 +79,7 @@ export function usePageLayers({
     renderer,
     hint: readingHint,
     slotPositions: inlineSlots.positions,
+    places: inlineSlots.places,
     readingIds: inlineSlots.readingIds,
   });
   const questionLayer = useQuestionLayer({
@@ -92,6 +94,7 @@ export function usePageLayers({
     state,
     contentRevision,
     slots: inlineSlots.positions,
+    places: inlineSlots.places,
     blocked: discussionBlocked,
     connectionPresentation,
   });

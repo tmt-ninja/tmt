@@ -2122,6 +2122,7 @@ button.discussion-quote:focus-visible {
 }
 .question-inline {
   right: auto;
+  width: 100%;
   padding: 0;
   min-width: 0;
   pointer-events: none;

@@ -132,6 +132,11 @@ export interface AnchorPosition {
   /** A chip-form group: where the frame left its inline placeholder (the chip is drawn there). */
   chip?: ChipRect;
 }
+/** What a report says about its cards apart from where they are. */
+const slotShape = (slots: readonly AnchorPosition[]) =>
+  JSON.stringify(slots.map(({ id, hidden, chip, beforeTop }) => [id, hidden, !!chip, !!beforeTop]));
+/** How long a place may stay wider than the window, as in a panel's movement, before its card goes. */
+const SLOT_REFUSED_MS = 400;
 export interface ChipRect {
   top: number;
   left: number;
@@ -396,7 +401,8 @@ export async function mountRenderer(
     viewportBottom?(): number;
     /** The scheme the author's page paints (white when it paints nothing), for cards drawn over it. */
     onScheme?(scheme: PageScheme): void;
-    onSlots?(slots: AnchorPosition[]): void;
+    /** `moved`: the same cards as the last time, only at other places. */
+    onSlots?(slots: AnchorPosition[], moved?: boolean): void;
     onEditLocks?(positions: EditLockPosition[], checked?: boolean): void;
     onQuestions?(questions: QuestionAnchor[], reviews: ReviewAnchor[], checked?: AnchorCheck): void;
     onReadings?(readings: QuestionAnchor[], checked?: AnchorCheck): void;
@@ -635,9 +641,48 @@ export async function mountRenderer(
   let questionGroups: QuestionRenderGroup[] = [];
   let slotRequestId = '';
   let slotHeights: InlineSlot[] = [];
-  let slotRounds = 0;
-  let slotPositions = '';
+  /** Whether the frame has answered the current request: its first answer always counts as new. */
+  let slotsAnswered = false;
+  /** The frame's newest report, and the places admitted from it. */
+  let slotClaims: AnchorPosition[] = [];
   let lastSlots: AnchorPosition[] = [];
+  let refusedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Admits the newest report (#9245). A card whose place is wider than the window follows its space
+   * at its last width while the page or the window moves, and detaches once that has lasted. */
+  const placeSlots = (cause?: 'report' | 'refused') => {
+    if (stopped || innerScroll) return;
+    const offset = frame.getBoundingClientRect().left;
+    let refused = false;
+    const next = slotClaims.flatMap((slot) => {
+      const { left, width } = slot;
+      if (
+        left === undefined ||
+        width === undefined ||
+        (left + width <= frame.clientWidth &&
+          offset + left >= 0 &&
+          offset + left + width <= innerWidth)
+      )
+        return [slot];
+      const last = lastSlots.find((last) => last.id === slot.id);
+      if (cause === 'refused' || last?.left === undefined) return [];
+      refused = true;
+      return [{ ...slot, left: last.left, width: last.width }];
+    });
+    if (!refused) {
+      clearTimeout(refusedTimer);
+      refusedTimer = undefined;
+    } else
+      refusedTimer ??= setTimeout(() => {
+        refusedTimer = undefined;
+        placeSlots('refused');
+      }, SLOT_REFUSED_MS);
+    const same = JSON.stringify(next) === JSON.stringify(lastSlots);
+    if (same && (slotsAnswered || cause !== 'report')) return;
+    const moved = slotsAnswered && slotShape(next) === slotShape(lastSlots);
+    if (cause === 'report') slotsAnswered = true;
+    lastSlots = next;
+    options.onSlots?.(next, moved);
+  };
   // A measurement that named a chip group the frame has not been told yet; the questions request
   // that registers the group sends it, since the page does not measure the same sizes again.
   let waitingSlots: InlineSlot[] | undefined;
@@ -724,22 +769,7 @@ export async function mountRenderer(
   };
   const resize = () => {
     if (stopped) return;
-    slotRounds = 0;
-    // A former valid width cannot remain admitted after the viewport narrows.
-    // The same ordered slot reply will reattach it with current authored bounds.
-    const fitting = lastSlots.filter(
-      (slot) =>
-        slot.left === undefined ||
-        slot.width === undefined ||
-        (slot.left + slot.width <= frame.clientWidth &&
-          frame.getBoundingClientRect().left + slot.left + slot.width <= innerWidth),
-    );
-    if (fitting.length !== lastSlots.length) {
-      lastSlots = fitting;
-      // The former serialization is no longer the admitted placement.
-      slotPositions = '';
-      options.onSlots?.(lastSlots);
-    }
+    placeSlots();
     lastHeight = innerScroll ? viewportHeight() : Math.max(floorHeight(), reportedHeight);
     growthReports = 0;
     frame.style.height = `${lastHeight}px`;
@@ -834,6 +864,7 @@ export async function mountRenderer(
     stopTheme();
     options.onSlots?.([]);
     options.onEditLocks?.([]);
+    clearTimeout(refusedTimer);
     clearTimeout(heightTimer);
     clearTimeout(settleTimer);
     cancelAnimationFrame(viewportFrame);
@@ -1533,10 +1564,7 @@ export async function mountRenderer(
                   typeof slot.width !== 'number' ||
                   !Number.isFinite(slot.width) ||
                   slot.width <= 0 ||
-                  slot.width > MAX_RENDER_HEIGHT ||
-                  slot.left + slot.width > frame.clientWidth ||
-                  frame.getBoundingClientRect().left + slot.left < 0 ||
-                  frame.getBoundingClientRect().left + slot.left + slot.width > innerWidth))))
+                  slot.width > MAX_RENDER_HEIGHT))))
         )
           return;
         seen.add(slot.id);
@@ -1569,30 +1597,8 @@ export async function mountRenderer(
             : {}),
         });
       }
-      // A disappeared slot is detached even after the convergence budget is used.
-      if (next.length === 0) {
-        lastSlots = [];
-        // A slot may return at its old coordinates within the same request (#8379).
-        slotPositions = '';
-        options.onSlots?.([]);
-        return;
-      }
-      const serialized = JSON.stringify(next);
-      if (serialized === slotPositions) return;
-      // Disclosure visibility is a new placement trigger, even after geometry converged.
-      if (
-        next.some((slot) => slot.hidden !== lastSlots.find((last) => last.id === slot.id)?.hidden)
-      )
-        slotRounds = 0;
-      if (slotRounds >= 3) {
-        lastSlots = lastSlots.filter((slot) => seen.has(slot.id));
-        options.onSlots?.(lastSlots);
-        return;
-      }
-      slotRounds++;
-      slotPositions = serialized;
-      lastSlots = next;
-      options.onSlots?.(next);
+      slotClaims = next;
+      placeSlots('report');
       return;
     }
     if (
@@ -1899,10 +1905,7 @@ export async function mountRenderer(
         )
         .map((group) => group.id),
     );
-    if (moved.size) {
-      slotRounds = 0;
-      slotPositions = '';
-    }
+    if (moved.size) slotsAnswered = false;
     questionGroups = groups.map(({ id, title, questions, active, form }) => ({
       id,
       title,
@@ -1995,13 +1998,13 @@ export async function mountRenderer(
     if (JSON.stringify(heights) !== JSON.stringify(slotHeights)) growthReports = 0;
     slotHeights = heights;
     slotRequestId = crypto.randomUUID();
-    slotRounds = 0;
-    slotPositions = '';
+    slotsAnswered = false;
     // Height changes retain admitted placement and focused controls until the
     // renderer confirms a slot vanished. A request alone is not detachment.
-    lastSlots = lastSlots.filter(
-      (slot) => !innerScroll && slotHeights.some(({ id }) => id === slot.id),
-    );
+    const kept = (slot: AnchorPosition) =>
+      !innerScroll && slotHeights.some(({ id }) => id === slot.id);
+    slotClaims = slotClaims.filter(kept);
+    lastSlots = lastSlots.filter(kept);
     options.onSlots?.(lastSlots);
     channel.port1.postMessage({
       type: 'colab.render.slots',

@@ -1795,7 +1795,7 @@ test('question groups and split slot geometry admit only the current closed resp
   });
   await mount(page, '<p>No admitted markup</p>');
   await expect(page.locator('#probe')).toHaveAttribute('data-state', 'ready');
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(async () => {
     const w = window as unknown as {
       probe: {
         handle: Pick<
@@ -1931,6 +1931,8 @@ test('question groups and split slot geometry admit only the current closed resp
     const width = frame.style.width;
     frame.style.width = '10px';
     window.dispatchEvent(new Event('resize'));
+    const moving = geometry();
+    await new Promise((resolve) => setTimeout(resolve, 600));
     const retired = geometry();
     frame.style.width = width;
     window.dispatchEvent(new Event('resize'));
@@ -1944,6 +1946,7 @@ test('question groups and split slot geometry admit only the current closed resp
       rejectedGeometry,
       clamped: w.splitRequest.slots[0],
       geometry: placed,
+      moving,
       retired,
       restored: geometry(),
     };
@@ -1961,6 +1964,8 @@ test('question groups and split slot geometry admit only the current closed resp
     },
   ]);
   expect(result.rejectedGeometry).toEqual(Array(18).fill('[]'));
+  // A window that moves keeps the card; one that stays too narrow takes it away (#9245).
+  expect(result.moving).toBe(result.geometry);
   expect(result.retired).toBe('[]');
   expect(result.restored).toBe(result.geometry);
   expect(result.clamped).toEqual({
@@ -2272,7 +2277,7 @@ test('a measured page asked before the frame knows its blocks still gets every p
     .toEqual([lone, group, review].sort());
 });
 
-test('inline slots admit only bounded current unique geometry and cap convergence', async ({
+test('inline slots admit only bounded current unique geometry, and the newest place counts', async ({
   page,
 }) => {
   await page.goto('/');
@@ -2333,19 +2338,18 @@ test('inline slots admit only bounded current unique geometry and cap convergenc
       rejected.push(read());
     }
     const clamped = w.slotRequest.slots[0].height;
-    for (const top of [10, 20, 30, 40]) emit({ ...current, slots: [{ id, top }] });
-    const stopped = read();
+    for (const top of [10, 20, 30, 40, 50]) emit({ ...current, slots: [{ id, top }] });
+    const moved = read();
     emit({ ...current, slots: [] });
     const detached = read();
-    // Forgetting the former placement must not buy the frame another round.
     emit({ ...current, slots: [{ id, top: 30 }] });
-    return { rejected, clamped, stopped, detached, afterLimit: read() };
+    return { rejected, clamped, moved, detached, back: read() };
   });
   expect(result.rejected).toEqual(Array(9).fill('[]'));
   expect(result.clamped).toBe(1000000);
-  expect(JSON.parse(result.stopped!)[0].top).toBe(30);
+  expect(JSON.parse(result.moved!)[0].top).toBe(50);
   expect(result.detached).toBe('[]');
-  expect(result.afterLimit).toBe('[]');
+  expect(JSON.parse(result.back!)[0].top).toBe(30);
 });
 
 test('selection mode outlines one target, captures text-bearing clicks and refuses textless targets', async ({
