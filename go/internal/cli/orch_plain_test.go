@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,11 +20,16 @@ import (
 // exampleFile is the file that a help page shows.
 func exampleFile(t *testing.T, page string) string {
 	t.Helper()
+	return helpSection(t, page, "Example file")
+}
+
+func helpSection(t *testing.T, page, title string) string {
+	t.Helper()
 	text := helpStyleCodes.Replace(helpPages()[page])
-	_, text, found := strings.Cut(text, "Example file:\n")
+	_, text, found := strings.Cut(text, "\n"+title+":\n")
 	text, _, ended := strings.Cut(text, "\n\n")
 	if !found || !ended {
-		t.Fatalf("the help of %s shows no example file", page)
+		t.Fatalf("the help of %s has no section %s", page, title)
 	}
 	return text
 }
@@ -35,14 +42,54 @@ func TestHelpExampleFilesWork(t *testing.T) {
 		t.Fatalf("plan = %v", saved)
 	}
 	id := w.json(0, "identity", "create", "Worker")["identity"].(map[string]any)["id"].(string)
-	example := exampleFile(t, "orch job add")
-	const placeholder = "<ID of the agent, from " + flavor.Binary + " identity ls --json>"
-	if strings.Count(example, placeholder) != 1 {
-		t.Fatalf("example = %s", example)
+	for _, title := range []string{"Example file", "Example check file"} {
+		w.write(fillExample(t, helpSection(t, "orch job add", title), "<ID of the agent, from "+flavor.Binary+" identity ls --json>", id))
+		if saved := w.json(0, "orch", "job", "add", "--file", w.file, "--identity", "Worker", "--yes"); saved["changed"] != true {
+			t.Fatalf("%s = %v", title, saved)
+		}
 	}
-	w.write(strings.Replace(example, placeholder, id, 1))
-	if saved := w.json(0, "orch", "job", "add", "--file", w.file, "--identity", "Worker", "--yes"); saved["changed"] != true {
-		t.Fatalf("job = %v", saved)
+}
+
+// The help names every field that a job file can have, and no other one.
+func TestHelpNamesEveryFieldOfAJobFile(t *testing.T) {
+	text := helpSection(t, "orch job add", "Fields")
+	documented := map[string]bool{}
+	for line := range strings.Lines(text) {
+		names, _, _ := strings.Cut(strings.TrimSpace(line), "  ")
+		for name := range strings.FieldsFuncSeq(names, func(r rune) bool { return r == ',' || r == ' ' }) {
+			documented[name[strings.LastIndex(name, ".")+1:]] = true
+		}
+	}
+	fields := map[string]bool{}
+	var collect func(reflect.Type)
+	collect = func(value reflect.Type) {
+		for value.Kind() == reflect.Pointer {
+			value = value.Elem()
+		}
+		if value.Kind() != reflect.Struct {
+			return
+		}
+		for field := range value.Fields() {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name != "" && name != "-" {
+				fields[name] = true
+			}
+			collect(field.Type)
+		}
+	}
+	collect(reflect.TypeFor[orchestration.JobCandidate]())
+	// A file gives the budget in dollars, and may name a script in place of its text.
+	delete(fields, "maxBudgetMicroUsd")
+	fields["maxBudgetUsd"], fields["file"] = true, true
+	for name := range fields {
+		if !documented[name] && !regexp.MustCompile(`\b`+name+`\b`).MatchString(text) {
+			t.Errorf("the help does not name %s", name)
+		}
+	}
+	for name := range documented {
+		if name != "or" && name != "every" && name != "cron" && !fields[name] {
+			t.Errorf("the help names %s, which no job file has", name)
+		}
 	}
 }
 
