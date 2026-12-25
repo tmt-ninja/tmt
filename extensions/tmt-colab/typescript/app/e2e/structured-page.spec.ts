@@ -6320,9 +6320,13 @@ test('a person inserts, edits, answers and deletes a question block (#6194)', as
   await expect(host.locator('.tmt-block-question').filter({ hasText: '先做哪一種？' })).toHaveCount(
     2,
   );
-  const inserts = (await sent()).filter((op) => op.op === 'insert' && op.type === 'question');
-  expect(inserts).toHaveLength(2);
-  expect(inserts[1]).not.toHaveProperty('text');
+  // The copy goes out after the change before it, and only once.
+  const inserts = async () =>
+    (await sent()).filter((op) => op.op === 'insert' && op.type === 'question');
+  await expect.poll(async () => (await inserts()).length).toBeGreaterThan(1);
+  await page.evaluate(() => window.settleEdits());
+  expect(await inserts()).toHaveLength(2);
+  expect((await inserts())[1]).not.toHaveProperty('text');
   await page.keyboard.press('ControlOrMeta+z');
   await expect(host.locator('.tmt-block-question')).toHaveCount(questions);
   await missing.getByRole('button', { name: 'Add a description' }).click();
@@ -6336,6 +6340,9 @@ test('a person inserts, edits, answers and deletes a question block (#6194)', as
   await expect(described).toHaveText('兩種都有規格。\n表格先做可以解鎖匯入。', {
     useInnerText: true,
   });
+  // Everything since is saved too, and no second copy came late.
+  await page.evaluate(() => window.settleEdits());
+  expect(await inserts()).toHaveLength(2);
   // ⌘Z cannot take a first description back, since a question keeps it: the page says so and
   // sends nothing, so the card never shows "No description yet". The next ⌘Z goes on to the step
   // before it, the title, and ⌘⇧Z makes that again.

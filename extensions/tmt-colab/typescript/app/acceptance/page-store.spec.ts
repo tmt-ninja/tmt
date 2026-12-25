@@ -270,12 +270,12 @@ test('random typing in two browsers loses and doubles nothing, also when one can
         }
       };
       const both = (rounds: number) => Promise.all(tabs.map((tab) => type(tab, rounds)));
-      await both(25);
+      await both(60);
       await restartColab(world, door, async () => {
         await both(6);
       });
       tellPageStoreFailures(door);
-      await both(25);
+      await both(60);
 
       const letters = (text: string) => [...text].filter((letter) => letter !== '\n').sort();
       const all = letters(start + tabs[0]!.typed + tabs[1]!.typed);
