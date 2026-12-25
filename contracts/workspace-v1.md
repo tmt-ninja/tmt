@@ -371,8 +371,10 @@ a snapshot of it is refused with the command that starts its members.
 - **At a terminal** the screen first lists, for each host, how many members will start, already run or cannot start and why,
   the age of the snapshot, members whose agent had ended before it, and known members that no listed snapshot holds. Then it asks one question.
   Enter, the first answer, is everybody where they were. The other answers are everybody in one usable host, and another saved
-  workspace. In one host for everybody [no pane is opened empty or twice](#members-who-moved). The list of saved workspaces shows
-  the nine most useful ones with the most complete one of the store saved last marked, and asks the same question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
+  workspace; a known host that cannot open members now is named below them with the reason. In one host for everybody
+  [no pane is opened empty or twice](#members-who-moved), and a host that opens a tab for each pane says how many split windows
+  become tabs. The list of saved workspaces shows the nine most useful ones with the most complete one of the store saved last
+  marked, and asks the same question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
   `WORKSPACE_RESTORE_DECLINED`. Tmux servers saved more than seven days ago are only named with their command.
 - **With `--json` or without a terminal** nothing is asked. Each host opens one server: the one saved last, in tmux the
   caller's own if it saved one. Every other server is named with its command, because nobody saw the list. A snapshot that needs consent is refused
@@ -389,8 +391,8 @@ two more fields, and `endedBefore`, `damagedLists` and `windowsNotOpened` when t
 for each member that does not run; `host` is null for a member in no pane, and `nextStep` is null only when nothing can bring the
 member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,
 `identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `pane_without_agent`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
-observed. The exit status is 1 when any host was refused or restored in part or a saved member does not run, whatever the
-reason, and 130 when a person stopped it.
+observed. The exit status is 1 when any host was refused or restored in part or a member in `missing` does not run, whatever the
+reason, also one that no opened snapshot names. Only `maybe_taken_out`, a member that an older snapshot alone holds, does not count. It is 130 when a person stopped it.
 
 ## Opening a snapshot in another host
 

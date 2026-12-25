@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"strings"
 	"testing"
 
@@ -207,7 +208,7 @@ func TestARestoreInRexSaysWhatBecomesOfTheOldPanes(t *testing.T) {
 		text.Reset()
 		found := everybody{parts: []restorePart{{source: savedPlaces(from, "/socket", "pty", "a")}}}
 		ask := guide{in: strings.NewReader("\n"), out: &text}
-		if _, _, err := ask.place(found, nil, "", false); err != nil || strings.Contains(text.String(), "each where they were  (in rex in new tabs)") != (from == "rex") {
+		if _, _, err := ask.place(found, nil, "", nil, false); err != nil || strings.Contains(text.String(), "each where they were  (in rex in new tabs)") != (from == "rex") {
 			t.Errorf("question for %s (%v): %s", from, err, text.String())
 		}
 	}
@@ -223,7 +224,39 @@ func TestARestoreDoesNotSayThatEverybodyRunsWhenOthersDoNot(t *testing.T) {
 	if err := report.Human(&text); err != nil {
 		t.Fatal(err)
 	}
-	if got := text.String(); !strings.Contains(got, "Every member of the opened workspaces runs (1), but 2 other members do not.\n  In no pane now, and not named in the saved workspace: Bravo, Charlie.") {
+	if got := text.String(); !strings.Contains(got, "Not running, 2 members that no opened workspace names:\n  In no pane now, and not named in the saved workspace: Bravo, Charlie.") {
 		t.Fatal(got)
+	}
+	if status := report.ExitStatus(); status != 1 {
+		t.Fatalf("members were left out: exit %d", status)
+	}
+	report.others = []missingMember{{Name: "Bravo", Reason: "maybe_taken_out"}}
+	if status := report.ExitStatus(); status != 0 {
+		t.Fatalf("a member that a person may have taken out: exit %d", status)
+	}
+}
+
+func TestTheQuestionNamesAHostThatCannotOpenMembers(t *testing.T) {
+	var asked strings.Builder
+	ask := guide{in: bufio.NewReader(strings.NewReader("1\n")), out: &asked}
+	if _, _, err := ask.place(everybody{}, []templateHost{{name: "pty"}}, "", map[string]string{"herdr": "its driver cannot open panes yet"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked.String(), "Not possible now:\n  everybody in herdr: its driver cannot open panes yet\n") {
+		t.Fatal(asked.String())
+	}
+}
+
+func TestTheQuestionSaysThatSplitsBecomeTabs(t *testing.T) {
+	split := restorePart{source: workspace.Source{Host: "tmux", Document: workspace.Document{Snapshot: workspace.Snapshot{
+		Panes: []workspace.SnapshotPane{{Window: "@1"}, {Window: "@1"}, {Window: "@2"}},
+	}}}}
+	var asked strings.Builder
+	ask := guide{in: bufio.NewReader(strings.NewReader("1\n")), out: &asked}
+	if _, _, err := ask.place(everybody{parts: []restorePart{split}}, []templateHost{{name: "tmux"}, {name: "rex"}}, "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if text := asked.String(); strings.Count(text, "; the panes of 1 split window become separate tabs)") != 1 || !strings.Contains(text, "everybody in tmux\n") {
+		t.Fatal(text)
 	}
 }

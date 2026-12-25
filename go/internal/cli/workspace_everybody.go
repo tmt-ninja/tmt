@@ -580,6 +580,11 @@ func (r everybodyReport) ExitStatus() int {
 			status = 1 // A saved member does not run, whatever the reason.
 		}
 	}
+	for _, member := range r.others {
+		if member.Reason != "maybe_taken_out" {
+			status = 1 // Somebody was left out, though no opened workspace names them.
+		}
+	}
 	return min(status, 1)
 }
 
@@ -613,7 +618,7 @@ func (r everybodyReport) Human(w io.Writer) error {
 	case len(r.saved) == 0 && len(r.others) == 0:
 		fmt.Fprintf(&text, "Every saved member runs (%d).\n", total)
 	case len(r.saved) == 0:
-		fmt.Fprintf(&text, "Every member of the opened workspaces runs (%d), but %s.\n", total, counted(len(r.others), "other member does not", "other members do not"))
+		fmt.Fprintf(&text, "Not running, %s that no opened workspace names:\n", counted(len(r.others), "member", "members"))
 	default:
 		fmt.Fprintf(&text, "Not running, %d of %d saved members:\n", len(r.saved), total)
 		for _, member := range r.saved {
@@ -956,13 +961,13 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 	if !interactive {
 		return app.restoreEverybody(ctx, root, inv, found, nil, nil, stderr)
 	}
-	hosts, caller, _, failure := app.restoreHosts(ctx, root)
+	hosts, caller, unusable, failure := app.restoreHosts(ctx, root)
 	if failure != nil {
 		return failure
 	}
 	for {
 		app.describe(ctx, root, stderr, &found)
-		target, another, err := ask.place(found, hosts, caller, !chosen)
+		target, another, err := ask.place(found, hosts, caller, unusable, !chosen)
 		if err != nil {
 			return restoreDeclined()
 		}
@@ -993,9 +998,32 @@ func (e everybody) seen() {
 	}
 }
 
+// splitText says before the answer what another host does not keep.
+func (e everybody) splitText(target string) string {
+	panes := make(map[string]int)
+	for i, part := range e.parts {
+		if part.source.Host == target {
+			continue
+		}
+		for _, pane := range part.source.Document.Snapshot.Panes {
+			panes[fmt.Sprint(i, " ", pane.Window)]++
+		}
+	}
+	split := 0
+	for _, count := range panes {
+		if count > 1 {
+			split++
+		}
+	}
+	if split == 0 {
+		return ""
+	}
+	return "; the panes of " + counted(split, "split window", "split windows") + " become separate tabs"
+}
+
 // place asks the one question: where to open. No target means that everybody
 // goes back to where they were.
-func (g guide) place(found everybody, hosts []templateHost, caller string, pick bool) (target *templateHost, another bool, _ error) {
+func (g guide) place(found everybody, hosts []templateHost, caller string, unusable map[string]string, pick bool) (target *templateHost, another bool, _ error) {
 	fmt.Fprintln(g.out, "\nOpen:")
 	tabs := ""
 	if at := slices.IndexFunc(found.parts, restorePart.keepsPanes); at >= 0 {
@@ -1008,7 +1036,7 @@ func (g guide) place(found everybody, hosts []templateHost, caller string, pick 
 			note = "  (you are here)"
 		}
 		if host.name != "pty" && slices.ContainsFunc(found.parts, func(part restorePart) bool { return part.source.Host != host.name }) {
-			note += "  (one tab for each member or pane of another host)"
+			note += "  (one tab for each member or pane of another host" + found.splitText(host.name) + ")"
 		}
 		fmt.Fprintf(g.out, "  %d  everybody in %s%s\n", i+2, hostLabel(host.name), note)
 	}
@@ -1016,6 +1044,12 @@ func (g guide) place(found everybody, hosts []templateHost, caller string, pick 
 	if pick {
 		count++
 		fmt.Fprintf(g.out, "  %d  another saved workspace\n", count)
+	}
+	if len(unusable) > 0 {
+		fmt.Fprintln(g.out, "Not possible now:")
+		for _, name := range slices.Sorted(maps.Keys(unusable)) {
+			fmt.Fprintf(g.out, "  everybody in %s: %s\n", name, clistyle.Escape(unusable[name]))
+		}
 	}
 	picked, err := g.choose("Which one?", count, 0)
 	switch {
