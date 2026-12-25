@@ -58,6 +58,26 @@ func TestTerminalTreeKeepsToOneTerminal(t *testing.T) {
 	}
 }
 
+func TestWithoutPrograms(t *testing.T) {
+	// The agent 22 and its launcher 21 are one job of the shell 20.
+	const rows = `  10     1    10    0 ??       /opt/tmt
+  20    10    20   21 ttys004  -zsh
+  21    20    21   21 ttys004  /opt/tmt
+  22    21    21   21 ttys004  /opt/claude
+`
+	for more, want := range map[string][]string{"": nil, "  30    20    30   21 ttys004  /usr/bin/make\n": {"make"}} {
+		tree, err := treeUnder(rows+more, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := slices.Clone(tree)
+		left := WithoutPrograms(tree, 22, 99)
+		if names := JobNames(left); !slices.Equal(names, want) || left[0].PID != 20 || !reflect.DeepEqual(tree, before) {
+			t.Fatalf("beside the agent: %v in %+v", names, left)
+		}
+	}
+}
+
 func treeUnder(snapshot string, supervisor int) ([]TerminalProcess, error) {
 	processes, err := readProcessTable(snapshot)
 	if err != nil {

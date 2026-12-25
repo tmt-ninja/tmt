@@ -177,7 +177,8 @@ quit, then sends TERM and KILL to that proven process only. It also ends a suspe
 agent and a plain program that TMT started. The identity, binding and remembered session stay, so
 `{{binary}} resume <name>` brings it back. `--close` also closes the pane, only when its host says
 TMT opened it; a pane you created, or one whose origin is unknown, stays open and the
-command says so. `resume`, `mv`, `rm` and `stop` also take the saved identity UUID.
+command says so. A program that runs in that pane beside the agent would end with it: a person is
+asked once, anyone else gets the refusal with the command. `resume`, `mv`, `rm` and `stop` also take the saved identity UUID.
 
 `{{binary}} rm <name>` refuses `AGENT_RUNNING` (exit 5) while the member's recorded agent is
 alive, suspended or unobservable, and removes nothing: run `{{binary}} stop <name>` first. A person on

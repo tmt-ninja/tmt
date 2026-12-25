@@ -340,7 +340,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   the session's only pane. The pty adapter uses `CloseVerifiedMember` with the
   authenticated supervisor. An external host uses the driver's `close` through
   `host.CloseExternalPane`, only for a pane its snapshot reports as opened by tmt; a
-  driver without `close` leaves the pane open. Never close an unmarked
+  driver without `close` leaves the pane open. `closingPanePrograms` first reads what
+  else would end with that pane, through the shared `ProgramTree`; what cannot be read
+  keeps the pane open. Never close an unmarked
   or unverified pane. Report a proven absent pane as gone. Never retry a close.
 - A runtime driver's hook path is declarative (`RuntimeDeclaration.DecodeHook`, no
   process); only `locations`, `resume` and `usage` run the driver. The client validates the

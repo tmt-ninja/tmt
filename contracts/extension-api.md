@@ -1204,7 +1204,9 @@ member's terminal; it gets no keys, and a plain program gets a hangup before TER
 does and with its result; a caller that goes away in between leaves no half-done delete. When both
 fail, the fault is the stop's, with the remove's `agent`. A shell in which programs run is refused with
 their names in `programs`, also a shell that a person opened in the built-in terminal of an ended
-member, and also when only the remove would end them; then nothing is removed. The refusal's `seen`, sent back, lets exactly those end (a
+member, a shell in the pane of [another host](driver-protocol-v1.md#close) that `close` would close, with
+the agent ended or beside a running one, and also when only the remove would end them; then nothing is
+stopped or removed. The refusal's `seen`, sent back, lets exactly those end (a
 person only, like `now`); a program that started since is refused again.
 `check: true` changes nothing and answers `running` with the recorded `agent`, or `not-running`.
 With that `agent` in a later stop, another binding, process or start of the process is `conflict`.
@@ -1227,7 +1229,8 @@ host to close the pane only if TMT opened it: tmux reads its `openedByTmt` mark,
 built-in host ends the program, and another host goes through its driver's
 lifecycle. `pane` is `closed`, `gone` (already closed), or `kept` with `paneReason`,
 Core's sentence for why the pane stayed open (TMT did not open it, the host cannot
-tell or cannot close panes, or the close failed). `kept` is still success: the agent
+tell or cannot close panes, TMT cannot tell what runs in it, a program began in it while
+the agent stopped, or the close failed). `kept` is still success: the agent
 has stopped. `tmt stop --close` reports the same case as its `PANE_NOT_CLOSED` exit.
 On every host, `close` also closes the member's
 [extra terminals](#terminals-under-a-member); `terminalsLeft` lists any still running.
