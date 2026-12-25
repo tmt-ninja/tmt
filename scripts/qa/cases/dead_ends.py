@@ -272,7 +272,7 @@ def restart_says(state, host='pty'):
         if code == 0:
             w.check(worked, 'after ✓ and exit 0 the member runs again', f'{said}\n{w.tmt("ls")[1]}')
         else:
-            w.check(not worked and re.search(r'tmt \w+|exit|fg', said), 'a refusal names a next step', said)
+            w.check(not worked and re.search(r'tmt \w+|exit|\bfg\b', said), 'a refusal names a next step', said)
             w.check('✓' not in said, 'and has no ✓', said)
     return case
 
@@ -281,7 +281,7 @@ def signalled(w):
     """A signal from outside stopped the agent of a tmux member: TMT names a command, and it helps."""
     _, first = member_in(w, 'signalled', 'tmux')
     said = w.tmt('ls')[1]
-    w.check('restart worker' in said and 'fg' not in said, '`tmt ls` names the restart, not fg', said)
+    w.check('restart worker' in said and not re.search(r'\bfg\b', said), '`tmt ls` names the restart, not fg', said)
     code, said = w.tmt('resume', 'worker', timeout=60)
     w.check(code != 0 and 'restart -- worker' in said, 'a resume refuses and names it too', said)
     w.must('restart', '--', 'worker')
