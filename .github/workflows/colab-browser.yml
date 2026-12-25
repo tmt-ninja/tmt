@@ -335,6 +335,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/colab-app-results/results.json
           # Opt in to frame-by-frame review without slowing unrelated component runs.
           COLAB_LOADING_CAPTURE_DIR: ${{ contains(github.event.pull_request.body, '<!-- colab-loading-review -->') && format('{0}/colab-app-results/captures', runner.temp) || '' }}
+          COLAB_BRAND_CAPTURE_DIR: ${{ contains(github.event.pull_request.body, '<!-- colab-brand-review -->') && format('{0}/colab-app-results/captures', runner.temp) || '' }}
           COLAB_COMPONENT_SPECS: ${{ needs.changes.outputs.colab_component_specs }}
         working-directory: typescript
         shell: bash

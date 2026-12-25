@@ -160,8 +160,8 @@ export function BrandPage() {
   return (
     <>
       <p>
-        Ben selected the cat with the red scarf (#9072). It is dark on light surfaces and pale on
-        dark ones, and has no tile. Up to 32px it has its own drawing without whiskers.
+        The cat at a red terminal (#9267) is dark on light surfaces and pale on dark ones. At 16px
+        the eyes and prompt remain. At 24px the paws and pupils appear.
       </p>
       <section className="docs-brand-option">
         <h2>One mark at every size</h2>

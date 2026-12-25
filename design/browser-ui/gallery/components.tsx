@@ -41,7 +41,7 @@ export function BrandSection() {
     <Section id="brand">
       <Pair
         title="BrandMark at every size"
-        note="Up to 32px the small drawing renders, without whiskers."
+        note="The 16px mark keeps the eyes and prompt. At 24px the paws and pupils appear."
       >
         {() => (
           <div className="gallery-row gallery-row-end">

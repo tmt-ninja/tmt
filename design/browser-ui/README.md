@@ -121,14 +121,14 @@ separate host-data capabilities are defined in [colab-v1](../../extensions/tmt-c
 The mark has no paint servers or document IDs; multiple live or hidden shells render independently.
 
 `scripts/generate-brand.mjs` generates `src/brand-mark-svg.ts` and the static product assets from
-`src/brand/`, exact copies of the chosen artwork, and checks its colours against the `brand.mark` tokens. Up to 32px the mark uses the artwork's own small drawing. `pnpm check:generated` rejects stale outputs.
+`src/brand/`, exact copies of the chosen artwork, and checks its colours against the `brand.mark` tokens. Up to 16px the mark uses the tab drawing. At 17–32px it adds pupils and paws. Larger sizes also show the toe lines. `pnpm check:generated` rejects stale outputs.
 
-PROVENANCE: [#9072](https://github.com/tmt-ninja/tmt/issues/9072), "04 Hush", selected by Ben.
+PROVENANCE: [#9267](https://github.com/tmt-ninja/tmt/issues/9267), "13 Boot" with the eyes of "07 Peek", selected by Ben.
 
 `generated/favicon.svg` and the 512px app icons are the chosen files themselves; the favicon follows the browser's colour scheme. The browser add-on has one picture for every toolbar, so `generated/addon-icon*.svg` put the pale drawing on a dark tile. Colab and Remote HTML carry
 the favicon as a data URI; their literal tests compare the decoded bytes. Colab's design-geometry
 browser test rasterizes the 16/24/32px favicon and the 256px icons to check the silhouette and the
-scarf in both schemes. Hosts copy generated assets; they never redraw or recolour the mark.
+terminal in both schemes. Hosts copy generated assets; they never redraw or recolour the mark.
 
 ## Host metric inputs
 
@@ -491,7 +491,7 @@ full DOM copy and title association; the host supplies a visible full-caption
 read path. `brandLink` preserves a caller's native anchor. `disclosure` selects a
 caller-owned data attribute; the leaf does not choose or operate a menu.
 
-The brand is Ben's selected cat with a red scarf (`BrandMark`, generated `src/brand-mark-svg.ts`).
+The brand is Ben's selected cat at a red terminal (`BrandMark`, generated `src/brand-mark-svg.ts`).
 It has no tile: the cat is dark in light themes and pale in dark ones, through the `brand.mark`
 tokens. Nothing clips it, since its ears reach the edge of its box.
 `BrandLockup` adds the `tmt` / `terminal team` words for marketing surfaces.

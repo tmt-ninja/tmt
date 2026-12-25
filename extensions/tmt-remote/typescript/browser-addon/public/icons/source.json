@@ -1,12 +1,17 @@
 [
   {
+    "source": "design/browser-ui/generated/addon-icon-16.svg",
+    "sizes": [16],
+    "sha256": "98b02664ef2e955347195d4df29e9fd6192ed3ce37d84f295e96bd3efbc91f11"
+  },
+  {
     "source": "design/browser-ui/generated/addon-icon-small.svg",
-    "sizes": [16, 24, 32],
-    "sha256": "ae93169218c52b9c278dad177ec722b4c622430940c2a4ec700ca903c64a8e64"
+    "sizes": [24, 32],
+    "sha256": "66eb6aabd42d84cdf0fb45e0087b4527e1c02bc54136a6e170570360560376db"
   },
   {
     "source": "design/browser-ui/generated/addon-icon.svg",
     "sizes": [48, 128],
-    "sha256": "451153d182ff2361921ce5790883c2235f852eb997cf6909306cd010ddb0f529"
+    "sha256": "46552a2d660a723a6a498987dc314ec7ec4509922b52e40e23fc40c7be445a0f"
   }
 ]

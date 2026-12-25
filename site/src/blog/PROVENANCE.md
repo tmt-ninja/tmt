@@ -21,11 +21,10 @@ served as pose references and were redrawn by hand. The way to draw more of it i
   73-unit artwork viewport in a 96-unit tile (Ben's 12% choice, #5983). The
   underlying paths are unchanged; the 30px header matches the product mark.
   SHA-256: `517aa33d0e80920faf50c6343d86838d9fd155d3add49a4aa1c4fb8c84eb4188`.
-- `site/src/blog/favicon.png` is a raster rendering of the same mark on a black
-  rounded square, used for both the tab and touch icon. It is rendered at
-  192×192 from the padded SVG, with no additional inset and a 51.2px corner
-  radius, matching the product tile's 25.6-unit radius in a 96-unit viewport.
-  SHA-256: `8b662538017fa34c69e109f378bdbde407dce938bc5ac6bef8ddb81e2378a5a0`.
+- `site/src/blog/favicon.png` is the 192×192 tab and touch icon for the team site and Journal.
+  It renders the terminal cat (#9267, Boot with Peek eyes) from
+  `design/browser-ui/generated/addon-icon.svg` with resvg at 192px wide.
+  SHA-256: `9b757ac5f21b3a53ab1e84e9cbb1b8fc7c40f53eed6ed4d17d828d5208b35e2a`.
 - `site/src/blog/og.png` is the 1200×630 link-preview card of the team site, the Journal home
   and the topic pages. `site/src/blog/share/<slug>.png` is the card of one story: its title,
   date and opening picture. They replaced the black cards of the earlier look in December 2026.

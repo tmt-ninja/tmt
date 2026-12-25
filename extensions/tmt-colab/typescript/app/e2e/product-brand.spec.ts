@@ -66,6 +66,13 @@ for (const width of [1440, 390])
           await expect(frame.locator('.docs-article h1').first()).toHaveText('Brand');
           await expect(frame.locator('.docs-canvas svg.tmt-brand-mark')).toHaveCount(4);
         }
+        const pill = page.locator('.tmt-ui-shell-open').first();
+        await expect(pill).toHaveCSS('padding-left', '12px');
+        await expect(pill).toHaveCSS('padding-right', '12px');
+        const pillIcon = pill.locator('.tmt-ui-shell-open-mark > svg');
+        await expect(pillIcon).toHaveCSS('width', '24px');
+        await expect(pillIcon).toHaveCSS('height', '24px');
+        await expect(pillIcon).toHaveCSS('border-radius', '0px');
         const mark = page.locator('.tmt-ui-shell-brand > svg');
         expect(await mark.locator('path').first().getAttribute('d')).toBe(shape);
         const marks = [page.locator('svg.tmt-brand-mark')];
@@ -75,7 +82,7 @@ for (const width of [1440, 390])
             elements.map((element) => ({
               ink: getComputedStyle(element.querySelector('.tmt-brand-mark-ink')!).fill,
               detail: getComputedStyle(element.querySelector('.tmt-brand-mark-detail')!).fill,
-              scarf: getComputedStyle(element.querySelector('path:last-child')!).fill,
+              terminal: getComputedStyle(element.querySelector('rect[fill="#f23b24"]')!).fill,
               ids: element.querySelectorAll('[id]').length,
             })),
           );
@@ -83,7 +90,7 @@ for (const width of [1440, 390])
             expect(paint).toEqual({
               ink: theme === 'light' ? 'rgb(22, 25, 27)' : 'rgb(255, 254, 248)',
               detail: theme === 'light' ? 'rgb(255, 254, 248)' : 'rgb(22, 25, 27)',
-              scarf: 'rgb(242, 59, 36)',
+              terminal: 'rgb(242, 59, 36)',
               ids: 0,
             });
         }

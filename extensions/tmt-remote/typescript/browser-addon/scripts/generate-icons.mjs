@@ -1,4 +1,4 @@
-// Raster output of the chosen mark (#9072); the shared brand generator owns its artwork.
+// Raster output of the chosen mark (#9267); the shared brand generator owns its artwork.
 // Regenerate locally with the package-pinned Chromium. CI checks provenance and dimensions,
 // rather than byte-exact anti-aliasing across different hosts.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -11,7 +11,8 @@ if (process.argv.length !== 3 || process.argv[2] !== '--write') {
 // The toolbar shows the small drawing, the extension's page and the store the whole one.
 const drawings = await Promise.all(
   [
-    { source: 'design/browser-ui/generated/addon-icon-small.svg', sizes: [16, 24, 32] },
+    { source: 'design/browser-ui/generated/addon-icon-16.svg', sizes: [16] },
+    { source: 'design/browser-ui/generated/addon-icon-small.svg', sizes: [24, 32] },
     { source: 'design/browser-ui/generated/addon-icon.svg', sizes: [48, 128] },
   ].map(async (drawing) => ({
     ...drawing,

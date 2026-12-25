@@ -410,7 +410,7 @@ test.describe('route identities in the shared top bar', () => {
           await page.evaluate(() => {
             (window as unknown as { titleDocument: number }).titleDocument = 1;
           });
-          // Nothing clips the pill's mark: its ears reach the edge (#9072).
+          // Nothing clips the pill's mark: its ears and the terminal corners stay visible (#9267).
           for (const box of [
             '.tmt-ui-shell-open-mark',
             '.tmt-ui-shell-open-mark > .tmt-brand-mark',
