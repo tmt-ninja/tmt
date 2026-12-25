@@ -43,15 +43,11 @@ func (a *boardApp) restartsRefused(refused []refusedRestart, notice string) {
 	lines := make([]string, len(refused))
 	for index, each := range refused {
 		advised = advised || each.err.Suggestion != ""
-		line := each.err.advised()
-		if !strings.HasPrefix(line, each.name+" ") {
-			line = each.name + " · " + line
-		}
-		lines[index] = clistyle.MarkFailed.Symbol() + " " + line
+		lines[index] = each.line()
 	}
 	title := "Restart agents"
 	if len(refused) == 1 {
-		title, lines[0] = "Restart agent · "+refused[0].name, refusedLine(refused[0].err)
+		title = "Restart agent · " + refused[0].name
 	}
 	switch {
 	case !advised:
@@ -75,8 +71,13 @@ func (a *boardApp) restartsRefused(refused []refusedRestart, notice string) {
 	}
 }
 
-func refusedLine(err *SquadError) string {
-	return clistyle.MarkFailed.Symbol() + " Not restarted · " + err.advised()
+// line names the member once.
+func (r *refusedRestart) line() string {
+	line := r.err.advised()
+	if !strings.HasPrefix(line, r.name+" ") {
+		line = r.name + " · " + line
+	}
+	return clistyle.MarkFailed.Symbol() + " " + line
 }
 
 // showRestartResult is Edit agent's result dialog for a restart without an edit.
@@ -107,6 +108,6 @@ func (a *boardApp) readRestartRefusal() bool {
 		return false
 	}
 	delete(a.refusedRestarts, selected.Identity)
-	a.showRestartResult("Restart agent · "+refused.name, refusedLine(refused.err))
+	a.showRestartResult("Restart agent · "+refused.name, refused.line())
 	return true
 }

@@ -101,6 +101,15 @@ func restartCase(t *testing.T, scene string, look Look, size [2]uint16) *boardAp
 		batch.effort = "high"
 	}
 	app.modal = true
+	if scene == "restart-agents-refused" {
+		app.modal, app.restartBatch = false, nil
+		refused := refusedRestarts("")
+		for _, each := range refused {
+			each.err.Message = each.name + " was not restarted, and nothing was stopped. It would start without these options: --settings. tmt does not keep their values, because a value can hold a secret."
+			each.err.Suggestion = "Only a person can agree to this. They can run: tmt restart --accept-missing-options -- " + each.name
+		}
+		app.restartsRefused(refused, "")
+	}
 	return app
 }
 
@@ -173,7 +182,7 @@ func TestActionsOfferWhatARestartNeeds(t *testing.T) {
 	if got := sent(); len(got) != 1 || got[0] != "restart --when-idle --json -- "+restartMemberID(4) {
 		t.Fatalf("%q", got)
 	}
-	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "Restart agent · builder") || !strings.Contains(screen, "✕ Not restarted · shared agent. Run: tmt ls") {
+	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "Restart agent · builder") || !strings.Contains(screen, "✕ builder · shared agent. Run: tmt ls") {
 		t.Fatal(screen)
 	}
 }
@@ -218,7 +227,7 @@ func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
 	if got := sent(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("sent %q", got)
 	}
-	if screen := screenOf(app, 100, 36); !strings.Contains(screen, "Restart agent · builder") || !strings.Contains(screen, "✕ Not restarted · shared agent. Run: tmt ls") {
+	if screen := screenOf(app, 100, 36); !strings.Contains(screen, "Restart agent · builder") || !strings.Contains(screen, "✕ builder · shared agent. Run: tmt ls") {
 		t.Fatal(screen)
 	}
 }
@@ -291,7 +300,7 @@ func TestARefusedRestartTakesNoKeysAndWaitsOnItsRow(t *testing.T) {
 		t.Fatal(screen)
 	}
 	app.openMemberEdit()
-	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "✕ Not restarted · builder was not started. Run: tmt resume") {
+	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "✕ builder was not started. Run: tmt resume") {
 		t.Fatal(screen)
 	}
 	pressKey(app, tui.KeyEsc, tui.KeyModNone)
