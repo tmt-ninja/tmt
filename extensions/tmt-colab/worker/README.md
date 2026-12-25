@@ -60,7 +60,10 @@ incoming file at once. A live object admits up to 600 guest actions per minute,
 
 `limits.mjs` allocates at most 30,000 admitted operations, 3,000,000 row reads
 and 60,000 row writes per UTC day in batches. A sleeping page keeps its remaining
-allocation. A crash during spending can forfeit that batch.
+allocation. Each indexed page has a daily share of 512 operations, 50,000
+reads and 1,536 writes, including batches it has already received. Any page
+can use the remainder in whole batches. No allowance is set aside for empty
+slots. A crash during spending can forfeit that batch.
 
 ### When the daily limit is reached
 

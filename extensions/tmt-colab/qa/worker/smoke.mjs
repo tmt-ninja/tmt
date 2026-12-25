@@ -62,6 +62,26 @@ try {
   await check(400, path, 'GET', { ...admin, 'X-Trial-Host': 'foreign.invalid' });
   for (const name of ['HOST', 'OWNER_SHA256'])
     await check(503, '/' + id, 'GET', { 'X-Trial-Bad': name });
+  for (const n of [1, 2, 32]) {
+    const budget = (status, op) => check(status, '/' + op, 'GET', { 'X-Trial-Index': String(n) });
+    for (let i = 0; i < n; i++) await budget(204, 'note/' + i);
+    // Use every whole batch except the shares of the other pages.
+    const writes = 117 - 3 * (n - 1),
+      reads = 60 - (n - 1),
+      requests = 468 - 8 * (n - 1);
+    const spent = await budget(
+      200,
+      'reserve/0/write-' + writes + ',read-' + reads + ',requests-' + requests
+    );
+    assert.equal(spent.amount.write, writes * 512);
+    for (const key of ['write', 'read', 'requests']) await budget(429, 'reserve/0/' + key + '-1');
+    await budget(429, 'reserve/new/write-3');
+    for (let i = 1; i < n; i++) await budget(200, 'reserve/' + i + '/write-3,read-1,requests-8');
+  }
+  assert.deepEqual(await check(200, path, 'GET', { ...admin, 'X-Trial-Admission': '1' }), [
+    180,
+    true,
+  ]);
   const app = await server.ask('/' + id);
   assert.equal(app.status, 200);
   assert.equal(app.headers.get('cache-control'), 'no-store');
@@ -237,10 +257,17 @@ try {
     rpc
   );
   reopened.socket.close();
+  await start(false, 'partial');
+  await check(503, '/owner/pages', 'GET', admin);
+  assert.equal((await check(200, path, 'GET', admin)).blocks[block].text.s, 'xTest');
+  assert.equal(await check(200, path + '/files/' + file, 'GET', admin), data.toString());
+  await check(204, path + '/addresses/' + address.id, 'DELETE', admin);
   await start(true);
   await check(503, guest, 'GET', access(secret));
   await check(503, '/mcp/' + id, 'POST', access(agent), rpc);
   assert.equal((await check(200, path, 'GET', admin)).meta.title, 'Test');
+  await start(false, 'partial');
+  await check(503, '/owner/pages', 'GET', admin);
   await check(204, path + '/addresses', 'DELETE', admin);
   await check(204, path, 'DELETE', admin);
   await start();
