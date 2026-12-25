@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { anchorNow, guessStep, nearBlocks, type BlockPlaces } from '../src/block-places.js';
+import {
+  anchorNow,
+  guessStep,
+  measuredShare,
+  nearBlocks,
+  type BlockPlaces,
+} from '../src/block-places.js';
 import type { BlockRecord } from '../src/block-model.js';
 import type { BlockTree } from '../src/block-tree.js';
 
@@ -52,4 +58,16 @@ it('the room of a block that nobody drew yet follows its kind and the column', (
     step(block('paragraph', 'x'.repeat(400))),
   );
   expect(step(block('card'))).toBeGreaterThan(step(block('paragraph', 'In it')));
+});
+
+it('blocks already measured tell the room of the others, by kind, and rather too little', () => {
+  const share = measuredShare([
+    { type: 'paragraph', guessed: 100, real: 50 },
+    { type: 'paragraph', guessed: 100, real: 70 },
+    { type: 'heading', guessed: 50, real: 100 },
+  ]);
+  expect(share('paragraph')).toBeCloseTo(0.6 * 0.97);
+  expect(share('heading')).toBeCloseTo(2 * 0.97);
+  expect(share('image')).toBeCloseTo(0.88 * 0.97);
+  expect(measuredShare([])('paragraph')).toBe(1);
 });

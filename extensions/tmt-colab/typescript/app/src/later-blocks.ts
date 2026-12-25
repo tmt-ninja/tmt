@@ -8,7 +8,13 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { anchorNow, guessStep, nearBlocks, type BlockPlaces } from './block-places.js';
+import {
+  anchorNow,
+  guessStep,
+  measuredShare,
+  nearBlocks,
+  type BlockPlaces,
+} from './block-places.js';
 import type { BlockTree } from './block-tree.js';
 import { PAGE_PARENT } from './block-model.js';
 import { leftPages } from './left-pages.js';
@@ -123,13 +129,17 @@ export function useLaterBlocks(
   latest.current = tree;
   const order = useCallback(() => latest.current.children(PAGE_PARENT).map(({ id }) => id), []);
   const known = useRef<BlockPlaces>(undefined);
-  const step = useCallback((id: string) => {
+  const share = useRef<(type: string) => number>(() => 1);
+  const guess = useCallback((id: string) => {
     const block = latest.current.get(id);
-    return (
-      known.current?.sizes.get(id)?.[0] ??
-      (block ? guessStep(latest.current, block, Math.min(720, innerWidth - 32)) : 0)
-    );
+    return block ? guessStep(latest.current, block, Math.min(720, innerWidth - 32)) : 0;
   }, []);
+  const step = useCallback(
+    (id: string) =>
+      known.current?.sizes.get(id)?.[0] ??
+      guess(id) * share.current(latest.current.get(id)?.type ?? ''),
+    [guess],
+  );
   /** The block of the page's own level that holds this one. */
   const topLevel = useCallback((id: string) => {
     let at = id;
@@ -187,18 +197,34 @@ export function useLaterBlocks(
     };
   }, [root, order, pageId, step, topLevel]);
 
+  // The first blocks tell how high the others will be, before anybody sees the page's height.
+  const [measured, setMeasured] = useState(false);
+  useLayoutEffect(() => {
+    if (!pageId || !waits.current.size) return;
+    share.current = measuredShare(
+      [...(readPlaces()?.sizes ?? [])]
+        .filter(([id]) => !known.current?.sizes.has(id) && !waits.current.has(id))
+        .map(([id, [real]]) => ({
+          type: latest.current.get(id)?.type ?? '',
+          guessed: guess(id),
+          real,
+        })),
+    );
+    setMeasured(true);
+  }, [guess, pageId]);
+
   // Blocks lower than their room would shrink the page: the room at its end keeps the difference,
   // so that on a first visit the scrollbar goes one way.
   const tallest = useRef(0);
   useLayoutEffect(() => {
     const page = bodyOf(root.current);
-    if (!page || !later.size) return;
+    if (!page || !measured || !later.size) return;
     const height = page.offsetHeight;
     const end = page.lastElementChild;
     if (height < tallest.current && end instanceof HTMLElement && end.classList.contains(LATER))
       end.style.height = `${end.offsetHeight + tallest.current - height}px`;
     else tallest.current = height;
-  }, [later, root]);
+  }, [later, measured, root]);
 
   const open = later.size > 0;
   useLayoutEffect(() => {

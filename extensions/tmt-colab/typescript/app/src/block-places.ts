@@ -56,6 +56,25 @@ export function guessStep(tree: BlockTree, block: BlockRecord, column: number): 
   }
 }
 
+/** How much of its guessed room each kind of block really takes, by the ones already measured: the
+ * fonts and the column decide it. A little less than that, so that the page rather grows. */
+export function measuredShare(
+  measured: Iterable<{ type: string; guessed: number; real: number }>,
+): (type: string) => number {
+  const sums = new Map<string, [guessed: number, real: number]>();
+  const all: [number, number] = [0, 0];
+  for (const { type, guessed, real } of measured) {
+    const sum = sums.get(type) ?? [0, 0];
+    sums.set(type, [sum[0] + guessed, sum[1] + real]);
+    all[0] += guessed;
+    all[1] += real;
+  }
+  return (type) => {
+    const [guessed, real] = sums.get(type) ?? all;
+    return guessed ? (0.97 * real) / guessed : 1;
+  };
+}
+
 /** The blocks that the window shows, and half a window more on both sides, when `at` stands `top`
  * below the window's top. */
 export function nearBlocks(
