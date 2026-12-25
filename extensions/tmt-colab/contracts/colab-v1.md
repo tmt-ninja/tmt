@@ -5674,7 +5674,10 @@ one record per space, device and page, AES-GCM encrypted with a device-local key
 separate from the title-hint key and bound to that scope as authenticated data; it holds
 the exact plaintext, the intact mention references (agent UUID and, when known,
 machine UUID) and the draft's target (a thread reference, the frozen quote selector, or Chat), at most 32 drafts per page with the oldest
-dropped first and each message within the comment limit. Restoring only fills the
+dropped first and each message within the comment limit. A change is written at once; the next write
+waits ten times as long as the last one took, at most 400 ms. When a message is recorded, its recovery
+copy and the same words in its box are removed in one write, and words that a load finds in both are
+offered only as the copy, so a sent message never returns to the box (#9394). Restoring only fills the
 composer. It never opens a window, prepares, sends, signs, revokes or reopens a
 Session, and nothing in it is authority: recipients are revalidated against the current
 directory as for an in-tab draft. A draft returns only to the exact space, device, page

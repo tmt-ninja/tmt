@@ -8,7 +8,7 @@ const fixture = '/test/ask-page-browser.tsx';
 const source = '<p id="selected">Exact selected text</p>';
 const storageKey = 'colab-fixture-drafts:00000000-0000-4000-8000-000000000001';
 
-type Mode = 'session' | 'failing' | 'split';
+type Mode = 'session' | 'failing' | 'split' | 'sealed';
 async function mount(page: Page, drafts: Mode, holdQuestionView = false) {
   await page.evaluate(
     async ({ fixture, drafts, holdQuestionView }) =>
@@ -516,6 +516,61 @@ test("a late draft write of the page left behind never clears the next page's no
   await expect(notice).toBeVisible();
   await expect(second).toHaveText('Draft on the second page.', { useInnerText: true });
   expect((await call(page, 'proof')).sends).toEqual([]);
+});
+
+test('a page that goes at any moment after Enter keeps the words once, or has sent them', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  page.on('dialog', (dialog) => void dialog.accept());
+  const openChat = async () => {
+    await mount(page, 'sealed');
+    const chat = page.getByTestId('chat-panel');
+    if (!(await chat.isVisible())) await panel(page, 'chat');
+    return { chat, input: await annotationInput(chat, 'Agent 1') };
+  };
+  await page.goto('/test/ask-page-browser.html');
+  for (const wait of [0, 5, 15, 30, 45, 60, 75, 90, 120]) {
+    const words = `Words that go after ${wait} ms`;
+    const { input } = await openChat();
+    await input.click();
+    await input.pressSequentially(words);
+    // A draft of what is typed is stored soon after its last key.
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const path = '/src/draft-store.ts';
+          const { LocalDraftStore } = await import(path);
+          const drafts = await new LocalDraftStore('fixture', 'device').load(
+            '00000000-0000-4000-8000-000000000001',
+          );
+          return drafts.get('chat')?.value;
+        }),
+      )
+      .toBe(words);
+    const loaded = page.waitForEvent('load');
+    await page.evaluate((wait) => {
+      const go = () => setTimeout(() => location.reload(), wait);
+      document.addEventListener('keydown', go, { capture: true, once: true });
+    }, wait);
+    // The page can go while the key is still being reported.
+    await input.press('Enter').catch(() => {});
+    await loaded;
+    const recorded = await page.evaluate(() => localStorage.getItem('test:chat-recorded'));
+    const { chat, input: box } = await openChat();
+    const times = async () => (await chat.innerText()).split(words).length - 1;
+    if (recorded === words) {
+      // Its copy may still wait for the confirmation. Back in the box, it would go twice.
+      await expect(box, `${wait} ms: recorded`).toHaveText('', { useInnerText: true });
+      expect(await times(), `${wait} ms: recorded`).toBeLessThanOrEqual(1);
+    } else await expect.poll(times, `${wait} ms`).toBe(1);
+    // The next round starts from an empty device.
+    await page.evaluate(() => {
+      localStorage.clear();
+      indexedDB.deleteDatabase('tmt-colab');
+    });
+    await page.reload();
+  }
 });
 
 test('the real encrypted store keeps drafts in IndexedDB across reload and refuses a copied scope', async ({
