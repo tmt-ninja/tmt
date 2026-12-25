@@ -4423,38 +4423,19 @@ describe('CI diff and command integration', () => {
     }
   );
 
-  it('selects cumulative merge-group endpoints and fails closed when the diff is unreadable', () => {
+  /** Builds a commit graph in one Git process and runs the selector in it. */
+  const selectionGraph = <Name extends string>(
+    history: Record<Name, readonly [string | null, ...(string | readonly [string, string])[]]>
+  ) => {
     const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-queue-'));
     const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
     const git = (args: string[]) => runPackedCommand('git', args, { cwd: root, env });
-    // Build the real commit graph in one process. Only changed paths matter to the
-    // selector, so each commit writes its name as distinct content (including edits).
-    const history = {
-      base: [null, 'README.md'],
-      first: ['base', '.agents/first.md'],
-      docs: ['first', '.agents/second.md'],
-      ops: ['docs', 'extensions/tmt-ops/rust/tmt-ops/src/main.rs'],
-      shared: ['ops', 'unknown-input'],
-      office: ['shared', 'extensions/tmt-office/rust/tmt-office/src/main.rs'],
-      chromeHead: ['office', 'go/scripts/build-colab.sh'],
-      galleryHead: ['base', 'design/browser-ui/gallery/main.tsx'],
-      browser: ['base', 'extensions/tmt-colab/typescript/app/src/style.css'],
-      browserTip: ['browser', 'extensions/tmt-colab/typescript/app/e2e/reader-editor.spec.ts'],
-      native: ['browserTip', 'skills/native.md'],
-      browserOnlyTip: ['native', 'extensions/tmt-colab/typescript/app/test/reader.test.ts'],
-      contract: ['base', 'extensions/tmt-colab/contracts/colab-v1.md'],
-      vector: ['contract', 'extensions/tmt-colab/contracts/vectors/fixture.json'],
-      contractTip: ['vector', 'extensions/tmt-colab/contracts/colab-v1.md'],
-      workspace: ['base', 'go/go.mod', 'go/go.sum'],
-      siteTip: ['workspace', 'site/src/chapters/start.mdx'],
-      goOps: ['base', 'go/internal/ops/fixture.go'],
-      goTui: ['base', 'go/internal/tui/fixture.go'],
-      core: ['base', 'skills/fixture.md'],
-    } as const;
+    // Only changed paths matter to the selector, so a commit writes its name as distinct content
+    // (including edits), unless the file comes with its own.
     const importHistory = () => {
       const marks = new Map<string, number>();
       const commands = [];
-      for (const [name, [parent, ...files]] of Object.entries(history)) {
+      for (const [name, [parent, ...files]] of Object.entries<(typeof history)[Name]>(history)) {
         const mark = marks.size + 1;
         marks.set(name, mark);
         commands.push(
@@ -4465,8 +4446,10 @@ describe('CI diff and command integration', () => {
           name,
           ...(parent ? [`from :${marks.get(parent)}`] : [])
         );
-        for (const file of files)
-          commands.push(`M 100644 inline ${file}`, `data ${name.length}`, name);
+        for (const file of files) {
+          const [target, text] = typeof file === 'string' ? [file, name] : file;
+          commands.push(`M 100644 inline ${target}`, `data ${text.length}`, text);
+        }
         commands.push('', `get-mark :${mark}`);
       }
       const result = spawnSync('git', ['fast-import', '--quiet', '--done'], {
@@ -4481,7 +4464,7 @@ describe('CI diff and command integration', () => {
       expect(ids).toHaveLength(marks.size);
       return Object.fromEntries(
         Array.from(marks, ([name, mark]) => [name, ids[mark - 1]])
-      ) as Record<keyof typeof history, string>;
+      ) as Record<Name, string>;
     };
     const select = (args: string[], cwd = root) => {
       let output = '';
@@ -4509,6 +4492,32 @@ describe('CI diff and command integration', () => {
         ),
       };
     };
+    return { root, env, git, importHistory, select };
+  };
+
+  it('selects cumulative merge-group endpoints and fails closed when the diff is unreadable', () => {
+    const { root, env, git, importHistory, select } = selectionGraph({
+      base: [null, 'README.md'],
+      first: ['base', '.agents/first.md'],
+      docs: ['first', '.agents/second.md'],
+      ops: ['docs', 'extensions/tmt-ops/rust/tmt-ops/src/main.rs'],
+      shared: ['ops', 'unknown-input'],
+      office: ['shared', 'extensions/tmt-office/rust/tmt-office/src/main.rs'],
+      chromeHead: ['office', 'go/scripts/build-colab.sh'],
+      galleryHead: ['base', 'design/browser-ui/gallery/main.tsx'],
+      browser: ['base', 'extensions/tmt-colab/typescript/app/src/style.css'],
+      browserTip: ['browser', 'extensions/tmt-colab/typescript/app/e2e/reader-editor.spec.ts'],
+      native: ['browserTip', 'skills/native.md'],
+      browserOnlyTip: ['native', 'extensions/tmt-colab/typescript/app/test/reader.test.ts'],
+      contract: ['base', 'extensions/tmt-colab/contracts/colab-v1.md'],
+      vector: ['contract', 'extensions/tmt-colab/contracts/vectors/fixture.json'],
+      contractTip: ['vector', 'extensions/tmt-colab/contracts/colab-v1.md'],
+      workspace: ['base', 'go/go.mod', 'go/go.sum'],
+      siteTip: ['workspace', 'site/src/chapters/start.mdx'],
+      goOps: ['base', 'go/internal/ops/fixture.go'],
+      goTui: ['base', 'go/internal/tui/fixture.go'],
+      core: ['base', 'skills/fixture.md'],
+    });
     try {
       // HEAD must point at the divergent core tip for the real shallow clone below.
       git(['init', '--quiet', '--initial-branch=core']);
@@ -4571,127 +4580,6 @@ describe('CI diff and command integration', () => {
         colab_acceptance: 'false',
       });
       expect(select(['merge-group', shared]).outputs).toEqual(full);
-
-      // The light queue (#9238), by the setting on main and never by the group's own copy.
-      const setting = (text: string, ref: string, parent: string) => {
-        const blob = runPackedCommand('git', ['hash-object', '-w', '--stdin'], {
-          cwd: root,
-          env,
-          input: text,
-        }).trim();
-        const github = runPackedCommand('git', ['mktree'], {
-          cwd: root,
-          env,
-          input: `100644 blob ${blob}\tmerge-queue.json\n`,
-        }).trim();
-        const tree = runPackedCommand('git', ['mktree'], {
-          cwd: root,
-          env,
-          input: `${git(['ls-tree', parent])}040000 tree ${github}\t.github\n`,
-        }).trim();
-        const identity = ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid'];
-        const commit = git([...identity, 'commit-tree', tree, '-p', parent, '-m', 'set']).trim();
-        git(['update-ref', ref, commit]);
-        return commit;
-      };
-      const onTop = (parent: string, file: string) => {
-        const index = path.join(root, 'light-index');
-        const at = (args: string[], input?: string) =>
-          runPackedCommand('git', args, {
-            cwd: root,
-            env: { ...env, GIT_INDEX_FILE: index },
-            input,
-          });
-        at(['read-tree', parent]);
-        const blob = at(['hash-object', '-w', '--stdin'], file).trim();
-        at(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`]);
-        const identity = ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid'];
-        return at([
-          ...identity,
-          'commit-tree',
-          at(['write-tree']).trim(),
-          '-p',
-          parent,
-          '-m',
-          file,
-        ]).trim();
-      };
-      const main = 'refs/remotes/origin/main';
-      const own = setting('{"light": true}', 'refs/heads/own', base);
-      expect(select(['merge-group', own]).outputs).toEqual(full);
-      for (const text of ['{"light": false}', '{"light": "true"}', '{', 'null']) {
-        const off = setting(text, main, base);
-        expect(select(['merge-group', onTop(off, 'unknown-input')]).outputs).toEqual(full);
-      }
-      const on = setting('{"light": true}', main, base);
-      const skipped = {
-        colab_chrome: 'false',
-        colab_container: 'false',
-        colab_power_cut: 'false',
-        browser_ui: 'false',
-        native_notices: 'false',
-        e2e_shard_1: '',
-        e2e_shard_2: '',
-        e2e_shard_3: '',
-      };
-      const quick = select(['merge-group', onTop(on, 'go/internal/ops/fixture.go')]);
-      expect(quick.outputs).toMatchObject({
-        ...skipped,
-        native_scope: 'queue',
-        go_tests: 'false',
-        queue_workspace: 'false',
-        scoped_unit_tests: 'false',
-      });
-      expect(quick.evidence).toContain('Light merge queue: quick checks. Main runs everything');
-      const store = onTop(on, 'go/internal/adapters/storage/migrations.go');
-      const team = onTop(on, 'go/internal/adapters/workspace/snapshot_version_test.go');
-      const saved = select(['merge-group', onTop(team, 'go/internal/ops/fixture.go')]);
-      expect(saved.outputs).toMatchObject({
-        ...skipped,
-        native_scope: 'queue',
-        go_tests: 'false',
-        queue_workspace: 'true',
-        scoped_unit_tests: 'false',
-      });
-      expect(saved.evidence).toContain('all workspace tests (queue-workspace: `');
-      // All Go tests contain the workspace package, so it does not run twice.
-      expect(
-        select(['merge-group', onTop(team, 'go/internal/adapters/storage/migrations.go')]).outputs
-      ).toMatchObject({ go_tests: 'true', queue_workspace: 'false' });
-      // The full queue and a pull request never select the light queue's own job.
-      expect(select([on, team]).outputs.queue_workspace).toBe('false');
-      const files = 'go/internal/adapters/storage';
-      for (const [file, go] of [
-        ['colabstore/list.go', 'false'],
-        ['colabstore/work_numbers.go', 'true'],
-        ['colabstore/a_new_file.go', 'true'],
-        ['digesthistory/usage.go', 'false'],
-        ['digesthistory/schema.sql', 'true'],
-      ])
-        expect(select(['merge-group', onTop(on, `${files}/${file}`)]).outputs.go_tests).toBe(go);
-      // The whole group counts, not only its last pull request.
-      const stores = select(['merge-group', onTop(store, 'go/internal/ops/fixture.go')]);
-      expect(stores.outputs).toMatchObject({
-        ...skipped,
-        native_scope: 'queue',
-        go_tests: 'true',
-        scoped_unit_tests: 'false',
-      });
-      expect(select(['merge-group', onTop(on, 'unknown-input')]).outputs).toMatchObject({
-        ...skipped,
-        native_scope: 'queue-release',
-        go_tests: 'true',
-        scoped_unit_tests: 'true',
-      });
-      expect(select(['merge-group', onTop(on, '.agents/x.md')]).outputs.native_scope).toBe('none');
-      // A pull request keeps its full checks, and a group without a readable diff the full queue.
-      expect(select([on, store]).outputs).toEqual(
-        select([base, onTop(base, 'go/internal/adapters/storage/migrations.go')]).outputs
-      );
-      expect(select(['merge-group', on]).outputs).toEqual(
-        select(['merge-group', '0'.repeat(40)]).outputs
-      );
-      git(['update-ref', main, base]);
       git(['update-ref', 'refs/remotes/origin/main', docs]);
       const empty = select(['merge-group', docs]);
       git(['update-ref', 'refs/remotes/origin/main', base]);
@@ -4841,6 +4729,95 @@ describe('CI diff and command integration', () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 5000);
+
+  it('selects the light queue by the setting on main, and whole suites by every path', () => {
+    const setting = '.github/merge-queue.json';
+    const migrations = 'go/internal/adapters/storage/migrations.go';
+    const { root, git, importHistory, select } = selectionGraph({
+      base: [null, 'README.md'],
+      own: ['base', [setting, '{"light": true}']],
+      no: ['base', [setting, '{"light": false}']],
+      text: ['base', [setting, '{"light": "true"}']],
+      broken: ['base', [setting, '{']],
+      nothing: ['base', [setting, 'null']],
+      noTip: ['no', 'unknown-input'],
+      textTip: ['text', 'unknown-input'],
+      brokenTip: ['broken', 'unknown-input'],
+      nothingTip: ['nothing', 'unknown-input'],
+      quick: ['own', 'go/internal/ops/fixture.go'],
+      store: ['own', migrations],
+      storeTip: ['store', 'go/internal/ops/fixture.go'],
+      team: ['own', 'go/internal/adapters/workspace/snapshot_version_test.go'],
+      teamTip: ['team', 'go/internal/ops/fixture.go'],
+      teamStore: ['team', migrations],
+      unknown: ['own', 'unknown-input'],
+      docs: ['own', '.agents/x.md'],
+      pull: ['base', migrations],
+    });
+    try {
+      git(['init', '--quiet', '--initial-branch=core']);
+      const at = importHistory();
+      const main = (commit: string) => git(['update-ref', 'refs/remotes/origin/main', commit]);
+      main(at.base);
+      const full = select(['seed']).outputs;
+      expect(select(['merge-group', at.own]).outputs).toEqual(full);
+      for (const [off, tip] of [
+        [at.no, at.noTip],
+        [at.text, at.textTip],
+        [at.broken, at.brokenTip],
+        [at.nothing, at.nothingTip],
+      ]) {
+        main(off);
+        expect(select(['merge-group', tip]).outputs).toEqual(full);
+      }
+      main(at.own);
+      const light = {
+        colab_chrome: 'false',
+        colab_container: 'false',
+        colab_power_cut: 'false',
+        browser_ui: 'false',
+        native_notices: 'false',
+        e2e_shard_1: '',
+        e2e_shard_2: '',
+        e2e_shard_3: '',
+        native_scope: 'queue',
+        go_tests: 'false',
+        queue_workspace: 'false',
+        scoped_unit_tests: 'false',
+      };
+      const quick = select(['merge-group', at.quick]);
+      expect(quick.outputs).toMatchObject(light);
+      expect(quick.evidence).toContain('Light merge queue: quick checks. Main runs everything');
+      // The whole group counts, not only its last pull request.
+      expect(select(['merge-group', at.storeTip]).outputs).toMatchObject({
+        ...light,
+        go_tests: 'true',
+      });
+      const team = select(['merge-group', at.teamTip]);
+      expect(team.outputs).toMatchObject({ ...light, queue_workspace: 'true' });
+      expect(team.evidence).toContain('all workspace tests (queue-workspace: `');
+      // All Go tests contain the workspace package, so it does not run twice.
+      expect(select(['merge-group', at.teamStore]).outputs).toMatchObject({
+        ...light,
+        go_tests: 'true',
+      });
+      expect(select(['merge-group', at.unknown]).outputs).toMatchObject({
+        ...light,
+        native_scope: 'queue-release',
+        go_tests: 'true',
+        scoped_unit_tests: 'true',
+      });
+      expect(select(['merge-group', at.docs]).outputs.native_scope).toBe('none');
+      // A pull request keeps its full checks, and a group without a readable diff the full queue.
+      expect(select([at.own, at.store]).outputs).toEqual(select([at.base, at.pull]).outputs);
+      expect(select([at.own, at.team]).outputs.queue_workspace).toBe('false');
+      expect(select(['merge-group', at.own]).outputs).toEqual(
+        select(['merge-group', '0'.repeat(40)]).outputs
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it('propagates gate failure to the command exit instead of only returning a boolean', () => {
     const script = fileURLToPath(new URL('../../scripts/ci-scope.mjs', import.meta.url));

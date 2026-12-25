@@ -146,6 +146,15 @@ it('selects whole test packages by the component map, and everything for an unkn
   expect(names('go/internal/tui/a.go', 'go/internal/adapters/storage/migrations_test.go')).toEqual(
     []
   );
+  // The files that only list or count are named one by one, so a new file runs everything.
+  for (const [file, tests] of [
+    ['colabstore/list.go', []],
+    ['colabstore/work_numbers.go', ['go']],
+    ['colabstore/a_new_file.go', ['go']],
+    ['digesthistory/usage.go', []],
+    ['digesthistory/schema.sql', ['go']],
+  ] as const)
+    expect(names(`go/internal/adapters/storage/${file}`), file).toEqual(tests);
   for (const path of ['go/internal/brand-new/a.go', 'go/go.mod', 'brand-new'])
     expect(names('go/internal/tui/a.go', path), path).toEqual(['go', 'release']);
 });
