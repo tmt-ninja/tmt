@@ -51,26 +51,17 @@
     {
       "name": "reset-idle",
       "runs": 3,
-      "what": "the agent works",
-      "open": [
-        9080
-      ]
+      "what": "the agent works"
     },
     {
       "name": "reset-shell",
       "runs": 3,
-      "what": "a shell is open after the agent",
-      "open": [
-        9080
-      ]
+      "what": "a shell is open after the agent"
     },
     {
       "name": "reset-silent",
       "runs": 3,
-      "what": "the process of the terminal does not answer",
-      "open": [
-        9080
-      ]
+      "what": "the process of the terminal does not answer"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"

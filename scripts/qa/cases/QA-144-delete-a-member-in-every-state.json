@@ -132,7 +132,50 @@
     {
       "name": "program",
       "runs": 3,
-      "what": "a program runs in that shell"
+      "what": "a program runs in that shell",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "program-no",
+      "runs": 3,
+      "what": "a program runs in the shell of the member, and the question gets Cancel",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "silent-built-in",
+      "runs": 3,
+      "what": "the terminal does not answer any more",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "silent-program",
+      "runs": 3,
+      "what": "the same while a program runs in its shell",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "silent-close",
+      "runs": 3,
+      "what": "the choice there to close the terminal",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "commands",
+      "runs": 3,
+      "what": "tmt rm and tmt stop, by a script and by a person, while a program runs in the shell",
+      "open": [
+        9085
+      ]
     },
     {
       "name": "plain-shell",
@@ -151,6 +194,38 @@
       "name": "twenty-tmux",
       "runs": 1,
       "what": "twenty in a row, tmux"
+    },
+    {
+      "name": "ctrlz-built-in",
+      "runs": 3,
+      "what": "suspended by Ctrl-Z, in the built-in terminal",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "ctrlz-tmux",
+      "runs": 3,
+      "what": "suspended by Ctrl-Z, in tmux",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "slow-built-in",
+      "runs": 3,
+      "what": "an agent that ends after 25 s, in the built-in terminal",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "slow-tmux",
+      "runs": 3,
+      "what": "an agent that ends after 25 s, in tmux",
+      "open": [
+        9085
+      ]
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, and Rex, which QA-130 has"

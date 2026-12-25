@@ -3,7 +3,7 @@
 Each case gets a private World of restore_proof.py and returns (faults, what TMT said); no fault is right.
 The rule behind all of them: after a restart, one plain restore brings back every member that was saved
 and was not taken out on purpose, once, on the host where it was last."""
-import glob, json, os, re, sqlite3, time
+import glob, json, os, re, signal, sqlite3, time
 
 WAIT = 25
 
@@ -208,7 +208,45 @@ def interrupted(w):
     return faults, f'started before the interrupt: {reached}\n{first}\n===== typed again\n{said}'
 
 
-def locked(w):
+def lockedlong(w):
+    """No write for 26 s, longer than a start may wait: whoever stayed away is named, and one more restore brings them."""
+    return locked(w, 26)
+
+
+def lockednamed(w):
+    """The same, but the person types the command that TMT names for each member that stayed away (#9137)."""
+    return locked(w, 26, by_name=True)
+
+
+def orphaned(w):
+    """The agents run, but the programs that started them were killed. No resume and no restore may start a second one (#9142)."""
+    members = team(w, ('Lone1', 'tmux'), ('Lone2', 'tmux'), ('Kept3', 'tmux'))
+    first = {name: running(w, m)[0]['pid'] for name, m in members.items()}
+    with open(w.home + '/slowend', 'w') as f:
+        f.write('120s')  # The stand-in ends without its terminal; this keeps it alive through the whole case.
+    for name in ('Lone1', 'Lone2'):
+        parent = int(w.run('ps', '-o', 'ppid=', '-p', str(first[name]))[1])
+        told = w.run('ps', '-o', 'command=', '-p', str(parent))[1].strip()
+        opened = w.run('lsof', '-a', '-p', str(parent), '-d', 'txt', '-Fn')[1]  # What was typed says only `tmt`.
+        if 'tmt' not in told or f'n{w.bin}/tmt' not in opened:
+            raise RuntimeError(f'not tested: {name} was started by {told!r}, not by the tmt of this world')
+        os.kill(parent, signal.SIGKILL)
+    time.sleep(2)
+    left = [name for name in members if [a['pid'] for a in running(w, members[name])] == [first[name]]]
+    if len(left) < 3:
+        raise RuntimeError(f'not tested: only {left} still run')
+    said = ''
+    for name in ('Lone1', 'Lone2'):
+        pane = shell(w)
+        w.type(pane, f'tmt resume -- {name}')
+        time.sleep(6)
+        said += f'\n===== tmt resume -- {name}\n' + w.screen(pane).strip()
+    said += '\n===== restore\n' + w.restore()
+    faults = judge(w, members)
+    return faults + [f'{name}: another process than before' for name, m in members.items() if first[name] not in [a['pid'] for a in running(w, m)]], said
+
+
+def locked(w, seconds=4.5, by_name=False):
     """The store takes no write for 4.5 s while the members start: longer than one start waits (#9066)."""
     members = team(w, *((f'T{n}', 'tmux') for n in range(1, 17)))
     w.kill_all()
@@ -222,14 +260,38 @@ def locked(w):
     try:
         store.execute('BEGIN IMMEDIATE')
         early = len(w.agents())
-        time.sleep(4.5)
+        time.sleep(seconds)
         store.execute('ROLLBACK')
     finally:
         store.close()
     if early == len(members):
         raise RuntimeError('not tested: the lock came too late, everybody runs')
-    said = answered(w, asked)
-    faults = judge(w, members)
+    said, first = answered(w, asked), []
+    if seconds > 20:
+        settled(w, lambda: all(running(w, m) for m in members.values()), 25)
+        away = [name for name, m in members.items() if not running(w, m)]
+        told = [line for line in said.splitlines() if not re.search('resumed|started|will start', line)]
+        first = [f'{name} does not run, and the restore does not say so' for name in away if not any(re.search(rf'\b{name}\b', line) for line in told)]
+        if away and w.finished(asked[0][1]) and open(asked[0][1]).read().strip() == '0':
+            first.append(f'the restore ends with exit 0 although {len(away)} members do not run')
+        if not away:
+            raise RuntimeError('not tested: everybody came in spite of the lock')
+        print(f'after the first restore {len(away)} of {len(members)} did not run: {away}', flush=True)
+        if not by_name:
+            said += f'\n===== {away} stayed away; typed again\n' + w.restore()
+    if by_name:
+        settled(w, lambda: all(running(w, m) for m in members.values()), 15)
+        away = [name for name, m in members.items() if not running(w, m)]
+        if not away:
+            raise RuntimeError('not tested: everybody came meanwhile')
+        for name in away:
+            pane = shell(w)
+            w.type(pane, f'tmt resume -- {name}')
+            if not settled(w, lambda: running(w, members[name]) or w.screen(pane).rstrip().endswith(('[y/N]', '[y/n]'))) or not running(w, members[name]):
+                w.type(pane, 'y')
+                settled(w, lambda: running(w, members[name]))
+            said += f'\n===== tmt resume -- {name}\n' + w.screen(pane).strip()
+    faults = first + judge(w, members)
 
     def unrecorded():
         rows = dict(w.query('SELECT i.name, b.runtime_pid FROM identities i JOIN bindings b ON b.identity_id = i.id'))
@@ -316,5 +378,5 @@ def run(w, kind):
 
 CASES = {'partial': partial, 'newteam': newteam, 'unboundtmux': unbound('tmux'), 'unboundpty': unbound('pty'), 'moved': moved,
          'badlatest': damaged('latest'), 'badoldest': damaged('oldest'), 'badnewest': damaged('newest'), 'badindex': damaged('index'),
-         'together': together, 'interrupted': interrupted, 'locked': locked,
+         'together': together, 'interrupted': interrupted, 'locked': locked, 'lockedlong': lockedlong, 'lockednamed': lockednamed, 'orphaned': orphaned,
          'pruned': pruned, 'unknown': unknown, 'midreboot': midreboot}

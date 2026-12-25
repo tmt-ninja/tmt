@@ -1,0 +1,97 @@
+{
+  "id": "QA-175",
+  "title": "One question names the program that ends, and a yes ends only that one",
+  "area": "commands",
+  "severity": "high",
+  "origin": [
+    8858,
+    9080,
+    9084
+  ],
+  "start": [
+    "A member in the built-in terminal; its agent has ended, and the person runs a program in the shell there."
+  ],
+  "steps": [
+    "`tmt restart NAME` in a terminal, or Edit and Restart on the board.",
+    "Answer yes, or no; or replace the program by another one while the question is open, then say yes; or type y before the question.",
+    "Run the same command from a script."
+  ],
+  "expect": [
+    "The question names the program.",
+    "Yes ends it, and the agent works again with its conversation. No ends nothing.",
+    "A program that the question did not name is never ended: TMT asks again or refuses.",
+    "A y that was typed before the question does not count.",
+    "A script is refused, and the refusal names the program."
+  ],
+  "symptom": [
+    "Work in the shell is gone although nobody agreed to that."
+  ],
+  "control": "yes and no.",
+  "proof": {
+    "fails_on": [
+      "e297ec0ff8 of #9126 for swapped, swapped-on-the-board and typed-ahead"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.953 (f0543ec15e) for all, one run of each"
+    ],
+    "by": "qa-claude, one run of each on the first, 3 on the second"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "one_question.py",
+  "variants": [
+    {
+      "name": "yes",
+      "runs": 3,
+      "what": "the answer is yes"
+    },
+    {
+      "name": "no",
+      "runs": 3,
+      "what": "the answer is no"
+    },
+    {
+      "name": "options-first",
+      "runs": 3,
+      "what": "the member had an option that TMT does not keep: that is said before any question about the program"
+    },
+    {
+      "name": "script",
+      "runs": 3,
+      "what": "no terminal, also with --json"
+    },
+    {
+      "name": "typed-ahead",
+      "runs": 3,
+      "what": "y is typed before the question"
+    },
+    {
+      "name": "swapped",
+      "runs": 3,
+      "what": "another program runs when the yes comes"
+    },
+    {
+      "name": "swapped-for-an-agent",
+      "runs": 3,
+      "what": "the person started an agent there meanwhile"
+    },
+    {
+      "name": "swapped-on-the-board",
+      "runs": 3,
+      "what": "the same with the question of the board"
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: tmux, and `tmt resume`"
+}

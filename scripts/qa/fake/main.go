@@ -42,6 +42,9 @@ type agent struct {
 	turn                                        int
 }
 
+// Claude names the folder of a project by its path, with a dash for all but letters and digits.
+var notInAName = regexp.MustCompile("[^a-zA-Z0-9]")
+
 func (a *agent) hook(event string, more map[string]any) {
 	if !a.provider {
 		return
@@ -112,7 +115,7 @@ func main() {
 	record, _ := json.Marshal(map[string]any{"provider": a.name, "session": a.session, "source": source, "args": args})
 	os.WriteFile(filepath.Join(a.home, "agents", pid), record, 0o600)
 	if a.provider {
-		dir := filepath.Join(a.home, ".claude/projects", strings.NewReplacer("/", "-", ".", "-").Replace(a.cwd))
+		dir := filepath.Join(a.home, ".claude/projects", notInAName.ReplaceAllString(a.cwd, "-"))
 		a.transcript = filepath.Join(dir, a.session+".jsonl")
 		if a.name == "codex" {
 			dir = filepath.Join(a.home, ".codex/sessions/2026/01/01")

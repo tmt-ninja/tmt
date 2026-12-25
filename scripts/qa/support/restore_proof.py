@@ -32,7 +32,12 @@ import argparse, concurrent.futures, json, os, re, shlex, shutil, signal, sqlite
 
 import restore_teams, world  # Beside this file.
 TMUX = shutil.which('tmux') or '/opt/homebrew/bin/tmux'
-KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore', 'busy', 'busier')
+KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore', 'lostone', 'coldno', 'coldnobody', 'limits', 'upgradelimits', 'busy', 'busier')
+# What a person gave these members to limit what they may do. It has to stand in the command of the agent that comes back.
+LIMITS = {'ClaudeRun': '--permission-mode plan', 'CodexRun': '--sandbox read-only', 'ClaudeRes': '--disallowedTools Bash', 'CodexRes': '--ask-for-approval untrusted',
+          'PtyClaude': '--permission-mode plan', 'PtyCodex': '--sandbox read-only --ask-for-approval untrusted', 'PtyClaudeRes': '--disallowedTools Bash',
+          'Renamed': '--permission-mode plan', 'BoardClaude': '--permission-mode plan', 'PtyRenamed': '--sandbox read-only'}
+LOST = ('lostbefore', 'lostone')  # The older release loses members; in the second one always the same member too.
 BUSY = {'busy': .3, 'busier': .6}  # Seconds that each tmux call of TMT takes longer (#8948).
 EXTRA = ('stores', 'nested', 'nestedrun', 'nestedname')  # Ways a member's pane is taken over; see takeover().
 # name, host, provider, first binary, how it was started, talks after its start
@@ -60,6 +65,7 @@ class Broken(Exception):
     """The world could not be built: a fault of the proof, not a lost member."""
 
 
+MISSING = re.compile(r'Start \d+ members? like this\?[^\n]*\[y/[Nn]\]$')
 STARTING = re.compile('still starting .*not (?:seen running|confirmed) yet')  # A restore cannot say whether the member runs.
 
 
@@ -103,7 +109,7 @@ class World:
         self.env = {'HOME': self.home, 'TMT_HOME': self.home + '/tmt', 'PATH': self.bin + ':/usr/bin:/bin:/usr/sbin:/sbin',
                     'SHELL': '/bin/sh', 'TERM': 'xterm-256color', 'LANG': 'en_US.UTF-8', 'TMPDIR': self.root, 'TMT_HINTS': 'off',
                     'TMUX_TMPDIR': self.root, 'TMT_GO_TEST_TMUX_GUARD': self.guard}
-        self.pane, self.count, self.unrecorded, self.waited, self.holding, self.unconfirmed = {}, 0, [], 0, 0, []
+        self.pane, self.count, self.unrecorded, self.waited, self.holding, self.unconfirmed, self.asked, self.limited = {}, 0, [], 0, 0, [], 0, False
 
     def install(self, binary):
         """Replace the installed tmt in place, as an upgrade does."""
@@ -226,7 +232,7 @@ class World:
 
     def start(self, name, host, provider, how, pane=None):
         first = 'Before' + name if how in ('rename', 'board') else name
-        command = f'tmt run --save {first} {provider}'
+        command = f'tmt run --save {first} {provider} {LIMITS.get(name, "") if self.limited else ""}'.strip()
         if host == 'tmux':
             self.pane[name] = pane = pane or self.open_pane()
             self.type(pane, command)
@@ -327,7 +333,7 @@ class World:
     def finished(self, done):
         return os.path.exists(done) and open(done).read().strip()
 
-    def restore(self, *options):
+    def restore(self, *options, answer='y', person=True):
         """A person opens a terminal, starts tmux, and types the command once."""
         if self.run(TMUX, '-S', self.sock, 'list-sessions')[0]:
             pane = self.tmux('new-session', '-d', '-s', '0', '-x', '200', '-y', '60', '-P', '-F', '#{pane_id}', '/bin/sh')
@@ -335,8 +341,9 @@ class World:
             pane = self.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '/bin/sh')
         self.count += 1
         done = f'{self.root}/restore-{self.count}'
-        self.type(pane, f'tmt workspace restore {" ".join(options)}; echo $? > {done}')
-        answered, held, began = False, os.path.exists(self.home + '/slowend') and not os.path.exists(self.home + '/letend'), time.time()
+        nobody = '' if person else ' < /dev/null 2>&1 | cat'
+        self.type(pane, f'tmt workspace restore {" ".join(options)}{nobody}; echo $? > {done}')
+        answered, agreed, held, began = False, False, os.path.exists(self.home + '/slowend') and not os.path.exists(self.home + '/letend'), time.time()
         for _ in range(900):
             if held:
                 panes = self.tmux('list-panes', '-a', '-F', '#{pane_id}').split()
@@ -352,6 +359,9 @@ class World:
             if not answered and ('Restore this smaller workspace' in text or 'Which one?' in last):
                 self.type(pane, 'y' if 'Restore this smaller' in text else '')  # Enter: everybody, each where they were.
                 answered = time.time()
+            elif not agreed and MISSING.search(text):
+                self.type(pane, answer)  # Members of an older version: their start options are not known.
+                answered = agreed = self.asked = time.time()
             elif time.time() - (answered or began) > 15 and re.search(r'\?( \[.*\])?:?$', last):
                 raise Broken(f'the restore asks something that this proof has no answer for: {last}')
             time.sleep(.2)
@@ -361,6 +371,19 @@ class World:
         self.look(said)
         return f'exit {open(done).read().strip()}{" after one answer" if answered else ""}\n' + said
 
+    def keep(self, when, expected, said):
+        """Keeps what a restore left of the tmux members that do not run: each pane, the records and its words (#9129)."""
+        running = {a['session'] for a in self.agents()}
+        gone = [m['name'] for m in expected.values() if m['host'] == 'tmux' and m['session'] not in running]
+        if all(name.startswith('Board') for name in gone):
+            return  # The older release never brings those back.
+        print(f'{when} these do not run: {gone}; kept in {self.evidence(said)}', flush=True)
+
+    def rows(self):
+        """What `tmt ls` says of each member."""
+        code, text = self.run('tmt', 'ls', '--json')
+        return {row['name']: json.dumps(row) for row in json.loads(text)['identities']} if code == 0 else {}
+
     def look(self, said):
         """A member that a restore could not confirm is a fault, also when it runs later (#9066)."""
         lines = [line.strip() for line in said.splitlines() if STARTING.search(line)]
@@ -368,15 +391,20 @@ class World:
             kept = self.evidence(said)
             self.unconfirmed += [{'member': f'"{line[:140]}"; screens in {kept}', 'host': 'tmux', 'provider': '', 'why': '', 'named': True} for line in lines]
 
-    def evidence(self, said):
+    def evidence(self, said, logs=False):
         """Keeps what a person would see now, before the members go on: the cause of #9066 is not known."""
         folder = tempfile.mkdtemp(prefix='tmtqa-evidence-', dir='/private/tmp')
         listed = self.run(TMUX, '-S', self.sock, 'list-panes', '-a', '-F', '#{pane_id}')[1].split()
-        seen = {'restore': said, 'tmt-ls': self.run('tmt', 'ls')[1], 'load': str(os.getloadavg()),
-                'agents': json.dumps(self.agents(), indent=1), 'inside': str(self.inside()), **{f'pane-{p[1:]}': self.screen(p) for p in listed}}
+        records = self.query('SELECT i.name, b.* FROM identities i LEFT JOIN bindings b ON b.identity_id = i.id')
+        seen = {'restore': said, 'records': '\n'.join(map(str, records)), 'tmt-ls': self.run('tmt', 'ls')[1], 'load': str(os.getloadavg()),
+                'agents': json.dumps(self.agents(), indent=1), 'inside': str(self.inside()), **{f'pane-{p[1:]}': self.run(TMUX, '-S', self.sock, 'capture-pane', '-p', '-S', '-', '-t', p)[1] for p in listed}}
         for name, text in seen.items():
             with open(f'{folder}/{name}.txt', 'w') as file:
                 file.write(text)
+        for base, _, files in os.walk(self.home + '/tmt') if logs else ():
+            for name in files:
+                if name.endswith('.log') or name.startswith('restore-') and name.endswith('.json'):
+                    shutil.copy(f'{base}/{name}', f'{folder}/log-{os.path.basename(base)}-{name}')
         return folder
 
     def inside(self):
@@ -394,6 +422,13 @@ class World:
             if at in roots:
                 found.setdefault(roots[at], set()).add(pid)
         return found
+
+    def unlimited(self, expected, when):
+        """Running members whose command does not have the limits that the person gave them."""
+        commands = dict(line.split(None, 1) for line in subprocess.run(['ps', '-axww', '-o', 'pid=,command='], capture_output=True, text=True).stdout.splitlines() if len(line.split(None, 1)) == 2)
+        running = {a['session']: commands.get(str(a['pid']), '') for a in self.agents()}
+        return [{'member': m['name'], 'host': m['host'], 'provider': m['provider'], 'named': False, 'why': f'runs without {LIMITS[m["name"]]} {when}: {running[m["session"]][-200:]}'}
+                for m in expected.values() if m['name'] in LIMITS and m['session'] in running and LIMITS[m['name']] not in running[m['session']]]
 
     def judge(self, expected, said):
         """Waits for the members to return, then names every lost one."""
@@ -512,13 +547,23 @@ def one(kind, number, args):
             faults, said = world.takeover(kind) if kind in EXTRA else restore_teams.run(world, kind)
             lost = [{'member': f, 'host': 'tmux', 'provider': '', 'why': '', 'named': True} for f in faults] + world.unconfirmed
             result.update(members=2, unsaved=[], lost=lost, said=said[-6000:])
+            if lost:
+                print('kept, because somebody is lost:', world.evidence(said, logs=True), flush=True)
             return result
-        expected = world.build('upgrade' in kind or kind.startswith('cold') or kind == 'lostbefore')
+        world.limited = kind in ('limits', 'upgradelimits')
+        expected = world.build('upgrade' in kind or kind.startswith('cold') or kind in LOST)
         result['members'] = len(expected) + len(world.unrecorded)
-        if kind in ('upgrade', 'upgradesoon'):
+        if world.limited:
+            early = world.unlimited(expected, 'before the loss')
+            if kind == 'limits':
+                world.unconfirmed += early
+            else:  # The older release forgot them at its own resume: nothing can bring them back.
+                print('without their limits under the older release:', ', '.join(m['member'] for m in early), flush=True)
+        if kind in ('upgrade', 'upgradesoon', 'upgradelimits'):
             world.install(args.new)
-            world.run('tmt', 'ls')  # `tmt upgrade` opens the store itself; so does the first hook.
-            if kind == 'upgrade':
+            world.run('tmt', '__native-refresh-integrations')  # `tmt upgrade` ends with this: it learns what runs and saves it. Releases without it say so.
+            world.run('tmt', 'ls')
+            if kind in ('upgrade', 'upgradelimits'):
                 time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
             world.run('tmt', 'talk', 'ClaudeRun', 'after the upgrade', '--detach')
             time.sleep(world.settle)
@@ -573,9 +618,19 @@ def one(kind, number, args):
             except Broken as error:
                 raise Broken(f'{error}; it shows:\n{world.screen(pane).strip()[-600:]}')
             time.sleep(8)
-        if kind == 'lostbefore':  # The older release restores first, loses some, runs on and saves the smaller team.
-            world.restore()
+        if kind in LOST:  # The older release restores first, loses some, runs on and saves the smaller team.
+            old_said = world.restore()
+            if kind == 'lostone':  # As when its restore lost it: no agent, no pane, and only an older snapshot names it.
+                away = next(m for m in expected.values() if m['name'] == 'ClaudeIdle')
+                pane = until('ClaudeIdle to run', lambda: (now := world.up('ClaudeIdle', 'claude')) and now['session'] == away['session'] and now['pane'])
+                time.sleep(3)
+                world.type(pane, '/exit')
+                until('the agent ended', lambda: all(a['session'] != away['session'] for a in world.agents()))
+                time.sleep(1)
+                world.type(pane, 'tmt unbind')
+                until('no pane for ClaudeIdle', lambda: not world.query('SELECT 1 FROM bindings b JOIN identities i ON i.id = b.identity_id WHERE i.name = ?', 'ClaudeIdle'))
             time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
+            world.keep('after the restore by the older release', expected, old_said)
             running = {a['session'] for a in world.agents()}
             missing = [m['name'] for m in expected.values() if m['session'] not in running]
             if not missing:
@@ -585,14 +640,40 @@ def one(kind, number, args):
             time.sleep(world.settle)
             world.install(args.new)
             result['missing_before'] = missing
+            print('the older release had lost:', ', '.join(missing), flush=True)
+        # Read from the store: a `tmt ls` here could settle what the restore has to find.
+        before = {row[0]: row[1:] for row in world.query('SELECT i.name, b.* FROM identities i LEFT JOIN bindings b ON b.identity_id = i.id')} if kind in LOST else {}
+        if kind in ('coldno', 'coldnobody'):  # First without a yes: who does not start is named, and a yes brings them later.
+            first = world.restore(answer='n', person=kind == 'coldno')
+            time.sleep(5)
+            running = {a['session'] for a in world.agents()}
+            away = [m['name'] for m in expected.values() if m['session'] not in running]
+            print(f'without a yes these do not run: {", ".join(away)}\n{first.strip()[-2500:]}', flush=True)
+            if not away or kind == 'coldno' and not world.asked:
+                raise Broken('not tested: nobody waits for a yes')
+            unnamed = [n for n in away if n not in first]
+            refused = [] if kind == 'coldnobody' else [n for n in away if n not in first.split('as you answered no:', 1)[-1]]
+            world.unconfirmed += [{'member': n, 'host': '', 'provider': '', 'named': False, 'why': 'does not run without a yes, and restore does not say so'} for n in sorted({*unnamed, *refused})]
         said = world.restore()
         if args.builtin:
             said += world.restore('--host pty')
         lost = world.judge(expected, said)
-        if kind == 'lostbefore':  # A member that comes back by the command which the restore names is not lost.
+        if before:
+            world.keep('after the restore by the new release', expected, said)
+        for name in [l['member'] for l in lost if before]:  # The two ways to leave a member out look the same afterwards (#9129).
+            print(f'{name} before the restore: {before.get(name)}\n{name} after it: {world.rows().get(name)}', flush=True)
+        if kind in LOST:  # A member that comes back by the command which the restore names is not lost.
             result['by_command'] = [l['member'] for l in lost if l['named'] and l['why'] == 'not running' and 'tmt resume <name>' in said]
+            asking = []
             for name in result['by_command']:
-                world.type(world.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '/bin/sh').strip(), f'tmt resume {name}')
+                asking.append(world.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '/bin/sh').strip())
+                world.type(asking[-1], f'tmt resume {name}')
+            end = time.time() + 10
+            while asking and time.time() < end:  # Start options from an older version are not known: a person says yes once.
+                for pane in [p for p in asking if world.screen(p).rstrip().endswith(('[y/N]', '[y/n]'))]:
+                    world.type(pane, 'y')
+                    asking.remove(pane)
+                time.sleep(.2)
             silent = [l for l in lost if not l['named']]
             lost = silent + [l for l in world.judge(expected, said) if l['member'] not in {s['member'] for s in silent}]
         if kind == 'detached':
@@ -623,9 +704,15 @@ def one(kind, number, args):
             member['runs_on'] = bool(now) and world.answers(now, member['provider']) and not world.died(member)
             if not member['runs_on'] and not (member['old'] and member['named']):  # No restore can bring it back; it has to say so.
                 lost = lost + [member]
+        if world.limited:
+            lost = lost + [m for m in world.unlimited(expected, 'after the restore') if kind == 'limits' or m['member'] not in [e['member'] for e in early]]
+            if world.asked:
+                print('the restore asked about start options although every agent ran under the new release', flush=True)
         lost = lost + world.unconfirmed
         result['never_recorded'] = [m['member'] for m in world.unrecorded]
         result.update(lost=lost, said=said[-6000:])
+        if lost:
+            print('kept, because somebody is lost:', world.evidence(said, logs=True), flush=True)
     except Exception as error:  # noqa: BLE001 - every fault of the proof is reported.
         result.update(broken=str(error) if isinstance(error, Broken) else traceback.format_exc())
     finally:

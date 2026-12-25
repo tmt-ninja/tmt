@@ -27,9 +27,10 @@
       "5.0.0-alpha.940 (e473817152) for shell-*, program-*, paused-tmux-*"
     ],
     "passes_on": [
-      "the same for the others"
+      "5.0.0-alpha.953 (f0543ec15e) for all but paused-tmux with fg, one run of each",
+      "c4fe889f86 of #9131 for all, also upgraded from 5.0.0-alpha.951 and with an option"
     ],
-    "by": "qa-claude, 3 runs of each"
+    "by": "qa-claude, 1 to 3 runs of each"
   },
   "needs": {
     "platform": [
@@ -60,34 +61,22 @@
     {
       "name": "shell-mouse",
       "runs": 3,
-      "what": "a shell is open, mouse alone",
-      "open": [
-        9080
-      ]
+      "what": "a shell is open, mouse alone"
     },
     {
       "name": "shell-keys",
       "runs": 3,
-      "what": "a shell is open, keyboard alone",
-      "open": [
-        9080
-      ]
+      "what": "a shell is open, keyboard alone"
     },
     {
       "name": "program-mouse",
       "runs": 3,
-      "what": "a program runs in the shell, mouse alone",
-      "open": [
-        9080
-      ]
+      "what": "a program runs in the shell, mouse alone"
     },
     {
       "name": "program-keys",
       "runs": 3,
-      "what": "a program runs in the shell, keyboard alone",
-      "open": [
-        9080
-      ]
+      "what": "a program runs in the shell, keyboard alone"
     },
     {
       "name": "paused-mouse",
@@ -134,6 +123,71 @@
       "open": [
         9084
       ]
+    },
+    {
+      "name": "upgraded-ended-keys",
+      "runs": 1,
+      "what": "the agent ended, started by the older release and upgraded then, keyboard alone"
+    },
+    {
+      "name": "upgraded-shell-keys",
+      "runs": 1,
+      "what": "a shell in its place, started by the older release and upgraded then, keyboard alone"
+    },
+    {
+      "name": "upgraded-program-keys",
+      "runs": 1,
+      "what": "a program runs in that shell, started by the older release and upgraded then, keyboard alone"
+    },
+    {
+      "name": "upgraded-paused-keys",
+      "runs": 1,
+      "what": "the agent is paused, started by the older release and upgraded then, keyboard alone"
+    },
+    {
+      "name": "upgraded-crashed-keys",
+      "runs": 1,
+      "what": "the agent crashed, started by the older release and upgraded then, keyboard alone"
+    },
+    {
+      "name": "upgraded-ended-mouse",
+      "runs": 1,
+      "what": "the agent ended, started by the older release and upgraded then, mouse alone"
+    },
+    {
+      "name": "upgraded-shell-mouse",
+      "runs": 1,
+      "what": "a shell in its place, started by the older release and upgraded then, mouse alone"
+    },
+    {
+      "name": "upgraded-program-mouse",
+      "runs": 1,
+      "what": "a program runs in that shell, started by the older release and upgraded then, mouse alone"
+    },
+    {
+      "name": "upgraded-paused-mouse",
+      "runs": 1,
+      "what": "the agent is paused, started by the older release and upgraded then, mouse alone"
+    },
+    {
+      "name": "upgraded-crashed-mouse",
+      "runs": 1,
+      "what": "the agent crashed, started by the older release and upgraded then, mouse alone"
+    },
+    {
+      "name": "option-keys",
+      "runs": 1,
+      "what": "a paused member with an option TMT does not keep, keys"
+    },
+    {
+      "name": "option-command",
+      "runs": 1,
+      "what": "the same with `tmt resume`"
+    },
+    {
+      "name": "option-tmux",
+      "runs": 1,
+      "what": "the same in tmux, with the fg that `tmt resume` names"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a terminal host that does not answer"

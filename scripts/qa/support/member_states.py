@@ -68,6 +68,15 @@ def enter(w, view, first, state, host):
         else:
             os.kill(first['pid'], signal.SIGSTOP)
         until('the agent to stand still', lambda: stopped(first))
+    elif state == 'ctrlz':  # A person's own key, where 'paused' is a signal from outside.
+        typed(w, view, '\x1a', host)
+        until('the agent to be suspended', lambda: stopped(first) or 'suspended' in (view.text() if host == 'pty' else w.screen(w.identity('worker')['pane'])))
+        time.sleep(1)
+        if host == 'pty':
+            back_on_the_board(view)
+    elif state == 'slow':
+        with open(w.home + '/slowend', 'w') as f:
+            f.write('25s')
     elif state in ('gone', 'crashed'):
         os.kill(first['pid'], signal.SIGKILL)
         until('the agent to be gone', lambda: not running(w, first))
@@ -127,6 +136,27 @@ def dialog(view):
     at = re.search(r'[╭┌]', lines[top]).start()
     end = next((i for i in range(top, len(lines)) if lines[i][at:at + 1] in '╰└' and lines[i][at:at + 1]), len(lines) - 1)
     return '\n'.join(line[at:].rstrip() for line in lines[top:end + 1])
+
+
+def agree(view, mouse=False, seconds=8):
+    """Says yes to a question that starts on Cancel ("End it …", "Reset …"); returns what it said, or '' without one."""
+    asks = re.compile(r'^│ (›| ) (End it[^│]*?|Reset[^│]*?)  ', re.M)
+    if not reached('the question', lambda: asks.search(dialog(view)), seconds):
+        return ''
+    said, label = dialog(view), asks.search(dialog(view))[2].strip()
+    if mouse:
+        row = max(n for n, line in enumerate(view.lines(), 1) if re.search(r'│ [› ] ' + re.escape(label), line))  # The title may have the same words.
+        view.clicked(view.lines()[row - 1].index(label) + 1, row)
+        return said
+    for _ in range(4):
+        if '› ' + label in dialog(view):
+            break
+        view.send('\x1b[B', .4)
+    view.send('\r', 1)
+    if '› ' + label in dialog(view):  # A question that has just opened ignores Enter for a moment, so that typing does not answer it.
+        print('     the question took the second Enter only', flush=True)
+        view.send('\r', 1)
+    return said
 
 
 def new_shell(view, name):

@@ -1,8 +1,8 @@
 """QA-101: one restore brings back every member. The proof itself is support/restore_proof.py."""
 import argparse, os, signal, subprocess, sys, tempfile
 
-VARIANTS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore', 'busy', 'busier', 'stores', 'nested', 'nestedrun', 'nestedname',
-            'partial', 'newteam', 'unboundtmux', 'unboundpty', 'moved', 'badlatest', 'badoldest', 'badnewest', 'badindex', 'together', 'interrupted', 'locked',
+VARIANTS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore', 'lostone', 'coldno', 'coldnobody', 'limits', 'upgradelimits', 'busy', 'busier', 'stores', 'nested', 'nestedrun', 'nestedname',
+            'partial', 'newteam', 'unboundtmux', 'unboundpty', 'moved', 'badlatest', 'badoldest', 'badnewest', 'badindex', 'together', 'interrupted', 'locked', 'lockedlong', 'lockednamed', 'orphaned',
             'pruned', 'unknown', 'midreboot')
 
 parser = argparse.ArgumentParser(description=__doc__)

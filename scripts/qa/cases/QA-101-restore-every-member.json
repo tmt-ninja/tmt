@@ -34,10 +34,13 @@
   "control": "Every member runs and has a remembered conversation before the team is ended.",
   "proof": {
     "fails_on": [
-      "6b4e544c32"
+      "6b4e544c32",
+      "5.0.0-alpha.946 for lostone, lockedlong and lockednamed, and 2 of 24 of lostbefore"
     ],
-    "passes_on": [],
-    "by": "core-rex, 3 runs of each situation on #8844; main 3241ed7d47 with #8857, #8860, #8866 and #8879 passes `ending` 20 of 20; the other situations wait"
+    "passes_on": [
+      "5.0.0-alpha.951 (79f3d86d6a), the whole case, 172 runs"
+    ],
+    "by": "core-rex, 3 runs of each situation on 6b4e544c32; qa-claude, 3 to 24 runs of each on the public releases"
   },
   "needs": {
     "platform": [
@@ -121,6 +124,31 @@
       "what": "the older release lost members in its own restore, ran on and saved again; then the upgrade, one restore, and the command that it names for the rest"
     },
     {
+      "name": "limits",
+      "runs": 3,
+      "what": "ten members have options that limit what they may do; after the restore each command has them again"
+    },
+    {
+      "name": "upgradelimits",
+      "runs": 3,
+      "what": "the same members were started by the older release and ran on during the upgrade"
+    },
+    {
+      "name": "coldno",
+      "runs": 3,
+      "what": "after an upgrade with every agent gone, the question about start options is answered with n: who does not start is named, and the next restore with y brings them"
+    },
+    {
+      "name": "coldnobody",
+      "runs": 3,
+      "what": "the same with no person at the terminal: nothing waits for an answer, who does not start is named, and a later yes brings them"
+    },
+    {
+      "name": "lostone",
+      "runs": 3,
+      "what": "the same, and one member has no pane and stands only in an older snapshot: the restore has to name it"
+    },
+    {
       "name": "busy",
       "runs": 5,
       "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)"
@@ -158,34 +186,22 @@
     {
       "name": "badlatest",
       "runs": 5,
-      "what": "latest.json is damaged, and a member starts after that (#8960)",
-      "open": [
-        8960
-      ]
+      "what": "latest.json is damaged, and a member starts after that (#8960)"
     },
     {
       "name": "badoldest",
       "runs": 5,
-      "what": "the same with the oldest saved generation",
-      "open": [
-        8960
-      ]
+      "what": "the same with the oldest saved generation"
     },
     {
       "name": "badnewest",
       "runs": 5,
-      "what": "the same with the newest saved generation",
-      "open": [
-        8960
-      ]
+      "what": "the same with the newest saved generation"
     },
     {
       "name": "badindex",
       "runs": 5,
-      "what": "generations.json is damaged (#8960)",
-      "open": [
-        8960
-      ]
+      "what": "generations.json is damaged (#8960)"
     },
     {
       "name": "together",
@@ -195,10 +211,22 @@
     {
       "name": "locked",
       "runs": 5,
-      "what": "the store takes no write for 4.5 s while sixteen members start",
-      "open": [
-        9066
-      ]
+      "what": "the store takes no write for 4.5 s while sixteen members start"
+    },
+    {
+      "name": "lockedlong",
+      "runs": 3,
+      "what": "the same for 26 s, longer than a start may wait: who stayed away is named, and one more restore brings them"
+    },
+    {
+      "name": "lockednamed",
+      "runs": 3,
+      "what": "the same, but instead of the second restore `tmt resume -- NAME` for each one that is named brings it back, once, with its own conversation"
+    },
+    {
+      "name": "orphaned",
+      "runs": 3,
+      "what": "the agents run, but the programs that started them were killed: no resume and no restore starts a second one"
     },
     {
       "name": "interrupted",
@@ -213,10 +241,7 @@
     {
       "name": "unknown",
       "runs": 5,
-      "what": "a second restore while a live member is between two conversations (#8960)",
-      "open": [
-        8960
-      ]
+      "what": "a second restore while a live member is between two conversations (#8960)"
     },
     {
       "name": "midreboot",

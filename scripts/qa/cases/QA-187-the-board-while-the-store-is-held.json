@@ -1,0 +1,80 @@
+{
+  "id": "QA-187",
+  "title": "The board says that it waits when the store is held, and can be left",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    8858,
+    9100
+  ],
+  "start": [
+    "A squad with one member. Another program holds the store of TMT for 12 seconds, as a long write does."
+  ],
+  "steps": [
+    "Open the board while the store is held; or hold the store while the board is open.",
+    "Press q while it is held.",
+    "Or wait until the store is free."
+  ],
+  "expect": [
+    "Within 5 seconds the board says that it still waits.",
+    "q ends it within 3 seconds, and the text names q.",
+    "The squads appear within 10 seconds after the store is free."
+  ],
+  "symptom": [
+    "\"Loading squads\" as long as the store is held, and q does nothing; Ctrl-C does."
+  ],
+  "control": "Nobody holds the store: the squad appears and q ends the board.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.946 (486b104d22) for opened-while-locked and quit-while-opening"
+    ],
+    "passes_on": [
+      "the same for quit-an-open-board and control"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "locked_store.py",
+  "variants": [
+    {
+      "name": "opened-while-locked",
+      "runs": 3,
+      "what": "opened while the store is held, then it is free",
+      "open": [
+        9100
+      ]
+    },
+    {
+      "name": "quit-while-opening",
+      "runs": 3,
+      "what": "q during the wait",
+      "open": [
+        9100
+      ]
+    },
+    {
+      "name": "quit-an-open-board",
+      "runs": 3,
+      "what": "the board was open before"
+    },
+    {
+      "name": "control",
+      "runs": 3,
+      "what": "nobody holds the store"
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version"
+}

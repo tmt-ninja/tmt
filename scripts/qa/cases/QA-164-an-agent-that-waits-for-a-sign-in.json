@@ -19,7 +19,8 @@
   ],
   "expect": [
     "Each command ends the program that TMT started itself, and does what it says.",
-    "The row says `sign-in` or `trust`, and z opens the terminal at the question."
+    "The row says `sign-in` or `trust`, and z opens the terminal at the question.",
+    "Only the restart may refuse: then nothing has changed, the exit code is not 0, and it names a next step."
   ],
   "symptom": [
     "`tmt stop` cannot prove the process, `tmt rm` says to stop it first.",
@@ -72,7 +73,7 @@
       "runs": 3,
       "what": "`tmt restart` after the sign-in",
       "open": [
-        9084
+        9100
       ]
     },
     {
