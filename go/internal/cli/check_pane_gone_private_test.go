@@ -52,10 +52,10 @@ func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
 		// The outcome quotes stdout (%q): the document's own quotes are
 		// escaped in it.
 		// The tmux commands of the check itself, counted on each arm: the
-		// scoped list, then the server's own row for a pane that is not
-		// listed (native tmux/mod.rs observe_snapshot :550-571).
+		// scoped list, then for a pane that is not listed the list without a
+		// filter that proves it (#9319) and the server's own row.
 		got := results["go"]
-		if !strings.HasPrefix(got, "status=3 tmux=[list-panes display-message] ") || !strings.Contains(got, `\"code\":\"NAME_NOT_FOUND\"`) ||
+		if !strings.HasPrefix(got, "status=3 tmux=[list-panes list-panes display-message] ") || !strings.Contains(got, `\"code\":\"NAME_NOT_FOUND\"`) ||
 			!strings.Contains(got, scenario.message) || !strings.Contains(got, " before bindings=1 ") ||
 			!strings.HasSuffix(got, scenario.stored) {
 			t.Errorf("%s: Go did not reconcile: %s", scenario.name, got)

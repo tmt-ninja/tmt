@@ -3,6 +3,7 @@
 package tmux
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -677,5 +678,50 @@ func TestSocketServerGoneOnlyOnMissingOrRefusingSocket(t *testing.T) {
 				t.Fatalf("socketServerGone(%s) = %v, want %v", tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+// tmux gives up a format after about 100 ms and takes the filter as false, so a
+// server that is held up for a moment leaves a living pane out, without an
+// error (#9319). Only a list without a filter proves that a pane is gone.
+func TestAPaneThatTheFilterLeftOutIsNotGone(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	other := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "cat"))
+	client := Client{Path: path, Process: process.Runner{}}
+	fresh, err := client.SnapshotPane(t.Context(), ports.PaneRef{Server: server.Socket, PaneID: pane})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, left := range map[string][]string{"one of two": {pane}, "both": {pane, other}} {
+		t.Run(name, func(t *testing.T) {
+			busy := Client{Path: path, Process: runFunc(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				got, err := process.Runner{}.Run(ctx, spec)
+				if !slices.Contains(spec.Args, "-f") {
+					return got, err
+				}
+				var kept []byte
+				for line := range bytes.Lines(got.Stdout) {
+					if !slices.ContainsFunc(left, func(id string) bool { return bytes.Contains(line, []byte("\t"+id+"\t")) }) {
+						kept = append(kept, line...)
+					}
+				}
+				got.Stdout = kept
+				return got, err
+			})}
+			probe, err := busy.ProbeBindings(t.Context(), fresh.Server, []string{pane, other})
+			if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 2 {
+				t.Fatalf("probe = %+v, %v; want both living panes", probe, err)
+			}
+		})
+	}
+	server.Run("kill-pane", "-t", other)
+	probe, err := client.ProbeBindings(t.Context(), fresh.Server, []string{pane, other})
+	if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].ID != pane {
+		t.Fatalf("probe = %+v, %v; a closed pane is gone", probe, err)
 	}
 }
