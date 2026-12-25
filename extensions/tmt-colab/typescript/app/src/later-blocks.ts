@@ -160,7 +160,7 @@ export function useLaterBlocks(
     const places = (known.current = left?.blocks);
     const start = opens.block && topLevel(opens.block);
     // A depth says nothing of the block that stands there until all of them stand.
-    if (!start && !places && opens.depth) return new Set();
+    if (!places && opens.depth) return new Set();
     const anchor = start
       ? { id: start, top: 0 }
       : places && anchorNow(places, (id) => ids.includes(id));

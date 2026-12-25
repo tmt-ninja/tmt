@@ -404,6 +404,14 @@ test('a jump right after the page comes ends where it ends on the whole page', a
       expect(Math.abs((await far.boundingBox())!.y - landed)).toBeLessThanOrEqual(1);
       expect(landed).toBeGreaterThan(0);
       expect(landed).toBeLessThan(300);
+      // Back goes to where the person was, not to the block that the address names.
+      await other.evaluate(() => scrollBy({ top: -1500, behavior: 'instant' }));
+      const depth = await other.evaluate(() => scrollY);
+      await other.locator(`[data-document-tab="${notes.id}"]`).click();
+      await expect(other.locator(`[data-block-id="${notes.ids.at(-1)}"]`)).toBeAttached();
+      await other.goBack();
+      await expect(other.locator(`[data-block-id="${plan.ids.at(-1)}"]`)).toBeAttached();
+      await expect.poll(() => other.evaluate(() => scrollY)).toBe(depth);
     });
   });
 });
