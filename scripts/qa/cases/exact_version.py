@@ -59,6 +59,12 @@ def unpin(w, name):
     w.must('extension', 'ls')
 
 
+def plain(said):
+    """The answer without the pictures of its progress."""
+    lines = re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]', '', said).replace('\r', '\n').splitlines()
+    return '\n'.join(line for line in lines if line.strip() and not re.match(r'\s*([⠀-⣿·✓] +(Download|Verify|Activate)|Upgrading )', line))
+
+
 def start(w, core, own):
     """An account with this core and the extensions that were released with it."""
     for name in PRODUCTS:
@@ -90,10 +96,10 @@ def exact(w):
     start(w, *old)
     code, said = w.tmt('upgrade', '--to', target[0], '--yes', timeout=300)
     now = installed(w)
-    print(f'     exit {code}, now {now}\n{said}')
-    w.check(code == 0 and now['core'] == target[0], 'the named core is installed', f'{now}\n{said}')
+    print(f'     exit {code}, now {now}\n{plain(said)}')
+    w.check(code == 0 and now['core'] == target[0], 'the named core is installed', f'{now}\n{plain(said)}')
     wrong = {name: now[name] for name in EXTENSIONS if now[name] not in (target[1][name], old[1][name])}
-    w.check(not wrong, 'every extension stays as it was or is the one that was released with that core', f'{wrong}\n{said}')
+    w.check(not wrong, 'every extension stays as it was or is the one that was released with that core', wrong)
     works(w)
 
 
@@ -107,7 +113,7 @@ def down(w):
     print(f'     exit {code}, now {now}\n{said}')
     if code:
         w.check(now == {'core': newest[0], **newest[1]}, 'a refusal changes nothing', now)
-        named = re.search(r'\b(tmt (?:extension|upgrade|colab)\b[^\n`]*)', said)
+        named = re.search(rf'\b(tmt [^\n`]*{re.escape(older[1]["colab"])}[^\n`]*)', said)
         if not w.check(named, 'a refusal names the command that leads to the older version', said):
             return works(w)
         code, said = w.run('sh', '-c', named[1] + ('' if '--yes' in named[1] else ' --yes'), timeout=300)

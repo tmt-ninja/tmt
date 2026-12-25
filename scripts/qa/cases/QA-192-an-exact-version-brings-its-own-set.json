@@ -25,9 +25,12 @@
   ],
   "control": "Before the upgrade the programs themselves report the older Core and the extensions of its set.",
   "proof": {
-    "fails_on": [],
+    "fails_on": [
+      "5.0.0-alpha.950",
+      "5.0.0-alpha.954"
+    ],
     "passes_on": [],
-    "by": "nobody yet: seen by hand on 2026-12-25 with `tmt upgrade --to 5.0.0-alpha.949`, see #9215; the script has never run on a hosted runner"
+    "by": "qa-claude-2 on 2026-12-25, hosted macOS and Ubuntu, one run each: `exact` from .950 to .951 brought the newest extensions, `down` from the set of .954 was refused and named only `tmt extension ls`. There is no repair yet, see #9215"
   },
   "needs": {
     "platform": [
