@@ -425,7 +425,19 @@ func TestAnsweredRowIsAQuietLink(t *testing.T) {
 			t.Errorf("cell %d under the mouse: %+v", index, cell)
 		}
 	}
+	f.app.links.hovered = nil
 	f.app.openMemberLink(hits[0])
 	f.draw()
 	f.shows("the answer-ab", true)
+	f.shows("←→ answered messages", true)
+
+	// The keys come to a link in the text first.
+	mention := linkHit{area: tui.NewRect(0, 40, 4, 1), target: linkTarget{kind: linkURL, value: "https://example.com"}, reader: true}
+	f.app.links.hits = append(f.app.links.hits, mention)
+	for _, want := range []linkKind{linkURL, linkAnswer, linkAnswer, linkURL} {
+		pressKey(f.app, tui.KeyRight, 0)
+		if got := f.app.links.focused; got == nil || got.target.kind != want {
+			t.Fatalf("Right goes to %+v, want kind %v", got, want)
+		}
+	}
 }

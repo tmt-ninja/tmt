@@ -252,10 +252,15 @@ func (a *boardApp) memberLinkHint() string {
 		}
 		return ""
 	}
+	answers := false
 	for _, hit := range a.links.hits {
-		if hit.reader {
+		if hit.reader && hit.target.kind != linkAnswer {
 			return "←→ mentions · Enter actions · Tab panes · Esc back"
 		}
+		answers = answers || hit.reader
+	}
+	if answers {
+		return "←→ answered messages · Enter goes to the answer · Tab panes · Esc back"
 	}
 	return ""
 }
