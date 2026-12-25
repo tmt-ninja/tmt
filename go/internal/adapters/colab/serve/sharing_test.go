@@ -441,22 +441,26 @@ func TestEveryCommentOfASharedPageComesHome(t *testing.T) {
 		g.joinAs(id(person + 20))
 		return g
 	}
-	say := func(g *guestTab, name string, c page.GuestComment) {
+	say := func(g *guestTab, name string, n int, c page.GuestComment, code any) {
 		t.Helper()
-		g.put(object{"type": "comment", "operation": id(90), "name": name, "comment": c})
+		g.put(object{"type": "comment", "operation": id(n), "name": name, "comment": c})
 		var answer object
-		if g.next("commented", &answer); answer["code"] != nil {
+		if g.next("commented", &answer); answer["code"] != code {
 			t.Fatal(name, answer)
 		}
 	}
 	first, second, third := visitor(sam), visitor(kim), visitor(63)
-	say(first, "Sam", page.GuestComment{Block: id(typedBlock), Body: "Why?"})
+	say(first, "Sam", 90, page.GuestComment{Block: id(typedBlock), Body: "Why?"}, nil)
 	var got struct{ Threads []page.Thread }
 	for len(got.Threads) == 0 {
 		second.next("threads", &got)
 	}
-	say(second, "Kim", page.GuestComment{Thread: &page.Reference{Writer: got.Threads[0].Writer, Id: got.Threads[0].Id}, Body: "Because."})
-	say(third, "Lee", page.GuestComment{Block: id(typedBlock), Body: "Another."})
+	reply := page.GuestComment{Thread: &page.Reference{Writer: got.Threads[0].Writer, Id: got.Threads[0].Id}, Body: "Because."}
+	another := page.GuestComment{Block: id(typedBlock), Body: "Another."}
+	say(second, "Kim", 90, reply, "COLAB_INVALID") // the ID is taken
+	say(third, "Lee", 90, another, "COLAB_INVALID")
+	say(second, "Kim", 91, reply, nil)
+	say(third, "Lee", 92, another, nil)
 
 	if stopped := f.guestAction(t, 101, "share.stop", object{}, 200); stopped["share"].(object)["shared"] != nil || stopped["saved"] != nil || stopped["comments"] != nil {
 		t.Fatal(stopped)
