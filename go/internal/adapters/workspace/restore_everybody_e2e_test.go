@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"database/sql"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ type restoredEverybody struct {
 	Revival []restoredMember // of a tmux server, when that comes first
 	Others  []struct {
 		Status  string
+		Members []restoredMember
 		Revival []restoredMember
 	}
 	Missing []struct {
@@ -38,7 +40,7 @@ type restoredEverybody struct {
 func (r restoredEverybody) rows() []restoredMember {
 	rows := slices.Concat(r.Members, r.Revival)
 	for _, other := range r.Others {
-		rows = append(rows, other.Revival...)
+		rows = append(append(rows, other.Members...), other.Revival...)
 	}
 	return rows
 }
@@ -63,20 +65,12 @@ func TestOnePlainRestoreBringsEveryMemberBackOnEveryHost(t *testing.T) {
 			w.stop() // The check for leftovers wants the tmux half gone too.
 			w.stopAll(builtin)
 		}()
-		// The save follows a member's first own report, so it has settled too.
-		saved := func(names ...string) {
-			t.Helper()
-			w.waitFor(20*time.Second, strings.Join(names, ", ")+" to be saved on the built-in host", func() bool {
-				res := w.run(restoreRun{outside: true}, "workspace", "show", "--host", "pty", "--json")
-				return res.ExitCode == 0 && !slices.ContainsFunc(names, func(name string) bool { return !strings.Contains(string(res.Stdout), `"`+name+`"`) })
-			})
-		}
 		for _, name := range moved {
 			w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "resume", "--move", "--host", "pty", "--", name), "resume "+name)
 		}
 		team.closeSession("tui")
 		team.settleSnapshot()
-		saved(moved...)
+		w.savedOnBuiltin(moved...)
 		w.reboot()
 
 		check := func(round string, starts int) {
@@ -101,7 +95,7 @@ func TestOnePlainRestoreBringsEveryMemberBackOnEveryHost(t *testing.T) {
 		check("the second plain restore", 0)
 		w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "resume", "--move", "--host", "pty", "--", closed), "move the last one")
 		builtin = append(builtin, closed)
-		saved(closed)
+		w.savedOnBuiltin(closed)
 		if running := team.onBuiltin(); !slices.Equal(running, builtin) {
 			t.Fatalf("on the built-in host run %v, want %v", running, builtin)
 		}
@@ -125,6 +119,63 @@ func TestOnePlainRestoreBringsEveryMemberBackOnEveryHost(t *testing.T) {
 		if running := team.onBuiltin(); !slices.Equal(running, builtin) {
 			t.Fatalf("on the built-in host run %v, want %v", running, builtin)
 		}
+	})
+}
+
+// A named host says where, never whose (#8731): members of two hosts all come
+// back in it, though it saved a workspace of its own, and so they do on the way
+// back.
+func TestANamedHostTakesTheMembersOfEveryHost(t *testing.T) {
+	withScaleTeamIn(t, shortWorld, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		everybody := slices.Sorted(slices.Values(team.members))
+		moved := team.members[:3]
+		defer func() {
+			w.stop() // The check for leftovers wants the tmux half gone too.
+			w.stopAll(team.onBuiltin())
+		}()
+		for _, name := range moved {
+			w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "resume", "--move", "--host", "pty", "--", name), "resume "+name)
+		}
+		team.settleSnapshot()
+		w.savedOnBuiltin(moved...)
+		w.reboot()
+		own := func() restoreRun {
+			t.Helper()
+			w.tmux("new-session", "-d", "-s", "0", "-x", "150", "-y", "80", "-c", w.workspace, "-n", "own", "-e", "PATH="+w.paneEnv)
+			w.adoptServer()
+			return restoreRun{pane: w.tmuxTrim("display-message", "-p", "#{pane_id}"), limit: 90 * time.Second}
+		}
+		person := own()
+		restore := func(round, host string, starts int) {
+			t.Helper()
+			var restored restoredEverybody
+			w.requireOK(w.runJSON(person, &restored, "workspace", "restore", "--host", host), round)
+			if started := restored.started(); host == "pty" && len(started) != starts || len(restored.Missing) != 0 {
+				t.Fatalf("%s started %d members, want %d; missing = %+v", round, len(started), starts, restored.Missing)
+			}
+		}
+		restore("the restore in the built-in host", "pty", len(everybody))
+		if running := team.onBuiltin(); !slices.Equal(running, everybody) {
+			t.Fatalf("on the built-in host run %v, want %v", running, everybody)
+		}
+		restore("the second restore there", "pty", 0)
+		w.savedOnBuiltin(everybody...)
+		w.reboot()
+		person = own()
+		restore("the way back to tmux", "tmux", len(everybody))
+		if running := slices.Sorted(maps.Keys(team.live())); !slices.Equal(running, everybody) {
+			t.Fatalf("in tmux run %v, want %v", running, everybody)
+		}
+	})
+}
+
+// savedOnBuiltin waits for the built-in host's save, which follows a member's
+// first own report, so that has settled too.
+func (w *restoreWorld) savedOnBuiltin(names ...string) {
+	w.t.Helper()
+	w.waitFor(20*time.Second, strings.Join(names, ", ")+" to be saved on the built-in host", func() bool {
+		res := w.run(restoreRun{outside: true}, "workspace", "show", "--host", "pty", "--json")
+		return res.ExitCode == 0 && !slices.ContainsFunc(names, func(name string) bool { return !strings.Contains(string(res.Stdout), `"`+name+`"`) })
 	})
 }
 

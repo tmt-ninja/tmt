@@ -271,11 +271,10 @@ func (app application) restoreSource(root home.Root, inv invocation) (workspace.
 				servers = servers[:1]
 			}
 		}
-		// A host that saved a workspace itself opens that one.
+		// A name that several stores know is that of the named host's own snapshot.
 		if own := slices.DeleteFunc(slices.Clone(servers), func(server workspace.RecordedServer) bool { return server.Host != inv.options["host"] }); len(own) != 0 {
 			servers = own
 		}
-		// The built-in host opens its own snapshot first, as it always has.
 		if builtin && (inv.options["host"] == "pty" || len(servers) == 0) {
 			source, err := workspace.AcquireBuiltinSource(root, selector, expect)
 			if err == nil {
@@ -401,29 +400,21 @@ func (r workspaceOpenReport) Human(w io.Writer) error {
 	return err
 }
 
-// runWorkspaceOpen opens a snapshot in the host the person named, whichever
-// host saved it.
+// runWorkspaceOpen restores into a named host. The host says where, never whose:
+// only a snapshot that the caller names is restored by itself.
 func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
-	source, failure := app.restoreSource(root, inv)
-	picked := false
-	if failure != nil && failure.Code == "WORKSPACE_SELECTION_REQUIRED" && inv.selector() == "" && !inv.has("expect") {
-		// A person can simply pick from the list.
-		if ask, interactive := app.guideFor(inv, stderr); interactive {
-			source, failure = app.guidedSource(ask, root, inv, restoreDeclined())
-			picked = true
-		}
+	name := inv.options["host"]
+	if inv.has("fresh") && name != "pty" {
+		return bindingFailure("USAGE_ERROR", "--fresh starts members without their conversations, which only the built-in host does. Nothing was restored. Run "+restoreCommand(inv, "--host pty --fresh"), 1)
 	}
+	if inv.selector() == "" && !inv.has("expect") {
+		return app.restoreEverybodyIn(ctx, root, inv, name, stderr)
+	}
+	source, failure := app.restoreSource(root, inv)
 	if failure != nil {
 		return failure
 	}
-	name := inv.options["host"]
-	if !picked && source.Host == name && inv.selector() == "" && !inv.has("expect") && !inv.has("fresh") {
-		found := everybody{parts: []restorePart{{source: source}}}
-		if found.withRest(root); len(found.parts) > 1 || len(found.notOpened) != 0 {
-			return app.restoreEverybody(ctx, root, inv, found, nil, nil, stderr)
-		}
-	}
-	if source.Host == name && !picked {
+	if source.Host == name {
 		switch name {
 		case "pty":
 			return app.runBuiltinWorkspaceRestore(ctx, root, inv, stderr)
@@ -431,23 +422,76 @@ func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv
 			return app.runTmuxSource(ctx, root, inv, source, stderr)
 		}
 	}
-	if inv.has("fresh") && name != "pty" {
-		return bindingFailure("USAGE_ERROR", "--fresh starts members without their conversations, which only the built-in host does. Nothing was restored. Run "+restoreCommand(inv, "--host pty --fresh"), 1)
-	}
-	hosts, _, unusable, failure := app.restoreHosts(ctx, root)
+	target, failure := app.restoreTarget(ctx, root, inv, name)
 	if failure != nil {
 		return failure
-	}
-	index := slices.IndexFunc(hosts, func(host templateHost) bool { return host.name == name })
-	if index < 0 {
-		return hostUnusable(name, unusable[name], hosts, inv)
 	}
 	if source.Document.RequiresConfirmation {
 		if failure := app.confirmSmallerWorkspace(inv, source.Document, inv.selector(), source.Socket, stderr); failure != nil {
 			return failure
 		}
 	}
-	return app.openSource(ctx, root, inv, source, hosts[index], stderr)
+	return app.openSource(ctx, root, inv, source, *target, stderr)
+}
+
+// restoreTarget is the named host, or why nothing can open there.
+func (app application) restoreTarget(ctx context.Context, root home.Root, inv invocation, name string) (*templateHost, *output.Failure) {
+	hosts, _, unusable, failure := app.restoreHosts(ctx, root)
+	if failure != nil {
+		return nil, failure
+	}
+	index := slices.IndexFunc(hosts, func(host templateHost) bool { return host.name == name })
+	if index >= 0 {
+		return &hosts[index], nil
+	}
+	return nil, hostUnusable(name, unusable[name], hosts, inv)
+}
+
+// restoreEverybodyIn opens in one host what a restore without options brings
+// back, or of one saved server when the caller names its socket.
+func (app application) restoreEverybodyIn(ctx context.Context, root home.Root, inv invocation, name string, stderr io.Writer) output.Report {
+	_, interactive := app.guideFor(inv, stderr)
+	var found everybody
+	if _, one := inv.options["socket"]; one {
+		source, failure := app.restoreSource(root, inv)
+		if failure != nil {
+			return failure
+		}
+		found.parts = []restorePart{{source: source}}
+		found.withRest(root)
+	} else {
+		found = app.findEverybody(root, interactive)
+	}
+	for i := range found.later {
+		found.later[i].where = name
+	}
+	if len(found.parts) == 0 {
+		return app.nothingToRestore(ctx, root, found)
+	}
+	var target *templateHost
+	if slices.ContainsFunc(found.parts, func(part restorePart) bool { return part.failure == nil && part.source.Host != name }) {
+		var failure *output.Failure
+		if target, failure = app.restoreTarget(ctx, root, inv, name); failure != nil {
+			return failure
+		}
+	}
+	if !interactive {
+		return app.restoreEverybody(ctx, root, inv, found, target, nil, stderr)
+	}
+	for i := range found.parts {
+		if source := &found.parts[i].source; source.Document.RequiresConfirmation {
+			if failure := app.confirmSmallerWorkspace(inv, source.Document, "", source.Socket, stderr); failure != nil {
+				return failure
+			}
+			source.Document.RequiresConfirmation = false
+		}
+	}
+	return app.restoreEverybody(ctx, root, inv, found, target, restoreProgress(stderr), stderr)
+}
+
+// restoreProgress prints each member as it starts.
+func restoreProgress(stderr io.Writer) func(name, message string) {
+	return func(name, message string) { fmt.Fprintf(stderr, "  %s: %s\n", name, message) }
 }
 
 // hostUnusable says why a workspace cannot open in this host, and what to do.

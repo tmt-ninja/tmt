@@ -7,6 +7,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -174,5 +175,23 @@ func TestAMemberOfAnOlderWorkspaceIsNamed(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}
+	}
+}
+
+// What a restore into a named host leaves out names a command for that host.
+func TestARestoreIntoAHostNamesItInEveryCommand(t *testing.T) {
+	later := restorePart{source: workspace.Source{Host: "tmux", Socket: "/tmp/old.sock"}}
+	if command := laterCommand(later); command != flavor.Binary+" workspace restore --socket '/tmp/old.sock'" {
+		t.Errorf("without a host: %s", command)
+	}
+	later.where = "rex"
+	if command := laterCommand(later); command != flavor.Binary+" workspace restore --socket '/tmp/old.sock' --host rex" {
+		t.Errorf("with a host: %s", command)
+	}
+	smaller := restorePart{source: workspace.Source{Host: "pty", Document: workspace.Document{Digest: "d", RequiresConfirmation: true,
+		Generation: &workspace.Generation{ID: "g:small"}, Baseline: &workspace.Generation{ID: "g:whole"}}}}
+	report := application{}.restorePart(t.Context(), home.Root{}, invocation{options: map[string]string{"host": "tmux"}}, smaller, nil, nil)
+	if failure, refused := report.(*output.Failure); !refused || !strings.Contains(failure.Message, " --host tmux.") {
+		t.Errorf("the consent for the smaller workspace names another host: %+v", report)
 	}
 }

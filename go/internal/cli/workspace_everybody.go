@@ -36,6 +36,8 @@ type restorePart struct {
 	note workspace.StoreNote
 	// failure is why this part cannot open; it never stops the others.
 	failure *output.Failure
+	// where is the host the caller named for the whole restore.
+	where string
 }
 
 func (p restorePart) origin() string {
@@ -480,7 +482,11 @@ func (e everybody) laterText() string {
 }
 
 func laterCommand(part restorePart) string {
-	return flavor.Binary + " workspace restore " + serverChoice(workspace.RecordedServer{Host: part.source.Host, Socket: part.source.Socket})
+	command := flavor.Binary + " workspace restore " + serverChoice(workspace.RecordedServer{Host: part.source.Host, Socket: part.source.Socket})
+	if part.where != "" {
+		command += " --host " + part.where
+	}
+	return command
 }
 
 func savedAge(at uint64) string {
@@ -808,7 +814,7 @@ func (app application) restorePart(ctx context.Context, root home.Root, inv invo
 	if part.source.Document.RequiresConfirmation {
 		// Nobody saw the counts. The refusal names the exact command.
 		inv.json = true
-		if source.Host != "tmux" {
+		if _, named := inv.options["host"]; !named && source.Host != "tmux" {
 			inv.options["host"] = source.Host
 		}
 		selector := ""
@@ -956,7 +962,7 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 				found.parts[i].source.Document.RequiresConfirmation = false
 			}
 			return app.restoreEverybody(ctx, root, inv, found, target,
-				func(name, message string) { fmt.Fprintf(stderr, "  %s: %s\n", name, message) }, stderr)
+				restoreProgress(stderr), stderr)
 		}
 		source, failure := app.guidedSource(ask, root, inv, restoreDeclined())
 		if failure != nil {

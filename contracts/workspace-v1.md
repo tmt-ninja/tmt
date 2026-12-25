@@ -331,7 +331,7 @@ publishes the baseline plus the new members instead, so a member started after a
 so the default restore never brings it back.
 
 `tmt workspace ls|show|save|rm --host pty` select this store, exclusive with `--socket`; `restore --host pty`
-opens in this host and [prefers this store](#opening-a-snapshot-in-another-host).
+opens [everybody](#opening-a-snapshot-in-another-host) in this host.
 `--host rex` selects the saved server of a [host with a driver](#hosts-with-a-driver) in the same way.
 Without either, a caller in a pane of a host with a saved server selects that server, and a caller inside tmux its server's
 socket; any other caller selects this store. In a pane of a host that has saved nothing, `save` and `rm` are refused. A relative `--socket` is resolved.
@@ -406,13 +406,18 @@ reason, and 130 when a person stopped it.
 
 ## Opening a snapshot in another host
 
-`tmt workspace restore --host tmux|rex|herdr|pty [SNAPSHOT] [--socket PATH] [--expect DIGEST]` opens a
-snapshot in the named host, whichever host saved it. The documents do not change and nothing is
+`tmt workspace restore --host tmux|rex|herdr|pty [SNAPSHOT] [--socket PATH] [--expect DIGEST]` says
+**where** to open, never whose members. Without a snapshot it opens the members of every host in the named one: the same
+set, the same one start for each member, the same document, list of who is missing and exit status as a
+[restore without options](#a-restore-without-options). A snapshot that the named host saved itself does not
+take the place of the others. `--socket` narrows the set to the members of one saved server. A member that ran in a
+host whose members TMT does not save is in no snapshot, so it is named with its command and not started.
+
+A named snapshot, or `--expect`, opens that snapshot only, whichever host saved it. The documents do not change and nothing is
 converted or stored for it. Where the named host saved the snapshot itself, this is the ordinary restore
-above or below. `--host` is where to open, and `--socket` is which server's snapshots to read.
-Without `--socket` a selector is looked up in every store. With no selector a snapshot of the named host wins, then the caller's tmux server,
-then the only one that has a store; `--host pty` prefers the built-in store. Of several candidates
-a person at a terminal picks one from the list of a [restore without options](#a-restore-without-options); otherwise they are refused with
+above or below.
+Without `--socket` a selector is looked up in every store. Of several that fit, a store of the named host wins, then the caller's
+tmux server. Any other choice is refused with
 `WORKSPACE_SELECTION_REQUIRED` and the exact command for each. A host that is not running, has no
 approved driver or publishes no [launch template](driver-protocol-v1.md#launch-templates) is refused with
 `WORKSPACE_HOST_UNSUPPORTED`, which names the cause and the exact command for each host that can open one. Nothing is opened then.
