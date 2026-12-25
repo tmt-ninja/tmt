@@ -47,7 +47,11 @@ export async function mountPageIndex(
           }),
         )
       : size === 'many'
-        ? Array.from({ length: 200 }, (_, index) => page(200 - index))
+        ? // The scroll fixture has no background worker to fill missing summaries. Give it the
+          // completed list so Home does not keep requesting the same 200 pages during keyboard input.
+          Array.from({ length: 200 }, (_, index) =>
+            page(200 - index, { summary: { comments: 0, waiting: false, needsYou: 0 } }),
+          )
         : [
             page(1, { title: 'Older notes', lastUpdateAtMs: indexNow - 86400000 * 3 }),
             page(3, {
