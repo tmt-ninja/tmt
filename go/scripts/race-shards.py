@@ -25,7 +25,7 @@ PACKAGE_SHARDS = {
 }
 SHARD_PACKAGE = {shard: pkg for pkg, group in PACKAGE_SHARDS.items() for shard in group}
 SHARDS = (*SHARD_PACKAGE, "remainder", "workspace")
-# Ordinary (no -race) shards for CI's Go tests job and the macOS test job:
+# Ordinary (no -race) shards for CI's Go tests job and go.yml's dispatched test jobs:
 # internal/cli split by measured test duration, and every other package split
 # by its source test count (#7096). The workspace budget tests run in their own
 # workflow step beside the last rest shard.
@@ -391,21 +391,15 @@ def write_receipt(output, module, status, started, finished, **extra):
     }) + "\n")
 
 
-def record_ordinary(kind, output):
+def record_workspace(output):
     budget = os.environ["WORKSPACE_BUDGET_TESTS"]
     budget_pattern()
     module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
     all_packages = package_list()
     _, packages = partition(module, all_packages)
-    if kind == "ordinary":
-        inventory = list_tests(sorted(packages), GO_TEST) - targets(module)
-        args = ["-skip", ordinary_skip(budget, TARGETS), *sorted(packages)]
-    else:
-        inventory = None
-        args = ["-p", "1", "-run", budget, *budget_packages(packages)]
+    args = ["-p", "1", "-run", budget, *budget_packages(packages)]
     status, started, finished = record_tests(GO_TEST, "14m", args)
     write_receipt(output, module, status, started, finished,
-                  inventory=sorted(inventory) if inventory is not None else None,
                   allPackages=all_packages, packages=sorted(packages))
     return status
 
@@ -419,7 +413,9 @@ def record_ordinary_shard(shard, output):
     module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
     split = os.environ.get("GO_SPLIT_CONCURRENT") == "true"
     moved = targets(module) if split else set()
+    all_packages = package_list(tags)
     if shard in ORDINARY_CLI_SHARDS:
+        packages = [f"{module}/{CLI}"]
         inventory = list_tests([f"./{CLI}"], command) - moved
         candidates = {key for key in inventory if not budget.fullmatch(key[1])}
         expected = balance(candidates, len(ORDINARY_CLI_SHARDS),
@@ -427,7 +423,7 @@ def record_ordinary_shard(shard, output):
         names = sorted(name for _, name in expected)
         args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", f"./{CLI}"]
     else:
-        packages = package_list(tags)
+        packages = all_packages
         if split:
             _, packages = partition(module, packages)
             packages = sorted(packages)
@@ -443,7 +439,8 @@ def record_ordinary_shard(shard, output):
     if not expected:
         raise ValueError(f"empty test shard: {shard}")
     status, started, finished = record_tests(command, "14m", args)
-    write_receipt(output, module, status, started, finished, assigned=sorted(expected))
+    write_receipt(output, module, status, started, finished, assigned=sorted(expected),
+                  inventory=sorted(inventory), allPackages=all_packages, packages=packages)
     if status != 0:
         return status
     exact(expected, started, f"{shard} starts")
@@ -533,17 +530,34 @@ def verify_ordinary(directory, race_inventory, module, context):
     failed = False
     budget = budget_pattern()
     inventory = set()
-    for kind in (() if full_race() else ("ordinary", "ordinary-workspace")):
-        record = read_receipt(directory, "go-race-ordinary", f"{kind}.json")
+    if not full_race():
+        listed = {}
+        for shard in ORDINARY_SHARDS:
+            record = read_receipt(directory, f"go-race-{shard}", f"{shard}.json")
+            if record["allPackages"] != all_packages:
+                raise ValueError(f"Inconsistent package partition in {shard}")
+            tests = identities(record["inventory"], f"{shard} inventory")
+            if any(pkg not in record["packages"] for pkg, _ in tests):
+                raise ValueError(f"Invalid ordinary inventory in {shard}")
+            inventory |= tests
+            listed["cli" if shard in ORDINARY_CLI_SHARDS else shard] = record["packages"]
+            assigned = identities(record["assigned"], f"{shard} assignment")
+            if not assigned or ordinary.keys() & assigned:
+                raise ValueError(f"empty or overlapping assignment in {shard}")
+            results = receive(record, shard, assigned, context, module)
+            ordinary.update(results)
+            failed |= record["exitCode"] != 0 or "fail" in results.values()
+        # Every ordinary package was listed by one shard, and every listed test ran in one.
+        if sorted(package for group in listed.values() for package in group) != sorted(packages):
+            raise ValueError("The ordinary shards do not cover each package once")
+        if inventory & race_inventory:
+            raise ValueError("Invalid ordinary inventory")
+        workspace = {key for key in inventory if budget.fullmatch(key[1])}
+        exact(inventory - workspace, set(ordinary), "ordinary shard union")
+        record = read_receipt(directory, f"go-race-{ORDINARY_REST_SHARDS[-1]}", "ordinary-workspace.json")
         if record["allPackages"] != all_packages or record["packages"] != sorted(packages):
-            raise ValueError(f"Inconsistent package partition in {kind}")
-        if kind == "ordinary":
-            inventory = identities(record["inventory"], "ordinary inventory")
-            if not inventory or inventory & race_inventory or any(pkg not in packages for pkg, _ in inventory):
-                raise ValueError("Invalid ordinary inventory")
-            workspace = {key for key in inventory if budget.fullmatch(key[1])}
-        expected = inventory - workspace if kind == "ordinary" else workspace
-        results = receive(record, kind, expected, context, module)
+            raise ValueError("Inconsistent package partition in ordinary-workspace")
+        results = receive(record, "ordinary-workspace", workspace, context, module)
         ordinary.update(results)
         failed |= record["exitCode"] != 0 or "fail" in results.values()
     budget_names = budget.pattern[2:-2].split("|")
@@ -666,8 +680,8 @@ if __name__ == "__main__":
             raise ValueError(f"unexpected arguments for {operation}")
         if operation == "verify":
             sys.exit(verify(Path(path)))
-        if operation in ("ordinary", "ordinary-workspace"):
-            sys.exit(record_ordinary(operation, Path(path)))
+        if operation == "ordinary-workspace":
+            sys.exit(record_workspace(Path(path)))
         if operation == "concurrent" and not full_race():
             sys.exit(concurrent(Path(path)))
         if operation in ORDINARY_SHARDS:
