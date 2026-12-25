@@ -93,14 +93,18 @@ func (app application) findEverybody(root home.Root, asked bool) everybody {
 	}
 	newest := func(a, b restorePart) int { return cmp.Compare(b.savedAt(), a.savedAt()) }
 	slices.SortStableFunc(servers, newest)
-	main := 0
-	if own := app.ownTmuxSocket(); own != "" {
-		main = max(0, slices.IndexFunc(servers, func(part restorePart) bool { return part.source.Host == "tmux" && part.source.Socket == own }))
+	// Each host opens one server: the one saved last, in tmux the caller's own.
+	main := make(map[string]int)
+	own := app.ownTmuxSocket()
+	for i, part := range servers {
+		if _, chosen := main[part.source.Host]; !chosen || part.source.Host == "tmux" && part.source.Socket == own {
+			main[part.source.Host] = i
+		}
 	}
 	now := wallClock{}.NowMs()
 	for i, part := range servers {
 		recent := now-int64(part.savedAt()) < askedServerAge.Milliseconds()
-		if i == main || asked && recent || part.failure != nil {
+		if i == main[part.source.Host] || asked && recent || part.failure != nil {
 			found.parts = append(found.parts, part)
 		} else if len(part.source.Members()) != 0 {
 			found.later = append(found.later, part)

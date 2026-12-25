@@ -386,8 +386,8 @@ a snapshot of it is refused with the command that starts its members.
   workspace. In one host for everybody [no pane is opened empty or twice](#members-who-moved). The list of saved workspaces shows
   the nine most useful ones with the most complete one of the store saved last marked, and asks the same question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
   `WORKSPACE_RESTORE_DECLINED`. Tmux servers saved more than seven days ago are only named with their command.
-- **With `--json` or without a terminal** nothing is asked. Of the tmux servers only the caller's own opens, or else the one
-  saved last; every other one is named with its command, because nobody saw the list. A snapshot that needs consent is refused
+- **With `--json` or without a terminal** nothing is asked. Each host opens one server: the one saved last, in tmux the
+  caller's own if it saved one. Every other server is named with its command, because nobody saw the list. A snapshot that needs consent is refused
   for its host alone. With a selector the snapshot opens on the host that saved it.
 - **At the end** the members are observed as `tmt ls` does. Each member of an opened snapshot that does not run is named with the
   reason and the command that brings it back, then each other known member that runs nowhere: those recorded in a pane, and
