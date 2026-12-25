@@ -54,7 +54,7 @@ test('what holds while the rest is drawn', async () => {
     };
     const textOf = (d, id) => {
       const read = cli('block', 'ls', d.id);
-      return (read.blocks ?? read).find((block) => block.id === id)?.text;
+      return JSON.stringify((read.blocks ?? read).find((block) => block.id === id)?.text ?? '');
     };
     /** A page left in its middle, come back to: `act` runs in the first frame that shows it. */
     const visit = async (name, act, after, first = false) => {
@@ -70,7 +70,7 @@ test('what holds while the rest is drawn', async () => {
               document.querySelector('[data-block-id]')?.textContent?.startsWith(n + ' 0.') &&
               document.querySelectorAll('[data-block-id]').length === size,
             [d.name, size],
-            { timeout: 90_000 },
+            { timeout: 30_000 },
           );
         await whole(a);
         await expect(page.locator('.page-connection .status-label')).toHaveText('Live', {
@@ -114,7 +114,12 @@ test('what holds while the rest is drawn', async () => {
                 ]);
                 if (!seen) {
                   seen = true;
-                  if (act) new Function('log', act)(log);
+                  if (act === 'up') scrollTo(0, 2000);
+                  if (act === 'down') scrollTo(0, 30000);
+                  if (act === 'find') {
+                    dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }));
+                    log.found = document.querySelectorAll('[data-block-id]').length;
+                  }
                 }
               }
               requestAnimationFrame(read);
@@ -137,6 +142,7 @@ test('what holds while the rest is drawn', async () => {
           heights: [heights[0], Math.min(...heights), Math.max(...heights), heights.at(-1)],
           blankFrames: frames.filter((f) => f[5]).length,
           longestGap: Math.max(...frames.slice(1).map((f, n) => f[0] - frames[n][0])),
+          scrolls: [frames[0][4], frames.at(-1)[4]],
           result,
         });
       } catch (error) {
@@ -148,13 +154,8 @@ test('what holds while the rest is drawn', async () => {
     for (let round = 0; round < 3; round++) {
       await visit(`return, nothing done ${round}`);
       await visit(`first visit, nothing done ${round}`, undefined, undefined, true);
-      await visit(`return, jumps far up at once ${round}`, 'log.at = scrollY; scrollTo(0, 2000)');
-      await visit(
-        `first visit, jumps far down at once ${round}`,
-        'scrollTo(0, 30000)',
-        undefined,
-        true,
-      );
+      await visit(`return, jumps far up at once ${round}`, 'up');
+      await visit(`first visit, jumps far down at once ${round}`, 'down', undefined, true);
       await visit(
         `return, wheel at once ${round}`,
         undefined,
@@ -164,14 +165,10 @@ test('what holds while the rest is drawn', async () => {
           for (let n = 0; n < 12; n++) await page.mouse.wheel(0, 1500);
         },
       );
-      await visit(
-        `return, find key at once ${round}`,
-        "dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true })); log.found = document.querySelectorAll('[data-block-id]').length",
-        async (page, target, whole) => {
-          await whole(target);
-          return page.evaluate(() => window.log.found);
-        },
-      );
+      await visit(`return, find key at once ${round}`, 'find', async (page, target, whole) => {
+        await whole(target);
+        return page.evaluate(() => window.log.found);
+      });
       await visit(
         `return, select all at once ${round}`,
         undefined,
@@ -220,38 +217,31 @@ test('what holds while the rest is drawn', async () => {
         async (page, target, whole, press) => {
           const id = target.ids[20 + round];
           const mark = `agent ${round}`;
-          cli(
-            'block',
-            'insert',
-            target.id,
-            '--type',
-            'paragraph',
-            '--text',
-            `${mark} new`,
-            '--after',
-            id,
-          );
+          const add = (text) =>
+            cli('block', 'insert', target.id, '--type', 'paragraph', '--text', text, '--after', id);
+          add(`${mark} new`);
           await press;
-          cli(
-            'block',
-            'insert',
-            target.id,
-            '--type',
-            'paragraph',
-            '--text',
-            `${mark} second`,
-            '--after',
-            id,
-          );
-          await expect(page.getByText(`${mark} second`)).toHaveCount(1, { timeout: 20_000 });
-          const found = [
-            await page.getByText(`${mark} new`).count(),
-            await page.getByText(`${mark} second`).count(),
-          ];
-          // The other visits count the page's blocks.
-          const rows = cli('block', 'ls', target.id);
-          for (const block of (rows.blocks ?? rows).filter((x) => x.text?.startsWith(mark)))
-            cli('block', 'delete', target.id, block.id);
+          add(`${mark} second`);
+          let found;
+          try {
+            await expect(page.getByText(`${mark} second`)).toHaveCount(1, { timeout: 20_000 });
+            await page.waitForFunction(
+              (n) => document.querySelectorAll('[data-block-id]').length === n,
+              size + 2,
+              { timeout: 20_000 },
+            );
+            found = [
+              await page.getByText(`${mark} new`).count(),
+              await page.getByText(`${mark} second`).count(),
+            ];
+          } finally {
+            // The other visits count the page's blocks.
+            const rows = cli('block', 'ls', target.id);
+            for (const block of (rows.blocks ?? rows).filter((x) =>
+              JSON.stringify(x.text ?? '').includes(mark),
+            ))
+              cli('block', 'delete', target.id, block.id);
+          }
           return found;
         },
       );
