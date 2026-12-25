@@ -2614,7 +2614,10 @@ function OpenPage({
   const unseenThreads = (view.threadPresentations ?? []).some((value) => value.status.unseen);
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
-  const [state, setState] = useState<RenderState | 'loading'>('loading');
+  const [frameState, setState] = useState<RenderState | 'loading'>('loading');
+  // A page of blocks waits for no frame: ready from its first drawing, it is not drawn again to say
+  // so (#9038).
+  const state = view.pageType === 'blocks' ? (endedError ? 'failed' : 'ready') : frameState;
   // The Colab tells after the page opened that it can share.
   useSharing();
   // Read again when the Share dialog closes.
