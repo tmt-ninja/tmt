@@ -714,6 +714,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     margin-inline: var(--tmt-ui-header-padding-inline) var(--colab-lane);
   }
 }
+/* The room of blocks still to be drawn (#9038): it holds the space up to the next block itself. */
+.tmt-block-later + .tmt-block.tmt-block.tmt-block,
+.tmt-block-later + [data-list-owner] + .tmt-block.tmt-block.tmt-block {
+  margin-top: 0;
+}
 .structured-page-stage .tmt-block-doc-body {
   --tmt-block-gutter: var(--colab-block-inset);
 }

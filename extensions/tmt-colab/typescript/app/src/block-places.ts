@@ -1,0 +1,47 @@
+/** Where the page's own blocks stood when the page was left (#9038). */
+export interface BlockPlaces {
+  /** The blocks in page order. */
+  order: readonly string[];
+  /** From a block's top to the next one's, and its own height: what stands between two blocks
+   * belongs to the first. */
+  sizes: ReadonlyMap<string, readonly [step: number, height: number]>;
+  /** The first block in the window, and its top there. */
+  anchor?: { id: string; top: number };
+}
+
+/** The block that stands for the anchor now, and where in the window its top belongs. The anchor
+ * itself, else the next one that is still there: it takes the empty place. At the end of the page
+ * the one before it. */
+export function anchorNow(
+  { order, sizes, anchor }: BlockPlaces,
+  has: (id: string) => boolean,
+): { id: string; top: number } | undefined {
+  if (!anchor) return undefined;
+  if (has(anchor.id)) return anchor;
+  const from = order.indexOf(anchor.id);
+  const next = order.slice(from + 1).find(has);
+  if (next) return { id: next, top: Math.max(0, anchor.top) };
+  const before = order.slice(0, Math.max(0, from)).findLast(has);
+  return before ? { id: before, top: anchor.top - (sizes.get(before)?.[0] ?? 0) } : undefined;
+}
+
+/** The blocks that the window shows, and half a window more on both sides, when `at` stands `top`
+ * below the window's top. */
+export function nearBlocks(
+  ids: readonly string[],
+  step: (id: string) => number,
+  at: number,
+  top: number,
+  height: number,
+): Set<string> {
+  const near = new Set<string>();
+  for (let n = at, y = top; n < ids.length && y < height * 1.5; n++) {
+    near.add(ids[n]!);
+    y += step(ids[n]!);
+  }
+  for (let n = at - 1, y = top; n >= 0 && y > -height / 2; n--) {
+    near.add(ids[n]!);
+    y -= step(ids[n]!);
+  }
+  return near;
+}

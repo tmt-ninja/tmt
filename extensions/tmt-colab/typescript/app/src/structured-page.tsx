@@ -93,6 +93,7 @@ import {
   tableColumns,
   TEXT_TYPES,
 } from './block-model.js';
+import { LATER, useLaterBlocks, type LaterBlocks } from './later-blocks.js';
 import { PageMenu } from './page-menu.js';
 import { indentOf, listNumbers, type QuestionDraft, type QuestionEdit } from './block-ops.js';
 import { mockupStarts } from './mockup-start-queue.js';
@@ -240,6 +241,8 @@ function RecoveryNotice({
   );
 }
 export interface StructuredPageProps {
+  /** The page, for how it was left. */
+  pageId?: string;
   restored?: readonly RecoveryDraft[];
   onRestore?(draft: RecoveryDraft): void;
   onForget?(draft: RecoveryDraft): void;
@@ -566,6 +569,7 @@ interface FocusRestore {
 }
 
 type ReadingProps = Pick<StructuredPageProps, 'tree' | 'admittedBlocks'> & {
+  later: LaterBlocks['ids'];
   root: RefObject<HTMLDivElement | null>;
 };
 type ReadingAnchor = { block: HTMLElement; top: number };
@@ -574,11 +578,17 @@ type ReadingAnchor = { block: HTMLElement; top: number };
 // would already see the new positions. Local optimistic inserts are in the prior tree.
 class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | null> {
   getSnapshotBeforeUpdate(previous: ReadingProps): ReadingAnchor | null {
-    const { admittedBlocks: next, root } = this.props;
+    const { admittedBlocks: next, root, later } = this.props;
     const prior = previous.admittedBlocks;
-    if (!next || !prior || next.length <= prior.length || !root.current || !window.scrollY)
-      return null;
-    if (!next.some((record) => !record.deleted && !previous.tree.get(record.id))) return null;
+    if (!root.current || !window.scrollY) return null;
+    // Blocks whose turn came take the place of their room, which may be of another height.
+    const turned = later !== previous.later;
+    const added =
+      !!next &&
+      !!prior &&
+      next.length > prior.length &&
+      next.some((record) => !record.deleted && !previous.tree.get(record.id));
+    if (!turned && !added) return null;
     for (const block of root.current.querySelectorAll<HTMLElement>('[data-block-id]')) {
       const { top, bottom } = block.getBoundingClientRect();
       if (top >= window.innerHeight) break;
@@ -605,6 +615,7 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  */
 export function StructuredPage(props: StructuredPageProps) {
   const root = useRef<HTMLDivElement>(null);
+  const later = useLaterBlocks(root, props.tree, props.pageId, !!props.anchorBlock);
   const rootElement = useCallback(() => root.current, []);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
@@ -954,7 +965,12 @@ export function StructuredPage(props: StructuredPageProps) {
           />
         </aside>
       )}
-      <ReadingPosition root={root} tree={props.tree} admittedBlocks={props.admittedBlocks} />
+      <ReadingPosition
+        root={root}
+        tree={props.tree}
+        admittedBlocks={props.admittedBlocks}
+        later={later.ids}
+      />
       <BlockDocument
         ref={root}
         data-comment-lane=""
@@ -1068,7 +1084,7 @@ export function StructuredPage(props: StructuredPageProps) {
         )}
         {topics.length > 0 && <TopicSurfaces topics={topics} />}
         <BlockImages>
-          <Blocks tree={props.tree} parent={PAGE_PARENT} page={page} state={state} />
+          <Blocks tree={props.tree} parent={PAGE_PARENT} page={page} state={state} later={later} />
         </BlockImages>
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
           <BlockDropLine />
@@ -1335,11 +1351,14 @@ function Blocks({
   parent,
   page,
   state,
+  later,
 }: {
   tree: BlockTree;
   parent: string;
   page: BlockPage;
   state: BlockState;
+  /** On the page's own level: the blocks whose turn has not come. */
+  later?: LaterBlocks;
 }): ReactNode {
   const drag = state.drag;
   const scope = useId();
@@ -1391,7 +1410,7 @@ function Blocks({
   const waits = (id: string) => waiting?.id === id && drawn !== siblings;
   // Keep the focusable blocks keyed in one flat DOM run (#6221). ARIA ownership gives each
   // consecutive list a semantic parent without reparenting or remounting its active editor.
-  return drawn.flatMap((block) => [
+  const one = (block: BlockRecord) => [
     lists.has(block.id) && (
       <div
         key={`list-${block.id}`}
@@ -1416,7 +1435,26 @@ function Blocks({
         listLevel: indents.get(block.id),
       })}
     />,
-  ]);
+  ];
+  if (!later?.ids.size) return drawn.flatMap(one);
+  const pieces: ReactNode[] = [];
+  for (let at = 0; at < drawn.length; at++) {
+    const before = drawn[at - 1]?.id;
+    const queue: string[] = [];
+    while (at < drawn.length && later.ids.has(drawn[at]!.id)) queue.push(drawn[at++]!.id);
+    if (queue.length)
+      pieces.push(
+        <div
+          key={`later-${queue.at(-1)}`}
+          className={LATER}
+          data-run={queue.join(' ')}
+          aria-hidden="true"
+          style={{ height: later.room(queue, before) }}
+        />,
+      );
+    if (at < drawn.length) pieces.push(...one(drawn[at]!));
+  }
+  return pieces;
 }
 
 interface PageBlockProps {
