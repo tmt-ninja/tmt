@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "自我審查完以後就發出去了 (direct chat with tmt-mkt-lead, 2026-12-25, about both evaluation stories: publish them once the self-review is finished)",
+  "instruction": "東西都上去了嗎？eval這些完整了嗎？不完整的話跑完以後我覺得要更新blog (direct chat with tmt-mkt-lead, 2026-12-25: update the published story once all issues are graded)",
   "pageId": "9680c2f5-cbca-47cf-a4cf-95dee3638234",
-  "pageRevision": "v1:d6c0fe45c9998cc6044b2c03b973ce8dba97db3f84be6d10ace88b70f9259a3d",
+  "pageRevision": "v1:51e3d8aa685c3a96550f55e63766d62d9c0b3331fc8264506d1b2907a8a02859",
   "sourceSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "approvedAt": "2026-12-25T06:30:00.000Z",
-  "artifactSha256": "a2b9687d05bcfd60eb04e57ddbdcd3f0468cbe3b8d0de29c18600c9090f7df49"
+  "approvedAt": "2026-12-25T10:00:00.000Z",
+  "artifactSha256": "7c1ea4fa4633611ca8a6cfcd8d1236bc282ad56b0ab4d2b3f112e3b9d1760cdb"
 }
