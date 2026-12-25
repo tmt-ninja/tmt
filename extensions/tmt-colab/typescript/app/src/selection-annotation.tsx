@@ -1,6 +1,6 @@
 import { BrowserIconAction } from '@tmt/browser-ui/react';
 import { MessageSquarePlus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SelectionRect } from './renderer.js';
 import { text } from './strings.js';
 import type { QuoteSelector } from './thread-records.js';
@@ -53,21 +53,30 @@ export function SelectionAnnotation({
   /** Structured pages are rendered in the parent rather than an author iframe. */
   structured?: boolean;
   rectangle: SelectionRect | null;
-  inset: number;
+  /** The height the page's own bar covers. Read only while words are selected: it makes the browser
+   * lay out the whole page (#9243). */
+  inset(): number;
   open(): void;
   control: boolean;
 }) {
   const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number } | null>(
     null,
   );
+  const covered = useRef(inset);
+  covered.current = inset;
   useEffect(() => {
+    if (!rectangle) {
+      setPosition(null);
+      return;
+    }
     const size = 34;
     const place = () => {
       const frame = (structured ? host : host?.querySelector('iframe'))?.getBoundingClientRect();
-      if (!frame || !rectangle) {
+      if (!frame) {
         setPosition(null);
         return;
       }
+      const inset = covered.current();
       // A phone's bar of page tools runs along the bottom: the control stays above it.
       const bar = document.querySelector('.tmt-side-rail')?.getBoundingClientRect();
       const edge = bar && bar.top > innerHeight / 2 ? bar.top - 8 : innerHeight - 8;
@@ -118,7 +127,7 @@ export function SelectionAnnotation({
       window.removeEventListener('scroll', place);
       window.removeEventListener('resize', place);
     };
-  }, [host, structured, rectangle, inset]);
+  }, [host, structured, rectangle]);
   return (
     <div
       ref={element}

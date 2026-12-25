@@ -38,7 +38,7 @@ import {
   BrowserIconAction,
   BrowserNotice,
 } from '@tmt/browser-ui/react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { isTopic, topicMembers } from './topics.js';
 import { Copy, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
@@ -479,7 +479,12 @@ type BlockPage = Pick<
   | 'topicCodes'
   | 'uploads'
 > &
-  Pick<Pointer, 'startDrag' | 'wasDrag' | 'focus'>;
+  Pick<Pointer, 'startDrag' | 'wasDrag' | 'focus'> & {
+    /** Every block shows its comment button: a narrow page that takes comments only. */
+    commentsShown: boolean;
+    /** From one block's comment button to the next block's (1) or the one before (-1). */
+    onCommentStep(from: string, by: 1 | -1): void;
+  };
 
 /** What is on one block at a time, or on a few. A block is handed only what is on it or inside it
  * (`stateIn`), so a key, a menu or the pointer draws that block and leaves the others (#9184). */
@@ -498,7 +503,12 @@ type BlockState = Pick<
   | 'turning'
   | 'waiting'
 > &
-  Pick<Pointer, 'hovered' | 'drag'>;
+  Pick<Pointer, 'hovered' | 'drag'> & {
+    /** The block whose comment button Tab reaches: the page has one, not one for each block. */
+    commentStop?: string;
+    /** The block an arrow key takes the button from, until the next one has the focus. */
+    commentFrom?: string;
+  };
 
 function stateIn(state: BlockState, tree: BlockTree, block: string): BlockState {
   const inside = (id: string | undefined) => {
@@ -515,6 +525,8 @@ function stateIn(state: BlockState, tree: BlockTree, block: string): BlockState 
     blockMenu: on(state.blockMenu),
     // Which blocks have a link changes with the page; only an open menu asks.
     canCopyBlockLink: on(state.blockMenu) && state.canCopyBlockLink,
+    commentStop: at(state.commentStop),
+    commentFrom: at(state.commentFrom),
     drag: state.drag,
     editing: on(state.editing),
     hovered: at(state.hovered),
@@ -689,11 +701,42 @@ export function StructuredPage(props: StructuredPageProps) {
   const [hovered, setHovered] = useState<string>();
   // The last block the pointer entered: typing hides its handle, and the next move shows it again.
   const entered = useRef<string>(undefined);
+  const enter = (block: HTMLElement) => {
+    entered.current = block.dataset.blockId;
+    setHovered(entered.current);
+  };
+  // Whether the last press was a finger's: Safari's click does not tell.
+  const touched = useRef(false);
   const drop = useCallback(
     (id: string, parent: string, index: number) => props.onMove?.(id, parent, index),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.onMove],
   );
+  // The block that had the focus or a click last, else the first one. A screen reader reads on
+  // without moving the focus: its click on a block brings the button there.
+  const [stop, setStop] = useState<{ at?: string; from?: string }>({});
+  const commentStop =
+    stop.at !== undefined && props.tree.visible(stop.at)
+      ? stop.at
+      : props.tree.children(PAGE_PARENT)[0]?.id;
+  const commentStopAt = ({ target }: { target: EventTarget }) => {
+    const block = (target as Element).closest<HTMLElement>('[data-block-id]');
+    const at = block?.dataset.blockId;
+    if (at) setStop((now) => (now.at === at && !now.from ? now : { at }));
+  };
+  const onCommentStep = useCallback((from: string, by: 1 | -1) => {
+    const blocks = [
+      ...(root.current?.querySelectorAll<HTMLElement>(
+        '[data-block-id]:not([data-deleted-draft])',
+      ) ?? []),
+    ];
+    const next = blocks[blocks.findIndex((block) => block.dataset.blockId === from) + by];
+    if (!next) return;
+    // The button it comes from goes only once the next one has the focus: with the focus nowhere,
+    // a selected block would take it.
+    flushSync(() => setStop({ at: next.dataset.blockId, from }));
+    next.querySelector<HTMLElement>(':scope > .structured-comment-action button')?.focus();
+  }, []);
   const { drag, start, wasDrag } = useBlockDrag(props.tree, () => root.current, drop);
   const range = useBlockRange(rootElement, props.onSelectRange, props.onMarkLetters, focusWaiting);
   // A block selected on purpose from its own handle (the ⋯ menu's items keep focus on the handle)
@@ -788,7 +831,8 @@ export function StructuredPage(props: StructuredPageProps) {
     props.onCloseBlockMenu?.();
     props.onAnnotateBlock(record.text?.trim() || undefined, node, true);
   };
-  const narrow = useNarrow();
+  const narrow = useNarrow(NARROW);
+  const commentsShown = useNarrow(COMMENTS_SHOWN) && !!props.readonly;
   const pageKey = (event: KeyboardEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest('[data-deleted-draft]')) return;
     // The input method's own key, also the one that starts a composition.
@@ -849,11 +893,13 @@ export function StructuredPage(props: StructuredPageProps) {
         (typeof BLOCK_HANDLERS)[number]
       >),
       blockPageHref: props.blockPageHref,
+      commentsShown,
       drafts: props.drafts,
       focus,
       guest: props.guest,
       hasEarlier: props.hasEarlier,
       mountMockup: props.mountMockup,
+      onCommentStep,
       readonly: props.readonly,
       recoveryHeld: props.recoveryHeld,
       references: props.references,
@@ -868,6 +914,8 @@ export function StructuredPage(props: StructuredPageProps) {
     authoring: props.authoring,
     blockMenu: props.blockMenu,
     canCopyBlockLink: props.canCopyBlockLink,
+    commentStop,
+    commentFrom: stop.from,
     drag,
     editing: props.editing,
     hovered,
@@ -934,17 +982,35 @@ export function StructuredPage(props: StructuredPageProps) {
         onCopy={pageClipboard}
         onCut={pageClipboard}
         onPaste={pageClipboard}
+        // A press moves the focus before it is let go. Drawing then would bring what the pointer
+        // shows, such as the block's handle, between the two and take the click: `onClick` tells
+        // where the press was.
+        onFocus={(event) => {
+          if (!event.currentTarget.matches(':active')) commentStopAt(event);
+        }}
+        onPointerDownCapture={(event) => {
+          touched.current = event.pointerType === 'touch';
+        }}
+        onClick={(event) => {
+          commentStopAt(event);
+          const block = (event.target as Element).closest<HTMLElement>('[data-block-id]');
+          if (touched.current && block) enter(block);
+        }}
         // The handle follows the last block the pointer entered and stays when the pointer leaves
         // it (toward the handle, or into the space between blocks); only entering another block
         // moves it (#6283). Going back out from a nested block to its parent enters nothing.
+        // A finger enters a block as it presses: the handle then waits for the click, or it would
+        // come up under the finger and take the tap from the control there (#9335).
         onPointerOver={(event) => {
+          if (event.pointerType === 'touch') return;
           const block = (event.target as Element).closest<HTMLElement>('[data-block-id]');
           const from = event.relatedTarget;
           if (!block || (from instanceof Node && block.contains(from))) return;
-          entered.current = block.dataset.blockId;
-          setHovered(entered.current);
+          enter(block);
         }}
-        onPointerMove={() => setHovered((now) => now ?? entered.current)}
+        onPointerMove={(event) => {
+          if (event.pointerType !== 'touch') setHovered((now) => now ?? entered.current);
+        }}
         // A finger leaves the page with every tap: the handle stays on the block it tapped, so a
         // phone reaches the block menu too.
         onPointerLeave={(event) => {
@@ -1532,12 +1598,17 @@ const PageBlock = memo(function PageBlock({
       }}
     >
       <CommentMarkers block={block.id} onOpen={rest.onOpenAnnotation} />
-      {!rest.drafts?.has(block.id) && (
-        <BlockCommentAction
-          shown={!drag && pointer.hovered === block.id}
-          activate={() => rest.onAction?.('comment', block.id)}
-        />
-      )}
+      {!rest.drafts?.has(block.id) &&
+        (rest.commentsShown ||
+          rest.commentStop === block.id ||
+          rest.commentFrom === block.id ||
+          (!drag && pointer.hovered === block.id)) && (
+          <BlockCommentAction
+            shown={!drag && pointer.hovered === block.id}
+            activate={() => rest.onAction?.('comment', block.id)}
+            onStep={(by) => rest.onCommentStep(block.id, by)}
+          />
+        )}
       {!rest.readonly &&
         !rest.drafts?.has(block.id) &&
         !drag &&
@@ -1675,7 +1746,17 @@ function CommentMarkers({ block, onOpen }: { block: string; onOpen?(id: string):
   );
 }
 
-function BlockCommentAction({ shown, activate }: { shown: boolean; activate(): void }) {
+/** Comments on the whole block. It is there while the pointer is on the block, and where Tab reaches
+ * it: a button for each block of a long page made every drawing of the page slow (#9243). */
+function BlockCommentAction({
+  shown,
+  activate,
+  onStep,
+}: {
+  shown: boolean;
+  activate(): void;
+  onStep(by: 1 | -1): void;
+}) {
   const offered = usePageFact('annotatable');
   const tooltipHost = useContext(CommentTooltipHost);
   if (!offered || !tooltipHost) return null;
@@ -1688,6 +1769,13 @@ function BlockCommentAction({ shown, activate }: { shown: boolean; activate(): v
         tooltipHost={tooltipHost}
         icon={<MessageSquare aria-hidden="true" />}
         variant="text"
+        ariaKeyShortcuts="ArrowUp ArrowDown"
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          event.stopPropagation();
+          onStep(event.key === 'ArrowDown' ? 1 : -1);
+        }}
         onActivate={(event) => {
           if (event.isTrusted) activate();
         }}
@@ -1748,17 +1836,19 @@ function clickedAt(
 
 /** The page's phone width, where its blocks have no gutter (the stage's 8px inset). */
 const NARROW = '(max-width: 640px)';
-function useNarrow(): boolean {
+/** Where a page that takes comments only shows the button of every block (style.css). */
+const COMMENTS_SHOWN = '(max-width: 900px)';
+function useNarrow(width: string): boolean {
   const [narrow, setNarrow] = useState(
-    () => typeof matchMedia === 'function' && matchMedia(NARROW).matches,
+    () => typeof matchMedia === 'function' && matchMedia(width).matches,
   );
   useEffect(() => {
     if (typeof matchMedia !== 'function') return;
-    const query = matchMedia(NARROW);
+    const query = matchMedia(width);
     const change = () => setNarrow(query.matches);
     query.addEventListener('change', change);
     return () => query.removeEventListener('change', change);
-  }, []);
+  }, [width]);
   return narrow;
 }
 
