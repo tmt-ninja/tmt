@@ -303,6 +303,24 @@ test.describe('guest page', () => {
     await expect(block(page, TODO).getByRole('checkbox')).toBeChecked();
   });
 
+  test('the last letters go out at once when the tab closes', async ({ page }) => {
+    await page.clock.install();
+    await guest(page);
+    await block(page, INTRO).getByText('The new sign-up flow').click();
+    await page.keyboard.press('End');
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const text = () => page.evaluate((id) => window.guestPage.text(id), INTRO);
+    await page.keyboard.type(' Than');
+    await page.clock.runFor(1000);
+    expect(await text()).toContain(' Than');
+    await page.keyboard.type('ks.');
+    expect(await text()).not.toContain('Thanks.');
+    await page.evaluate(() => dispatchEvent(new Event('pagehide')));
+    // Less than the rest that typing waits for.
+    await page.clock.runFor(150);
+    expect(await text()).toContain('Thanks.');
+  });
+
   test('offers only moving for a block with HTML, and says so for a key', async ({ page }) => {
     await guest(page, 'html');
     for (const id of [HTML, CARD]) {
