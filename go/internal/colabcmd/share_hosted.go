@@ -235,7 +235,12 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 			}
 		}
 		return c.say(object{"workspace": w.Name, "host": site.Host, "worker": site.Worker(), "door": sizes[0], "upload": sizes[1], "sent": false},
-			"Checked, and nothing was sent or made.\nStep 1 would put an empty Worker, %s, at https://%s, with %s. It refuses everybody until you have closed the address with Cloudflare Access.\nStep 2 would put the share service in its place, with %s, and only after that was proven.\nNothing else of the domain changes. Logs, traces, and the workers.dev, version and preview addresses are off. Only this computer gets the key for it.", site.Worker(), site.Host, sizes[0], sizes[1])
+			"Checked, and nothing was sent or made.\nStep 1 would put an empty Worker, %s, at https://%s, with %s. It refuses everybody until you have closed the address with Cloudflare Access.\nStep 2 would put the share service in its place, with %s, and only after that was proven.\nNothing else of the domain changes. Logs, traces, and the workers.dev, version and preview addresses are off. Only this computer gets the key for it.\n%s", site.Worker(), site.Host, sizes[0], sizes[1], spendingLimits)
+	}
+	if w.Unmade {
+		if err = c.spending(site); err != nil {
+			return err
+		}
 	}
 	if site.Door {
 		return c.doorHosted(ctx, tool, w, fresh, dir)
@@ -277,6 +282,24 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 	}
 	return c.say(object{"workspace": w.Name, "host": site.Host, "state": hostedState(shares.Workspace{Closed: w.Closed})},
 		"The share service runs at https://%s and took its key, which is kept on this computer only. Share a page there with tmt colab share start PAGE --workspace %s. In an emergency, tmt colab share hosted close %s shuts it down.", site.Host, w.Name, w.Name)
+}
+
+const spendingLimits = "On a paid Workers plan, nothing stops the cost at the end of what the plan includes. Set two spending limits first, one for Workers and one for Durable Objects: in Cloudflare's dashboard under Billing, Spend Management. Each counts for the whole account. The service keeps its own daily limits on any plan."
+
+// spending asks before anything is put there, until the service was made.
+func (c *command) spending(site sharehost.Site) error {
+	what := "the share service"
+	if site.Door {
+		what = "an empty Worker"
+	}
+	if c.ask == nil {
+		return says(errConfirm, "Nothing was put at https://%s: this asks about the spending limits first. Run the command in a terminal, without --json.", site.Host)
+	}
+	yes, err := c.ask(fmt.Sprintf("This puts %s at https://%s, in your Cloudflare account.\n%s\nTMT cannot see whether they are set. Are both on, or is the account on the Free plan? [y/N] ", what, site.Host, spendingLimits))
+	if err == nil && !yes {
+		err = says(errConfirm, "Nothing was put at https://%s. Set both spending limits, then run the command again.", site.Host)
+	}
+	return err
 }
 
 // doorHosted puts the empty Worker there, and says how a person closes its address.
@@ -374,7 +397,6 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 Check these yourself before you go on:
 - In a private window, https://%[1]s/signed-in asks for a sign-in, and another account of yours is refused.
 - In the dashboard, under the Worker's Domains & Routes, only this address is on: no workers.dev, version or preview address.
-- On a paid Workers plan the day's limit of the Free plan does not stop it. Set the spending limits for Workers and Durable Objects first.
 - In the Worker's metrics, see whether the refused requests are counted.
 Then run its tmt colab share hosted deploy command again, which puts the share service there.`, w.Host())
 }

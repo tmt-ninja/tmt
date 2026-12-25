@@ -292,6 +292,50 @@ func TestNothingOfOursIsThereBeforeTheAddressIsProvenClosed(t *testing.T) {
 	}
 }
 
+func TestNothingIsPutThereBeforeTheSpendingLimitsAreConfirmed(t *testing.T) {
+	c, s, run := hostedTest(t)
+	args := []string{"deploy", "trial", "--host", trialHost}
+	if text, err := run(append(slices.Clone(args), "--dry-run")...); err != nil || !strings.Contains(text, spendingLimits) {
+		t.Fatalf("the dry run: %v %s", err, text)
+	}
+	yes := c.ask
+	asked := ""
+	refused := func(what string) {
+		t.Helper()
+		door, hash := s.door, s.hash
+		c.ask = func(question string) (bool, error) {
+			asked = question
+			return !strings.Contains(question, spendingLimits), nil
+		}
+		if text, err := run(args...); err == nil || !strings.HasPrefix(text, "Nothing was put at") || !strings.Contains(asked, what) || s.door != door || s.hash != hash {
+			t.Fatalf("%s after a no: %v %s %q", what, err, text, asked)
+		}
+		// The tool is known by now, so this is the only question.
+		c.ask = nil
+		if text, err := run(args...); err == nil || !strings.Contains(text, "Run the command in a terminal") || s.door != door || s.hash != hash {
+			t.Fatalf("%s with nobody to ask: %v %s", what, err, text)
+		}
+		c.ask = yes
+	}
+	refused("an empty Worker")
+	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 || s.exists {
+		t.Fatalf("something is there: %v %v", list, err)
+	}
+	if text, err := run(args...); err != nil {
+		t.Fatalf("%v %s", err, text)
+	}
+	types(t, c, signIn...)
+	if text, err := run("access", "trial"); err != nil {
+		t.Fatalf("%v %s", err, text)
+	}
+	refused("the share service")
+	made(t, c, run)
+	c.ask = func(question string) (bool, error) { t.Errorf("an update asked: %s", question); return false, nil }
+	if text, err := run("deploy", "trial"); err != nil {
+		t.Fatalf("an update: %v %s", err, text)
+	}
+}
+
 func TestAHostedServiceIsMadeShutOpenedAndDeleted(t *testing.T) {
 	c, s, run := hostedTest(t)
 	must := func(want string, args ...string) {
