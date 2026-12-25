@@ -3,20 +3,28 @@ import { Eye, FileText, Lock, Pin, Users } from 'lucide-react';
 import { PageListProjectChip, PageListStageChip } from './page-list.js';
 import { DataTable, type DataTableColumn, type DataTableProps } from './data-table.js';
 
+// Build expensive cells only when the table draws them. Inspecting a row (for example
+// React's development prop comparison) must not construct offscreen elements.
+type PageListCell = ReactNode | (() => ReactNode);
+
+function renderCell(cell: PageListCell) {
+  return typeof cell === 'function' ? cell() : cell;
+}
+
 /** Presentation data only. The host owns page state, links, selection and actions. */
 export interface PageListRow {
   id: string;
   name: string;
-  title: ReactNode;
+  title: PageListCell;
   projects: readonly string[];
-  projectPicker?: ReactNode;
+  projectPicker?: PageListCell;
   onProjectFilter?: (name: string) => void;
   activeProjects?: readonly string[];
   stage?: { id: string; label: string };
   /** The Progress cell, such as the page's to-do bar; without it the cell shows a dash. */
-  progress?: ReactNode;
+  progress?: PageListCell;
   /** A second line under the title, such as work fields, that never moves the other cells. */
-  details?: ReactNode;
+  details?: PageListCell;
   /** How many of the page's questions wait on the reader; none shows a dash. */
   waiting?: number;
   subpages?: { done: number; total: number };
@@ -55,9 +63,9 @@ const columns: DataTableColumn<PageListRow>[] = [
     ideal: 320,
     sortable: true,
     text: (page) => page.name,
-    cell: (page) => page.title,
+    cell: (page) => renderCell(page.title),
     lead: (page) => (page.pinned ? <Pin aria-label="Pinned" /> : <FileText aria-hidden="true" />),
-    sub: (page) => page.details,
+    sub: (page) => renderCell(page.details),
   },
   {
     id: 'project',
@@ -68,7 +76,7 @@ const columns: DataTableColumn<PageListRow>[] = [
     fit: true,
     maxChips: 1,
     phone: 'meta',
-    cell: (page) => page.projectPicker,
+    cell: (page) => renderCell(page.projectPicker),
     chips: (page) =>
       page.projects.map((name) => ({
         key: name,
@@ -98,7 +106,7 @@ const columns: DataTableColumn<PageListRow>[] = [
     max: 184,
     fit: true,
     phone: 'meta',
-    cell: (page) => page.progress ?? <NoValue label="No to-dos" />,
+    cell: (page) => renderCell(page.progress) ?? <NoValue label="No to-dos" />,
   },
   {
     id: 'waiting',

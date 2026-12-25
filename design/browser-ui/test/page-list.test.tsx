@@ -87,6 +87,32 @@ it('renders the five page-list columns, with stage, author and access left to th
   expect(html).toContain('class="tmt-data-table tmt-page-list-table"');
 });
 
+it('builds cells only for the rows the window draws', () => {
+  const drawn = new Set<string>();
+  const rows = Array.from({ length: 200 }, (_, index) => ({
+    ...listRow,
+    id: String(index),
+    title() {
+      drawn.add(String(index));
+      return listRow.title;
+    },
+    projectPicker: () => <button>Choose a project</button>,
+    progress: () => listRow.progress,
+    details: () => listRow.details,
+  }));
+  const html = renderToStaticMarkup(
+    <UiTheme>
+      <PageListTable rows={rows} windowed={{ estimate: 43 }} />
+    </UiTheme>,
+  );
+  expect(html).toContain('Choose a project');
+  expect(html).toContain('7/11');
+  expect(html).toContain('3 of 5 sub-pages done');
+  expect(drawn.has('0')).toBe(true);
+  expect(drawn.has('199')).toBe(false);
+  expect([...drawn]).toEqual([...html.matchAll(/data-page-id="(\d+)"/g)].map((match) => match[1]));
+});
+
 it('shows a dash with a spoken word where a page has no to-dos or nothing waiting', () => {
   const html = renderToStaticMarkup(
     <UiTheme>

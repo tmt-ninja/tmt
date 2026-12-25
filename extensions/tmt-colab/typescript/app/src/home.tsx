@@ -974,7 +974,7 @@ export function Home() {
                 return {
                   id: page.id,
                   name,
-                  get title() {
+                  title() {
                     return (
                       <span className="tmt-ui-list-title tmt-data-table-text">
                         {page.summary?.icon && (
@@ -995,7 +995,7 @@ export function Home() {
                     ? (project: string) => replaceDraft(toggleProject(edit, project))
                     : undefined,
                   // Only a drawn cell needs a choice for each project in the space.
-                  get projectPicker() {
+                  projectPicker() {
                     if (!port) return undefined;
                     const projectNamesForPage = new Set(page.projects ?? []);
                     return (
@@ -1047,7 +1047,7 @@ export function Home() {
                             ? { id: stage, label: t.stageNames[stage] }
                             : undefined,
                   // Sub-pages done, else to-dos done (#6997), as one bar in its column (#7113).
-                  get progress() {
+                  progress() {
                     return (
                       progress && (
                         <span className="page-list-todos">
@@ -1067,7 +1067,7 @@ export function Home() {
                     );
                   },
                   waiting: page.summary?.needsYou,
-                  get details() {
+                  details() {
                     return <WorkFieldDetails fields={page.summary?.fields} />;
                   },
                   updated: updated.label,
