@@ -368,20 +368,21 @@ test('a jump right after the page comes ends where it ends on the whole page', a
     await test.step('a caret far from the window', async () => {
       // A paragraph of its own words, so that no jump target changes.
       const far = 21;
-      await block(far).click();
-      await page.evaluate(() => scrollTo({ top: 1e6, behavior: 'instant' }));
-      const left = await top(plan.ids.length - 1);
-      await press(notes);
-      await whole(notes);
-      await press(plan);
-      await whole(plan);
       const typing = () =>
         page.evaluate(
           () =>
             (document.activeElement as HTMLElement | null)?.isContentEditable === true &&
             document.activeElement!.closest<HTMLElement>('[data-block-id]')?.dataset.blockId,
         );
-      await expect.poll(typing).toBe(plan.ids[far]);
+      await block(far).click({ position: { x: 60, y: 14 } });
+      await expect.poll(typing, 'typing before').toBe(plan.ids[far]);
+      await page.evaluate(() => scrollTo({ top: 1e6, behavior: 'instant' }));
+      const left = await top(plan.ids.length - 1);
+      await press(notes);
+      await whole(notes);
+      await press(plan);
+      await whole(plan);
+      await expect.poll(typing, 'typing again').toBe(plan.ids[far]);
       expect(Math.abs((await top(plan.ids.length - 1)) - left)).toBeLessThanOrEqual(1);
       await page.keyboard.press('Escape');
     });
