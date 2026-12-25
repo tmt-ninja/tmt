@@ -86,8 +86,8 @@ tmt colab block batch PAGE --file ops.json --json                      # many op
 ```
 
 Every command is a granular edit that merges with what others change at the same time, so none needs
-a revision. A batch refused because the page moved before its commit is prepared again, up to 3 more
-times; `COLAB_STALE_BASE` after the last attempt means the page kept moving, so run it again. Block IDs are generated; `--id` picks one.
+a revision. A batch or a lock that another save came before is tried again for 20 seconds;
+`COLAB_STALE_BASE` after that means the page kept moving, so run it again. Batches made at one moment can share a `revision`. Block IDs are generated; `--id` picks one.
 Nothing goes in a block's text as HTML. Write inline Markdown instead: every command that writes text
 (insert, replace, set, a table cell, each batch op) turns it into marks and removes the delimiters.
 

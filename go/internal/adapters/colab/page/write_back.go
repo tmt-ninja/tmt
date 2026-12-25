@@ -32,6 +32,24 @@ type Pages struct {
 
 	mu    sync.Mutex
 	moves map[string][]string
+	last  map[string]*colabstore.Outcome
+}
+
+// LastWritten is the outcome of the page's last write-back since the serve
+// started, or nil.
+func (p *Pages) LastWritten(page string) *colabstore.Outcome {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.last[page]
+}
+
+func (p *Pages) written(page string, out *colabstore.Outcome) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.last == nil {
+		p.last = map[string]*colabstore.Outcome{}
+	}
+	p.last[page] = out
 }
 
 // moved notes that only a write-back or combining lies between two revisions
@@ -172,6 +190,7 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 		switch {
 		case out.Status == "committed":
 			o.Pages.moved(page, v.Revision, out.Revision)
+			o.Pages.written(page, &out)
 			return content, nil
 		case out.Code == "COLAB_STALE_BASE":
 			return "", errMoved

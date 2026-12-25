@@ -22,6 +22,14 @@ func (g *Together[T]) Do(v *T, work func([]*T)) {
 		delete(g.done, v)
 		return
 	}
+	all := g.Take()
+	delete(g.done, v)
+	work(all)
+}
+
+// Take gives work, while it runs, the callers that have come since it began.
+// It has to serve them too.
+func (g *Together[T]) Take() []*T {
 	g.queue.Lock()
 	all := g.waiting
 	g.waiting = nil
@@ -29,10 +37,15 @@ func (g *Together[T]) Do(v *T, work func([]*T)) {
 	if g.done == nil {
 		g.done = map[*T]bool{}
 	}
-	for _, other := range all {
-		if other != v {
-			g.done[other] = true
-		}
+	for _, v := range all {
+		g.done[v] = true
 	}
-	work(all)
+	return all
+}
+
+// Waiting counts the callers whose work has not begun.
+func (g *Together[T]) Waiting() int {
+	g.queue.Lock()
+	defer g.queue.Unlock()
+	return len(g.waiting)
 }

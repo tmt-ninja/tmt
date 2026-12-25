@@ -699,9 +699,9 @@ group and socket after stop.
 
 ## Admission and lock order
 
-- The serve router treats registration, session, pages, management, the reserved page-publish and
+- The serve router treats registration, session, pages, management, the reserved page-publish, page-edit, page-lock,
   page-compact and device-events routes and the reader challenge/session routes specially. The root-local
-  management, page-publish and page-compact routes deny any request carrying a forwarded
+  management, page-publish, page-edit, page-lock and page-compact routes deny any request carrying a forwarded
   `tmt-device-context` or device-event header (`local_denied`), and Remote refuses to
   forward the reserved `/.tmt/` subtree from browsers.
 - **Lock order: the sync lock before the `Registration` mutex**.

@@ -1,9 +1,7 @@
 package colabcmd
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -75,60 +73,14 @@ func errUnnamed() error {
 	return fmt.Errorf("%w: TMT cannot tell which agent runs this command, so nobody could be named on the page. Add --as NAME with your TMT identity to this command and to the block lock before it, or run it in the agent's own pane.", errNoHolder)
 }
 
-func parentOf(blocks object, id string) string {
-	block, _ := blocks[id].(object)
-	parent, _ := block["parent"].(string)
-	return parent
-}
-
-// covers reports whether a lock on ids holds block: the block itself or one it is in.
-func covers(blocks object, ids map[string]bool, block string) bool {
-	for range len(blocks) + 1 {
-		if ids[block] {
-			return true
-		}
-		if block = parentOf(blocks, block); block == "" || block == rootBlock {
-			return false
-		}
-	}
-	return false
-}
-
-func targetBlocks(target object) map[string]bool {
-	ids := map[string]bool{}
-	named, _ := target["blocks"].([]any)
-	for _, raw := range named {
-		id, _ := raw.(string)
-		ids[id] = true
-	}
-	return ids
-}
-
-// siblings lists the blocks drawn in one container, in page order.
-func siblings(blocks object, parent string) []string {
-	ids := []string{}
-	for id, raw := range blocks {
-		block, _ := raw.(object)
-		if block["parent"] == parent && block["deleted"] == nil && block["type"] != "row" {
-			ids = append(ids, id)
-		}
-	}
-	slices.SortFunc(ids, func(a, b string) int {
-		x, _ := blocks[a].(object)["pos"].(string)
-		y, _ := blocks[b].(object)["pos"].(string)
-		return cmp.Or(cmp.Compare(x, y), cmp.Compare(a, b))
-	})
-	return ids
-}
-
 // places counts the runs of neighbours in ids, without blocks inside another
 // locked block. The page may draw runs that are close together as one region.
 func places(blocks object, ids map[string]bool) int {
 	parents := map[string]bool{}
 	count := 0
 	for id := range ids {
-		parent := parentOf(blocks, id)
-		if covers(blocks, ids, parent) {
+		parent := pageops.ParentOf(blocks, id)
+		if pageops.Covers(blocks, ids, parent) {
 			continue
 		}
 		if block, _ := blocks[id].(object); block["deleted"] != nil || block["type"] == "row" {
@@ -139,7 +91,7 @@ func places(blocks object, ids map[string]bool) int {
 	}
 	for parent := range parents {
 		before := false
-		for _, id := range siblings(blocks, parent) {
+		for _, id := range pageops.Siblings(blocks, parent) {
 			if ids[id] && !before {
 				count++
 			}
@@ -147,57 +99,6 @@ func places(blocks object, ids map[string]bool) int {
 		}
 	}
 	return count
-}
-
-// lockedFor lists the blocks an op needs a lock on, before the batch itself
-// adds any: those it names, and for an insert the one it goes next to.
-func lockedFor(blocks object, ops []any, attachments object) []string {
-	needed := []string{}
-	added := map[string]bool{}
-	need := func(id string) {
-		if id != "" && id != rootBlock && !added[id] && blocks[id] != nil && !slices.Contains(needed, id) {
-			needed = append(needed, id)
-		}
-	}
-	for _, raw := range ops {
-		op, _ := raw.(object)
-		id, _ := op["id"].(string)
-		if op["op"] != "insert" {
-			need(id)
-			if op["op"] != "move" {
-				continue
-			}
-		}
-		parent, _ := op["parent"].(string)
-		after, placed := op["after"]
-		switch near, _ := after.(string); {
-		case near != "":
-			need(near)
-		case parent != "" && parent != rootBlock:
-			need(parent)
-		case op["op"] == "insert":
-			if top := siblings(blocks, rootBlock); len(top) > 0 {
-				if placed {
-					need(top[0])
-				} else {
-					need(top[len(top)-1])
-				}
-			}
-		}
-		if op["op"] == "insert" {
-			added[id] = true
-		}
-	}
-	removed, _ := attachments["remove"].([]any)
-	for _, raw := range removed {
-		file, _ := raw.(string)
-		for id, block := range blocks {
-			if text, err := json.Marshal(block); err == nil && file != "" && strings.Contains(string(text), file) {
-				need(id)
-			}
-		}
-	}
-	return needed
 }
 
 // requireBlockLock refuses an agent's change to a block it has not locked. It
@@ -210,26 +111,8 @@ func requireBlockLock(v *page.View, id string, who blockCaller, ops []any, attac
 		return nil, errUnnamed()
 	}
 	blocks, _ := v.Content["blocks"].(object)
-	held := map[string]bool{}
-	release := []string{}
-	whole := false
-	for _, lock := range v.EditLocks() {
-		if lock["released"] == true || lockHolder(lock) != who.id {
-			continue
-		}
-		release = append(release, lock["lockId"].(string))
-		target := lock["target"].(object)
-		whole = whole || target["whole"] == true
-		for block := range targetBlocks(target) {
-			held[block] = true
-		}
-	}
-	missing := false
-	needed := lockedFor(blocks, ops, attachments)
-	for _, block := range needed {
-		missing = missing || !whole && !covers(blocks, held, block)
-	}
-	if !missing {
+	release, needed, held := pageops.Locked(v.EditLocks(), who.id, blocks, ops, attachments)
+	if held {
 		return release, nil
 	}
 	// A new lock replaces the old one, so the command names every block.
@@ -256,7 +139,7 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 		who.id, who.name = named, *label
 	}
 	var count, frames int
-	result, err := c.publishLocks(ctx, id, func(v *page.View, local string) (lockChange, error) {
+	choose := func(v *page.View, local string) (lockChange, error) {
 		blocks, ok := v.Content["blocks"].(object)
 		if !ok {
 			return lockChange{}, errNotStructured
@@ -284,7 +167,13 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 		}
 		release, e := c.goneLocks(ctx, v, local, who.id)
 		return lockChange{holder: object{"id": who.id, "name": who.name}, target: object{"blocks": named}, release: release}, e
-	})
+	}
+	result, err := c.askForLock(ctx, id, who, choose)
+	if err == nil && result == nil {
+		var made lockResult
+		made, err = c.publishLocks(ctx, id, choose)
+		result = &made
+	}
 	if err != nil {
 		return err
 	}
@@ -301,22 +190,59 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 	return err
 }
 
+// askForLock lets the running serve make the lock together with those of other
+// agents that wait. It returns nil when the command has to make it.
+func (c *command) askForLock(ctx context.Context, id string, who blockCaller, choose func(*page.View, string) (lockChange, error)) (*lockResult, error) {
+	for range 3 {
+		if !serve.Answers(c.root) {
+			return nil, nil
+		}
+		ask := serve.CommandLock{Page: id, Holder: who.id, Name: who.name}
+		if err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+			v, err := o.Read(ctx, id)
+			if err != nil {
+				return err
+			}
+			local, seed, err := o.Store.LocalWriter(ctx, o.Key)
+			clear(seed[:])
+			if err != nil {
+				return err
+			}
+			change, err := choose(v, local)
+			if err != nil {
+				return err
+			}
+			for _, block := range change.target["blocks"].([]any) {
+				ask.Blocks = append(ask.Blocks, block.(string))
+			}
+			ask.Release = change.release
+			for _, lock := range v.EditLocks() {
+				if lock["released"] == false && lockHolder(lock) != who.id {
+					ask.Seen = append(ask.Seen, lock["lockId"].(string))
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		made, err := serve.LockBlocks(ctx, c.root, ask)
+		if err != nil {
+			return nil, err
+		}
+		if made != nil {
+			return &lockResult{Page: id, Changed: true, Revision: made.Revision, Locks: []object{{"lockId": made.Lock, "released": false}}}, nil
+		}
+	}
+	return nil, nil
+}
+
 // othersHold refuses blocks that another live agent has locked.
 func (c *command) othersHold(ctx context.Context, v *page.View, local, id, caller string, blocks object, ids map[string]bool) error {
 	for _, lock := range c.visibleLocks(ctx, v, local) {
 		if lockHolder(lock) == caller {
 			continue
 		}
-		target := lock["target"].(object)
-		theirs := targetBlocks(target)
-		clash := target["whole"] == true
-		for block := range ids {
-			clash = clash || covers(blocks, theirs, block)
-		}
-		for block := range theirs {
-			clash = clash || covers(blocks, ids, block)
-		}
-		if clash {
+		if pageops.Clash(blocks, lock, ids) {
 			return fmt.Errorf("%w: %s is changing these blocks. Wait for it to finish or change other blocks; if it is gone, run tmt colab block unlock %s %s --stale.", errRegionLocked, lock["holder"].(object)["name"], id, lock["lockId"])
 		}
 	}

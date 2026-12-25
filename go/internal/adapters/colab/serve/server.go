@@ -46,36 +46,39 @@ type Server struct {
 	identity    os.FileInfo
 	door        string
 	edits       pageLocks
-	writer      writeLock
-	links       map[string]workLinks // guarded by writer
-	managed     managedReplies
-	hub         broadcastLock
-	peers       map[*peer]bool
-	guests      map[*guestPeer]bool // under hub; nil unless this serve is a hub
-	guestGone   chan struct{}       // a removal that Remote has to hear of
-	files       FileStore           // a share service's files; nil in any other serve
-	readers     readerSessions
-	attach      attachSlots
-	tunnels     sync.WaitGroup
-	gate        sync.Mutex
-	draining    bool
-	admitted    sync.WaitGroup
-	pending     map[string]pendingSave
-	closed      chan struct{}
-	closing     sync.Once
-	doorCleanup func() error
-	diagnostic  *extserve.ErrorRecord
-	record      *os.File
-	shutdown    bool
-	holds       chan struct{}
-	typed       typedPages
-	switched    pageSwitch
-	sharing     pageLocks
-	shareWork   shareWork
-	filesWithin time.Duration // of one stop, see filesHome
-	shareAnswer time.Duration // how long a request waits for shareWork
-	rekeyDue    chan struct{}
-	endedDue    chan struct{}
+	// commandEdits holds a *commandTurn for each page that commands change.
+	commandEdits sync.Map
+	commandLocks sync.Map // *lockTurn
+	writer       writeLock
+	links        map[string]workLinks // guarded by writer
+	managed      managedReplies
+	hub          broadcastLock
+	peers        map[*peer]bool
+	guests       map[*guestPeer]bool // under hub; nil unless this serve is a hub
+	guestGone    chan struct{}       // a removal that Remote has to hear of
+	files        FileStore           // a share service's files; nil in any other serve
+	readers      readerSessions
+	attach       attachSlots
+	tunnels      sync.WaitGroup
+	gate         sync.Mutex
+	draining     bool
+	admitted     sync.WaitGroup
+	pending      map[string]pendingSave
+	closed       chan struct{}
+	closing      sync.Once
+	doorCleanup  func() error
+	diagnostic   *extserve.ErrorRecord
+	record       *os.File
+	shutdown     bool
+	holds        chan struct{}
+	typed        typedPages
+	switched     pageSwitch
+	sharing      pageLocks
+	shareWork    shareWork
+	filesWithin  time.Duration // of one stop, see filesHome
+	shareAnswer  time.Duration // how long a request waits for shareWork
+	rekeyDue     chan struct{}
+	endedDue     chan struct{}
 }
 
 func (s *Server) Space() string { return s.owner.Key.SpaceID() }
@@ -285,8 +288,8 @@ func (s *Server) Discard() error { s.Stop(); return s.release() }
 
 func (s *Server) Run(ctx context.Context, door string) error {
 	s.door = door
-	listener := limitedListener{s.listener, make(chan struct{}, 16)}
-	server := &http.Server{ConnState: listener.state, Handler: s, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 65 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
+	listener := limitedListener{s.listener, make(chan struct{}, 32), make(chan struct{}, 64)}
+	server := &http.Server{ConnState: listener.state, ConnContext: markRefused, Handler: refuseFull(s), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 65 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
 	server.SetKeepAlivesEnabled(false)
 	cancel := context.AfterFunc(ctx, s.Stop)
 	join := s.watchRelease(ctx)

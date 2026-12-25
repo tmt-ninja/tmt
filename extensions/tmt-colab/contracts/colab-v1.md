@@ -8395,7 +8395,31 @@ receipt carries `historyReclaimedAtMs`, and human output says the history was di
 Ordinary writes omit this field. Offline, the native writer runs the same preparation and
 transaction under the lifecycle lock. Running serve owns and serializes the live path.
 
-Serving writes use POST `/.tmt/colab/local/page-publish` with the version-2 write DTO
+**Block batches of commands.** With the page store on, a command without `--expected-revision` hands its
+batch to the running serve: POST `/.tmt/colab/local/page-edit`
+`{version:1,pageId,ops,agent?,holder?,needsLock?}`. The commands that wait for one page, and
+those that come while the first are stored, take one turn under the write lock. Each batch is checked, by itself and in the order they came, against the page and the edit
+locks as they are then, and is stored by the page's owner under the agent's name. Then one write-back
+signs them all, one publication releases the locks that these batches used, and each command gets its own
+answer: `{taken:true,outcome,receipt,release?,released?}`. The outcome is that of the write-back, so receipts of one
+turn share `revision`, `streamId`, `seq`, `count` and `envelopeHash`; `operationId`, `ops`, `blockIds` and
+`droppedHunks` are each command's own. `revision` is the page's after the turn, and a next command can expect it.
+`{taken:false}`, and any other status, says that nothing was done: the batch does not fit, a lock is missing, or the
+page is not in the page store. The command then prepares it itself, as below and as beside an older serve,
+and says there why it is refused. `unsigned:true` says that the change is stored and not written back
+yet; the serve tries that again. A command whose serve stops before it answers says `COLAB_OUTCOME_UNKNOWN`: the change
+may be on the page. The route has the admission of `page-publish`.
+
+`block lock` hands its lock to a running serve in the same way: POST `/.tmt/colab/local/page-lock`
+`{version:1,pageId,holder,name,blocks,seen?,release?}`. The command reads the page and judges the locks on it; `seen`
+lists the live ones that are not in its way. The serve makes the locks of all commands that wait in one
+publication, each after those before it, and answers `{taken:true,lockId,revision}`. It answers
+`{taken:false}` when a block is gone or an unseen lock is on one of the blocks, and the command reads the page again.
+
+A full listener answers any local request with 429 before a handler sees it. The command tries
+again for up to 20 seconds, then says `COLAB_BUSY`: nothing was changed.
+
+Other serving writes use POST `/.tmt/colab/local/page-publish` with the version-2 write DTO
 `{version:2,action:"write",signedJob,packet,chain}` (publication section below), with an optional `agent`: the
 name that the [page store](#the-trash) keeps with what the edit took away. A serve from before it answers 400 without any
 effect, and the command sends the write again without the name. The

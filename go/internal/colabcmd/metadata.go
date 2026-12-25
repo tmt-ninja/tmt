@@ -28,6 +28,16 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	var out *colabstore.Outcome
 	var err error
 	var release []string
+	if kind == "blocks" && revision == "" && body["attachments"] == nil {
+		done, err := serve.EditBlocks(ctx, c.root, serve.CommandEdit{Page: id, Agent: c.batchAgent(), Holder: c.caller.id, NeedsLock: c.caller.agent, Ops: body["ops"].([]any)})
+		if err != nil {
+			return err
+		}
+		if done != nil {
+			return c.commandEdited(ctx, id, done, receipt)
+		}
+	}
+	// Without a serve that takes it, the command prepares the batch itself.
 	// A block batch addresses blocks by ID and carries no revision, so a page
 	// that moved before its commit is prepared again from a fresh read, as
 	// the native owner does. Only that confirmed refusal is retried.
@@ -45,6 +55,16 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 		c.releasePatch(ctx, id, release, receipt, nil)
 	}
 	return c.structuredReceipt(id, operation, out, blocksReceipt, receipt)
+}
+
+// commandEdited reports a batch that the serve made.
+func (c *command) commandEdited(ctx context.Context, id string, done *serve.CommandEdited, receipt object) error {
+	if done.Released != "" {
+		receipt["lockRelease"] = object{"confirmed": true, "released": done.Release, "operationId": done.Released}
+	} else if len(done.Release) > 0 {
+		c.releasePatch(ctx, id, done.Release, receipt, nil)
+	}
+	return c.structuredReceipt(id, newID(), &done.Outcome, &done.Receipt, receipt)
 }
 
 func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **colabschema.BlockReceipt, release *[]string) (*colabstore.Outcome, error) {
@@ -66,6 +86,14 @@ func (c *command) structuredOnce(ctx context.Context, id, operation, revision, k
 		}
 		return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}, Receipt: *blocksReceipt}, nil
 	})
+}
+
+// batchAgent is editor for a batch. blockCaller asked already who an agent is.
+func (c *command) batchAgent() string {
+	if c.caller.agent && c.caller.id != "" && c.caller.as == "" {
+		return c.caller.name
+	}
+	return c.editor("blocks")
 }
 
 // editor names the agent that runs a block command, for the page store. Nobody

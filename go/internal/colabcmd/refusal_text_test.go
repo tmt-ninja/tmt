@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -250,5 +251,17 @@ func TestRefusalNamesThePageAsOneWord(t *testing.T) {
 	code, text := c.refusal(args, colabstore.ErrDenied)
 	if code != "COLAB_DENIED" || !strings.Contains(text, "Run the command again in a moment.") {
 		t.Fatal(code, text)
+	}
+}
+
+// A busy serve is running, and a lost answer is not a refusal.
+func TestABusyServeAndALostAnswerHaveTheirOwnCodes(t *testing.T) {
+	c := &command{}
+	args := []string{"block", "batch", "PAGE"}
+	for want, err := range map[string]error{"COLAB_BUSY": serve.ErrBusy, "COLAB_OUTCOME_UNKNOWN": serve.ErrUncertain} {
+		code, text := c.refusal(args, err)
+		if code != want || strings.Contains(text, "COLAB_") || !strings.Contains(text, " the command again") {
+			t.Errorf("%s: %q", code, text)
+		}
 	}
 }
