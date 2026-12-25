@@ -1,0 +1,62 @@
+{
+  "id": "QA-182",
+  "title": "A rejected scheduled start stays visible in the job list and on the board",
+  "area": "jobs",
+  "severity": "medium",
+  "origin": [
+    8714,
+    8712
+  ],
+  "start": [
+    "One hourly low-priority job with no maximum wait, due eight seconds before a finite tick."
+  ],
+  "steps": [
+    "Set an invalid Digest default in the disposable fixture. Run one finite tick.",
+    "After the clock reports CONFIG_ERROR, restore the default and reopen the job list or Activity → Jobs."
+  ],
+  "expect": [
+    "The same job and slot have a current CONFIG_ERROR with an explanation. No run was accepted.",
+    "The board names the failure and cause and keeps the next scheduled time."
+  ],
+  "symptom": [
+    "The failed job looks ready with no attempts or history."
+  ],
+  "control": "The clock rejects the only job with CONFIG_ERROR and accepts none.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.907 with Ops alpha.442, list and board"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.946 with Ops alpha.468, list and board (three runs each)"
+    ],
+    "by": "qa-codex-core"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "failed_job.py",
+  "variants": [
+    {
+      "name": "list",
+      "what": "A fresh CLI process reads the same failed slot.",
+      "runs": 3
+    },
+    {
+      "name": "board",
+      "what": "Open Activity and Jobs after the clock exits.",
+      "runs": 3
+    }
+  ],
+  "automated_by": "No CI test runs this scenario against published binaries."
+}

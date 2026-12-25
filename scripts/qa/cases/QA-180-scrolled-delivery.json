@@ -1,0 +1,79 @@
+{
+  "id": "QA-180",
+  "title": "A message waits while someone reads scrollback in tmux",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    9115
+  ],
+  "start": [
+    "One idle stand-in agent in a private tmux pane."
+  ],
+  "steps": [
+    "Send a control message, then enter copy mode.",
+    "Send a second request and compare the sender, inbox and terminal bytes.",
+    "Keep copy mode on for 90 seconds with the clock running. Leave without pressing Enter. After delivery send a third request.",
+    "In separate runs enter copy mode between paste and Enter, try a member without hooks, stop a member or answer a question."
+  ],
+  "expect": [
+    "Copy mode stays on. No input arrives and neither side reports delivery while scrolling.",
+    "The waiting request reaches the agent once without a second Enter, in its own turn before the next message.",
+    "A paste interrupted before Enter is unconfirmed and never replayed. Without hooks the request stays in the inbox. A form answer is refused with a next step and works after leaving copy mode. `tmt stop` ends the agent and leaves no half command."
+  ],
+  "symptom": [
+    "Talk claims delivery but the message stays in the input line and joins the next one."
+  ],
+  "control": "A normal turn finishes before scrolling, or the stand-in question or hookless member is ready. The waiting test also needs a running clock.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.941 and 5.0.0-alpha.946, all five variants on macOS"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.959 (2ab3b22587) for all five, 3 runs of each"
+    ],
+    "by": "qa-codex-core; alpha.959 qa-claude, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 260,
+  "run": "scrolled_delivery.py",
+  "variants": [
+    {
+      "name": "copy-mode",
+      "what": "Send during tmux copy mode, then leave it.",
+      "runs": 3
+    },
+    {
+      "name": "before-enter",
+      "what": "Enter copy mode during the paste delay.",
+      "runs": 3
+    },
+    {
+      "name": "stop",
+      "what": "Stop a scrolled member.",
+      "runs": 3
+    },
+    {
+      "name": "no-hooks",
+      "what": "Send without hook evidence.",
+      "runs": 3
+    },
+    {
+      "name": "form",
+      "what": "Answer a stand-in question while scrolled.",
+      "runs": 3
+    }
+  ],
+  "automated_by": "No CI test runs this scenario against published binaries."
+}
