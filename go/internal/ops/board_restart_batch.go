@@ -298,19 +298,22 @@ func (a *boardApp) restartBatchInput(input tui.DialogInput) {
 // one after another, and one refusal stops no other.
 func (a *boardApp) sendRestarts(b *restartBatch) {
 	rows := b.chosen()
+	for _, row := range rows {
+		delete(a.refusedRestarts, row.id)
+	}
 	a.submit("Restarting agents…", func(core *Core) func(a *boardApp) {
-		var refused []string
+		var refused []refusedRestart
+		var texts []string
 		for _, row := range rows {
 			request := restartRequest{identity: row.id, model: b.model, effort: b.effort, fresh: b.fresh, whenIdle: true}
 			if _, err := request.send(core); err != nil {
-				refused = append(refused, row.name+": "+err.advised())
+				refused = append(refused, refusedRestart{request: request, name: row.name, err: err})
+				texts = append(texts, row.name+": "+err.Message)
 			}
 		}
 		return func(a *boardApp) {
 			a.refreshWanted = true
-			if len(refused) > 0 {
-				a.say(clistyle.MarkFailed.Symbol() + " Not restarted · " + strings.Join(refused, " · "))
-			}
+			a.restartsRefused(refused, clistyle.MarkFailed.Symbol()+" Not restarted · "+strings.Join(texts, " · "))
 		}
 	})
 }

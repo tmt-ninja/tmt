@@ -111,7 +111,10 @@ the membership service's pause/recovery rules.
 A changed AI tool, model, effort or context is one public `tmt restart` for the member,
 after the name and squad steps; Save closes the form on admission. `board_member_operation.go`
 owns the row text, detail line and next key of a [member operation](../../../../contracts/identity-status-v1.md#member-operation),
-drawn from the inventory alone, so every board shows the same. Edit reads the recorded
+drawn from the inventory alone, so every board shows the same. A restart that Core refuses at
+once records no operation: `board_restart_refused.go` shows its message and `error.suggestion`
+in Edit's result dialog, one for all refused members. Where that would take keys from something
+else, a notice names the member and its row keeps the refusal until Edit's key reads it. Edit reads the recorded
 settings and remembered drivers through the public `resume --show`; the last observed model
 is separate. Same-tool unchanged values are not sent, and a tool change starts from that
 tool's own defaults. `board_restart_batch.go` restarts several members of a squad in the

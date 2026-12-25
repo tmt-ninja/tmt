@@ -46,6 +46,9 @@ func (a *boardApp) operationOf(identity string) *memberOperation {
 	if deletion := a.deletionShown(identity); deletion != nil {
 		return deletion
 	}
+	if refused := a.restartRefusedOf(identity); refused != nil {
+		return refused.operation()
+	}
 	agent, ok := a.references.agents[identity]
 	if !ok {
 		return nil
@@ -119,6 +122,9 @@ func (a *boardApp) paintOperationNote(buffer *tui.Buffer, line tui.Rect) bool {
 	case "failed":
 		mark, role, next = clistyle.MarkFailed.Symbol(), clistyle.RoleBlocked, "open and try again"
 		key = a.shortcut(func(action *Action) bool { return uiIs(action, "Rename") })
+		if o.kind == "restart" && o.id == "" {
+			next = "read what to do"
+		}
 		if o.kind == "delete" {
 			next, key = "choose what to do", a.shortcut(func(action *Action) bool { return uiIs(action, "RemoveMember") })
 		}
@@ -284,6 +290,8 @@ func (a *boardApp) runOperationChoice(item *rowAction) {
 		a.say("Nothing changed: the restart has moved on since this menu opened. Open Actions again.")
 		return
 	}
+	name := a.memberName(request.identity)
+	delete(a.refusedRestarts, request.identity)
 	a.submit("", func(core *Core) func(a *boardApp) {
 		_, held, err := request.attempt(core)
 		return func(a *boardApp) {
@@ -294,8 +302,10 @@ func (a *boardApp) runOperationChoice(item *rowAction) {
 				a.askRestart(request, held)
 			case held != nil:
 				a.say(a.heldText(request.identity, held) + " Nothing was ended.")
-			case err != nil:
+			case err != nil && request.cancel:
 				a.say(err.advised())
+			case err != nil:
+				a.restartsRefused([]refusedRestart{{request: request, name: name, err: err}}, err.Message)
 			}
 			a.refreshWanted = true
 		}

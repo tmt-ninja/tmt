@@ -91,6 +91,8 @@ type memberEdit struct {
 	// failed is the member's operation when Edit opened.
 	failed any
 	dialog tui.DialogState
+	// heading is the title of a result without an edit.
+	heading string
 	// hits are the form geometry the last paint drew.
 	hits tui.DialogHits
 }
@@ -425,6 +427,9 @@ func (e *memberEdit) fields(draft *memberDraft, loaded *launchLoaded) []editRow 
 }
 
 func (e *memberEdit) title() string {
+	if e.heading != "" {
+		return e.heading
+	}
 	if e.target.squad != nil {
 		return "Edit squad · " + e.target.targetName()
 	}
@@ -623,6 +628,9 @@ func (a *boardApp) dropGoneEdits() {
 func (a *boardApp) openMemberEdit() {
 	if a.tab != TabAgents || !a.selectionVisible() {
 		a.say("Select a visible agent or squad to edit.")
+		return
+	}
+	if a.readRestartRefusal() {
 		return
 	}
 	if a.takeMemberForm(func(c *newMemberForm) bool { return c.edit != nil && a.editsSelected(&c.edit.target) }) {

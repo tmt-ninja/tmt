@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -169,8 +170,11 @@ func TestActionsOfferWhatARestartNeeds(t *testing.T) {
 	app.menu = nil
 	app.chooseRowAction(entry)
 	runJobs(t, app, core)
-	if got := sent(); len(got) != 1 || got[0] != "restart --when-idle --json -- "+restartMemberID(4) || app.notice == nil || app.notice.text != "shared agent. Run: tmt ls" {
-		t.Fatalf("%q, notice %v", got, app.notice)
+	if got := sent(); len(got) != 1 || got[0] != "restart --when-idle --json -- "+restartMemberID(4) {
+		t.Fatalf("%q", got)
+	}
+	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "Restart agent · builder") || !strings.Contains(screen, "✕ Not restarted · shared agent. Run: tmt ls") {
+		t.Fatal(screen)
 	}
 }
 
@@ -204,6 +208,7 @@ func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
 	if !app.workspace.Expanded[sceneRoom] {
 		t.Fatal("the progress would stay hidden in a collapsed squad")
 	}
+	app.modal = false // The fixture has it for the painted scene.
 	core, sent := restartTMT(t)
 	runJobs(t, app, core)
 	var want []string
@@ -213,8 +218,92 @@ func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
 	if got := sent(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("sent %q", got)
 	}
-	if app.notice == nil || app.notice.text != "✕ Not restarted · builder: shared agent. Run: tmt ls" {
-		t.Fatalf("notice %v", app.notice)
+	if screen := screenOf(app, 100, 36); !strings.Contains(screen, "Restart agent · builder") || !strings.Contains(screen, "✕ Not restarted · shared agent. Run: tmt ls") {
+		t.Fatal(screen)
+	}
+}
+
+// refusedRestarts refuses builder's and writer's restart as Core does.
+func refusedRestarts(suggestion string) []refusedRestart {
+	var refused []refusedRestart
+	for index, name := range map[int]string{3: "writer", 4: "builder"} {
+		refused = append(refused, refusedRestart{name: name, request: restartRequest{identity: restartMemberID(index), effort: "high"},
+			err: &SquadError{Code: "START_OPTIONS_MISSING", Message: name + " was not started.", Suggestion: suggestion}})
+	}
+	slices.SortFunc(refused, func(a, b refusedRestart) int { return strings.Compare(a.name, b.name) })
+	return refused
+}
+
+func TestSeveralRefusedRestartsShareOneDialog(t *testing.T) {
+	app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
+	app.modal = false
+	refused := refusedRestarts("Run: tmt resume")
+	refused[1].err.Message = "shared agent" // Words that do not name the member.
+	app.restartsRefused(refused, "")
+	for _, size := range [][2]uint16{{80, 24}, {150, 43}} {
+		screen := screenOf(app, size[0], size[1])
+		for _, words := range []string{"Restart agents", "✕ builder was not started. Run: tmt resume", "✕ writer · shared agent. Run: tmt resume", "Close"} {
+			if !strings.Contains(screen, words) {
+				t.Fatalf("no %q\n%s", words, screen)
+			}
+		}
+	}
+	pressKey(app, tui.KeyEnter, tui.KeyModNone)
+	if app.newMember != nil || len(app.refusedRestarts) != 0 {
+		t.Fatal("Close leaves something behind")
+	}
+	app.restartsRefused(refusedRestarts(""), "the short words")
+	if app.newMember != nil || app.notice == nil || app.notice.text != "the short words" {
+		t.Fatalf("without advice the notice stays: %+v", app.notice)
+	}
+}
+
+func TestARefusedRestartTakesNoKeysAndWaitsOnItsRow(t *testing.T) {
+	kept := &newMemberForm{}
+	for name, busy := range map[string]func(*boardApp){
+		"an open dialog":   func(app *boardApp) { app.modal = true },
+		"a kept draft":     func(app *boardApp) { app.newMember = kept },
+		"a terminal":       func(app *boardApp) { app.terminal.framed = ptr(sceneMember) },
+		"a search":         func(app *boardApp) { app.searching = true },
+		"another pane":     func(app *boardApp) { app.focus = 1 },
+		"a workspace form": func(app *boardApp) { app.form = &workspaceDraft{} },
+	} {
+		app := restartCase(t, "restart-agents", boardLooks()[0].look, [2]uint16{160, 40})
+		app.modal, app.restartBatch = false, nil
+		busy(app)
+		app.restartsRefused(refusedRestarts("Run: tmt resume"), "")
+		if app.newMember != nil && app.newMember != kept || app.notice == nil || app.notice.text != "2 agents were not restarted" {
+			t.Fatalf("%s: form %+v, notice %+v", name, app.newMember, app.notice)
+		}
+	}
+	app := restartCase(t, "restart-agents", boardLooks()[0].look, [2]uint16{160, 40})
+	app.modal, app.restartBatch, app.focus = false, nil, 1
+	app.workspace.Expanded[sceneRoom] = true
+	app.restartsRefused(refusedRestarts("Run: tmt resume")[:1], "")
+	if app.notice.text != "builder was not restarted" {
+		t.Fatalf("notice %+v", app.notice)
+	}
+	app.focus, app.notice = 0, nil
+	target := memberTarget(ptr(sceneRoom), restartMemberID(4))
+	app.workspace.Selected = &target
+	screen := screenOf(app, 160, 40)
+	if !strings.Contains(screen, "✕ restart failed") || !strings.Contains(screen, "read what to do") {
+		t.Fatal(screen)
+	}
+	app.openMemberEdit()
+	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "✕ Not restarted · builder was not started. Run: tmt resume") {
+		t.Fatal(screen)
+	}
+	pressKey(app, tui.KeyEsc, tui.KeyModNone)
+	if screen := screenOf(app, 160, 40); app.newMember != nil || strings.Contains(screen, "restart failed") {
+		t.Fatalf("a refusal that was read stays\n%s", screen)
+	}
+	// A member that got another agent since shows no old refusal.
+	app.focus = 1
+	app.restartsRefused(refusedRestarts("Run: tmt resume")[:1], "")
+	app.refusedRestarts[restartMemberID(4)].seen = "another agent"
+	if app.operationOf(restartMemberID(4)) != nil {
+		t.Fatal("the refusal outlived the agent")
 	}
 }
 

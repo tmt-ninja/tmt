@@ -114,7 +114,9 @@ type boardApp struct {
 	pendingTyping *carriedTyping
 	inFlight      int
 	// deletions are the members that this board deletes, or could not delete.
-	deletions       map[string]*memberDeletion
+	deletions map[string]*memberDeletion
+	// refusedRestarts are the refusals that wait on their rows to be read.
+	refusedRestarts map[string]*refusedRestart
 	listShown       bool // the Agents list is on this frame
 	savingPlacement bool
 	// clipboard is the view\'s clipboard program (ops.toml clipboard), or nil.

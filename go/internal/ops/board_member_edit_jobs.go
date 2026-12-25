@@ -355,7 +355,7 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 		_, held, err := runtime.attempt(core)
 		plan.held = held // Its question follows over the terminal.
 		if err != nil {
-			lines = append(lines, "✕ Not restarted · "+err.advised())
+			lines = append(lines, refusedLine(err))
 			return stop()
 		}
 	}
