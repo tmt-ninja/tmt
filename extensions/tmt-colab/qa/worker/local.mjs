@@ -49,6 +49,10 @@ export class Page extends LivePage {
  super(ctx,env);
  if(env.FULL==="true")ctx.storage.kv.delete("balance");
  }
+ async alarm(){
+ await super.alarm();
+ this.cleaned?.();
+ }
  charge(db){reads+=db.read;writes+=db.written;super.charge(db)}
  async fetch(req){
  if(this.env.FULL==="partial" && req.headers.has("X-Colab-List"))return new Response(null,{status:503});
@@ -63,7 +67,7 @@ export class Page extends LivePage {
  const sql=this.ctx.storage.sql;
  if(room==="count"){
  for(let i=1;i<128;i++)sql.exec("INSERT INTO uploads(id,size) VALUES(?,1)",String(i));
- }else sql.exec("UPDATE uploads SET size=?",(64<<20)-24576-(512<<10));
+ }else sql.exec("UPDATE uploads SET size=?",(64<<20)-24576-(room==="stream"?512<<10:0));
  if(room==="stream"){
  req=new Request(req);
  req.headers.delete("Content-Length");
@@ -83,11 +87,22 @@ export class Page extends LivePage {
  const result=await super.fetch(req);
  return Response.json({status:result.status,reads,peak,chunks:sql.exec("SELECT count(*) AS n FROM chunks").one().n});
  }
- if(req.headers.has("X-Trial-Expire")){
- this.ctx.storage.sql.exec("UPDATE publication SET expires=1 WHERE receipt IS NULL");
- await super.alarm();
- const chunks=this.ctx.storage.sql.exec("SELECT count(*) AS n FROM chunks").one().n;
- return Response.json({chunks});
+ const expiry=req.headers.get("X-Trial-Expire");
+ if(expiry){
+ const storage=this.ctx.storage;
+ if(expiry==="arm"){
+ const at=Date.now()+2000;
+ storage.sql.exec("UPDATE publication SET expires=? WHERE receipt IS NULL",at);
+ await storage.setAlarm(at);
+ return Response.json(at);
+ }
+ if(expiry==="time")return Response.json(await storage.getAlarm());
+ const chunks=()=>storage.sql.exec("SELECT count(*) AS n FROM chunks").one().n;
+ if(chunks())await new Promise((resolve,reject)=>{
+ const timer=setTimeout(()=>reject(Error("Cleanup deadline")),10000);
+ this.cleaned=()=>{clearTimeout(timer);resolve()};
+ });
+ return Response.json({chunks:chunks()});
  }
  if(req.headers.get("X-Trial-Wake")==="closed"){
  this.env={...this.env,CLOSED:"true"};
@@ -96,6 +111,7 @@ export class Page extends LivePage {
  // Arrange an owner action while a real request is between pieces.
  const end=req.headers.get("X-Trial-End");
  const interrupt=async()=>{
+ if(end==="interrupt")throw Error("Interrupted");
  const response=await super.fetch(new Request("https://page.invalid"+end,{method:"DELETE"}));
  if(response.status!==204)throw Error("End failed");
  };

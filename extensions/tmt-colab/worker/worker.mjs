@@ -287,7 +287,7 @@ export class Page {
           if (generation !== this.generation) return refuse(409, 'SHARE_EXISTS');
           const noted = await index(this.env, 'note/' + r.id);
           if (!noted.ok) return noted;
-          if (!db.live()) await this.ctx.storage.setAlarm(Date.now() + 86400000);
+          if (!db.live()) await this.scheduleCleanup();
           db.expire();
           return this.finish(db, r, arg);
         });
@@ -322,6 +322,11 @@ export class Page {
     this.credit.read -= db.read;
     this.credit.write -= db.written;
     if (keep) this.ctx.storage.kv.put('balance', this.credit);
+  }
+  async scheduleCleanup() {
+    // An earlier alarm will read the committed expiry and reschedule if needed.
+    const storage = this.ctx.storage;
+    if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + 86400000);
   }
   async alarm() {
     this.suspended();
