@@ -452,6 +452,7 @@ for (const ms of [50, 100, 150, 400])
     const [first, ...rest] = typedLines;
     await expect
       .poll(() => service.texts(), { timeout: 15_000 })
-      .toEqual([`Start.${first}`, ...rest, 'More.', '']);
+      // The two mockups at the end have no text.
+      .toEqual([`Start.${first}`, ...rest, 'More.', '', '']);
     await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText('zeta');
   });
