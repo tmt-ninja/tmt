@@ -701,6 +701,12 @@ export function StructuredPage(props: StructuredPageProps) {
   const [hovered, setHovered] = useState<string>();
   // The last block the pointer entered: typing hides its handle, and the next move shows it again.
   const entered = useRef<string>(undefined);
+  const enter = (block: HTMLElement) => {
+    entered.current = block.dataset.blockId;
+    setHovered(entered.current);
+  };
+  // Whether the last press was a finger's: Safari's click does not tell.
+  const touched = useRef(false);
   const drop = useCallback(
     (id: string, parent: string, index: number) => props.onMove?.(id, parent, index),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -982,18 +988,29 @@ export function StructuredPage(props: StructuredPageProps) {
         onFocus={(event) => {
           if (!event.currentTarget.matches(':active')) commentStopAt(event);
         }}
-        onClick={commentStopAt}
+        onPointerDownCapture={(event) => {
+          touched.current = event.pointerType === 'touch';
+        }}
+        onClick={(event) => {
+          commentStopAt(event);
+          const block = (event.target as Element).closest<HTMLElement>('[data-block-id]');
+          if (touched.current && block) enter(block);
+        }}
         // The handle follows the last block the pointer entered and stays when the pointer leaves
         // it (toward the handle, or into the space between blocks); only entering another block
         // moves it (#6283). Going back out from a nested block to its parent enters nothing.
+        // A finger enters a block as it presses: the handle then waits for the click, or it would
+        // come up under the finger and take the tap from the control there (#9335).
         onPointerOver={(event) => {
+          if (event.pointerType === 'touch') return;
           const block = (event.target as Element).closest<HTMLElement>('[data-block-id]');
           const from = event.relatedTarget;
           if (!block || (from instanceof Node && block.contains(from))) return;
-          entered.current = block.dataset.blockId;
-          setHovered(entered.current);
+          enter(block);
         }}
-        onPointerMove={() => setHovered((now) => now ?? entered.current)}
+        onPointerMove={(event) => {
+          if (event.pointerType !== 'touch') setHovered((now) => now ?? entered.current);
+        }}
         // A finger leaves the page with every tap: the handle stays on the block it tapped, so a
         // phone reaches the block menu too.
         onPointerLeave={(event) => {
