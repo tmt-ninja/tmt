@@ -174,7 +174,9 @@ owns record fields, limits, revision semantics and trust boundaries.
   It opens at the history bottom and follows new record identities while the reader
   is within 24px of the bottom. Above that threshold, arrivals preserve the reading
   position and show a politely announced "New messages" text action at the history's
-  bottom edge. Activating it or manually returning to the bottom clears it.
+  bottom edge. Activating it or manually returning to the bottom clears it. An arrival above
+  the visible part shows it to a reader at the bottom too, leads there from the top edge
+  with an up arrow, and clears once seen; one below shows after it.
   New comments from this device's writer always follow latest, before Remote delivery;
   agent replies have separate identities and do not count as an own Send.
   Cloned publications, edits and size changes are not arrivals. Size changes and

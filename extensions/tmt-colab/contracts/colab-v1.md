@@ -5400,7 +5400,13 @@ document bounds. The shared conversation history opens at the bottom and follows
 new record identities while the reader is within 24px of the bottom. Above that
 threshold, arrivals preserve the reading position and show a "New messages" text
 action at the history's bottom edge. Activating it or manually returning to the
-bottom clears it. This device's own new turns always follow latest. A delayed
+bottom clears it. An arrival that lands above the visible part, such as a late answer
+under its question, shows the action to a reader at the bottom too, and moves nothing
+that a reader further up sees (#9369). The action then leads to that arrival: it stands
+at the history's top edge, centred, with an up arrow, and clears once the arrival has been
+on screen. With arrivals above and below, only the one above shows first.
+Only what comes in before a turn that was there lands above: a history that loads, or many
+turns that come at once, stand at the end. This device's own new turns always follow latest. A delayed
 admitted reply is an arrival; edits to existing replies, cloned publications and
 size changes are not arrivals. Size changes retain following, and reaching the
 bottom after resizing also clears pending state, including when every message fits.
@@ -5778,7 +5784,8 @@ Chat uses the same shared history owner and scroll policy as inline annotation
 conversations: it opens at the bottom and follows new record identities within
 24px of the bottom. Above that threshold, arrivals preserve the reading position
 and show "New messages" at the history's bottom edge; activating the action or
-manually returning to the bottom clears it. This device's own new turns always
+manually returning to the bottom clears it. An arrival above the visible part is
+told of and led to as there (#9369). This device's own new turns always
 follow latest. A delayed admitted reply is an arrival; edits to existing replies,
 cloned publications and size changes are not arrivals. Size changes retain
 following, and reaching the bottom after resizing clears pending state, including

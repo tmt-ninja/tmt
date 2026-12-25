@@ -2609,10 +2609,16 @@ export function shortHistory() {
   emit();
 }
 
-/** Foreign comment or a newly admitted answer; never dispatches an Ask. */
-export function scrollArrival(kind: 'comment' | 'reply' = 'comment') {
+/** Foreign comment or a newly admitted answer, at the end or after turn `after`; never dispatches
+ * an Ask. */
+export function scrollArrival(
+  arrival: 'comment' | 'reply' | { kind: 'comment' | 'reply'; after: number } = 'comment',
+) {
+  const { kind, after } =
+    typeof arrival === 'string' ? { kind: arrival, after: undefined } : arrival;
   const thread = current.threads![0];
-  const last = thread.comments.at(-1)!;
+  const place = after ?? thread.comments.length;
+  const last = thread.comments[place - 1]!;
   if (kind === 'comment') {
     const messageId = crypto.randomUUID();
     current = {
@@ -2621,13 +2627,14 @@ export function scrollArrival(kind: 'comment' | 'reply' = 'comment') {
         {
           ...thread,
           comments: [
-            ...thread.comments,
+            ...thread.comments.slice(0, place),
             {
               ...last,
               messageId,
               ref: { writer: id(7), id: messageId },
               body: 'A new turn from another browser.',
             },
+            ...thread.comments.slice(place),
           ],
         },
       ],

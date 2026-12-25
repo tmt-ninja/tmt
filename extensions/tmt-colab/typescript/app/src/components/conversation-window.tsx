@@ -7,6 +7,7 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from 'react';
+import { ArrowUp } from 'lucide-react';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { text } from '../strings.js';
 import { useNotificationConversation } from '../reply-notification-context.js';
@@ -33,6 +34,17 @@ function scrollerOf(history: HTMLElement): HTMLElement {
     if (overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay') return node;
   }
   return history;
+}
+function recordOf(history: HTMLElement, id: string) {
+  return [...history.querySelectorAll<HTMLElement>('[data-conversation-record]')].find(
+    (element) => element.dataset.conversationRecord === id,
+  );
+}
+/** Whether a turn has left the screen at the top, but for a sliver. */
+function isAbove(row: HTMLElement, scroller: HTMLElement) {
+  return (
+    row.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top + bottomThreshold
+  );
 }
 /** Owns history scrolling; callers retain placement, draft and action lifetimes. */
 export function ConversationWindow({
@@ -80,6 +92,12 @@ export function ConversationWindow({
   const following = useRef(true);
   const position = useRef<ReturnType<typeof scrollPosition> | undefined>(undefined);
   const [pending, setPending] = useState(false);
+  // An arrival that landed above what is on screen, such as a late answer under its question. The
+  // reader at the end is told of it too, until it has been on screen (#9369).
+  const [above, setAbove] = useState<string>();
+  const aboveRef = useRef<string>(undefined);
+  // Set while the reader's way to it needs older turns that are not mounted yet.
+  const seeking = useRef(false);
   // Fonts that are already loaded leave nothing to wait for: the history shows in its first frame.
   const [historyReady, setHistoryReady] = useState(
     () => !waitForFonts || document.fonts.status === 'loaded',
@@ -93,12 +111,30 @@ export function ConversationWindow({
   const top = useRef<HTMLDivElement>(null);
   // The distance from the reading position to the end, kept while older turns mount above it.
   const anchor = useRef<number>(undefined);
-  const clearPending = useCallback(() => {
+  const keepFocus = useCallback(() => {
     // Removing a focused action must not drop keyboard focus to the document.
     if (arrivals.current?.contains(document.activeElement))
       history.current?.focus({ preventScroll: true });
-    setPending(false);
   }, []);
+  const clearPending = useCallback(() => {
+    if (aboveRef.current === undefined) keepFocus();
+    setPending(false);
+  }, [keepFocus]);
+  const markAbove = useCallback((id: string | undefined) => {
+    aboveRef.current = id;
+    seeking.current = false;
+    setAbove(id);
+  }, []);
+  /** Forgets the arrival above once it has been on screen. */
+  const seeAbove = useCallback(() => {
+    const node = history.current;
+    const id = aboveRef.current;
+    if (!node || id === undefined) return;
+    const row = recordOf(node, id);
+    if (!row || isAbove(row, scrollerOf(node))) return;
+    if (following.current) keepFocus();
+    markAbove(undefined);
+  }, [keepFocus, markAbove]);
   const reportReading = useCallback(() => {
     const node = history.current;
     notificationRef.current.report({
@@ -114,9 +150,7 @@ export function ConversationWindow({
     const node = history.current;
     const request = notificationRef.current.reveal;
     if (!node || !request || !node.clientHeight || !node.getClientRects().length) return;
-    const record = [...node.querySelectorAll<HTMLElement>('[data-conversation-record]')].find(
-      (element) => element.dataset.conversationRecord === request.recordKey,
-    );
+    const record = recordOf(node, request.recordKey);
     if (!record) {
       // A reply older than the mounted turns: mount the next batch, and look again after it.
       earlierRef.current?.();
@@ -165,7 +199,10 @@ export function ConversationWindow({
     },
     [clearPending, reportReading],
   );
-  const scrolled = useCallback(() => sampleScroll('scroll'), [sampleScroll]);
+  const scrolled = useCallback(() => {
+    sampleScroll('scroll');
+    seeAbove();
+  }, [sampleScroll, seeAbove]);
   const requestReveal = useCallback(() => {
     if (!notificationRef.current.reveal || revealFrame.current !== undefined) return;
     // Native Drawer promotion/focus runs in its parent's layout effect. Reveal
@@ -184,6 +221,22 @@ export function ConversationWindow({
     clearPending();
     reportReading();
   }, [clearPending, reportReading]);
+  /** To the arrival above, at the top of the screen, mounting older turns until it is found. */
+  const showAbove = useCallback(() => {
+    const node = history.current;
+    const id = aboveRef.current;
+    if (!node || id === undefined) return;
+    const row = recordOf(node, id);
+    seeking.current = !row;
+    if (!row) return earlierRef.current?.();
+    const scroller = scrollerOf(node);
+    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    position.current = scrollPosition(scroller);
+    following.current = atBottom(position.current);
+    node.focus({ preventScroll: true });
+    markAbove(undefined);
+    reportReading();
+  }, [markAbove, reportReading]);
   useLayoutEffect(() => {
     if (!waitForFonts || historyReady) return;
     let active = true;
@@ -225,6 +278,7 @@ export function ConversationWindow({
         (id.startsWith(`comment:${ownWriter}:`) || id.startsWith(`ask:${ownWriter}:`)));
     const own = added.some((id) => mine(id) && (!landing || id.startsWith('echo:')));
     // The browser can defer the scroll event until after this commit (#7736).
+    const contentHeight = position.current?.contentHeight;
     if (!opened && !own && added.length) sampleScroll('arrival');
     // Animate only a new turn at the live edge. A history batch, an echo being
     // adopted, and an open all preserve their measured height from the first paint.
@@ -241,9 +295,7 @@ export function ConversationWindow({
     ) {
       for (const id of added) {
         if (occupied?.has(id)) continue;
-        const row = content.current?.querySelector<HTMLElement>(
-          `[data-conversation-record="${CSS.escape(id)}"]`,
-        );
+        const row = content.current && recordOf(content.current, id);
         if (!row) continue;
         row.setAttribute('data-arriving', '');
         const release = () => row.removeAttribute('data-arriving');
@@ -252,10 +304,49 @@ export function ConversationWindow({
         );
       }
     }
+    const known = previous.current;
     previous.current = ids;
-    if (opened || own || (added.length && following.current)) latest();
-    else if (added.some((id) => !landing || !mine(id))) setPending(true);
-  }, [messageIds, ownWriter, latest, typing, sampleScroll]);
+    const follow = opened || own || (added.length > 0 && following.current);
+    if (follow) latest();
+    // A record that is gone leaves nothing to lead to.
+    if (aboveRef.current !== undefined && !ids.has(aboveRef.current)) markAbove(undefined);
+    const news = opened ? [] : added.filter((id) => !mine(id));
+    const node = history.current;
+    if (!news.length) return;
+    if (!node?.clientHeight) {
+      if (!follow) setPending(true);
+      return;
+    }
+    const scroller = scrollerOf(node);
+    const edge = scroller.getBoundingClientRect().top;
+    // Only what comes in before a turn that was there already lands above. A history that loads, or
+    // many turns that come at once, stand at the end. A turn that is not mounted is older than every
+    // one that is.
+    const last = [...node.querySelectorAll<HTMLElement>('[data-conversation-record]')].findLast(
+      ({ dataset }) => known?.has(dataset.conversationRecord!),
+    );
+    const over = news.filter((id) => {
+      if (!last) return false;
+      const row = recordOf(node, id);
+      if (!row) return earlierRef.current !== undefined;
+      return (
+        row.getBoundingClientRect().top < edge &&
+        (row.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      );
+    });
+    // What comes in above a reader who has scrolled up moves nothing that they read.
+    if (!follow && over.length === added.length && contentHeight !== undefined) {
+      scroller.scrollTop += scroller.scrollHeight - contentHeight;
+      position.current = scrollPosition(scroller);
+    }
+    // Measured after the reader's place is settled; the earliest one stays the target.
+    const unseen = over.filter((id) => {
+      const row = recordOf(node, id);
+      return !row || isAbove(row, scroller);
+    });
+    if (aboveRef.current === undefined && unseen.length) markAbove(unseen[0]);
+    if (!follow && over.length < news.length) setPending(true);
+  }, [messageIds, ownWriter, latest, typing, sampleScroll, markAbove]);
   // A mounted batch is a new `earlier`: a reply the last look did not find is looked for again.
   useLayoutEffect(() => {
     requestReveal();
@@ -299,6 +390,10 @@ export function ConversationWindow({
     node.scrollTop = node.scrollHeight - distance;
     position.current = scrollPosition(node);
     requestReveal();
+  });
+  // Each batch that mounts on the way to the arrival above is looked through before it paints.
+  useLayoutEffect(() => {
+    if (seeking.current) showAbove();
   });
   // The top edge mounts the next batch while it is within a screen of the reader. The observer is
   // made anew after each batch, so a short history keeps mounting until it scrolls or is whole.
@@ -346,22 +441,30 @@ export function ConversationWindow({
             </div>
           </div>
           <div
-            className="conversation-arrivals"
-            ref={arrivals}
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
+            className="conversation-arrivals-place"
+            data-above={above === undefined ? undefined : ''}
           >
-            {pending && (
-              <BrowserAction
-                type="button"
-                variant="text"
-                label={text.newMessages}
-                onActivate={(event) => {
-                  if (event.isTrusted) latest();
-                }}
-              />
-            )}
+            <div
+              className="conversation-arrivals"
+              ref={arrivals}
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {(pending || above !== undefined) && (
+                <BrowserAction
+                  type="button"
+                  variant="text"
+                  label={text.newMessages}
+                  leadingIcon={above === undefined ? undefined : <ArrowUp aria-hidden="true" />}
+                  onActivate={(event) => {
+                    if (!event.isTrusted) return;
+                    if (above !== undefined) showAbove();
+                    else latest();
+                  }}
+                />
+              )}
+            </div>
           </div>
         </div>
         {composer && <div className="conversation-composer">{composer}</div>}

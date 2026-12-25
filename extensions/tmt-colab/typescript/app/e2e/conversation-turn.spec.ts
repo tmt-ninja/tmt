@@ -2461,6 +2461,126 @@ test('an arrival in a long Chat never unmounts a drawn turn, and New messages st
 });
 
 for (const width of [1440, 390])
+  for (const kind of ['comment', 'reply'] as const)
+    test(`a new ${kind} above the visible part of Chat is told of, and New messages leads to it, at ${width} (#9369)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openLongChat(page, 120);
+      const window = page.getByTestId('chat-panel');
+      const history = window.locator('.conversation-messages');
+      const jump = window.getByRole('button', { name: 'New messages', exact: true });
+      const last = window.getByTestId('comment-entry').last();
+      const arrivals = window.locator('.conversation-arrivals');
+      const words =
+        kind === 'reply' ? 'A newly admitted answer.' : 'A new turn from another browser.';
+      const arrival = window.getByText(words, { exact: true });
+      await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+      // The reader at the end stays there, and the notice stays until they have seen it.
+      await run(page, 'scrollArrival', { kind, after: 90 });
+      await expect(jump).toBeVisible();
+      await expect(arrival).not.toBeInViewport();
+      await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+      await expect(last).toBeInViewport({ ratio: 0.99 });
+      // It leads up, so it stands at the top edge, in the middle, and covers nothing at the end.
+      const [view, chip] = await Promise.all([history.boundingBox(), arrivals.boundingBox()]);
+      expect(chip!.y - view!.y).toBeGreaterThanOrEqual(0);
+      expect(chip!.y - view!.y).toBeLessThanOrEqual(12);
+      expect(Math.abs(chip!.x + chip!.width / 2 - (view!.x + view!.width / 2))).toBeLessThanOrEqual(
+        8,
+      );
+      await expect(jump.locator('svg')).toBeVisible();
+      const space = await arrivals.evaluate((node) => {
+        const chip = node.getBoundingClientRect();
+        const arrow = node.querySelector('svg')!.getBoundingClientRect();
+        const label = node.querySelector('.tmt-ui-action-label')!.getBoundingClientRect();
+        return Math.abs(arrow.left - chip.left - (chip.right - label.right));
+      });
+      expect(space).toBeLessThanOrEqual(2);
+      // What comes in at the end meanwhile is followed, and does not take the notice away.
+      await run(page, 'scrollArrival');
+      await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+      await expect(jump).toBeVisible();
+      await jump.click();
+      await expect(arrival.first()).toBeInViewport();
+      await expect(jump).toHaveCount(0);
+      await expect(history).toBeFocused();
+      // Scrolling to it by hand answers the notice too.
+      await history.evaluate((node) => (node.scrollTop = node.scrollHeight));
+      await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+      await run(page, 'scrollArrival', { kind, after: 88 });
+      await expect(jump).toBeVisible();
+      await arrival.first().scrollIntoViewIfNeeded();
+      await expect(jump).toHaveCount(0);
+    });
+
+for (const width of [1440, 390])
+  test(`in Comments a late answer above the visible part is told of, and New messages leads to it, at ${width} (#9369)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'thread');
+    const thread = page.getByTestId('comment-thread');
+    const jump = thread.getByRole('button', { name: 'New messages', exact: true });
+    const last = thread.getByTestId('comment-entry').last();
+    const answer = thread.getByText('A newly admitted answer.', { exact: true });
+    // A whole history that comes in at once stands at the end: nothing in it landed above.
+    await run(page, 'scrollHistory', 40);
+    await expect(last).toContainText('History turn 40.');
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    await expect(jump).toHaveCount(0);
+    await run(page, 'scrollArrival', { kind: 'reply', after: 10 });
+    await expect(jump).toBeInViewport({ ratio: 0.99 });
+    await expect(answer).not.toBeInViewport();
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    await jump.click();
+    await expect(answer).toBeInViewport({ ratio: 0.99 });
+    await expect(jump).toHaveCount(0);
+  });
+
+test('a message above a reader who has scrolled up moves nothing that they read (#9369)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await openLongChat(page, 120);
+  const window = page.getByTestId('chat-panel');
+  const history = window.locator('.conversation-messages');
+  const jump = window.getByRole('button', { name: 'New messages', exact: true });
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  const read = window.getByTestId('comment-entry').filter({ hasText: 'History turn 105.' });
+  await read.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  const place = () => read.evaluate((node) => node.getBoundingClientRect().top);
+  const before = await place();
+  await run(page, 'scrollArrival', { kind: 'comment', after: 80 });
+  await expect(jump).toBeVisible();
+  expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
+  await jump.click();
+  await expect(
+    window.getByText('A new turn from another browser.', { exact: true }),
+  ).toBeInViewport();
+  await expect(jump).toHaveCount(0);
+});
+
+test('New messages mounts older turns until it finds the one it leads to (#9369)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await openLongChat(page, 220);
+  const window = page.getByTestId('chat-panel');
+  const history = window.locator('.conversation-messages');
+  const jump = window.getByRole('button', { name: 'New messages', exact: true });
+  await expect(window.getByTestId('comment-entry')).toHaveCount(batch);
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  await run(page, 'scrollArrival', { kind: 'comment', after: 60 });
+  await expect(jump).toBeVisible();
+  await jump.click();
+  await expect(
+    window.getByText('A new turn from another browser.', { exact: true }),
+  ).toBeInViewport();
+  await expect(jump).toHaveCount(0);
+});
+
+for (const width of [1440, 390])
   for (const surface of ['thread', 'chat'] as const)
     for (const count of [1, 3, 6])
       test(`${surface} keeps both turns fixed and rechecks ${count} recipients once at ${width}`, async ({
