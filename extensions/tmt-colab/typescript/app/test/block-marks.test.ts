@@ -72,6 +72,30 @@ describe('inline marks as the serve keeps them (#6005)', () => {
     ]);
   });
 
+  it('a link grows only from inside (#9262)', () => {
+    const url = 'https://example.com/a';
+    const marks = (before: string, after: string, on: Mark[]) =>
+      typedMarks('p', before, after, on).map((op) => 'format' in op && op.format);
+    // At its end, at the end of the paragraph or before more text, and at its start: plain.
+    expect(marks('see it', 'see it now', [link(4, 6, url)])).toEqual([]);
+    expect(marks('see it', 'see itt', [link(4, 6, url)])).toEqual([]);
+    expect(marks('see it', 'see it中文', [link(4, 6, url)])).toEqual([]);
+    expect(marks('it is', 'its is', [link(0, 2, url)])).toEqual([]);
+    expect(marks('it is', 'Xit is', [link(0, 2, url)])).toEqual([]);
+    // Between two links, and only the link ends: the other marks go on.
+    expect(marks('ab', 'aXb', [link(0, 1, url), link(1, 2, 'https://example.com/b')])).toEqual([]);
+    expect(marks('ab', 'abX', [bold(0, 2), link(0, 2, url)])).toEqual([
+      { from: 2, to: 3, mark: 'bold', value: true },
+    ]);
+    // Inside it, and over some of its letters: link.
+    expect(marks('see it', 'see iXt', [link(4, 6, url)])).toEqual([
+      { from: 5, to: 6, mark: 'link', value: url },
+    ]);
+    expect(marks('see it', 'see is', [link(4, 6, url)])).toEqual([
+      { from: 5, to: 6, mark: 'link', value: url },
+    ]);
+  });
+
   it('a text op and its format ops draw as the serve applies them', () => {
     const page = [record('p', 'a0', 'abcd', [bold(0, 4)])];
     const ops: BlockOp[] = [

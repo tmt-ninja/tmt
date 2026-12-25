@@ -2894,6 +2894,106 @@ test('typed Markdown keeps up with keys typed while a save is on its way (#7218)
   await expect(editor.locator('code')).toHaveText(['a', 'b']);
 });
 
+test('what is typed, composed or pasted at the end of a link is plain, inside it is the link (#9262)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  const paste = (text: string) =>
+    editor.evaluate((node, value) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', value);
+      node.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    }, text);
+  /** The text the editor draws as a link, in the moment it is asked. */
+  const drawn = () =>
+    editor.evaluate((root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const parts: string[] = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode())
+        if (node.parentElement!.closest('[style*="underline"]')) parts.push(node.textContent!);
+      return parts.join('|');
+    });
+  const text = () => page.evaluate(() => window.serveText('p'));
+  const stored = () =>
+    page.evaluate(() =>
+      (window.serveMarks('p') ?? [])
+        .filter((mark) => mark.mark === 'link')
+        .map((mark) => [...window.serveText('p')!].slice(mark.from, mark.to).join('')),
+    );
+  /** Once `links` are what is stored: leaves the paragraph, and comes back with a click behind
+   * its last letter. */
+  const rest = async (links: string[]) => {
+    await expect.poll(stored).toEqual(links);
+    await editor.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(block.getByRole('link')).toHaveText(links);
+    const { width, height } = (await block.boundingBox())!;
+    await block.click({ position: { x: width - 8, y: height / 2 } });
+    await expect(editor).toBeFocused();
+  };
+  // The paragraph ends with a link.
+  await editor.press('End');
+  for (let i = 0; i < 6; i++) await editor.press('Shift+ArrowLeft');
+  await paste('https://example.com/stack');
+  await expect.poll(drawn).toBe('stack.');
+  // After leaving the paragraph and coming back to its end: the first letter is plain at once.
+  await rest(['stack.']);
+  await page.keyboard.press('x');
+  await expect(editor).toHaveText('Ship the stack.x');
+  expect(await drawn()).toBe('stack.');
+  await editor.pressSequentially(' now', { delay: 20 });
+  await expect.poll(text).toBe('Ship the stack.x now');
+  expect(await drawn()).toBe('stack.');
+  await rest(['stack.']);
+  for (let i = 0; i < 5; i++) await editor.press('Backspace');
+  await expect.poll(text).toBe('Ship the stack.');
+  // The same with an input method, whose letters stand long enough to be saved while composed.
+  const ime = await page.context().newCDPSession(page);
+  for (const letters of ['ㄓ', 'ㄓㄨ', 'ㄓㄨㄥ']) {
+    await ime.send('Input.imeSetComposition', {
+      text: letters,
+      selectionStart: letters.length,
+      selectionEnd: letters.length,
+    });
+    await expect(editor).toContainText(letters);
+    expect(await drawn()).toBe('stack.');
+  }
+  await ime.send('Input.insertText', { text: '中' });
+  await editor.pressSequentially('文', { delay: 20 });
+  await expect.poll(text).toBe('Ship the stack.中文');
+  expect(await drawn()).toBe('stack.');
+  await rest(['stack.']);
+  // A pasted address is one link of its own, and what follows it is plain.
+  await editor.press('Space');
+  await paste('https://b.example/x');
+  await expect.poll(drawn).toBe('stack.|https://b.example/x');
+  await editor.pressSequentially('y z', { delay: 20 });
+  await expect.poll(text).toBe('Ship the stack.中文 https://b.example/xy z');
+  expect(await drawn()).toBe('stack.|https://b.example/x');
+  await rest(['stack.', 'https://b.example/x']);
+  // Inside a link, typed and composed letters belong to it.
+  const inside = await editor.getByText('stack.', { exact: true }).evaluate((node) => {
+    const range = document.createRange();
+    range.setStart(node.firstChild ?? node, 2);
+    const { x, y, height } = range.getBoundingClientRect();
+    return { x, y: y + height / 2 };
+  });
+  await page.mouse.click(inside.x, inside.y);
+  await editor.pressSequentially('i', { delay: 20 });
+  await ime.send('Input.imeSetComposition', { text: 'ㄓ', selectionStart: 1, selectionEnd: 1 });
+  await ime.send('Input.insertText', { text: '中' });
+  await expect.poll(text).toBe('Ship the sti中ack.中文 https://b.example/xy z');
+  expect(await drawn()).toBe('sti中ack.|https://b.example/x');
+  await rest(['sti中ack.', 'https://b.example/x']);
+  // Nothing an input method needs for itself reaches the page.
+  expect(await page.evaluate(() => JSON.stringify(window.sent))).not.toMatch(/[\u200b\u00a0]/);
+});
+
 test('⌘K adds, edits, removes and opens a link, refuses a script URL, and Escape returns to the text (#7218)', async ({
   page,
 }) => {

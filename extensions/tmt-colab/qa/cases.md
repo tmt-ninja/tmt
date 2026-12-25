@@ -337,6 +337,27 @@ IDs are never reused. A removed case leaves a gap.
   each line above it (#9284).
 - **Automated by:** `e2e/structured-page.spec.ts`
 
+### QA-083 Type after a link
+
+- **Kind:** functional
+- **Severity:** low
+- **Steps:**
+  1. Write a paragraph and make its last word a link. Leave the paragraph, click at its end and type
+     a few words.
+  2. Do the same with an input method, for example Zhuyin. Look at the letters while they are composed.
+  3. Paste an address at the end of the paragraph, then type a space and a word.
+  4. Put the caret in the middle of the first link and type a letter.
+  5. Do step 1 in a browser that opened the page through an Edit link.
+- **Expected:** In steps 1, 2 and 5 the new words are plain text from the first letter on, and do not
+  open the link. In step 3 the address is one link and the word after it is plain. In step 4 the
+  letter belongs to the link. A reload shows the same.
+- **Reproduce:** On a version without the fix, the words of step 1 look like the link and open its
+  address.
+- **Verify:** 3 rounds out of 3.
+- **Automated by:** "what is typed, composed or pasted at the end of a link is plain" in
+  `structured-page.spec.ts`, and "a link grows only from inside" in `block-marks.test.ts`.
+- **Origin:** #9262
+
 ### QA-076 Read a page's status while an agent changes it
 
 - **Kind:** visual
