@@ -788,7 +788,8 @@ mouse.
 holds, per member, the rows Core last listed, numbered "Terminal N" in the order the board first
 saw them. A live terminal's Core name replaces that label. A row Core no longer lists stays ended
 (`○ ended`) for this board session using its default label. A member Core reports unavailable
-(closed or removed) loses its rows.
+(closed or removed) loses its rows. A member started there joins its owner's squad
+(`board_started_beside.go`): the board that removes Core's `startedBeside` mark decides, once.
 Every Core call is a `lane::Job::Terminals` task: `Terminals::offer` gives, one at a time, an
 open, rename or close the person asked for, then one list of every built-in member after start, then
 the selected member's list when it is 2 s old (a member with no terminals is asked again after

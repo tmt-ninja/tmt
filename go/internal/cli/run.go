@@ -486,8 +486,12 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			return publish(stdout, stderr, failure, false)
 		}
 		if member == nil && inv.options["host"] == "" {
-			if failure := app.anotherMembersTerminal(ctx, root, inv, false); failure != nil {
+			own, failure := app.anotherMembersTerminal(ctx, root, inv, false)
+			if failure != nil {
 				return publish(stdout, stderr, failure, false)
+			}
+			if own {
+				inv.options["host"] = "pty"
 			}
 		}
 		if member != nil {

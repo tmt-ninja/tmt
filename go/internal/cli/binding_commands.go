@@ -107,8 +107,8 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	if inv.path[0] == "add" && inv.has("expect") {
 		return app.runGuardedAdd(ctx, root, inv)
 	}
-	if inv.path[0] == "name" {
-		defer func() { report = app.nameOutsideMembers(report, inv) }()
+	if inv.path[0] == "name" || inv.path[0] == "whoami" {
+		defer func() { report = app.nameOutsideMembers(ctx, root, report, inv) }()
 	}
 	if inv.path[0] == "ls" && inv.has("detected") {
 		// The listing's owned connection closes before the read-only scan.
@@ -506,28 +506,6 @@ func (app application) refreshBoundWorkspace(ctx context.Context, root home.Root
 			_, _ = workspace.CaptureTmuxEvent(ctx, root, server, client)
 		}
 	}
-}
-
-// nameOutsideMembers words a refusal in a terminal that no host lends to a
-// member, such as an extra terminal on the board: a run starts one there.
-func (app application) nameOutsideMembers(report output.Report, inv invocation) output.Report {
-	failure, ok := report.(*output.Failure)
-	if !ok || failure == nil || failure.Code != "PANE_NOT_FOUND" || app.caller.lookup == nil {
-		return report
-	}
-	for _, name := range []string{"TMUX", "TMUX_PANE", "TMT_PTY_PANE", "CLAUDE_JOB_DIR"} {
-		if _, set := app.caller.lookup(name); set {
-			return report
-		}
-	}
-	name := "<name>"
-	if len(inv.operands) > 0 {
-		name = core.CommandWord(inv.operands[0])
-	}
-	worded := *failure
-	worded.Message = "This terminal belongs to no member, so there is nothing to name here."
-	worded.Suggestion = "Start an agent in a terminal of its own with: " + flavor.Binary + " run -- " + name + " claude"
-	return &worded
 }
 
 type boundIdentityDocument struct {

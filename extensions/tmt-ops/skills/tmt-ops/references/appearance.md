@@ -451,7 +451,9 @@ shell in its working directory, at most 8) listed under it as "Terminal N"; sele
 it live on the right, click the panel or press `⏎` to type into it (Ctrl-g returns to the list), `z` for full screen and
 `x` to close it, which asks first while a program runs there and names that program when Core
 reports it. The panel's status line names the shell Core reports. An ended terminal stays greyed
-until `x` removes it or the board restarts. The focused panel has a `▸━` rule and a `typing` note;
+until `x` removes it or the board restarts. An agent started there with
+`tmt run` or `tmt resume` gets a row of its own and joins the member's squad, when it is in none
+and the member is in exactly one; the last line says so. The focused panel has a `▸━` rule and a `typing` note;
 an unfocused panel offers `click to type`. Drag there to select text and copy on release;
 double-click selects a word and triple-click a line. The panel owns mouse selection even when a
 program asks for mouse input; Ctrl+C still reaches the program. Every other member opens on its chat,

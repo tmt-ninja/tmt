@@ -111,8 +111,12 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 	}
 	if member == nil {
-		if failure := app.anotherMembersTerminal(ctx, root, inv, true); failure != nil {
+		own, failure := app.anotherMembersTerminal(ctx, root, inv, true)
+		if failure != nil {
 			return fail(failure)
+		}
+		if own {
+			return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 		}
 	}
 
@@ -615,15 +619,23 @@ func unboundResumeCaller(tx ports.StoreTx) error {
 	}
 	var names []string
 	for _, identity := range identities {
-		if identity.Lifetime == core.LifetimeSaved {
+		if identity.Lifetime != core.LifetimeSaved {
+			continue
+		}
+		metadata, err := tx.Identities().ReadMetadata(identity.ID)
+		if err != nil {
+			return err
+		}
+		if metadata[core.UserMark] != "true" {
 			names = append(names, string(identity.Name))
 		}
 	}
-	text := strings.Join(names, ", ")
-	if text == "" {
-		text = "(none)"
+	if len(names) == 0 {
+		failure := bindingFailure("IDENTITY_REQUIRED", outsideMembers+", and no agent is saved.", 1)
+		failure.Suggestion = startCommand("<name>", "claude")
+		return failure
 	}
-	return bindingFailure("IDENTITY_REQUIRED", "No identity is bound to this pane. Specify a saved identity: "+text, 1)
+	return bindingFailure("IDENTITY_REQUIRED", outsideMembers+". Add the name of one: "+strings.Join(names, ", "), 1)
 }
 
 func resumeConflict() *output.Failure {

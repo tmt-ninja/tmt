@@ -124,6 +124,12 @@ not marked. Core still lists the person; the mark only says that the row is the
 person and not an agent. Older Core omits the key everywhere. Named or direct-pane inspection
 and storage-only `identity ls` do not gain `person`. Human `ls` is unchanged.
 
+## List start mark
+
+A collection row carries `startedBeside: {ownerId, atMs}` while a start in another member's
+extra terminal is not settled; see [Terminals under a member](extension-api.md#terminals-under-a-member).
+The key is absent otherwise. Human `ls` is unchanged.
+
 ## Plain program
 
 A `tmt run <name> <program>` whose program no built-in driver claims (a shell, a

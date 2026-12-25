@@ -123,6 +123,7 @@ func main() {
 		} else {
 			os.Setenv("CLAUDECODE", "1")
 			os.Setenv("CLAUDE_CODE_SESSION_ID", a.session)
+			os.Setenv("CLAUDE_PID", pid)
 		}
 		if _, err := os.Stat(a.transcript); err != nil && source == "resume" {
 			fmt.Println("No conversation found with session ID:", a.session) // As Claude Code answers.

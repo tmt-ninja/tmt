@@ -175,7 +175,6 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 	place := w.member("worker").Pane
 
 	answers(flavor.Binary+" whoami", "0", "worker (saved)")
-	answers(flavor.Binary+" run other claude", "5", "This is the terminal of worker", flavor.Binary+" run --host pty -- other claude")
 	answers(flavor.Binary+" run claude", "5", flavor.Binary+" run -- worker claude")
 	// A new name renames the member, and its terminal still proves it.
 	answers(flavor.Binary+" this helper", "0", "Renamed worker to helper")

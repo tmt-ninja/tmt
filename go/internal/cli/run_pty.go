@@ -266,17 +266,19 @@ func (app application) namedIdentity(ctx context.Context, root home.Root, name s
 	return identity, err
 }
 
-// anotherMembersTerminal refuses a launch that names one member in the
-// terminal of another, with the command that starts it in its own.
-func (app application) anotherMembersTerminal(ctx context.Context, root home.Root, inv invocation, resume bool) *output.Failure {
+// anotherMembersTerminal decides about a launch that names one member in the
+// terminal of another. In the shell that a person has there after the agent
+// ended, the named member starts in a terminal of its own (own) and shows here.
+// Next to a running agent it is refused, with the command that does so.
+func (app application) anotherMembersTerminal(ctx context.Context, root home.Root, inv invocation, resume bool) (own bool, _ *output.Failure) {
 	member, _ := app.implicitMember(ctx, root, inv.options["host"])
 	if member == nil || member.Marker == nil || len(inv.operands) == 0 {
-		return nil
+		return false, nil
 	}
 	name := inv.operands[0]
 	identity, err := app.namedIdentity(ctx, root, name)
 	if err == nil && identity == nil && resume {
-		return identityMissing(name)
+		return false, identityMissing(name)
 	}
 	owner := member.Marker.Name
 	if current, err := app.namedIdentity(ctx, root, string(member.Marker.IdentityID)); err == nil && current != nil {
@@ -286,14 +288,17 @@ func (app application) anotherMembersTerminal(ctx context.Context, root home.Roo
 	if err == nil && identity == nil && freshRelaunchable(core.DriverName(name)) {
 		// A tool alone: the name to start it under is the terminal's own.
 		failure.Suggestion = "Start it here with: " + flavor.Binary + " run -- " + core.CommandWord(string(owner)) + " " + name
-		return failure
+		return false, failure
+	}
+	if err == nil && member.Shell {
+		return true, nil
 	}
 	command := ptyLaunchArguments(inv, resume, name)
 	for i := range command {
 		command[i] = core.CommandWord(command[i])
 	}
 	failure.Suggestion = "Start " + name + " in a terminal of its own with: " + flavor.Binary + " " + strings.Join(command, " ")
-	return failure
+	return false, failure
 }
 
 func terminalOfAnother(owner core.Name, effect string) *output.Failure {
@@ -354,6 +359,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	if started.CleanupWarning != "" {
 		_ = warn(stderr, flavor.Binary+": "+started.CleanupWarning)
 	}
+	app.recordStartedBeside(ctx, root, started.IdentityID)
 	// Native pty.rs diagnostic() names tmt as the source of each warning.
 	_ = warn(stderr, fmt.Sprintf("%s: started %s on host pty (%s)", flavor.Binary, started.Name, started.Pane))
 	if attach {
@@ -364,6 +370,28 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 		return app.attachEntry(ctx, root, entry, false, out, stdout, stderr)
 	}
 	return 0
+}
+
+// recordStartedBeside keeps whose extra terminal the start was typed in, for the
+// board to decide about the member's squad. The start stands without it.
+func (app application) recordStartedBeside(ctx context.Context, root home.Root, id core.IdentityID) {
+	if app.caller.lookup == nil || !app.callerOutsideAnyHost(root) {
+		return
+	}
+	owner := pty.CallerTerminalOwner(ctx, root, os.Getpid())
+	if owner == "" || owner == id {
+		return
+	}
+	app, closeStore, failure := app.openRestartStore(ctx, root)
+	if failure != nil {
+		return
+	}
+	defer closeStore()
+	document := core.StartedBeside{OwnerID: owner, AtMs: uint64(wallClock{}.NowMs())}.Document()
+	_ = app.store.Write(ctx, func(tx ports.StoreTx) error {
+		_, err := tx.Identities().ApplyMetadata(id, []core.MetadataChange{{Key: core.StartedBesideKey, Value: &document}})
+		return err
+	})
 }
 
 // launchBuiltIn starts the member in the terminal it keeps, or in a new one

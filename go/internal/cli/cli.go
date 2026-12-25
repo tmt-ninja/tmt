@@ -560,6 +560,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		app.requestDiagnostics = stderr
 		return publish(stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
 	case "add", "name", "rm", "mv", "ls":
+		if status, continued := app.continueHere(ctx, root, invocation, stdout, stderr); continued {
+			return status
+		}
 		return app.presentBinding(ctx, root, stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
 	case "resume":
 		defer app.watchClock(ctx, root)()

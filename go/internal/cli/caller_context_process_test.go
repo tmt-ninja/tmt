@@ -95,6 +95,10 @@ func (w *cliProcessWorld) requireNoPane(caller *cliProcessWorld, args ...string)
 	w.t.Helper()
 	_, socket := caller.env["TMUX"]
 	_, pane := caller.env["TMUX_PANE"]
+	if !socket && !pane && args[0] == "whoami" {
+		w.requireExactError(caller, 3, "PANE_NOT_FOUND", "This terminal belongs to no member.", args...)
+		return
+	}
 	if socket || pane || args[0] != "name" && args[0] != "this" {
 		w.requireExactError(caller, 3, "PANE_NOT_FOUND", paneNotFoundMessage, args...)
 		return
