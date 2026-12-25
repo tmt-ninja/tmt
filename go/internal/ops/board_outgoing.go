@@ -159,8 +159,12 @@ func (e *outgoingEntry) request() *string {
 // anchor names the message in the transcript, before and after Core has it.
 func (e *outgoingEntry) anchor() string { return "local send " + itoa(int(e.ticket.sequence)) }
 
-// underway: Core still has to say what became of this send.
+// underway: nothing says that the agent has this send. One that it has stands
+// by its time, also when Core's stream does not hold it.
 func (e *outgoingEntry) underway() bool {
+	if e.outcome != nil && e.outcome.accepted != nil && e.outcome.accepted.messageState.handedOver() {
+		return false
+	}
 	switch e.status().state {
 	case feedbackAnswered, feedbackUnconfirmed, feedbackNotSent:
 		return false

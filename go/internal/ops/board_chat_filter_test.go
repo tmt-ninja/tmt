@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,6 +12,7 @@ import (
 func TestChatMessageStandsAboveALaterAnswer(t *testing.T) {
 	chatFilms(t, func(t *testing.T, size [2]uint16, only bool) {
 		f := newChatFilm(t, size, only, 0)
+		frozenNowMS += 1000
 		ticket := beginSend(t, f.app, "question-one\nline two\nline three", frozenNowMS)
 		f.app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: delivered("one")}, what: "Message", to: "tmt-infra-lead"})
 		f.phase(PhaseWorking)
@@ -105,5 +107,156 @@ func TestChatFilterLeavesNoEmptyArea(t *testing.T) {
 				t.Errorf("%d empty rows stay at the end:\n%s", spare, strings.Join(f.screen, "\n"))
 			}
 		})
+	}
+}
+
+// pages answers the reads of older messages that the board asks for, from a
+// history of so many turns in which each own turn is the viewer's. It gives
+// the number of reads until the board asks for no more.
+func (f *chatFilm) pages(turns, own int) (reads int) {
+	f.t.Helper()
+	f.entries, f.responses = nil, nil
+	for n := range turns {
+		batch, sender, name := fmt.Sprintf("b%04d", n), timelineOther, "core-1"
+		if (turns-n)%own == 0 {
+			sender, name = timelineViewer, "Ben"
+		}
+		f.entries = append(f.entries, f.input(batch, batch, sender, name, "question-"+batch))
+		f.answer(batch, "the answer-"+batch)
+	}
+	const limit = 50
+	page := func(end int) *Object {
+		start := max(0, end-limit)
+		document := Obj("identityId", sceneMember, "entries", slices.Clone(f.entries[start:end]), "responses", slices.Clone(f.responses[start/2:end/2]),
+			"coverage", Obj("olderDropped", false), "capture", Obj("enabled", true))
+		if start > 0 {
+			document.Set("nextBefore", fmt.Sprintf("ce_%d", start+1))
+		}
+		return document
+	}
+	for _, session := range f.app.conversation.sessions {
+		session.paneOutput, session.paneFresh = paneObservation{}, false
+	}
+	end := len(f.entries)
+	applyTimeline(f.t, f.app, page(end))
+	for f.draw(); ; f.draw() {
+		plan := f.app.paneOutputPlan()
+		if plan == nil {
+			return reads
+		}
+		reads, end = reads+1, end-limit
+		if plan.before == nil || end <= 0 {
+			f.t.Fatalf("read %d asks for %+v with %d entries left", reads, plan, end)
+		}
+		if !strings.Contains(strings.Join(f.screen, "\n"), "Reading older messages…") {
+			f.t.Fatalf("read %d is not shown:\n%s", reads, strings.Join(f.screen, "\n"))
+		}
+		older := parseTimeline(sceneMember, page(end))
+		f.app.applyAnswerRead(*plan, paneObservation{kind: observationObserved, page: timelineObservation(joinTimeline(older, cloneTimeline(plan.held.timeline)))})
+	}
+}
+
+// The board reads on only until the pane is full, or until the history ends.
+func TestChatFilterReadsUntilThePaneIsFull(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		turns, own, most int
+	}{{"every turn is the viewer's", 200, 1, 0}, {"one of ten", 400, 10, 6}, {"the history ends", 60, 50, 2}} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newChatFilm(t, [2]uint16{160, 44}, true, 0)
+			reads := f.pages(test.turns, test.own)
+			if reads > test.most || test.most > 0 && reads == 0 {
+				t.Errorf("%d reads, want at most %d", reads, test.most)
+			}
+			if strings.Contains(strings.Join(f.screen, "\n"), "Reading older messages…") {
+				t.Errorf("nothing is read:\n%s", strings.Join(f.screen, "\n"))
+			}
+		})
+	}
+	t.Run("the filter goes off", func(t *testing.T) {
+		f := newChatFilm(t, [2]uint16{160, 44}, true, 0)
+		f.entries = append(f.entries[:0], f.input("mine", "mine", timelineViewer, "Ben", "question-mine"))
+		f.responses = nil
+		document := f.document()
+		document.Set("nextBefore", "ce_9")
+		for _, session := range f.app.conversation.sessions {
+			session.paneOutput, session.paneFresh = paneObservation{}, false
+		}
+		applyTimeline(t, f.app, document)
+		f.draw()
+		if f.app.paneOutputPlan() == nil {
+			t.Fatal("no read is due with the filter")
+		}
+		f.app.toggleOnlyUs()
+		f.draw()
+		if plan := f.app.paneOutputPlan(); plan != nil {
+			t.Errorf("still reads: %+v", plan)
+		}
+	})
+}
+
+// Empty rows wait for the answer while the turn runs. They go once when it
+// ends without one, but never under a reader further up.
+func TestChatEmptyRowsGoOnceWhenTheTurnEnds(t *testing.T) {
+	for _, back := range []int{0, 5} {
+		t.Run(fmt.Sprintf("%d rows up", back), func(t *testing.T) {
+			f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+			f.phase(PhaseWorking)
+			f.entries = append(f.entries, f.input("mine", "mine", timelineViewer, "Ben", "question-mine"))
+			f.read()
+			f.works("mine", strings.Repeat("a draft line\n\n", 7), nil)
+			f.draw()
+			if back > 0 {
+				f.app.scrollPane(PaneReplies, scrollStep{lines: -back})
+				f.draw()
+			}
+			f.works("mine", "", nil)
+			for range 5 {
+				frozenNowMS += 1000
+				if moved := f.draw(); len(moved) > 0 && !slices.Equal(moved, []int{0}) {
+					t.Errorf("the text moved by %v while the turn runs", moved)
+				}
+			}
+			f.phase(PhaseIdle)
+			moves := 0
+			for range 30 {
+				frozenNowMS += 1000
+				f.read()
+				if moved := f.draw(); slices.ContainsFunc(moved, func(by int) bool { return by != 0 }) {
+					moves++
+					if len(moved) != 1 || moved[0] < 0 {
+						t.Errorf("the text moved by %v", moved)
+					}
+				}
+			}
+			if want := 1 - min(back, 1); moves != want {
+				t.Errorf("the text moved %d times after the turn, want %d", moves, want)
+			}
+		})
+	}
+}
+
+// The drawn text of a message is used again by the next transcript, so what a
+// note adds to its rows must not stay in them.
+func TestChatNoteLooksTheSameWhenItIsDrawnAgain(t *testing.T) {
+	f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+	f.phase(PhaseWorking)
+	f.entries = append(f.entries, f.input("mine", "mine", timelineViewer, "Ben", "question-mine"))
+	f.read()
+	f.works("mine", "", nil, "note-one")
+	f.draw()
+	session := f.app.conversation.sessions[*f.app.conversation.active]
+	first, place := session.rendered, session.rendered.starts["progress note-one"]
+	if place == 0 {
+		t.Fatalf("the note has no place: %v", first.starts)
+	}
+	screen := slices.Clone(f.screen)
+	session.stale = true
+	f.draw()
+	if session.rendered == first {
+		t.Fatal("nothing was drawn again")
+	}
+	if again := session.rendered.starts["progress note-one"]; again != place || !slices.Equal(screen, f.screen) {
+		t.Errorf("the note stands at %d and then at %d:\n%s", place, again, strings.Join(f.screen, "\n"))
 	}
 }

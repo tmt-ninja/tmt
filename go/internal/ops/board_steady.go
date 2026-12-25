@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
@@ -327,6 +328,91 @@ func (v *transcriptViewport) keepPlace(old, next *renderedTranscript) {
 func (s *convSession) giveBack() {
 	s.viewport.rows = 0
 	if s.rendered != nil && s.rendered.spare > 0 {
-		s.stale = true
+		s.stale, s.returning = true, true
+	}
+}
+
+// unanswered: the agent is idle and Core has no answer to its last turn, so
+// nothing will come to take the place of empty rows.
+func (s *convSession) unanswered() bool {
+	if s.turn != turnOver || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+		return false
+	}
+	entries := s.paneOutput.page.timeline.entries
+	for index := len(entries) - 1; index >= 0; index-- {
+		if entries[index].kind != timelineReply {
+			return entries[index].kind != timelineFinal
+		}
+	}
+	return false
+}
+
+// endWithoutAnswer gives the empty rows back once, when a turn ended without
+// an answer. A reader further up keeps the place.
+func (s *convSession) endWithoutAnswer() {
+	if s.follow && s.rendered != nil && s.rendered.spare > 0 && s.unanswered() {
+		s.giveBack()
+	}
+}
+
+// changedView: the person asked for other rows, or for another width. The
+// board has all it needs for that and waits for no read.
+func (s *convSession) changedView(a *boardApp, width int) bool {
+	return s.rendered == nil || s.onlyUs != a.onlyUs || s.rendered.width != width || s.returning
+}
+
+// resized gives the empty rows of every chat back when the screen changes.
+func (c *convState) resized(size tui.Rect) {
+	if c.screen != size {
+		for _, session := range c.sessions {
+			session.giveBack()
+		}
+	}
+	c.screen = size
+}
+
+// nearest keeps a reader further up at the message in view, or at the one
+// closest to it that the filter shows.
+func (v *transcriptViewport) nearest(next *renderedTranscript) {
+	if v.rendered == nil {
+		return
+	}
+	if _, held := next.starts[v.key]; held {
+		return
+	}
+	anchors := v.rendered.anchors
+	for step := range len(anchors) {
+		for _, at := range [2]int{v.row + step, v.row - step} {
+			if at < 0 || at >= len(anchors) || anchors[at] == "" {
+				continue
+			}
+			if _, held := next.starts[anchors[at]]; held {
+				v.key, v.delta = anchors[at], 0
+				return
+			}
+		}
+	}
+}
+
+// fillChat reads on, one page at a time, while the filter leaves room in the
+// pane and Core has older messages. It says so in the last empty row, where
+// it moves no text.
+func (a *boardApp) fillChat(buffer *tui.Buffer, pane tui.Rect, used uint16) {
+	if a.conversation.active == nil {
+		return
+	}
+	s := a.conversation.sessions[*a.conversation.active]
+	if s == nil || s.rendered == nil {
+		return
+	}
+	wanted := s.onlyUs && a.paneOutputEnabled() && s.paneFailure == answerOK && s.paneOutput.kind == observationObserved &&
+		s.paneOutput.page.cursor() != nil && len(s.rendered.mapped.lines)-s.rendered.spare < int(pane.Height)
+	if wanted || s.filling {
+		s.olderDemand = wanted
+	}
+	s.filling = wanted
+	if wanted && used < pane.Height {
+		row := tui.NewRect(pane.X, pane.Bottom()-1, pane.Width, 1)
+		tui.PaintLeft(buffer, row, tui.StyledLine(fit(" Reading older messages…", int(row.Width)), a.look.role(clistyle.RoleMuted)))
 	}
 }

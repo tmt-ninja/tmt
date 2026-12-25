@@ -251,8 +251,17 @@ func (p *convPaint) body(text string, muted bool, author string, source noteSour
 			p.nextLink = max(p.nextLink, base+link.occurrence+1)
 		}
 	}
+	rail := clistyle.RoleReview
+	if source.kind == "message" {
+		rail = clistyle.RoleAccent
+	}
+	if muted {
+		rail = clistyle.RoleDim
+	}
+	drawn := mapped.draw(drawnAs{muted, rail}, p.look)
+	places := make([]copyAt, len(drawn.lines))
 	fence := 0
-	for index, line := range mapped.lines {
+	for index, line := range drawn.lines {
 		if fence < len(mapped.fences) && mapped.fences[fence].row == index {
 			block := mapped.fences[fence].fence
 			rows := 0
@@ -262,47 +271,107 @@ func (p *convPaint) body(text string, muted bool, author string, source noteSour
 				}
 				rows++
 			}
+			strip := len(p.lines)
 			p.fenceStrip(block, rows, source.reference)
+			for row := strip; row < len(p.lines); row++ {
+				p.lines[row] = railLine(p.lines[row], p.look.wash(rail, 14))
+				p.authors[row], p.sources[row] = author, source
+			}
 			fence++
-		}
-		line = exchangeBody(line, p.look)
-		if muted {
-			line = muteLine(line, p.look)
 		}
 		links := slices.Clone(mapped.mentions[index])
 		for at := range links {
 			links[at].column += bodyIndent
 			links[at].occurrence += base
 		}
-		shown := lineText(mapped.lines[index])
-		p.line(line, links, "")
-		row := &p.copy.rows[len(p.copy.rows)-1]
-		row.at, row.shown = &copyAt{message, mapped.sources[index]}, shown
+		places[index] = copyAt{message, mapped.sources[index]}
+		row := newCopyRow(&places[index], drawn.shown[index], links)
 		if len(codes) > 0 && codes[0].row == index {
 			origin := codes[0].origin
 			row.codeOrigin = &origin
 			codes = codes[1:]
 		}
-	}
-	rail := clistyle.RoleReview
-	if source.kind == "message" {
-		rail = clistyle.RoleAccent
-	}
-	if muted {
-		rail = clistyle.RoleDim
-	}
-	shade := p.look.wash(rail, 14)
-	for row := start; row < len(p.lines); row++ {
-		// Keep the two-space copy gutter intact.
-		spans := p.lines[row].Spans
-		if shade.HasBg && len(spans) > 0 && spans[0].Content == "  " {
-			spans[0].Style = shade
-			spans[0].Content = " "
-			p.lines[row].Spans = slices.Insert(spans, 1, tui.RawSpan(" "))
-		}
-		p.authors[row], p.sources[row] = author, source
+		p.anchors = append(p.anchors, "")
+		p.lines = append(p.lines, line)
+		p.mentions = append(p.mentions, links)
+		p.copy.rows = append(p.copy.rows, row)
+		p.authors = append(p.authors, author)
+		p.sources = append(p.sources, source)
 	}
 	return start, len(p.lines)
+}
+
+// drawnAs is how a message is drawn: muted or not, and the colour of its edge.
+type drawnAs struct {
+	muted bool
+	rail  clistyle.Role
+}
+
+// drawnBody is a message's rows with their edge, and the text of each.
+type drawnBody struct {
+	lines []tui.Line
+	shown []string
+}
+
+func (m *mdMapped) draw(as drawnAs, look Look) *drawnBody {
+	if drawn := m.drawn[as]; drawn != nil {
+		return drawn
+	}
+	drawn := &drawnBody{lines: make([]tui.Line, len(m.lines)), shown: make([]string, len(m.lines))}
+	shade := look.wash(as.rail, 14)
+	for index, line := range m.lines {
+		drawn.shown[index] = lineText(line)
+		line = exchangeBody(line, look)
+		if as.muted {
+			line = muteLine(line, look)
+		}
+		drawn.lines[index] = railLine(line, shade)
+	}
+	if m.drawn == nil {
+		m.drawn = map[drawnAs]*drawnBody{}
+	}
+	m.drawn[as] = drawn
+	return drawn
+}
+
+// railLine shades the first cell of a row and keeps the two-space copy gutter
+// intact.
+func railLine(line tui.Line, shade tui.Style) tui.Line {
+	if spans := line.Spans; shade.HasBg && len(spans) > 0 && spans[0].Content == "  " {
+		spans[0].Style = shade
+		spans[0].Content = " "
+		line.Spans = slices.Insert(spans, 1, tui.RawSpan(" "))
+	}
+	return line
+}
+
+// keepDrawn holds on to the drawn text of a message that the filter leaves
+// out, so that it is there at once when the filter goes off.
+func (p *convPaint) keepDrawn(text string) {
+	if mapped := p.previous[text]; mapped != nil {
+		if p.bodiesByText == nil {
+			p.bodiesByText = make(map[string]*mdMapped)
+		}
+		p.bodiesByText[text] = mapped
+	}
+}
+
+// leaveOut is a message between agents, which the filter leaves out.
+func (p *convPaint) leaveOut(page *timelinePage, entry timelineEntry) {
+	p.entries = append(p.entries, entry.id)
+	p.hidden++
+	p.hiddenAll++
+	switch {
+	case entry.kind == timelineInputKind:
+		p.inputs = append(p.inputs, entry.input.request)
+		if entry.input.body != nil {
+			p.keepDrawn(entry.input.body.text)
+		}
+	case entry.kind == timelineFinal:
+		p.keepDrawn(page.responses[entry.responseID].text)
+	case entry.body != nil:
+		p.keepDrawn(entry.body.text)
+	}
 }
 
 func (p *convPaint) truncated(truncated bool) {
@@ -655,16 +724,12 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		if s.onlyUs && s.betweenAgents(block, page, inputs, inventory) {
 			if block.kind == committedInputs {
 				inputs = page.entries[block.start:block.end]
-				for _, entry := range inputs {
+			}
+			for _, entry := range page.entries[block.start:block.end] {
+				if entry.kind == timelineInputKind {
 					paintedInputs[entry.input.request] = true
-					paint.inputs, paint.entries = append(paint.inputs, entry.input.request), append(paint.entries, entry.id)
 				}
-				paint.hidden += block.end - block.start
-				paint.hiddenAll += block.end - block.start
-			} else {
-				paint.entries = append(paint.entries, page.entries[block.start].id)
-				paint.hidden++
-				paint.hiddenAll++
+				paint.leaveOut(page, entry)
 			}
 			continue
 		}
@@ -695,14 +760,13 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 					continue
 				}
 				paintedInputs[input.request] = true
-				paint.inputs = append(paint.inputs, input.request)
-				paint.entries = append(paint.entries, entry.id)
 				if s.leavesOutInput(entry) {
 					// One delivery can carry the viewer's message and others'.
-					paint.hidden++
-					paint.hiddenAll++
+					paint.leaveOut(page, entry)
 					continue
 				}
+				paint.inputs = append(paint.inputs, input.request)
+				paint.entries = append(paint.entries, entry.id)
 				if s.paintBeforeInput(paint, workingBoundary{request: input.request}) {
 					previousSender, previousBody = nil, nil
 				}

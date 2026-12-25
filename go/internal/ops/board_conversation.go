@@ -29,8 +29,10 @@ func keyOf(viewer *string, agent string) sessionKey {
 
 // convState is every held conversation and the frame's painted owners.
 type convState struct {
-	sessions    map[sessionKey]*convSession
-	active      *sessionKey
+	sessions map[sessionKey]*convSession
+	active   *sessionKey
+	// screen is the size of the last frame.
+	screen      tui.Rect
 	sequence    uint64
 	pendingSend *sendTicket
 	// sendNowPending is the request a send-now runs for; sendNowHit the
@@ -222,6 +224,10 @@ type convSession struct {
 	paneOutput     paneObservation
 	paneFresh      bool
 	olderDemand    bool
+	// filling: the filter left room in the pane, so older messages are read.
+	filling bool
+	// returning: the empty rows at the end go with the next prepare.
+	returning      bool
 	keptKeys       []string
 	keptAnchor     *keptAnchor
 	terminal       terminalShown
@@ -477,14 +483,16 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 		s.keptKeys = kept
 		s.stale = true
 	}
-	if s.onlyUs != a.onlyUs {
+	filtered := s.onlyUs != a.onlyUs
+	if filtered {
 		s.onlyUs, s.stale = a.onlyUs, true
 		s.giveBack()
 	}
 	turn, until := a.turnOf(s.context.member)
-	if s.observeTurn(turn); until > 0 && s.working != nil && len(s.working.items) > 0 {
+	if s.observeTurn(turn); until > 0 && (s.working != nil && len(s.working.items) > 0 || s.rendered != nil && s.rendered.spare > 0) {
 		a.clock.changesAt(until)
 	}
+	s.endWithoutAnswer()
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
 	sameInputs := rendered != nil && rendered.width == width && rendered.look == look && rendered.glyphs == glyphs &&
@@ -501,7 +509,13 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	a.clock.changesAt(transcript.deadline)
 	transcript.indexWindow(s.seen)
 	transcript.width, transcript.look, transcript.glyphs, transcript.identities, transcript.work = width, look, glyphs, inventory, work
-	s.viewport.keepPlace(s.rendered, transcript)
+	if filtered {
+		s.viewport.nearest(transcript)
+	}
+	if !s.follow || !s.unanswered() {
+		s.viewport.keepPlace(s.rendered, transcript)
+	}
+	s.returning = false
 	transcript.anchorSources, transcript.generation = transcript.mapped.sources, inventory.generation
 	s.rendered = transcript
 	s.stale = false
@@ -625,7 +639,7 @@ func (a *boardApp) exchangeHeight(width uint16, target OpsTarget) uint16 {
 	if refresh == refreshCurrent {
 		session.observeContext(a, target, row)
 	}
-	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.rendered == nil {
+	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.changedView(a, int(width)) {
 		session.prepare(a, int(width))
 	}
 	waiting := (len(session.outgoing) == 0 || session.tail != nil) && session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion
@@ -674,7 +688,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	// A terminal send's card asks for its own answer (#7184).
 	question := session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion &&
 		session.terminal.send(session.reply.key.request) == nil
-	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0 || session.rendered == nil {
+	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0 || session.changedView(a, int(area.Width)) {
 		session.prepare(a, int(area.Width))
 	}
 	sendNow := session.sendNowRequest()

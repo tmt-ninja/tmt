@@ -161,7 +161,8 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
 - What comes and goes takes no row from the chat. The working status line and a full chat's Send now
   chip share the empty row above the composer.
 - A message of this session keeps its card, header and state line from the send to the answer. One
-  that Core has not committed yet stays at the end.
+  that has not reached the agent stays at the end; any other stands by its time, also when Core's
+  stream does not hold it.
 - With "You + agent", messages between agents take the place of the empty row between two shown
   messages, and none after the last one. Notes and the last text show only for a turn that the viewer
   asked for, and stand with that turn. A note whose message the page does not hold stays out.
@@ -171,7 +172,12 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
   something waits; a read that is applied asks for none.
 - Nothing at the end looks live while the agent is idle. Notes of a turn without an answer stand with
   its message. Those that name no turn in the page, such as in a board opened later, stay out.
-- Rows that still leave the end become empty rows, which the next content fills.
+- Rows that still leave the end become empty rows, which the next content fills. They go once when the
+  turn ends without an answer, unless the person reads further up, and at once when the filter or the
+  size changes.
+- The filter works on the rows that the board holds and waits for no read. Drawn text of hidden
+  messages is kept. While it leaves room in the pane, the board reads older pages one at a time and
+  says "Reading older messages…" in the last empty row.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
 conversation stream and canonical response bodies together. `conversation::committed`

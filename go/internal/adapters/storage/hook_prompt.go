@@ -54,6 +54,9 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 	}
 	id, now := boundary.binding.IdentityID, boundary.now
 	bound, err := joinRunningTurn(r, boundary, *prompt)
+	if plain, marked := withoutPasteMarks(*prompt); err == nil && !bound && marked {
+		bound, err = joinRunningTurn(r, boundary, plain)
+	}
 	if err == nil && !bound {
 		bound, err = bindPassthroughPrompt(r, boundary.driver, id, boundary.session, boundary.turn, *prompt, now)
 	}
@@ -157,6 +160,9 @@ func bindPassthroughPrompt(r records, driver core.DriverName, id core.IdentityID
 		}
 	}
 	requests, err := matchingPassthroughPrompts(r, driver, id, prompt, now)
+	if plain, marked := withoutPasteMarks(prompt); err == nil && len(requests) == 0 && marked {
+		requests, err = matchingPassthroughPrompts(r, driver, id, plain, now)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -174,6 +180,40 @@ var promptNewlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 func normalizedPassthroughPrompt(text string) string {
 	return strings.TrimSpace(delivery.PaneInputText(promptNewlines.Replace(text)))
+}
+
+const (
+	pasteOpens  = "<pasted_content id=\""
+	pasteCloses = "</pasted_content id=\""
+)
+
+// withoutPasteMarks is a reported prompt as it was typed. Claude Code puts a
+// pasted text between marks with an id, on lines of their own; seen in the
+// input of its UserPromptSubmit hook, 2.1.358. Only a complete pair goes, so
+// it is for the reported prompt alone and never for a text that was sent.
+func withoutPasteMarks(prompt string) (string, bool) {
+	rest, marked := promptNewlines.Replace(prompt), false
+	var typed strings.Builder
+	for {
+		before, after, opens := strings.Cut(rest, pasteOpens)
+		if !opens {
+			typed.WriteString(rest)
+			return typed.String(), marked
+		}
+		id, after, ended := strings.Cut(after, "\">\n")
+		pasted, after, closes := strings.Cut(after, "\n"+pasteCloses+id+"\">")
+		if !ended || !closes || id == "" || strings.ContainsAny(id, "\"<>\n") {
+			typed.WriteString(before + pasteOpens)
+			rest = rest[len(before)+len(pasteOpens):]
+			continue
+		}
+		typed.WriteString(strings.TrimSuffix(before, "\n\n") + pasted)
+		trimmed, between := strings.CutPrefix(after, "\n\n")
+		if !between {
+			trimmed = strings.TrimPrefix(after, "\n")
+		}
+		rest, marked = trimmed, true
+	}
 }
 
 // An exact single delivery always wins. For agy, also try consuming
