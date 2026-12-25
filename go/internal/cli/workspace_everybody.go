@@ -581,8 +581,9 @@ func (r everybodyReport) ExitStatus() int {
 		}
 	}
 	for _, member := range r.others {
-		if member.Reason != "maybe_taken_out" {
-			status = 1 // Somebody was left out, though no opened workspace names them.
+		// One in no pane was perhaps taken out by a person; it is only named.
+		if member.Host != nil && member.Reason != "maybe_taken_out" {
+			status = 1 // Its record still names a place, and it was left out.
 		}
 	}
 	return min(status, 1)

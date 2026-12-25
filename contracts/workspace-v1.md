@@ -392,7 +392,7 @@ for each member that does not run; `host` is null for a member in no pane, and `
 member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,
 `identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `pane_without_agent`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
 observed. The exit status is 1 when any host was refused or restored in part or a member in `missing` does not run, whatever the
-reason, also one that no opened snapshot names. Only `maybe_taken_out`, a member that an older snapshot alone holds, does not count. It is 130 when a person stopped it.
+reason, also one that no opened snapshot names. Two are only named, because a person may have taken them out: a member in no pane, whose `host` is null, and `maybe_taken_out`, which an older snapshot alone holds. It is 130 when a person stopped it.
 
 ## Opening a snapshot in another host
 

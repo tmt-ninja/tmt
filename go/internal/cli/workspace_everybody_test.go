@@ -227,12 +227,20 @@ func TestARestoreDoesNotSayThatEverybodyRunsWhenOthersDoNot(t *testing.T) {
 	if got := text.String(); !strings.Contains(got, "Not running, 2 members that no opened workspace names:\n  In no pane now, and not named in the saved workspace: Bravo, Charlie.") {
 		t.Fatal(got)
 	}
-	if status := report.ExitStatus(); status != 1 {
-		t.Fatalf("members were left out: exit %d", status)
-	}
-	report.others = []missingMember{{Name: "Bravo", Reason: "maybe_taken_out"}}
-	if status := report.ExitStatus(); status != 0 {
-		t.Fatalf("a member that a person may have taken out: exit %d", status)
+	herdr := "herdr"
+	for _, test := range []struct {
+		member missingMember
+		want   int
+	}{
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "host_not_saved"}, 1},
+		// A person may have taken these out.
+		{missingMember{Name: "Bravo", Reason: "no_pane"}, 0},
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "maybe_taken_out"}, 0},
+	} {
+		report.others = []missingMember{test.member}
+		if status := report.ExitStatus(); status != test.want {
+			t.Fatalf("%s: exit %d, want %d", test.member.Reason, status, test.want)
+		}
 	}
 }
 
