@@ -1445,6 +1445,8 @@ export function mount(
     const [held, setHeld] = useState(false);
     useEffect(() => {
       heldListeners.add(setHeld);
+      // The connection may have dropped before this page listened.
+      setHeld(reconnecting);
       return () => void heldListeners.delete(setHeld);
     }, []);
     // A layout effect runs as the page commits, before the effects of that render.

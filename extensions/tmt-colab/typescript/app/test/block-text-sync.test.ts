@@ -18,37 +18,50 @@ describe('the editor uses the one text merge', () => {
   });
 });
 
-describe('an Enter that waits keeps its place (#9280)', () => {
-  it('stays before what is typed at it, also next to the same letter', () => {
-    const sync = new BlockTextSync('p', 'book');
-    sync.break(4);
-    sync.typed('bookk', 5);
-    sync.break(5);
-    sync.typed('bookki', 6);
-    expect(sync.takeBreaks()).toEqual([4, 5]);
-    expect(sync.breaking).toBe(false);
+describe('several changes on their way (#9280)', () => {
+  /** Types each text and sends it, without an answer in between. */
+  const sending = (...texts: string[]) => {
+    const sync = new BlockTextSync('p', 'one');
+    const ops = texts.map((text) => {
+      sync.typed(text);
+      return sync.flush()!;
+    });
+    return { sync, ops };
+  };
+
+  it('makes each from the text that the one before it leaves', () => {
+    const { sync, ops } = sending('one two', 'one two three');
+    expect(ops).toMatchObject([
+      { base: 'one', set: 'one two' },
+      { base: 'one two', set: 'one two three' },
+    ]);
+    sync.settled(true, 0, 1);
+    expect(sync.sending).toBe(true);
+    sync.settled(true, 0, 2);
+    expect(sync.sending).toBe(false);
+    expect(sync.pending).toBe(false);
   });
-  it('moves with what is typed or deleted before it', () => {
-    const sync = new BlockTextSync('p', 'one two');
-    sync.break(3);
-    sync.typed('Xone two', 1);
-    sync.typed('one two', 0);
-    sync.typed('on two', 2);
-    expect(sync.takeBreaks()).toEqual([2]);
+  it('gives what a refused one changed to the next, which then starts from the page', () => {
+    const { sync, ops } = sending('one two', 'one two three');
+    sync.typed('one two three four');
+    expect(sync.settled(false, 18)).toMatchObject({ text: 'one two three four', caret: 18 });
+    expect(BlockTextSync.turn(ops[1]!)).toMatchObject({ base: 'one', set: 'one two three' });
+    sync.settled(true, 18, 1);
+    expect(sync.flush()).toMatchObject({ base: 'one two three', set: 'one two three four' });
   });
-  it('moves with what someone else writes before it', () => {
-    const sync = new BlockTextSync('p', 'one two');
-    sync.break(3);
-    sync.remote('Now one two', 3);
-    expect(sync.takeBreaks()).toEqual([7]);
+  it('keeps everything typed, in order, when all of them are refused', () => {
+    const { sync } = sending('one two', 'one two three', 'one two three four');
+    for (let n = 0; n < 3; n++) sync.settled(false, 0);
+    expect(sync.text).toBe('one two three four');
+    expect(sync.flush()).toMatchObject({ base: 'one', set: 'one two three four' });
   });
-  it('is taken back at its place only, the last one first', () => {
-    const sync = new BlockTextSync('p', 'one two');
-    sync.break(3);
-    sync.break(3);
-    expect(sync.unbreak(4)).toBe(false);
-    expect(sync.unbreak(3)).toBe(true);
-    expect(sync.takeBreaks()).toEqual([3]);
+  it("shows another person's text once the last one settled", () => {
+    const { sync } = sending('one two', 'one two three');
+    sync.remote('Now one two', 13, 2);
+    expect(sync.settled(true, 13, 1).text).toBe('one two three');
+    sync.remote('Now one two three', 13, 4);
+    expect(sync.settled(true, 13, 3)).toMatchObject({ text: 'Now one two three', caret: 17 });
+    expect(sync.pending).toBe(false);
   });
 });
 
@@ -282,10 +295,12 @@ describe('a focused table cell (#6005)', () => {
       autolink: true,
       markdown: true,
     });
-    // Nothing more goes while that op is on its way.
+    // What is typed while that op is on its way starts from it.
     cell.typed('opened!');
-    expect(cell.flush()).toBeUndefined();
-    cell.settled(true, 7);
     expect(cell.flush()).toMatchObject({ text: 'opened!', base: 'opened' });
+    cell.settled(true, 7);
+    expect(cell.sending).toBe(true);
+    cell.settled(true, 7);
+    expect(cell.pending).toBe(false);
   });
 });

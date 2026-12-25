@@ -51,11 +51,12 @@ export interface Shown {
  * The editor shows `textMerge.merge(base, page, local)`: the same merge the serve applies, so both
  * sides agree on the result, and the caret moves through that same merge.
  *
- * One op is in flight at a time. The page can show that op before its save settles, so while it is
- * in flight the page's text is held, not merged; once the save settles (the binding's `edit`
- * resolves only after the page shows it) the held text is merged from the text that was sent, or,
- * for a refused op, from the old base, so the person's newer typing is never mistaken for a
- * conflict with their own sent edit.
+ * Several ops can be on their way, each made from the text that the one before it leaves (#9280).
+ * The page can show an op before its save settles, so while any is on its way the page's text is
+ * held, not merged; once the last settles (the binding's `edit` resolves only after the page shows
+ * it) the held text is merged from the text that was sent, or, for a refused op, from the old base,
+ * so the person's newer typing is never mistaken for a conflict with their own sent edit. What a
+ * refused op changed is part of the next one, or of the typing not sent yet.
  *
  * On a page of the page store (`page`, #8101) the changes of everyone's text arrive exactly and in
  * order, so nothing is merged from whole texts: what is typed is kept as a change, and moves over
@@ -67,6 +68,17 @@ export interface TableCell {
   readonly column: string;
 }
 
+/** A change of the text that is on its way or waits for its turn, from `base` to `set` by now. `typed`
+ * is there once it went out to a page that this text follows. */
+interface Sent {
+  base: string;
+  set: string;
+  change: Delta;
+  typed?: TypedChange;
+}
+/** The change behind an op of `flush`. */
+const made = new WeakMap<BlockOp, { sync: BlockTextSync; sent: Sent }>();
+
 export class BlockTextSync {
   /** The page text that local typing started from. */
   #base: string;
@@ -74,10 +86,9 @@ export class BlockTextSync {
   #changed = false;
   /** What the editor shows now. */
   #local: string;
-  /** The op on its way, with the base it was sent with; `typed` and its `change` by now while
-   * `ordered`. */
-  #inflight?: { set: string; base: string; op: BlockOp; typed?: TypedChange; change: Delta };
-  /** Typed since, on the page text with the op in flight. Only kept while `ordered`. */
+  /** The changes on their way, the first one first. */
+  #sent: Sent[] = [];
+  /** Typed since, on the text after the last of `#sent`. Only kept while `ordered`. */
   #typing: Delta = [];
   /** What the editor shows, and the changes it did not draw yet. The first `#told` of these moved
    * its caret already. */
@@ -94,11 +105,6 @@ export class BlockTextSync {
   /** Its editor closed or went to another block, and what is typed here still goes out. It does not
    * follow the page any more: another text may. */
   left = false;
-  /** Where Enters that still wait for the op on its way split the text, in the order of the text
-   * the editor shows (#9280). While there is one, nothing more goes out from here: the split takes
-   * all that is typed. */
-  #breaks: number[] = [];
-
   constructor(
     readonly id: string,
     text: string,
@@ -125,7 +131,7 @@ export class BlockTextSync {
       this.left ||
       !this.page ||
       this.cell ||
-      this.#inflight ||
+      this.#sent.length ||
       this.page.text(this.id) !== this.#base
     )
       return false;
@@ -140,63 +146,74 @@ export class BlockTextSync {
 
   readonly #watcher: TextWatcher = {
     moved: (change, first) => {
-      const sent = this.#inflight;
-      if (sent?.typed?.lost) return;
-      sent?.typed?.since.push({ change, first });
+      if (this.#sent[0]?.typed?.lost) return;
       this.#base = applyText(this.#base, change);
-      if (sent) {
+      let base = this.#base;
+      for (const sent of this.#sent) {
         const moved = over(sent.change, change, first);
         change = over(change, sent.change, !first);
         sent.change = moved;
-        sent.base = this.#base;
-        sent.set = applyText(this.#base, moved);
+        sent.base = base;
+        base = sent.set = applyText(base, moved);
       }
       const typing = over(this.#typing, change, first);
       this.#move(over(change, this.#typing, !first), !first);
       this.#typing = typing;
     },
     replaced: () => {
-      if (this.#inflight?.typed) this.#inflight.typed.lost = true;
+      if (this.#sent[0]?.typed) this.#sent[0].typed.lost = true;
       else this.#take(this.#base);
     },
     sending: (op) => {
-      const sent = this.#inflight;
-      return sent && 'set' in op && 'set' in sent.op && op.id === this.id && op.set === sent.op.set
+      const sent = this.#sent[0];
+      return sent?.typed && 'set' in op && op.id === this.id && op.set === sent.set
         ? sent.typed
         : undefined;
     },
     stored: (typed) => {
-      const sent = this.#inflight;
+      const sent = this.#sent[0];
       if (!sent || sent.typed !== typed) return;
       this.#answered = true;
-      if (typed.lost || sent.set !== this.page!.text(this.id)) return this.#take(sent.set);
+      this.#sent.shift();
       this.#base = sent.set;
-      this.#inflight = undefined;
+      // The page has the next one too when both went out in one change.
+      const last = !this.#sent[0]?.typed;
+      if (typed.lost || (last && sent.set !== this.page!.text(this.id))) this.#take(sent.set);
     },
     dropped: (typed) => {
-      if (this.#inflight?.typed !== typed) return;
+      if (this.#sent[0]?.typed !== typed) return;
       this.#answered = true;
       this.#drop();
     },
   };
 
+  /** The first change was refused: the next one, or the typing, has it too. */
   #drop() {
-    const sent = this.#inflight!;
-    if (sent.typed?.lost) return this.#take(this.#has(sent) ? sent.set : sent.base);
-    this.#typing = compose(sent.change, this.#typing);
-    this.#inflight = undefined;
+    const sent = this.#sent.shift()!;
+    const has = !!sent.typed?.lost && this.#has(sent);
+    const next = has ? undefined : this.#sent[0];
+    if (next) next.base = sent.base;
+    if (sent.typed?.lost) return this.#take(has ? sent.set : sent.base);
+    if (next) next.change = compose(sent.change, next.change);
+    else this.#typing = compose(sent.change, this.#typing);
   }
 
   /** The page's text is not `from` any more, and how it changed is not known. */
   #take(from: string) {
     const text = this.page!.text(this.id) ?? from;
-    if (text !== from) {
-      const merged = textMerge.merge(from, text, this.#local, 'both').text;
+    this.#base = text;
+    let base = text;
+    for (const sent of this.#sent) {
+      const set = textMerge.merge(sent.base, base, sent.set, 'both').text;
+      from = sent.set;
+      Object.assign(sent, { base, set, change: typedChange(base, set), typed: undefined });
+      base = set;
+    }
+    if (base !== from) {
+      const merged = textMerge.merge(from, base, this.#local, 'both').text;
       this.#move(typedChange(this.#local, merged), false);
     }
-    this.#base = text;
-    this.#inflight = undefined;
-    this.#typing = typedChange(text, this.#local);
+    this.#typing = typedChange(base, this.#local);
   }
 
   /** Whether the page has an op although nobody can say so any more. */
@@ -224,7 +241,6 @@ export class BlockTextSync {
   draw(caret: number): Shown | undefined {
     if (!this.ordered) return undefined;
     const now = this.#now(caret);
-    this.#breaks = this.#moved(this.#breaks);
     this.#shown = this.#local;
     this.#moves = [];
     this.#told = 0;
@@ -243,50 +259,14 @@ export class BlockTextSync {
   get pending(): boolean {
     return this.#local !== this.#base;
   }
-  /** Whether an op is on its way. */
+  /** Whether an op is on its way or waits for its turn. */
   get sending(): boolean {
-    return this.#inflight !== undefined || this.#answered;
+    return this.#sent.length > 0 || this.#answered;
   }
 
-  /** An Enter at `at` waits here for the op on its way. */
-  break(at: number): void {
-    this.#breaks = [...this.#breaks, at].sort((a, b) => a - b);
-  }
-  /** Backspace at `at` takes back the Enter that waits there; whether there was one. */
-  unbreak(at: number): boolean {
-    const found = this.#breaks.lastIndexOf(at);
-    if (found >= 0) this.#breaks.splice(found, 1);
-    return found >= 0;
-  }
-  get breaking(): boolean {
-    return this.#breaks.length > 0;
-  }
-  /** The waiting Enters' places in `text`, which wait no more. */
-  takeBreaks(): number[] {
-    const breaks = this.#moved(this.#breaks);
-    this.#breaks = [];
-    return breaks;
-  }
-  #moved(places: readonly number[]): number[] {
-    return places.map((at) =>
-      this.#moves.reduce((now, { change, after }) => place(change, now, after), at),
-    );
-  }
-  /** What is typed at a waiting Enter comes after it. The caret says where the typing was: the
-   * texts alone do not, when a letter is typed next to the same one. */
-  #typeOver(from: string, to: string, caret?: number) {
-    if (!this.#breaks.length || from === to) return;
-    const by = [...to].length - [...from].length;
-    this.#breaks = this.#breaks.map((at) => {
-      if (caret === undefined) return caretThrough(from, to, at);
-      return at > caret - by ? at + by : Math.min(at, caret);
-    });
-  }
-
-  /** The person typed: the editor now shows `text`, with the caret at `caret`. */
-  typed(text: string, caret?: number): void {
+  /** The person typed: the editor now shows `text`. */
+  typed(text: string): void {
     const local = this.#local;
-    this.#typeOver(this.ordered ? this.#shown : local, text, caret);
     if (this.ordered) {
       let typed = typedChange(this.#shown, text);
       const change = typed;
@@ -321,33 +301,56 @@ export class BlockTextSync {
     return this.#changed;
   }
 
-  /** The op for typing not sent yet, or none (nothing new, or an op already on its way). `upTo` is
-   * the text at an earlier moment: what was typed after it stays for the next op. */
+  /** The op for typing not sent yet, or none. It is drawn at once and goes out at its turn, as
+   * `turn` gives it then. `upTo` is the text at an earlier moment: what was typed after it stays
+   * for the next op. */
   flush(upTo = this.#local): BlockOp | undefined {
-    if (this.sending || upTo === this.#base) return undefined;
-    const ordered = this.#order();
+    const base = this.sent ?? this.#base;
+    if (upTo === base) return undefined;
+    this.#order();
     const all = upTo === this.#local;
-    const change = all ? this.#typing : typedChange(this.#base, upTo);
-    const op = this.operation(upTo, this.#base);
-    const typed = ordered ? { change, watcher: this.#watcher, since: [] } : undefined;
-    this.#inflight = { set: upTo, base: this.#base, op, typed, change };
+    const change = all && this.ordered ? this.#typing : typedChange(base, upTo);
+    const sent: Sent = { base, set: upTo, change };
+    this.#sent.push(sent);
     this.#typing = all ? [] : typedChange(upTo, this.#local);
-    if (typed) typedChanges.set(op, typed);
+    const op = this.operation(upTo, base);
+    made.set(op, { sync: this, sent });
     return op;
   }
 
-  /** The text of the op on its way. */
-  get sent(): string | undefined {
-    return this.#inflight?.set;
-  }
-  /** What was typed after the op on its way, which goes out next. */
-  get rest(): BlockOp | undefined {
-    return this.#inflight && this.#local !== this.#inflight.set
-      ? this.operation(this.#local)
-      : undefined;
+  /** An op as it goes out now. One of `flush` starts from the page's text by now, whatever others
+   * wrote and whatever was refused since it was made. */
+  static turn(op: BlockOp): BlockOp {
+    const { sync, sent } = made.get(op) ?? {};
+    if (!sync || !sent || !sync.#sent.includes(sent)) return op;
+    const now = sync.operation(sent.set, sent.base);
+    if (sync.ordered) {
+      sent.typed = { change: sent.change, watcher: sync.#watcher, since: [] };
+      typedChanges.set(now, sent.typed);
+    }
+    return now;
   }
 
-  operation(value: string, base = this.#inflight?.set ?? this.#base): BlockOp {
+  /** The texts that `ops` change, each with how many of its changes they are. */
+  static of(ops: readonly BlockOp[]): Map<BlockTextSync, number> {
+    const syncs = new Map<BlockTextSync, number>();
+    for (const op of ops) {
+      const sync = made.get(op)?.sync;
+      if (sync) syncs.set(sync, (syncs.get(sync) ?? 0) + 1);
+    }
+    return syncs;
+  }
+
+  /** The text after the last op on its way. */
+  get sent(): string | undefined {
+    return this.#sent.at(-1)?.set;
+  }
+  /** What was typed after the ops on their way, which goes out next. */
+  get rest(): BlockOp | undefined {
+    return this.#sent.length && this.#local !== this.sent ? this.operation(this.#local) : undefined;
+  }
+
+  operation(value: string, base = this.sent ?? this.#base): BlockOp {
     return this.cell
       ? {
           op: 'table',
@@ -373,14 +376,12 @@ export class BlockTextSync {
     if (this.ordered) return this.#now(caret);
     const from = this.#local;
     if (seq !== undefined && seq < this.#after) return { text: from, caret, dropped: false, from };
-    if (this.#inflight) {
+    if (this.#sent.length) {
       this.#held = { text: remote, seq };
       return { text: from, caret, dropped: false, from };
     }
-    const breaks = this.#breaks;
     const shown = this.#merge(this.#base, remote, caret);
     if (this.#order()) {
-      this.#breaks = breaks;
       this.#shown = shown.from;
       this.#moves = [{ change: typedChange(shown.from, shown.text), after: false }];
       this.#told = 1;
@@ -388,31 +389,32 @@ export class BlockTextSync {
     return shown;
   }
 
-  /** The op in flight settled: `applied` when the serve committed it (the page shows it from view
-   * order `seq` on), not when it was refused (its typing stays local and goes in the next op). A
-   * held text from a view before the commit is dropped. */
-  settled(applied: boolean, caret: number, seq?: number): Shown {
+  /** The first `count` ops on their way settled: `applied` when the serve committed them (the page
+   * shows them from view order `seq` on), not when they were refused. A held text from a view before
+   * the commit is dropped. */
+  settled(applied: boolean, caret: number, seq?: number, count = 1): Shown {
     if (this.ordered) {
-      // Without an answer to the op itself it went another way, or never left.
+      // Without an answer to the ops themselves they went another way, or never left.
       if (this.#answered) this.#answered = false;
-      else if (this.#inflight)
-        if (applied) this.#take(this.#inflight.set);
-        else this.#drop();
+      else
+        for (let n = 0; n < count && this.#sent.length; n++)
+          if (applied) this.#take(this.#sent.shift()!.set);
+          else this.#drop();
       return this.#now(caret);
     }
     this.#answered = false;
-    const sent = this.#inflight;
-    if (!sent) return { text: this.#local, caret, dropped: false, from: this.#local };
-    this.#inflight = undefined;
-    const from = applied ? sent.set : sent.base;
+    const same = { text: this.#local, caret, dropped: false, from: this.#local };
+    if (!this.#sent.length) return same;
+    for (let n = 0; n < count && this.#sent.length; n++)
+      if (applied) this.#base = this.#sent.shift()!.set;
+      else this.#drop();
     if (applied && seq !== undefined) this.#after = Math.max(this.#after, seq);
     const held = this.#held;
+    if (held?.seq !== undefined && held.seq < this.#after) this.#held = undefined;
+    // The next op goes out from what this tab made. The serve merges it, and the page shows that.
+    if (this.#sent.length || !this.#held) return same;
     this.#held = undefined;
-    if (held === undefined || (held.seq !== undefined && held.seq < this.#after)) {
-      this.#base = from;
-      return { text: this.#local, caret, dropped: false, from: this.#local };
-    }
-    return this.#merge(from, held.text, caret);
+    return this.#merge(this.#base, held!.text, caret);
   }
 
   // The serve merges the browser's ops with `overlap: 'both'`, so the editor shows the same merge.
@@ -427,7 +429,6 @@ export class BlockTextSync {
         ? { text: remote, dropped: [] }
         : textMerge.merge(from, remote, this.#local, 'both');
     const moved = caretThrough(this.#local, merged.text, caret);
-    this.#breaks = this.#breaks.map((at) => caretThrough(this.#local, merged.text, at));
     this.#base = remote;
     this.#local = merged.text;
     return { text: merged.text, caret: moved, dropped: merged.dropped.length > 0, from: shown };
