@@ -189,6 +189,7 @@ test('a finger, and a click without a pointer, reach the comment of any block', 
 
     // A phone: the button has no room, the block's menu has Comment.
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('[data-comment-lane]')).toHaveAttribute('data-narrow', '');
     await tap(block(4));
     await tap(block(4).getByRole('button', { name: 'Block actions', exact: true }));
     const comment = page
