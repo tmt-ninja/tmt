@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func TestNodeHasToBeNewEnough(t *testing.T) {
 // Wrangler reads.
 func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "site")
-	worker := fstest.MapFS{"worker.mjs": {Data: []byte("w")}, "page.wasm": {Data: []byte("p")}, "wasm_exec.js": {Data: []byte("e")}, "build.sh": {Data: []byte("b")}, "notes.txt": {Data: []byte("n")}}
+	worker := fstest.MapFS{"worker.mjs": {Data: []byte("w")}, "door.mjs": {Data: []byte("d")}, "access.mjs": {Data: []byte("a")}, "page.wasm": {Data: []byte("p")}, "wasm_exec.js": {Data: []byte("e")}, "build.sh": {Data: []byte("b")}, "notes.txt": {Data: []byte("n")}}
 	if err := Bundle(dir, worker, map[string][]byte{"index.html": []byte("i"), "assets/app.js": []byte("a")}); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 		}
 	}
 	for _, s := range []Site{{Host: "pages.example.workers.dev"}, {Host: "pages.example.workers.dev", Closed: true, Now: true}} {
-		done, err := s.configure(dir, "the-key")
+		done, err := s.configure(dir, Secrets("the-key", &Entrants{Person: "person@example.com", Owner: "o", Agent: "a"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +92,7 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 				t.Errorf("%s are not off", name)
 			}
 		}
-		if c.Name != "pages" || c.WorkersDev == nil || !*c.WorkersDev || !c.Assets.First || strings.Contains(string(raw), "the-key") {
+		if c.Name != "pages" || c.WorkersDev == nil || !*c.WorkersDev || !c.Assets.First || strings.Contains(string(raw), "the-key") || strings.Contains(string(raw), "person@example.com") {
 			t.Errorf("the configuration: %s", raw)
 		}
 		// Nothing is asked for that is not here: another way in, or a place that
@@ -130,6 +131,19 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 		if _, err = os.Stat(secret); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the secret's file stays: %v", err)
 		}
+	}
+	// The empty Worker has no page, no file and no place to keep one, and nothing
+	// else about it differs.
+	service := Site{Host: "pages.example.workers.dev", Team: "team.cloudflareaccess.com", Audience: "tag"}
+	door := service
+	door.Door = true
+	want := service.config()
+	for _, name := range []string{"assets", "durable_objects", "migrations", "ratelimits"} {
+		delete(want, name)
+	}
+	want["main"] = "worker/door.mjs"
+	if got := door.config(); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(got["vars"], object{"HOST": service.Host, "CLOSED": "false", "ACCESS_TEAM": service.Team, "ACCESS_AUD": "tag"}) {
+		t.Errorf("the empty Worker: %v", got)
 	}
 	delete(worker, "page.wasm")
 	if err := Bundle(dir, worker, nil); !errors.Is(err, ErrWorker) || !Bundled(dir) {

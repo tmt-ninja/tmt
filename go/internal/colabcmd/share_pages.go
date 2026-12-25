@@ -25,6 +25,7 @@ func init() {
 		"share end PAGE ADDRESS [--json]",
 		"share stop PAGE [--keep-local [--yes]] [--json]",
 		"share hosted deploy NAME --host HOST --worker DIR [--app-dir DIR] [--new-key] [--dry-run] [--json]",
+		"share hosted access NAME",
 		"share hosted close NAME [--dry-run] [--json]",
 		"share hosted open NAME [--dry-run] [--json]",
 		"share hosted remove NAME [--json]",
@@ -105,7 +106,7 @@ type sharingView struct {
 func silent(w shares.Workspace, operation string) string {
 	next := unreachable
 	if w.Hosted {
-		next = unreachableHosted
+		next = strings.Replace(unreachableHosted, "WORKSPACE", w.Name, 1)
 	}
 	return fmt.Sprintf("The share service of the workspace %s, at %s, does not answer. %s%s", w.Name, w.Address, unconfirmed[operation], next)
 }
@@ -433,7 +434,10 @@ func (c *command) printAddress(ctx context.Context, id, address string, view sha
 			shown, value := out.URL, object{"pageId": id, "workspace": view.Shared.Workspace, "address": a, "url": out.URL}
 			if out.Bearer != "" {
 				value["bearer"] = out.Bearer
-				shown += "\nAuthorization: Bearer " + out.Bearer + "\nThe client needs both lines, the second one as a header."
+				shown += "\nAuthorization: Bearer " + out.Bearer + "\nThe client needs both lines, the second one as a header. It also sends CF-Access-Client-Id and CF-Access-Client-Secret, with the service token for agents. That token is not on this computer, so put it in yourself."
+			} else if a.Client == "browser" && strings.HasPrefix(out.URL, "https://") {
+				host, _, _ := strings.Cut(strings.TrimPrefix(out.URL, "https://"), "/")
+				shown += "\nSign in first at https://" + host + "/signed-in, then open the address."
 			}
 			return c.say(value, "%s\n%s in a %s; whoever has this address can use it. Its ID is %s.", shown, map[string]string{"edit": "View and edit", "view": "View only"}[a.Right], map[string]string{"browser": "browser", "mcp": "MCP client"}[a.Client], a.ID)
 		}

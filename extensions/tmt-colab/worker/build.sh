@@ -26,7 +26,7 @@ cat worker.mjs >> "$out/worker.mjs"
   echo
   cat bridge.mjs
 } > "$out/bridge.mjs"
-cp limits.mjs tabs.mjs files.mjs "$out/"
+cp access.mjs door.mjs limits.mjs tabs.mjs files.mjs "$out/"
 cd ../../../go
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$out/"
 GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o "$out/page.wasm" ./cmd/tmt-colab/worker

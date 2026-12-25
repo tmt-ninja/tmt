@@ -82,6 +82,7 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 		return nil, err
 	}
 	r.Header.Set("Authorization", "Bearer "+w.Key)
+	w.Access.sign(r.Header)
 	if kind != "" {
 		r.Header.Set("Content-Type", kind)
 	}
@@ -100,6 +101,9 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 	if reply.StatusCode/100 != 2 {
 		var refusal struct{ Code string }
 		if json.Unmarshal(data, &refusal) != nil || refusal.Code == "" {
+			if w.Access.answered(reply) {
+				return nil, fmt.Errorf("%w: %w", ErrUnreachable, ErrAccess)
+			}
 			// Something else has the port.
 			return nil, fmt.Errorf("%w: status %d", ErrUnreachable, reply.StatusCode)
 		}
@@ -166,6 +170,7 @@ func (w Workspace) GuestsRefused(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	w.Access.sign(r.Header)
 	reply, err := client.Do(r)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrUnreachable, err)

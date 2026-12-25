@@ -127,6 +127,11 @@ export const guestText = {
   daily: 'Daily sharing limit reached',
   dailyBody: 'Sharing resumes at midnight UTC. This tab will try again then.',
   dailyHeld: 'Daily limit reached. Keep this tab open for unsent text. Retrying at midnight UTC.',
+  signedOut: 'Sign in again',
+  signedOutBody:
+    'Your sign-in has ended. Sign in, then come back to this tab: it opens the page by itself.',
+  signedOutHeld: 'Your sign-in has ended. Unsent text is kept in this tab.',
+  signIn: 'Sign in again',
   ended: 'This link has ended',
   endedBody:
     'Nothing more can be read or changed with it. Ask the person who shared the page for a new link.',

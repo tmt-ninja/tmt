@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createSign, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { setTimeout as deadline } from 'node:timers/promises';
 
@@ -19,10 +19,44 @@ export function grant(secret, kind = 'browser', edit = true) {
   };
 }
 
+// A sign-in of these tests alone. The runtime asks for its public key where it
+// would ask Cloudflare, and no request leaves the computer.
+const signer = generateKeyPairSync('rsa', { modulusLength: 2048 });
+export const signIn = {
+  ACCESS_TEAM: 'trial.cloudflareaccess.com',
+  ACCESS_AUD: 'a'.repeat(64),
+  ACCESS_PERSON: 'person@example.com',
+  ACCESS_OWNER: '1'.repeat(32) + '.access',
+  ACCESS_AGENT: '2'.repeat(32) + '.access',
+};
+const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+export function token(who, seconds = 3600, change = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const body =
+    part({ alg: 'RS256', kid: 'trial', typ: 'JWT' }) +
+    '.' +
+    part({
+      type: 'app',
+      aud: [signIn.ACCESS_AUD],
+      iss: 'https://' + signIn.ACCESS_TEAM,
+      iat: now,
+      exp: now + seconds,
+      ...(who === 'person'
+        ? { email: signIn.ACCESS_PERSON, sub: randomUUID() }
+        : { common_name: signIn['ACCESS_' + who.toUpperCase()], sub: '' }),
+      ...change,
+    });
+  return body + '.' + createSign('SHA256').update(body).sign(signer.privateKey, 'base64url');
+}
+const certs = JSON.stringify({
+  keys: [{ ...signer.publicKey.export({ format: 'jwk' }), kid: 'trial', alg: 'RS256', use: 'sig' }],
+});
+
 // The only listening socket is ephemeral and loopback-only. This adapter
 // supplies the HTTPS URL that the production entry point receives at the edge.
 const adapter = `
 import worker,{Page as LivePage,Index as LiveIndex} from "./worker.mjs";
+import door from "./door.mjs";
 export class Index extends LiveIndex{
  constructor(ctx,env){
  super(ctx,env);
@@ -165,6 +199,11 @@ export default {fetch(req,env){
  const h=new Headers(req.headers);
  h.set("Host",h.get("X-Trial-Host")??url.host);
  if(h.get("Upgrade")==="websocket")h.set("Origin","https://"+env.HOST);
+ // What Access adds for whoever may enter that part, unless a test says otherwise.
+ const given=h.get("X-Trial-Access");
+ const part=url.pathname.startsWith("/owner/")?"owner":url.pathname.startsWith("/mcp/")?"agent":"person";
+ if(given!=="none")h.set("Cf-Access-Jwt-Assertion",given??JSON.parse(env.TOKENS)[part]);
+ h.delete("X-Trial-Access");
  const request=new Request(url,new Request(req,{headers:h}));
  if(h.has("X-Trial-Index")){
  const test=env.INDEX.get(env.INDEX.idFromName("test-"+h.get("X-Trial-Index")));
@@ -172,6 +211,7 @@ export default {fetch(req,env){
  }
  const config={...env};
  if(h.has("X-Trial-Bad"))delete config[h.get("X-Trial-Bad")];
+ if(h.has("X-Trial-Door"))return door.fetch(request,config);
  return worker.fetch(request,{...config,GATE:{limit:()=>({success:true})}});
 }};
 `;
@@ -180,6 +220,8 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
   const modules = [
     'adapter.mjs',
     'worker.mjs',
+    'access.mjs',
+    'door.mjs',
     'limits.mjs',
     'bridge.mjs',
     'tabs.mjs',
@@ -196,17 +238,28 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
   for (const name of modules.slice(1)) copyFileSync(join(bundle, name), join(dir, name));
   writeFileSync(join(dir, 'adapter.mjs'), adapter);
   writeFileSync(
+    join(dir, 'keys.mjs'),
+    `export default { fetch(req) {
+      return req.url === 'https://${signIn.ACCESS_TEAM}/cdn-cgi/access/certs'
+        ? new Response(${JSON.stringify(certs)}) : new Response(null, { status: 404 });
+    } };`
+  );
+  const tokens = Object.fromEntries(['person', 'owner', 'agent'].map((who) => [who, token(who, 86400)]));
+  const text = { ...signIn, TOKENS: JSON.stringify(tokens) };
+  writeFileSync(
     join(dir, 'local.capnp'),
     `using Workerd = import "/workerd/workerd.capnp";
  const config :Workerd.Config = (
- services = [(name="main",worker = .main),(name="assets",disk=(path="assets")),(name="disk",disk=(path="disk",writable=true))],
+ services = [(name="main",worker = .main),(name="keys",worker = .keys),(name="assets",disk=(path="assets")),(name="disk",disk=(path="disk",writable=true))],
  sockets = [(name="local",address="127.0.0.1:0",http=(),service="main")]);
- const main :Workerd.Worker = (
+ const keys :Workerd.Worker = (modules=[(name="keys.mjs",esModule=embed "keys.mjs")],compatibilityDate="2026-12-01");
+ const main :Workerd.Worker = (globalOutbound="keys",
  modules=[${modules.map((name) => '(name="' + name + '",' + (name.endsWith('.wasm') ? 'wasm' : 'esModule') + '=embed "' + name + '")').join(',')}],
  compatibilityDate="2026-12-01",limits=(memoryMb=128),
  durableObjectNamespaces=[(className="Page",uniqueKey="local-page",enableSql=true),(className="Index",uniqueKey="local-index",enableSql=true)],
  durableObjectStorage=(localDisk="disk"),bindings=[
  (name="ASSETS",service="assets"),(name="PAGE",durableObjectNamespace="Page"),(name="INDEX",durableObjectNamespace="Index"),
+ ${Object.entries(text).map(([name, value]) => `(name="${name}",text=${JSON.stringify(value)})`).join(",")},
  (name="FULL",text="${full}"),(name="HOST",text="${host}"),(name="OWNER_SHA256",text="${sha(owner)}"),(name="CLOSED",text="${closed}")]);
  `
   );
@@ -253,8 +306,11 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
   }
 }
 
-export async function tab(base, id, secret, edit = true) {
-  const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/guest/' + id, 'colab-guest-v1');
+export async function tab(base, id, secret, edit = true, headers = {}) {
+  const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/guest/' + id, {
+    protocols: 'colab-guest-v1',
+    headers,
+  });
   const send = (value) => socket.send(JSON.stringify(value));
   const frames = [],
     waiting = [];

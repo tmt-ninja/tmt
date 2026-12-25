@@ -2,10 +2,12 @@ import { type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, request, type Server } from 'node:http';
+import { createServer, request, type IncomingMessage, type Server } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 
 const { COLAB_SHARE_BIN: bin, COLAB_SHARE_APP: app } = process.env;
 if (!bin || !app) throw new Error('COLAB_SHARE_BIN and COLAB_SHARE_APP must be set');
@@ -115,6 +117,78 @@ export class Way {
   }
   close() {
     this.release();
+    this.#server?.closeAllConnections();
+    this.#server?.close();
+  }
+}
+/** What a closed trial has before its service: a sign-in, kept in a cookie that no script reads. A
+ * request of the page without one is refused, and any other one sent on to another site. */
+export class SignIn {
+  base = '';
+  #server?: Server;
+  #session = '';
+  readonly #open = new Set<Duplex>();
+  /** What was asked for without a sign-in. */
+  readonly refused: string[] = [];
+
+  async open(service: Service) {
+    const onward = (ask: IncomingMessage) => {
+      const { hostname, port, origin, host } = new URL(service.base);
+      const headers = { ...ask.headers, host, ...(ask.headers.origin && { origin }) };
+      return request({ hostname, port, path: ask.url, method: ask.method, headers });
+    };
+    const enters = (ask: IncomingMessage) => {
+      const signed = this.#session && ask.headers.cookie?.includes(`session=${this.#session}`);
+      if (!signed) this.refused.push(ask.url!);
+      return !!signed;
+    };
+    this.#server = createServer((ask, answer) => {
+      if (ask.url === '/signed-in') {
+        this.#session ||= randomUUID();
+        answer.setHeader('set-cookie', `session=${this.#session}; Path=/; HttpOnly; SameSite=Lax`);
+        return answer.end('You are signed in.');
+      }
+      if (!enters(ask)) {
+        const asked = ask.headers['x-requested-with'] === 'XMLHttpRequest';
+        return answer.writeHead(asked ? 401 : 302, { location: 'http://sign-in.invalid/' }).end();
+      }
+      const on = onward(ask);
+      on.on('response', (said) => said.pipe(answer.writeHead(said.statusCode!, said.headers)));
+      on.on('error', () => answer.destroy());
+      ask.pipe(on);
+    });
+    this.#server.on('upgrade', (ask, socket: Duplex) => {
+      if (!enters(ask))
+        return socket.end('HTTP/1.1 302 Found\r\nLocation: http://sign-in.invalid/\r\n\r\n');
+      const on = onward(ask).end();
+      on.on('error', () => socket.destroy());
+      on.on('response', () => socket.destroy());
+      on.on('upgrade', (said, there) => {
+        const lines = said.rawHeaders.flatMap((name, at, all) =>
+          at % 2 ? [] : [`${name}: ${all[at + 1]}`],
+        );
+        socket.write(['HTTP/1.1 101 Switching Protocols', ...lines, '', ''].join('\r\n'));
+        for (const end of [socket, there]) {
+          this.#open.add(end);
+          end.on('error', () => {});
+          end.on('close', () => [socket, there].forEach((one) => one.destroy()));
+        }
+        there.pipe(socket).pipe(there);
+      });
+    });
+    this.#server.listen(0, '127.0.0.1');
+    await once(this.#server, 'listening');
+    this.base = `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
+  }
+  /** Ends every sign-in, with the connections that were opened with one. */
+  end() {
+    this.#session = '';
+    this.refused.length = 0;
+    for (const one of this.#open) one.destroy();
+    this.#open.clear();
+  }
+  close() {
+    this.end();
     this.#server?.closeAllConnections();
     this.#server?.close();
   }
