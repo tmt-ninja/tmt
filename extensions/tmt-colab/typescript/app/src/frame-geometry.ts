@@ -145,31 +145,31 @@ export function placeStructuredComments(
     }
     for (let at = marker.row + 1; at < all.length && boxOf(at).top < next; at++) rows.add(at);
   }
-  const viewport = documentBox.getBoundingClientRect();
-  const rtl = getComputedStyle(documentBox).direction === 'rtl';
-  const placed = [...rows].flatMap((at) => {
+  const controls = [...rows].flatMap((at) => {
     const row = all[at]!;
     const lane = row.querySelector<HTMLElement>(':scope > .structured-annotation-markers');
     const action = row.querySelector<HTMLElement>(':scope > .structured-comment-action');
-    if (!lane && !action) return [];
+    return lane || action ? [{ at, id: row.dataset.blockId!, lane, action }] : [];
+  });
+  // Reading a box lays out the whole page: blocks without a control need none (#9243).
+  if (!controls.length) return new Set();
+  const viewport = documentBox.getBoundingClientRect();
+  const rtl = getComputedStyle(documentBox).direction === 'rtl';
+  const placed = controls.map(({ at, ...control }) => {
     const box = boxOf(at);
-    return [
-      {
-        id: row.dataset.blockId!,
-        lane,
-        action,
-        top: box.top,
-        inline: rtl
-          ? box.right - viewport.left - FRAME_MARKER_TARGET
-          : viewport.right - FRAME_MARKER_TARGET - box.left,
-        bridge: Math.max(
-          0,
-          rtl
-            ? box.left - viewport.left - FRAME_MARKER_TARGET
-            : viewport.right - FRAME_MARKER_TARGET - box.right,
-        ),
-      },
-    ];
+    return {
+      ...control,
+      top: box.top,
+      inline: rtl
+        ? box.right - viewport.left - FRAME_MARKER_TARGET
+        : viewport.right - FRAME_MARKER_TARGET - box.left,
+      bridge: Math.max(
+        0,
+        rtl
+          ? box.left - viewport.left - FRAME_MARKER_TARGET
+          : viewport.right - FRAME_MARKER_TARGET - box.right,
+      ),
+    };
   });
   for (const { node, row, top } of markers)
     node.style.setProperty('--colab-comment-top', `${top - boxOf(row).top}px`);
