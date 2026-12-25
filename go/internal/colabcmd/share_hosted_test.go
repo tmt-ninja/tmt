@@ -103,8 +103,8 @@ func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, er
 func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string, error)) {
 	t.Helper()
 	s := &standIn{t: t, exists: true}
-	t.Setenv(sharehost.TokenVariable, "token")
-	t.Setenv(sharehost.AccountVariable, "account")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "account")
 	before := cloudflare
 	t.Cleanup(func() { cloudflare = before })
 	cloudflare = hosting{
@@ -465,12 +465,12 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	s.exists = false
 	hand("the Worker is not there")
 	s.exists = true
-	t.Setenv(sharehost.TokenVariable, "")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "")
 	hand("no Cloudflare token")
 	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 || s.put != 0 {
 		t.Fatalf("a refused deployment left something: %v %v", list, err)
 	}
-	t.Setenv(sharehost.TokenVariable, "token")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
 	made(t, c, run)
 	c.reads = func(string) (string, error) { return "trial", nil }
 	refuse("its pages stay there", "deploy", "trial", "--host", "other.example.com")
@@ -479,8 +479,8 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 		"a change that does not spread": func(on bool) { s.stale = on },
 		"Cloudflare refuses":            func(on bool) { s.blocked = on },
 		"no token": func(on bool) {
-			if t.Setenv(sharehost.TokenVariable, "token"); on {
-				t.Setenv(sharehost.TokenVariable, "")
+			if t.Setenv("CLOUDFLARE_API_TOKEN", "token"); on {
+				t.Setenv("CLOUDFLARE_API_TOKEN", "")
 			}
 		},
 		"no Node": func(on bool) {
@@ -496,9 +496,9 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 		}
 		set(false)
 	}
-	t.Setenv(sharehost.TokenVariable, "")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "")
 	refuse("read -rs CLOUDFLARE_API_TOKEN", "deploy", "trial")
-	t.Setenv(sharehost.TokenVariable, "token")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
 	refuse("still answers", "remove", "trial")
 	if _, err := shares.Change(t.Context(), c.root, func(w *shares.Workspaces) error {
 		w.Put(shares.Page{ID: "44444444-4444-4444-8444-444444444444", Workspace: "trial"})

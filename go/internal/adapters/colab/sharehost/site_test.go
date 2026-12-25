@@ -164,16 +164,16 @@ func TestOnlyAGivenTokenThatFindsTheWorkerIsUsed(t *testing.T) {
 		ran = args
 		return nil, answer
 	}}
-	for _, missing := range []string{TokenVariable, AccountVariable} {
-		t.Setenv(TokenVariable, "t")
-		t.Setenv(AccountVariable, "a")
+	for _, missing := range []string{"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"} {
+		t.Setenv("CLOUDFLARE_API_TOKEN", "t")
+		t.Setenv("CLOUDFLARE_ACCOUNT_ID", "a")
 		t.Setenv(missing, "")
 		if err := w.Reaches(t.Context(), "", site); !errors.Is(err, ErrToken) || ran != nil {
 			t.Errorf("without %s: %v %v", missing, err, ran)
 		}
 	}
-	t.Setenv(TokenVariable, "t")
-	t.Setenv(AccountVariable, "a")
+	t.Setenv("CLOUDFLARE_API_TOKEN", "t")
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "a")
 	other := &Failed{"Authentication error [code: 10000]"}
 	for _, c := range []struct{ answer, want error }{{nil, nil}, {&Failed{"does not exist [code: 10007]"}, ErrMissing}, {other, other}} {
 		answer = c.answer
