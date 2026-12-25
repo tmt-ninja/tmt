@@ -50,6 +50,7 @@ func reason(state, code, text string) *Object {
 var (
 	stateWaits     = reason("sent", "waiting_for_delivery", "waiting for delivery")
 	stateDelivered = reason("delivered", "reached_the_agent", "delivered")
+	stateWithdrawn = reason("not_sent", "withdrawn", "withdrawn before it was sent")
 	stateWorking   = reason("working", "agent_working", "the agent has started on it")
 	stateAnswered  = reason("answered", "answered_by_turn", "answered, the agent's turn ended with this reply")
 )
@@ -259,6 +260,8 @@ func TestMessageStateHasOneRow(t *testing.T) {
 func TestSendNowTakesEveryWaitingMessageOldestFirst(t *testing.T) {
 	f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
 	f.app.view.me = ptr("Ben")
+	f.sends("gone", "question-gone").Set("messageState", stateWithdrawn)
+	frozenNowMS += 1000
 	f.sends("w1", "question-w1")
 	frozenNowMS += 1000
 	f.replaceLast(taken(f.sends("taken", "question-taken"), "x", stateDelivered))
@@ -267,6 +270,7 @@ func TestSendNowTakesEveryWaitingMessageOldestFirst(t *testing.T) {
 	f.tell()
 	f.draw()
 	f.shows("Send 2 waiting", true)
+	f.shows("withdrawn before it was sent", true)
 	if hit := f.app.conversation.sendNowHit; hit == nil || !slices.Equal(hit.requests, []string{"w1", "w2"}) {
 		t.Fatalf("hit %+v", hit)
 	}
@@ -371,6 +375,22 @@ func TestWaitingMessageBeforeTheNewestPageIsReadAgain(t *testing.T) {
 	f.app.rowDetails.sentStale = false
 	if f.draw(); f.app.rowDetails.sentStale {
 		t.Fatal("a read is asked for though nothing waits further up")
+	}
+	// A withdrawn message goes nowhere, so it costs no read either.
+	gone := f.sends("gone", "question-gone")
+	gone.Set("messageState", stateWithdrawn)
+	f.entries = append([]any{gone}, f.entries[1:len(f.entries)-1]...)
+	held := *session.paneOutput.page.timeline
+	held.entries = slices.Clone(held.entries)
+	held.entries[0].input.waits, held.entries[0].input.message = true, gone
+	session.paneOutput.page.timeline = &held
+	frozenNowMS += farReadMS
+	session.far.owed, f.app.rowDetails.sentStale, reads = true, false, 0
+	if f.draw(); f.app.rowDetails.sentStale {
+		t.Fatal("a read is asked for a withdrawn message")
+	}
+	if f.tellFrom(core); reads != 1 {
+		t.Fatalf("%d reads with a withdrawn message further up", reads)
 	}
 }
 

@@ -29,6 +29,8 @@ type deliveryProjector struct {
 type deliveryRows struct {
 	wake                              requestWake
 	passthrough, turn, talkHeld, held bool
+	// special: not an ordinary message, which alone can be sent early.
+	special bool
 }
 
 type deliveryRecipient struct {
@@ -119,7 +121,25 @@ func (p *deliveryProjector) projectFacts(facts core.DeliveryFacts) (core.Deliver
 			return core.DeliveryView{}, err
 		}
 	}
-	return core.ProjectDelivery(facts, p.now), nil
+	view := core.ProjectDelivery(facts, p.now)
+	if view.CanSendNow {
+		// Only what ReleaseSendNow takes is called sendable.
+		var err error
+		view.CanSendNow, err = p.sendNowOpen(facts.Attempt)
+		return view, err
+	}
+	return view, nil
+}
+
+func (p *deliveryProjector) sendNowOpen(attempt core.RequestAttempt) (bool, error) {
+	if attempt.Kind != core.RequestKindRequest || attempt.Route.Kind != core.RequestRouteInbox || !liveWakeRequest(attempt, p.now) {
+		return false, nil
+	}
+	if rows, known := p.page[attempt.RequestID]; known {
+		return !rows.special, nil
+	}
+	policy, err := deliveryPolicy(p.r, attempt.RequestID)
+	return policy.ordinary(), err
 }
 
 func (p *deliveryProjector) readTurn(facts *core.DeliveryFacts) error {

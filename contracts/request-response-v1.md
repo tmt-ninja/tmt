@@ -1050,9 +1050,12 @@ for the oldest held message, written with the policy) plus the oldest held messa
 because every held message goes out together. The count trigger of a rule can only make it
 earlier. `working` rests on the driver's last admitted event for the exact session and process
 the recipient is bound to now; it is not liveness evidence. `canSendNow` says whether a send-now
-applies to the message; who may ask is that operation's own check. A refusal's cause is not
+applies to the message; who may ask is that operation's own check. It is false for all that
+[Send now](#send-now) refuses as not applicable or closed: a passthrough, and a message that was
+withdrawn or has expired. A refusal's cause is not
 retained, so `not_sent` carries one of the two generic reasons, except a talk-limit hold that
-expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`, see
+expired unresumed (`talk_hold_expired`) and a message withdrawn before it was handed over
+(`withdrawn`). One withdrawn later keeps the state of its delivery. A talk-limit hold (`held_at_talk_limit`, see
 [orchestration](orchestration-v1.md)) has no deadline and no send-now; only a talk resume releases it.
 
 | `reason.code`               | `state`       | `reason.text`                                                                                        |
@@ -1071,6 +1074,7 @@ expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`
 | `handed_over`               | `unconfirmed` | handed to the agent, delivery unconfirmed, do not resend                                             |
 | `unreachable`               | `not_sent`    | queued, the agent could not be reached                                                               |
 | `refused`                   | `not_sent`    | not sent, nothing reached the agent                                                                  |
+| `withdrawn`                 | `not_sent`    | withdrawn before it was sent                                                                         |
 | `answered_by_reply`         | `answered`    | answered                                                                                             |
 | `answered_by_turn`          | `answered`    | answered, the agent's turn ended with this reply                                                     |
 | `answered_by_folded_turn`   | `answered`    | answered together with the earlier message: it was typed into the running turn                       |

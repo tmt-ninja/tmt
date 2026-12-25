@@ -698,7 +698,7 @@ func (a *boardApp) readFarSends(now uint64, s *convSession) {
 		return
 	}
 	entries := s.paneOutput.page.timeline.entries
-	if !slices.ContainsFunc(entries[:max(0, len(entries)-recentMaxItems)], timelineEntry.waits) {
+	if !slices.ContainsFunc(entries[:max(0, len(entries)-recentMaxItems)], timelineEntry.canGoOn) {
 		return
 	}
 	due := s.far.atMS + farReadMS

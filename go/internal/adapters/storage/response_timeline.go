@@ -90,12 +90,11 @@ func (s *Storage) ReadResponseTimeline(ctx context.Context, q ResponseTimelineQu
 	}
 	cutoff := q.NowMs - min(q.NowMs, responseTimelineRetentionMs)
 	err := s.transact(ctx, true, func(r records) error {
-		rows, err := scanRows(r, `SELECT e.sequence,e.batch_id,e.kind,e.request_id,e.source,e.delivery,e.response_sequence,e.failure
-			FROM capture_entries e JOIN identities i ON i.id=e.identity_id AND i.retired_at_ms IS NULL
-			WHERE e.identity_id=?1 AND e.sequence<?2 AND e.created_ms>?3
-				AND (e.delivery!='pending' OR ?5 AND e.source='incoming' AND EXISTS(SELECT 1 FROM request_attempts a
-					WHERE a.request_id=e.request_id AND a.retention_expires_at_ms>?6))
-			ORDER BY e.sequence DESC LIMIT ?4`, scanResponseTimelineKey, q.IdentityID, upper, cutoff, q.Limit+1,
+		rows, err := scanRows(r, `SELECT sequence,batch_id,kind,request_id,source,delivery,response_sequence,failure
+			FROM capture_entries JOIN identities i ON i.id=identity_id AND i.retired_at_ms IS NULL
+			WHERE identity_id=?1 AND sequence<?2
+				AND (delivery!='pending' AND created_ms>?3 OR ?5 AND `+messageStillWaits("?6")+`)
+			ORDER BY sequence DESC LIMIT ?4`, scanResponseTimelineKey, q.IdentityID, upper, cutoff, q.Limit+1,
 			q.IncludeWaiting, q.NowMs)
 		if err != nil {
 			return err
@@ -129,8 +128,8 @@ func (s *Storage) ReadResponseTimeline(ctx context.Context, q ResponseTimelineQu
 			}
 		}
 		if err := r.one(`SELECT EXISTS(SELECT 1 FROM capture_floor WHERE identity_id=?1
-			UNION ALL SELECT 1 FROM capture_entries WHERE identity_id=?1 AND created_ms<=?2)`,
-			q.IdentityID, cutoff).Scan(&page.OlderDropped); err != nil {
+			UNION ALL SELECT 1 FROM capture_entries WHERE identity_id=?1 AND created_ms<=?2
+				AND NOT `+messageStillWaits("?3")+`)`, q.IdentityID, cutoff, q.NowMs).Scan(&page.OlderDropped); err != nil {
 			return err
 		}
 		page.RememberedDriver, err = readRememberedDriver(r, q.IdentityID)
@@ -249,6 +248,7 @@ func readTimelineMessages(d *deliveryProjector, keys []responseTimelineKey) (map
 			EXISTS(SELECT 1 FROM request_passthrough p WHERE p.request_id=a.request_id),
 			EXISTS(SELECT 1 FROM request_turns t WHERE t.request_id=a.request_id),
 			EXISTS(SELECT 1 FROM orchestration_talk_holds h WHERE h.request_id=a.request_id),
+			EXISTS(SELECT 1 FROM request_delivery_policies y WHERE y.request_id=a.request_id AND NOT (y.automatic AND y.mode='request')),
 			EXISTS(SELECT 1 FROM focus_items i WHERE i.identity_id=a.recipient_identity_id AND i.request_id=a.request_id AND i.source='incoming'),
 			`+keepReplyStateSQL("?2", "(?2-?3)")+" FROM request_attempts a"+historyResponseJoinSQL+`
 		WHERE a.request_id IN (SELECT value FROM json_each(?1)) AND a.retention_expires_at_ms>?2`,
@@ -256,7 +256,7 @@ func readTimelineMessages(d *deliveryProjector, keys []responseTimelineKey) (map
 			var id core.RequestID
 			var rows deliveryRows
 			var keep string
-			if err := row.Scan(&id, &rows.wake.state, &rows.wake.deadline, &rows.passthrough, &rows.turn, &rows.talkHeld, &rows.held, &keep); err != nil {
+			if err := row.Scan(&id, &rows.wake.state, &rows.wake.deadline, &rows.passthrough, &rows.turn, &rows.talkHeld, &rows.special, &rows.held, &keep); err != nil {
 				return struct{}{}, err
 			}
 			if !rows.wake.state.Valid() || messages[id] == nil {

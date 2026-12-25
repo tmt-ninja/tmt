@@ -387,7 +387,7 @@ func settleDigestRows(r records, c *digestChecklistRow, outcome core.DigestState
 			return err
 		}
 	case core.DigestStateDelivered, core.DigestStateUncertain:
-		if _, err := r.exec("UPDATE capture_entries SET delivery=? WHERE checklist_id=? AND delivery='pending'", outcome, c.ID); err != nil {
+		if _, err := r.exec("UPDATE capture_entries SET delivery=?,created_ms=? WHERE checklist_id=? AND delivery='pending'", outcome, now, c.ID); err != nil {
 			return err
 		}
 	}

@@ -43,6 +43,15 @@ func TestDeliveryProjectionPrecedence(t *testing.T) {
 		}, "delivered", "reached_the_agent", false, false},
 		{"talk hold beats approval", func(f *DeliveryFacts) { f.TalkHeld, f.Activity = true, &waiting },
 			"batched", "held_at_talk_limit", false, false},
+		{"withdrawn while it waits", func(f *DeliveryFacts) {
+			f.Attempt.Withdrawal, f.Hold, f.TalkHeld = &Withdrawal{}, DeliveryHoldOpen, true
+		}, "not_sent", "withdrawn", false, false},
+		{"withdrawn, could not be reached", func(f *DeliveryFacts) {
+			f.Attempt.Withdrawal, f.Wake = &Withdrawal{}, WakeUnavailable
+		}, "not_sent", "withdrawn", false, false},
+		{"withdrawn after the agent took it", func(f *DeliveryFacts) {
+			f.Attempt.Withdrawal, f.Wake = &Withdrawal{}, WakeSent
+		}, "delivered", "reached_the_agent", false, false},
 		{"captured fold", func(f *DeliveryFacts) { f.Answer = DeliveryFoldedAnswer },
 			"answered", "answered_by_folded_turn", false, false},
 		{"captured reply not recorded", func(f *DeliveryFacts) { f.Answer = DeliveryReplyNotRecorded },

@@ -143,6 +143,10 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		return deliveryState("delivered", "waiting_for_person", "waiting for the person")
 	}
 	handover := f.handover()
+	if attempt.Withdrawal != nil && (handover == handoverWaiting || handover == handoverUnreachable) &&
+		(f.Hold == DeliveryHoldNone || f.Hold == DeliveryHoldOpen) {
+		return deliveryState("not_sent", "withdrawn", "withdrawn before it was sent")
+	}
 	if f.TalkHeld {
 		switch {
 		case attempt.Status == AttemptDefinitelyFailed:

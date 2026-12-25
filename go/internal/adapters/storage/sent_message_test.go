@@ -132,6 +132,154 @@ func TestWaitingMessageLeavesWithItsRequest(t *testing.T) {
 	w.wantChat(true, "")
 }
 
+// enqueueLong stores a message that is retained for 90 days and can be answered all the time.
+func (w *turnWorld) enqueueLong(id core.RequestID, text string, mode core.RequestDeliveryMode) core.PreparedRequest {
+	w.Helper()
+	in := passthroughFixtureInput()
+	in.RequestID, in.AttemptID, in.Message, in.RetentionDays = id, core.AttemptID("attempt-"+id), text, 90
+	in.DeliveryPolicy.Mode = mode
+	w.clock.ms += 1000
+	in.ExpiresAtMs = 1 << 50 // a capture is committed at the time of the host
+	prepared, err := w.service.Enqueue(w.Context(), in)
+	if err != nil {
+		w.Fatal(err)
+	}
+	editResumeFixture(w.T, w.store, "UPDATE request_attempts SET keep_reply=1 WHERE request_id=?", id)
+	return prepared
+}
+
+func (w *turnWorld) wantKept(id core.RequestID) {
+	w.Helper()
+	page, err := w.store.ReadResponseTimeline(w.Context(), ResponseTimelineQuery{IdentityID: bindingOwnerID, Limit: 50, NowMs: uint64(w.clock.ms), IncludeWaiting: true})
+	if err != nil {
+		w.Fatal(err)
+	}
+	for _, entry := range page.Entries {
+		if entry.Kind == "input" && *entry.RequestID == id {
+			if entry.Message.KeepReply != "kept" {
+				w.Fatalf("the reply to %s is %q", id, entry.Message.KeepReply)
+			}
+			return
+		}
+	}
+	w.Fatalf("%s is not in the chat", id)
+}
+
+// The seven days of an entry count from when the message was taken. Another
+// turn after eight days clears old entries, and the message stays.
+func TestMessageThatWaitedLongerThanAWeek(t *testing.T) {
+	type world struct {
+		*turnWorld
+		prepared core.PreparedRequest
+	}
+	for _, c := range []struct {
+		name string
+		mode core.RequestDeliveryMode
+		take func(world)
+		want string
+	}{
+		{"typed", core.RequestDeliveryPassthrough, func(w world) {
+			w.wake("asked", core.WakeSent)
+			w.prompt("please check")
+			w.final("checked")
+		}, "asked:delivered+ final+ final+"},
+		{"typed, and the turn starts before that is settled", core.RequestDeliveryPassthrough, func(w world) {
+			claim, err := w.service.ClaimPassthroughWake(w.Context(), "asked", bindingOwnerID)
+			if err != nil || claim.Generation == nil {
+				w.Fatalf("claim %+v, %v", claim, err)
+			}
+			w.prompt("please check")
+			w.final("checked")
+			if err := w.service.SettleReleasedWake(w.Context(), core.ReleasedWakeSettlement{Proof: core.ReleasedWakeProof{RequestID: "asked", RecipientID: bindingOwnerID, Generation: *claim.Generation}, Outcome: core.WakeSent}); err != nil {
+				w.Fatal(err)
+			}
+		}, "asked:delivered+ final+ final+"},
+		{"digest", core.RequestDeliveryRequest, func(w world) {
+			editResumeFixture(w.T, w.store, "INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms) VALUES(?,'asked','fyi','incoming',11000)", bindingOwnerID)
+			batch, err := w.store.Claim(w.Context(), core.DigestClaim{IdentityID: bindingOwnerID, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+				Kind: core.DigestProjectionFull, Opportunity: core.DigestOpportunityIdle, NowMs: uint64(w.clock.ms)})
+			if err != nil || batch == nil {
+				w.Fatalf("claim %+v, %v", batch, err)
+			}
+			w.clock.ms += 100
+			if ok, err := w.store.SettleDigestWakeLine(w.Context(), core.DigestSettlement{IdentityID: bindingOwnerID, ChecklistID: batch.ID,
+				AttemptToken: batch.AttemptToken, Outcome: core.DigestStateDelivered, NowMs: uint64(w.clock.ms)}); err != nil || !ok {
+				w.Fatal(ok, err)
+			}
+			w.clock.ms += 100
+			w.prompt("1 item waits: asked")
+			w.clock.ms += 100
+			if _, err := w.service.SubmitResponse(w.Context(), core.SubmitResponse{RequestID: "asked", Receipt: w.prepared.Receipt, Body: "checked"}); err != nil {
+				w.Fatal(err)
+			}
+		}, "asked:delivered+ final+ reply+"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newTurnWorld(t)
+			prepared := w.enqueueLong("asked", "please check", c.mode)
+			w.clock.ms += 8 * core.RetentionDayMs
+			w.wantChat(true, "asked:pending")
+			w.prompt("something else")
+			w.final("done")
+			w.wantChat(true, "asked:pending final+")
+			c.take(world{w, prepared})
+			w.wantChat(true, c.want)
+			w.wantKept("asked")
+			w.clock.ms += 6 * core.RetentionDayMs
+			w.prompt("a later turn")
+			w.wantChat(true, c.want)
+			w.clock.ms += 2 * core.RetentionDayMs
+			w.prompt("a turn after a week")
+			w.wantChat(true, "")
+		})
+	}
+}
+
+// To acknowledge a request in the inbox neither hands it over nor answers it.
+func TestAcknowledgedMessageStillWaits(t *testing.T) {
+	w := newTurnWorld(t)
+	w.enqueueLong("asked", "please check", core.RequestDeliveryRequest)
+	if count, err := w.service.AckAllX(t.Context(), bindingOwnerID, core.XIncoming); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	w.wantChat(true, "asked:pending")
+}
+
+// What a page calls sendable is what Core then sends. A withdrawn message
+// stays in the chat and does not stop those after it.
+func TestOnlyWhatCoreSendsIsCalledSendable(t *testing.T) {
+	w := newTurnWorld(t)
+	sender := *passthroughFixtureInput().Originator.IdentityID
+	w.enqueueLong("withdrawn", "one", core.RequestDeliveryRequest)
+	w.enqueueLong("first", "two", core.RequestDeliveryRequest)
+	w.enqueueLong("typed", "three", core.RequestDeliveryPassthrough)
+	w.enqueueLong("expired", "four", core.RequestDeliveryRequest)
+	w.enqueueLong("second", "five", core.RequestDeliveryRequest)
+	editResumeFixture(t, w.store, "UPDATE request_attempts SET expires_at_ms=? WHERE request_id='expired'", w.clock.ms)
+	if _, err := w.service.Withdraw(t.Context(), sender, "withdrawn", "no longer needed"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := w.store.ReadResponseTimeline(t.Context(), ResponseTimelineQuery{IdentityID: bindingOwnerID, Limit: 50, NowMs: uint64(w.clock.ms), IncludeWaiting: true})
+	if err != nil || len(page.Entries) != 5 {
+		t.Fatal(len(page.Entries), err)
+	}
+	if state := page.Entries[0].Message.State; state.State != "not_sent" || state.Reason != "withdrawn" {
+		t.Fatalf("withdrawn message: %+v", state)
+	}
+	var sent []string
+	for _, entry := range page.Entries {
+		_, refusal := w.service.ReleaseSendNow(t.Context(), core.RequestRef(*entry.RequestID), sender)
+		if can := entry.Message.State.CanSendNow; can != (refusal == nil) {
+			t.Errorf("%s: sendable %t, but Core says %v", *entry.RequestID, can, refusal)
+		} else if can {
+			sent = append(sent, string(*entry.RequestID))
+		}
+	}
+	if got := strings.Join(sent, " "); got != "first second" {
+		t.Fatal(got)
+	}
+}
+
 // The limit counts a waiting message like every other entry, and the cursor
 // leaves none out and repeats none.
 func TestWaitingMessagesArePagedLikeTheRest(t *testing.T) {
@@ -230,7 +378,7 @@ func TestWaitingMessageMigration(t *testing.T) {
 		}
 		return got
 	}
-	const want = "m-6:pending:5 m-0:pending:1000 m-1:pending:1001 m-8:pending:1008 m-9:pending:1009"
+	const want = "m-6:pending:5 m-0:pending:1000 m-1:pending:1001 m-7:pending:1007 m-8:pending:1008 m-9:pending:1009"
 	if got := read(); got != want {
 		t.Fatalf("entries\n %s, want\n %s", got, want)
 	}
@@ -253,6 +401,11 @@ func TestPageTellsOfEachMessageWhatItTellsAlone(t *testing.T) {
 	w.wake("typed", core.WakeSent)
 	w.wake("uncertain", core.WakeUncertain)
 	editResumeFixture(t, w.store, "INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms) VALUES(?,'held','fyi','incoming',10100)", bindingOwnerID)
+	w.enqueueLong("early", "sendable", core.RequestDeliveryRequest)
+	w.enqueueLong("withdrawn", "withdrawn", core.RequestDeliveryRequest)
+	if _, err := w.service.Withdraw(t.Context(), *passthroughFixtureInput().Originator.IdentityID, "withdrawn", "no longer needed"); err != nil {
+		t.Fatal(err)
+	}
 	editResumeFixture(t, w.store, "INSERT INTO orchestration_talk_holds(request_id,from_id,to_id,held_ms) VALUES('talk',?,?,10100)",
 		*passthroughFixtureInput().Originator.IdentityID, bindingOwnerID)
 	states := map[string]bool{}
@@ -290,11 +443,11 @@ func TestPageTellsOfEachMessageWhatItTellsAlone(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if seen != 8 {
+		if seen != 10 {
 			t.Fatalf("%d messages", seen)
 		}
 	}
-	if len(states) < 6 {
+	if len(states) < 7 {
 		t.Fatalf("the messages have too few states to compare: %v", states)
 	}
 }

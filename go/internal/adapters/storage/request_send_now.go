@@ -81,8 +81,7 @@ func (s *RequestService) ReleaseSendNow(ctx context.Context, ref core.RequestRef
 }
 
 func ordinaryInboxRequest(attempt core.RequestAttempt, policy storedPolicy) bool {
-	return attempt.Kind == core.RequestKindRequest && attempt.Route.Kind == core.RequestRouteInbox &&
-		policy.automatic && policy.mode == string(core.RequestDeliveryRequest)
+	return attempt.Kind == core.RequestKindRequest && attempt.Route.Kind == core.RequestRouteInbox && policy.ordinary()
 }
 
 func sendNowCaller(r records, attempt core.RequestAttempt, id core.IdentityID) (bool, error) {

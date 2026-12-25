@@ -247,7 +247,7 @@ func (r answerRead) acquireTimeline(call apiCall) *recentPage {
 						break
 					}
 				}
-				if r.far && from > 0 && turn < 19 && page.nextBefore != nil && slices.ContainsFunc(held.entries[:from], timelineEntry.waits) {
+				if r.far && from > 0 && turn < 19 && page.nextBefore != nil && slices.ContainsFunc(held.entries[:from], timelineEntry.canGoOn) {
 					// What waited further up can have gone on since.
 					if page = older(read, page, cursors); page == nil {
 						return nil
@@ -298,6 +298,12 @@ func older(read func(*string) *timelinePage, page *timelinePage, cursors map[str
 }
 
 func (e timelineEntry) waits() bool { return e.kind == timelineInputKind && e.input.waits }
+
+// canGoOn: it waits and was not withdrawn, so its state can still change.
+func (e timelineEntry) canGoOn() bool {
+	state := messageState(e.input.message)
+	return e.waits() && (state == nil || state.state != feedbackNotSent)
+}
 
 func cloneTimeline(page *timelinePage) *timelinePage {
 	clone := *page

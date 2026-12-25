@@ -477,9 +477,9 @@ func settleWakeCapture(r records, request core.RequestID, outcome core.WakeState
 func recordWakeCapture(r records, attempt core.RequestAttempt, delivery string, now uint64) error {
 	if delivery != "pending" {
 		var batch *string
-		err := r.one(`UPDATE capture_entries SET delivery=?2 WHERE request_id=?1 AND kind='input'
+		err := r.one(`UPDATE capture_entries SET delivery=?2,created_ms=?3 WHERE request_id=?1 AND kind='input'
 			AND source='incoming' AND checklist_id IS NULL AND delivery='pending' RETURNING batch_id`,
-			attempt.RequestID, delivery).Scan(&batch)
+			attempt.RequestID, delivery, now).Scan(&batch)
 		if err != nil && !isNoRows(err) || batch != nil {
 			return err
 		}
