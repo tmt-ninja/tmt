@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -214,8 +215,8 @@ func (b bindingCLI) findMarked(ctx context.Context, rows []bindingPresence) {
 		}
 	}
 	for _, socket := range sockets {
-		if socket == "" {
-			continue
+		if _, err := os.Lstat(socket); err != nil {
+			continue // No server: tmux need not even be installed.
 		}
 		marked, err := finder.MarkedMembers(ctx, socket)
 		if err != nil {
