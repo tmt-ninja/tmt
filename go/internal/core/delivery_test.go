@@ -43,6 +43,15 @@ func TestDeliveryProjectionPrecedence(t *testing.T) {
 		}, "delivered", "reached_the_agent", false, false},
 		{"talk hold beats approval", func(f *DeliveryFacts) { f.TalkHeld, f.Activity = true, &waiting },
 			"batched", "held_at_talk_limit", false, false},
+		{"withdrawn while it waits", func(f *DeliveryFacts) {
+			f.Attempt.Withdrawal, f.Hold, f.TalkHeld = &Withdrawal{}, DeliveryHoldOpen, true
+		}, "not_sent", "withdrawn", false, false},
+		{"withdrawn, could not be reached", func(f *DeliveryFacts) {
+			f.Attempt.Withdrawal, f.Wake = &Withdrawal{}, WakeUnavailable
+		}, "not_sent", "withdrawn", false, false},
+		{"withdrawn after the agent took it", func(f *DeliveryFacts) {
+			f.Attempt.Withdrawal, f.Wake = &Withdrawal{}, WakeSent
+		}, "delivered", "reached_the_agent", false, false},
 		{"captured fold", func(f *DeliveryFacts) { f.Answer = DeliveryFoldedAnswer },
 			"answered", "answered_by_folded_turn", false, false},
 		{"captured reply not recorded", func(f *DeliveryFacts) { f.Answer = DeliveryReplyNotRecorded },
@@ -107,6 +116,7 @@ func TestTypedTextNeedsASignFromAnIdleAgent(t *testing.T) {
 	}{
 		{name: "at the limit", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs, state: "delivered", reason: "reached_the_agent"},
 		{name: "past the limit", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs + 1, state: "unconfirmed", reason: "no_sign_of_it"},
+		{name: "a day later", phase: DigestPhaseIdle, since: 5_000, now: typed + RetentionDayMs + 1, state: "unconfirmed", reason: "no_answer_recorded"},
 		{name: "a command", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs + 1, command: true, state: "delivered", reason: "command_sent"},
 		{name: "idle only now", phase: DigestPhaseIdle, since: 60_000, now: typed + DeliverySignWindowMs + 1, state: "delivered", reason: "reached_the_agent"},
 		{name: "still at work", phase: DigestPhaseWorking, since: 11_000, now: 5_000_000, state: "delivered", reason: "reached_the_agent"},

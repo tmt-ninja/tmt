@@ -371,7 +371,8 @@ func attachPromptInputs(r records, id core.IdentityID, batch string, now uint64)
 		ORDER BY a.prepared_at_ms,a.request_id) WHERE true ON CONFLICT DO NOTHING`, id, now, batch); err != nil {
 		return err
 	}
-	_, err := r.exec(`UPDATE capture_entries SET batch_id=?3
+	_, err := r.exec(`UPDATE capture_entries SET batch_id=?3,delivery='delivered',
+			created_ms=CASE delivery WHEN 'pending' THEN ?2 ELSE created_ms END
 		WHERE identity_id=?1 AND kind='input' AND source='incoming' AND request_id IN (`+selected+`)`, id, now, batch)
 	return err
 }

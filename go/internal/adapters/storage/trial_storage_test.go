@@ -77,8 +77,8 @@ func TestTrialOpenRequiresExactNativeSchemaWithoutProvisioning(t *testing.T) {
 		name, mutation, want string
 	}{
 		{"current", "", ""},
-		{"past", "", "requires schema version 118, found 117"},
-		{"future", "INSERT INTO _migrations(version,name,applied_at) SELECT 119,'future',applied_at FROM _migrations WHERE version=118", "database schema version 119 is newer than supported version 118"},
+		{"past", "", "requires schema version 119, found 118"},
+		{"future", "INSERT INTO _migrations(version,name,applied_at) SELECT 120,'future',applied_at FROM _migrations WHERE version=119", "database schema version 120 is newer than supported version 119"},
 		{"malformed", "UPDATE _migrations SET name='wrong' WHERE version=106", "wrong"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

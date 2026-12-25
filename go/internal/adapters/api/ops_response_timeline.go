@@ -18,6 +18,7 @@ func decodeOpsResponseTimeline(input jsontext.Value, now uint64) (storage.Respon
 		IdentityID core.IdentityID `json:"identityId"`
 		Limit      jsontext.Value  `json:"limit"`
 		Before     jsontext.Value  `json:"before"`
+		Waiting    jsontext.Value  `json:"includeWaiting"`
 	}
 	if !decodeObject(input, &wire) || !validOpsReferenceID(string(wire.IdentityID)) {
 		return storage.ResponseTimelineQuery{}, false
@@ -38,6 +39,9 @@ func decodeOpsResponseTimeline(input jsontext.Value, now uint64) (storage.Respon
 			return storage.ResponseTimelineQuery{}, false
 		}
 		query.BeforeSequence = &value
+	}
+	if wire.Waiting != nil && json.Unmarshal(wire.Waiting, &query.IncludeWaiting) != nil || wire.Waiting.Kind() == 'n' {
+		return storage.ResponseTimelineQuery{}, false
 	}
 	return query, true
 }
@@ -117,6 +121,12 @@ func timelineEntryDocument(row storage.ResponseTimelineEntry) orderedObject {
 		}
 		entry = append(entry, orderedField{"requestId", row.RequestID}, orderedField{"delivery", row.Delivery},
 			orderedField{"sender", sender})
+		if m := row.Message; m != nil {
+			entry = append(entry, orderedField{"sentAtMs", m.SentAtMs}, orderedField{"messageState", messageStateDocument(m.State)})
+			if m.KeepReply != "" {
+				entry = append(entry, orderedField{"keepReply", m.KeepReply})
+			}
+		}
 		availability()
 	case "reply":
 		entry = append(entry, orderedField{"requestId", row.RequestID})

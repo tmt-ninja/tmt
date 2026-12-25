@@ -95,7 +95,7 @@ func TestDigestScheduledLowWakeDeadline(t *testing.T) {
 				if err := svc.SettleAdvisoryWake(ctx, *claim.Proof, core.WakeSent); err != nil {
 					t.Fatal(err)
 				}
-				assertAdvisoryWakeState(t, store, id, core.WakeSent, nil)
+				assertAdvisoryWakeState(t, store, id, core.WakeSent, new("delivered"))
 				if len(snapshotRequestTestTable(t, store.db, "focus_items")) != 0 {
 					t.Fatal("unheld job left a Digest item")
 				}
@@ -111,7 +111,7 @@ func TestDigestScheduledLowWakeDeadline(t *testing.T) {
 				if claim, err := svc.ClaimReleasedWake(ctx, query); err != nil || claim.Claimed || claim.Generation != nil || claim.DigestUntilMs == nil || *claim.DigestUntilMs != deadline {
 					t.Fatalf("early released at %d: %+v %v", at, claim, err)
 				}
-				assertAdvisoryWakeState(t, store, id, core.WakeNotAttempted, nil)
+				assertAdvisoryWakeState(t, store, id, core.WakeNotAttempted, new("pending"))
 			}
 			clock.ms = deadline
 			due := core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: deadline}
@@ -285,9 +285,10 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 	}
 	// Native request/service.rs:306–309,370–379 reserves sender attention
 	// before inserting the attempt and records one flow row. Native also writes
-	// a delivery policy. This legacy nil-policy case omits that fourth write.
-	if delta := roomFixtureCursor(t, modern) - before; delta != 3 {
-		t.Fatalf("nil-policy preparation advanced cursor by %d, want 3", delta)
+	// a delivery policy. This legacy nil-policy case omits that write. The
+	// message's place in the recipient's timeline is the fourth.
+	if delta := roomFixtureCursor(t, modern) - before; delta != 4 {
+		t.Fatalf("nil-policy preparation advanced cursor by %d, want 4", delta)
 	}
 	// Native storage/requests.rs:1186–1195,1233,1483–1491 inserts the
 	// first counter at revision one and includes that revision in the attempt.
@@ -306,6 +307,10 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 		if err := (requestRows{r}).insert(attempt, in.Message, 0, false, 1); err != nil {
 			return err
 		}
+		if _, err := r.exec(`INSERT INTO capture_entries(identity_id,kind,request_id,delivery,created_ms)
+			VALUES (?,'input',?,'pending',10000)`, *in.Recipient, in.RequestID); err != nil {
+			return err
+		}
 		if _, err := r.exec(`INSERT INTO exchange_flow
 			(sender_identity_id, recipient_identity_id, kind, bucket_start_ms, count, bytes)
 			VALUES (?, ?, 'talk', 0, 1, ?)`, *in.Originator.IdentityID, *in.Recipient, len(in.Message)); err != nil {
@@ -317,7 +322,7 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 	}
 
 	for _, table := range []string{"request_attempts", "request_attention_identities", "request_recipient_attention_identities",
-		"request_delivery_policies", "focus_items", "orchestration_pending_wakes", "change_cursor", "exchange_flow"} {
+		"request_delivery_policies", "focus_items", "orchestration_pending_wakes", "change_cursor", "exchange_flow", "capture_entries"} {
 		wanted := snapshotRequestTestTable(t, legacy.db, table)
 		actual := snapshotRequestTestTable(t, modern.db, table)
 		if !reflect.DeepEqual(actual, wanted) {

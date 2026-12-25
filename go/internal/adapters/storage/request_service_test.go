@@ -334,6 +334,7 @@ func TestCaptureReplyPrunesExactIdentityAndKeepsReferencedBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	editResumeFixture(t, store, "DELETE FROM capture_entries") // This fixture places its own.
 	editResumeFixture(t, store, `INSERT INTO capture_batches
 		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms,closed_ms)
 		VALUES('empty','receiver','old-binding','claude','session',1,'start',?1,?1),

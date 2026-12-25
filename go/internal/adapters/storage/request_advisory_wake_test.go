@@ -49,12 +49,7 @@ func TestAdvisoryWakeLeavesAttemptUnreadAndUsesNativeWorkingCapture(t *testing.T
 			if err != nil || claim.State != core.WakeClaimed || claim.Proof == nil {
 				t.Fatalf("advisory claim = %+v, %v", claim, err)
 			}
-			var capture *string
-			if phase == "working" {
-				pending := "pending"
-				capture = &pending
-			}
-			assertAdvisoryWakeState(t, store, input.RequestID, core.WakeClaimed, capture)
+			assertAdvisoryWakeState(t, store, input.RequestID, core.WakeClaimed, new("pending"))
 
 			before := roomFixtureCursor(t, store)
 			eligible, err := service.AdvisoryWakeEligible(ctx, *claim.Proof)
@@ -70,11 +65,7 @@ func TestAdvisoryWakeLeavesAttemptUnreadAndUsesNativeWorkingCapture(t *testing.T
 			if err := service.SettleAdvisoryWake(ctx, *claim.Proof, core.WakeSent); err != nil {
 				t.Fatal(err)
 			}
-			if phase == "working" {
-				delivered := "delivered"
-				capture = &delivered
-			}
-			assertAdvisoryWakeState(t, store, input.RequestID, core.WakeSent, capture)
+			assertAdvisoryWakeState(t, store, input.RequestID, core.WakeSent, new("delivered"))
 			unread, err := service.ListX(ctx, core.XQuery{Identity: bindingOwnerID, Direction: core.XIncoming})
 			if err != nil || len(unread.Items) != 1 || unread.Items[0].RequestID != input.RequestID {
 				t.Fatalf("advisory settlement lost queued attention: %+v, %v", unread, err)
@@ -128,7 +119,7 @@ func TestAdvisoryWakeRefusesReplayAfterUnknownAndSkipsPassthrough(t *testing.T) 
 	if err != nil || skipped.State != core.WakeNotAttempted || skipped.Proof != nil || roomFixtureCursor(t, store) != before {
 		t.Fatalf("advisory wake started passthrough delivery: %+v, %v", skipped, err)
 	}
-	assertAdvisoryWakeState(t, store, passthrough.RequestID, core.WakeNotAttempted, nil)
+	assertAdvisoryWakeState(t, store, passthrough.RequestID, core.WakeNotAttempted, new("pending"))
 }
 
 func TestAdvisoryWakeRechecksHeldAndChangedRoom(t *testing.T) {
@@ -144,7 +135,7 @@ func TestAdvisoryWakeRechecksHeldAndChangedRoom(t *testing.T) {
 	if err != nil || held.State != core.WakeNotAttempted || held.Proof != nil {
 		t.Fatalf("Digest hold was woken: %+v, %v", held, err)
 	}
-	assertAdvisoryWakeState(t, heldStore, input.RequestID, core.WakeNotAttempted, nil)
+	assertAdvisoryWakeState(t, heldStore, input.RequestID, core.WakeNotAttempted, new("pending"))
 
 	store := bindingFixture(t)
 	seedAdvisoryWakeActivity(t, store, "working")
@@ -169,5 +160,5 @@ func TestAdvisoryWakeRechecksHeldAndChangedRoom(t *testing.T) {
 	if err := service.SettleAdvisoryWake(ctx, *claim.Proof, core.WakeUnavailable); err != nil {
 		t.Fatal(err)
 	}
-	assertAdvisoryWakeState(t, store, input.RequestID, core.WakeUnavailable, nil)
+	assertAdvisoryWakeState(t, store, input.RequestID, core.WakeUnavailable, new("pending"))
 }

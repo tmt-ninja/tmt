@@ -19,6 +19,18 @@ type deliveryProjector struct {
 	now        uint64
 	recipients map[core.IdentityID]deliveryRecipient
 	heldTurns  map[core.IdentityID]map[heldTurn]bool
+	persons    map[core.IdentityID]bool
+	// page is what one read found of a whole page of messages. Nothing more
+	// is asked for what a message of it does not have.
+	page map[core.RequestID]deliveryRows
+}
+
+// deliveryRows are a message's wake and which other rows it has.
+type deliveryRows struct {
+	wake                              requestWake
+	passthrough, turn, talkHeld, held bool
+	// special: not an ordinary message, which alone can be sent early.
+	special bool
 }
 
 type deliveryRecipient struct {
@@ -45,19 +57,23 @@ func (p *deliveryProjector) project(attempt core.RequestAttempt) (core.DeliveryV
 	if facts.Answer != core.DeliveryNoAnswer && facts.Answer != core.DeliveryNoTurnStarted {
 		return core.ProjectDelivery(facts, p.now), nil
 	}
-	wake, err := readRequestWake(p.r, attempt.RequestID)
-	if err != nil {
-		return core.DeliveryView{}, err
+	rows, known := p.page[attempt.RequestID]
+	if !known {
+		if rows.wake, err = readRequestWake(p.r, attempt.RequestID); err != nil {
+			return core.DeliveryView{}, err
+		}
+		if err := p.r.one("SELECT EXISTS(SELECT 1 FROM orchestration_talk_holds WHERE request_id=?)", attempt.RequestID).
+			Scan(&rows.talkHeld); err != nil {
+			return core.DeliveryView{}, err
+		}
 	}
-	facts.Wake = wake.observed(p.now)
-	if err := p.readTurn(&facts); err != nil {
-		return core.DeliveryView{}, err
+	facts.Wake, facts.TalkHeld = rows.wake.observed(p.now), rows.talkHeld
+	if !known || rows.turn {
+		if err := p.readTurn(&facts); err != nil {
+			return core.DeliveryView{}, err
+		}
 	}
-	if err := p.r.one("SELECT EXISTS(SELECT 1 FROM orchestration_talk_holds WHERE request_id=?)", attempt.RequestID).
-		Scan(&facts.TalkHeld); err != nil {
-		return core.DeliveryView{}, err
-	}
-	if attempt.Recipient != nil {
+	if attempt.Recipient != nil && (!known || rows.held) {
 		facts.Hold, facts.HeldAtMs, err = readDeliveryHold(p.r, *attempt.Recipient, attempt.RequestID)
 		if err != nil {
 			return core.DeliveryView{}, err
@@ -69,6 +85,9 @@ func (p *deliveryProjector) project(attempt core.RequestAttempt) (core.DeliveryV
 // readTyped is the person's own text that waits for its prompt event, nil for
 // any other message and for an agent whose silence says nothing.
 func (p *deliveryProjector) readTyped(id core.RequestID) (*core.DeliveryTyped, error) {
+	if rows, known := p.page[id]; known && !rows.passthrough {
+		return nil, nil
+	}
 	var typed core.DeliveryTyped
 	var driver core.DriverName
 	var opening *string
@@ -102,7 +121,25 @@ func (p *deliveryProjector) projectFacts(facts core.DeliveryFacts) (core.Deliver
 			return core.DeliveryView{}, err
 		}
 	}
-	return core.ProjectDelivery(facts, p.now), nil
+	view := core.ProjectDelivery(facts, p.now)
+	if view.CanSendNow {
+		// Only what ReleaseSendNow takes is called sendable.
+		var err error
+		view.CanSendNow, err = p.sendNowOpen(facts.Attempt)
+		return view, err
+	}
+	return view, nil
+}
+
+func (p *deliveryProjector) sendNowOpen(attempt core.RequestAttempt) (bool, error) {
+	if attempt.Kind != core.RequestKindRequest || attempt.Route.Kind != core.RequestRouteInbox || !liveWakeRequest(attempt, p.now) {
+		return false, nil
+	}
+	if rows, known := p.page[attempt.RequestID]; known {
+		return !rows.special, nil
+	}
+	policy, err := deliveryPolicy(p.r, attempt.RequestID)
+	return policy.ordinary(), err
 }
 
 func (p *deliveryProjector) readTurn(facts *core.DeliveryFacts) error {
@@ -128,9 +165,15 @@ func (p *deliveryProjector) addRecipientFacts(facts *core.DeliveryFacts, id core
 	var senderPerson bool
 	if facts.Hold == core.DeliveryHoldOpen && !recipient.person {
 		if facts.Attempt.Originator.IdentityID != nil {
-			senderPerson, err = digestIsUser(p.r, *facts.Attempt.Originator.IdentityID)
-			if err != nil {
-				return err
+			sender := *facts.Attempt.Originator.IdentityID
+			if senderPerson, found = p.persons[sender]; !found {
+				if senderPerson, err = digestIsUser(p.r, sender); err != nil {
+					return err
+				}
+				if p.persons == nil {
+					p.persons = make(map[core.IdentityID]bool)
+				}
+				p.persons[sender] = senderPerson
 			}
 		}
 		if err := p.readHoldLimits(id, &recipient, !senderPerson); err != nil {
@@ -273,6 +316,9 @@ func readDeliveryRefusal(r records, identity core.Identity, evidence digestRecip
 func (p *deliveryProjector) readAnswer(attempt core.RequestAttempt) (core.DeliveryAnswer, error) {
 	if attempt.ResponseSubmittedAtMs != nil {
 		return core.DeliveryFinalAnswer, nil
+	}
+	if rows, known := p.page[attempt.RequestID]; known && !rows.passthrough {
+		return core.DeliveryNoAnswer, nil
 	}
 	var state string
 	var delivered uint64

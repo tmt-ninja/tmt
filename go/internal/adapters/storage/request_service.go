@@ -216,6 +216,9 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	if err := requests.insert(attempt, in.Message, in.PreambleEvery, injectPreamble, originatorRevision); err != nil {
 		return core.PreparedRequest{}, false, err
 	}
+	if err := recordSentMessage(r, attempt); err != nil {
+		return core.PreparedRequest{}, false, err
+	}
 	if notifications != nil {
 		policy := *notifications
 		if hold != nil {

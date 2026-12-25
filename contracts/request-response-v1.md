@@ -1050,9 +1050,12 @@ for the oldest held message, written with the policy) plus the oldest held messa
 because every held message goes out together. The count trigger of a rule can only make it
 earlier. `working` rests on the driver's last admitted event for the exact session and process
 the recipient is bound to now; it is not liveness evidence. `canSendNow` says whether a send-now
-applies to the message; who may ask is that operation's own check. A refusal's cause is not
+applies to the message; who may ask is that operation's own check. It is false for all that
+[Send now](#send-now) refuses as not applicable or closed: a passthrough, and a message that was
+withdrawn or has expired. A refusal's cause is not
 retained, so `not_sent` carries one of the two generic reasons, except a talk-limit hold that
-expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`, see
+expired unresumed (`talk_hold_expired`) and a message withdrawn before it was handed over
+(`withdrawn`). One withdrawn later keeps the state of its delivery. A talk-limit hold (`held_at_talk_limit`, see
 [orchestration](orchestration-v1.md)) has no deadline and no send-now; only a talk resume releases it.
 
 | `reason.code`               | `state`       | `reason.text`                                                                                        |
@@ -1066,10 +1069,12 @@ expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`
 | `reached_the_agent`         | `delivered`   | delivered                                                                                            |
 | `agent_working`             | `working`     | the agent has started on it                                                                          |
 | `no_sign_of_it`             | `unconfirmed` | typed, but the agent shows no sign of it: look at its terminal, and send it again if it is not there |
+| `no_answer_recorded`        | `unconfirmed` | no answer was recorded for it                                                                        |
 | `command_sent`              | `delivered`   | sent, a command of the agent's own                                                                   |
 | `handed_over`               | `unconfirmed` | handed to the agent, delivery unconfirmed, do not resend                                             |
 | `unreachable`               | `not_sent`    | queued, the agent could not be reached                                                               |
 | `refused`                   | `not_sent`    | not sent, nothing reached the agent                                                                  |
+| `withdrawn`                 | `not_sent`    | withdrawn before it was sent                                                                         |
 | `answered_by_reply`         | `answered`    | answered                                                                                             |
 | `answered_by_turn`          | `answered`    | answered, the agent's turn ended with this reply                                                     |
 | `answered_by_folded_turn`   | `answered`    | answered together with the earlier message: it was typed into the running turn                       |
@@ -1081,7 +1086,8 @@ expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`
 A passthrough still `pending` for an agent that reports each prompt it takes (Claude) says only
 what is known. Another turn of the agent never makes it `working`. Once the agent has been idle
 for 60 seconds since the text was typed, it reads `no_sign_of_it`, or `command_sent` when the text
-starts with a command such as `/compact` (a path is not one). Nothing is sent again, and a prompt
+starts with a command such as `/compact` (a path is not one). A day after it was typed it reads
+`no_answer_recorded`: nobody should send it again then. Nothing is sent again, and a prompt
 event that still comes corrects the state. For such an agent these replace `no_turn_started`.
 
 A delivered message has reason `session_not_bound` when its current binding records

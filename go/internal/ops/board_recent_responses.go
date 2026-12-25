@@ -191,6 +191,11 @@ type timelineInput struct {
 	sender    timelineSender
 	uncertain bool
 	body      *timelineBody
+	// message is what became of it, as in a held send; nil when Core does
+	// not say.
+	message *Object
+	// waits: no turn has it and nothing was typed yet.
+	waits bool
 }
 
 type timelineKind int
@@ -230,6 +235,8 @@ type timelinePage struct {
 	coverage   recentCoverage
 	capture    *bool
 	nextBefore *string
+	// messages: Core also told the messages that wait, and what became of each.
+	messages bool
 }
 
 // filledString is a non-empty string member.
@@ -270,6 +277,30 @@ func timelineBodyOf(value *Object) (*timelineBody, bool) {
 		return &timelineBody{text: text, truncated: truncated, originalBytes: original}, true
 	}
 	return nil, false
+}
+
+// messageOf is an input's message with what became of it.
+func messageOf(value *Object, request string, body *timelineBody) *Object {
+	if _, ok := U64(value.Get("sentAtMs")); !ok {
+		return nil
+	}
+	text := "(message text unavailable)"
+	if body != nil {
+		text = body.text
+	}
+	return Obj("requestId", request, "preparedAtMs", value.Get("sentAtMs"), "text", text, "truncated", body == nil || body.truncated,
+		"messageState", value.Get("messageState"), "keepReply", value.Get("keepReply"))
+}
+
+// sentBy is what one sender sent, in the order of the stream.
+func (p *timelinePage) sentBy(sender string) []*Object {
+	var sends []*Object
+	for _, entry := range p.entries {
+		if entry.kind == timelineInputKind && entry.input.message != nil && entry.input.sender.identity != nil && *entry.input.sender.identity == sender {
+			sends = append(sends, entry.input.message)
+		}
+	}
+	return sends
 }
 
 // parseTimeline reads one conversation.timeline page.
@@ -320,11 +351,12 @@ func parseTimeline(identity string, value any) *timelinePage {
 			name, okName := optionalNonEmpty(sender, "name")
 			delivery, _ := Str(value.Get("delivery"))
 			body, okBody := timelineBodyOf(value)
-			if !okID || !okName || delivery != "delivered" && delivery != "uncertain" || !okBody {
+			if !okID || !okName || delivery != "delivered" && delivery != "uncertain" && delivery != "pending" || !okBody {
 				return nil
 			}
 			entry.kind = timelineInputKind
-			entry.input = timelineInput{request: request, sender: timelineSender{senderID, name}, uncertain: delivery == "uncertain", body: body}
+			entry.input = timelineInput{request: request, sender: timelineSender{senderID, name}, uncertain: delivery == "uncertain", body: body,
+				waits: delivery == "pending", message: messageOf(value, request, body)}
 		case "final":
 			response, okResponse := filledString(value.Get("responseId"))
 			availability, _ := Str(value.Get("availability"))

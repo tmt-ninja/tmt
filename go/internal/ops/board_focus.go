@@ -261,7 +261,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		chip.X = between.Right() - chip.Width
 		between.Width -= chip.Width
 		name, _ := Str(a.targetRow(*recipient).Get("name"))
-		a.paintSendNowChip(buffer, chip, *send, name)
+		a.paintSendNowChip(buffer, chip, send, name)
 	}
 	if a.conversation.statusShown {
 		a.paintWorkingStatus(buffer, between, status, *recipient)

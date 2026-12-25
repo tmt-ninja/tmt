@@ -115,8 +115,7 @@ func TestRequestHistoryDetailProjectsPassthroughWindowsAndAnswer(t *testing.T) {
 	check(12_001+core.DeliveryTurnWindowMs, core.RequestHistoryPassthroughNoAnswer)
 	editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,
 		runtime_pid,runtime_start,created_ms) VALUES('input-batch','receiver','binding','pi','pi-one',12,'start',12000)`)
-	editResumeFixture(t, store, `INSERT INTO capture_entries(identity_id,batch_id,kind,request_id,created_ms)
-		VALUES ('receiver','input-batch','input',?,12000)`, in.RequestID)
+	editResumeFixture(t, store, `UPDATE capture_entries SET batch_id='input-batch' WHERE kind='input' AND request_id=?`, in.RequestID)
 	editResumeFixture(t, store, `UPDATE request_passthrough SET state='answered',answer_text='turn answer',
 		answer_provider='pi',answer_truncated=1,answer_ended_ms=13000,settled_at_ms=13000,answer_response=42
 		WHERE request_id=?`, in.RequestID)

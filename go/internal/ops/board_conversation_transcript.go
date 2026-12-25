@@ -50,7 +50,7 @@ func (a *boardApp) paneOutputPlan() *answerRead {
 		return nil
 	}
 	session := a.conversation.sessions[*key]
-	read := &answerRead{key: key.conversation()}
+	read := &answerRead{key: key.conversation(), messages: true}
 	if session != nil {
 		if session.paneOutput.kind == observationObserved {
 			read.held = session.paneOutput.page
@@ -59,6 +59,7 @@ func (a *boardApp) paneOutputPlan() *answerRead {
 			read.before = read.held.cursor()
 		}
 		read.rebuild = session.paneRebuild
+		read.far = nowMS() >= session.far.atMS+farReadMS
 	}
 	return read
 }
@@ -102,6 +103,11 @@ func (a *boardApp) applyAnswerRead(read answerRead, observation paneObservation)
 	}
 	session.stale = session.stale || changed
 	session.paneFresh = true
+	if read.before == nil && !failed {
+		if session.far.owed = !read.far; read.far {
+			session.far.atMS = nowMS()
+		}
+	}
 	session.inputsRead()
 	if view := a.working.views[read.key.agent]; view != nil {
 		a.workingDraft(read.key.agent, view) // the next turn's, once this one has its answer
@@ -125,7 +131,7 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 	}
 	context := transcriptContext{enabled: a.paneOutputEnabled() && canonicalIdentity(id), readOnly: readOnly, name: singleLine(name),
 		viewer: a.viewerID(), member: id, reader: "you", exchanges: s.exchanges(a, agent),
-		activity: a.notesPresentationOf(id)}
+		activity: a.notesPresentationOf(id), zone: a.zone()}
 	if a.view != nil && a.view.me != nil {
 		context.reader = *a.view.me
 	}
@@ -140,7 +146,11 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 		}
 		context.finalAges = append(context.finalAges, stamp)
 	}
+	told := s.paneOutput.kind == observationObserved && s.paneOutput.page.timeline != nil && s.paneOutput.page.timeline.messages
 	for _, send := range s.sent {
+		if told {
+			break // the headers of the stream report their own ages
+		}
 		capture := ""
 		if send.capture != nil && send.capture.state == captureAnswered {
 			capture = a.clock.stamp("", &send.capture.endedMS)

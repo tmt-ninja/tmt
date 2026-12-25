@@ -26,10 +26,15 @@ func TestOpsResponseTimelineRequiresCanonicalEntryCursor(t *testing.T) {
 			t.Fatalf("timeline %q = %+v, %t", test.input, query, ok)
 		}
 	}
+	for input, want := range map[string]bool{"": false, `,"includeWaiting":false`: false, `,"includeWaiting":true`: true} {
+		if query, ok := decodeOpsResponseTimeline(jsontext.Value(base+input+"}"), 100); !ok || query.IncludeWaiting != want {
+			t.Fatalf("timeline %q = %+v, %t", input, query, ok)
+		}
+	}
 	for _, input := range []string{
 		`,"limit":0`, `,"limit":51`, `,"limit":null`, `,"before":null`, `,"before":1`,
 		`,"before":"ce_01"`, `,"before":"ce_0"`, `,"before":"ce_9007199254740992"`,
-		`,"before":"rsp_1"`, `,"after":"ce_1"`,
+		`,"before":"rsp_1"`, `,"after":"ce_1"`, `,"includeWaiting":null`, `,"includeWaiting":1`,
 	} {
 		if _, ok := decodeOpsResponseTimeline(jsontext.Value(base+input+"}"), 100); ok {
 			t.Errorf("accepted timeline input %q", input)

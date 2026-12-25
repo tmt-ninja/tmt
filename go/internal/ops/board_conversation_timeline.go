@@ -72,6 +72,14 @@ type convPaint struct {
 	// while it has no answer.
 	batches   map[string]bool
 	openBatch *string
+	// open is the entry of openTurn; asked and answers join the two ends of
+	// an exchange, and left are the entries that the filter left out.
+	open    int
+	asked   map[string][]timelineEntry
+	answers map[string]answerPlace
+	left    map[string]bool
+	// linked counts the messages that lead to the same answer.
+	linked map[string]int
 	// unread: some of what the board knows belongs to an older page.
 	unread    bool
 	feedback  []feedbackSpan
@@ -370,6 +378,7 @@ func (p *convPaint) keepDrawn(text string) {
 // leaveOut is a message between agents, which the filter leaves out.
 func (p *convPaint) leaveOut(page *timelinePage, entry timelineEntry) {
 	p.entries = append(p.entries, entry.id)
+	p.left[entry.id] = true
 	p.hidden++
 	p.hiddenAll++
 	switch {
@@ -532,7 +541,11 @@ func committedBlocks(entries []timelineEntry) []committedBlock {
 	return blocks
 }
 
-func (s *convSession) inputTime(request string) *uint64 {
+func (s *convSession) inputTime(input timelineInput) *uint64 {
+	if at, ok := U64(input.message.Get("preparedAtMs")); ok {
+		return &at
+	}
+	request := input.request
 	if at := slices.IndexFunc(s.sent, func(send restoredSend) bool { return send.request == request }); at >= 0 {
 		return &s.sent[at].atMS
 	}
@@ -553,7 +566,7 @@ func (s *convSession) committedTime(block committedBlock, page *timelinePage) *u
 	switch block.kind {
 	case committedInputs:
 		for _, entry := range page.entries[block.start:block.end] {
-			if at := s.inputTime(entry.input.request); entry.kind == timelineInputKind && at != nil {
+			if at := s.inputTime(entry.input); entry.kind == timelineInputKind && at != nil {
 				return at
 			}
 		}
@@ -643,10 +656,11 @@ func (s *convSession) timelineStatus(paint *convPaint, entry *outgoingEntry) {
 		return
 	}
 	start := len(paint.lines)
-	status := entry.status()
-	for _, line := range stateRows(feedbackContent(status, paint.look, paint.glyphs), status.explains, max(paint.width-bodyIndent, 1)) {
-		paint.line(feedbackLineIndent(line), nil, "")
+	request := ""
+	if id := entry.request(); id != nil {
+		request = *id
 	}
+	s.statusRow(paint, entry.status(), request, func(feedback deliveryFeedback) tui.Line { return feedbackContent(feedback, paint.look, paint.glyphs) })
 	if len(paint.lines) == start {
 		paint.line(tui.Line{}, nil, "")
 	}
@@ -696,6 +710,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	pending := slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending)
 	paint.turns = s.askedTurns(page)
 	paint.readTurns(page)
+	paint.readExchanges(page, context.viewer)
 	if activity := context.activity; activity != nil {
 		for _, caption := range activity.captions {
 			paint.notice(caption)
@@ -736,7 +751,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			s.timelineRun(paint, runs[0])
 			runs = runs[1:]
 		}
-		if s.onlyUs && s.betweenAgents(block, page, inputs, inventory) {
+		if s.onlyUs && s.betweenAgents(block, page, paint.askedBy(page.entries[block.start], inputs), inventory) {
 			if block.kind == committedInputs {
 				inputs = page.entries[block.start:block.end]
 			}
@@ -791,9 +806,14 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				// A send of this session keeps the card that it was sent with:
 				// its header, its place and its state.
+				// So does one whose state Core tells: a row for its state from
+				// the start, so that no change moves the text below.
 				var local *outgoingEntry
+				told := own && input.message != nil
 				if at := slices.IndexFunc(s.outgoing, func(send *outgoingEntry) bool { return own && send.requestIs(input.request) }); at >= 0 {
 					local = s.outgoing[at]
+				}
+				if local != nil || told {
 					if inputIndex > 0 {
 						paint.separate()
 					}
@@ -816,7 +836,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 						if next.kind != timelineInputKind || next.id != entry.id && (input.sender.identity == nil || !sameOptional(next.input.sender.identity, input.sender.identity)) {
 							break
 						}
-						if stamp = s.inputTime(next.input.request); stamp != nil {
+						if stamp = s.inputTime(next.input); stamp != nil {
 							break
 						}
 					}
@@ -846,15 +866,21 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				} else {
 					paint.caption("○ input text unavailable")
 				}
-				if input.uncertain {
+				if input.uncertain && !told && local == nil {
 					paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " delivery uncertain")
 				}
 				if local != nil {
 					s.timelineStatus(paint, local)
+				} else if told || input.waits && input.message != nil {
+					if state := s.toldState(input); state != nil {
+						s.statusRow(paint, *state, input.request, paint.retained)
+					}
+				}
+				if local != nil || told {
 					previousSender, previousBody = nil, nil
 				}
 			}
-			for index := len(inputs) - 1; index >= 0; index-- {
+			for index := len(inputs) - 1; index >= 0 && !page.messages; index-- {
 				if inputs[index].kind != timelineInputKind {
 					continue
 				}
@@ -872,14 +898,14 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				break
 			}
-			if endedWithout(page, block) {
+			if (paint.open < block.start || paint.open >= block.end) && endedWithout(page, block) {
 				s.paintWorking(paint, page.entries[block.start].batch, workingBoundary{})
 			}
 		case committedFinal, committedReply:
 			if entry := page.entries[block.start]; entry.batch != nil {
 				s.paintWorking(paint, entry.batch, workingBoundary{})
 			}
-			s.paintCommittedAnswer(paint, page, page.entries[block.start], inputs, inventory)
+			s.paintCommittedAnswer(paint, page, page.entries[block.start], paint.askedBy(page.entries[block.start], inputs), inventory)
 		case committedFailure:
 			if entry := page.entries[block.start]; entry.batch != nil {
 				s.paintWorking(paint, entry.batch, workingBoundary{})
@@ -975,7 +1001,11 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 	}
 	mark := s.keptMark(keepKey)
 	kept := mark == keepKept
+	if attributed == nil {
+		stamp = s.answersLate(paint, page, entry, at, mark, stamp)
+	}
 	paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp(stamp, at), muted, mark, "reply "+entry.id)
+	defer func() { paint.originals["answer "+entry.id] = [2]int{start, len(paint.lines)} }()
 	if text == nil {
 		paint.caption("○ reply text unavailable")
 		return

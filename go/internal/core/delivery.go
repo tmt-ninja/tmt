@@ -143,6 +143,10 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		return deliveryState("delivered", "waiting_for_person", "waiting for the person")
 	}
 	handover := f.handover()
+	if attempt.Withdrawal != nil && (handover == handoverWaiting || handover == handoverUnreachable) &&
+		(f.Hold == DeliveryHoldNone || f.Hold == DeliveryHoldOpen) {
+		return deliveryState("not_sent", "withdrawn", "withdrawn before it was sent")
+	}
 	if f.TalkHeld {
 		switch {
 		case attempt.Status == AttemptDefinitelyFailed:
@@ -207,6 +211,9 @@ func (f DeliveryFacts) typedState(now uint64) DeliveryView {
 		return deliveryState("delivered", "reached_the_agent", "delivered")
 	case f.Typed.Command:
 		return deliveryState("delivered", "command_sent", "sent, a command of the agent's own")
+	case elapsedDeliveryMs(now, f.Typed.AtMs) > RetentionDayMs:
+		// Its answer can be there, unmatched: nobody should send it again now.
+		return deliveryState("unconfirmed", "no_answer_recorded", "no answer was recorded for it")
 	default:
 		return deliveryState("unconfirmed", "no_sign_of_it", "typed, but the agent shows no sign of it: look at its terminal, and send it again if it is not there")
 	}

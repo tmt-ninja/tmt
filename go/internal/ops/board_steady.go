@@ -38,20 +38,50 @@ func (s *convSession) askedTurns(page *timelinePage) *askedTurns {
 		return nil // without a committed message, the turn may be the viewer's
 	}
 	turns := &askedTurns{batches: map[string]bool{}, last: true}
-	for _, entry := range page.entries {
-		switch entry.kind {
-		case timelineInputKind:
-			own := entry.input.sender.identity == nil || *entry.input.sender.identity == *viewer
-			turns.last = own || turns.open && turns.last && sameOptional(entry.batch, turns.batch)
-			turns.open, turns.batch = true, entry.batch
-			if entry.batch != nil {
-				turns.batches[*entry.batch] = turns.batches[*entry.batch] || own
-			}
-		case timelineFinal, timelineFailure:
-			turns.open = false
+	own := func(entry timelineEntry) bool {
+		return entry.input.sender.identity == nil || *entry.input.sender.identity == *viewer
+	}
+	newest := -1
+	for index, entry := range page.entries {
+		if entry.kind != timelineInputKind || entry.waits() {
+			continue
+		}
+		newest = index
+		if entry.batch != nil {
+			turns.batches[*entry.batch] = turns.batches[*entry.batch] || own(entry)
+		}
+	}
+	if open := page.openTurn(); open >= 0 {
+		newest, turns.open = open, true
+	}
+	if newest >= 0 {
+		turns.batch, turns.last = page.entries[newest].batch, own(page.entries[newest])
+		if turns.batch != nil {
+			turns.last = turns.batches[*turns.batch]
 		}
 	}
 	return turns
+}
+
+// openTurn is the last message of the turn that has no answer yet, or -1. A
+// turn can take a message that others follow; Core then says that the agent
+// works on it.
+func (p *timelinePage) openTurn() int {
+	open := -1
+	for index, entry := range p.entries {
+		switch {
+		case entry.kind == timelineInputKind && !entry.waits():
+			open = index
+		case entry.kind == timelineFinal || entry.kind == timelineFailure:
+			open = -1
+		}
+	}
+	for index := len(p.entries) - 1; index >= 0; index-- {
+		if entry := p.entries[index]; entry.kind == timelineInputKind && isWorking(entry.input.message) {
+			return index
+		}
+	}
+	return open
 }
 
 // leavesOutNote is betweenAgents for a note, which also waits for the
@@ -163,12 +193,9 @@ func (p *convPaint) readTurns(page *timelinePage) {
 		if entry.batch != nil {
 			p.batches[*entry.batch] = true
 		}
-		switch entry.kind {
-		case timelineInputKind:
-			p.openBatch = entry.batch
-		case timelineFinal, timelineFailure:
-			p.openBatch = nil
-		}
+	}
+	if p.open = page.openTurn(); p.open >= 0 {
+		p.openBatch = page.entries[p.open].batch
 	}
 }
 
@@ -184,7 +211,7 @@ func endedWithout(page *timelinePage, inputs committedBlock) bool {
 		if sameOptional(entry.batch, batch) {
 			return false
 		}
-		later = later || entry.kind != timelineReply
+		later = later || entry.kind != timelineReply && !entry.waits()
 	}
 	return later
 }
@@ -285,7 +312,11 @@ func (s *convSession) settleDraft() {
 	}
 	page := s.paneOutput.page.timeline
 	for index := len(page.entries) - 1; index >= 0; index-- {
-		switch entry := page.entries[index]; entry.kind {
+		entry := page.entries[index]
+		if entry.waits() {
+			continue
+		}
+		switch entry.kind {
 		case timelineReply:
 			continue
 		case timelineFinal, timelineFailure:
@@ -340,7 +371,7 @@ func (s *convSession) unanswered() bool {
 	}
 	entries := s.paneOutput.page.timeline.entries
 	for index := len(entries) - 1; index >= 0; index-- {
-		if entries[index].kind != timelineReply {
+		if entries[index].kind != timelineReply && !entries[index].waits() {
 			return entries[index].kind != timelineFinal
 		}
 	}

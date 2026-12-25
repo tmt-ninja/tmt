@@ -102,7 +102,7 @@ type deliveryFeedback struct {
 
 // explainingReasons are Core's reasons with such a text.
 var explainingReasons = map[string]bool{"answered_by_turn": true, "answered_by_folded_turn": true, "turn_ended_without_answer": true,
-	"turn_ended_without_reply": true, "reply_not_recorded": true, "no_turn_started": true}
+	"turn_ended_without_reply": true, "reply_not_recorded": true, "no_turn_started": true, "held_to_save_usage": true}
 
 // String is the plain status with its mark.
 func (f deliveryFeedback) String() string {
