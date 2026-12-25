@@ -37,7 +37,7 @@ func TestDisabledAndInvalidDeclarationsLeaveStorageUntouched(t *testing.T) {
 // Keep the path below the Unix socket limit even on Darwin.
 func TestOnlyDeclaredColabActivatesOnAnOwnerOnlySocket(t *testing.T) {
 	want(t, localDeclarations(), []declaration{{name: "colab", tunnels: 16, http: true}})
-	root, err := os.MkdirTemp("/tmp", "r4-")
+	root, err := os.MkdirTemp("", "r4-")
 	check(t, err)
 	t.Cleanup(func() { check(t, os.RemoveAll(root)) })
 	store, err := remotestore.OpenServing(t.Context(), root)

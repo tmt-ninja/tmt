@@ -38,7 +38,7 @@ func TestInvocationLeaseAfterOwnerCrash(t *testing.T) {
 	}
 	for _, mode := range []string{"unretained", "retained"} {
 		t.Run(mode, func(t *testing.T) {
-			root, err := os.MkdirTemp("/tmp", "r7lease-")
+			root, err := os.MkdirTemp("", "r7lease-")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +120,7 @@ func TestInvocationLeaseAfterOwnerCrash(t *testing.T) {
 // running, as a first tmux server would be, must not keep the door's lease
 // after the call returns.
 func TestInvocationLeaseEndsWithTheCall(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "r7lease-")
+	root, err := os.MkdirTemp("", "r7lease-")
 	if err != nil {
 		t.Fatal(err)
 	}

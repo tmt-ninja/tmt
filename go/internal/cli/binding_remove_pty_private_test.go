@@ -36,7 +36,7 @@ var removePane = regexp.MustCompile(`pty_[0-9a-f]{32}`)
 func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-rb-")
+	bin, err := os.MkdirTemp("", "g2-rb-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 func TestRemoveBuiltinMemberRightAfterItsProgramExitsMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g3-rx-")
+	bin, err := os.MkdirTemp("", "g3-rx-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func removeByRm(ctx context.Context, _ home.Root, runInput func(context.Context,
 
 func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, rootKey, bin, mode string, remove builtinRemoval) string {
 	t.Helper()
-	world, err := os.MkdirTemp("/tmp", "g2-rm-")
+	world, err := os.MkdirTemp("", "g2-rm-")
 	if err != nil {
 		t.Fatal(err)
 	}

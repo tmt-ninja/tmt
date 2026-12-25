@@ -466,7 +466,7 @@ func TestPTYServeRelativeTerminalDirectoryMatchesNative(t *testing.T) {
 func verifyPTYTerminalWorker(t *testing.T, executable, rootKey string, ownerProcess runtime.Incarnation, value string, want uint64, relative string, cwdMode os.FileMode) {
 	t.Helper()
 	// Keep the built-in socket below the native AF_UNIX path limit.
-	world, err := os.MkdirTemp("/tmp", "g1-at-")
+	world, err := os.MkdirTemp("", "g1-at-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +680,7 @@ func TestPTYLaunchArgumentsMatchNativeReentry(t *testing.T) {
 }
 
 func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
-	world, err := os.MkdirTemp("/tmp", "g3-pty-")
+	world, err := os.MkdirTemp("", "g3-pty-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,7 +726,6 @@ func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
 }
 
 func TestNamedPTYRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
-	t.Setenv("TMPDIR", "/tmp")
 	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if bin.err != nil {
 		t.Fatal(bin.err)
@@ -753,7 +752,7 @@ func verifyNamedPTYTemporaryRun(t *testing.T, goBinary, executable string, lost,
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	world, err := os.MkdirTemp("/tmp", "g1-pr-")
+	world, err := os.MkdirTemp("", "g1-pr-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -983,8 +982,6 @@ func TestPTYCallerContextProcess(t *testing.T) {
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("requires the merged nativecompat build")
 	}
-	// Keep the AF_UNIX name short on both platforms.
-	t.Setenv("TMPDIR", "/tmp")
 	world, err := os.MkdirTemp("", "g1-ctx-")
 	if err != nil {
 		t.Fatal(err)
@@ -1490,7 +1487,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if !seed {
 		t.Parallel()
 	}
-	world, err := os.MkdirTemp("/tmp", "g3-pty-")
+	world, err := os.MkdirTemp("", "g3-pty-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -88,7 +88,7 @@ func TestABackupOpensOnAnEmptyMachine(t *testing.T) {
 	original, err := os.ReadFile(report.KeyFile)
 	must(t, err)
 
-	empty, err := os.MkdirTemp("/tmp", "cs-")
+	empty, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(empty)) })
 	must(t, os.Rename(filepath.Join(to, "colab"), filepath.Join(empty, "colab")))

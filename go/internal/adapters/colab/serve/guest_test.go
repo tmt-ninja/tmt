@@ -484,7 +484,7 @@ func TestARestoredHubIsClosedToGuests(t *testing.T) {
 	to := filepath.Join(t.TempDir(), "saved")
 	report, err := backupOf(t, f.root, to)
 	must(t, err)
-	empty, err := os.MkdirTemp("/tmp", "cs-")
+	empty, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(empty)) })
 	key, err := os.ReadFile(report.KeyFile)

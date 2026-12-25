@@ -51,7 +51,7 @@ func forEachBuiltinAPIRuntime(t *testing.T, test func(t *testing.T, w *builtinAP
 		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 		t.Cleanup(cancel)
 		// Supervisor sockets sit under <root>/pty, so the sandbox is short.
-		short, err := os.MkdirTemp("/tmp", "tmtapi-")
+		short, err := os.MkdirTemp("", "tmtapi-")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -426,7 +426,7 @@ func stopAgentOutcome(t *testing.T, rt apiRuntime, bin string, closing bool, uui
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	short, err := os.MkdirTemp("/tmp", "tmtapi-")
+	short, err := os.MkdirTemp("", "tmtapi-")
 	if err != nil {
 		t.Fatal(err)
 	}

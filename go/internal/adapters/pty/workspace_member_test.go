@@ -23,7 +23,7 @@ import (
 )
 
 func TestWorkspaceMemberObservationSendsOnlyHelloAndInspect(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "tmtgo-wm-")
+	dir, err := os.MkdirTemp("", "tmtgo-wm-")
 	if err != nil {
 		t.Fatal(err)
 	}

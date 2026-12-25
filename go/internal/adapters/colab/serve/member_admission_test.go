@@ -84,7 +84,7 @@ func memberFixture(t *testing.T) (*memberMount, *httptest.Server, string) {
 
 	// A test-only extension endpoint on its own Unix socket. The shipped
 	// --listen gate, registration path and owner socket stay untouched.
-	root, err := os.MkdirTemp("/tmp", "cm-")
+	root, err := os.MkdirTemp("", "cm-")
 	must(t, err)
 	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
 	dir := filepath.Join(root, "colab")

@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 		os.Exit(shareUntilKilled(os.Args[2]))
 	}
 	watchLockOrder()
-	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
+	os.Exit(colabpages.Twice(m, func(m interface{ Run() int }) int { return clitest.RunGuarded(m, false) }))
 }
 
 func id(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012x", n) }
@@ -68,7 +68,7 @@ func start(t *testing.T) *fixture { return startWithCore(t, "") }
 
 func startWithCore(t testing.TB, core string) *fixture {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "cs-")
+	root, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	exe, err := os.Executable()

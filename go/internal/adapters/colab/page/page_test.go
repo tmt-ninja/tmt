@@ -25,7 +25,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(colabdecoder.RunChild(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
+	os.Exit(colabpages.Twice(m, func(m interface{ Run() int }) int { return clitest.RunGuarded(m, false) }))
 }
 func id(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012x", i) }
 func check(t *testing.T, err error) {

@@ -20,8 +20,6 @@ import (
 // host, whose fake agent runs. Everything that starts from it ends with the test.
 func newBuiltInWorld(t *testing.T, name string) *restartWorld {
 	t.Helper()
-	// A built-in terminal's socket path has at most 100 bytes.
-	t.Setenv("TMPDIR", "/tmp")
 	dir, err := os.MkdirTemp("", "tmt-end-")
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +42,7 @@ func newBuiltInWorld(t *testing.T, name string) *restartWorld {
 		// The test's own context has ended by now.
 		w.ctx = context.WithoutCancel(w.ctx)
 		// Only this test's own programs may get a signal.
-		if !filepath.IsAbs(dir) || filepath.Dir(dir) != "/tmp" || !strings.HasPrefix(filepath.Base(dir), "tmt-end-") || bin != filepath.Join(dir, "bin") {
+		if !filepath.IsAbs(dir) || filepath.Dir(dir) != filepath.Clean(os.TempDir()) || !strings.HasPrefix(filepath.Base(dir), "tmt-end-") || bin != filepath.Join(dir, "bin") {
 			t.Fatalf("no signal sent: %q is not this test's own directory (%q)", bin, dir)
 		}
 		// The member's terminal outlives every client. Whatever state the test

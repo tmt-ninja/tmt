@@ -35,7 +35,7 @@ func TestRestartNeverRetriesStopOrChoosesAnotherPort(t *testing.T) {
 			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
 			deadline, _ := ctx.Deadline()
-			root, err := os.MkdirTemp("/tmp", "restart-")
+			root, err := os.MkdirTemp("", "restart-")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -138,8 +138,11 @@ func CopyBuild(ctx context.Context, dst, pkg string, flags ...string) error {
 }
 
 // FixtureCompilerEnvironment is the pre-guard Go toolchain environment for
-// fixture builders that need an existing bounded process runner.
-func FixtureCompilerEnvironment() []string { return slices.Clone(compilerEnv) }
+// fixture builders that need an existing bounded process runner. Its temporary
+// folders lie in the run's own.
+func FixtureCompilerEnvironment() []string {
+	return append(slices.Clone(compilerEnv), "TMPDIR="+os.TempDir())
+}
 
 func accountHomeDir() string {
 	// A guarded re-exec inherits fixture HOME. Resolve the account home
@@ -717,7 +720,13 @@ func PinProcessRoots(input []string) error {
 }
 
 // RunGuarded supplies private Core, provider, and tmux roots before any test runs.
-func RunGuarded(m *testing.M, reexec bool) int {
+func RunGuarded(m interface{ Run() int }, reexec bool) int {
+	// First of all, so that every folder made from here on is in the run's own.
+	finish, err := tmuxtest.BeginGuard()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	// A re-executed child may be killed before its cleanup runs, so its
 	// blocker directories go inside the parent's tmux guard namespace, which
 	// the parent removes.
@@ -731,13 +740,8 @@ func RunGuarded(m *testing.M, reexec bool) int {
 		err = os.Setenv("PATH", guardedPath)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, errors.Join(err, finish()))
 		return 2
-	}
-	finish, err := tmuxtest.BeginGuard()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
 	}
 	var closeRoots func() error
 	if reexec {

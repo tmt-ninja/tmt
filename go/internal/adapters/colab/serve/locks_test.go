@@ -128,7 +128,7 @@ const firstText, slowText = "<p>one</p>\n<p>two</p>\n<p>three</p>", "<p>slow edi
 
 func startHeld(t *testing.T) *heldServe {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "cs-")
+	root, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	exe, err := os.Executable()

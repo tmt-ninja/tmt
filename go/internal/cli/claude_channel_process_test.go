@@ -247,7 +247,7 @@ func claudeCase(t *testing.T, fn func(*claudeWorld)) {
 	t.Parallel()
 	runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
 		// Keep the binding UUID and .sock within the Darwin sun_path bound.
-		root, err := os.MkdirTemp("/tmp", "tmt-cc-")
+		root, err := os.MkdirTemp("", "tmt-cc-")
 		if err != nil {
 			t.Fatal(err)
 		}

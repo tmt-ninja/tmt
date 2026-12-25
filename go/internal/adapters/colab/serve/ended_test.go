@@ -402,7 +402,7 @@ func TestALinkIsRefusedBeforeItsStatement(t *testing.T) {
 	f = serveAt(t, f.root, f.exe, "")
 	refused(f)
 
-	restored, err := os.MkdirTemp("/tmp", "cs-")
+	restored, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { os.RemoveAll(restored) })
 	must(t, os.Rename(filepath.Join(saved, "colab"), filepath.Join(restored, "colab")))

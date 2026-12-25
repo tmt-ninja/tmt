@@ -32,7 +32,7 @@ import (
 func TestCodexBuiltinHooksMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-cb-")
+	bin, err := os.MkdirTemp("", "g2-cb-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestCodexBuiltinHooksMatchNative(t *testing.T) {
 
 func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, executable, rootKey, bin string) string {
 	t.Helper()
-	world, err := os.MkdirTemp("/tmp", "g2-hx-")
+	world, err := os.MkdirTemp("", "g2-hx-")
 	if err != nil {
 		t.Fatal(err)
 	}

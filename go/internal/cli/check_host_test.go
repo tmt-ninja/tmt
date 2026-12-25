@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,9 +48,7 @@ import (
 func TestExternalHostPaneReadsMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	// The private Unix channel socket must fit on both supported OSes.
-	t.Setenv("TMPDIR", "/tmp")
-	world, err := os.MkdirTemp("/tmp", "g1-check-")
+	world, err := os.MkdirTemp("", "g1-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +119,7 @@ esac
 		t.Fatal(err)
 	}
 	results := map[string]string{}
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		flavor, executable, rootKey string
 		mode                        string
 	}{
@@ -135,7 +134,7 @@ esac
 		{"go", launcher, flavor.EnvHome, "pi"},
 		{"go", launcher, flavor.EnvHome, "remembered-pi"},
 	} {
-		private := filepath.Join(world, tc.flavor+"-"+tc.mode)
+		private := filepath.Join(world, strconv.Itoa(i)) // short, for the socket of a channel
 		home := filepath.Join(private, "home")
 		if err := os.MkdirAll(home, 0700); err != nil {
 			t.Fatal(err)

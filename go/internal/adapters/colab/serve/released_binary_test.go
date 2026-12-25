@@ -195,7 +195,7 @@ func TestTheReleasedBuildAnswersForCoveredUpdates(t *testing.T) {
 		answer("after the conflict", last)
 		return got
 	}
-	copied, err := os.MkdirTemp("/tmp", "cs-")
+	copied, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(copied)) })
 	copyRoot(t, f.root, copied)
@@ -306,7 +306,7 @@ func (f *fixture) halt(t *testing.T) {
 // page store has: one of its own has the same tables.
 func writesBack(t *testing.T, program string) bool {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "cs-")
+	root, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	_, stop := releasedServe(t, program, root) // it makes the space
@@ -429,7 +429,7 @@ func TestGoingBackToTheReleasedBuildAndForward(t *testing.T) {
 	t.Cleanup(func() { pageowner.ForTests = was })
 	exe, err := os.Executable()
 	must(t, err)
-	root, err := os.MkdirTemp("/tmp", "cs-")
+	root, err := os.MkdirTemp("", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	s, err := openOwner(t.Context(), root, exe, false)

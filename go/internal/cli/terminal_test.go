@@ -42,7 +42,7 @@ func TestTerminalListShowsWhatRunsAndTheReference(t *testing.T) {
 // reference, an absent terminal, human and JSON. The live screen and list
 // are paired through the API in TestAPITerminalReadMatchesNativeBytes.
 func TestTerminalCommandRefusalsMatchNative(t *testing.T) {
-	scratch, err := os.MkdirTemp("/tmp", "tmtgo-term-")
+	scratch, err := os.MkdirTemp("", "tmtgo-term-")
 	if err != nil {
 		t.Fatal(err)
 	}

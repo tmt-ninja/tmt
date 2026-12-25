@@ -33,7 +33,7 @@ import (
 func TestAPIRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g3-ar-")
+	bin, err := os.MkdirTemp("", "g3-ar-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func removeByAPI(t *testing.T) builtinRemoval {
 func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g3-as-")
+	bin, err := os.MkdirTemp("", "g3-as-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func behindASilentTerminal(t *testing.T, ctx context.Context, root home.Root,
 func TestAPIDeleteEndsWhatTheMemberRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g3-ad-")
+	bin, err := os.MkdirTemp("", "g3-ad-")
 	if err != nil {
 		t.Fatal(err)
 	}

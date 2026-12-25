@@ -33,7 +33,7 @@ func startRex(t *testing.T) *liveRex {
 		t.Fatal("the rex command is needed for live tests")
 	}
 	// A socket path is short, so the root is not t.TempDir.
-	root, err := os.MkdirTemp("/tmp", "tmt-rex-")
+	root, err := os.MkdirTemp("", "tmt-rex-")
 	if err != nil {
 		t.Fatal(err)
 	}

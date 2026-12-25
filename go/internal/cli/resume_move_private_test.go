@@ -137,9 +137,6 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 // --move and --driver each stop the old agent in a tmux pane and bind and
 // launch in the member.
 func TestResumeMoveIntoMemberMatchesNative(t *testing.T) {
-	// Every fixture lives under /tmp, so the member's socket path stays
-	// short and the provider guard still treats the fixtures as private.
-	t.Setenv("TMPDIR", "/tmp")
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
 	bin := t.TempDir()
@@ -197,7 +194,7 @@ func resumeMoveOutcome(t *testing.T, ctx context.Context, executable, rootKey, o
 	if strings.HasPrefix(mode, "member-") {
 		// A member's socket path must stay short (pty.rs, 100 bytes); the
 		// member test sets TMPDIR=/tmp before its fixtures.
-		short, err := os.MkdirTemp("/tmp", "g2-mv-")
+		short, err := os.MkdirTemp("", "g2-mv-")
 		if err != nil {
 			t.Fatal(err)
 		}

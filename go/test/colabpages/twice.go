@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
@@ -60,18 +61,35 @@ func Run(main func() int) int {
 	return status
 }
 
-// Twice runs a package's tests, and beside them the same tests with the page
-// store on. Every output they expect holds for both.
-func Twice(tests func() int) int {
+type tests = interface{ Run() int }
+
+// both is a package's tests with the second run of them, which ends before the
+// guard does: the guard's end stops what still runs.
+type both struct {
+	tests
+	secondPassed func() bool
+}
+
+func (b both) Run() int {
+	status := b.tests.Run()
+	if !b.secondPassed() {
+		return 1
+	}
+	return status
+}
+
+// Twice runs a package's tests under their guard, and beside them the same
+// tests with the page store on. Every output they expect holds for both.
+func Twice(m tests, guarded func(tests) int) int {
 	if Env() != nil {
-		return Run(tests)
+		return Run(func() int { return guarded(m) })
 	}
 	var args []string
 	for _, arg := range os.Args[1:] {
 		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 		switch name {
 		case "test.bench", "test.list":
-			return tests() // there is nothing to compare
+			return guarded(m) // there is nothing to compare
 		case "test.testlogfile", "test.coverprofile", "test.gocoverdir":
 			continue // one process writes these
 		}
@@ -90,12 +108,19 @@ func Twice(tests func() int) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	status := tests()
-	if err = again.Wait(); err != nil {
+	secondPassed := sync.OnceValue(func() bool {
+		err := again.Wait()
+		if err == nil {
+			return true
+		}
 		fmt.Printf("With the page store on:\n%s", out.Bytes())
 		if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) {
 			fmt.Fprintln(os.Stderr, err)
 		}
+		return false
+	})
+	status := guarded(both{m, secondPassed})
+	if !secondPassed() {
 		return 1
 	}
 	return status

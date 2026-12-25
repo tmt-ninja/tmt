@@ -21,7 +21,7 @@ import (
 )
 
 func TestTemplateDefaultAndRemoval(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "ct-")
+	root, err := os.MkdirTemp("", "ct-")
 	if err != nil {
 		t.Fatal(err)
 	}

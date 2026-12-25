@@ -16,7 +16,6 @@ import (
 // A built-in (pty) member without Digest receives reply notices for its own
 // detached messages, both immediately and through the batch worker (#8038).
 func TestPTYNotice(t *testing.T) {
-	t.Setenv("TMPDIR", "/tmp")
 	for _, tc := range []struct {
 		name           string
 		window, quiet  int
@@ -107,7 +106,6 @@ func ptyMemberReplyNotice(t *testing.T, w *cliProcessWorld, wantReplyState strin
 // Digest's idle claim and wake step must prove and deliver to a built-in (pty)
 // member without tmux (#8038).
 func TestPTYDigest(t *testing.T) {
-	t.Setenv("TMPDIR", "/tmp")
 	t.Run("claim", func(t *testing.T) {
 		runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
 			ptyMemberDigestClaimOrWake(t, w, false)

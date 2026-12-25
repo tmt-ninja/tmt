@@ -36,7 +36,7 @@ func TestAttachAuthenticatesAndDetachesOnTheSameConnection(t *testing.T) {
 	if err != nil {
 		t.Skip("script is required for a private interactive terminal")
 	}
-	root, err := os.MkdirTemp("/tmp", "tmtgo-attach-")
+	root, err := os.MkdirTemp("", "tmtgo-attach-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -97,7 +97,7 @@ func withRestoreWorld(t *testing.T, test func(t *testing.T, w *restoreWorld)) {
 // allows, which the usual temporary directory does not.
 func shortWorld(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "tmtws-")
+	dir, err := os.MkdirTemp("", "tmtws-")
 	if err != nil {
 		t.Fatal(err)
 	}

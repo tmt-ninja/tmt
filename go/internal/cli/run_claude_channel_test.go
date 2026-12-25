@@ -184,7 +184,7 @@ func TestClaudeChannelEnrollmentPassesInlineConfigFromSelectedRoot(t *testing.T)
 
 func shortClaudeChannelRoot(t *testing.T) home.Root {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "tmt-go-claude-")
+	dir, err := os.MkdirTemp("", "tmt-go-claude-")
 	if err != nil {
 		t.Fatal(err)
 	}

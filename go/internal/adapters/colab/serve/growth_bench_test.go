@@ -55,7 +55,7 @@ func growthFixtures(b *testing.B, kind string) map[int]string {
 	if !missing {
 		return roots
 	}
-	work, err := os.MkdirTemp("/tmp", "cb-")
+	work, err := os.MkdirTemp("", "cb-")
 	must(b, err)
 	defer os.RemoveAll(work)
 	buildBench(b, work, func(b *testing.B, s *benchServe) {

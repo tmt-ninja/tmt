@@ -97,7 +97,7 @@ func main() {
 
 func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte, fresh bool) {
 	t.Helper()
-	world, err := os.MkdirTemp("/tmp", "g4-wsr-")
+	world, err := os.MkdirTemp("", "g4-wsr-")
 	if err != nil {
 		t.Fatal(err)
 	}

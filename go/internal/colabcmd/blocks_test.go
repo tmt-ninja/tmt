@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 	}
 	// A person's shell, also when an agent runs the tests: an agent needs a lock.
 	os.Unsetenv("TMT_AGENT")
-	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
+	os.Exit(colabpages.Twice(m, func(m interface{ Run() int }) int { return clitest.RunGuarded(m, false) }))
 }
 func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 	exe, err := os.Executable()
@@ -199,7 +199,7 @@ func TestCatalogExamplesInsert(t *testing.T) {
 }
 
 func TestStructuredPageOfflineAndServing(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "cb-")
+	root, err := os.MkdirTemp("", "cb-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestWorkNumberOperandsAndOutput(t *testing.T) {
 
 func testLocalCommand(t *testing.T) (*command, func(...string) object) {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "cd-")
+	root, err := os.MkdirTemp("", "cd-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +562,7 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 }
 
 func TestPageCreationRecordsObservedCallerAndMachine(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "cp-")
+	root, err := os.MkdirTemp("", "cp-")
 	if err != nil {
 		t.Fatal(err)
 	}

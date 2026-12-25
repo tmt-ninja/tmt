@@ -17,7 +17,7 @@ import (
 // Native run_command/channel.rs prepare with PiChannel preflight: a startup
 // prompt, a long socket path or any version but 1.6.1 refuses before launch.
 func TestPiChannelPreflightRefusesBeforeLaunchingAnything(t *testing.T) {
-	world, err := os.MkdirTemp("/tmp", "pich")
+	world, err := os.MkdirTemp("", "pich")
 	if err != nil {
 		t.Fatal(err)
 	}

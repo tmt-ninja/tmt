@@ -89,8 +89,6 @@ func (w *restartWorld) detached(args ...string) (status int, stderr string) {
 }
 
 func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
-	// Built-in terminals are Unix sockets under the root; keep their path short.
-	t.Setenv("TMPDIR", "/tmp")
 	bin := t.TempDir()
 	tmt := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
@@ -101,7 +99,7 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 	run := func(name string, body func(*testing.T, *restartWorld)) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			world, err := os.MkdirTemp("/tmp", "tmt-re-")
+			world, err := os.MkdirTemp("", "tmt-re-")
 			if err != nil {
 				t.Fatal(err)
 			}

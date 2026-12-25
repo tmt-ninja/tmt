@@ -118,7 +118,7 @@ func TestMemberFailedSpawnAndUnexpectedSocketPreserveOwnership(t *testing.T) {
 
 func shortMemberRoot(t *testing.T) home.Root {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "go2-pty-")
+	dir, err := os.MkdirTemp("", "go2-pty-")
 	if err != nil {
 		t.Fatal(err)
 	}

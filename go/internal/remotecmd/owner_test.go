@@ -174,7 +174,7 @@ func TestUnverifiedMemberAnswersAreNeverSuccess(t *testing.T) {
 
 func TestOfflineBrowserDesignationUsesOnlyRememberedOrigin(t *testing.T) {
 	ctx := t.Context()
-	root, err := os.MkdirTemp("/tmp", "owner-")
+	root, err := os.MkdirTemp("", "owner-")
 	if err != nil {
 		t.Fatal(err)
 	}

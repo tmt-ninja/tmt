@@ -32,7 +32,7 @@ var ptyPlainPane = regexp.MustCompile(`\((?:%[0-9]+|pty_[0-9a-f]{32})\)`)
 func TestRunPTYPlainProgramMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-pb-")
+	bin, err := os.MkdirTemp("", "g2-pb-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestRunPTYPlainProgramMatchesNative(t *testing.T) {
 
 func ptyPlainOutcome(t *testing.T, ctx context.Context, executable, rootKey, mode string) string {
 	t.Helper()
-	world, err := os.MkdirTemp("/tmp", "g2-pp-")
+	world, err := os.MkdirTemp("", "g2-pp-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,8 +36,6 @@ func TestExternalDispatchDriverOperations(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("requires the merged nativecompat build")
 	}
-	// The Claude socket must fit the shortest Unix path bound.
-	t.Setenv("TMPDIR", "/tmp")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	goCLI := filepath.Join(t.TempDir(), "tmt")
@@ -71,7 +69,7 @@ type externalDispatchWorld struct {
 
 func newExternalDispatchWorld(t *testing.T, ctx context.Context, bin string, peer runtime.Incarnation, enrolled bool) externalDispatchWorld {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "tmt-dd-")
+	dir, err := os.MkdirTemp("", "tmt-dd-")
 	if err != nil {
 		t.Fatal(err)
 	}

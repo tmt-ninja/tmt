@@ -42,7 +42,7 @@ func assertResult(t *testing.T, receipt fixtureReceipt, status int, out string) 
 }
 
 func TestHerdrCompanionWire(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "tmt-herdr-pair-")
+	root, err := os.MkdirTemp("", "tmt-herdr-pair-")
 	if err != nil {
 		t.Fatal(err)
 	}

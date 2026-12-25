@@ -32,7 +32,7 @@ var builtinHookMask = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 func TestClaudeBuiltinHooksMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	bin, err := os.MkdirTemp("/tmp", "g2-hb-")
+	bin, err := os.MkdirTemp("", "g2-hb-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestClaudeBuiltinHooksMatchNative(t *testing.T) {
 
 func builtinClaudeHooksOutcome(t *testing.T, ctx context.Context, runtimeName, executable, rootKey, bin string, started bool) string {
 	t.Helper()
-	world, err := os.MkdirTemp("/tmp", "g2-hc-")
+	world, err := os.MkdirTemp("", "g2-hc-")
 	if err != nil {
 		t.Fatal(err)
 	}

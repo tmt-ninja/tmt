@@ -20,7 +20,7 @@ import (
 func TestOwnerControlDefersRestartAndSettlesHoldOnce(t *testing.T) {
 	for _, action := range []string{"confirm", "cancel", "refuse", "duplicate-confirm", "extra", "shutdown"} {
 		t.Run(action, func(t *testing.T) {
-			root, err := os.MkdirTemp("/tmp", "held-")
+			root, err := os.MkdirTemp("", "held-")
 			if err != nil {
 				t.Fatal(err)
 			}

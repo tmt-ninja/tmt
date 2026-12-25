@@ -49,7 +49,8 @@ func sameFile(a, b string) bool {
 	return filepath.Join(ra, filepath.Base(a)) == filepath.Join(rb, filepath.Base(b))
 }
 
-// Start creates a detached session "t" on a private socket; Cleanup kills it.
+// Start creates a detached session "t" on a private socket; Cleanup kills it,
+// and package testend does when the test process is stopped before.
 func Start(t *testing.T) *Server {
 	t.Helper()
 	return start(t, false)
@@ -95,9 +96,7 @@ func start(t *testing.T, privateDefault bool) *Server {
 	// The server's global PATH is the system tool path with the provider
 	// blocker, never the host PATH (~/.local/bin holds real provider CLIs).
 	safe := mustGuard(SystemPath)
-	s.Run("-f", config, "new-session", "-d", "-s", "t", "-x", "120", "-y", "40", "-e", "PATH="+safe)
-	s.Run("set-environment", "-g", "PATH", safe)
-	s.watchOwner(os.Getpid())
+	// Before the start: a client that fails can have started the server.
 	t.Cleanup(func() {
 		cmd, err := s.cmd("kill-server")
 		if err != nil {
@@ -106,6 +105,8 @@ func start(t *testing.T, privateDefault bool) *Server {
 		}
 		_, _ = cmd.CombinedOutput()
 	})
+	s.Run("-f", config, "new-session", "-d", "-s", "t", "-x", "120", "-y", "40", "-e", "PATH="+safe)
+	s.Run("set-environment", "-g", "PATH", safe)
 	return s
 }
 
@@ -127,25 +128,6 @@ func (s *Server) Alive() bool {
 		s.t.Fatal(err)
 	}
 	return cmd.Run() == nil
-}
-
-// watchOwner ties the server's lifetime to the test process. t.Cleanup never
-// runs when the test binary is killed (a go test -timeout, a SIGKILL), and the
-// detached server would outlive it as an orphan. A background job inside the
-// server ends its own server, by its exact private socket, once the owner
-// process is gone.
-func (s *Server) watchOwner(pid int) {
-	s.t.Helper()
-	tmux, err := exec.LookPath("tmux")
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	if tmux, err = filepath.Abs(tmux); err != nil {
-		s.t.Fatal(err)
-	}
-	script := "while /bin/kill -0 " + strconv.Itoa(pid) + " 2>/dev/null; do /bin/sleep 1; done; exec " +
-		shellQuote(tmux) + " -S " + shellQuote(s.Socket) + " kill-server"
-	s.Run("run-shell", "-b", script)
 }
 
 func shellQuote(value string) string {
