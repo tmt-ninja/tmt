@@ -6542,7 +6542,7 @@ for (const [width, theme] of [
         () => held,
       );
     }, answeredQuestion);
-    // What the page that closed noted on this device before its Send.
+    // What the page that closed noted on this device before its Send, unsealed as alpha.790 did.
     await page.evaluate(
       async ([id, body, machine]) => {
         const path = '/src/storage.ts';
@@ -6597,8 +6597,18 @@ for (const [width, theme] of [
     await question.screenshot({
       path: capturePath(`9353-block-not-delivered-${width}-${theme}.png`),
     });
+    const noted = () =>
+      page.evaluate(async (id) => {
+        const path = '/src/storage.ts';
+        const storage = await import(path);
+        return JSON.stringify(
+          (await storage.record(`answer-ask:device-1:${'1'.repeat(32)}:${id}`)) ?? null,
+        );
+      }, answeredQuestion);
+    expect(await noted()).toMatch(/^\{"nonce":/u);
     await failure.getByRole('button', { name: 'Ask again', exact: true }).click();
     await expect(failure).toHaveCount(0);
+    await expect.poll(noted).toBe('null');
     await expect(line).toContainText('✓');
     expect(await page.evaluate(() => window.asked)).toEqual([
       {
