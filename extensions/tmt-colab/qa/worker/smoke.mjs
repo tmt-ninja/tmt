@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -94,7 +93,12 @@ try {
   // Nothing is answered without the right sign-in: no page, file, route or key.
   const as = (given) => ({ 'X-Trial-Access': given });
   for (const place of ['/', '/' + id, '/renderer.html', '/signed-in', path, guest, '/mcp/' + id])
-    for (const given of ['none', 'x.y.z', token('person', -1), token('person', 60, { email: 'b@example.com' })]) {
+    for (const given of [
+      'none',
+      'x.y.z',
+      token('person', -1),
+      token('person', 60, { email: 'b@example.com' }),
+    ]) {
       const { code } = await check(403, place, 'GET', { ...admin, ...as(given) });
       assert.equal(code, 'SIGN_IN');
     }
@@ -114,7 +118,9 @@ try {
   const door = { 'X-Trial-Door': 'yes' };
   assert.equal((await check(403, '/' + id, 'GET', door)).code, 'SHARE_DOOR');
   assert.equal((await check(403, '/' + id, 'GET', { ...door, ...as('none') })).code, 'SIGN_IN');
-  const through = new WebSocket(server.base.replace('http:', 'ws:') + '/owner/pages', { headers: door });
+  const through = new WebSocket(server.base.replace('http:', 'ws:') + '/owner/pages', {
+    headers: door,
+  });
   const [{ data: said }] = await once(through, 'message', { signal: AbortSignal.timeout(5000) });
   assert.equal(said, 'owner');
   const app = await server.ask('/' + id);
@@ -247,7 +253,12 @@ try {
   // A connection ends with the sign-in that opened it.
   const brief = await tab(server.base, id, secret, true, as(token('person', 2)));
   await new Promise((resolve) => setTimeout(resolve, 2100));
-  brief.send({ type: 'comment', name: 'Guest', operation: randomUUID(), comment: { block, body: 'Late' } });
+  brief.send({
+    type: 'comment',
+    name: 'Guest',
+    operation: randomUUID(),
+    comment: { block, body: 'Late' },
+  });
   assert.equal(await brief.ended, 1008);
   const one = await tab(server.base, id, secret);
   const two = await tab(server.base, id, secret);

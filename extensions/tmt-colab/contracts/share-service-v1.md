@@ -184,9 +184,15 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 
 ## A hosted service
 
-The same service as a Worker at Cloudflare, `https://<worker>.<subdomain>.workers.dev`. Its rules are those of `sharepage`, and what is above
+The same service as a Worker at Cloudflare, at a name of its own below a domain of whoever shares, `https://<host>`. Its rules are those of `sharepage`, and what is above
 holds except for the following. [Its guide](../worker/README.md) has the Worker's build, its daily limits and its checks.
 
+- **Closed to others.** Cloudflare Access stands before that name, and the Worker checks its signed token itself, before a route, a file or a page:
+  signature, issuer, audience, times, and who it is. Without a whole configuration, without the team's keys or in any doubt it answers 403 `SIGN_IN` or 503 and nothing else.
+  Three may enter, each to one part: one person to the pages, the service token of this computer to `/owner/`, and the one of agents to `/mcp/`.
+  The key and the secret of an address are needed as before.
+- **A connection ends with its sign-in.** A browser asks with `X-Requested-With: XMLHttpRequest`, so that Access answers 401 instead of sending it on. Only
+  `SHARE_ENDED` ends a page there. After any other 401 and after `SIGN_IN` the tab keeps the page and unsent text, and has a link to `/signed-in`.
 - **One host.** `/owner/` takes the key in `Authorization` and nothing with an `Origin`. Whoever shares follows no redirect and uses no proxy.
 - **MCP** is `POST /mcp/<page ID>` with `Authorization: Bearer <secret>`, as others can log a path.
 - **`GET /owner/pages`** also has `limits:{pageBytes, files, fileBytes}` and `publishing`: `open`, `daily` with `until`, or `closed`. Whoever shares
@@ -207,17 +213,23 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
 
 `tmt colab share hosted` is for a person only and runs Cloudflare's tool Wrangler in one fixed version, which npx fetches after a yes. TMT neither signs in nor sees a login.
 
-| Command                                                | What it does                                                                                    |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `deploy NAME --host HOST --worker DIR [--app-dir DIR]` | Makes the service and the workspace. Again, it updates the program. `--new-key` changes the key |
-| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that                                                          |
-| `remove NAME`                                          | Deletes it with everything in it, after the name was typed                                      |
+| Command                                                | What it does                                                                                                                                |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deploy NAME --host HOST --worker DIR [--app-dir DIR]` | First puts an empty Worker there. After `access`, puts the service in its place. Again, it updates the program. `--new-key` changes the key |
+| `access NAME`                                          | Asks for the team, the AUD tag, the person and the service tokens, and proves that the address is closed. Again, it changes them            |
+| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that                                                                                                      |
+| `remove NAME`                                          | Deletes it with everything in it, after the name was typed                                                                                  |
 
-- `--dry-run` of the first three builds and checks everything, sends nothing and needs no account.
+- `--dry-run` of `deploy`, `close` and `open` builds and checks everything, sends nothing and needs no account.
 - **The key** is 32 random bytes, kept in `shares.json` before the deployment. Cloudflare gets its SHA-256 only. It is never printed. Cut off anywhere, the same command
   goes on with the same key. Until the service answered with it, the workspace takes no page.
-- A first deployment is refused when the account has a Worker of this name.
-- The Worker has no logs, traces, preview addresses or source maps.
+- **HOST is a new name.** A first deployment is refused when the domain is not at Cloudflare, when its name servers know anything of the name, when that cannot be
+  found out, or when the account has the Worker. Wrangler would replace what is there without asking. Nothing else of the domain is changed.
+- **The empty Worker** has no page, file or storage and answers nobody. `access` counts as proven only when Access itself turned away a stranger, a wrong token and a
+  stranger's live connection, and this computer got through, also with a live connection. Each deployment of the service asks as a stranger again first.
+- **The service token** of this computer is typed in without being shown and kept in `shares.json`. The person's address goes to Cloudflare as a secret of the Worker and is not kept
+  here. The agents' secret is never asked for: whoever sets up an agent puts it in there.
+- The Worker has no logs, traces, log exports or source maps, and no `workers.dev`, version or preview address.
 - **`close` says that it is shut down only after a guest was refused by the service.** It resets open pages at once. Otherwise it says that this is not confirmed, and how to
   delete the Worker in the dashboard. Later deployments keep it shut.
 - `remove` is refused while a page is shared there or may be, and it keeps the key until the service does not answer any more.
@@ -231,6 +243,7 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
 | 400              | `INVALID`           | The request has another form, or `Host` or `Origin` do not fit             |
 | 401, for MCP 404 | `SHARE_ENDED`       | The address was ended or never was one                                     |
 | 401              | `SHARE_KEY`         | The key of whoever shares is wrong                                         |
+| 403, hosted      | `SIGN_IN`           | Not signed in, or not for this part                                        |
 | 403              | `SHARE_VIEW_ONLY`   | A file sent with an address to view                                        |
 | 404              | `NOT_FOUND`         | Not in the lists above, or no such page for whoever shares                 |
 | 409              | `SHARE_OPEN`        | An address of the page is still open                                       |

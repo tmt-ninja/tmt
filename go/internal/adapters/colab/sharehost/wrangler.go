@@ -3,7 +3,6 @@ package sharehost
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -141,17 +140,13 @@ func (w Wrangler) Deploy(ctx context.Context, dir string, s Site, secrets map[st
 	}
 	out, err := w.Run(ctx, dir, args...)
 	if err = errors.Join(err, done()); err == nil && !strings.Contains(string(out), s.Host) {
-		err = fmt.Errorf("%w: %s", ErrElsewhere, address(string(out)))
+		err = ErrElsewhere
 	}
 	return err
 }
 
 // notThere are the codes for a Worker that the account does not have.
 var notThere = regexp.MustCompile(`code: (10007|10090)\b`)
-
-var deployed = regexp.MustCompile(`https://[a-z0-9.-]+\.workers\.dev`)
-
-func address(out string) string { return deployed.FindString(out) }
 
 // Delete takes the Worker away, with every page in it.
 func (w Wrangler) Delete(ctx context.Context, dir string, s Site) error {

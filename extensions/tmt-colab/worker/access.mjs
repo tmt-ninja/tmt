@@ -68,7 +68,10 @@ export async function entered(req, env, now = Date.now()) {
     if (head.alg !== 'RS256' || typeof head.kid !== 'string' || head.crit !== undefined) return;
     const signer = await key(env.ACCESS_TEAM, head.kid, now);
     const said = encoder.encode(parts[0] + '.' + parts[1]);
-    if (!signer || !(await crypto.subtle.verify(signer.algorithm.name, signer, decode(parts[2]), said)))
+    if (
+      !signer ||
+      !(await crypto.subtle.verify(signer.algorithm.name, signer, decode(parts[2]), said))
+    )
       return;
     const { iss, aud, type, exp, nbf, email, common_name: service, sub } = read(parts[1]);
     if (

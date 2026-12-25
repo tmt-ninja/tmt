@@ -13,7 +13,7 @@ function configured(env) {
   const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
   return (
     typeof env.HOST === 'string' &&
-    new RegExp('^' + label + '\\.' + label + '\\.workers\\.dev$').test(env.HOST) &&
+    new RegExp('^(?:' + label + '\\.){2,}' + label + '$').test(env.HOST) &&
     typeof env.OWNER_SHA256 === 'string' &&
     /^[a-f0-9]{64}$/.test(env.OWNER_SHA256) &&
     (env.CLOSED === 'true' || env.CLOSED === 'false') &&
