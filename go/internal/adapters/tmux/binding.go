@@ -183,6 +183,13 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 			format += "\t" + paneDetailFormat
 		}
 		text, err = c.run(ctx, recorded.Socket, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", format)
+		if err == nil && missingRows(text, scope) {
+			// A busy tmux gives up a format after about 100 ms and takes the filter
+			// as false, without an error (#9319). Only a list without a filter
+			// proves that a pane is gone.
+			text, err = c.run(ctx, recorded.Socket, evidenceMaxBytes, nil, "list-panes", "-a", "-F", format)
+			text = scopedRows(text, scope)
+		}
 		if err == nil && text != "" {
 			probe, details = parseScopedBindingRows(text, recorded.Socket, scope, withPanes)
 			if probe.State != core.EndpointProbeLive {
@@ -349,6 +356,46 @@ func bindingPaneScope(ids []string) (map[string]bool, string, bool) {
 		appendPaneFilter(&filter, panes)
 	}
 	return scope, filter.String(), true
+}
+
+// rowPane reads the pane of one bindingFormat row, or "" when it has none.
+func rowPane(line string) string {
+	fields := strings.SplitN(line, "\t", 6)
+	if len(fields) < 6 || !validPane(fields[4]) {
+		return ""
+	}
+	return fields[4]
+}
+
+// missingRows says that a readable answer, with rows of the scope alone, has no
+// row for a pane it was asked for.
+func missingRows(text string, scope map[string]bool) bool {
+	listed := make(map[string]bool, len(scope))
+	for line := range strings.Lines(text) {
+		pane := rowPane(line)
+		if !scope[pane] {
+			return false
+		}
+		listed[pane] = true
+	}
+	for pane := range scope {
+		if !listed[pane] {
+			return true
+		}
+	}
+	return false
+}
+
+// scopedRows keeps the rows of the scope. A row without a pane stays too, so an
+// answer that cannot be read is refused as evidence and proves no loss.
+func scopedRows(text string, scope map[string]bool) string {
+	var rows strings.Builder
+	for line := range strings.Lines(text) {
+		if pane := rowPane(line); pane == "" || scope[pane] {
+			rows.WriteString(line)
+		}
+	}
+	return rows.String()
 }
 
 func appendPaneFilter(filter *strings.Builder, panes []string) {
