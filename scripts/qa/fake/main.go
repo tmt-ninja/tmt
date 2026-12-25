@@ -14,6 +14,8 @@
 // "itself" or "group" to stop the process or its group; without it, see suspend.
 // The file $HOME/slowend says how long it needs to end, for example 2s;
 // with "hold" it ends when $HOME/letend exists, or after 30 s.
+// The file $HOME/steps says how many steps each turn of Claude has; its transcript tells them.
+// Esc ends such a turn as Claude does: a line in the transcript, and no Stop hook.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
 
@@ -29,6 +31,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -39,6 +42,7 @@ type agent struct {
 	name, home, session, transcript, cwd, fault string
 	provider                                    bool
 	turn                                        int
+	escape                                      atomic.Bool
 }
 
 func (a *agent) hook(event string, more map[string]any) {
@@ -170,6 +174,10 @@ func main() {
 		n, err := os.Stdin.Read(buffer)
 		if n > 0 {
 			input.Write(buffer[:n])
+			if n == 1 && buffer[0] == 0x1b && !paste {
+				a.escape.Store(true)
+				continue
+			}
 		}
 		if err != nil {
 			leave(0)
@@ -252,9 +260,45 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 			say("BUSY %d", n)
 			time.Sleep(time.Duration(n) * time.Second)
 		}
+		if !a.steps(text) {
+			say("Interrupted")
+			continue
+		}
 		say("GOT[%.300s]", strings.ReplaceAll(text, "\n", "|"))
 		a.hook("Stop", map[string]any{"turn_id": id, "stop_hook_active": false, "last_assistant_message": "ok"})
 	}
+}
+
+// steps writes what a working Claude writes to its transcript: the prompt, then words and a tool for each step.
+func (a *agent) steps(prompt string) bool {
+	text, _ := os.ReadFile(filepath.Join(a.home, "steps"))
+	count, _ := strconv.Atoi(strings.TrimSpace(string(text)))
+	if a.name != "claude" || count == 0 {
+		return true
+	}
+	a.escape.Store(false)
+	write := func(kind string, content any) {
+		row, _ := json.Marshal(map[string]any{"type": kind, "sessionId": a.session, "uuid": fmt.Sprintf("%s-%d", a.session, time.Now().UnixNano()),
+			"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": kind, "content": content}})
+		if f, err := os.OpenFile(a.transcript, os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			f.Write(append(row, '\n'))
+			f.Close()
+		}
+	}
+	write("user", prompt)
+	for n := 1; n <= count; n++ {
+		tool := fmt.Sprintf("tool-%d-%d", a.turn, n)
+		time.Sleep(700 * time.Millisecond)
+		write("assistant", []any{map[string]any{"type": "text", "text": fmt.Sprintf("Step %d of the work", n)}})
+		write("assistant", []any{map[string]any{"type": "tool_use", "id": tool, "name": "Bash", "input": map[string]any{"command": "ls"}}})
+		time.Sleep(700 * time.Millisecond)
+		write("user", []any{map[string]any{"type": "tool_result", "tool_use_id": tool, "content": "ok"}})
+		if a.escape.Load() {
+			write("user", []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}})
+			return false
+		}
+	}
+	return true
 }
 
 func flood(file string) {
