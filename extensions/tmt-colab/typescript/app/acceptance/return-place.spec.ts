@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { expect, test } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { backToComments, discussionThread, openCard } from '../test/comments-region.js';
 import { annotationInput, freePort } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
@@ -18,13 +18,44 @@ const SIZE = 200;
 const AT = 100;
 
 interface Frame {
-  drawn: number;
+  /** Some blocks are still to come. */
+  later: boolean;
   /** The held block's top in the window. */
   top: number | undefined;
 }
 
-/** Two open tabs of blocks, Plan and Notes; Plan shows. */
-async function twoTabs(world: AcceptanceWorld, width: number, height: number) {
+/** A picture of 640 by 360. */
+async function drawing(context: BrowserContext) {
+  const page = await context.newPage();
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 360;
+    canvas.getContext('2d')!.fillRect(0, 0, 640, 180);
+    return canvas.toDataURL('image/png').split(',')[1]!;
+  });
+  await page.close();
+  return Buffer.from(data, 'base64');
+}
+
+/** Pictures, frames and diagrams near the window have their size. */
+async function settle(page: Page) {
+  const height = () => page.evaluate(() => document.body.scrollHeight);
+  let before = -1;
+  let same = 0;
+  await expect
+    .poll(async () => {
+      const now = await height();
+      same = now === before ? same + 1 : 0;
+      before = now;
+      return same;
+    })
+    .toBeGreaterThanOrEqual(8);
+}
+
+/** Two open tabs of blocks, Plan and Notes; Plan shows. `every`: with each kind of block that draws
+ * itself late or holds others. */
+async function twoTabs(world: AcceptanceWorld, width: number, height: number, every = false) {
   const door = await startDoor(world, await freePort());
   const owner = await pairBrowser(world, 'owner', { talk: true });
   const { TMT_AGENT: _, ...person } = world.env();
@@ -39,7 +70,35 @@ async function twoTabs(world: AcceptanceWorld, width: number, height: number) {
     await colab('block', 'batch', id, '--file', file);
   };
   /** Paragraphs, with a heading, to-dos, a list and code among them. */
-  const kind = (n: number) => {
+  const kind = (n: number, picture?: string) => {
+    if (picture) {
+      const markup = `<h1>Screen ${n}</h1>${'<p>One row of the screen</p>'.repeat(8)}`;
+      switch (n % 20) {
+        case 2:
+          return { type: 'mockup', props: { markup } };
+        case 4:
+          return { type: 'image', props: { images: [{ src: picture, alt: `Picture ${n}` }] } };
+        case 8:
+          return { type: 'table', props: { columns: [{ id: 'state', name: 'State' }] } };
+        case 10:
+          return {
+            type: 'question',
+            text: `Question ${n}?`,
+            props: { kind: 'single', choices: ['Yes', 'No'], description: 'Why it matters.' },
+          };
+        case 13:
+          return {
+            type: 'mockup',
+            props: { system: 'tmt-gui', markup: '<tmt-ui-button>Go</tmt-ui-button>' },
+          };
+        case 16:
+          return { type: 'diagram', text: `flowchart LR\n  a${n}[Start] --> b${n}[End]` };
+        case 18:
+          return { type: 'card', props: { title: `Card ${n}` } };
+        case 19:
+          return { type: 'callout', text: `Note ${n}. ${WORDS}` };
+      }
+    }
     if (n % 20 === 0) return { type: 'heading', props: { level: 2 }, text: `Part ${n}` };
     if (n % 20 === 5 || n % 20 === 6) return { type: 'todo', text: `Task ${n}` };
     if (n % 20 === 11 || n % 20 === 12)
@@ -50,10 +109,36 @@ async function twoTabs(world: AcceptanceWorld, width: number, height: number) {
   const make = async (title: string) => {
     const ids = Array.from({ length: SIZE }, () => randomUUID());
     const page = await colab('page', 'create', '--title', title, '--no-open', '--structured');
-    for (let from = 0; from < SIZE; from += 100)
+    let picture: string | undefined;
+    if (every) {
+      const file = join(world.root, `${title}.png`);
+      writeFileSync(file, await drawing(owner.context));
+      picture = `colab-attachment:${(await colab('attachment', 'attach', page.pageId, file)).attachment.attachmentId}`;
+    }
+    for (let from = 0; from < SIZE; from += 50)
       await batch(
         page.pageId,
-        ids.slice(from, from + 100).map((id, n) => ({ op: 'insert', id, ...kind(from + n) })),
+        ids.slice(from, from + 50).flatMap((id, at) => {
+          const n = from + at;
+          const block = { op: 'insert', id, ...kind(n, picture) };
+          if (block.type === 'table')
+            return [
+              block,
+              ...['Ready', 'Done', 'Open'].map((state) => ({
+                op: 'table',
+                id,
+                action: 'add-row',
+                row: randomUUID(),
+                cells: { state },
+              })),
+            ];
+          if (block.type === 'card')
+            return [
+              block,
+              { op: 'insert', id: randomUUID(), parent: id, type: 'paragraph', text: WORDS },
+            ];
+          return [block];
+        }),
       );
     return { id: page.pageId as string, path: page.path as string, title, ids };
   };
@@ -66,7 +151,6 @@ async function twoTabs(world: AcceptanceWorld, width: number, height: number) {
   const url = new URL(plan.path, door.origin);
   url.searchParams.set('tabs', `-,${notes.id}`);
   await page.goto(url.href);
-  const blocks = page.locator('.structured-page-stage [data-block-id]');
   const press = async ({ id, title }: { id: string; title: string }) => {
     const tab = page.locator(`[data-document-tab="${id}"]`);
     if (await tab.isVisible()) return tab.click();
@@ -76,38 +160,41 @@ async function twoTabs(world: AcceptanceWorld, width: number, height: number) {
       .getByRole('button', { name: title, exact: true })
       .click();
   };
-  const whole = async (last: string, count: number) => {
-    await expect(page.locator(`[data-block-id="${last}"]`)).toBeAttached();
-    await expect(blocks).toHaveCount(count);
+  const whole = async ({ ids }: { ids: string[] }) => {
+    await expect(page.locator(`[data-block-id="${ids.at(-1)}"]`)).toBeAttached();
+    await expect(page.locator('.tmt-block-later')).toHaveCount(0);
   };
-  await whole(plan.ids.at(-1)!, SIZE);
+  await whole(plan);
   return { owner, page, colab, batch, press, whole, plan, notes, url };
 }
 
 /** #9038: a tab goes back to the block that was in the window, also when the page changed above it
  * while another tab showed. No frame shows it anywhere else, from the first to the whole page. */
-for (const { width, height } of [
-  { width: 1440, height: 900 },
-  { width: 390, height: 844 },
+for (const { width, height, every } of [
+  { width: 1440, height: 900, every: false },
+  { width: 390, height: 844, every: false },
+  { width: 1440, height: 900, every: true },
 ])
-  test(`a return holds on to the block in the window while its page changed, ${width}px wide`, async () => {
-    test.setTimeout(180_000);
+  test(`a return holds on to the block in the window while its page changed, ${width}px wide${every ? ', every kind of block' : ''}`, async () => {
+    test.setTimeout(240_000);
     await withWorld(async (world) => {
-      const { page, colab, batch, press, whole, plan, notes } = await twoTabs(world, width, height);
+      const { page, colab, batch, press, whole, plan, notes } = await twoTabs(
+        world,
+        width,
+        height,
+        every,
+      );
+      if (every) await settle(page);
 
-      let count = SIZE;
-      const added = (n: number, after: string) => {
-        count += n;
-        return Array.from({ length: n }, (_, n) => ({
+      const added = (n: number, after: string) =>
+        Array.from({ length: n }, (_, n) => ({
           op: 'insert',
           id: randomUUID(),
           after,
           type: 'paragraph',
           text: `Added ${n}. ${WORDS}`,
         }));
-      };
       const remove = async (...gone: number[]) => {
-        count -= gone.length;
         for (const n of gone) await colab('block', 'delete', plan.id, plan.ids[n]!);
       };
       /** What happens to the page meanwhile, and the block that is held: the one at the window's
@@ -137,7 +224,7 @@ for (const { width, height } of [
           }, plan.ids[AT]!);
           const from = held === AT ? before : 0;
           await press(notes);
-          await whole(notes.ids.at(-1)!, SIZE);
+          await whole(notes);
           await change();
           await page.evaluate((id) => {
             const frames: Frame[] = [];
@@ -146,17 +233,18 @@ for (const { width, height } of [
               // After this frame's own work, so what the person sees.
               const channel = new MessageChannel();
               channel.port1.onmessage = () => {
-                const drawn = document.querySelectorAll('.structured-page-stage [data-block-id]');
+                const later = !!document.querySelector('.tmt-block-later');
                 const node = document.querySelector(`[data-block-id="${id}"]`);
                 if (node || frames.length)
-                  frames.push({ drawn: drawn.length, top: node?.getBoundingClientRect().top });
+                  frames.push({ later, top: node?.getBoundingClientRect().top });
                 requestAnimationFrame(read);
               };
               channel.port2.postMessage(0);
             });
           }, plan.ids[held]!);
           await press(plan);
-          await whole(plan.ids.at(-1)!, count);
+          await whole(plan);
+          if (every) await settle(page);
           await page.evaluate(
             () =>
               new Promise((done) =>
@@ -167,8 +255,8 @@ for (const { width, height } of [
             () => (window as unknown as { frames: Frame[] }).frames,
           );
           // The page came in pieces, and stood still through all of them.
-          expect(frames[0]!.drawn, 'drawn at first').toBeLessThan(count);
-          expect(frames.at(-1)!.drawn, 'drawn at last').toBe(count);
+          expect(frames[0]!.later, 'some come later').toBe(true);
+          expect(frames.at(-1)!.later, 'all have come').toBe(false);
           const off = frames.map(({ top }) =>
             top === undefined ? Infinity : Math.abs(top - from),
           );
@@ -221,7 +309,7 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         const settled = await top(target);
         await toTop();
         await press(notes);
-        await whole(notes.ids.at(-1)!, SIZE);
+        await whole(notes);
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
         await page.evaluate(() =>
           addEventListener(
@@ -236,7 +324,7 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         expect(await page.evaluate(() => (window as { waiting?: boolean }).waiting)).toBe(true);
         await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(1000);
         expect(Math.abs((await top(target)) - settled), 'where it lands').toBeLessThanOrEqual(1);
-        await whole(plan.ids.at(-1)!, SIZE);
+        await whole(plan);
         expect(Math.abs((await top(target)) - settled), 'where it stays').toBeLessThanOrEqual(1);
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
       });
@@ -247,7 +335,7 @@ test('a jump right after the page comes ends where it ends on the whole page', a
       await test.step(`${what}: all blocks are there to be found`, async () => {
         await page.mouse.move(400, 400);
         await press(notes);
-        await whole(notes.ids.at(-1)!, SIZE);
+        await whole(notes);
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
         await press(plan);
         await page.mouse.move(400, 400);
@@ -264,7 +352,7 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         'Back',
         async () => {
           await press(notes);
-          await whole(notes.ids.at(-1)!, SIZE);
+          await whole(notes);
           await page.goBack();
         },
       ],
@@ -273,7 +361,7 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         await block(AT).evaluate((node) => node.scrollIntoView({ block: 'start' }));
         const before = await top(AT);
         await go();
-        await whole(plan.ids.at(-1)!, SIZE);
+        await whole(plan);
         await expect.poll(async () => Math.abs((await top(AT)) - before)).toBeLessThanOrEqual(1);
       });
     await test.step('an address that names a block', async () => {
@@ -321,7 +409,7 @@ for (const { width, height } of [
         });
       }, notes.ids[3]!);
       await press(notes);
-      await whole(notes.ids.at(-1)!, SIZE);
+      await whole(notes);
       const frames = await page.evaluate(
         () =>
           new Promise<{ drawn: number; top: number; height: number }[]>((done) =>
