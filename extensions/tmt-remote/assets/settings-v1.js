@@ -4198,7 +4198,7 @@ async function settingsPage(shell, registry, initial) {
 			"REMOTE_SESSION_ENDED",
 			"REMOTE_SESSION_EVICTED"
 		].includes(error.code);
-		commandNotice(element("access"), capacity ?? (ended ? "Current browser access refused. Use the local CLI." : "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged."));
+		commandNotice(element("access"), capacity ?? (ended ? "Current browser access refused. Use the local CLI." : "Remote may have stopped, or its reply couldn't be verified. Whether this browser is still paired could not be checked."));
 		element("access-announcement").textContent = capacity ?? (ended ? "Access ended" : "Access unconfirmed");
 		const verifiedEnded = error instanceof RefusalError && ["REMOTE_DEVICE_REVOKED", "REMOTE_GRANT_EXPIRED"].includes(error.code);
 		if (report) registryState(verifiedEnded ? "Access ended" : "Unconfirmed");

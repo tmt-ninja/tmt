@@ -1,4 +1,5 @@
 import { remoteItem } from './remote-routes.js';
+import { UNCHECKED } from './session-reopen.js';
 import { managementRole } from './remote-state.js';
 import { sessionLimitError, settingsChoice, syncDeviceName } from './settings-controls.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
@@ -921,10 +922,7 @@ export async function settingsPage(
       ].includes(error.code);
     commandNotice(
       element('access'),
-      capacity ??
-        (ended
-          ? 'Current browser access refused. Use the local CLI.'
-          : "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged."),
+      capacity ?? (ended ? 'Current browser access refused. Use the local CLI.' : UNCHECKED),
     );
     element('access-announcement').textContent =
       capacity ?? (ended ? 'Access ended' : 'Access unconfirmed');

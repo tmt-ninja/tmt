@@ -372,7 +372,13 @@ export class Live implements PageBinding {
       reopen: (from) => this.#reopenForObjects(from),
       publish: (records) => this.#writer.submitOwnRecords(records),
       available: () => this.#attachmentsReady(),
-      scope: () => (this.#error ? 'blocked' : disclosureScope(this.#connection)),
+      // A page that waits for its machine reads nothing, but its access has not ended.
+      scope: () =>
+        this.#error
+          ? this.#error instanceof RecoveryRequiredError
+            ? 'closed'
+            : 'blocked'
+          : disclosureScope(this.#connection),
     });
     this.files = new LiveDocumentFiles({
       service: this.discussion.attachments,

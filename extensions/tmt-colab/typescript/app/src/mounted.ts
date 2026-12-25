@@ -1,3 +1,4 @@
+import { machineCover } from './machine-cover.js';
 import { watchMachine } from './machine-watch.js';
 import { AccessEnd, pairingEnded, shareAccessEnd } from './access-end.js';
 import { readReadingDetails, readWorkActivity, readWorkFacts } from './reading-details.js';
@@ -493,9 +494,7 @@ export async function mountedTransport(
           });
       },
       () => losses.forEach((lost) => lost()),
-      // style.css: only the bare frame stays in sight.
-      (covered) =>
-        globalThis.document?.documentElement.toggleAttribute('data-machine-asked', covered),
+      globalThis.document && machineCover(),
     );
     lifetime.signal.addEventListener('abort', stop, { once: true });
   }

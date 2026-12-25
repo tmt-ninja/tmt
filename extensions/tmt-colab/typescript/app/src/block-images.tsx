@@ -51,23 +51,36 @@ export type BlockImageSource = DocumentImageInput;
 
 const BlockImagesContext = createContext<BlockImageSession | undefined>(undefined);
 
-function openSession(binding: BlockImageSource['binding'], scope: string | undefined) {
+function openSession(
+  binding: BlockImageSource['binding'],
+  scope: string | undefined,
+  before?: BlockImageSession,
+) {
   if (binding && scope !== 'closed' && scope !== 'blocked')
-    return new BlockImageSession(binding, scope);
+    return new BlockImageSession(binding, scope, undefined, before);
 }
 
 function useBlockImageSession(source: BlockImageSource | undefined) {
-  const binding = readableBinding(source);
+  const binding = source?.binding;
+  const readable = readableBinding(source);
   const scope = binding?.scope?.();
-  const [session, setSession] = useState(() => openSession(binding, scope));
+  const [session, setSession] = useState(() => openSession(readable, scope));
+  const latest = useRef(session);
   useLayoutEffect(() => {
-    // The first drawing's own session, unless its effects ran before and closed it.
-    const own = session?.matches(binding, scope) ? session : openSession(binding, scope);
+    // The first drawing's own session, unless its effects ran before and closed it. While the
+    // connection is away it keeps what it read, and its successor takes that over.
+    const before = latest.current;
+    const held = before?.holds(binding) ? before : undefined;
+    const own = held?.matches(readable, scope)
+      ? held
+      : (openSession(readable, scope, held) ?? held);
+    if (before !== own) before?.close();
+    else own?.resume();
+    latest.current = own;
     setSession(own);
-    return () => own?.close();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [binding, scope]);
-  const current = session?.matches(binding, scope) ? session : undefined;
+  }, [binding, readable, scope]);
+  useLayoutEffect(() => () => latest.current?.close(), []);
+  const current = session?.holds(binding) ? session : undefined;
   useLayoutEffect(() => {
     current?.sync(source?.descriptors ?? []);
   }, [current, source?.descriptors]);
