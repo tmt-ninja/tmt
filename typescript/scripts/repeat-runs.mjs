@@ -36,7 +36,13 @@ export function waitingJobs(api, now) {
   return waiting;
 }
 
-export function describePlan(selection, waiting) {
+/** The command that starts the runs at once. A branch name is a stranger's text: only a plain one. */
+export function startCommand(branch = '') {
+  const ref = /^\w[\w./-]*$/.test(branch) ? branch : '<branch>';
+  return `gh workflow run repeat-runs.yml --repo tmt-ninja/tmt --ref ${ref} -f ignore_queue=true`;
+}
+
+export function describePlan(selection, waiting, branch) {
   const count = selection.go.length + selection.ts.length;
   const run = count > 0 && waiting < QUEUE_LIMIT;
   const lines = [];
@@ -48,7 +54,7 @@ export function describePlan(selection, waiting) {
   let skipped = '';
   if (!count) skipped = 'No added or changed process test was found. Nothing was run.';
   else if (!run)
-    skipped = `Skipped, not passed: ${waiting} or more jobs wait for a runner (limit ${QUEUE_LIMIT}). Start it again later.`;
+    skipped = `Skipped, not passed: ${waiting} or more jobs wait for a runner (limit ${QUEUE_LIMIT}). To run it now: ${startCommand(branch)}`;
   if (skipped) lines.push(skipped);
   return { run, skipped, lines };
 }
@@ -259,7 +265,12 @@ function read(program, args, cwd) {
   return result.stdout;
 }
 
-export function plan(env, root, now = Date.now()) {
+export function plan(
+  env,
+  root,
+  now = Date.now(),
+  api = (route) => JSON.parse(read('gh', ['api', `repos/${env.GITHUB_REPOSITORY}/${route}`], root))
+) {
   const diff = read(
     'git',
     ['diff', '--no-renames', '-U0', '--src-prefix=a/', '--dst-prefix=b/', `${env.BASE_SHA}...HEAD`],
@@ -270,10 +281,10 @@ export function plan(env, root, now = Date.now()) {
       existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : undefined,
     list: (dir) => readdirSync(join(root, dir)),
   });
-  const api = (route) =>
-    JSON.parse(read('gh', ['api', `repos/${env.GITHUB_REPOSITORY}/${route}`], root));
-  const waiting = selection.go.length + selection.ts.length > 0 ? waitingJobs(api, now) : 0;
-  return { selection, ...describePlan(selection, waiting) };
+  const selected = selection.go.length + selection.ts.length > 0;
+  // Only a start by hand can set this; the workflow keeps it false for a pull request.
+  const waiting = selected && env.IGNORE_QUEUE !== 'true' ? waitingJobs(api, now) : 0;
+  return { selection, ...describePlan(selection, waiting, env.BRANCH) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

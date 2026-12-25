@@ -19,9 +19,11 @@ export interface Work {
   unbuilt: string[];
 }
 export function waitingJobs(api: (route: string) => any, now: number): number;
+export function startCommand(branch?: string): string;
 export function describePlan(
   selection: Selection,
-  waiting: number
+  waiting: number,
+  branch?: string
 ): { run: boolean; skipped: string; lines: string[] };
 export function commands(
   selection: Selection,
@@ -42,5 +44,6 @@ export function repeat(
 export function plan(
   env: Record<string, string | undefined>,
   root: string,
-  now?: number
+  now?: number,
+  api?: (route: string) => any
 ): { selection: Selection; run: boolean; skipped: string; lines: string[] };

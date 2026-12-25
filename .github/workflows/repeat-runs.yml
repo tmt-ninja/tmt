@@ -19,8 +19,13 @@ on:
       - 'go/**/tmuxtest/**'
       - 'go/**/clitest/**'
       - 'go/test/fixtures/**'
-  # A run that was skipped for busy runners can be started later.
+  # A run that was skipped for busy runners can be started by hand, later or at once.
   workflow_dispatch:
+    inputs:
+      ignore_queue:
+        description: Run however many jobs wait for a runner
+        type: boolean
+        default: false
 
 concurrency:
   group: repeat-runs-${{ github.event.pull_request.number || github.ref }}
@@ -59,6 +64,8 @@ jobs:
           # A pull request is checked out as its merge into main, whose first parent is that main.
           # The event's base.sha can be older, and would add the tests others merged since.
           BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'origin/main' }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          IGNORE_QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.ignore_queue }}
         run: node typescript/scripts/repeat-runs.mjs plan
 
   repeat:

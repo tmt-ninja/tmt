@@ -4,7 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
-import { commands, describePlan, repeat, waitingJobs } from '../../scripts/repeat-runs.mjs';
+import {
+  commands,
+  describePlan,
+  plan,
+  repeat,
+  startCommand,
+  waitingJobs,
+} from '../../scripts/repeat-runs.mjs';
 import {
   changedLines,
   GO_HELPER_PATHS,
@@ -207,6 +214,56 @@ describe('when the runs happen (#8939)', () => {
     expect(describePlan(selection, 60)).toMatchObject({ run: false });
     expect(describePlan(selection, 60).skipped).toContain('Skipped, not passed');
     expect(describePlan(none, 0)).toMatchObject({ run: false });
+  });
+
+  it('names the command that runs it now, with a plain branch name only', () => {
+    const command = (ref: string) =>
+      `gh workflow run repeat-runs.yml --repo tmt-ninja/tmt --ref ${ref} -f ignore_queue=true`;
+    expect(describePlan(selection, 60, 'me/fix-1.2').skipped).toContain(
+      `To run it now: ${command('me/fix-1.2')}`
+    );
+    for (const branch of ['a;b', '$(id)', '-x', 'a b', 'a\nb', '', undefined])
+      expect(startCommand(branch)).toBe(command('<branch>'));
+  });
+
+  it('ignores the queue only when a start by hand asks for it', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-repeat-'));
+    try {
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root });
+      git('init', '-q');
+      git('commit', '-q', '--allow-empty', '-m', 'base');
+      const file = 'typescript/test/tooling/a.test.ts';
+      mkdirSync(path.join(root, path.dirname(file)), { recursive: true });
+      writeFileSync(path.join(root, file), "import 'node:child_process';\nit('runs', () => {});\n");
+      git('add', '.');
+      git('commit', '-q', '-m', 'head');
+      const busy = (ignore: string) => {
+        let calls = 0;
+        const api = (route: string) => {
+          calls += 1;
+          return queue(60)(route);
+        };
+        const env = { BASE_SHA: 'HEAD~1', BRANCH: 'mine', IGNORE_QUEUE: ignore };
+        const { run, skipped } = plan(env, root, now, api);
+        return { run, skipped, asked: calls > 0 };
+      };
+      expect(busy('true')).toEqual({ run: true, skipped: '', asked: false });
+      expect(busy('false')).toMatchObject({ run: false, asked: true });
+      expect(busy('false').skipped).toContain('--ref mine -f ignore_queue=true');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    const workflow = readFileSync(
+      new URL('../../../.github/workflows/repeat-runs.yml', import.meta.url),
+      'utf8'
+    );
+    expect(workflow).toMatch(
+      /ignore_queue:\n +description: .+\n +type: boolean\n +default: false\n/
+    );
+    expect(workflow).toContain(
+      "IGNORE_QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.ignore_queue }}"
+    );
   });
 });
 
