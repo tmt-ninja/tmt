@@ -1,7 +1,7 @@
 """QA-196: a close or delete of a member never ends a person's program in its pane without a question: Rex, Herdr and tmux.
 
 Needs Rex or Herdr on this computer; the server is the case's own, as in QA-130. QA_CLI is the folder of
-an unpacked tmt-cli archive. TMT closes panes in Rex only: a Herdr or tmux pane has to stay."""
+an unpacked tmt-cli archive; its tmt is the one tested, also with --bin, so a head needs its own build there. TMT closes panes in Rex only: a Herdr or tmux pane has to stay."""
 import json, os, re, shlex, shutil, signal, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from rex_world import RexWorld, W, NotTested, until

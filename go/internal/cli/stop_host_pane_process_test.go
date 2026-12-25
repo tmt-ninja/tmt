@@ -35,7 +35,7 @@ type hostPaneWorld struct {
 
 func openHostPaneWorld(t *testing.T) *hostPaneWorld {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "tmt-hp-")
+	dir, err := os.MkdirTemp("", "tmt-hp-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func (w *hostPaneWorld) state() string { return herdrBindingRow(w.T, w.Context()
 func (w *hostPaneWorld) front(program string) {
 	w.wait(program+" in front", func() bool {
 		front := strings.TrimSpace(w.server.Run("display-message", "-p", "-t", w.pane, "#{pane_current_command}"))
-		return front == program || program == "shell" && bindingShell(front)
+		return front == program || program == "shell" && core.ShellCommand(front)
 	})
 }
 

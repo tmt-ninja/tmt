@@ -31,12 +31,12 @@
   "control": "A pane proves that it is private before a member starts, and the program runs before the delete.",
   "proof": {
     "fails_on": [
-      "the published 5.0.0-alpha.954 for board, person and script"
+      "the published 5.0.0-alpha.954 and alpha.956 for board, person and script"
     ],
     "passes_on": [
       "the change of #9221 for all"
     ],
-    "by": "tui-claude-22, macOS, 1 run of each"
+    "by": "qa-claude, macOS, 3 runs of each"
   },
   "needs": {
     "platform": [

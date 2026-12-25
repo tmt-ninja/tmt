@@ -359,7 +359,7 @@ func closingPanePrograms(ctx context.Context, root home.Root, identity core.Iden
 	}
 	tree = runtime.WithoutPrograms(tree, own...)
 	programs = runtime.JobNames(tree)
-	if !bindingShell(tree[0].Name) {
+	if !core.ShellCommand(tree[0].Name) {
 		programs = append([]string{tree[0].Name}, programs...)
 	}
 	return programs, runtime.SeenPrograms(tree), nil
