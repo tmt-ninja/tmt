@@ -35,6 +35,8 @@ export type MessageEcho = {
   }[];
   /** The recorded message, once the write returned; its verified record replaces the echo. */
   message?: DiscussionRef;
+  /** How much of the files is stored, 0 to 100, until the message is recorded with them (#9337). */
+  uploaded?: number;
   /** Present when the send failed before it was recorded: the row then holds the draft. */
   failure?: { reference: string; retry(): void; edit(): void };
 };

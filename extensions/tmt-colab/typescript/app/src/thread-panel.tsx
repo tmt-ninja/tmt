@@ -1,4 +1,5 @@
 import { ChatSendFailures } from './comment-send-failures.js';
+import type { PendingFiles } from './draft-store.js';
 import { discussionKey, ThreadSendFailureContext } from './comment-send.js';
 import { askMountUrl } from './short-links.js';
 import { AskTodoLine } from './ask-todo-line.js';
@@ -22,7 +23,12 @@ import { threadNotificationDestination } from './reply-notification-context.js';
 import { MarkdownText } from './components/markdown-text.js';
 import { useBlockReferenceText } from './components/reply-text.js';
 import type { AnchorCheck } from './renderer.js';
-import { EchoAttachments, MessageAttachments } from './message-attachments.js';
+import {
+  EchoAttachments,
+  filesNamed,
+  filesStored,
+  MessageAttachments,
+} from './message-attachments.js';
 import { ConversationTurn } from './components/conversation-turn.js';
 import { isOpenThread } from './thread-status-view.js';
 import {
@@ -96,9 +102,23 @@ export function useMessageEcho(comments: readonly CommentView[], asks: readonly 
   return [visible, host, held] as const;
 }
 
+/** Whether a message's files still upload or are stored. A screen reader hears the two states and not
+ * every percent. */
+function UploadLine({ files, percent }: { files: PendingFiles; percent?: number }) {
+  return (
+    <span data-testid="upload-line" data-upload={percent === undefined ? 'stored' : 'uploading'}>
+      <span role="status">
+        {(percent === undefined ? text.uploadStored : text.uploadPending)[files]}
+      </span>
+      {percent !== undefined && <span aria-hidden="true"> {percent}%</span>}
+    </span>
+  );
+}
+
 export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: string }) {
   const chat = useContext(ConversationPresentation) === 'chat';
   const echoedCitations = useBlockReferenceText(echo.body);
+  const files = filesNamed(echo.attachments);
   return (
     <ConversationTurn
       role="user"
@@ -146,6 +166,8 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
               />
             </span>
           </span>
+        ) : files ? (
+          <UploadLine files={files} percent={echo.uploaded} />
         ) : undefined
       }
     >
@@ -430,6 +452,7 @@ export function CommentExchange({
     isOwnDiscussionWriter(comment.ref.writer, binding?.deviceId) && (
       <ChatSendFailures message={comment.ref} binding={ask} blocked={blocked} />
     );
+  const stored = filesStored({ writer: comment.ref.writer, id: comment.messageId });
   const user = (status?: ReactNode, delivery?: ReactNode, deliveryActions?: ReactNode) => (
     <DiscussionComment
       readOnly={readOnly}
@@ -440,7 +463,7 @@ export function CommentExchange({
       attachments={attachments}
       mentionedNames={records.map((record) => record.agentName)}
       answerText={answerText}
-      status={status}
+      status={status ?? (stored && !comment.deleted ? <UploadLine files={stored} /> : undefined)}
       delivery={
         (delivery || sendFailures) && (
           <>

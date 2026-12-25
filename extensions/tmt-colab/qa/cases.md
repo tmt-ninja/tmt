@@ -69,6 +69,21 @@ IDs are never reused. A removed case leaves a gap.
   an agent, and in step 4 each message is there once.
 - **Automated by:** `stress/connection-soak.spec.ts` and `test/draft-store.test.ts` (#8014).
 
+### QA-092 Close the phone's browser while a photo uploads
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page on a paired phone with a slow connection, 150 ms each way. Open Chat.
+  2. Send a photo of about 3 MB with a few words. Read the line under the message.
+  3. Close the browser while the line says that the photo uploads. Open the page and Chat again.
+  4. Send the photo again. Wait until the line says "Photo saved", then close and open again.
+- **Expected:** The message stands in Chat at once, and the line under it says "Uploading photo…" with
+  a percent. A computer's browser asks before it leaves; a phone's may not. In step 3 the words are
+  back with "Not sent. The photo was not saved: attach it again." In step 4 the line changes and
+  nothing moves, and the photo is there after opening again.
+- **Automated by:** `acceptance/owner-phone.spec.ts` and `e2e/chat-upload.spec.ts` (#9337).
+
 ### QA-003 See an image from Chat on a second device
 
 - **Kind:** functional

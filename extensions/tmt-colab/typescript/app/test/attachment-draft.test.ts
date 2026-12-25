@@ -366,3 +366,23 @@ it('ignores a file read completing after disposal or publication replaces its me
     expect(value.upload).not.toHaveBeenCalled();
   }
 });
+
+it('tells how much is stored, and never sends without the files when its composer goes away', async () => {
+  let finish = () => {};
+  const held = new Promise<void>((resolve) => (finish = resolve));
+  const { value } = binding({
+    upload: vi.fn(async (input, _target, progress) => {
+      progress(1, 2);
+      await held;
+      return { original: original(), filename: input.filename, size: input.bytes.length };
+    }),
+  });
+  const draft = new AttachmentDraft(() => value);
+  expect(draft.uploaded).toBe(0);
+  await draft.add([file('a', 30), file('b', 10)]);
+  const sent = draft.prepare();
+  expect(draft.uploaded).toBe(37);
+  draft.dispose();
+  finish();
+  expect(await sent).toEqual({ ok: false, why: 'failed' });
+});

@@ -5600,6 +5600,13 @@ notices row names them. The page body never does. Restoring text to Chat, a
 comment quote, or a live thread is an explicit local action and never republishes it. The signed
 writer and exact-envelope recovery rules are unchanged.
 
+Files of a message are uploaded before its record is written, and until then only the open page holds
+them (#9337). The message's own line says that they upload, with a percent, and then that they are
+stored; it keeps that line while the page is open, so nothing moves. The browser warns before leaving
+until the record is written. The recovery entry's key names the files (`unconfirmed:chat:photo:<id>`)
+until they are stored. An entry that still names them was not sent: the notice says so, and that the
+files are not saved. The words alone come back; the files never enter the draft store.
+
 The Comments overlay opens one annotation or page-level thread directly.
 Its Open / Needs you / Resolved / All filter and Previous / Next arrows use the authenticated
 thread projection, existing creation-order numbers and attention metadata; opening

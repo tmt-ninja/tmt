@@ -95,6 +95,17 @@ export class AttachmentDraft {
     if (chip) chip.state = state;
     this.#emit();
   }
+  /** The part of the picked bytes that is stored, 0 to 100. */
+  get uploaded() {
+    let done = 0,
+      all = 0;
+    for (const { size, state } of this.#chips) {
+      all += size;
+      if (state.kind === 'stored') done += size;
+      else if (state.kind === 'uploading') done += (size * state.sent) / state.total;
+    }
+    return all ? Math.floor((100 * done) / all) : 0;
+  }
   get uploading() {
     return this.#chips.some((c) => c.state.kind === 'uploading');
   }
@@ -191,6 +202,7 @@ export class AttachmentDraft {
   }
   /** Uploads what still needs it, in order, stopping at the first failure. */
   async prepare(): Promise<PrepareResult> {
+    const messageId = this.#messageId;
     if (this.#chips.some((c) => c.state.kind === 'unknown')) return { ok: false, why: 'unknown' };
     if (this.#chips.some((c) => c.state.kind === 'refused')) return { ok: false, why: 'refused' };
     // Files can open on the first document before its attachment channel is verified.
@@ -221,6 +233,8 @@ export class AttachmentDraft {
         return { ok: false, why: 'failed' };
       }
     }
+    // The composer went away under its upload: a message without its files is never the answer.
+    if (this.#messageId !== messageId) return { ok: false, why: 'failed' };
     const stored = this.#chips.flatMap((c) => (c.state.kind === 'stored' ? [c.state.stored] : []));
     return {
       ok: true,

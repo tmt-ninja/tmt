@@ -1,7 +1,13 @@
 import { ArchivedDraft } from './annotation-input.js';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import type { ComposerEdit } from './components/message-composer-edit.js';
-import { persistable, sendCopies, type StoredDraft } from './draft-store.js';
+import {
+  pendingFiles,
+  persistable,
+  sendCopies,
+  type PendingFiles,
+  type StoredDraft,
+} from './draft-store.js';
 import { text } from './strings.js';
 import {
   anchorContext,
@@ -21,6 +27,8 @@ export interface SavedDraft {
   quote?: string;
   text: string;
   unconfirmed?: boolean;
+  /** The files whose upload was cut off: the message was not sent, and they are not saved. */
+  files?: PendingFiles;
 }
 
 export function unconfirmedDrafts(
@@ -32,7 +40,10 @@ export function unconfirmedDrafts(
     .filter(
       ([key, edit]) => key.startsWith(prefix) && persistable(edit) && sendCopies.unconfirmed(key),
     )
-    .map(([key, edit]) => ({ key, text: edit.value, unconfirmed: true }));
+    .map(([key, edit]) => {
+      const files = pendingFiles(key);
+      return { key, text: edit.value, unconfirmed: true, ...(files && { files }) };
+    });
 }
 
 /**
@@ -150,7 +161,9 @@ export function SavedDrafts({
                   <p className="saved-draft-text">{draft.text}</p>
                   <p className="annotation-hint">
                     {draft.unconfirmed
-                      ? text.messageInterrupted
+                      ? draft.files
+                        ? text.uploadInterrupted[draft.files]
+                        : text.messageInterrupted
                       : draft.quote !== undefined
                         ? text.savedDraftQuote
                         : text.savedDraftThreadGone}
