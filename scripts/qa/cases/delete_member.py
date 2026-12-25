@@ -221,8 +221,47 @@ def twenty(host):
     return case
 
 
+def restored(host):
+    """After a delete the conversation and the notes are still on the disk, and a restore brings only the others back."""
+    def case(w):
+        from moving import notes
+        w.members_of_qa = []
+        for name in ('worker', 'stays'):
+            w.member(name, 'claude', host)
+            w.must('talk', name, 'first turn', '--detach', '--no-reply')
+            until('its first turn', lambda: w.turns(w.agent(name)['session']))
+        w.squad('qa', 'worker', 'stays')
+        first, other, book = w.agent('worker'), w.agent('stays'), notes(w)
+        with open(book, 'w') as file:
+            file.write('a note of the member\n')
+        kept = lambda: [os.path.join(at, file) for at, _, files in os.walk(w.home) for file in files if first['session'] in file and file.endswith('.jsonl')]
+        if not kept():
+            raise NotTested('the stand-in agent has no file of its conversation')
+        time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
+        w.must('talk', 'worker', 'so that it is saved', '--detach', '--no-reply', '--urgent')
+        w.must('talk', 'stays', 'so that it is saved', '--detach', '--no-reply', '--urgent')
+        time.sleep(4)
+        view = Board(w, 'worker', rows=46, cols=170)
+        choose(view, 'worker')
+        ask(view)
+        finish(w, view, 'worker')
+        if not w.check(deleted(w, 'worker'), 'the member is deleted', dialog(view) or view.text()[:900]):
+            return
+        w.check(kept(), 'its conversation is still on the disk')
+        w.check(os.path.exists(book) and 'a note of the member' in open(book).read(), 'and so are its notes', book)
+        w.end_everything()
+        pane, done = w.pane(), f'{w.root}/restored'
+        w.type(pane, f'tmt workspace restore --host {host}; echo $? >{done}')
+        until('the restore', lambda: os.path.exists(done) and open(done).read().strip(), 40)
+        print('     ' + '\n     '.join(w.screen(pane).strip().splitlines()[-10:]))
+        w.check(reached('the other member', lambda: running(w, other) or w.agent('stays'), 20), 'a restore brings the other member back', w.screen(pane)[-900:])
+        time.sleep(5)
+        w.check(not running(w, first) and deleted(w, 'worker') and len(w.agents()) == 1, 'and not the deleted one', w.agents())
+    return case
+
+
 if __name__ == '__main__':
     variants = {f'{state}-{host}': one(state, {'built-in': 'pty'}.get(host, host))
                 for host in ('built-in', 'tmux') for state in ('idle', 'working', 'stays', 'paused', 'ctrlz', 'slow', 'ended', 'gone')}
     main({**variants, 'shell': one('shell'), 'program': one('program'), 'plain-shell': plain, 'program-no': program_no, 'silent-built-in': silent('pty'), 'silent-program': silent('pty', 'program'), 'silent-close': silent_close, 'commands': commands,
-          'twenty-built-in': twenty('pty'), 'twenty-tmux': twenty('tmux')}, __doc__)
+          'twenty-built-in': twenty('pty'), 'twenty-tmux': twenty('tmux'), 'restored-built-in': restored('pty'), 'restored-tmux': restored('tmux')}, __doc__)

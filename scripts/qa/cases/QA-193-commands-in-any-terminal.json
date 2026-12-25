@@ -86,6 +86,11 @@
       "name": "stays-out",
       "runs": 3,
       "what": "a new member is taken out of the squad, with two boards open"
+    },
+    {
+      "name": "two-squads",
+      "runs": 3,
+      "what": "the member whose terminal it is belongs to two squads"
     }
   ],
   "automated_by": "TestAStartInAnExtraTerminalNamesItsOwner, TestThisContinuesAStoppedMemberOnceAPersonAgrees and the StartedBeside tests cover single steps. Not covered here: a real Claude or Codex"
