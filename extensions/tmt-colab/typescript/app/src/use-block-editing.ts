@@ -930,6 +930,8 @@ export function useBlockEditing(
   /** The block an Enter just left, while its editor is still drawn and can take a key before the
    * new block's editor is (#6229): its text as split, and where the split cut it. */
   const handoff = useRef<{ from: string; text: string; at: number; to: BlockTextSync }>(undefined);
+  /** The text that a split took each new one from, until the split is stored. */
+  const splitFrom = useRef(new Map<BlockTextSync, BlockTextSync>());
   const drawOf = useCallback(
     (current: BlockTextSync) =>
       current.ordered
@@ -981,6 +983,15 @@ export function useBlockEditing(
   const lastBatch = useRef<Promise<boolean>>(Promise.resolve(true));
   /** `notice`, which is defined after the sends that report to it. */
   const noticeRef = useRef<(message: string) => void>(() => {});
+  const reportRef = useRef((ops: BlockOp[], error: unknown, key = ++batchKey.current) => {
+    const refusal = refusalOf(key, ops, error);
+    if (refusal.retryable) {
+      // A timed line (a delete's Undo) no longer tells the truth: the batch did not land.
+      clearTimeout(toastTimer.current);
+      setToast(undefined);
+      setRefusals((now) => [...now, refusal]);
+    } else noticeRef.current(refusal.message);
+  });
   const out = useCallback(
     (
       current: BlockTextSync | undefined,
@@ -988,6 +999,7 @@ export function useBlockEditing(
       stored?: readonly StoredAttachment[],
       report: boolean | ((error: unknown) => void) = stored === undefined,
       pastedBlocks = false,
+      atTurn: () => BlockOp[] = () => ops,
     ): Promise<boolean> => {
       // Text leaving for the serve is the draft a reload restores until it lands (#6769), whoever
       // sends it (typing, undo, a paste, a picked mention): it is remembered here, and its landing
@@ -1010,7 +1022,7 @@ export function useBlockEditing(
       const sent =
         heldRef.current && (stored?.length || !heldText(ops))
           ? Promise.reject(new SaveHeld())
-          : queue.current.then(() => sendRef.current(ops, stored));
+          : queue.current.then(() => sendRef.current(atTurn(), stored));
       queue.current = sent.then(
         () => {},
         () => {},
@@ -1071,15 +1083,7 @@ export function useBlockEditing(
         () => true,
         (error: unknown) => {
           if (typeof report === 'function') report(error);
-          else if (report) {
-            const refusal = refusalOf(key, ops, error);
-            if (refusal.retryable) {
-              // A timed line (a delete's Undo) no longer tells the truth: the batch did not land.
-              clearTimeout(toastTimer.current);
-              setToast(undefined);
-              setRefusals((now) => [...now, refusal]);
-            } else noticeRef.current(refusal.message);
-          }
+          else if (report) reportRef.current(ops, error, key);
           return false;
         },
       );
@@ -1164,9 +1168,18 @@ export function useBlockEditing(
   /** A gesture waits for the save before it, to start from the page's text. While the page
    * reconnects it is refused, and at once: not when the page is back and the person has typed on
    * (#8368). */
+  const gestures = useRef(0);
   const ready = useCallback(async () => {
-    clearTimeout(timer.current);
-    if (!heldRef.current) await Promise.race([inflight.current, dropped.current.promise]);
+    gestures.current++;
+    // What is typed behind the gesture can go out meanwhile. It waits for that too: a change of the
+    // text starts from what the page has by then (#9280).
+    for (let last; !heldRef.current && last !== inflight.current;) {
+      clearTimeout(timer.current);
+      last = inflight.current;
+      await Promise.race([last, dropped.current.promise]);
+      if (!sync.current?.sending) break;
+    }
+    gestures.current--;
     if (!heldRef.current) return true;
     noticeRef.current(strings.blockEdit.held);
     if (sync.current?.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
@@ -1463,6 +1476,8 @@ export function useBlockEditing(
     [flush, recovery],
   );
 
+  const typedRef = useRef(typed);
+  typedRef.current = typed;
   /** The person focused a table cell: its text is edited as a block's is, and goes out as
    * `set-cell`. */
   const focusCell = useCallback(
@@ -1675,49 +1690,88 @@ export function useBlockEditing(
     [selectAll, focusCell, addRowTo, replayTyped, leave, walk],
   );
 
-  /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. */
+  /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. The
+   * editor goes there at once, so the next key is typed there, however long the save before this
+   * one takes: the batch is made complete at its turn (#9280). */
   const split = useCallback(
     async (current: BlockTextSync, at: number) => {
       const length = [...current.text].length;
-      if (!(await ready()) || sync.current !== current) return;
+      // Behind a gesture that waits, such as a link of the word before, it takes its turn.
+      if ((gestures.current || heldRef.current) && !(await ready())) return;
+      // An Enter before it moved this place to a new block.
+      const left = handoff.current;
+      let moved = 0;
+      if (left && left.from === current.id && sync.current === left.to && at >= left.at) {
+        current = left.to;
+        moved = left.at;
+        at -= moved;
+      }
+      if (sync.current !== current) return;
       const before = treeRef.current;
       const newId = crypto.randomUUID();
       const text = current.text;
-      const ops = splitBlock(before, current.id, at, newId, {
-        text,
-        base: current.base,
-      });
+      const base = current.sent ?? current.base;
+      const ops = splitBlock(before, current.id, at, newId, { text, base });
       const tooBig = over?.(ops);
       if (tooBig) {
         noticeRef.current(strings.blockEdit.tooLarge(tooBig));
         if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
         return;
       }
+      clearTimeout(timer.current);
+      firstUnsent.current = undefined;
       const tail = [...text].slice(at).join('');
       history.current.record(before, ops);
       arriving.current = newId;
-      // Keys typed while the op before was in flight landed at the split: the caret stays after
-      // them in the new block, so typing goes on in order.
+      // Keys typed while it waited landed at the split: the caret stays after them in the new
+      // block, so typing goes on in order.
       const into = edit(newId, tail);
-      open(into, Math.max(0, Math.min([...tail].length, [...text].length - length)));
+      const since = [...text].length + moved - length;
+      open(into, Math.max(0, Math.min([...tail].length, since)));
       handoff.current = { from: current.id, text, at, to: into };
+      splitFrom.current.set(into, current);
       // Keys typed while the batch before was out were kept as this block's draft, with the text
       // the split now moves to the new block. The split carries them, so that draft goes when it
       // lands, even when this block's own text needs no op (#6795).
       const ahead = recovery?.matching(current.id, undefined, text);
-      const landed = await out(undefined, ops);
+      current.put([...text].slice(0, at).join(''));
+      const isText = (op: BlockOp) => op.op === 'text' && op.id === current.id && 'set' in op;
+      const landed = await out(
+        undefined,
+        ops,
+        undefined,
+        // Its block is not there when the split before it was refused, which said so.
+        (error) => {
+          if (sync.current === into || splitFrom.current.has(into)) reportRef.current(ops, error);
+        },
+        false,
+        // By its turn the save before it has its answer, and what others typed has moved the text.
+        () => {
+          const own = current.flush();
+          return [...(own ? [own] : []), ...ops.filter((op) => !isText(op))];
+        },
+      );
       if (landed && ahead) void recovery?.admitted(ahead);
-      if (!landed) {
-        // Refused: nothing changed on the page. The person's text goes back where it was, with
-        // the keys typed since. The editor may never have left this block, so it merges with them.
-        if (sync.current === into) {
-          arriving.current = undefined;
-          const whole = [...text].slice(0, at).join('') + into.text;
-          current.typed(textMerge.merge(text, current.text, whole, 'both').text);
-          recovery?.remember(current.id, undefined, current.base, current.text);
-          open(current, at + caret.current, current.text);
-          timer.current = setTimeout(flush, TEXT_FLUSH_MS);
-        }
+      const head = current.settled(landed, 0).text;
+      // Refused: nothing changed on the page. The person's text goes back where it was, with the
+      // keys typed since, also from the blocks that later Enters made of it.
+      let last = landed ? undefined : sync.current;
+      let after = last?.text ?? '';
+      const blocks = [];
+      while (last && last !== into) {
+        blocks.push(last);
+        last = splitFrom.current.get(last);
+        if (last) after = last.text + after;
+      }
+      splitFrom.current.delete(into);
+      if (last === into) {
+        for (const one of blocks) splitFrom.current.delete(one);
+        arriving.current = undefined;
+        const place = [...(head + after)].length - [...sync.current!.text].length + caret.current;
+        current.put(head + after);
+        recovery?.remember(current.id, undefined, current.base, current.text);
+        open(current, place, current.text);
+        timer.current = setTimeout(flush, TEXT_FLUSH_MS);
       }
     },
     [edit, open, out, flush, over, recovery, ready],
@@ -1727,7 +1781,7 @@ export function useBlockEditing(
    * join, and this block is deleted. */
   const join = useCallback(
     async (current: BlockTextSync) => {
-      if (!(await ready())) return;
+      if ((gestures.current || heldRef.current) && !(await ready())) return;
       // Esc may close the editor while the batch before is still out: the Backspace still joins,
       // with the joined block selected rather than typed in (#6749). Another block's editor means
       // the person moved on.
@@ -1742,6 +1796,7 @@ export function useBlockEditing(
         return;
       }
       const ops = joinBlock(before, current.id, current.text);
+      clearTimeout(timer.current);
       history.current.record(before, ops);
       if (closed) {
         setSelection(selectBlock(previous.id));
@@ -2510,7 +2565,17 @@ export function useBlockEditing(
         return true;
       }
       const collapsed = range.from === range.to;
-      if (current?.id !== id) return false;
+      if (current?.id !== id) {
+        // The block an Enter left is still drawn: the key belongs to the new one, as letters do.
+        const left = handoff.current;
+        const place = left ? at - left.at : -1;
+        if (!current || left?.from !== id || left.to !== current || place < 0) return false;
+        const enter = event.key === 'Enter' && !event.shiftKey;
+        if (!collapsed || !(enter || (event.key === 'Backspace' && place === 0))) return false;
+        typedRef.current(id, text, at);
+        void (enter ? split(current, place) : join(current));
+        return true;
+      }
       if (allKey(event) && range.from === 0 && range.to === [...text].length) {
         current.typed(text);
         selectAll(event.currentTarget);
@@ -2660,9 +2725,8 @@ export function useBlockEditing(
       // A plain block (code, a diagram's source) takes the line feed; a rich one splits.
       if (event.key === 'Enter' && !event.shiftKey && richType(block.type) && collapsed) {
         // The link lands before the split, so the split carries it in the text it keeps.
-        if (autolinkBefore(text, [], at))
-          void linkTyped(current, at).then(() => split(current, at));
-        else void split(current, at);
+        if (autolinkBefore(text, [], at)) void linkTyped(current, at);
+        void split(current, at);
         return true;
       }
       if (event.key === 'Backspace' && at === 0 && collapsed && !event.shiftKey) {
