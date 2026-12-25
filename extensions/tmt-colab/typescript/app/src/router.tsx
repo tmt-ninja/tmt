@@ -5122,7 +5122,7 @@ function OpenPage({
           }
           structured={view.pageType === 'blocks'}
           rectangle={rectangle}
-          inset={toolbar.current?.offsetHeight ?? 0}
+          inset={() => toolbar.current?.offsetHeight ?? 0}
           open={() => {
             // The browser tells of the last keys a moment later, when the focus is here already.
             readWords.current?.();
