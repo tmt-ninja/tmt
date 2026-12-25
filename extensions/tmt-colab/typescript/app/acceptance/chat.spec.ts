@@ -10,6 +10,7 @@ import {
   composeChat,
   composerTrace,
   composerAssets,
+  composerText,
   createPage,
   freePort,
   openChat,
@@ -380,9 +381,13 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
     ).toBeVisible();
     await openChat(page);
     const panel = page.getByTestId('chat-panel');
-    const input = panel.getByRole('combobox', { name: 'Message' });
+    const input = await annotationInput(panel, creator.name);
+    // The default mention comes into the empty box with the agent list. Between the two steps of
+    // fill(), which selects and then inserts, it would stay in front of the draft (#9314).
+    await expect.poll(() => composerText(input)).toBe(`@${creator.name} `);
     const draft = 'A different unsent draft.';
     await input.fill(draft);
+    await expect(input).toHaveText(draft);
     await page
       .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
