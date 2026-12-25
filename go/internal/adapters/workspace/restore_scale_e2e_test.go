@@ -607,7 +607,7 @@ func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *t
 		}
 		for _, row := range result.Revival {
 			// The person of the restore does not look into 22 panes.
-			if row.Status == "failed" && !strings.Contains(row.Message, "claude") {
+			if row.Status == "failed" && !strings.Contains(row.Message, "Could not start the requested command") {
 				t.Fatalf("the restore does not say why %s failed: %s", row.Name, row.Message)
 			}
 		}
