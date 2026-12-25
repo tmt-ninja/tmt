@@ -32,7 +32,7 @@ export async function upload(page, db, r, req, secret, refuse) {
     started = false,
     timer;
   try {
-    if (!guest && !db.live()) await page.ctx.storage.setAlarm(Date.now() + 86400000);
+    if (!guest && !db.live()) await page.scheduleCleanup();
     check();
     db.expire();
     started = db.begin(guest);

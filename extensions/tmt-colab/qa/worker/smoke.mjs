@@ -111,7 +111,7 @@ try {
   for (const room of ['count', 'size', 'stream']) {
     const temp = '/owner/pages/' + randomUUID();
     await check(204, temp + '/files/' + file, 'PUT', meta, data);
-    const payload = Buffer.alloc(600000);
+    const payload = Buffer.alloc(room === 'stream' ? 527361 : 4096);
     const result = await check(
       200,
       temp + '/files/' + randomUUID(),
@@ -136,9 +136,22 @@ try {
     data
   );
   await check(204, path + '/files/' + file, 'PUT', meta, data);
-  assert.deepEqual(await check(200, path, 'GET', { ...admin, 'X-Trial-Expire': 'yes' }), {
-    chunks: 0,
-  });
+  const expiry = (mode) => check(200, path, 'GET', { ...admin, 'X-Trial-Expire': mode });
+  const at = await expiry('arm');
+  const attempt = path + '/files/' + randomUUID();
+  await check(503, attempt, 'PUT', { ...meta, 'X-Trial-End': 'interrupt' }, Buffer.alloc(524289));
+  assert.equal(await expiry('time'), at);
+  await check(400, attempt, 'PUT', meta, Buffer.from('other'));
+  assert.equal(await expiry('time'), at);
+  await check(
+    409,
+    path,
+    'POST',
+    admin,
+    JSON.stringify({ ...page, files: [{ ...page.files[0], sha256: sha('other') }] })
+  );
+  assert.equal(await expiry('time'), at);
+  assert.deepEqual(await expiry('wait'), { chunks: 0 });
   await check(409, path, 'POST', admin, JSON.stringify(page));
   await check(204, path + '/files/' + file, 'PUT', meta, data);
   await check(401, guest, 'GET', access(secret));
