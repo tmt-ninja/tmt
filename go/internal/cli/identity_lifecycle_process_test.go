@@ -200,13 +200,17 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 			beforeMarkers := markers()
 			for _, step := range []struct{ pane, name, code, message string }{
 				{alpha.pane, "Other", "PANE_ALREADY_BOUND", "Pane is already bound to another name."},
-				{self.pane, " ＡＬＰＨＡ ", "NAME_ALREADY_ACTIVE", "Name is already active on another pane."},
+				{self.pane, " ＡＬＰＨＡ ", "NAME_ALREADY_ACTIVE", "Alpha is already active in tmux pane " + alpha.pane + ". Nothing was started or changed."},
 			} {
 				result := caller.run("add", step.pane, step.name, "--json")
 				if result.ExitCode != 5 {
 					t.Fatalf("%s %+v", step.code, result)
 				}
-				requireJSONEqual(t, step.code, w.documentOf(result, nil), map[string]any{"error": map[string]any{"code": step.code, "message": step.message}})
+				want := map[string]any{"code": step.code, "message": step.message}
+				if step.code == "NAME_ALREADY_ACTIVE" {
+					want["suggestion"] = "Go to it with: " + w.binary + " focus -- Alpha"
+				}
+				requireJSONEqual(t, step.code, w.documentOf(result, nil), map[string]any{"error": want})
 			}
 			requireJSONEqual(t, "list after conflicts", listedIdentities(t, caller), beforeList)
 			requireJSONEqual(t, "markers after conflicts", markers(), beforeMarkers)

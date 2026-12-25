@@ -209,6 +209,145 @@ func TestDeleteAnyway(t *testing.T) {
 	}
 }
 
+// rm on a person's own terminal asks one question about an agent that runs, and
+// a yes stops it and deletes the member (#9100). Without a person nothing changes.
+func TestRemoveAsksToStop(t *testing.T) {
+	ctx := t.Context()
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	root, store := bindingCommandWorld(t)
+	for key, value := range map[string]string{"HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir(), flavor.EnvHome: root.Dir, "TMUX": "", "TMUX_PANE": ""} {
+		t.Setenv(key, value)
+	}
+	cli := newBindingCLI(store, func(k string) (string, bool) {
+		v, ok := map[string]string{"TMUX": server.Socket + "," + pid + ",0", "TMUX_PANE": pane}[k]
+		return v, ok
+	})
+	cli.root = root
+	add, failure := parse([]string{"add", pane, "Worker", "--save"})
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if report := cli.run(ctx, add); report.ExitStatus() != 0 {
+		t.Fatal(report.JSON())
+	}
+	entry, err := cli.findEntry(ctx, "Worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	// The launcher of the member's terminal, and the program that it started.
+	pids := filepath.Join(t.TempDir(), "pids")
+	server.Run("send-keys", "-t", pane, "/bin/sh -c '/bin/sleep 60 & echo $$ $! > "+pids+"; wait; read line'", "Enter")
+	var launcher, started int
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if written, err := os.ReadFile(pids); err == nil {
+			if n, _ := fmt.Sscan(string(written), &launcher, &started); n == 2 {
+				break
+			}
+		}
+		if time.Now().After(end) {
+			t.Fatal("the program did not start")
+		}
+	}
+	program, owner := proofProcess(t, observer, started), proofProcess(t, observer, launcher)
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: *entry.binding, Owner: *owner,
+			Runtime: *program, PlainProgram: new("sleep"), Outcome: ports.PlainRunning, ObservedAtMs: cli.now()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var questions []string
+	var answers []personAnswer
+	cli.ask = func(question string) personAnswer {
+		questions = append(questions, question)
+		if len(questions) > len(answers) {
+			t.Fatalf("asked too often: %q", questions)
+		}
+		return answers[len(questions)-1]
+	}
+	stops := 0
+	cli.stop = func(context.Context, bindingCLI, core.Identity, core.Binding) *output.Failure {
+		stops++
+		return stopRefusal("PROCESS_ERROR", "It could not be stopped.")
+	}
+	refused := func(force bool, code string, asked int, given ...personAnswer) *output.Failure {
+		t.Helper()
+		questions, answers = nil, given
+		failure, ok := cli.remove(ctx, "Worker", force).(*output.Failure)
+		if !ok || failure.Code != code || len(questions) != asked {
+			t.Fatalf("%v: %+v after %q", given, failure, questions)
+		}
+		if entry, err := cli.findEntry(ctx, "Worker"); err != nil || entry.identity == nil {
+			t.Fatalf("the member is gone: %v", err)
+		}
+		return failure
+	}
+	// Nobody to ask: as before.
+	refused(false, "CONFIRMATION_REQUIRED", 2, notAsked, notAsked)
+	refused(true, "AGENT_RUNNING", 2, notAsked, notAsked)
+	// A no.
+	if failure := refused(false, "AGENT_RUNNING", 1, saidNo); !strings.Contains(failure.Message, "Nothing was stopped or removed") || stops != 0 {
+		t.Fatalf("a no: %+v, %d stops", failure, stops)
+	}
+	if !strings.Contains(questions[0], "Worker's agent is still running. Stop it and delete Worker?") {
+		t.Fatalf("question %q", questions[0])
+	}
+	// The stop fails: the person can still delete, or not.
+	refused(false, "AGENT_RUNNING", 2, saidYes, saidNo)
+	if stops != 1 || !strings.Contains(questions[1], "It could not be stopped. Worker is not deleted. Its agent may still run") {
+		t.Fatalf("%d stops, %q", stops, questions)
+	}
+
+	// A yes stops exactly that program, and the member goes with one question.
+	app := personApplication()
+	app.store = store
+	cli.stop = app.stopToRemove
+	questions, answers = nil, []personAnswer{saidYes}
+	report := cli.remove(ctx, "Worker", false)
+	if report.ExitStatus() != 0 || len(questions) != 1 {
+		t.Fatalf("rm: %v after %q", report.JSON(), questions)
+	}
+	if seen, err := observer.Observe(ctx, int(program.PID)); err != nil || seen.Match(runtime.Incarnation{PID: int(program.PID), Start: program.StartIdentity}) != runtime.Gone {
+		t.Fatalf("the program still runs: %+v, %v", seen, err)
+	}
+	if entry, err := cli.findEntry(ctx, "Worker"); err != nil || entry.identity != nil {
+		t.Fatalf("the member is still there: %+v, %v", entry, err)
+	}
+}
+
+// A saved member that has no agent: a person is asked, a script needs --force.
+func TestRemoveAsksInsteadOfForce(t *testing.T) {
+	ctx := t.Context()
+	root, store := bindingCommandWorld(t)
+	cli := newBindingCLI(store, func(string) (string, bool) { return "", false })
+	cli.root = root
+	identity := core.Identity{ID: "60000000-0000-4000-8000-000000000012", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(identity, 1000) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		answer  personAnswer
+		message string
+	}{{notAsked, "requires --force"}, {saidNo, "Worker was not deleted."}, {saidYes, ""}} {
+		cli.ask = func(question string) personAnswer {
+			if !strings.HasPrefix(question, "Delete Worker? ") {
+				t.Fatalf("question %q", question)
+			}
+			return step.answer
+		}
+		failure, refused := cli.remove(ctx, "Worker", false).(*output.Failure)
+		if refused != (step.answer != saidYes) || refused && !strings.Contains(failure.Message, step.message) {
+			t.Fatalf("answer %d: %+v", step.answer, failure)
+		}
+	}
+	if entry, err := cli.findEntry(ctx, "Worker"); err != nil || entry.identity != nil {
+		t.Fatalf("the member is still there: %+v, %v", entry, err)
+	}
+}
+
 // serveExtraTerminal gives the member an extra terminal, until the test ends.
 func serveExtraTerminal(t *testing.T, root home.Root, member core.IdentityID, id string) string {
 	t.Helper()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -115,14 +114,12 @@ func (app application) settledTerminal(ctx context.Context, root home.Root, iden
 	}
 }
 
-var terminalStyle = regexp.MustCompile(`\x1b?\[[0-9;]*m`)
-
 // resumeEnded reports a built-in resume that did not stay. What its launcher
 // and the agent wrote names the cause and the next step.
 func resumeEnded(name string, exited *pty.LaunchExited) *output.Failure {
 	code, outcome := launchOutcome(exited)
 	message := fmt.Sprintf("%s did not start (%s).", name, outcome)
-	tail := strings.TrimSpace(terminalStyle.ReplaceAllString(exited.Output, ""))
+	tail := strings.TrimSpace(exited.Output)
 	if tail != "" {
 		message += "\n" + tail
 	}
@@ -145,4 +142,43 @@ func launchExited(err error) *pty.LaunchExited {
 	var exited *pty.LaunchExited
 	_ = errors.As(err, &exited)
 	return exited
+}
+
+// nameRuns words runningElsewhere for a start under a name that is taken: the
+// member is not resumed, so what helps is to go there or to move it.
+func (app application) nameRuns(ctx context.Context, root home.Root, name string, refused *output.Failure) *output.Failure {
+	snapshot, failure := app.resumeSnapshot(ctx, root, name)
+	if failure != nil || snapshot == nil || snapshot.PriorBinding == nil || refused.Code != "ALREADY_RUNNING" {
+		return refused // Paused: it says how the agent goes on.
+	}
+	store := app.store
+	if store == nil {
+		opened, err := storage.Open(ctx, root)
+		if err != nil {
+			return refused
+		}
+		defer opened.Close()
+		store = opened
+	}
+	return newBindingCLI(store, app.caller.lookup).nameActive(ctx, snapshot.Identity, *snapshot.PriorBinding, true)
+}
+
+// startedLate looks once more after a start that was not confirmed. The pane was
+// made for this start alone, so a member that is bound to it with an agent that
+// runs is this start's, and no other proof counts.
+func (app application) startedLate(ctx context.Context, root home.Root, name string, launch error) *pty.StartedMember {
+	var unconfirmed *pty.LaunchUnconfirmed
+	if !errors.As(launch, &unconfirmed) {
+		return nil
+	}
+	snapshot, failure := app.resumeSnapshot(context.WithoutCancel(ctx), root, name)
+	if failure != nil || snapshot == nil || snapshot.PriorBinding == nil {
+		return nil
+	}
+	binding := snapshot.PriorBinding
+	b := newBindingCLI(app.store, app.caller.lookup)
+	if binding.Server.Host != "pty" || binding.PaneID != unconfirmed.Pane || binding.Session.RuntimeState != "running" || !b.agentRuns(ctx, *binding) {
+		return nil
+	}
+	return &pty.StartedMember{IdentityID: snapshot.Identity.ID, BindingID: binding.ID, Pane: binding.PaneID, Name: snapshot.Identity.Name, Socket: binding.Server.Socket}
 }

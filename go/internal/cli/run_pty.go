@@ -319,8 +319,12 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 			return moveLaunchFailure(failure, name, effectNotLaunched)
 		}
 	}
-	if resume && !inv.has("move") && !inv.has("driver") {
-		if failure := app.runningElsewhere(ctx, root, name); failure != nil {
+	if !inv.has("move") && !inv.has("driver") {
+		failure := app.runningElsewhere(ctx, root, name)
+		if failure != nil && !resume {
+			failure = app.nameRuns(ctx, root, name, failure)
+		}
+		if failure != nil {
 			return publish(stdout, stderr, failure, false)
 		}
 	}
@@ -341,6 +345,9 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	}
 	args := memberLaunchArguments(inv, resume, name, "pty")
 	started, err := app.launchBuiltIn(ctx, root, executable, args, name, name, dir, resume && !inv.has("new"), stderr)
+	if late := app.startedLate(ctx, root, name, err); late != nil {
+		started, err = *late, nil
+	}
 	out, _ := stdout.(*os.File)
 	diagnostics, _ := stderr.(*os.File)
 	// A person who attaches sees the agent itself.
@@ -566,11 +573,12 @@ func reportPTYLaunchError(stdout, stderr io.Writer, err error, name string, wrap
 	}
 	var unconfirmed *pty.LaunchUnconfirmed
 	if errors.As(err, &unconfirmed) {
-		failure := bindingFailure("PTY_LAUNCH_FAILED", "The built-in host launch was not confirmed; a member may have started. Do not blindly rerun.", 1)
+		failure := bindingFailure("PTY_LAUNCH_FAILED", name+" did not confirm its start. It may still be starting.", 1)
 		if pty.TerminalSilent(err) {
-			failure.Message = name + " did not confirm its start within 1 minute; it may still be starting. Do not start it again before you look."
+			failure.Message = name + " did not confirm its start within 1 minute. It may still be starting."
 		}
-		failure.Suggestion = "Inspect the pane first: " + flavor.Binary + " check -- " + core.CommandWord(unconfirmed.Pane)
+		failure.Suggestion = fmt.Sprintf("Look before you start it again: %s ls -- %s, or %s check -- %s",
+			flavor.Binary, core.CommandWord(name), flavor.Binary, core.CommandWord(unconfirmed.Pane))
 		return publish(stdout, stderr, wrap(failure), false)
 	}
 	return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1)), false)
@@ -673,7 +681,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	} else if old := existing.binding; old != nil && !movedBinding(old, selected.moving) {
 		state, _ := core.EvaluateBinding(*existing.identity, old, b.probePriorBinding(ctx, root, *old))
 		if state != core.BindingEndpointLost || existing.identity.Lifetime == core.LifetimeTemporary {
-			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Could not prove the previous pane is gone. No agent was launched.", 5)
+			return bindingEntry{}, b.nameUnproven(ctx, *existing.identity, *old, state)
 		}
 	}
 	target := core.Binding{ID: core.BindingID(talkUUID()), Server: server, PaneID: evidence.PaneID,

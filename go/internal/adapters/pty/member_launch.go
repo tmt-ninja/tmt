@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -99,12 +100,16 @@ func (c *TerminalConnection) awaitLaunch() (MemberLaunchResult, error) {
 					return -1
 				}
 				return r
-			}, string(tail))
+			}, terminalSequence.ReplaceAllString(string(tail), ""))
 			return MemberLaunchResult{Exited: &frame.Exit, Output: output}, nil
 		}
 		return MemberLaunchResult{}, errors.New("the supervisor did not confirm the managed launch")
 	}
 }
+
+// terminalSequence is a colour, cursor or title command of a terminal: it goes
+// as a whole, or its visible half would stand in the text.
+var terminalSequence = regexp.MustCompile("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)?|[@-Z\\\\^_=>78])")
 
 // ConfirmMemberLaunch releases the listening parent only after the caller has
 // committed the exact binding and its published marker is verified.

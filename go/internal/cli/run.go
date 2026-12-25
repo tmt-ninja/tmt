@@ -111,6 +111,9 @@ func (app application) selectRunCommand(ctx context.Context, root home.Root, inv
 	if !registered && len(command) > 0 && !strings.HasPrefix(command[0], "-") {
 		return inv, false, nil
 	}
+	if registered && len(command) > 0 && command[0] == name {
+		return inv, false, nil // The member's name, then its command.
+	}
 	existing, failure := app.runIdentityPreference(ctx, root, name)
 	if failure != nil {
 		return inv, false, failure
@@ -189,8 +192,8 @@ func (app application) runIdentityPreference(ctx context.Context, root home.Root
 // external host the caller is not in.
 func externalHostRefused(host string) *output.Failure {
 	return &output.Failure{Code: "HOST_NOT_AVAILABLE", Status: 3,
-		Message:    "The caller is not in the requested " + host + " host; no member was launched and no fallback was used.",
-		Suggestion: "Run the same command in a pane of the requested host, or select the built-in host."}
+		Message:    "This terminal is not in " + host + ". Nothing was started.",
+		Suggestion: "Run the same command in a " + host + " pane, or leave out --host."}
 }
 
 // launchCaller is native Host::for_caller: the caller's verified pane in a
@@ -323,7 +326,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 		}
 		if host == "" {
 			inv.options["host"] = external
-		} else if host != external && (host != "tmux" || external != "") {
+		} else if host != external && (host != "tmux" || external != "" || hosts.outside != nil && hosts.outside()) {
 			return runPlan{}, externalHostRefused(host)
 		}
 	}

@@ -82,6 +82,8 @@ type bindingCLI struct {
 	callerKind string
 	// ask is rm's question to a person at the terminal; nil asks nobody.
 	ask func(string) personAnswer
+	// stop ends the agent that rm asked about; nil where nothing may stop one.
+	stop func(context.Context, bindingCLI, core.Identity, core.Binding) *output.Failure
 	// isPerson reports whether the user calls from their own terminal.
 	isPerson func(context.Context) bool
 	now      func() uint64
@@ -122,6 +124,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.ask = app.askPerson(ctx, inv.json, app.cutoverNotice)
+	cli.stop = app.stopToRemove
 	cli.root = root
 	cli.callerKind = callerKind
 	cli.isPerson = app.caller.isPerson

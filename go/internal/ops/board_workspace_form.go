@@ -2,6 +2,7 @@ package ops
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -243,7 +244,7 @@ func (d *workspaceDraft) validateField(text string) error {
 	index := len(d.values)
 	switch {
 	case (d.kind == kindCreate || d.kind == kindRenameSquad) && index == 0 && !validSquadName(text):
-		return fmt.Errorf("Choose a lowercase squad name of 1–24 bytes using letters, digits and hyphens.")
+		return errors.New(squadNameRule(text))
 	case (d.kind == kindCreate && index >= 1 || d.kind == kindLead && index == 0) && text != "",
 		d.kind == kindAdd && index == 0:
 		_, err := d.identity(text)
@@ -282,7 +283,7 @@ func (d *workspaceDraft) operationOf() (*workspaceChange, error) {
 	switch d.kind {
 	case kindCreate:
 		if !validSquadName(value(0)) {
-			return nil, fmt.Errorf("Squad name must use lowercase letters, digits and hyphens (1–24 bytes).")
+			return nil, errors.New(squadNameRule(value(0)))
 		}
 		op.kind, op.name = "create", value(0)
 		for _, text := range d.values[min(2, len(d.values)):] {
@@ -323,7 +324,7 @@ func (d *workspaceDraft) operationOf() (*workspaceChange, error) {
 			op.kind, op.member = "lead", lead
 		case kindRenameSquad:
 			if !validSquadName(value(0)) {
-				return nil, fmt.Errorf("Choose a valid lowercase squad name.")
+				return nil, errors.New(squadNameRule(value(0)))
 			}
 			op.kind, op.name = "rename-squad", value(0)
 		default:

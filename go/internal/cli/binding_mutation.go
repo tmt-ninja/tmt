@@ -493,7 +493,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return bindingEntry{}, bindingRejected(err)
 		}
 		if selected.rememberedStart.PriorBinding != nil {
-			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
+			return bindingEntry{}, b.nameActive(ctx, selected.rememberedStart.Identity, *selected.rememberedStart.PriorBinding, caller.pane == ref)
 		}
 	}
 	if selected, err = b.reconcileNamedBeforeBind(ctx, selected); err != nil {
@@ -595,7 +595,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if existing.binding != nil && !movedBinding(existing.binding, selected.moving) {
 		switch state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.probePriorBinding(ctx, b.root, *existing.binding)); state {
 		case core.BindingActive:
-			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
+			return bindingEntry{}, b.nameActive(ctx, *existing.identity, *existing.binding, caller.pane == ref)
 		case core.BindingEndpointLost:
 			if existing.identity.Lifetime == core.LifetimeTemporary {
 				return bindingEntry{}, bindingUnverified()
@@ -1706,20 +1706,42 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 	identity, binding := *entry.identity, entry.binding
 	var agent *api.IdentityAgent // It, or programs, may still run: a person said so.
 	var shell shellLeft
-	if identity.Lifetime == core.LifetimeSaved && !force {
-		return bindingFailure("CONFIRMATION_REQUIRED", "Saved identity removal requires --force. Its role and preamble will be removed; exchanges are retained.", 5)
+	// A saved member needs a yes: --force, or the person's to a question that
+	// says it is deleted. Nobody to ask means that --force comes first.
+	confirmed, said := force || identity.Lifetime != core.LifetimeSaved, notAsked
+	if ask := b.ask; ask != nil {
+		b.ask = func(question string) personAnswer { said = ask(question); return said }
+	}
+	refuse := func(failure *output.Failure) output.Report {
+		if !confirmed && said == notAsked {
+			return removalNeedsForce()
+		}
+		return failure
+	}
+	if binding != nil && b.agentRuns(ctx, *binding) {
+		var stopped bool
+		var refusal *output.Failure
+		if binding, stopped, agent, refusal = b.askToStop(ctx, identity, *binding); refusal != nil {
+			return refuse(refusal)
+		}
+		confirmed = confirmed || stopped
 	}
 	var active bool
-	if binding != nil {
+	if binding != nil && agent == nil {
 		// Native remove observes a binding on its own host (Host::for_server).
 		probe := b.probePriorBinding(ctx, b.root, *binding)
 		state, _ := core.EvaluateBinding(identity, binding, probe)
 		active = state == core.BindingActive
 		if failure := b.checkRemovable(ctx, identity, *binding, state); failure != nil {
 			if agent, failure = b.askAnyway(ctx, identity, *binding, failure); failure != nil {
-				return failure
+				return refuse(failure)
 			}
 		} else if agent, shell, failure = b.askShellPrograms(ctx, identity, *binding, active); failure != nil {
+			return refuse(failure)
+		}
+	}
+	if !confirmed && agent == nil {
+		if failure := b.askToRemove(identity); failure != nil {
 			return failure
 		}
 	}

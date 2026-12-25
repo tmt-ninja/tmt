@@ -227,6 +227,25 @@ func observedToolChoices(inventory boardInventory) ([]string, map[string][]strin
 	return names, models
 }
 
+// snapshotRooms are the squads that the board read whole.
+func snapshotRooms(snapshot *OpsWorkspaceSnapshot) []roomTarget {
+	var rooms []roomTarget
+	if snapshot == nil {
+		return nil
+	}
+	for _, squad := range snapshot.Roster.Squads {
+		if squad.Observation != ObservationComplete {
+			continue
+		}
+		if row, ok := snapshot.Rows[squadTarget(squad.RoomID)]; ok {
+			if revision, ok := U64(row.Get("revision")); ok {
+				rooms = append(rooms, roomTarget{id: squad.RoomID, name: squad.Name, revision: revision})
+			}
+		}
+	}
+	return rooms
+}
+
 // newMemberDraft freezes the form's defaults from the selection.
 func (a *boardApp) newMemberDraft(shell string) memberDraft {
 	var roomID *string
@@ -245,21 +264,13 @@ func (a *boardApp) newMemberDraft(shell string) memberDraft {
 		}
 	}
 	snapshot := a.snapshot()
-	var rooms []roomTarget
+	rooms := snapshotRooms(snapshot)
 	var squad *OpsSquad
 	if snapshot != nil {
 		for index := range snapshot.Roster.Squads {
 			s := &snapshot.Roster.Squads[index]
 			if roomID != nil && s.RoomID == *roomID {
 				squad = s
-			}
-			if s.Observation != ObservationComplete {
-				continue
-			}
-			if row, ok := snapshot.Rows[squadTarget(s.RoomID)]; ok {
-				if revision, ok := U64(row.Get("revision")); ok {
-					rooms = append(rooms, roomTarget{id: s.RoomID, name: s.Name, revision: revision})
-				}
 			}
 		}
 	}

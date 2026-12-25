@@ -109,6 +109,12 @@ type boardApp struct {
 	opener        []string
 	startProgram  func([]string) error
 	refreshWanted bool
+	// editAgain is the Edit that opens once the board has read its target.
+	editAgain struct {
+		target  *OpsTarget
+		untilMS uint64
+		trying  bool
+	}
 	// reload watches for a replaced launcher or a reload request;
 	// pendingResume is a reload's carried state until the home view lands;
 	// inFlight counts action-lane jobs not yet applied.

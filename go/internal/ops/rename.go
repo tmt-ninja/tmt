@@ -324,7 +324,10 @@ func journalMatches(journal *Object, request RenameRequest) bool {
 
 // RenameSquad renames a squad's room, members' fields and settings table.
 func RenameSquad(core *Core, config *Config, request RenameRequest) (Outcome, *SquadError) {
-	if !validSquadName(request.Old) || !validSquadName(request.New) || request.Old == request.New {
+	if validSquadName(request.Old) && !validSquadName(request.New) {
+		return Outcome{}, renameInvalid(squadNameRule(request.New))
+	}
+	if !validSquadName(request.Old) || request.Old == request.New {
 		return Outcome{}, renameInvalid("Use a new name with small letters, digits and -, at most 24, starting with a letter.")
 	}
 	path, lock, err := journalPath(core, request.RoomID)

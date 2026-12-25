@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -249,4 +251,98 @@ func (b bindingCLI) askShellPrograms(ctx context.Context, identity core.Identity
 
 func shellQuestion(programs []string, name core.Name) string {
 	return fmt.Sprintf("%s runs in %s's shell and will end. End it?", strings.Join(programs, ", "), name)
+}
+
+const removalKeeps = "Its role and preamble go; its notes and messages stay."
+
+// agentRuns reports whether the recorded agent is proven to run. One that is
+// paused or cannot be read is checkRemovable's to refuse.
+func (b bindingCLI) agentRuns(ctx context.Context, binding core.Binding) bool {
+	recorded := binding.Session.Runtime
+	if b.process == nil || recorded == nil || recorded.PID == 0 || recorded.PID > math.MaxInt32 {
+		return false
+	}
+	pid := int(recorded.PID)
+	observed, err := b.process(ctx, pid)
+	return err == nil && observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity}) == runtime.Alive
+}
+
+// askToStop asks a person once whether an agent that runs may be stopped and its
+// member deleted. The answer is the binding after that stop. Without a person
+// nothing is asked, and the binding is answered as it was: the remove then
+// refuses as ever. When the stop fails, the person can still delete anyway;
+// agent is what then may go on.
+func (b bindingCLI) askToStop(ctx context.Context, identity core.Identity, binding core.Binding) (after *core.Binding, stopped bool, agent *api.IdentityAgent, refusal *output.Failure) {
+	if b.ask == nil || b.stop == nil {
+		return &binding, false, nil, nil
+	}
+	turn := ""
+	if view, err := readRestartView(ctx, b.store, identity.ID); err == nil && view != nil && view.working() {
+		turn = " It is in the middle of a turn."
+	}
+	switch b.ask(fmt.Sprintf("%s's agent is still running.%s Stop it and delete %s? %s", identity.Name, turn, identity.Name, removalKeeps)) {
+	case notAsked:
+		return &binding, false, nil, nil
+	case saidNo:
+		return nil, false, nil, bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s still runs. Nothing was stopped or removed.", identity.Name), 5)
+	}
+	if failure := b.stop(ctx, b, identity, binding); failure != nil {
+		if failure.Code == "IDENTITY_CONFLICT" {
+			failure.Message += " Nothing was removed."
+			return nil, false, nil, failure
+		}
+		agent, refusal = b.askAnyway(ctx, identity, binding, bindingFailure("AGENT_RUNNING",
+			fmt.Sprintf("%s %s is not deleted.", failure.Message, identity.Name), 5))
+		return &binding, false, agent, refusal
+	}
+	entry, err := b.findEntry(ctx, string(identity.ID))
+	if err != nil {
+		return nil, true, nil, bindingRejected(err)
+	}
+	if entry.identity == nil {
+		return nil, true, nil, identityMissing(string(identity.Name))
+	}
+	return entry.binding, true, nil, nil
+}
+
+// askToRemove asks a person once instead of asking for --force, which a script
+// or an agent still needs.
+func (b bindingCLI) askToRemove(identity core.Identity) *output.Failure {
+	answer := notAsked
+	if b.ask != nil {
+		answer = b.ask(fmt.Sprintf("Delete %s? %s", identity.Name, removalKeeps))
+	}
+	switch answer {
+	case saidYes:
+		return nil
+	case saidNo:
+		return bindingFailure("CONFIRMATION_REQUIRED", fmt.Sprintf("%s was not deleted.", identity.Name), 5)
+	}
+	return removalNeedsForce()
+}
+
+func removalNeedsForce() *output.Failure {
+	return bindingFailure("CONFIRMATION_REQUIRED", "Saved identity removal requires --force. Its role and preamble will be removed; exchanges are retained.", 5)
+}
+
+// stopToRemove is the stop of `tmt stop`, for exactly the agent of the question.
+func (app application) stopToRemove(ctx context.Context, b bindingCLI, identity core.Identity, binding core.Binding) *output.Failure {
+	app.store = b.store
+	var resume *core.ResumeSnapshot
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		resume, err = tx.Bindings().ReadResume(identity.ID)
+		return err
+	}); err != nil {
+		return bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
+	}
+	stop := func(choice stopChoice) (output.Report, *stopAPIFence) {
+		return app.verifiedStop(ctx, b.root, b, false, identity, &binding, resume, nil, nil, choice)
+	}
+	report, fence := stop(stopChoice{})
+	if fence != nil && len(fence.programs) != 0 && b.ask(shellQuestion(fence.programs, identity.Name)) == saidYes {
+		report, _ = stop(stopChoice{seen: fence.seen})
+	}
+	failure, _ := report.(*output.Failure)
+	return failure
 }

@@ -136,6 +136,20 @@ func (a *boardApp) terminalsOwner() *string {
 	return nil
 }
 
+// noTerminals says why a member without a pane has no extra terminals, and how
+// it gets a pane again.
+func (a *boardApp) noTerminals(identity string) string {
+	name := "This agent"
+	if agent, known := a.references.agents[identity]; known {
+		name = singleLine(agent.name)
+	}
+	open := "Open its Actions"
+	if key := a.uiKey("Actions", ":"); key != "" {
+		open = "Press " + key
+	}
+	return name + " has no terminal now. " + open + ", choose Resume, then press " + a.uiKey("TerminalNew", "t") + "."
+}
+
 // offerTerminals hands the due terminal call to the lane.
 func (a *boardApp) offerTerminals() {
 	if a.loading {
@@ -182,6 +196,12 @@ func completeTerminalTask(core *Core, task terminalTask) func(a *boardApp) {
 		return renameTerminal(core, task)
 	case terminalTaskClose:
 		_, err := core.APIWithin("terminal.close", Obj("terminalId", task.terminal, "force", task.force), terminalActWithin)
+		if err != nil && err.Code == terminalBusy && !task.force {
+			return func(a *boardApp) {
+				a.terminals.out = false
+				a.askTerminalClose(task.identity, task.terminal)
+			}
+		}
 		failed := ""
 		// Already gone: closing it is done.
 		if err != nil && err.Code != "TERMINAL_NOT_FOUND" {

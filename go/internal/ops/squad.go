@@ -70,7 +70,26 @@ func sortedKeys[V any](items map[string]V) []string {
 func roomName(name string) string { return squadrole.RoomPrefix + name }
 
 func squadNameInvalid(name string) *SquadError {
-	return newError("SQUAD_NAME_INVALID", "Squad name '"+name+"' cannot be used. Use up to 24 lowercase letters, digits and dashes, and start with a letter.")
+	return newError("SQUAD_NAME_INVALID", squadNameRule(name))
+}
+
+// squadNameRule says what is wrong with a squad name: the name that was meant
+// where it is clear, else the rule.
+func squadNameRule(name string) string {
+	if near := nearSquadName(name); near != "" {
+		return "'" + name + "' cannot be a squad name. Use: " + near
+	}
+	return "Squad name '" + name + "' cannot be used. Use up to 24 lowercase letters, digits and dashes, and start with a letter."
+}
+
+// nearSquadName is name in small letters with a dash for each space or sign
+// between words, or "" where that is no squad name or a letter would be lost.
+func nearSquadName(name string) string {
+	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return strings.ContainsRune(" _-./", r) })
+	if near := strings.Join(words, "-"); near != name && validSquadName(near) {
+		return near
+	}
+	return ""
 }
 
 func squadNotFound(name *string) *SquadError {

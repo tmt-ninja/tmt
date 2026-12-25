@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // settleLaunchLimit is how long a start lets the launcher of an agent that
@@ -85,4 +86,66 @@ func (b bindingCLI) unrecordedAgent(failure *output.Failure, snapshot core.Resum
 	return bindingFailure(failure.Code, fmt.Sprintf(
 		"%s belongs to the open %s pane %s, and TMT does not know what runs there. No new agent was launched. Go to it and resume there: %s",
 		snapshot.Identity.Name, prior.Server.Host, prior.PaneID, b.reachCommand(snapshot.Identity.Name, *prior)), failure.Status)
+}
+
+// nameActive refuses a name whose member has another pane, and says where. here
+// is set when the refused command is for the caller's own pane: then the member
+// can move there, if TMT remembers its conversation.
+func (b bindingCLI) nameActive(ctx context.Context, identity core.Identity, binding core.Binding, here bool) *output.Failure {
+	place := binding.Server.Host + " pane " + binding.PaneID
+	if binding.Server.Host == "pty" {
+		place = "its built-in terminal"
+	}
+	failure := bindingFailure("NAME_ALREADY_ACTIVE", fmt.Sprintf("%s is already active in %s. Nothing was started or changed.", identity.Name, place), 5)
+	failure.Suggestion = "Go to it with: " + b.reachCommand(identity.Name, binding)
+	if here && b.remembers(ctx, identity.ID) {
+		failure.Suggestion += ". To move it here instead: " + flavor.Binary + " resume --move -- " + core.CommandWord(string(identity.Name))
+	}
+	return failure
+}
+
+func (b bindingCLI) remembers(ctx context.Context, id core.IdentityID) bool {
+	var resume *core.ResumeSnapshot
+	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		resume, err = tx.Bindings().ReadResume(id)
+		return err
+	})
+	return err == nil && resume != nil && resume.Selected != nil
+}
+
+// nameUnproven refuses a start in a new terminal while the old one may still
+// have the member.
+func (b bindingCLI) nameUnproven(ctx context.Context, identity core.Identity, binding core.Binding, state core.BindingEvidence) *output.Failure {
+	if state == core.BindingActive {
+		return b.nameActive(ctx, identity, binding, true)
+	}
+	failure := bindingFailure("NAME_ALREADY_ACTIVE", fmt.Sprintf(
+		"%s may still run in %s pane %s, and TMT could not check that pane. No agent was launched.", identity.Name, binding.Server.Host, binding.PaneID), 5)
+	failure.Suggestion = "Look there with: " + b.reachCommand(identity.Name, binding)
+	return failure
+}
+
+// nearName is the one member whose name is close to a name that nobody has. Two
+// close ones, or the name of a member itself, answer nothing.
+func (b bindingCLI) nearName(ctx context.Context, name string) core.Name {
+	var near core.Name
+	found := 0
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		known, err := core.ResolveIdentity(tx.Identities(), name)
+		if err != nil || known != nil {
+			return err
+		}
+		identities, err := tx.Identities().List()
+		for _, identity := range identities {
+			if jaroSimilarity([]rune(strings.ToLower(name)), []rune(identity.CanonicalName)) > 0.8 {
+				near = identity.Name
+				found++
+			}
+		}
+		return err
+	}); err != nil || found != 1 {
+		return ""
+	}
+	return near
 }

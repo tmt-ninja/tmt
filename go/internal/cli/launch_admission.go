@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -51,6 +52,11 @@ func foregroundLaunchAdmissionWith(ctx context.Context, observe func(context.Con
 		cancel()
 	}
 	if (observed.State == runtime.Alive || observed.State == runtime.Suspended) && observed.Incarnation.Same(expected) {
+		if program := binding.Session.PlainProgram; observed.State == runtime.Alive && program != nil && core.ShellCommand(*program) {
+			failure := bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf("This shell runs as the program of %s. Nothing was started.", entry.identity.Name), 5)
+			failure.Suggestion = "Type exit to end this shell, then run the same command again."
+			return false, failure
+		}
 		return false, bindingFailure("RUNTIME_CONFLICT",
 			"An agent is still attached to this pane (possibly suspended). Resume it with fg or exit it first.", 5)
 	}

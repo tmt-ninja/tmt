@@ -52,7 +52,7 @@ func TestAwaitMemberLaunchReturnsKnownExitWithSafeTail(t *testing.T) {
 	got := <-result
 	if got.err != nil || got.value.Marker != "" || got.value.Exited == nil ||
 		*got.value.Exited != (ptyprotocol.Exit{Kind: ptyprotocol.ExitCode, Value: 9}) ||
-		got.value.Output != "\n[31mvisible\tending\n" {
+		got.value.Output != "\nvisible\tending\n" {
 		t.Fatalf("known startup exit: %+v, %v", got.value, got.err)
 	}
 }

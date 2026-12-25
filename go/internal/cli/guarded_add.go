@@ -255,7 +255,7 @@ func (b bindingCLI) guardedOwner(ctx context.Context, target discoveryCandidate,
 		state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.guardedRecordedProbe(ctx, *existing.binding))
 		switch state {
 		case core.BindingActive:
-			return bindingEntry{}, false, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
+			return bindingEntry{}, false, b.nameActive(ctx, *existing.identity, *existing.binding, false)
 		case core.BindingEndpointLost:
 			if existing.identity.Lifetime == core.LifetimeTemporary {
 				return bindingEntry{}, false, bindingUnverified()

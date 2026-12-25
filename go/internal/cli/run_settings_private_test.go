@@ -128,12 +128,13 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 				t.Fatalf("Go %s = %s", name, got)
 			}
 		case "herdr-run", "herdr-resume":
-			if got != "exit=3 error: The caller is not in the requested herdr host; no member was launched and no fallback was used "+
-				"hint: Run the same command in a pane of the requested host, or select the built-in host identities=0 bindings=0 ran=false" {
+			if got != "exit=3 error: This terminal is not in herdr. Nothing was started "+
+				"hint: Run the same command in a herdr pane, or leave out --host identities=0 bindings=0 ran=false" {
 				t.Fatalf("Go %s = %s", name, got)
 			}
 		case "host-claude-model", "resume-host-tmux":
-			if got != "exit=3 error: The caller pane could not be verified; no member was launched and no fallback was used identities=0 bindings=0 ran=false" {
+			if got != "exit=3 error: This terminal is not in tmux. Nothing was started "+
+				"hint: Run the same command in a tmux pane, or leave out --host identities=0 bindings=0 ran=false" {
 				t.Fatalf("Go %s = %s", name, got)
 			}
 		default:

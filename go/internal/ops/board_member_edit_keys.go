@@ -177,14 +177,11 @@ func (a *boardApp) memberEditChoose(index int, current bool) {
 	case problem != "":
 		c.notice = &problem
 	case plan.empty() && !e.restartable(c):
-	case a.workspace.Selected == nil || *a.workspace.Selected != plan.target.selected():
-		text := "The selected target changed. Reopen and review before saving."
-		c.notice = &text
 	default:
 		if plan.empty() {
 			plan.runtime = e.restart(e.initial[slotTool])
 		}
-		c.stage = memberStageLaunching
+		c.stage, c.notice, e.retried = memberStageLaunching, nil, false
 		a.applyMemberEdit(plan)
 	}
 }

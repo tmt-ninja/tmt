@@ -695,6 +695,10 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 				t.Fatalf("restart %v: %s", options, answer)
 			}
 		}
+		if answer := w.run(1, "talk", "worker", "hello", "--json"); !strings.Contains(answer, `"code":"MEMBER_PAUSED"`) ||
+			!strings.Contains(answer, "worker is paused. The request is queued.") || !strings.Contains(answer, "Go to it and type fg: ") {
+			t.Fatalf("talk: %s", answer)
+		}
 		if !stopped() || len(w.starts()) != 1 || w.member("worker").Operation != nil {
 			t.Fatalf("the refusal changed something: %+v, starts %+v", w.member("worker"), w.starts())
 		}
