@@ -377,7 +377,9 @@ test('a jump right after the page comes ends where it ends on the whole page', a
     await test.step('an address that names a block', async () => {
       const other = await owner.context.newPage();
       await other.setViewportSize({ width: 1800, height: 900 });
-      await other.goto(`${url.href}#block-${plan.ids[FAR]}`);
+      const named = new URL(url);
+      named.searchParams.set('anchor', `block-${plan.ids[FAR]}`);
+      await other.goto(named.href);
       const far = other.locator(`[data-block-id="${plan.ids[FAR]}"]`);
       await expect(far).toBeInViewport();
       const landed = (await far.boundingBox())!.y;
