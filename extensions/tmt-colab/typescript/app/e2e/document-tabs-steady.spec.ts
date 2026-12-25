@@ -229,6 +229,8 @@ for (const [width, theme] of [
     await shown(page, 1);
     await says('Agent 1 is working');
     await shot('working');
+    const brandDir = process.env.COLAB_BRAND_CAPTURE_DIR;
+    if (brandDir) await pill.screenshot({ path: `${brandDir}/pill-working-${width}-${theme}.png` });
     const opened = await frames(page);
     steady(opened.slice(opened.findIndex((frame) => frame.bars > 0)), 'opening the window');
     const marks = async (what: string) => {
