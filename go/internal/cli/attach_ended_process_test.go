@@ -228,6 +228,34 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 		w.resumed("worker", before, starts+1)
 		w.answers(first, "back")
 	})
+	run("says where the member went when it moved away", func(t *testing.T, w *restartWorld) {
+		// Once from a running agent and once from its open question.
+		for _, quits := range []bool{false, true} {
+			var first string
+			if quits {
+				first = w.terminal()
+				w.say(first, w.tmt+" resume --host pty --move worker")
+				w.until("worker is back in a built-in terminal", func() bool {
+					member := w.member("worker")
+					return member.RunningDriver == "claude" && member.Session.Activity.State == "idle" && strings.HasPrefix(member.Pane, "pty_")
+				})
+				w.say(first, "/quit")
+				w.shows(first, endedQuestion)
+			} else {
+				first = w.startBuiltIn("worker")
+			}
+			second := w.terminal()
+			w.say(second, w.tmt+" resume --move worker")
+			w.idle("worker", "claude", second)
+			w.shows(first, "worker is now in tmux pane "+second+". Go to it with: "+flavor.Binary+" focus -- worker")
+			w.say(first, "echo prompt-$((40+2))")
+			w.shows(first, "prompt-42")
+			w.until("the old terminal closed", func() bool { supervisor, _, _ := w.builtInProcesses(); return supervisor == "" })
+			if screen := w.screen(second); strings.Contains(screen, "did not close") {
+				t.Fatalf("a closed terminal is said to be open:\n%s", screen)
+			}
+		}
+	})
 	run("as a new conversation", func(t *testing.T, w *restartWorld) {
 		first := w.startBuiltIn("worker")
 		before := w.member("worker")

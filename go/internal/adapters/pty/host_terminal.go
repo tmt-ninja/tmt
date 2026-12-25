@@ -143,6 +143,39 @@ func SettleEndedProgram(ctx context.Context, root home.Root, binding core.Bindin
 	}
 }
 
+// leftProgramLimit bounds the wait for a stopped agent's launcher to end.
+const leftProgramLimit = 2 * time.Second
+
+// CloseLeftMember ends the terminal that a member has moved out of, with the
+// program it ran. The end of that program is waited for first: an answer that
+// still names it while it ends proves nothing (#8995). The same connection
+// then proves that the terminal is still the one of this binding and closes
+// it. A shell that a person opened there stays, and shell reports it.
+func CloseLeftMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (shell bool, err error) {
+	settle, cancel := context.WithTimeout(ctx, leftProgramLimit)
+	SettleEndedProgram(settle, root, binding)
+	cancel()
+	connect, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	member, state, err := openTerminalState(connect, root, identity, binding, false, process.Runner{})
+	if err != nil {
+		if probe, _, probeErr := ProbeMember(ctx, root, binding); probeErr == nil && probe.State == core.EndpointProbeDead {
+			return false, nil
+		}
+		return false, err
+	}
+	defer member.Close()
+	if state.Shell {
+		return true, nil
+	}
+	// A lost reply is not a failure: the end of the supervisor decides.
+	_ = member.withDeadline(connect, func() error {
+		_, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlClose})
+		return err
+	})
+	return false, AwaitClosed(ctx, binding)
+}
+
 // ClearMemberBinding is native conditional_clear on a built-in member: the
 // exact authenticated member clears its marker only while it still
 // advertises this binding; the supervisor compares the key again.

@@ -85,6 +85,8 @@ type bindingCLI struct {
 	// isPerson reports whether the user calls from their own terminal.
 	isPerson func(context.Context) bool
 	now      func() uint64
+	// stderr takes what a start must tell the person beside its result.
+	stderr io.Writer
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
