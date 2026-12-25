@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vite-plus/test';
+import type { KeptPages } from '../src/kept-pages.js';
 import type { LiveSessionOwner } from '../src/live.js';
 import type { PageView } from '../src/transport.js';
 import type { Pending } from '../src/management.js';
@@ -27,10 +28,14 @@ const setup = vi.hoisted(() => {
       pageId: string;
       sharing: string;
       archived?: boolean;
+      epoch?: string;
+      revision?: string;
     }[],
     register: vi.fn(),
     discover: vi.fn(),
     registrations: [] as unknown[],
+    lives: [] as { closed: boolean; page: object }[],
+    kept: undefined as KeptPages | undefined,
     verify: vi.fn(async () => {}),
     remote: vi.fn(),
     owner: null as LiveSessionOwner | null,
@@ -147,7 +152,12 @@ vi.mock('../src/live.js', () => ({
       signal: AbortSignal,
       remote: RemoteClient,
       owner: LiveSessionOwner,
+      _before: unknown,
+      kept?: KeptPages,
     ) {
+      setup.lives.push(this);
+      setup.kept = kept;
+      kept?.take('page');
       setup.events.push('connection');
       setup.registrations.push(registration);
       setup.signals.push(signal);
@@ -640,6 +650,82 @@ it('aborting a page refresh refuses a late registration and keeps the prior moun
   expect(setup.remote).toHaveBeenCalledOnce();
   await mounted.transport.page('page');
   expect(setup.registrations).toEqual([setup.first, setup.first]);
+  mounted.close();
+});
+
+/** A window that opened the page and left it, and is held at the next read of the page list. */
+async function returning() {
+  setup.pages = [{ pageId: 'page', epoch: 'one', sharing: 'private' }];
+  const mounted = await mountedPage();
+  await mounted.transport.page('page');
+  setup.lives.length = 0;
+  setup.kept!.keep('page', {
+    state: { objects: { epoch: 'one' }, bytes: 0, fold: { close() {} } },
+    texts: { close() {} },
+  } as never);
+  let answer!: () => void;
+  let refuse!: (error: Error) => void;
+  setup.discover.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        answer = resolve;
+        refuse = reject;
+      }),
+  );
+  const shown = vi.fn();
+  const opening = mounted.transport.page('page').then(shown, (error: unknown) => error);
+  // It is connected while the list is on its way, and shows nothing.
+  await vi.waitFor(() => expect(setup.lives).toHaveLength(1));
+  expect(shown).not.toHaveBeenCalled();
+  return { mounted, answer, refuse, opening, shown, early: setup.lives[0]! };
+}
+
+it('a kept page connects while its list is read, and shows once the list confirms it', async () => {
+  const { mounted, answer, opening, shown, early } = await returning();
+  // Content that changed meanwhile comes over the connection: only its row is new.
+  setup.pages = [{ pageId: 'page', epoch: 'one', sharing: 'private', revision: 'next' }];
+  answer();
+  await opening;
+  expect(shown).toHaveBeenCalledOnce();
+  expect(setup.lives).toHaveLength(1);
+  expect(early).toMatchObject({ closed: false, page: { revision: 'next' } });
+  mounted.close();
+});
+
+it.each([
+  ['key', { pageId: 'page', epoch: 'two', sharing: 'private' }],
+  ['sharing', { pageId: 'page', epoch: 'one', sharing: 'link' }],
+])('a kept page whose %s changed opens anew from the new list', async (_what, page) => {
+  const { mounted, answer, opening, shown, early } = await returning();
+  setup.pages = [page];
+  answer();
+  await opening;
+  expect(shown).toHaveBeenCalledOnce();
+  expect(early.closed).toBe(true);
+  expect(setup.lives).toHaveLength(2);
+  expect(setup.lives[1]).toMatchObject({ closed: false, page });
+  mounted.close();
+});
+
+it('a kept page that the new list does not name is never shown', async () => {
+  const { mounted, answer, opening, shown, early } = await returning();
+  setup.pages = [];
+  answer();
+  expect(await opening).toMatchObject({ message: 'Page unavailable' });
+  expect(shown).not.toHaveBeenCalled();
+  expect(early.closed).toBe(true);
+  expect(setup.lives).toHaveLength(1);
+  mounted.close();
+});
+
+it('a kept page is never shown to a device that the list refuses', async () => {
+  const { mounted, refuse, opening, shown, early } = await returning();
+  const failure = new AdmissionRefusedError(403, '{}', 'REMOTE_DEVICE_REVOKED');
+  refuse(failure);
+  expect(await opening).toBe(failure);
+  expect(shown).not.toHaveBeenCalled();
+  expect(early.closed).toBe(true);
+  expect(setup.lives).toHaveLength(1);
   mounted.close();
 });
 

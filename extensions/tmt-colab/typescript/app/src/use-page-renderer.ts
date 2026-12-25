@@ -217,6 +217,11 @@ export function usePageRenderer({
     const controller = new AbortController();
     const box = host.current;
     setReported(undefined);
+    // A page of blocks draws itself: a frame for it would only cost each opening its load (#9038).
+    if (view.pageType === 'blocks') {
+      box?.replaceChildren();
+      return () => controller.abort();
+    }
     if (view.pageType === 'shell') {
       host.current?.replaceChildren();
       setState('ready');

@@ -1175,6 +1175,25 @@ IDs are never reused. A removed case leaves a gap.
   tabs make room and nothing else moves. A tab let go before its page has loaded keeps its new place, and
   the page opens. Escape puts the tab back in its place, and its page stays open. The order stays after a reload.
 
+### QA-062 Switch between tabs for two hours
+
+- **Kind:** performance
+- **Severity:** medium
+- **Steps:**
+  1. Run this on an isolated test space. Open eight pages as tabs, among them long pages, pictures and
+     mockups. Switch to another tab every five seconds for two hours, without a stop.
+  2. Read the memory of the browser's process for the page after every round of eight, and how long
+     each page takes to be ready.
+  3. Measure without a recording. A trace, a video or a tool that listens to the network keeps
+     what it records and grows by itself.
+- **Expected:** The page stays one process, and its nodes and listeners do not pile up. Memory grows
+  less and less: in the second hour by no more than 0.1 MiB per switch. The last pages are ready as
+  fast as the first.
+- **Reproduce:** On main at b7de9bcc17, 1,440 switches took the process from 310 MiB on average in the
+  first 20 minutes to 380 MiB in the last. It grew by 0.035 MiB per switch in the second hour and had
+  not levelled off. A page was ready in 256 ms at first and 266 ms at last.
+- **Origin:** #9073
+
 ### QA-061 Leave a page before its text is stored
 
 - **Kind:** functional
