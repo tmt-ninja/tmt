@@ -23,6 +23,19 @@ async function mountShell(page: Page, width: number, hash = '') {
   await expect(page.locator('.structured-page-stage [data-block-id="two"]')).toBeVisible();
 }
 
+test('a page of blocks loads no frame for an HTML page, and its tools are ready (#9038)', async ({
+  page,
+}) => {
+  const loads: string[] = [];
+  page.on('framenavigated', (frame) => {
+    if (frame !== page.mainFrame()) loads.push(frame.url());
+  });
+  await mountShell(page, 1440);
+  await expect(page.locator('.status.page-connection')).toContainText('Live');
+  await expect(page.locator('.frame-host')).toBeEmpty();
+  expect(loads).toEqual([]);
+});
+
 /** Move the pointer from `from` to `to` in small steps, as a hand does, and say at which x the
  * handle was gone. */
 async function travel(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
