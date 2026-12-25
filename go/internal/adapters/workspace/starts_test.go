@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
@@ -62,6 +63,25 @@ func TestAStartCountsOnlyWhenItsAgentStaysAlive(t *testing.T) {
 		{"the command ended", nil, 0, func() *startedMember { m := member(); m.ended = func() bool { return true }; return m }(), startEnded},
 	} {
 		if got := step.member.phase(t.Context(), observer, step.binding, begin.Add(step.after)); got != step.want {
+			t.Errorf("%s: phase %d, want %d", step.name, got, step.want)
+		}
+	}
+
+	closing, over := member(), false
+	closing.answered, closing.closing = true, func(context.Context, core.Binding) bool { return !over }
+	for _, step := range []struct {
+		name  string
+		over  bool
+		after time.Duration
+		want  startPhase
+	}{
+		{"the agent ended, its command did not", false, 0, startPending},
+		{"nor a moment later", false, startSettle - time.Millisecond, startPending},
+		{"now it did", true, startSettle - time.Millisecond, startEnded},
+		{"it never does", false, startSettle, startEnded},
+	} {
+		over = step.over
+		if got := closing.phase(t.Context(), observer, record(2, "ended", gone), begin.Add(step.after)); got != step.want {
 			t.Errorf("%s: phase %d, want %d", step.name, got, step.want)
 		}
 	}
