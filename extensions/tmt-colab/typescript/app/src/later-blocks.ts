@@ -255,13 +255,15 @@ export function useLaterBlocks(
     };
     // The browser's own menus lie outside the page: its Find and its Print see every block.
     const page = document.documentElement;
-    page.addEventListener('pointerleave', completePage);
+    // A finger leaves with every touch, on its way to nothing.
+    const left = (event: PointerEvent) => event.pointerType === 'mouse' && completePage();
+    page.addEventListener('pointerleave', left);
     addEventListener('beforeprint', completePage);
     addEventListener('blur', completePage);
     addEventListener('keydown', key, true);
     addEventListener('scroll', near, { passive: true });
     return () => {
-      page.removeEventListener('pointerleave', completePage);
+      page.removeEventListener('pointerleave', left);
       removeEventListener('beforeprint', completePage);
       removeEventListener('blur', completePage);
       removeEventListener('keydown', key, true);

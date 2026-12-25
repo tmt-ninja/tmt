@@ -360,6 +360,23 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         await expect(page.locator('.tmt-block-later').first()).toBeAttached();
         const later = page.locator('.tmt-block-later');
         expect(await later.count()).toBeGreaterThan(0);
+        // A finger leaves the page with every touch, and draws nothing for it.
+        await page.evaluate(() =>
+          document.documentElement.addEventListener(
+            'pointerleave',
+            ({ pointerType }) => Object.assign(window, { left: pointerType }),
+            { once: true },
+          ),
+        );
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: 1700, y: 880 }],
+        });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await expect
+          .poll(() => page.evaluate(() => (window as { left?: string }).left))
+          .toBe('touch');
+        expect(await later.count()).toBeGreaterThan(0);
         await act();
         expect(await later.count()).toBe(0);
         await expect(block(plan.ids.length - 1)).toBeAttached();
