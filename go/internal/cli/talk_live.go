@@ -460,23 +460,22 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		if failure := settle(core.SettlementDefinitelyFailed); failure != nil {
 			return failure
 		}
-		if paused := app.pausedInShell(ctx, plan, &report, target); failure != nil && paused != nil {
-			failure = paused
-		}
+		failure = app.pausedInShell(ctx, plan, &report, target, failure)
 	}
 	return app.afterTalkInput(ctx, plan, prepared, report, deadline, outcome, failure)
 }
 
 // pausedInShell answers a message that did not reach an agent which somebody
 // suspended with Ctrl-Z: only fg in its own shell lets it go on.
-func (app application) pausedInShell(ctx context.Context, plan talkPlan, report *talkReport, target delivery.PasteTarget) *output.Failure {
+// Any other failure stays as it is.
+func (app application) pausedInShell(ctx context.Context, plan talkPlan, report *talkReport, target delivery.PasteTarget, unsent *output.Failure) *output.Failure {
 	binding := target.Binding
-	if plan.passthrough || binding == nil || binding.Server.Host == "pty" || binding.Session.Runtime == nil || binding.Session.Runtime.PID > math.MaxInt32 {
-		return nil
+	if unsent == nil || plan.passthrough || binding == nil || binding.Server.Host == "pty" || binding.Session.Runtime == nil || binding.Session.Runtime.PID > math.MaxInt32 {
+		return unsent
 	}
 	agent := runtime.Incarnation{PID: int(binding.Session.Runtime.PID), Start: binding.Session.Runtime.StartIdentity}
 	if !(runtime.Observer{Process: process.Runner{}}).SuspendedInShell(ctx, agent) {
-		return nil
+		return unsent
 	}
 	name := target.Identity.Name
 	failure := report.failure("MEMBER_PAUSED", string(name)+" is paused. The request is queued.", 1)
@@ -562,6 +561,8 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		settlement = core.WakeSent
 	case ports.DeliveryUncertain:
 		settlement = core.WakeUncertain
+	default:
+		failure = app.pausedInShell(ctx, plan, &report, target, failure)
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

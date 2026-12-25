@@ -27,7 +27,7 @@
   "control": "The member is known and its agent runs before each step.",
   "proof": {
     "fails_on": [
-      "d5c1e7faef for rm-idle, rm-working and name-taken"
+      "d5c1e7faef, one run of each variant"
     ],
     "passes_on": [
       "7f760bfcf4, one run of each"
