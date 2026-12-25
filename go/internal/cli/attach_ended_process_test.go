@@ -256,6 +256,7 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 			}
 		}
 	})
+	run("says it also when it looked before the move", movesWhileTheViewerLooks)
 	run("as a new conversation", func(t *testing.T, w *restartWorld) {
 		first := w.startBuiltIn("worker")
 		before := w.member("worker")
