@@ -188,7 +188,8 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 				t.Logf("%s %s tmux commands (%d): %s\n%s", implementation.name, row, len(issued), strings.Join(issued, " "), data)
 				// Each command with the server it went to. A filtered
 				// list-panes reads one pane; an unfiltered one is the
-				// workspace capture of the server the command runs in.
+				// workspace capture of the server the command runs in, or, on
+				// the recipient's, the proof that its pane is gone (#9319).
 				var reads []string
 				lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 				if len(data) == 0 {
@@ -471,7 +472,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 	wantReads := map[string]string{
 		"ready":                                 "recipient:pane recipient:pane recipient:pane" + callerReads,
 		"ready, recorded runtime":               "recipient:pane recipient:pane recipient:pane" + callerReads,
-		"pane gone":                             "recipient:pane recipient:display-message" + callerReads,
+		"pane gone":                             "recipient:pane recipient:capture recipient:display-message" + callerReads,
 		"server unreachable":                    "recipient:pane recipient:pane caller:capture",
 		"unknown sender, server unreachable":    "recipient:pane recipient:pane caller:capture",
 		"not a room member, server unreachable": "recipient:pane recipient:pane caller:capture",

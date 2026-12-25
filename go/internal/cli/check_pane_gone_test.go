@@ -225,10 +225,11 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 				issued = append(issued, spec.Args[3])
 				switch spec.Args[3] {
 				case "list-panes":
-					if !strings.Contains(strings.Join(spec.Args, " "), binding.PaneID) {
-						t.Fatalf("the listing was not scoped to %s: %v", binding.PaneID, spec.Args)
+					lists++
+					if scoped := slices.Contains(spec.Args, "-f") && strings.Contains(strings.Join(spec.Args, " "), binding.PaneID); scoped != (lists == 1) {
+						t.Fatalf("list %d is scoped to %s: %t: %v", lists, binding.PaneID, scoped, spec.Args)
 					}
-					if lists++; lists == 1 && tc.changed {
+					if lists == 1 && tc.changed {
 						// Another command changed the row while this one
 						// observed the server.
 						next, err := core.ValidateName("renamed")
@@ -277,10 +278,9 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 				publish(&out, &diagnostic, report, true)
 				t.Fatalf("check = %s%s, want %s %q exit %d", &out, &diagnostic, tc.code, tc.message, tc.status)
 			}
-			// Native's snapshot is one scoped list and, for a pane that is not
-			// listed, one read of the server (tmux/mod.rs observe_snapshot
-			// :550-571): nothing is listed twice.
-			wantIssued := []string{"list-panes", "display-message"}
+			// One scoped list and, for a pane that is not listed, the list
+			// without a filter that proves it (#9319) and one read of the server.
+			wantIssued := []string{"list-panes", "list-panes", "display-message"}
 			switch {
 			case tc.listed != nil:
 				wantIssued = nil
