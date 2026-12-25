@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/lockwait"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
@@ -86,6 +87,19 @@ func (n *Invites) confirmed(ctx context.Context, id string, key [32]byte) bool {
 	case <-wait.ready:
 		return true
 	}
+}
+
+// WhileIdle runs action only while no device waits for its words, and lets
+// none begin to wait meanwhile.
+func (n *Invites) WhileIdle(until time.Time, action func() (bool, error)) (bool, error) {
+	if !lockwait.Until(&n.mu, until) {
+		return false, nil
+	}
+	defer n.mu.Unlock()
+	if len(n.pending) > 0 {
+		return false, nil
+	}
+	return action()
 }
 
 // A descriptor is returned only on a POST carrying the one-time code.

@@ -2,14 +2,24 @@ package remotecmd
 
 import (
 	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"path/filepath"
+	"slices"
 	"sync/atomic"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/pairing"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -78,6 +88,89 @@ func (n *networkEntry) start(ctx context.Context, store *remotestore.Store, stop
 		return err
 	}
 	n.wait = n.door.Start(ctx, n.site, func() { stop.Store(true) })
+	return nil
+}
+
+// kept is the binding that a restart opens again: the port that was bound, and
+// paths that mean the same from any folder.
+func (n *networkEntry) kept() (door.NetworkBinding, error) {
+	b := n.binding
+	b.Listen, b.ChangeOrigin = n.door.Addr().String(), false
+	for _, path := range []*string{&b.Cert, &b.Key} {
+		if *path == "" {
+			continue
+		}
+		absolute, err := filepath.Abs(*path)
+		if err != nil {
+			return b, err
+		}
+		*path = absolute
+	}
+	return b, nil
+}
+
+// entryRecordBytes bounds the record of an entry.
+const entryRecordBytes = 2048
+
+// rememberEntry keeps the entry b in place of an earlier one. When b cannot be
+// kept, the earlier one goes too: its command would open something else.
+func rememberEntry(ctx context.Context, store *remotestore.Store, b door.NetworkBinding) error {
+	raw, err := json.Marshal(b)
+	if err == nil && rememberedEntry(string(raw)) == nil {
+		err = errors.New("the options of the network entry are too long to keep")
+	}
+	if err == nil {
+		err = store.RememberEntry(ctx, string(raw))
+	}
+	if err != nil {
+		return errors.Join(err, store.ForgetEntry(ctx))
+	}
+	return nil
+}
+
+// rememberedEntry reads the record of the last entry. A record that serve would
+// not take as its options, or that is too long, counts as none.
+func rememberedEntry(raw string) *door.NetworkBinding {
+	var b door.NetworkBinding
+	if raw == "" || len(raw) > entryRecordBytes || json.Unmarshal([]byte(raw), &b) != nil || b.Check() != nil {
+		return nil
+	}
+	return &b
+}
+
+// serveCommand is the whole command that opens the entry b again.
+func serveCommand(b door.NetworkBinding) string {
+	command := "tmt remote serve --background"
+	values := bindingFlags(&b)
+	for _, flag := range slices.Sorted(maps.Keys(values)) {
+		if v := *values[flag]; v != "" {
+			command += " " + flag + " " + clistyle.ShellWord(v)
+		}
+	}
+	return command
+}
+
+// reopenStep tells how to open the entry b, which is closed now. Nothing opens
+// one by itself after a stop, after Remote was turned off or after a reboot.
+func reopenStep(out io.Writer, b *door.NetworkBinding) error {
+	if b == nil {
+		return nil
+	}
+	_, err := fmt.Fprintln(out, "The network entry at "+b.PublicOrigin+" is closed. To open it again, stop Remote if it runs (tmt remote stop), then run:\n  "+serveCommand(*b))
+	if err != nil {
+		return err
+	}
+	return tailscaleOff(out, *b)
+}
+
+// openEntry is the network entry of the running Remote, or nil. It serves a
+// message only: whoever asks goes on without an answer.
+func openEntry(ctx context.Context, client control.Client) *door.NetworkBinding {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if s, err := client.RestartSnapshot(ctx); err == nil && s != nil && s.Network != nil && s.Network.Check() == nil {
+		return s.Network
+	}
 	return nil
 }
 

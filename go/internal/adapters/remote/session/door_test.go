@@ -416,7 +416,11 @@ func (d *ownerDoor) browserCookie() (string, string) {
 	}
 	prefix := CookieName + "="
 	parts := strings.Split(opened.Cookie, "; ")
-	if !strings.HasPrefix(parts[0], prefix) || !strings.HasSuffix(opened.Cookie, "; HttpOnly; SameSite=Strict") ||
+	attributes := "; HttpOnly; SameSite=Strict"
+	if remoteprotocol.NetworkOrigin(d.grant.Origin) {
+		attributes += "; Secure"
+	}
+	if !strings.HasPrefix(parts[0], prefix) || !strings.HasSuffix(opened.Cookie, attributes) ||
 		!strings.HasPrefix(parts[1], "Path=/r/") || !strings.HasSuffix(parts[1], "/x/") {
 		d.t.Fatalf("Set-Cookie = %q", opened.Cookie)
 	}

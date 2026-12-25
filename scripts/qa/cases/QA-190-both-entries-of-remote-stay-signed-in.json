@@ -1,0 +1,28 @@
+{
+  "id": "QA-190",
+  "title": "The TMT GUI on this computer and a paired device both go on while the network entry is open",
+  "area": "remote",
+  "severity": "high",
+  "origin": [
+    8762
+  ],
+  "start": [
+    "Remote runs with a network entry: `tmt remote serve --background` with `--listen`, `--public-origin`, `--tls proxy` and `--proxy-peers`.",
+    "One browser is paired on this computer, and one device on the network entry."
+  ],
+  "steps": [
+    "Open a session on each entry and leave both open for more than two seconds. Each entry cleans up old sessions once a second.",
+    "Ask something with a signed request in each of the two sessions.",
+    "Restart Remote, sign in again on both, and repeat."
+  ],
+  "expect": [
+    "Each request gets a signed answer, on both entries, also in the session that was open during the cleanup.",
+    "After the restart no session of the run before is accepted."
+  ],
+  "symptom": [
+    "The page on this computer or on the phone stops answering a moment after it opened, and works again only for a moment after a reload.",
+    "The door answers with a bare 404."
+  ],
+  "control": "The same request is answered in a session that is less than a second old.",
+  "automated_by": "TestExecutableServesTwoSeparateEntries in go/internal/remotecmd for the network entry, and the store test of the live session of the other window; no script yet, as a build for the QA has no tmt-remote"
+}

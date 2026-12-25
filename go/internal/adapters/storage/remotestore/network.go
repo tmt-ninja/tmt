@@ -64,6 +64,30 @@ func (s *Store) BindOrigin(ctx context.Context, origin string, change bool) erro
 	return err
 }
 
+// RememberEntry keeps how the network entry was opened last, so that a later
+// start can show the command. Nothing opens an entry from this record.
+func (s *Store) RememberEntry(ctx context.Context, binding string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO network_entry VALUES (1, ?1)
+		ON CONFLICT(singleton) DO UPDATE SET binding=excluded.binding`, binding)
+	return err
+}
+
+// ForgetEntry drops what RememberEntry kept.
+func (s *Store) ForgetEntry(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM network_entry")
+	return err
+}
+
+// RememberedEntry is what RememberEntry kept; empty is none.
+func (s *Store) RememberedEntry(ctx context.Context) (string, error) {
+	var binding string
+	err := s.db.QueryRowContext(ctx, "SELECT binding FROM network_entry").Scan(&binding)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return binding, err
+}
+
 type Invitation struct {
 	ID      string `json:"inviteId"`
 	Member  string `json:"memberId"`

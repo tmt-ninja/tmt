@@ -77,17 +77,15 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 		cfg.Pairing.CancelAutomatic(d.text("offerId"))
 		return row{"cancelled": true}, nil
 	case "restart-snapshot":
-		// An automatic restart does not carry the network options.
-		if cfg.Invites != nil {
-			return nil, invalid()
-		}
 		if cfg.Restart != nil && d.only("op") {
-			return row{"background": cfg.Restart.Background, "windowId": cfg.Pairing.WindowID(), "origin": cfg.Origin, "path": cfg.Prefix, "registrations": cfg.Restart.Registrations}, nil
+			v := row{"background": cfg.Restart.Background, "windowId": cfg.Pairing.WindowID(), "origin": cfg.Origin, "path": cfg.Prefix, "registrations": cfg.Restart.Registrations}
+			// A launcher that does not know the field stops nothing.
+			if cfg.Restart.Network.Listen != "" {
+				v["network"] = cfg.Restart.Network
+			}
+			return v, nil
 		}
 	case "restart-stop":
-		if cfg.Invites != nil {
-			return nil, invalid()
-		}
 		return s.restart(ctx, d)
 	case "diagnostics":
 		var ms uint64
@@ -150,7 +148,7 @@ func (s *Server) restart(ctx context.Context, d document) (any, error) {
 	defer cancel()
 	until, _ := ctx.Deadline()
 	stopped, err := cfg.Pairing.WhileIdle(until, func() (bool, error) {
-		return cfg.Sessions.WhileIdle(ctx, until, func() (bool, error) {
+		return s.whileSessionsIdle(ctx, until, func() (bool, error) {
 			if ctx.Err() != nil {
 				return false, nil
 			}
@@ -179,6 +177,23 @@ func (s *Server) restart(ctx context.Context, d document) (any, error) {
 		return nil, err
 	}
 	return row{"stopping": stopped}, nil
+}
+
+// whileSessionsIdle covers both entries: a device that waits for its words, or
+// a message in flight on either one, keeps this run.
+func (s *Server) whileSessionsIdle(ctx context.Context, until time.Time, action func() (bool, error)) (bool, error) {
+	if s.cfg.Invites == nil {
+		return s.cfg.Sessions.WhileIdle(ctx, until, action)
+	}
+	network := s.cfg.Restart.NetworkSessions
+	if network == nil {
+		return false, socketError("restart activity observation unavailable")
+	}
+	return s.cfg.Invites.WhileIdle(until, func() (bool, error) {
+		return s.cfg.Sessions.WhileIdle(ctx, until, func() (bool, error) {
+			return network.WhileIdle(ctx, until, action)
+		})
+	})
 }
 func (s *Server) approve(ctx context.Context, c net.Conn, r *bufio.Reader, d document) (any, error) {
 	a := s.cfg.Approval

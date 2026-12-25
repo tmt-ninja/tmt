@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/operations"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
@@ -17,19 +18,27 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
-func (c command) restartResult(outcome, reason string) error {
+func (c command) restartResult(outcome, reason string, network *door.NetworkBinding) error {
 	if c.json {
 		var why *string
 		if reason != "" {
 			why = &reason
 		}
-		return writeJSON(c.out, map[string]any{"outcome": outcome, "reason": why})
+		v := map[string]any{"outcome": outcome, "reason": why}
+		if network != nil {
+			v["networkOrigin"] = network.PublicOrigin
+		}
+		return writeJSON(c.out, v)
 	}
 	switch outcome {
 	case "not-running":
 		return nil
 	case "restarted":
-		return clistyle.WriteSuccess(c.out, c.terminal(), "Remote restarted in the background.")
+		message := "Remote restarted in the background."
+		if network != nil {
+			message += " Its network entry is open again at " + network.PublicOrigin + "."
+		}
+		return clistyle.WriteSuccess(c.out, c.terminal(), message)
 	default:
 		return clistyle.WriteWarning(c.out, c.terminal(), "Remote restart was not confirmed", "inspect tmt remote status before restarting manually")
 	}
@@ -60,12 +69,12 @@ func (c command) candidate(ctx context.Context, s *control.Snapshot, stop *atomi
 }
 
 func (c command) restart(ctx context.Context) error {
-	unknown := func() error { return c.restartResult("unconfirmed", "unknown") }
+	unknown := func() error { return c.restartResult("unconfirmed", "unknown", nil) }
 	s, err := c.client.RestartSnapshot(ctx)
 	if err != nil {
 		var e *remoteprotocol.Error
 		if errors.As(err, &e) && e.Code == "REMOTE_SERVE_OUTDATED" {
-			return c.restartResult("deferred", "legacy")
+			return c.restartResult("deferred", "legacy", nil)
 		}
 		return unknown()
 	}
@@ -73,17 +82,17 @@ func (c command) restart(ctx context.Context) error {
 		if _, _, err := remotestore.StoppedPort(ctx, c.root); err != nil {
 			return unknown()
 		}
-		return c.restartResult("not-running", "")
+		return c.restartResult("not-running", "", nil)
 	}
 	if !s.Background {
-		return c.restartResult("deferred", "foreground")
+		return c.restartResult("deferred", "foreground", nil)
 	}
 	var stop atomic.Bool
 	signals := extserve.RegisterSignals(&stop, true)
 	defer signals.Close()
 	port, err := c.candidate(ctx, s, &stop)
 	if err != nil || stop.Load() {
-		return c.restartResult("unconfirmed", "candidate")
+		return c.restartResult("unconfirmed", "candidate", nil)
 	}
 	stopping, err := c.client.RestartStop(ctx, s.WindowID)
 	if err != nil {
@@ -92,19 +101,24 @@ func (c command) restart(ctx context.Context) error {
 		return unknown()
 	}
 	if !stopping {
-		return c.restartResult("deferred", "busy")
+		return c.restartResult("deferred", "busy", nil)
 	}
 	deadline, cancel := context.WithTimeout(ctx, control.StopWait)
 	defer cancel()
 	if remotestore.ConfirmStop(deadline, c.root) != nil {
 		return unknown()
 	}
-	d, err := launchBackground(&port, &stop)
-	if err != nil {
-		return c.restartResult("unconfirmed", "startup")
+	// The entry of the run that ends here goes on; nothing else opens one.
+	var network door.NetworkBinding
+	if s.Network != nil {
+		network = *s.Network
 	}
-	if d.Address != s.Origin+s.Path || d.Window == s.WindowID {
+	d, err := launchBinding(&port, &stop, network)
+	if err != nil {
+		return c.restartResult("unconfirmed", "startup", nil)
+	}
+	if d.Address != s.Origin+s.Path || d.Window == s.WindowID || (d.NetworkAddress != "") != (s.Network != nil) {
 		return unknown()
 	}
-	return c.restartResult("restarted", "")
+	return c.restartResult("restarted", "", s.Network)
 }

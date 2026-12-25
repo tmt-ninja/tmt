@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import {
+  chromium,
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type Response,
+} from '@playwright/test';
 import { annotationInput, freePort, run } from './harness/ask.js';
 import { startDoor } from './harness/browser.js';
 import { textEnd } from './harness/structured-page.js';
@@ -27,14 +34,11 @@ const members = (world: AcceptanceWorld, ...args: string[]) =>
     unknown
   >;
 
-/** A browser on the other machine enrolls as the owner. With `confirm`, the owner compares the
- * four words on this machine. */
-async function enroll(
+/** A browser on the other machine, which reaches this one through the stand-in only. */
+async function elsewhere(
   world: AcceptanceWorld,
   proxy: { address: string; spki: string },
-  name: string,
-  confirm: boolean,
-): Promise<{ context: BrowserContext; memberId: string }> {
+): Promise<BrowserContext> {
   const browser = await chromium.launch({
     args: [
       `--host-resolver-rules=MAP ${NAME}:443 ${proxy.address}, MAP * ~NOTFOUND`,
@@ -42,6 +46,17 @@ async function enroll(
     ],
   });
   world.onDispose(() => browser.close());
+  return browser.newContext();
+}
+
+/** The browser enrolls as the owner. With `confirm`, the owner compares the four words on this
+ * machine. */
+async function enroll(
+  world: AcceptanceWorld,
+  context: BrowserContext,
+  name: string,
+  confirm: boolean,
+): Promise<string> {
   const invite = members(
     world,
     'invite',
@@ -50,7 +65,6 @@ async function enroll(
     'owner',
     ...(confirm ? ['--confirm'] : []),
   ) as { inviteId: string; memberId: string; url: string };
-  const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(invite.url);
   await page.getByLabel('Device name').fill(name);
@@ -79,7 +93,16 @@ async function enroll(
   if (confirm) await expect(page.getByRole('link', { name: 'Open Work' })).toBeVisible();
   else await expect(page.locator('#entry-link')).toBeHidden();
   await page.close();
-  return { context, memberId: invite.memberId };
+  return invite.memberId;
+}
+
+/** Remote signs its answer to a known key, also a refusal, which has no status of its own. */
+async function refusal(response: Response): Promise<string | undefined> {
+  const { payload } = (await response.json()) as { payload: string };
+  const answer = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
+    error?: { code: string };
+  };
+  return answer.error?.code;
 }
 
 /** The status of a request that carries the browser's own cookie. */
@@ -108,7 +131,8 @@ test('the owner works on a page from another machine, until the device is remove
       };
       const network = ['--listen', backend, '--public-origin', ORIGIN];
       network.push('--tls', 'proxy', '--proxy-peers', '127.0.0.1/32');
-      const door = await startDoor(world, await freePort(), network);
+      const port = await freePort();
+      let door = await startDoor(world, port, network);
       const prefix = new URL(door.address).pathname;
 
       const colab = (...args: string[]) =>
@@ -134,7 +158,8 @@ test('the owner works on a page from another machine, until the device is remove
           .base;
 
       // The owner's own browser, whose key was compared here, reads and edits the page.
-      const { context, memberId } = await enroll(world, proxy, 'Laptop', true);
+      const context = await elsewhere(world, proxy);
+      const memberId = await enroll(world, context, 'Laptop', true);
       const page = await context.newPage();
       await page.goto(`${ORIGIN}${created.path}`);
       const block = page.locator(`[data-block-id="${paragraph}"]`);
@@ -160,12 +185,36 @@ test('the owner works on a page from another machine, until the device is remove
       expect(await status(page, `${mount}api/pages`)).toBe(200);
       for (const route of ['api/management', 'api/storage', 'api/work-activity'])
         expect(await status(page, `${mount}${route}`, 'POST'), route).toBe(403);
-      for (const route of ['/', '/remote/', '/settings', '/digest', `${prefix}/x/-/limits`])
+      for (const route of ['/remote/', '/settings', '/digest', `${prefix}/x/-/limits`])
         expect(await status(page, route), route).toBe(404);
 
+      // The bare address leads to Colab, and the page's shell knows this machine's name.
+      const typed = await context.newPage();
+      await typed.goto(ORIGIN);
+      expect(new URL(typed.url()).pathname).toBe('/colab/');
+      await typed.close();
+      expect(
+        await page.evaluate(
+          async (url) =>
+            ((await (await fetch(url)).json()) as { machineName?: string }).machineName,
+          `${prefix}/x/-/shell`,
+        ),
+      ).toBe('desk');
+
+      // Remote starts again at the same address, and a reload signs in by itself. The paragraph
+      // now also shows the number of its comment, so its name tells the text.
+      const edited = 'paragraph: Ship it. Today.';
+      await door.colab.stop();
+      await door.remote.stop();
+      door = await startDoor(world, port, network);
+      await page.reload();
+      await expect(block).toHaveAccessibleName(edited, { timeout: 30_000 });
+      await expect(page.getByRole('img', { name: 'A dot' })).toHaveJSProperty('naturalWidth', 1);
+
       // An owner browser that nobody confirmed here gets nothing of Colab.
-      const unconfirmed = await enroll(world, proxy, 'Tablet', false);
-      const other = await unconfirmed.context.newPage();
+      const tablet = await elsewhere(world, proxy);
+      await enroll(world, tablet, 'Tablet', false);
+      const other = await tablet.newPage();
       await other.goto(`${ORIGIN}${created.path}`);
       await expect.poll(() => status(other, `${prefix}/x/-/shell`)).toBe(200);
       expect(await status(other, `${mount}api/pages`)).toBe(404);
@@ -192,6 +241,36 @@ test('the owner works on a page from another machine, until the device is remove
       await page.reload();
       await expect(page.locator('[data-block-id]')).toHaveCount(0);
       expect(stored()).toBe('Ship it. Today.');
+
+      // The owner works on with a new key in another browser. After one more start of Remote the
+      // old key, which is still in the first browser, signs in no more.
+      const fresh = await elsewhere(world, proxy);
+      await enroll(world, fresh, 'New laptop', true);
+      await door.colab.stop();
+      await door.remote.stop();
+      await startDoor(world, port, network);
+      const signIn = page.waitForResponse((response) =>
+        response.url().endsWith(`${prefix}/append`),
+      );
+      await page.goto(`${ORIGIN}${created.path}`);
+      expect(await refusal(await signIn)).toBe('REMOTE_DEVICE_REVOKED');
+      expect(await status(page, `${mount}api/pages`)).toBe(404);
+      await expect(page.locator('[data-block-id]')).toHaveCount(0);
+      const renewedPage = await fresh.newPage();
+      await renewedPage.goto(`${ORIGIN}${created.path}`);
+      await expect(renewedPage.locator(`[data-block-id="${paragraph}"]`)).toHaveAccessibleName(
+        edited,
+        { timeout: 30_000 },
+      );
+
+      // A new invitation is how a browser gets a new key. The removed one stays without access.
+      const again = await enroll(world, context, 'Laptop again', true);
+      await page.goto(`${ORIGIN}${created.path}`);
+      await expect(block).toHaveAccessibleName(edited, { timeout: 30_000 });
+      const renewed = members(world, 'machines', again) as { machines: { clientId: string }[] };
+      expect(renewed.machines.map((machine) => machine.clientId)).not.toContain(
+        machines[0]!.clientId,
+      );
     },
     undefined,
     { networkColab: true },

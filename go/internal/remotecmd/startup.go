@@ -34,7 +34,8 @@ func parseServe(args []string) (serveOptions, error) {
 	values := bindingFlags(b)
 	for flag, p := range values {
 		// A worker gets the whole binding from its launcher. Its environment is that
-		// of any command that starts Remote, and only serve may open the network entry.
+		// of any command that starts Remote, and only serve may open the network entry;
+		// a restart passes on the one that is open.
 		if slices.Contains(args, "--worker") {
 			break
 		}
@@ -130,6 +131,19 @@ type descriptor struct {
 	Window  string `json:"windowId"`
 	// NetworkAddress is the second entry's address, when one is open.
 	NetworkAddress string `json:"networkAddress,omitzero"`
+	// LastEntry is the network entry of an earlier run that this one did not
+	// open. Only a worker tells it, and only to its launcher.
+	LastEntry *door.NetworkBinding `json:"lastEntry,omitzero"`
+}
+
+// withLastEntry adds the last entry if the whole record still fits. It is a
+// reminder for a person, and no start fails because of it.
+func (d descriptor) withLastEntry(b *door.NetworkBinding) descriptor {
+	with := d
+	if with.LastEntry = b; handshake.ReadyFits(with) {
+		return with
+	}
+	return d
 }
 
 func validateReady(raw legacy.RawMessage) (legacy.RawMessage, *extserve.StartupError) {
@@ -209,14 +223,15 @@ func serve(opts serveOptions, out, stderr *os.File) error {
 	if err != nil {
 		return err
 	}
-	if err := publish(out, d, opts.json, true); err != nil {
+	if err := publish(out, d, opts, true); err != nil {
 		return extserve.NewStartupError("REMOTE_READY_OUTPUT", "Remote readiness output was not completed; startup may have succeeded.").WithHint(startupHint)
 	}
 	return nil
 }
 
-func publish(out *os.File, d descriptor, asJSON, detached bool) error {
-	if asJSON {
+func publish(out *os.File, d descriptor, opts serveOptions, detached bool) error {
+	if opts.json {
+		d.LastEntry = nil
 		return writeJSON(out, d)
 	}
 	if err := clistyle.WriteWarning(out, clistyle.OutputTerminal(out, false, nil), "Door ready; pair a device with tmt remote pair", ""); err != nil {
@@ -230,6 +245,12 @@ func publish(out *os.File, d descriptor, asJSON, detached bool) error {
 		if _, err := fmt.Fprintln(out, "Network entry ready at", d.NetworkAddress); err != nil {
 			return err
 		}
+		if err := tailscaleSteps(out, opts.network); err != nil {
+			return err
+		}
+	}
+	if err := reopenStep(out, d.LastEntry); err != nil {
+		return err
 	}
 	if detached {
 		_, err := fmt.Fprintln(out, "Manage this door: tmt remote status; tmt remote stop")
@@ -279,7 +300,8 @@ func (c command) ensureServing(ctx context.Context) error {
 	var stop atomic.Bool
 	signals := extserve.RegisterSignals(&stop, true)
 	defer signals.Close()
-	if _, err := launchBackground(nil, &stop); err != nil {
+	d, err := launchBinding(nil, &stop, door.NetworkBinding{})
+	if err != nil {
 		// Another command may have started it meanwhile.
 		if conn, again := c.client.Connect(ctx); again == nil {
 			return conn.Close()
@@ -289,8 +311,10 @@ func (c command) ensureServing(ctx context.Context) error {
 	if c.json {
 		return nil
 	}
-	_, err = fmt.Fprintln(c.stderr, "Started Remote in the background. To stop it, run tmt remote stop.")
-	return err
+	if _, err = fmt.Fprintln(c.stderr, "Started Remote in the background. To stop it, run tmt remote stop."); err != nil {
+		return err
+	}
+	return reopenStep(c.stderr, d.LastEntry)
 }
 
 func refusalCode(err error) string {
@@ -301,9 +325,6 @@ func refusalCode(err error) string {
 	return ""
 }
 
-func launchBackground(port *uint16, stop *atomic.Bool) (descriptor, error) {
-	return launchBinding(port, stop, door.NetworkBinding{})
-}
 func bindingFlags(b *door.NetworkBinding) map[string]*string {
 	return map[string]*string{"--listen": &b.Listen, "--public-origin": &b.PublicOrigin, "--tls": &b.TLS, "--tls-cert": &b.Cert, "--tls-key": &b.Key, "--proxy-peers": &b.ProxyPeers}
 }

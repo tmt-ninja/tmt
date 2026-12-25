@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
@@ -209,6 +210,8 @@ type Snapshot struct {
 	Origin        string         `json:"origin"`
 	Path          string         `json:"path"`
 	Registrations jsontext.Value `json:"registrations"`
+	// Network is the open network entry of this run; nil is none.
+	Network *door.NetworkBinding `json:"network,omitzero"`
 }
 
 func (c Client) RestartSnapshot(ctx context.Context) (*Snapshot, error) {
@@ -217,10 +220,18 @@ func (c Client) RestartSnapshot(ctx context.Context) (*Snapshot, error) {
 		return nil, err
 	}
 	flag := string(d["background"])
-	if len(d) != 5 || flag != "true" && flag != "false" || !validAddress(d) || !remoteprotocol.CoreID(d.text("windowId")) || d["registrations"].Kind() != '[' {
+	var network *door.NetworkBinding
+	expected := 5
+	if raw, open := d["network"]; open {
+		expected++
+		if json.Unmarshal(raw, &network, json.RejectUnknownMembers(true)) != nil || network == nil || network.Listen == "" || !remoteprotocol.NetworkOrigin(network.PublicOrigin) {
+			return nil, socketError("invalid restart snapshot")
+		}
+	}
+	if len(d) != expected || flag != "true" && flag != "false" || !validAddress(d) || !remoteprotocol.CoreID(d.text("windowId")) || d["registrations"].Kind() != '[' {
 		return nil, socketError("invalid restart snapshot")
 	}
-	return &Snapshot{flag == "true", d.text("windowId"), d.text("origin"), d.text("path"), d["registrations"]}, nil
+	return &Snapshot{flag == "true", d.text("windowId"), d.text("origin"), d.text("path"), d["registrations"], network}, nil
 }
 func (c Client) RestartStop(ctx context.Context, id string) (bool, error) {
 	var d document

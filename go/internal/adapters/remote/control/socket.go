@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/operations"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/pairing"
@@ -44,6 +45,11 @@ type objectView interface {
 type RestartView struct {
 	Background    bool
 	Registrations []map[string]any
+	// Network is the open network entry; the zero value is none. It holds
+	// paths of a certificate and a key, never their content.
+	Network door.NetworkBinding
+	// NetworkSessions are the sessions of that entry.
+	NetworkSessions *session.Sessions
 }
 type Config struct {
 	Origin, Prefix string

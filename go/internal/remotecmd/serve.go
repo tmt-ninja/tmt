@@ -101,6 +101,9 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				return err
 			}
 			defer listener.Close()
+			if err := store.ForgetSessions(ctx); err != nil {
+				return err
+			}
 			var network *networkEntry
 			if opts.network.Listen != "" {
 				if network, err = openNetworkEntry(admission, opts.network, root, store, machine, key, limit); err != nil {
@@ -166,11 +169,22 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			if stop.Load() {
 				return &handshake.Cancelled
 			}
+			restart := &control.RestartView{Background: h != nil, Registrations: mount.Registrations()}
+			var lastEntry *door.NetworkBinding
+			if network != nil {
+				if restart.Network, err = network.kept(); err != nil {
+					return err
+				}
+				restart.NetworkSessions = network.sessions
+			} else if raw, err := store.RememberedEntry(ctx); err == nil {
+				// The record serves a message only and never ends a start.
+				lastEntry = rememberedEntry(raw)
+			}
 			server, err := control.Bind(store, control.Config{
 				Origin: origin, Prefix: prefix, Invites: invites, Pairing: pair, Sessions: sessions,
 				Devices: devices, Approval: approval, Stop: stop, Objects: hub,
 				Diagnostics: site.Diagnostics.Snapshot, ValidTarget: door.ValidOpen,
-				Restart: &control.RestartView{Background: h != nil, Registrations: mount.Registrations()},
+				Restart: restart,
 			})
 			if err != nil {
 				return err
@@ -197,15 +211,19 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 					if err := network.start(ctx, store, stop); err != nil {
 						return err
 					}
+					if err := rememberEntry(ctx, store, restart.Network); err != nil {
+						warn("after a stop, Remote cannot tell how this network entry was opened: keep the command that you ran")
+					}
 					ready.NetworkAddress = network.door.Origin + prefix
 				}
 				if h != nil {
-					if err := h.Ready(ready); err != nil {
+					if err := h.Ready(ready.withLastEntry(lastEntry)); err != nil {
 						return err
 					}
 					return nil
 				}
-				return publish(out, ready, opts.json, false)
+				ready.LastEntry = lastEntry
+				return publish(out, ready, opts, false)
 			})
 		})
 	})
