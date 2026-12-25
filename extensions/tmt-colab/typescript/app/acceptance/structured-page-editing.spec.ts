@@ -1,3 +1,4 @@
+import { heldSends } from './harness/held-sends.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1341,6 +1342,7 @@ test('one press asks once about leaving while text is not stored (#9068)', async
       ).blockIds[0]!;
     const paragraph = add(plan.pageId, 'Plan');
     const other = add(notes.pageId, 'Notes');
+    const sends = await heldSends(browser.context);
     const page = await browser.context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
     const address = new URL(plan.path, `${door.address}/`);
@@ -1349,7 +1351,7 @@ test('one press asks once about leaving while text is not stored (#9068)', async
     const tab = (id: string) => page.locator(`[data-document-tab="${id}"]`);
     const block = page.locator(`[data-block-id="${paragraph}"]`);
     await expect(tab(notes.pageId)).toBeVisible();
-    // The text cannot be stored before the test lets it.
+    // The text cannot be stored before the test lets it, and the page does not get it either (#9344).
     await page.evaluate(() => {
       const locks = navigator.locks;
       const request = locks.request.bind(locks);
@@ -1371,9 +1373,12 @@ test('one press asks once about leaving while text is not stored (#9068)', async
     page.on('dialog', async (dialog) => {
       asked.push(dialog.message());
       await (answer === 'stay' ? dialog.dismiss() : dialog.accept());
+      // The other page needs the line.
+      if (answer === 'leave') sends.release();
     });
     await block.click();
     await block.locator('[contenteditable="true"]').press(textEnd);
+    sends.hold();
     await page.keyboard.type(' Friday');
 
     // Another order of the tabs leaves no page, so nothing is asked.

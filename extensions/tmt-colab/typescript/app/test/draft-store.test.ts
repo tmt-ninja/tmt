@@ -984,6 +984,67 @@ it('does not recover a resolved block draft when its local write was in flight',
   expect(await store.load('page')).toEqual([]);
 });
 
+it('calls landed text safe while a slow store still works on it (#9344)', async () => {
+  const { blockDraftStore, BlockDraftSession } = await import('../src/block-drafts.js');
+  const store = blockDraftStore('space', 'device');
+  const saves: (() => void)[] = [];
+  let removed!: () => void;
+  const removing = new Promise<void>((resolve) => (removed = resolve));
+  const session = new BlockDraftSession(
+    {
+      ...store,
+      save: async (page, draft) => {
+        await new Promise<void>((resolve) => saves.push(resolve));
+        return store.save(page, draft);
+      },
+      settle: async (...given) => {
+        await removing;
+        return store.settle(...given);
+      },
+    },
+    'page',
+  );
+  session.remember('block-1', undefined, 'Plan', 'Plan F');
+  session.remember('block-1', undefined, 'Plan', 'Plan Friday');
+  expect(session.unsafe()).toBe(true);
+  // The page takes the text before the store has saved its first letter.
+  const admitted = session.admitted(session.matching('block-1', undefined, 'Plan Friday')!);
+  expect(session.unsafe()).toBe(false);
+  saves[0]!();
+  expect(await session.waitForStorage()).toBe(true);
+  // Newer text is not landed.
+  session.remember('block-1', undefined, 'Plan Friday', 'Plan Friday noon');
+  expect(session.unsafe()).toBe(true);
+  await expect.poll(() => saves.length).toBe(2);
+  saves[1]!();
+  expect(await session.waitForStorage()).toBe(true);
+  removed();
+  await admitted;
+});
+
+it('waits for a block draft whose save begins during the wait (#9344)', async () => {
+  const { blockDraftStore, BlockDraftSession } = await import('../src/block-drafts.js');
+  const store = blockDraftStore('space', 'device');
+  const saves: (() => void)[] = [];
+  const session = new BlockDraftSession(
+    {
+      ...store,
+      save: async (page, draft) => {
+        await new Promise<void>((resolve) => saves.push(resolve));
+        return store.save(page, draft);
+      },
+    },
+    'page',
+  );
+  session.remember('block-1', undefined, 'Plan', 'Plan Friday');
+  const waited = session.waitForStorage();
+  session.remember('block-2', undefined, '', 'Call');
+  saves[0]!();
+  await expect.poll(() => session.durable.size).toBe(1);
+  saves[1]!();
+  expect(await waited).toBe(true);
+});
+
 it('drops a landed block draft at once while a newer one for the block is still being saved (#6749)', async () => {
   // A split's text lands just after the join that follows it was typed: until the join's draft is
   // saved, a reload must not find the split's half and offer it back.

@@ -1166,8 +1166,9 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** high
 - **Steps:**
-  1. Open two pages as tabs, on a busy computer or with full browser storage. Type in the first page and
-     press the other tab at once with the mouse. If the page asks about leaving, choose Cancel.
+  1. Open two pages as tabs, on a busy computer with full browser storage and a slow connection.
+     Type in the first page and press the other tab at once with the mouse. If the page asks about
+     leaving, choose Cancel.
   2. Repeat with Close, Back, a link in the page and "+". Then repeat step 1 and choose OK.
   3. Type again and at once drag the open tab to another place.
   4. While the text is being stored, drag another tab, then repeat with a double click (QA-074).
@@ -1200,14 +1201,18 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** low
 - **Steps:**
-  1. Open A, B and C in order in the built app. Type in A and delay completion of the draft write.
+  1. Open A, B and C in order in the built app. Type in A and delay completion of the draft write
+     and of the page's own save.
   2. Drag B past C. Let the write finish and press Back once.
   3. Start again, double-click B during the write, let it finish and press Back once.
   4. Repeat step 3 choosing B then C. Record each tab’s position and size from the drop or last
      press through the first live frames of the chosen page.
+  5. Make every write of the browser's store take 150 ms. Type a word in A and at once press B.
+     Go back and repeat it a few times.
 - **Expected:** The drop leaves A, C, B with B selected. The double click visits B once. Choosing
   B then C visits only C. Each time the router and browser add one entry, Back returns to A with
-  the typed words, and every tab keeps its position and size (0 px change).
+  the typed words, and every tab keeps its position and size (0 px change). In step 5 no question
+  comes, and every word is there.
 
 ## Page store and backup
 
