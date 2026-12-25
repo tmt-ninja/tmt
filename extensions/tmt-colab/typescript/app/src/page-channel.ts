@@ -13,7 +13,7 @@ import { type BlockEntry, type RichText } from './blocks.js';
 import {
   admitPage,
   applyChange,
-  applyText,
+  over,
   projectionOf,
   rebase,
   type AppliedChange,
@@ -150,6 +150,11 @@ export interface PageLine {
   lost(): void;
 }
 
+/** So many changes of texts are kept, to find what a new text was made from. */
+const TEXTS_KEPT = 64;
+/** A change takes 256 parts. One with more texts than this goes out as a batch of whole ones. */
+const EXACT_TEXTS = 32;
+
 /** How long the answer to a change may take, as for a save. A change in parts starts it again with
  * each of them. */
 const ANSWER_MS = 30_000;
@@ -245,6 +250,8 @@ export class PageChannel implements OrderedTexts {
   #over?: { page: PageContent; signed: Projection['blocks']; view: Partial<PageView> };
   /** The blocks that left while this tab looked on. */
   #gone: Record<string, BlockEntry> = {};
+  /** The latest changes of blocks' texts, each with the text before it. */
+  #texts: { id: string; from: string; change: Delta; own: boolean; first: boolean }[] = [];
   #known?: { page: PageContent; blocks: Record<string, BlockEntry> };
   /** The page's blocks and those that left: they are not on the page, but undo and what was said
    * about them still need to know them. */
@@ -432,6 +439,7 @@ export class PageChannel implements OrderedTexts {
     if (joined.page) {
       const before = this.#forgotten ? undefined : this.#page;
       this.#page = admitPage(joined.page);
+      this.#texts = [];
       this.#revision = joined.revision as number;
       this.#forgotten = false;
       if (this.#watched && this.text(this.#watched.id) !== undefined)
@@ -454,9 +462,8 @@ export class PageChannel implements OrderedTexts {
     this.#online();
   }
 
-  /** Moves a change to a page that came whole. A place in a text is known by the text around it
-   * then, so a typed text in it goes out as a whole one, which the serve merges, and a mark moves
-   * with what changed. Nobody else knows a block that waits here to be `made`. */
+  /** Moves a change to a page that came whole: what differs between the two texts of a block moves
+   * what changes or marks it. Nobody else knows a block that waits here to be `made`. */
   #replace(waiting: Waiting, before: PageContent, made: Set<string>): boolean {
     const own = new Set(made);
     for (const { edit } of waiting.ops)
@@ -470,10 +477,7 @@ export class PageChannel implements OrderedTexts {
       if (own.has(id)) continue;
       if (was === undefined || now === undefined || ops.some((op) => op.id === id && op.cell))
         return false;
-      const moved = rebase(ops, { id, text: typedChange(was, now) }, false).ops;
-      ops = ops.map((op, at) =>
-        op.id !== id ? op : op.text ? wholeText(id, was, applyText(was, op.text)) : moved[at]!,
-      );
+      ({ ops } = rebase(ops, { id, text: typedChange(was, now) }, false));
     }
     waiting.ops = ops;
     for (const id of own) made.add(id);
@@ -487,9 +491,15 @@ export class PageChannel implements OrderedTexts {
     for (const { id, gone } of change.ops)
       if (gone && this.#page.blocks[id])
         this.#gone[id] = { ...this.#page.blocks[id], deleted: Date.now() };
+    const first = !own && this.#writer < (change.writer ?? '');
+    for (const op of change.ops) {
+      const [from, moved] = [this.text(op.id), op.text ?? op.moves?.['']];
+      if (from !== undefined && moved && !op.cell && !op.hidden)
+        this.#texts.push({ id: op.id, from, change: moved, own, first });
+    }
+    this.#texts = this.#texts.slice(-TEXTS_KEPT);
     this.#page = applyChange(this.#page, change);
     this.#revision = change.revision;
-    const first = !own && this.#writer < (change.writer ?? '');
     for (const waiting of [this.#sent, ...this.#queue])
       if (waiting && waiting !== sent)
         for (const op of change.ops) ({ ops: waiting.ops } = rebase(waiting.ops, op, first));
@@ -619,6 +629,24 @@ export class PageChannel implements OrderedTexts {
     return size > most ? { size, most, page: true } : undefined;
   }
 
+  /** A new text as a change of the page's text by now, so that what it takes out leaves also where
+   * others type in it: Enter puts those letters in a new block, and they would be there twice
+   * (#9260). Nothing if the text it was made from is not known here: the serve then merges it. */
+  #exact(op: BlockOp): PageOp | undefined {
+    if (op.op !== 'text' || !('set' in op) || op.base === undefined) return undefined;
+    const { id, base, set } = op;
+    const change = typedChange(base, set);
+    if (this.text(id) === base) return { id, text: change };
+    const since = this.#texts.filter((one) => one.id === id);
+    const at = since.findLastIndex(({ from }) => from === base);
+    // One of this tab's own can be this very change, which counts once.
+    if (at < 0 || since.slice(at).some(({ own }) => own)) return undefined;
+    return {
+      id,
+      text: since.slice(at).reduce((moved, one) => over(moved, one.change, one.first), change),
+    };
+  }
+
   /** Makes one change. It resolves once the page shows it. */
   change(ops: readonly BlockOp[]): Promise<void> {
     const typed: TypedChange[] = [];
@@ -630,8 +658,23 @@ export class PageChannel implements OrderedTexts {
         ? typedIn
         : this.#watched?.watcher.sending(op);
     };
-    for (const batch of parts(ops, (op) => knownOf(op) !== undefined)) {
+    const texts = ops.flatMap((op) => (op.op === 'text' && 'set' in op ? [op] : []));
+    const exact = new Map(
+      // Each is a part of its own, and a second one of a block is made from the first.
+      texts.length <= EXACT_TEXTS && new Set(texts.map(({ id }) => id)).size === texts.length
+        ? texts.flatMap((op): [BlockOp, PageOp][] => {
+            const made = knownOf(op) ? undefined : this.#exact(op);
+            return made ? [[op, made]] : [];
+          })
+        : [],
+    );
+    for (const batch of parts(ops, (op) => exact.has(op) || knownOf(op) !== undefined)) {
       const op = batch[0]!;
+      const made = exact.get(op);
+      if (made) {
+        list.push(made);
+        continue;
+      }
       const known = knownOf(op);
       const text = op.op === 'text' ? op : undefined;
       if (known && text) {

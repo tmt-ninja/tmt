@@ -1154,3 +1154,23 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** the same test, with 300 comments from a second device of the owner, and
   `TestAWriteToAFullPageMakesRoomAndGoesOn` for a page that was already full.
 - **Origin:** #8976
+
+### QA-082 Press Enter in a paragraph while another person types in it
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open one page in two paired browsers, with a paragraph of one long sentence.
+  2. In the second browser put the caret near the end of the sentence and type without a pause.
+  3. In the first browser press Enter in the middle of the sentence, ten times, each time in the
+     paragraph where the other person types.
+  4. Stop typing, wait two seconds, and read the page in both browsers and with
+     `tmt colab block ls PAGE --json`.
+- **Expected:** Every word is on the page once, and all three show the same. A letter typed in the
+  moment of an Enter may stay in the paragraph before it.
+- **Reproduce:** On a version without the fix, the part after the caret sometimes stays in the old
+  paragraph and is in the new one too. The first test below does it each time.
+- **Verify:** 3 rounds out of 3.
+- **Automated by:** "Enter moves the rest of a paragraph once while another person types in it" and
+  "random typing in two browsers loses and doubles nothing" in `acceptance/page-store.spec.ts`.
+- **Origin:** #9260
