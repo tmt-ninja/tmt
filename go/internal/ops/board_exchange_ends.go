@@ -150,7 +150,10 @@ func (s *convSession) answersLate(paint *convPaint, page *timelinePage, answer t
 		case own && paint.answers[entry.input.request].entry == answer.id:
 			mine, apart = append(mine, entry.input), apart || between
 			between = false
-		case len(mine) > 0 && !paint.left[entry.id] && (entry.batch == nil || !sameOptional(entry.batch, answer.batch)):
+		case len(mine) == 0 || paint.left[entry.id]:
+		case own || entry.kind == timelineReply:
+			between = true // another exchange, also of the same turn
+		case entry.batch == nil || !sameOptional(entry.batch, answer.batch):
 			between = true
 		}
 	}

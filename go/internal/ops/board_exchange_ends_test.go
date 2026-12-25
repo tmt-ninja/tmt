@@ -191,6 +191,26 @@ func TestAnswerNamesItsMessageOnlyWhenTheyStandApart(t *testing.T) {
 	f.shows("answers 2 of yours, first Sat\u00a010-10\u00a002:40", true)
 }
 
+// Messages that one turn takes together and answers one by one stand apart
+// from their answers too.
+func TestEachReplyOfOneTurnNamesItsMessage(t *testing.T) {
+	f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+	f.shown(func() {
+		for _, request := range []string{"a", "b"} {
+			f.sends(request, "please "+request)
+			f.replaceLast(taken(f.entries[len(f.entries)-1].(*Object), "one", stateAnswered))
+		}
+		for _, request := range []string{"a", "b"} {
+			f.entries = append(f.entries, Obj("entryId", "reply-"+request, "inputBatchId", "one", "kind", "reply", "requestId", request,
+				"text", "the answer-"+request, "availability", "retained", "truncated", false, "originalBytes", Num(12),
+				"acknowledgements", []any{}, "acknowledgementsTruncated", false))
+		}
+	})
+	for _, request := range []string{"a", "b"} {
+		f.shows(`answers yours of 02:40 "please `+request+`"`, true)
+	}
+}
+
 func (f *chatFilm) shown(do func()) { f.t.Helper(); do(); f.tell(); f.draw() }
 
 func (f *chatFilm) sendsTaken(request, batch string) {
