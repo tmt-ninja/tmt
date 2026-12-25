@@ -7771,8 +7771,10 @@ for (const width of [1440, 390])
       const card = host.locator('[data-block-id="' + QUESTION + '"]');
       const image = card.getByRole('radio', { name: '圖片' });
       await image.check();
-      if (loadingCaptures)
+      if (loadingCaptures) {
+        await page.mouse.move(0, 0);
         await card.screenshot({ path: `${loadingCaptures}/question-${width}-${theme}.png` });
+      }
       await card.getByRole('button', { name: 'Discuss Mockup' }).click();
       const input = card
         .locator('.question-discuss-panel')
@@ -7782,6 +7784,10 @@ for (const width of [1440, 390])
       await expect(input).toBeHidden();
       const expand = card.getByRole('button', { name: 'Expand 先做哪個區塊？' });
       await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      if (loadingCaptures) {
+        await page.mouse.move(0, 0);
+        await card.screenshot({ path: `${loadingCaptures}/question-folded-${width}-${theme}.png` });
+      }
       await card.focus();
       await page.keyboard.press('Enter');
       await expect(expand).toBeFocused();
