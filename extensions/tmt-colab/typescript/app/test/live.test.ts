@@ -415,6 +415,41 @@ it('a save that ends after the page was opened again ends in the order of the pa
   }
 });
 
+it('a change made while the tab joins its page waits, and goes by the page store (#9376)', async () => {
+  connections.length = 0;
+  saves.blocks.mockReset();
+  const texts = new PageChannel();
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
+    { deviceId: 'device' } as Registration,
+    {
+      pageId: '10000000-0000-4000-8000-000000000001',
+      epoch: '1',
+      sharing: 'private',
+    } as PageInfo,
+    undefined,
+    null,
+    undefined,
+    { texts, last: {} },
+  );
+  try {
+    await live.snapshot();
+    let joined = () => {};
+    vi.spyOn(texts, 'joined').mockReturnValue(new Promise((resolve) => (joined = resolve)));
+    const change = vi.spyOn(texts, 'change').mockResolvedValue();
+    const saving = live.blocks([]);
+    vi.spyOn(texts, 'page', 'get').mockReturnValue({ html: '', meta: {}, blocks: {} } as never);
+    expect(change).not.toHaveBeenCalled();
+    joined();
+    await saving;
+    expect(change).toHaveBeenCalledOnce();
+    expect(saves.blocks).not.toHaveBeenCalled();
+  } finally {
+    live.close();
+  }
+});
+
 it.each(['position pruned', 'revoked during recovery'] as const)(
   'drops the saved fold and fences recovery when %s',
   async (scenario) => {

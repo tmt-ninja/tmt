@@ -122,7 +122,10 @@ const siblingsIn = (map: ReadonlyMap<string, BlockRecord>, parent: string): Bloc
 function placeAfter(siblings: readonly BlockRecord[], parent: string, after: string | null) {
   const at = after === null ? 0 : siblings.findIndex((b) => b.id === after) + 1;
   if (after !== null && at === 0) throw new Error(`${after} is not in ${parent}`);
-  return { at, pos: posBetween(siblings[at - 1]?.pos, siblings[at]?.pos) };
+  const from = siblings[at - 1]?.pos;
+  // Two writers can give two blocks one position: the new one goes after both, as on the serve.
+  const next = siblings.slice(at).find(({ pos }) => from === undefined || pos > from);
+  return { at, pos: posBetween(from, next?.pos) };
 }
 
 /** A row op on `map`: a row lands after `after` among the table's rows (last when left out), and a

@@ -101,6 +101,12 @@ it('puts a block or a row after one that is deleted, where the serve puts it (#9
   const moved = apply(page, [{ op: 'move', id: 'a', parent: PAGE_PARENT, after: 'b' }]);
   expect(moved.find(({ id }) => id === 'a')!.pos > 'B').toBe(true);
   expect(() => apply(page, [{ ...line, after: 'x', text: '' }])).toThrow('is not in');
+  const twins = [block('a', 'A'), block('b', 'A', PAGE_PARENT, gone), block('c', 'C')];
+  const between = apply(twins, [
+    { ...line, after: 'a', text: '' },
+    { ...line, id: 'last', after: 'new', text: '' },
+  ]);
+  expect(ids(new BlockTree(between).flat())).toEqual(['a', 'new', 'last', 'c']);
   const table = [
     block('t', 'A', PAGE_PARENT, { type: 'table', props: { columns: [{ id: 'k', name: 'K' }] } }),
     block('r1', 'A', 't', { type: 'row', ...gone }),

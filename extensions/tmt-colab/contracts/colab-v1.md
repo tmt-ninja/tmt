@@ -2197,7 +2197,7 @@ each. A tab ends the connection on a change that does not follow the last one, a
 - **The connection ends:** the tab keeps the page and the change on its way. Back again, `last` says
   whether that was stored, and if not it goes out again from the revision the tab has by then.
   Until it has joined again the tab goes on showing what it had, so signed and typed content change
-  together. A change without an answer for 30 seconds ends the connection.
+  together. What the tab changes while it joins, also for the first time, waits for `page-joined`. A change without an answer for 30 seconds ends the connection.
 - **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
   was typed and is not in it is merged once, as a [block's text](#structured-pages-6004) is.
   A change of blocks that was not stored, such as a paste, goes out again then, and a text changed with it

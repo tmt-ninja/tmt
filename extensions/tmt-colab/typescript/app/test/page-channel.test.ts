@@ -362,6 +362,26 @@ describe('a page of the page store in a tab', () => {
     expect(owner.page.blocks[ID]!.text!.s).toBe('one!');
   });
 
+  it('says when a tab has joined, or that it cannot any more', async () => {
+    const [a] = await open(new Owner('one'), 1);
+    await a!.channel.joined();
+    for (const ends of [
+      () => {
+        while (a!.step(true) || a!.step(false));
+      },
+      () => a!.drop(),
+    ]) {
+      a!.drop();
+      a!.connect();
+      let there = false;
+      const joined = a!.channel.joined().then(() => (there = true));
+      await turn();
+      expect(there).toBe(false);
+      ends();
+      await joined;
+    }
+  });
+
   it('keeps what was typed while away in the editor when the page was archived', async () => {
     const owner = new Owner('one');
     const [a] = await open(owner, 1);
