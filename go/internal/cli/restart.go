@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -494,6 +495,24 @@ func (app application) conversationFolders(ctx context.Context, root home.Root, 
 }
 
 // prepareRestart checks what can be known before anything is stopped.
+// restartInShell refuses a restart of an agent that its shell holds suspended,
+// as after Ctrl-Z. The shell reads the keys there, so a new agent in that pane
+// would lose them to it, and the old one can stop again before it ends. A
+// built-in terminal has no such shell.
+func restartInShell(ctx context.Context, view restartView, lookup func(string) (string, bool)) *output.Failure {
+	binding := view.binding
+	if binding == nil || binding.Server.Host == "pty" || binding.Session.Runtime == nil || binding.Session.Runtime.PID > math.MaxInt32 {
+		return nil
+	}
+	agent := runtime.Incarnation{PID: int(binding.Session.Runtime.PID), Start: binding.Session.Runtime.StartIdentity}
+	if !(runtime.Observer{Process: process.Runner{}}).SuspendedInShell(ctx, agent) {
+		return nil
+	}
+	return restartRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+		"%s is paused in pane %s (%s), and only its shell can let it go on. Nothing was stopped. Type fg there, then restart it. Go there with: %s",
+		view.identity.Name, binding.PaneID, binding.Server.Host, newBindingCLI(nil, lookup).reachCommand(view.identity.Name, *binding)))
+}
+
 func (app application) prepareRestart(ctx context.Context, root home.Root, view restartView, inv invocation) (*core.MemberOperation, *output.Failure) {
 	name := string(view.identity.Name)
 	if active := view.operation; active != nil && active.Working() && processAlive(ctx, active.Worker) {
@@ -527,6 +546,9 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 	}
 	if view.binding == nil && view.identity.Lifetime != core.LifetimeSaved {
 		return nil, bindingFailure("RESUME_UNAVAILABLE", name+" has no place to restart in.", 1)
+	}
+	if failure := restartInShell(ctx, view, app.caller.lookup); failure != nil {
+		return nil, failure
 	}
 	now := uint64(wallClock{}.NowMs())
 	operation := &core.MemberOperation{ID: talkUUID(), Kind: core.MemberRestart, State: core.OperationQueued,
@@ -814,6 +836,10 @@ func (w restartWorker) replace(ctx context.Context) (again bool, refused *output
 	operation := *view.operation
 	if view.begun(operation) {
 		return w.begun(ctx, view)
+	}
+	// The shell may have got it back while the restart waited.
+	if failure := restartInShell(ctx, *view, w.app.caller.lookup); failure != nil {
+		return false, failure
 	}
 	if _, failure := w.app.checkRestartOptions(ctx, w.root, *view, &operation, invocation{}, io.Discard); failure != nil {
 		return false, failure

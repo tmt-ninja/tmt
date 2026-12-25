@@ -192,6 +192,7 @@ confirms removing a saved identity and never overrides this check.
 `tmt resume <name>` lets it go on. In any other pane its shell has the terminal: go there and
 type `fg`. TMT sends that pane no signal and types nothing. An agent that a signal from outside
 stopped still has the terminal, so `fg` does not help: use `tmt restart <name>`, which `tmt ls` names.
+After Ctrl-Z in such a pane `tmt restart <name>` refuses until `fg` was typed there.
 
 To switch the agent behind the same identity, run
 `tmt resume <name> --driver claude --model claude-sonnet-5-5` (or `--driver codex`).

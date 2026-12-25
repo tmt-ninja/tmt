@@ -667,6 +667,30 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		})
 	}
 	// The old agent has nothing to add, but what the member has goes on.
+	run("an agent that its shell holds suspended is kept", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		agent := w.agentOf(pane)
+		stopped := func() bool { return strings.HasPrefix(w.system("/bin/ps", "-o", "stat=", "-p", agent), "T") }
+		w.server.Run("send-keys", "-t", pane, "C-z")
+		w.until("suspended", stopped)
+		w.until("the shell has the terminal", func() bool {
+			return !strings.Contains(w.run(0, "ls", "worker", "--json"), "holdsTerminal")
+		})
+		for _, options := range [][]string{nil, {"--new"}, {"--driver", "codex"}, {"--when-idle"}} {
+			answer := w.run(5, append(append([]string{"restart", "--json"}, options...), "--", "worker")...)
+			if !strings.Contains(answer, "worker is paused in pane "+pane+" (tmux)") || !strings.Contains(answer, "Nothing was stopped. Type fg there, then restart it.") {
+				t.Fatalf("restart %v: %s", options, answer)
+			}
+		}
+		if !stopped() || len(w.starts()) != 1 || w.member("worker").Operation != nil {
+			t.Fatalf("the refusal changed something: %+v, starts %+v", w.member("worker"), w.starts())
+		}
+		w.server.Run("send-keys", "-t", pane, "-l", "fg")
+		w.server.Run("send-keys", "-t", pane, "Enter")
+		w.until("the agent goes on", func() bool { return !stopped() })
+		w.run(0, "restart", "--", "worker")
+		w.until("restarted in its pane", func() bool { return len(w.starts()) == 2 && w.member("worker").Pane == pane })
+	})
 	run("a sign-in after a switch still starts from what the member has", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		w.mode("codex-login", true)

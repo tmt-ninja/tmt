@@ -51,7 +51,22 @@ func (i Incarnation) Valid() bool {
 // HoldsTerminal says whether pid, which the caller saw suspended, still has its
 // terminal. Then no shell reads what is typed there, and fg does not help.
 func HoldsTerminal(pid uint64) bool {
-	return pid <= math.MaxInt32 && sys.HoldsTerminal(int(pid))
+	if pid > math.MaxInt32 {
+		return false
+	}
+	held, _ := sys.HoldsTerminal(int(pid))
+	return held
+}
+
+// SuspendedInShell proves that expected is suspended and that another program,
+// its shell, has the terminal: only fg typed there lets it go on in its place.
+func (o Observer) SuspendedInShell(ctx context.Context, expected Incarnation) bool {
+	seen, err := Observer{Process: o.Process}.Observe(ctx, expected.PID)
+	if err != nil || seen.State != Suspended || !expected.Valid() || !seen.Incarnation.Same(expected) {
+		return false
+	}
+	held, known := sys.HoldsTerminal(expected.PID)
+	return known && !held
 }
 
 type State uint8

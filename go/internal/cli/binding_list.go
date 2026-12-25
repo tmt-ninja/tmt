@@ -62,7 +62,7 @@ type bindingActivityDocument struct {
 	Providers      map[string]any `json:"providers"`
 	// HoldsTerminal: a signal from outside stopped the agent, so no shell reads
 	// what is typed in its pane, and fg does nothing there.
-	HoldsTerminal bool `json:"holdsTerminal,omitempty"`
+	HoldsTerminal bool `json:"holdsTerminal,omitzero"`
 }
 
 type bindingSessionDocument struct {

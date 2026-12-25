@@ -89,28 +89,32 @@ func procBootSeconds(data []byte) (uint64, bool) {
 	return 0, false
 }
 
-func holdsTerminal(pid int) bool {
+func holdsTerminal(pid int) (held, known bool) {
 	proc, err := os.Open("/proc")
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer proc.Close()
 	dir, err := OpenEntryNoFollow(proc, strconv.Itoa(pid), unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer dir.Close()
 	return procHoldsTerminal(pid, readProcEntry(dir, "stat", 8192))
 }
 
 // procHoldsTerminal compares pgrp, stat field 5, with tpgid, field 8.
-func procHoldsTerminal(pid int, stat []byte) bool {
+func procHoldsTerminal(pid int, stat []byte) (held, known bool) {
 	fields := procPIDStatFields(pid, stat)
 	if len(fields) < 6 || procTerminal(pid, stat) == 0 {
-		return false
+		return false, false
 	}
-	group, err := strconv.ParseInt(string(fields[2]), 10, 32)
-	return err == nil && group > 0 && bytes.Equal(fields[2], fields[5])
+	group, groupErr := strconv.ParseInt(string(fields[2]), 10, 32)
+	foreground, err := strconv.ParseInt(string(fields[5]), 10, 32)
+	if groupErr != nil || err != nil || group <= 0 || foreground <= 0 {
+		return false, false
+	}
+	return group == foreground, true
 }
 
 func processTerminalForeground(pid int, device uint64) bool {
