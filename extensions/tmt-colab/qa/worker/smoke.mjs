@@ -122,7 +122,7 @@ try {
     headers: door,
   });
   const [{ data: said }] = await once(through, 'message', { signal: AbortSignal.timeout(5000) });
-  assert.equal(said, 'owner');
+  assert.equal(said, 'owner trial');
   const app = await server.ask('/' + id);
   assert.equal(app.status, 200);
   assert.equal(app.headers.get('cache-control'), 'no-store');

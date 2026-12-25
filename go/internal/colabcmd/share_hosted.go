@@ -22,21 +22,33 @@ var errHostedWorkspace = errors.New("the workspace is hosted")
 // hosting is what the commands of a hosted service reach outside.
 type hosting struct {
 	wrangler func() (sharehost.Wrangler, error)
-	unused   func(ctx context.Context, host string) error
 	// answers asks the service with its key, and refuses asks as a guest.
 	answers func(context.Context, shares.Workspace) error
 	refuses func(context.Context, shares.Workspace) (bool, error)
-	// fenced asks as a stranger, and enters as this computer.
-	fenced, enters func(context.Context, shares.Workspace) error
+	// fenced asks as a stranger, and enters as this computer, for the value of
+	// the last upload.
+	fenced func(context.Context, shares.Workspace) error
+	enters func(ctx context.Context, w shares.Workspace, proof string) error
 	// A new address and a new version take a while to be everywhere.
 	every, within time.Duration
 }
 
-var cloudflare = hosting{sharehost.Installed, sharehost.DNS.Unused, func(ctx context.Context, w shares.Workspace) error { return w.Reach(ctx) },
+var cloudflare = hosting{sharehost.Installed, func(ctx context.Context, w shares.Workspace) error { return w.Reach(ctx) },
 	func(ctx context.Context, w shares.Workspace) (bool, error) { return w.GuestsRefused(ctx) },
-	func(ctx context.Context, w shares.Workspace) error { return w.Fenced(ctx) }, func(ctx context.Context, w shares.Workspace) error { return w.Enters(ctx) }, 2 * time.Second, 90 * time.Second}
+	func(ctx context.Context, w shares.Workspace) error { return w.Fenced(ctx) }, func(ctx context.Context, w shares.Workspace, proof string) error { return w.Enters(ctx, proof) }, 2 * time.Second, 90 * time.Second}
 
 const hostWanted = "It is a new name below a domain that you have at Cloudflare, such as pages.example.com, for this service alone."
+
+// byHand is what a person makes first. The order matters: the name is closed
+// before it leads anywhere.
+const byHand = `Make these by hand once, in Cloudflare's dashboard and in this order. TMT changes no domain, no DNS record and no rule.
+1. Zero Trust, Access controls, Service credentials: two service tokens, one for this computer and one for agents.
+2. Zero Trust, Access controls, Applications: a self-hosted application for exactly %[1]s, not for a Worker, which would stop every live connection. Session Duration: 24 hours or less. Cookies: HttpOnly on, SameSite Lax. Managed OAuth stays off. Its policies: one that allows your email address alone, and one with the action Service Auth for those two tokens alone. Change no rule for the whole domain.
+3. Workers & Pages: an empty Worker with the name %[2]s. Under its Domains & Routes turn off workers.dev and the preview addresses, and add the custom domain %[1]s.
+4. Manage Account, Account API tokens: a token with the role Workers Editor for %[2]s alone, and nothing for the domain. An account-wide one could move every name of your domains.
+Give this terminal the token without showing it: read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
+Then the account's ID: export CLOUDFLARE_ACCOUNT_ID=ID
+Then run the command again.`
 
 const dashboard = "In Cloudflare's dashboard, under Workers & Pages, choose %s, then Settings, then Delete: that takes it off the internet at once, with every page in it."
 
@@ -204,24 +216,10 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 	if in.dry {
 		dir += ".dry"
 		defer os.RemoveAll(dir)
-	} else if err = tool.SignedIn(ctx, filepath.Dir(dir)); err != nil {
+	} else if err = tool.Reaches(ctx, filepath.Dir(dir), site); w.Unmade && (errors.Is(err, sharehost.ErrToken) || errors.Is(err, sharehost.ErrMissing)) {
+		return says(errors.Join(errInputInvalid, err), "Nothing was put at https://%[1]s yet: %[3]v. "+byHand, site.Host, site.Worker(), err)
+	} else if err != nil {
 		return hostedRefusal(err)
-	}
-	if fresh && !in.dry {
-		// A first deployment would silently replace a Worker of this name.
-		if err = cloudflare.unused(ctx, site.Host); err != nil {
-			why := "It could not be ruled out that this name is in use"
-			switch {
-			case errors.Is(err, sharehost.ErrInUse):
-				why = "This name is in use already, or every name below its domain is"
-			case errors.Is(err, sharehost.ErrZone):
-				why = "The domain of this name is not at Cloudflare"
-			}
-			return says(errors.Join(errInputInvalid, err), "Nothing was made at %s. %s, and Cloudflare's tool would replace what is there without asking. %s (%v)", site.Host, why, hostWanted, err)
-		}
-		if err = tool.Free(ctx, filepath.Dir(dir), site); err != nil {
-			return hostedRefusal(err)
-		}
 	}
 	if err = sharehost.Bundle(dir, os.DirFS(worker), app.Files()); err != nil {
 		return hostedRefusal(err)
@@ -235,7 +233,7 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 			}
 		}
 		return c.say(object{"workspace": w.Name, "host": site.Host, "worker": site.Worker(), "door": sizes[0], "upload": sizes[1], "sent": false},
-			"Checked, and nothing was sent or made.\nStep 1 would put an empty Worker, %s, at https://%s, with %s. It refuses everybody until you have closed the address with Cloudflare Access.\nStep 2 would put the share service in its place, with %s, and only after that was proven.\nNothing else of the domain changes. Logs, traces, and the workers.dev, version and preview addresses are off. Only this computer gets the key for it.\n%s", site.Worker(), site.Host, sizes[0], sizes[1], spendingLimits)
+			"Checked, and nothing was sent or made.\nStep 1 would put an empty program into your Worker %s, for https://%s, with %s. It answers nobody.\nStep 2 would put the share service in its place, with %s, and only after that was proven.\nNo domain, DNS record or rule changes. Logs, traces, and the workers.dev, version and preview addresses are off. Only this computer gets the key for it.\n%s", site.Worker(), site.Host, sizes[0], sizes[1], spendingLimits)
 	}
 	if w.Unmade {
 		if err = c.spending(site); err != nil {
@@ -290,19 +288,19 @@ const spendingLimits = "On a paid Workers plan, nothing stops the cost at the en
 func (c *command) spending(site sharehost.Site) error {
 	what := "the share service"
 	if site.Door {
-		what = "an empty Worker"
+		what = "an empty program"
 	}
 	if c.ask == nil {
 		return says(errConfirm, "Nothing was put at https://%s: this asks about the spending limits first. Run the command in a terminal, without --json.", site.Host)
 	}
-	yes, err := c.ask(fmt.Sprintf("This puts %s at https://%s, in your Cloudflare account.\n%s\nTMT cannot see whether they are set. Are both on, or is the account on the Free plan? [y/N] ", what, site.Host, spendingLimits))
+	yes, err := c.ask(fmt.Sprintf("This puts %s into your Worker for https://%s.\n%s\nTMT cannot see whether they are set. Are both on, or is the account on the Free plan? [y/N] ", what, site.Host, spendingLimits))
 	if err == nil && !yes {
 		err = says(errConfirm, "Nothing was put at https://%s. Set both spending limits, then run the command again.", site.Host)
 	}
 	return err
 }
 
-// doorHosted puts the empty Worker there, and says how a person closes its address.
+// doorHosted makes sure that nothing of ours or of a template answers there.
 func (c *command) doorHosted(ctx context.Context, tool sharehost.Wrangler, w shares.Workspace, fresh bool, dir string) error {
 	if fresh {
 		if _, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error { return list.Add(w) }); err != nil {
@@ -312,13 +310,8 @@ func (c *command) doorHosted(ctx context.Context, tool sharehost.Wrangler, w sha
 	if err := tool.Deploy(ctx, dir, siteOf(w), nil); err != nil {
 		return hostedRefusal(err)
 	}
-	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "empty", "next": "tmt colab share hosted access " + w.Name}, `Step 1 of 2 is done: an empty Worker is at https://%[1]s. It has no page and answers nobody.
-Now close the address in Cloudflare's dashboard, under Zero Trust, Access controls:
-- Service credentials: make two service tokens, one for this computer and one for agents.
-- Applications: make a self-hosted application for exactly %[1]s, not for the Worker, which would stop every live connection. Session Duration: 24 hours or less. Cookies: HttpOnly on, SameSite Lax. Managed OAuth stays off.
-- Its policies: one that allows your email address alone, and one with the action Service Auth for those two tokens alone.
-- Change no rule for the whole domain: everything here is for this one name.
-Then run tmt colab share hosted access %[2]s. It proves that strangers are turned away and that a live connection gets through. Nothing else is put there before that.`, w.Host(), w.Name)
+	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "empty", "next": "tmt colab share hosted access " + w.Name},
+		"Step 1 of 2 is done: the Worker for https://%[1]s is empty. It has no page and answers nobody.\nNow run tmt colab share hosted access %[2]s. It asks who may enter, and proves that the name leads to this Worker, that strangers are turned away and that a live connection gets through. Nothing else is put there before that.", w.Host(), w.Name)
 }
 
 // accessHosted takes in who may enter, puts it there and proves it. Before the
@@ -359,24 +352,29 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 	if err != nil {
 		return err
 	}
-	if err = tool.SignedIn(ctx, dir); err != nil {
+	if err = tool.Reaches(ctx, dir, siteOf(w)); err != nil {
 		return hostedRefusal(err)
 	}
 	first := !proven(w)
 	next.Proven = !first
 	w.Access = &next
-	if err = tool.Deploy(ctx, dir, siteOf(w), sharehost.Secrets("", &who)); err != nil {
+	site := siteOf(w)
+	site.Proof = shares.NewKey()
+	if err = tool.Deploy(ctx, dir, site, sharehost.Secrets("", &who)); err != nil {
 		return hostedRefusal(err)
 	}
-	enters := cloudflare.enters
-	if !first {
-		enters = cloudflare.answers
+	// The service itself is known by its key.
+	enters := func() error { return cloudflare.answers(ctx, w) }
+	if first {
+		enters = func() error { return cloudflare.enters(ctx, w, site.Proof) }
 	}
-	if err = c.until(ctx, func() error { return errors.Join(cloudflare.fenced(ctx, w), enters(ctx, w)) }); err != nil {
+	if err = c.until(ctx, func() error { return errors.Join(cloudflare.fenced(ctx, w), enters()) }); err != nil {
 		why := "Cloudflare or the Worker did not answer as it should"
 		switch {
 		case errors.Is(err, shares.ErrOpen):
 			why = "a request without a sign-in reached the Worker. The application has to be for exactly this address"
+		case errors.Is(err, shares.ErrAnother):
+			why = "the name does not lead to the Worker " + site.Worker() + " with what was just put there. Look at the Worker's Domains & Routes"
 		case errors.Is(err, shares.ErrNoSocket):
 			why = "Cloudflare lets this computer in, but no live connection, and a page cannot do without one. If the application is for the address and not for the Worker, stop here: the service cannot be closed there"
 		case errors.Is(err, shares.ErrAccess):
@@ -393,7 +391,7 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 	if !first {
 		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "closed to others"}, "Changed at https://%s: strangers are turned away, and this computer gets in with its new token.", w.Host())
 	}
-	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "proven", "next": "tmt colab share hosted deploy " + w.Name}, `Proven at https://%[1]s, on the empty Worker: a stranger, a wrong token and a stranger's live connection are turned away, and this computer gets through, also with a live connection.
+	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "proven", "next": "tmt colab share hosted deploy " + w.Name}, `Proven at https://%[1]s: the name leads to your empty Worker, a stranger, a wrong token and a stranger's live connection are turned away, and this computer gets through, also with a live connection.
 Check these yourself before you go on:
 - In a private window, https://%[1]s/signed-in asks for a sign-in, and another account of yours is refused.
 - In the dashboard, under the Worker's Domains & Routes, only this address is on: no workers.dev, version or preview address.
@@ -445,7 +443,7 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 		}
 		return c.say(object{"workspace": w.Name, "host": site.Host, "upload": upload, "sent": false}, "Checked, and nothing was sent or changed at https://%s.", site.Host)
 	}
-	if err = tool.SignedIn(ctx, dir); err != nil {
+	if err = tool.Reaches(ctx, dir, site); err != nil {
 		return unconfirmedClose(shut, site, hostedRefusal(err))
 	}
 	// Kept first when it shuts down: a later deployment never opens it by mistake.
@@ -488,43 +486,25 @@ func unconfirmedClose(shut bool, site sharehost.Site, err error) error {
 	return says(errors.Join(errHostedUnconfirmed, err), "Not confirmed: guests may still reach the pages at https://%s. Run the command again. To be sure without it: "+dashboard+" (%v)", site.Host, site.Worker(), err)
 }
 
-// removeHosted deletes the service with all in it. It always asks.
+// removeHosted forgets a service that a person deleted: the token opens the Worker
+// and cannot delete it. It always asks.
 func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []string, dir string) error {
 	if len(uses) > 0 {
-		return says(errInputInvalid, "Nothing was deleted: these pages are shared there, or may still be: %s. Take each home first with tmt colab share stop PAGE.", strings.Join(uses, ", "))
+		return says(errInputInvalid, "Nothing was removed: these pages are shared there, or may still be: %s. Take each home first with tmt colab share stop PAGE.", strings.Join(uses, ", "))
 	}
 	if c.reads == nil {
-		return says(errConfirm, "Nothing was deleted. This cannot be undone, so it asks for the name of the workspace: run it in a terminal, without --json.")
+		return says(errConfirm, "Nothing was removed. This cannot be undone, so it asks for the name of the workspace: run it in a terminal, without --json.")
 	}
 	site := siteOf(w)
-	tool, err := c.wrangler(dir)
-	if err != nil {
-		return err
+	if err := cloudflare.answers(ctx, w); err == nil || !errors.Is(err, shares.ErrUnreachable) || errors.Is(err, shares.ErrAccess) {
+		return says(errors.Join(errInputInvalid, err), "Nothing was removed: https://%s still answers, and only you can delete it. "+dashboard+" Its name goes with it. Then delete its Access application, both service tokens and the API token, and run this command again.", site.Host, site.Worker())
 	}
-	if err = tool.SignedIn(ctx, filepath.Dir(dir)); err != nil {
-		return hostedRefusal(err)
-	}
-	typed, err := c.reads(fmt.Sprintf("This deletes the share service at https://%s with everything in it, for good. Type its name, %s, to go on: ", site.Host, w.Name))
+	typed, err := c.reads(fmt.Sprintf("https://%s does not answer. If you deleted the Worker %s in Cloudflare's dashboard, this forgets the workspace and its key here, for good. Type its name, %s, to go on: ", site.Host, site.Worker(), w.Name))
 	if err != nil {
 		return err
 	}
 	if typed != w.Name {
-		return says(errConfirm, "Nothing was deleted: that is not the name.")
-	}
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	if err = tool.Delete(ctx, dir, site); err != nil {
-		return hostedRefusal(err)
-	}
-	gone := func() error {
-		if err := cloudflare.answers(ctx, w); err == nil || !errors.Is(err, shares.ErrUnreachable) || errors.Is(err, shares.ErrAccess) {
-			return errors.Join(errHostedUnconfirmed, err)
-		}
-		return nil
-	}
-	if err = c.until(ctx, gone); err != nil {
-		return says(err, "Not confirmed: Cloudflare said that the Worker is deleted, but https://%s still answers. The workspace and its key stay here. Run the command again in a few minutes. Otherwise: "+dashboard, site.Host, site.Worker())
+		return says(errConfirm, "Nothing was removed: that is not the name.")
 	}
 	list, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error { return list.Remove(w.Name) })
 	if err != nil {
@@ -538,11 +518,10 @@ func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []s
 
 func hostedRefusal(err error) error {
 	for cause, text := range map[error]string{
-		sharehost.ErrNode:      "Nothing was done: this needs Node 22.19 or later, with npx. Install it, then run the command again.",
-		sharehost.ErrLogin:     "Nothing was changed: Cloudflare's tool is not signed in on this computer. Sign in with this command, then run yours again: " + sharehost.Login,
-		sharehost.ErrTaken:     "Nothing was made: your Cloudflare account has a Worker for this host already, and this would replace it. Choose another --host.",
-		sharehost.ErrWorker:    "Nothing was made: --worker does not name the folder of a built share Worker. Build it again.",
-		sharehost.ErrElsewhere: "Cloudflare took the Worker, but did not say that it is at --host, so nothing goes on. Look at Domains & Routes of the Worker in the dashboard, then run the command again.",
+		sharehost.ErrNode:    "Nothing was done: this needs Node 22.19 or later, with npx. Install it, then run the command again.",
+		sharehost.ErrToken:   "Nothing was changed: this terminal has no Cloudflare token for the Worker. Give it one without showing it: read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN. Then the account's ID: export CLOUDFLARE_ACCOUNT_ID=ID. Then run the command again.",
+		sharehost.ErrMissing: "Nothing was changed: the token finds no Worker for this service. Look in Cloudflare's dashboard whether the Worker is there and whether the token is for it, then run the command again.",
+		sharehost.ErrWorker:  "Nothing was made: --worker does not name the folder of a built share Worker. Build it again.",
 	} {
 		if errors.Is(err, cause) {
 			return says(errors.Join(errInputInvalid, cause), "%s", text)

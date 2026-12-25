@@ -1,6 +1,6 @@
-// Package sharehost puts a Colab share service on Cloudflare, shuts it down and
-// deletes it. It runs a fixed version of Cloudflare's own tool, Wrangler, which
-// alone knows the person's login.
+// Package sharehost uploads a Colab share service to a Worker that a person made
+// at Cloudflare, and shuts it down. It runs a fixed version of Cloudflare's own
+// tool, Wrangler, with a token that opens this one Worker and no domain.
 package sharehost
 
 import (
@@ -42,6 +42,9 @@ type Site struct {
 	// Door is the empty Worker that stands there first. It has no page, and no
 	// place to keep one.
 	Door bool
+	// Proof is a value that only the last upload knows. The empty Worker says it
+	// to this computer, so that the name is known to lead to this Worker.
+	Proof string
 }
 
 // Entrants are who may enter. Cloudflare keeps them as secrets of the Worker: a
@@ -101,8 +104,9 @@ func (s Site) Worker() string {
 
 type object = map[string]any
 
-// config is all that Wrangler is told. Nothing of a visit is logged, and the
-// service has one address: no preview of a version is reachable.
+// config is all that Wrangler is told. Nothing of a visit is logged, and no
+// preview of a version is reachable. It names no route or domain: Wrangler then
+// leaves the one that the person made as it is.
 func (s Site) config() object {
 	closed, update := "false", "deferred"
 	if s.Closed {
@@ -116,7 +120,6 @@ func (s Site) config() object {
 		"main":               workerFiles + "/worker.mjs",
 		"compatibility_date": "2026-12-01",
 		"workers_dev":        false,
-		"routes":             []object{{"pattern": s.Host, "custom_domain": true, "previews_enabled": false}},
 		"preview_urls":       false,
 		"send_metrics":       false,
 		"upload_source_maps": false,
@@ -142,6 +145,7 @@ func (s Site) config() object {
 		for _, name := range []string{"assets", "durable_objects", "migrations", "ratelimits"} {
 			delete(site, name)
 		}
+		site["vars"].(object)["PROOF"] = s.Proof
 	}
 	return site
 }
