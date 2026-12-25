@@ -863,8 +863,11 @@ a start; a workspace restore runs `resume` and holds no launch code.
   new agent starts after that. A refusal before the stop changes nothing. A
   failure after it keeps the identity and its session, so `resume` can try again.
 - **The pane left behind:** its host clears the member's marker, best effort. The
-  pane stays open, except that a built-in terminal ends with the agent it ran. It
-  stays when a person's shell runs in it or its state cannot be read.
+  pane stays open, except that a built-in terminal ends with the agent it ran. One
+  that stays, because a person's shell runs in it or it did not close, is named on
+  standard error, with the command that ends it only when its supervisor is proven.
+  One that has another binding by then is left alone. A window attached to the old terminal
+  says where the member is and returns; it does not offer to resume it.
 - **Plain `resume` moves a member whose agent has ended** and whose old pane is
   still open, as `--move` does, except a built-in terminal, where it starts again.
   `--move` in the member's own pane is a plain `resume`.

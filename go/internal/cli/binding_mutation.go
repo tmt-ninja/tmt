@@ -1376,20 +1376,35 @@ func (b bindingCLI) activatePublishedBinding(ctx context.Context, identity core.
 		return bindingEntry{}, bindingRejected(err)
 	}
 	if selected.moving != nil && old != nil {
+		if old.Server.Host == "pty" && b.closeLeftTerminal(ctx, identity, *old) {
+			return result, nil
+		}
 		// The pane that the member left still names it. Its own host clears
 		// that marker, best effort, so the pane can take a member again.
-		left := pty.MemberObservation{}
-		if old.Server.Host == "pty" {
-			left, _ = pty.ObserveMemberState(ctx, b.root, identity, *old)
-		}
 		_, _ = b.clearHostMarker(ctx, *old, identity)
-		// No command could reach the built-in terminal any more, so it ends
-		// with the agent it ran. A shell that a person opened there stays.
-		if left.State == pty.MemberEnded || left.State == pty.MemberRunning {
-			_ = pty.CloseRemovedMember(ctx, b.root, *old)
-		}
 	}
 	return result, nil
+}
+
+// closeLeftTerminal ends the built-in terminal that a member moved out of, with
+// the agent it ran: no command could reach it any more. One that stays open is
+// named. The command that ends it is named only for the proven supervisor.
+func (b bindingCLI) closeLeftTerminal(ctx context.Context, identity core.Identity, old core.Binding) bool {
+	text := fmt.Sprintf("%s has moved here, but its old built-in terminal %s did not close.", identity.Name, old.PaneID)
+	switch pty.CloseLeftMember(ctx, b.root, identity, old) {
+	case pty.LeftClosed:
+		return true
+	case pty.LeftTaken:
+		return false
+	case pty.LeftShell:
+		text = fmt.Sprintf("%s has moved here. The shell in its old built-in terminal %s keeps running; close it with exit in that shell.", identity.Name, old.PaneID)
+	case pty.LeftOpen:
+		text += fmt.Sprintf(" End it with: kill %d", old.Server.PID)
+	}
+	if b.stderr != nil {
+		_ = warn(b.stderr, text)
+	}
+	return false
 }
 
 func (b bindingCLI) compensateBinding(ctx context.Context, reservation core.BindingReservation, identity core.Identity, maybePublished bool) {

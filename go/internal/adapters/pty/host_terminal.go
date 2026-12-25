@@ -143,6 +143,78 @@ func SettleEndedProgram(ctx context.Context, root home.Root, binding core.Bindin
 	}
 }
 
+// leftProgramLimit bounds the wait for a stopped agent's launcher to end.
+const leftProgramLimit = 2 * time.Second
+
+// LeftMember is what became of the terminal that a member moved out of.
+type LeftMember uint8
+
+const (
+	// LeftUnproven stays open, and nothing proves which process holds it.
+	LeftUnproven LeftMember = iota
+	// LeftOpen stays open, and its recorded supervisor still holds it.
+	LeftOpen
+	LeftClosed
+	// LeftShell stays open for the shell that a person opened there.
+	LeftShell
+	// LeftTaken has another binding or a new program: it is no leftover.
+	LeftTaken
+)
+
+// CloseLeftMember ends the terminal that a member has moved out of, with the
+// program it ran. The end of that program is waited for first: an answer that
+// still names it while it ends proves nothing (#8995). The same connection
+// then proves that the terminal is still the one of this binding and closes it.
+func CloseLeftMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) LeftMember {
+	settle, cancel := context.WithTimeout(ctx, leftProgramLimit)
+	SettleEndedProgram(settle, root, binding)
+	cancel()
+	connect, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	member, state, err := openTerminalState(connect, root, identity, binding, false, process.Runner{})
+	if TerminalStarting(err) {
+		return LeftTaken
+	}
+	if err != nil {
+		if probe, _, err := ProbeMember(ctx, root, binding); err == nil {
+			if proof, _ := core.EvaluateBinding(identity, &binding, probe); proof == core.BindingMarkerMismatch {
+				return LeftTaken
+			}
+		}
+		return leftSupervisor(ctx, binding)
+	}
+	defer member.Close()
+	if state.Shell {
+		return LeftShell
+	}
+	// A lost reply is not a failure: the end of the supervisor decides.
+	_ = member.withDeadline(connect, func() error {
+		_, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlClose})
+		return err
+	})
+	if AwaitClosed(ctx, binding) == nil {
+		return LeftClosed
+	}
+	return leftSupervisor(ctx, binding)
+}
+
+// leftSupervisor says whether the recorded supervisor itself still runs. Its
+// number alone can belong to another program by now.
+func leftSupervisor(ctx context.Context, binding core.Binding) LeftMember {
+	recorded := runtime.Incarnation{PID: int(binding.Server.PID), Start: binding.Server.StartTime}
+	observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, recorded.PID)
+	if err != nil || recorded.Start == "" {
+		return LeftUnproven
+	}
+	switch observed.Match(recorded) {
+	case runtime.Gone:
+		return LeftClosed
+	case runtime.Alive:
+		return LeftOpen
+	}
+	return LeftUnproven
+}
+
 // ClearMemberBinding is native conditional_clear on a built-in member: the
 // exact authenticated member clears its marker only while it still
 // advertises this binding; the supervisor compares the key again.

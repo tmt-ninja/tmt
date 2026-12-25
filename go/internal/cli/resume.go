@@ -121,7 +121,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	}
 
 	bindings := newBindingCLI(app.store, app.caller.lookup).forStart()
-	bindings.root = root
+	bindings.root, bindings.stderr = root, stderr
 	var selection identitySelection
 	if external != nil {
 		// Native resume_command.rs prepare: no name selects the identity

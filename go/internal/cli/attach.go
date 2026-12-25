@@ -74,7 +74,23 @@ func (app application) attachEntry(ctx context.Context, root home.Root, entry bi
 		}
 		return ended.ExitStatus()
 	}
+	// moved gives the prompt back when the member has left this terminal.
+	moved := func() (status int, left bool) {
+		place := app.movedTo(ctx, root, entry)
+		if place == "" {
+			return 0, false
+		}
+		if err := clistyle.WriteWarning(stdout, outputTerminal(stdout), place, ""); err != nil {
+			return 1, true
+		}
+		return ended.ExitStatus(), true
+	}
 	for {
+		if ended != nil {
+			if status, left := moved(); left {
+				return status
+			}
+		}
 		connection, state, current, failure := app.openAttachment(ctx, root, entry, stderr)
 		if failure != nil {
 			if ended != nil {
@@ -92,6 +108,9 @@ func (app application) attachEntry(ctx context.Context, root home.Root, entry bi
 			choice := app.askEnded(ctx, connection, stderr)
 			_ = connection.Close()
 			said = true
+			if status, left := moved(); left {
+				return status
+			}
 			switch choice {
 			case endedLeave:
 				return leave()
@@ -171,7 +190,20 @@ func writeAttachResizeNotice(w io.Writer, style clistyle.Terminal, notice pty.At
 	return nil
 }
 
-func (app application) attachTarget(ctx context.Context, root home.Root, target string, started *pty.StartedMember) (bindingEntry, *output.Failure) {
+// movedTo says where the member is when that is no longer this terminal.
+func (app application) movedTo(ctx context.Context, root home.Root, entry bindingEntry) string {
+	current, failure := app.attachRecord(ctx, root, string(entry.identity.ID), nil)
+	if failure != nil || current.binding == nil ||
+		current.binding.Server.Socket == entry.binding.Server.Socket && current.binding.PaneID == entry.binding.PaneID {
+		return ""
+	}
+	name, now := current.identity.Name, *current.binding
+	return fmt.Sprintf("%s is now in %s pane %s. Go to it with: %s", name, now.Server.Host, now.PaneID,
+		newBindingCLI(app.store, app.caller.lookup).reachCommand(name, now))
+}
+
+// attachRecord reads the member and the binding it has now, if any.
+func (app application) attachRecord(ctx context.Context, root home.Root, target string, started *pty.StartedMember) (bindingEntry, *output.Failure) {
 	store := app.store
 	closeStore := func() error { return nil }
 	if store == nil {
@@ -208,6 +240,14 @@ func (app application) attachTarget(ctx context.Context, root home.Root, target 
 	}
 	if entry.identity == nil {
 		return bindingEntry{}, bindingFailure("NAME_NOT_FOUND", fmt.Sprintf("Identity '%s' was not found.", target), 3)
+	}
+	return entry, nil
+}
+
+func (app application) attachTarget(ctx context.Context, root home.Root, target string, started *pty.StartedMember) (bindingEntry, *output.Failure) {
+	entry, failure := app.attachRecord(ctx, root, target, started)
+	if failure != nil {
+		return bindingEntry{}, failure
 	}
 	if started != nil && (entry.binding == nil || entry.binding.ID != started.BindingID ||
 		entry.binding.PaneID != started.Pane || entry.binding.Server.Socket != started.Socket) {
