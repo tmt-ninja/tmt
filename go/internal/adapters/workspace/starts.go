@@ -38,6 +38,10 @@ type startedMember struct {
 	before *core.ProcessIncarnation
 	// ended says that the start command is over. Nil when the host cannot say.
 	ended func() bool
+	// closing says that the agent is gone, but the command that started it is
+	// not over: until then the place still counts as running, and the same
+	// restore would leave the member there. Nil when nothing asks the place.
+	closing func(context.Context, core.Binding) bool
 	// answered marks a start that the host has already confirmed.
 	answered bool
 	// look tells where the reason can be read, and retry is the command that
@@ -48,6 +52,7 @@ type startedMember struct {
 
 	alive core.ProcessIncarnation
 	since time.Time
+	gone  time.Time // when the agent was first seen to be gone
 }
 
 // startResult is what was seen of one started member.
@@ -99,6 +104,12 @@ func (m *startedMember) phase(ctx context.Context, observer runtime.Observer, bi
 			}
 			return startPending
 		case here && seen && (state == runtime.Gone || binding.Session.RuntimeState == "ended"):
+			if m.gone.IsZero() {
+				m.gone = now
+			}
+			if m.closing != nil && now.Sub(m.gone) < startSettle && m.closing(ctx, *binding) {
+				return startPending
+			}
 			return startEnded
 		}
 	}

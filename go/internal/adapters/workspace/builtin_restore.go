@@ -75,6 +75,10 @@ func (choice BuiltinRestoreChoice) Confirm(ctx context.Context, root home.Root, 
 		if row.Status == "started" {
 			started = append(started, startedMember{row: i, id: row.IdentityID, answered: true, retry: row.retryCommand,
 				here: func(binding core.Binding) bool { return binding.Server.Host == builtinStoreKey },
+				closing: func(ctx context.Context, binding core.Binding) bool {
+					current, err := pty.ObserveMemberState(ctx, root, core.Identity{ID: row.IdentityID}, binding)
+					return err == nil && current.State == pty.MemberRunning
+				},
 				look: flavor.Binary + " attach " + core.CommandWord(row.Name) + " shows why"})
 		}
 	}
