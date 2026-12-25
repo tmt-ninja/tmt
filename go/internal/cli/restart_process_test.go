@@ -253,6 +253,16 @@ func (w *restartWorld) until(what string, ready func() bool) {
 	}
 }
 
+// atSignIn waits for the member's agent to ask for its sign-in. It logs its
+// start before it looks whether it has to.
+func (w *restartWorld) atSignIn(name, pane string, starts int) {
+	w.t.Helper()
+	w.until(name+" at the sign-in", func() bool {
+		return len(w.starts()) == starts && strings.Contains(w.server.Run("capture-pane", "-p", "-t", pane), "Select login method:") &&
+			w.member(name).Pane == pane
+	})
+}
+
 func (w *restartWorld) mode(name string, on bool) {
 	w.t.Helper()
 	path := filepath.Join(w.dir, "mode", name)
@@ -645,7 +655,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			pane := w.shell()
 			w.mode(tool+"-login", true)
 			w.say(pane, w.tmt+" run --save worker "+tool)
-			w.until("at the sign-in", func() bool { return len(w.starts()) == 1 && w.member("worker").Pane == pane })
+			w.atSignIn("worker", pane, 1)
 			w.mode(tool+"-login", false)
 			if text := w.run(0, "restart", "--", "worker"); !strings.Contains(text, "with a new conversation") {
 				t.Errorf("restart said %q", text)
@@ -663,7 +673,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		w.quit("worker", pane)
 		w.backAtShell(pane)
 		w.say(pane, w.tmt+" resume --driver codex worker")
-		w.until("codex at the sign-in", func() bool { return len(w.starts()) == 2 })
+		w.atSignIn("worker", pane, 2)
 		w.mode("codex-login", false)
 		member := w.restart("worker")
 		if starts := w.starts(); member.Operation.State != "done" || member.Pane != pane || member.RunningDriver != "codex" ||
@@ -675,7 +685,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		pane := w.shell()
 		w.mode("claude-login", true)
 		w.say(pane, w.tmt+" run --save worker claude")
-		w.until("at the sign-in", func() bool { return len(w.starts()) == 1 && w.member("worker").Pane == pane })
+		w.atSignIn("worker", pane, 1)
 		notes := strings.TrimSpace(w.run(0, "notes", "path", "--identity", "worker"))
 		if err := os.MkdirAll(filepath.Dir(notes), 0700); err != nil {
 			t.Fatal(err)
@@ -693,7 +703,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		pane := w.shell()
 		w.mode("claude-login", true)
 		w.say(pane, w.tmt+" run --save worker claude")
-		w.until("at the sign-in", func() bool { return len(w.starts()) == 1 && w.member("worker").Pane == pane })
+		w.atSignIn("worker", pane, 1)
 		w.beforeStop(`UPDATE identity_session_preferences SET remembered_harness = 'claude', runtime_mode = 'default',
 			provider_session_id = 'ed3e0815-19b0-468f-897d-c4217150d2df'`)
 		var agent core.ProcessIncarnation
