@@ -244,6 +244,10 @@ jobs:
         run: |
           pnpm check:tooling
           pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts test/tooling/colab-component-shards.test.ts test/tooling/pinned-archive.test.ts test/tooling/component-skills.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-source-at-ref.test.ts test/tooling/release-version-injection.test.ts test/tooling/release-workflow.test.ts test/tooling/release-parity.test.ts test/tooling/release-rehearsal.test.ts test/tooling/guide-budget.test.ts test/tooling/markdown-links.test.ts test/tooling/pr-agent-check.test.ts test/tooling/pr-commit-email-check.test.ts test/tooling/previous-repository-links.test.ts test/tooling/docker-workspace.test.ts
+      - name: Check the rules that read every file, also those that select no job
+        # A document, the site, a browser source or their workflows skip the Unit tests (#9389).
+        working-directory: typescript
+        run: pnpm exec vp test run --config vitest.config.ts test/tooling/architecture.test.ts test/tooling/colab-acceptance-shards.test.ts test/tooling/fill-tool-cache.test.ts test/tooling/go-toolchain-pin.test.ts test/tooling/repository-layout.test.ts test/tooling/tmux-server-boundary.test.ts test/tooling/xcrun-warmup.test.ts
       - name: Verify isolated browser presentation leaf
         working-directory: typescript
         run: |
