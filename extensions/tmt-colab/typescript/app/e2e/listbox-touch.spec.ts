@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { destination } from '../test/ask-fixtures.js';
+import { fixturePage } from './ask-fixture.js';
 
-// A finger's tap chooses a row wherever the shared Listbox stands (#9338). WebKit gives a tap no click
+// A finger's tap chooses a row wherever the shared Listbox stands (#9338), and in the places that
+// keep the focus or the selection by themselves (#9342). WebKit gives a tap no click
 // when `pointerdown` was prevented; Chromium does. So each case also reads that event, and the file
 // passes in WebKit too: `TOUCH_ENGINE=webkit`.
 const engine = process.env.TOUCH_ENGINE === 'webkit' ? 'webkit' : 'chromium';
@@ -101,4 +103,42 @@ for (const surface of ['chat', 'annotation'])
     await expect(input).toBeFocused();
     await page.keyboard.type('now');
     await expect(input).toHaveText(/^Look, @alpha.* now$/);
+  });
+
+test('a tap on Annotate opens the comment about the selected text', async ({ page }) => {
+  await page.goto(fixturePage);
+  await call(page, '/test/ask-page-browser.tsx', 'mount');
+  const quote = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
+  await expect(quote).toHaveText('Exact selected text');
+  await quote.evaluate((node) => {
+    node.ownerDocument.defaultView!.getSelection()!.selectAllChildren(node);
+  });
+  await tap(page.getByTestId('selection-ask').getByRole('button', { name: 'Annotate' }));
+  await expect(
+    page.getByRole('dialog', { name: 'Annotate selection' }).locator('.annotation-quote'),
+  ).toHaveAttribute('title', 'Exact selected text');
+  await expect(page.getByRole('combobox', { name: 'Message', exact: true })).toBeFocused();
+});
+
+for (const { typed, row, call: made } of [
+  { typed: 'data plan', row: 'Remote data plan design', call: 'subpage.attach' },
+  { typed: 'remote rollout', row: 'Create “remote rollout”', call: 'subpage.create' },
+])
+  test(`a tap adds a sub-page (${made})`, async ({ page }) => {
+    await page.goto(fixturePage);
+    await call(page, '/test/work-page-browser.tsx', 'mountWorkPage', true, 'tree', false);
+    await page.locator('.page-mobile-title:visible .page-meta-state').tap();
+    const band = page
+      .locator('.page-status-details:visible')
+      .getByRole('region', { name: 'Work on this page' });
+    await band.locator('.work-toggle').tap();
+    await band.locator('.work-add-row').getByRole('button', { name: 'Add', exact: true }).tap();
+    const dialog = page.getByRole('dialog', { name: 'Add a sub-page to “Release plan”' });
+    await dialog.getByRole('combobox').fill(typed);
+    await tap(dialog.getByRole('option').filter({ hasText: row }));
+    await expect(dialog).toHaveCount(0);
+    const calls = await page.evaluate(
+      () => (window as unknown as { __workPage: { calls: { action: string }[] } }).__workPage.calls,
+    );
+    expect(calls.map(({ action }) => action)).toEqual([made]);
   });

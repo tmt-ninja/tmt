@@ -5605,7 +5605,8 @@ them (#9337). The message's own line says that they upload, with a percent, and 
 stored; it keeps that line while the page is open, so nothing moves. The browser warns before leaving
 until the record is written. The recovery entry's key names the files (`unconfirmed:chat:photo:<id>`)
 until they are stored. An entry that still names them was not sent: the notice says so, and that the
-files are not saved. The words alone come back; the files never enter the draft store.
+files are not saved. When the draft store refuses to rename the entry, a mark in `localStorage` says
+that its files are stored, and the notice says that the message may have been sent. The words alone come back; the files never enter the draft store.
 
 The Comments overlay opens one annotation or page-level thread directly.
 Its Open / Needs you / Resolved / All filter and Previous / Next arrows use the authenticated

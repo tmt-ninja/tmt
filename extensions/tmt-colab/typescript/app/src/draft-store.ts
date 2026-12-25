@@ -34,6 +34,19 @@ export function pendingFiles(key: string): PendingFiles | undefined {
   return more === undefined ? undefined : PENDING_FILES.find((name) => name === files);
 }
 
+/** Says that a copy's files are stored where the draft store refused to rename the copy. Without it a
+ * message that went out would be called not sent (#9342). */
+const filesStoredMark = (key: string) => `tmt:colab:files-stored:${key}`;
+/** The files that a copy's send never stored, so its message was not sent. */
+export function unsentFiles(key: string): PendingFiles | undefined {
+  const files = pendingFiles(key);
+  try {
+    return files && localStorage.getItem(filesStoredMark(key)) === null ? files : undefined;
+  } catch {
+    return files;
+  }
+}
+
 /** Recovery text is device-local and never authorizes another publication. */
 export interface PendingMessageStore {
   retain(
@@ -90,8 +103,17 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
     },
     async uploaded(key) {
       const files = pendingFiles(key);
-      const draft = files && (await store.load(page).catch(() => undefined))?.get(key);
-      if (!draft) return key;
+      if (!files) return key;
+      const keep = () => {
+        try {
+          localStorage.setItem(filesStoredMark(key), '1');
+        } catch {
+          // This browser keeps nothing now: there is no other place to say it.
+        }
+        return key;
+      };
+      const draft = (await store.load(page).catch(() => undefined))?.get(key);
+      if (!draft) return keep();
       const next = key.replace(`:${files}:`, ':');
       recording.add(next);
       const moved = new Map([
@@ -100,7 +122,7 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
       ]);
       if (!(await store.apply(page, moved).catch(() => false))) {
         recording.delete(next);
-        return key;
+        return keep();
       }
       recorded.add(key);
       recording.delete(key);
@@ -111,7 +133,12 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
       recording.delete(key);
       recorded.add(key);
       touched();
-      await store.apply(page, new Map([[key, null]]));
+      if (await store.apply(page, new Map([[key, null]])))
+        try {
+          localStorage.removeItem(filesStoredMark(key));
+        } catch {
+          // The copy is gone, and nothing reads its mark.
+        }
     },
     settle(key) {
       recording.delete(key);

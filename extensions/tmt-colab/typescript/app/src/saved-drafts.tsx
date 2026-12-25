@@ -2,9 +2,9 @@ import { ArchivedDraft } from './annotation-input.js';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import type { ComposerEdit } from './components/message-composer-edit.js';
 import {
-  pendingFiles,
   persistable,
   sendCopies,
+  unsentFiles,
   type PendingFiles,
   type StoredDraft,
 } from './draft-store.js';
@@ -41,7 +41,7 @@ export function unconfirmedDrafts(
       ([key, edit]) => key.startsWith(prefix) && persistable(edit) && sendCopies.unconfirmed(key),
     )
     .map(([key, edit]) => {
-      const files = pendingFiles(key);
+      const files = unsentFiles(key);
       return { key, text: edit.value, unconfirmed: true, ...(files && { files }) };
     });
 }
