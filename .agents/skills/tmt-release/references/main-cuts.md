@@ -24,23 +24,24 @@ scoped distribution decision. Historical v4 publishing follows that branch's rul
 
 ## Cut allocation
 
-`release.yml` runs on main pushes, the hourly backup schedule (minute 17 UTC) and
-manual dispatch. Under the serialized `release-cut` group, a push proceeds only
-when no admitted live cut started within the preceding 55 minutes. The gate reads
+`release.yml` runs when a full main run ends green, on the hourly backup schedule (minute 17 UTC)
+and on manual dispatch. A push starts no cut, because its commit is not verified yet; nor does a CI
+run of another event, branch, repository or result. Under the serialized `release-cut` group, a cut
+after a main run proceeds only when no admitted live cut started within the preceding 55 minutes. The gate reads
 `release.yml` runs created within the preceding three hours through bounded,
 paginated REST requests, so accumulated older history does not grow request cost.
-Within that window, schedule and live owner dispatch runs count, as do pushes with the successful
+Within that window, schedule and live owner dispatch runs count, as do main-run cuts with the successful
 `Admit live release cut` step and deferred cuts at their actual admission time.
-Dry dispatches and cadence-skipped pushes do not count. A cancelled push
+Dry dispatches and cadence-skipped runs do not count. A cancelled run
 with a complete zero-job attempt never reached admission and does not count;
 other missing or ambiguous job evidence still fails closed. Dispatch run names
 record dry/live mode because the runs API does not expose dispatch inputs. A
 recent legacy dispatch without mode evidence blocks admission until it ages out.
 The current run and pending runs that have not started are excluded. API errors,
-missing evidence or incomplete pagination fail the push closed with a clear
+missing evidence or incomplete pagination fail the run closed with a clear
 message; no draft or native dispatch follows. A recent live cut instead exits
 successfully as `cadence`, reports the skip in the summary and skips cut work.
-Only a successful cadence skip on main enqueues a deferred run. Its push summary
+Only a successful cadence skip on main enqueues a deferred run. Its summary
 links the run and the `release-cut-deferred-main` key. A second skip joins the
 existing pending run with its original timer. The protected `release-deferred`
 environment waits 55 minutes outside the cut lock, without holding a runner.
@@ -50,7 +51,7 @@ successful skip attempt, and independently checks 55 elapsed minutes.
 A newer live admission supersedes it. Otherwise it verifies the checkout remains
 on main's history and uses the usual allocation path, including the no-change exit. Missing protection or
 incomplete history fails closed.
-Schedule and owner dispatch keep their existing behavior and bypass push cadence.
+Schedule and owner dispatch keep their existing behavior and bypass the cadence.
 
 An admitted run reads main HEAD and cuts the newest commit up to it that has its own green
 [full main run](ci-selection.md#trusted-main-verification), also when HEAD is red, waiting or

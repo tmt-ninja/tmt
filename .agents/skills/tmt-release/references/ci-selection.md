@@ -737,7 +737,7 @@ The map has `source:"https://github.com/pj-tmt/tmt/issues/606"` and `rules` cont
 one `workflowPrefix` or `jobPrefix`, a `squad` and its `source` line in #606. Longest
 workflow prefix wins before job prefix; unmapped says so. These are suggestions:
 all messages go only to Infra, who attributes/forwards them. The watcher never
-reads logs or claims a failing test name. It watches failed completed main pushes,
+reads logs or claims a failing test name. It watches release cuts and failed completed main pushes,
 merge groups, schedules and dispatches on `main` or a release tag; authors retain their CI.
 
 Every 60 s, conditional completed/in-progress/queued reads retain ETags and cached

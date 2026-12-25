@@ -5,7 +5,10 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.deferred_origi
 # released component from it independently.
 # This workflow creates no tag and publishes nothing; native-release retains every publication gate.
 on:
-  push:
+  # Only a green full main run gives a cut something new; a push alone does not.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   schedule:
     - cron: '17 * * * *'
@@ -37,7 +40,8 @@ permissions:
 
 # Each pending run recomputes main and release state. A replaced pending run loses no releasable commit coverage.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && 'release-cut-deferred-main' || 'release-cut' }}
+  # A CI run that starts no cut stays outside the group, so it cannot replace a pending cut.
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && 'release-cut-deferred-main' || github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.head_repository.full_name == github.repository) && format('release-cut-none-{0}', github.run_id) || 'release-cut' }}
   cancel-in-progress: false
 
 jobs:
@@ -57,6 +61,8 @@ jobs:
     needs: deferred-wait
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.head_repository.full_name == github.repository)) &&
       ((github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && needs.deferred-wait.result == 'success') ||
        ((github.event_name != 'workflow_dispatch' || inputs.deferred_origin == '') && needs.deferred-wait.result == 'skipped'))
     # Ordinary runs already own release-cut at workflow scope.
@@ -92,7 +98,7 @@ jobs:
         if: steps.mode.outputs.live == 'true'
         run: echo 'Live release cut admitted.'
       - name: Request deferred release cut
-        if: github.event_name == 'push' && steps.mode.outputs.reason == 'cadence'
+        if: github.event_name == 'workflow_run' && steps.mode.outputs.reason == 'cadence'
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
