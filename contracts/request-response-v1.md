@@ -544,7 +544,8 @@ passthrough text and the keys that answer a form. If that is a shell at its prom
 typed. `talk` and `send-now` return `MEMBER_ENDED` when Core knows that the agent has ended, else
 `RECIPIENT_NOT_AGENT` (exit 1); the message names the shell, and the suggestion the next step. A
 stored message stays in the inbox; passthrough text is not kept. A shell that appears between the
-text and its Enter is `DELIVERY_UNCERTAIN`, without the Enter. If Core cannot see what is in front,
+text and its Enter is `DELIVERY_UNCERTAIN`, without the Enter. The keys of a form answer are looked at
+one by one: after the first one a shell stops the rest, and the answer is uncertain. If Core cannot see what is in front,
 nothing is typed either (`DELIVERY_PREPARATION_FAILED`).
 
 - **What counts.** The terminal's foreground process group decides, read from the operating system.

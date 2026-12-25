@@ -8,8 +8,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func readForegroundProcesses(pid int) (found []ForegroundProcess) {
-	proc, err := os.Open("/proc")
+func readForegroundProcesses(pid int, enough func(ForegroundProcess) bool) []ForegroundProcess {
+	return readForegroundProcessesFrom("/proc", pid, enough)
+}
+
+func readForegroundProcessesFrom(root string, pid int, enough func(ForegroundProcess) bool) (found []ForegroundProcess) {
+	proc, err := os.Open(root)
 	if err != nil {
 		return nil
 	}
@@ -40,21 +44,34 @@ func readForegroundProcesses(pid int) (found []ForegroundProcess) {
 	if !ok || terminal == 0 || group <= 0 {
 		return nil
 	}
-	add := func(one int) {
-		if name, state, numbers, ok := read(one); ok && numbers[1] == group && numbers[3] == terminal && state != 'Z' && state != 'X' {
-			found = append(found, ForegroundProcess{PID: one, Parent: numbers[0], Name: name, Leader: one == group})
+	member := func(one int) (ForegroundProcess, bool) {
+		name, state, numbers, ok := read(one)
+		return ForegroundProcess{PID: one, Parent: numbers[0], Name: name, Leader: one == group},
+			ok && numbers[1] == group && numbers[3] == terminal && state != 'Z' && state != 'X'
+	}
+	leader, led := member(group)
+	if led {
+		found = append(found, leader)
+	}
+	if !led || enough == nil || !enough(leader) {
+		names, err := proc.Readdirnames(-1)
+		if err != nil {
+			return nil
+		}
+		for _, entry := range names {
+			if one, err := strconv.Atoi(entry); err == nil && one != group {
+				if process, ok := member(one); ok {
+					found = append(found, process)
+				}
+			}
 		}
 	}
-	// The leader first: a short program can end while the others are looked for.
-	add(group)
-	names, err := proc.Readdirnames(-1)
-	if err != nil {
+	// The list took time: it counts only while the same group with the same
+	// leader is still in front.
+	_, _, pane, ok = read(pid)
+	last, leads := member(group)
+	if !ok || pane[3] != terminal || pane[4] != group || leads != led || led && last != leader {
 		return nil
-	}
-	for _, entry := range names {
-		if one, err := strconv.Atoi(entry); err == nil && one != group {
-			add(one)
-		}
 	}
 	return found
 }

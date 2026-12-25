@@ -4,7 +4,8 @@ import "golang.org/x/sys/unix"
 
 const zombieState = 5 // SZOMB
 
-func readForegroundProcesses(pid int) (found []ForegroundProcess) {
+// The kernel gives the whole group in one call.
+func readForegroundProcesses(pid int, _ func(ForegroundProcess) bool) (found []ForegroundProcess) {
 	pane, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil || int(pane.Proc.P_pid) != pid || pane.Eproc.Tdev == -1 || pane.Eproc.Tpgid <= 0 {
 		return nil

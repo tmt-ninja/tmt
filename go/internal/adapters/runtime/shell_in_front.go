@@ -30,7 +30,7 @@ func RefuseShell(ctx context.Context, pid uint64) error {
 	// Between two programs a terminal has no foreground group for a moment.
 	for try := 0; ; try++ {
 		if pid <= 1<<31-1 {
-			if front, ok := sys.ForegroundProcesses(int(pid)); ok {
+			if front, ok := sys.ForegroundProcesses(int(pid), agentLeads); ok {
 				if shellInFront(front, sys.ProcessArgv) {
 					return ErrShellInFront
 				}
@@ -54,12 +54,18 @@ func CallerAtPrompt(pid uint64) bool {
 	if pid > 1<<31-1 {
 		return false
 	}
-	front, ok := sys.ForegroundProcesses(int(pid))
+	front, ok := sys.ForegroundProcesses(int(pid), nil)
 	if !ok || len(front) != 1 || front[0].PID != os.Getpid() {
 		return false
 	}
 	words, status := sys.ProcessArgv(front[0].Parent)
 	return status == sys.ArgsRead && len(words) != 0 && core.ShellCommand(filepath.Base(words[0])) && interactiveShell(words)
+}
+
+// agentLeads: this process leads the group in front and is no shell. A shell in
+// its group is one of its tools.
+func agentLeads(one sys.ForegroundProcess) bool {
+	return one.Leader && one.Name != "login" && !core.ShellCommand(one.Name)
 }
 
 // shellInFront tells a shell that takes commands from the terminal from one that
@@ -73,11 +79,10 @@ func shellInFront(front []sys.ForegroundProcess, argv func(int) ([]string, sys.A
 	program := false
 	for i, one := range front {
 		switch {
+		case agentLeads(one):
+			return false
 		case one.Name == "login": // It waits below the shell that it started.
 		case !core.ShellCommand(one.Name):
-			if one.Leader {
-				return false // An agent; a shell in its group is one of its tools.
-			}
 			program = true
 		case shell == nil || one.Leader:
 			shell = &front[i]
