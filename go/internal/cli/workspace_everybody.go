@@ -581,9 +581,11 @@ func (r everybodyReport) ExitStatus() int {
 		}
 	}
 	for _, member := range r.others {
-		// One in no pane was perhaps taken out by a person; it is only named.
-		if member.Host != nil && member.Reason != "maybe_taken_out" {
-			status = 1 // Its record still names a place, and it was left out.
+		switch member.Reason {
+		case "no_pane", "no_session", "pane_without_agent", "maybe_taken_out":
+			// A person may have ended it or taken it out; it is only named.
+		default:
+			status = 1 // Its place is gone, and nothing brought it back.
 		}
 	}
 	return min(status, 1)

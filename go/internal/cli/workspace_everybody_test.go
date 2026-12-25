@@ -235,6 +235,7 @@ func TestARestoreDoesNotSayThatEverybodyRunsWhenOthersDoNot(t *testing.T) {
 		{missingMember{Name: "Bravo", Host: &herdr, Reason: "host_not_saved"}, 1},
 		// A person may have taken these out.
 		{missingMember{Name: "Bravo", Reason: "no_pane"}, 0},
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "pane_without_agent"}, 0},
 		{missingMember{Name: "Bravo", Host: &herdr, Reason: "maybe_taken_out"}, 0},
 	} {
 		report.others = []missingMember{test.member}
