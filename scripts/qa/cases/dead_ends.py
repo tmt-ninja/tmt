@@ -272,9 +272,21 @@ def restart_says(state, host='pty'):
         if code == 0:
             w.check(worked, 'after ✓ and exit 0 the member runs again', f'{said}\n{w.tmt("ls")[1]}')
         else:
-            w.check(not worked and re.search(r'tmt \w+|exit|fg', said), 'a refusal names a next step', said)
+            w.check(not worked and re.search(r'tmt \w+|exit|\bfg\b', said), 'a refusal names a next step', said)
             w.check('✓' not in said, 'and has no ✓', said)
     return case
+
+
+def signalled(w):
+    """A signal from outside stopped the agent of a tmux member: TMT names a command, and it helps."""
+    _, first = member_in(w, 'signalled', 'tmux')
+    said = w.tmt('ls')[1]
+    w.check('restart worker' in said and not re.search(r'\bfg\b', said), '`tmt ls` names the restart, not fg', said)
+    code, said = w.tmt('resume', 'worker', timeout=60)
+    w.check(code != 0 and 'restart -- worker' in said, 'a resume refuses and names it too', said)
+    w.must('restart', '--', 'worker')
+    agent = reached('the new start', lambda: (a := session(w, 'worker')) and a['pid'] != first['pid'] and a, 25)
+    w.check(agent and agent['session'] == first['session'], 'the restart brings the same conversation back', w.tmt('ls')[1])
 
 
 # QA-168 ---------------------------------------------------------------------------------------
@@ -317,5 +329,5 @@ if __name__ == '__main__':
           'session-closed-before': session_closed('before'), 'session-closed-during': session_closed('during'),
           'session-closed-after': session_closed('after'), 'session-closed-two': session_closed('during', 2), 'gone-open': terminal_gone('open'), 'gone-restart': terminal_gone('restart'),
           'restart-idle': restart_says('idle'), 'restart-shell': restart_says('shell'), 'restart-silent': restart_says('silent'), 'restart-forgotten': restart_says('forgotten'),
-          'restart-paused': restart_says('paused'), 'restart-paused-tmux': restart_says('paused', 'tmux'),
+          'restart-paused': restart_says('paused'), 'restart-paused-tmux': restart_says('paused', 'tmux'), 'signalled-tmux': signalled,
           'rename-agent': rename('agent'), 'rename-shell': rename('shell'), 'rename-tmux': rename('agent', 'tmux'), 'rename-mv': rename('agent', 'pty', 'tmt mv worker third')}, __doc__)

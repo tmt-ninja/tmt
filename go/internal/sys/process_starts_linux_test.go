@@ -54,3 +54,18 @@ func TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand(t *testing.T) {
 		}
 	}
 }
+
+// A stopped process keeps its terminal unless its shell took it back.
+func TestProcHoldsTerminalAlsoWhenStopped(t *testing.T) {
+	for stat, want := range map[string][2]bool{
+		"42 (a (b) c) T 1 42 7 34816 42 0": {true, true},
+		"42 (a (b) c) T 1 42 7 34816 7 0":  {false, true},
+		"42 (a (b) c) T 1 42 7 34816 -1 0": {false, false},
+		"42 (a (b) c) T 1 42 7 0 42 0":     {false, false},
+		"42 (a (b) c) T 1 42":              {false, false},
+	} {
+		if held, known := procHoldsTerminal(42, []byte(stat)); held != want[0] || known != want[1] {
+			t.Errorf("%s: held %v, known %v", stat, held, known)
+		}
+	}
+}

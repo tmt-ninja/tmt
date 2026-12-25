@@ -52,6 +52,17 @@ func (s ProcessStart) StartedAfter(other ProcessStart) bool {
 	return s.Seconds > other.Seconds
 }
 
+// HoldsTerminal says whether pid's process group has its controlling terminal,
+// also while it is stopped. After Ctrl-Z the shell has taken the terminal back;
+// a signal to the program alone leaves it there, and nobody reads what is typed.
+// known is false when the process has no terminal or could not be read.
+func HoldsTerminal(pid int) (held, known bool) {
+	if pid <= 0 || pid > math.MaxInt32 {
+		return false, false
+	}
+	return holdsTerminal(pid)
+}
+
 // ReadProcessStarts observes only the requested PIDs. A missing or unreadable
 // native source returns false so the caller can try a single bounded ps query.
 func ReadProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {

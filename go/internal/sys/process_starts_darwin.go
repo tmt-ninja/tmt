@@ -45,6 +45,14 @@ func darwinProcessStart(pid int, info *unix.KinfoProc) (ProcessStart, bool) {
 	return start, true
 }
 
+func holdsTerminal(pid int) (held, known bool) {
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(info.Proc.P_pid) != pid || info.Eproc.Tdev == -1 || info.Eproc.Pgid <= 0 || info.Eproc.Tpgid <= 0 {
+		return false, false
+	}
+	return info.Eproc.Pgid == info.Eproc.Tpgid, true
+}
+
 func processTerminalForeground(pid int, device uint64) bool {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	return err == nil && int(info.Proc.P_pid) == pid && info.Eproc.Pgid > 0 &&

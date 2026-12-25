@@ -785,6 +785,11 @@ func (b bindingCLI) alreadyRunning(failure *output.Failure, snapshot core.Resume
 	}
 	name, binding := snapshot.Identity.Name, *snapshot.PriorBinding
 	reach := b.reachCommand(name, binding)
+	if failure.Reason == agentSuspended && runtime.HoldsTerminal(binding.Session.Runtime.PID) {
+		return bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
+			"%s's agent was stopped from outside its pane %s (%s), so fg does not help there. No new agent was launched. Restart it with the same conversation: %s",
+			name, binding.PaneID, binding.Server.Host, flavor.Binary+" restart -- "+core.CommandWord(string(name))), 5)
+	}
 	if failure.Reason == agentSuspended {
 		return bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
 			"%s's agent is suspended in pane %s (%s). No new agent was launched. Go to it, and type fg there: %s",

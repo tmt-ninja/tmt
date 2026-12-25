@@ -17,29 +17,34 @@ func (a *boardApp) tmuxMember(identity string) (located, bool) {
 	if row == nil || Path(row, "presence") != "active" || Path(row, "pane", "location", "host") != tmuxHost {
 		return located{}, false
 	}
+	activity := a.activityOf(identity)
 	return located{kind: locatedStream, address: streamAddress{focus: identity},
-		term: memberTerm{tmux: true, suspended: a.phaseOf(identity) == PhasePaused}}, true
+		term: memberTerm{tmux: true, suspended: activity.Phase == PhasePaused, held: activity.HoldsTerminal}}, true
 }
 
-// phaseOf is the activity that Core last listed for identity.
-func (a *boardApp) phaseOf(identity string) Phase {
+// activityOf is the activity that Core last listed for identity.
+func (a *boardApp) activityOf(identity string) ObservedActivity {
 	if snapshot := a.snapshot(); snapshot != nil {
 		if member := snapshot.Roster.Members[identity]; member != nil {
-			return member.Activity.Phase
+			return member.Activity
 		}
 	}
-	return PhaseUnknown
+	return ObservedActivity{}
 }
 
 // endedMember: the terminal of row's member is gone, and its conversation can go on.
 func (a *boardApp) endedMember(row *Object) bool {
 	id, _ := Str(row.Get("id"))
-	return Path(row, "presence") == "offline" && a.phaseOf(id) == PhaseEnded
+	return Path(row, "presence") == "offline" && a.activityOf(id).Phase == PhaseEnded
 }
 
 // tmuxState is the header's word for a tmux member. While it is paused its
-// shell has the terminal, so the word to type stands where Resume would.
+// shell has the terminal, so the word to type stands where Resume would. After
+// a signal from outside no shell has it, and only a restart helps.
 func (t memberTerm) tmuxState() (string, bool) {
+	if t.tmux && t.suspended && t.held {
+		return "■ paused · restart it", true
+	}
 	if t.tmux && t.suspended {
 		return "■ paused · type fg", true
 	}

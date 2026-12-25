@@ -77,6 +77,9 @@ def enter(w, view, first, state, host):
     elif state == 'slow':
         with open(w.home + '/slowend', 'w') as f:
             f.write('25s')
+    elif state == 'signalled':  # Not by a key: the shell of a tmux pane does not get its terminal back.
+        os.kill(first['pid'], signal.SIGSTOP)
+        until('the agent to stand still', lambda: stopped(first))
     elif state in ('gone', 'crashed'):
         os.kill(first['pid'], signal.SIGKILL)
         until('the agent to be gone', lambda: not running(w, first))

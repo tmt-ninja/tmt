@@ -223,8 +223,26 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		w.until("the agent is suspended", func() bool {
 			return strings.HasPrefix(w.system("/bin/ps", "-o", "stat=", "-p", agent), "T")
 		})
-		refused("type fg there")
+		// The shell never got its terminal back, so nobody would read fg.
+		w.say(here, "clear; "+w.tmt+" resume worker; echo status $?")
+		w.shows(here, flavor.Binary+" restart -- worker")
+		w.shows(here, "status 5")
+		held := func() bool { return strings.Contains(w.run(0, "ls", "worker", "--json"), `"holdsTerminal":true`) }
+		if !held() {
+			t.Fatalf("a signal from outside: %s", w.run(0, "ls", "worker", "--json"))
+		}
 		w.system("/bin/kill", "-CONT", agent)
+		w.server.Run("send-keys", "-t", first, "C-z")
+		w.until("the agent is suspended in its pane", func() bool {
+			return strings.HasPrefix(w.system("/bin/ps", "-o", "stat=", "-p", agent), "T")
+		})
+		w.until("the shell has the terminal", func() bool { return !held() })
+		refused("type fg there")
+		w.server.Run("send-keys", "-t", first, "-l", "fg")
+		w.server.Run("send-keys", "-t", first, "Enter")
+		w.until("the agent goes on", func() bool {
+			return !strings.HasPrefix(w.system("/bin/ps", "-o", "stat=", "-p", agent), "T")
+		})
 		if len(w.starts()) != 1 {
 			t.Fatalf("a second agent was started: %+v", w.starts())
 		}

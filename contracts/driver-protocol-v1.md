@@ -963,7 +963,10 @@ never types into a pane. When no launcher is left, the built-in host relaunches 
 member's own terminal, a host with a launch template opens a pane, and any other host
 fails with the command to run. An agent that the TERM did not end within the stop's 10 seconds
 has 20 more: when it ends in them the restart goes on, else it fails and names the command
-that brings the member back later. Model or effort given to a restart is kept in the
+that brings the member back later. An agent that its shell holds suspended, as after Ctrl-Z in
+a tmux pane, refuses with `RUNTIME_CONFLICT` before anything is recorded or stopped: the shell
+reads the keys there, so only `fg` typed in the pane lets a restart keep that place. One that a
+signal from outside suspended still has its terminal and is restarted. Model or effort given to a restart is kept in the
 session's launch preset; `tmt resume --model` stays one-off. A restart that
 continues a conversation makes the transcript check before it is recorded and again before
 the stop, so a conversation that cannot be continued refuses while the old agent still

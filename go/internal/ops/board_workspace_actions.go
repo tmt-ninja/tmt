@@ -16,7 +16,7 @@ func (a *boardApp) submitBrowser(progress string, open func(*Core) (string, *Squ
 				message = err.Message
 			}
 			a.say(message)
-			a.notice.failed, a.notice.wide = err != nil, true
+			a.notice.failed = err != nil
 		}
 	})
 }

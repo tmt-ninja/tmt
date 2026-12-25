@@ -2874,7 +2874,10 @@ The public `ls --json` identity rows expose `session.activity`:
 Working/idle are the last admitted main-turn start/end from TMT's synchronous
 provider hooks, written by `tmt setup` or composed by a `tmt run` launch, while core
 process evidence can establish ended and `paused`: the recorded agent process is
-suspended by job control (Ctrl-Z, `SIGSTOP`), on any host. `waiting` records Claude's exact
+suspended by job control (Ctrl-Z, `SIGSTOP`), on any host. `paused` carries
+`holdsTerminal: true` when the agent still has its pane's terminal, as after a signal to the
+agent alone: no shell reads what is typed there, so `fg` does not help and `tmt restart` does.
+The key is absent otherwise, and for built-in terminals. `waiting` records Claude's exact
 `Notification` with `notification_type: "permission_prompt"`, observed through the
 same consented hooks. Claude may delay that notification (normally about six
 seconds); TMT does not infer a prompt from pane text. Claude's form hooks also set

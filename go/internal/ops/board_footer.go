@@ -399,21 +399,18 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 // that expires it joins with the input port. Member-name links in the
 // text join with the Talk links.
 type boardNotice struct {
-	text         string
-	failed, wide bool
+	text   string
+	failed bool
 }
 
+// chipWidth is what the whole text takes: its end often says what to do next,
+// and the key hints beside it come back when it goes.
 func (n *boardNotice) chipWidth(area tui.Rect) uint16 {
-	half := (area.Width + 1) / 2
-	limit := half
-	if n.wide {
-		limit = min(max(half, 48), area.Width)
-	}
 	marker := 0
 	if n.failed {
 		marker = 2
 	}
-	return uint16(min(clistyle.DisplayWidth(trimFailed(n.text))+marker+2, int(limit)))
+	return uint16(min(clistyle.DisplayWidth(trimFailed(n.text))+marker+2, int(area.Width)))
 }
 
 func trimFailed(text string) string {

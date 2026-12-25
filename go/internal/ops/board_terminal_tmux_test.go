@@ -23,6 +23,13 @@ func TestARefusedTmuxViewKeepsTheCommandReadable(t *testing.T) {
 	if word, ok := (memberTerm{tmux: true, suspended: true}).tmuxState(); !ok || !strings.HasSuffix(word, "type fg") {
 		t.Fatalf("a member paused in tmux says %q", word)
 	}
+	if word, ok := (memberTerm{tmux: true, suspended: true, held: true}).tmuxState(); !ok || strings.Contains(word, "fg") || !strings.Contains(word, "restart") {
+		t.Fatalf("a member that a signal paused in tmux says %q", word)
+	}
+	row := Obj("session", Obj("activity", Obj("state", "paused", "holdsTerminal", true)))
+	if got := ObservedActivityOf(row); got.Phase != PhasePaused || !got.HoldsTerminal {
+		t.Fatalf("the activity of a member that a signal paused: %+v", got)
+	}
 	if _, ok := (memberTerm{tmux: true}).tmuxState(); ok {
 		t.Fatal("a running tmux member is not paused")
 	}
