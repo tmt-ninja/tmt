@@ -5,6 +5,9 @@ const today = () => Math.floor(Date.now() / day);
 const tomorrow = () => (today() + 1) * day;
 const batch = { requests: 64, read: 50000, write: 512 };
 const cap = { requests: 30000, read: 3000000, write: 60000 };
+// Only indexed pages have a protected share. Batches already issued
+// to a page count toward its share, even when it goes to sleep.
+const share = { requests: 512, read: 50000, write: 1536 };
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export function daily() {
   return Response.json(
@@ -20,15 +23,17 @@ export function index(env, op) {
 }
 // Allow two checkpoint writes even for reads. Publishing can touch every
 // block. Charge a stream for all its pulls up front.
-export async function allowance(page, op) {
+export async function allowance(page, id, op, length = 0) {
   page.credit ??= page.ctx.storage.kv.get('balance');
   const minimum = {
-    requests: 1,
+    requests: op === 'publish' ? share.requests : 1,
     read: 18000,
     write:
       2 +
       (op === 'publish'
-        ? 2304
+        ? length <= 40000
+          ? share.write - 2
+          : 2304
         : op === 'check' || op === 'download'
           ? 0
           : op === 'mcp' || op === 'page-change'
@@ -48,7 +53,7 @@ export async function allowance(page, op) {
     await page.ctx.blockConcurrencyWhile(async () => {
       const fields = needs();
       if (!fields) return;
-      const res = await index(page.env, 'reserve/' + fields);
+      const res = await index(page.env, 'reserve/' + id + '/' + fields);
       if (res.status === 429) return;
       if (!res.ok) throw Error();
       const granted = await res.json();
@@ -75,32 +80,57 @@ export class Index {
     this.sql.exec(
       'CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,generation TEXT) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS budget(day INTEGER PRIMARY KEY,requests INTEGER,read INTEGER,write INTEGER)'
     );
+    this.sql.exec(
+      'CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, day INTEGER, requests INTEGER, read INTEGER, write INTEGER) WITHOUT ROWID'
+    );
   }
-  async fetch(req) {
-    const [, op, arg] = new URL(req.url).pathname.split('/');
-    const day = today();
-    const used = this.sql.exec('SELECT * FROM budget WHERE day=?', day).toArray()[0] ?? {
+  fits(id, amount) {
+    const used = this.sql.exec('SELECT * FROM budget WHERE day=?', today()).toArray()[0] ?? {
       requests: 0,
       read: 0,
       write: 0,
     };
+    const others = this.sql
+      .exec(
+        'SELECT requests,read,write FROM pages p LEFT JOIN grants g ON p.id=g.id AND g.day=? WHERE p.id!=?',
+        today(),
+        id
+      )
+      .toArray();
+    return Object.keys(batch).every((k) => {
+      let held = 0;
+      for (const other of others) held += Math.max(0, share[k] - (other[k] ?? 0));
+      return used[k] + held + amount[k] <= cap[k];
+    });
+  }
+  async fetch(req) {
+    const [, op, arg, fields] = new URL(req.url).pathname.split('/');
+    const day = today();
     if (op === 'reserve') {
       const amount = { requests: 0, read: 0, write: 0 };
-      for (const pair of arg.split(',')) {
+      for (const pair of fields.split(',')) {
         const [key, n] = pair.split('-');
         if (!Object.hasOwn(amount, key) || !/^[1-9][0-9]{0,2}$/.test(n)) return daily();
         amount[key] = Number(n) * batch[key];
-        used[key] += amount[key];
       }
-      if (Object.keys(batch).some((k) => used[k] > cap[k])) return daily();
+      if (!this.fits(arg, amount)) return daily();
       this.sql.exec(
-        'INSERT OR REPLACE INTO budget VALUES(?,?,?,?)',
+        'INSERT INTO budget VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET requests=requests+excluded.requests,read=read+excluded.read,write=write+excluded.write',
         day,
-        used.requests,
-        used.read,
-        used.write
+        amount.requests,
+        amount.read,
+        amount.write
       );
-      this.sql.exec('DELETE FROM budget WHERE day<?', day);
+      this.sql.exec(
+        'INSERT INTO grants VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET day=excluded.day,requests=excluded.requests+iif(day=excluded.day,requests,0),read=excluded.read+iif(day=excluded.day,read,0),write=excluded.write+iif(day=excluded.day,write,0)',
+        arg,
+        day,
+        amount.requests,
+        amount.read,
+        amount.write
+      );
+      if (this.sql.exec('DELETE FROM budget WHERE day<? RETURNING day', day).toArray().length)
+        this.sql.exec('DELETE FROM grants WHERE day<?', day);
       return Response.json({ day, amount });
     }
     if (op === 'note') {
@@ -122,9 +152,7 @@ export class Index {
       if (!response.ok) return Response.json({ code: 'UNAVAILABLE' }, { status: 503, headers });
       pages.push(await response.json());
     }
-    const full = Object.keys(batch).some(
-      (k) => used[k] + batch[k] * (k === 'write' ? 5 : 1) > cap[k]
-    );
+    const full = !this.fits('', share);
     const publishing = this.env.CLOSED === 'true' ? 'closed' : full ? 'daily' : 'open';
     return Response.json(
       {

@@ -217,10 +217,12 @@ export class Page {
       this.count = 0;
       this.hits = new Map();
     }
-    if (++this.count > 600) return false;
+
     const n = (this.hits.get(address) ?? 0) + 1;
+    if (n > 180 || this.count >= 600) return false;
     this.hits.set(address, n);
-    return n <= 180;
+    this.count++;
+    return true;
   }
   async fetch(req) {
     this.suspended();
@@ -274,7 +276,7 @@ export class Page {
       const arg = await input(req, r, recheck);
       recheck();
       if (!recovery.has(r.op)) {
-        spending = await allowance(this, r.op);
+        spending = await allowance(this, r.id, r.op, arg.body?.length);
         if (!spending) return daily();
       }
       if (r.op === 'upload' || r.op === 'stage')

@@ -51,6 +51,13 @@ export class Page extends LivePage {
  }
  charge(db){reads+=db.read;writes+=db.written;super.charge(db)}
  async fetch(req){
+ if(this.env.FULL==="partial" && req.headers.has("X-Colab-List"))return new Response(null,{status:503});
+ if(req.headers.has("X-Trial-Admission")){
+ const counts={};
+ const admit=LivePage.prototype.admit.bind(counts);
+ for(let i=0;i<700;i++)admit("first");
+ return Response.json([counts.count,admit("second")]);
+ }
  if(req.headers.has("X-Trial-Expire")){
  this.ctx.storage.sql.exec("UPDATE publication SET expires=1 WHERE receipt IS NULL");
  await super.alarm();
@@ -106,6 +113,10 @@ export default {fetch(req,env){
  h.set("Host",h.get("X-Trial-Host")??url.host);
  if(h.get("Upgrade")==="websocket")h.set("Origin","https://"+env.HOST);
  const request=new Request(url,new Request(req,{headers:h}));
+ if(h.has("X-Trial-Index")){
+ const test=env.INDEX.get(env.INDEX.idFromName("test-"+h.get("X-Trial-Index")));
+ return test.fetch(request);
+ }
  const config={...env};
  if(h.has("X-Trial-Bad"))delete config[h.get("X-Trial-Bad")];
  return worker.fetch(request,{...config,GATE:{limit:()=>({success:true})}});
