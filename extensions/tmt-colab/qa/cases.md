@@ -529,6 +529,10 @@ IDs are never reused. A removed case leaves a gap.
   16. Press Enter at the end of a text, Command+Z (Ctrl+Z on Windows and Linux) and type on at once.
       Then type a word, press Command+Z at once and type another word. Empty the page (Command+A twice,
       Delete) and type a word at once; undo, empty it again and paste a word.
+  17. Click into a text and let an agent delete that block (`tmt colab block delete`), then type a word.
+      Repeat, but press Down instead. Repeat with the caret in a table, and with the block selected
+      (Escape). Then make a divider from the menu ("/divider") and one with "--- ", and type a word
+      after each.
 - **Expected:** Each press moves the caret one drawn line or to the next block, near the same
   horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
   word is composed the arrows belong to the input method. Letters are selected inside one block and
@@ -549,7 +553,10 @@ IDs are never reused. A removed case leaves a gap.
   with the reason and changes nothing. In step 15 every letter is in its block once, the caret is
   never gone, and the arrows never scroll the page instead. In step 16 every letter typed after an undo
   stays, at the end of the text before when the undo took the new paragraph away, and the emptied
-  page takes the first letter and the paste.
+  page takes the first letter and the paste. In step 17 "The block was deleted." shows each time. The word
+  makes a line where the deleted block was; without a letter that empty line goes when the caret does,
+  and the page has no block more. After a deleted selected block the next one is selected. The word
+  after a divider stands in the line below it.
 
 ### QA-010 Recover from a refused Chat send
 

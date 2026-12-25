@@ -71,3 +71,28 @@ export function settleSelection(
   if (focus) return selectBlock(selection.focus);
   return undefined;
 }
+
+/** The block beside a selection of `before` that `tree` no longer draws. */
+export function besides(
+  before: BlockTree,
+  selection: BlockSelection,
+  tree: BlockTree,
+): string | undefined {
+  const ids = order(before);
+  const ends = [selection.anchor, selection.focus].map((id) => ids.indexOf(id));
+  return neighbour(ids, Math.min(...ends), Math.max(...ends), (id) => tree.visible(id));
+}
+
+/** The block of `ids` below the ones from `first` to `last`, else the one above; the other way
+ * round for a cut, whose paste then goes back to where it was. */
+export function neighbour(
+  ids: readonly string[],
+  first: number,
+  last: number,
+  stays: (id: string) => boolean,
+  cut = false,
+): string | undefined {
+  const below = ids.slice(last + 1).find(stays);
+  const above = ids.slice(0, Math.max(first, 0)).reverse().find(stays);
+  return cut ? (above ?? below) : (below ?? above);
+}

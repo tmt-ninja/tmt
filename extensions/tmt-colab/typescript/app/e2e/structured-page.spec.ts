@@ -164,8 +164,11 @@ for (const [marker, kind] of [
       await expect(converted).toHaveCount(1);
       await expect(converted.locator('hr')).toBeVisible();
       await expect(block).toHaveCount(0);
-      await expect(converted).toBeFocused();
-      await converted.press('ControlOrMeta+z');
+      // The caret goes on below it (#9191).
+      await expect(
+        host.locator('[data-kind="divider"] + [data-block-id] [contenteditable="true"]'),
+      ).toBeFocused();
+      await page.keyboard.press('ControlOrMeta+z');
     } else {
       await expect(block).toHaveAttribute('data-kind', kind);
       await expect(editor).toBeEmpty();
@@ -192,9 +195,10 @@ test('#7834 divider undo keeps the editor through the preceding view and the res
   await page.evaluate(() => window.holdServe(true));
   await block.click();
   await editor.pressSequentially('--- ');
-  await expect(divider).toBeFocused();
+  await expect(divider).toHaveCount(1);
+  await expect(block).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
-  await divider.press('ControlOrMeta+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(editor).toBeFocused();
 
   // A separate view arrives while the conversion still awaits its commit. It has the old,
@@ -417,6 +421,9 @@ test('#7104 Enter on a selected divider keeps selection and arrow navigation', a
   await empty.click();
   await empty.locator('[contenteditable="true"]').pressSequentially('--- ');
   const divider = host.locator('[data-block-id][data-kind="divider"]');
+  await expect(divider).toHaveCount(1);
+  // The caret is below it (#9191); Escape selects.
+  await page.keyboard.press('Escape');
   await expect(divider).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(divider).toBeFocused();
