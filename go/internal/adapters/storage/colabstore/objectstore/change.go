@@ -1,0 +1,219 @@
+package objectstore
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+const limit = sharepage.HostedLimit
+
+var ErrCapacity = errors.New("COLAB_CAPACITY")
+
+func (s *Store) Admit(ctx context.Context, p *colabpage.Page, device string, may bool) error {
+	return s.owner(ctx, p, func(t *tx) error {
+		if may {
+			t.query("INSERT OR IGNORE INTO devices VALUES(?)", device)
+		} else {
+			t.query("DELETE FROM devices WHERE id=?", device)
+		}
+		return nil
+	})
+}
+
+func (t *tx) may(device, guest string) bool {
+	if t.guest != "" && t.guest != guest {
+		return false
+	}
+	if guest == "" {
+		return len(t.query("SELECT 1 FROM devices WHERE id=?", device)) == 1
+	}
+	return guest == device && len(t.query("SELECT 1 FROM addresses WHERE id=? AND edit=1 AND ended=0", guest)) == 1
+}
+
+func (s *Store) Know(ctx context.Context, p *colabpage.Page, writer, device, guest string, at uint64) error {
+	err := s.run(ctx, p, func(t *tx) error {
+		if !t.may(device, guest) {
+			return colabpage.ErrDenied
+		}
+		if t.guest != "" && len(t.query("SELECT 1 FROM writers LIMIT 1 OFFSET 1023")) != 0 {
+			return ErrCapacity
+		}
+		if len(t.query("INSERT OR IGNORE INTO writers VALUES(?,?,0,0,'',?) RETURNING id", writer, device, at)) != 1 {
+			return colabpage.ErrDenied
+		}
+		return nil
+	})
+	if errors.Is(err, colabpage.ErrNotOwner) {
+		return colabpage.ErrDenied
+	}
+	return err
+}
+
+func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.Step) error {
+	rev, left := p.Revision, p.Left
+	err := s.run(ctx, p, func(t *tx) error {
+		for _, step := range steps {
+			if step.Change.Revision != rev+1 {
+				return colabpage.ErrNotOwner
+			}
+			if t.guest != "" && step.Guest != t.guest {
+				return colabpage.ErrDenied
+			}
+			if step.Writer != "" {
+				w := step.From
+				if !t.may(w.Device, step.Guest) || len(t.query("UPDATE writers SET number=?,revision=?,hash=?,at=? WHERE id=? AND device=? AND number=?-1 RETURNING id", w.Number, rev+1, hex.EncodeToString(w.Hash), step.Change.At, step.Writer, w.Device, w.Number)) != 1 {
+					return colabpage.ErrDenied
+				}
+			} else if step.Guest != "" && !t.may(step.Guest, step.Guest) {
+				return colabpage.ErrDenied
+			}
+			t.rows(step)
+			if err := t.measure(); err != nil {
+				return err
+			}
+			if len(step.Trash) != 0 {
+				left = t.left()
+			}
+			rev++
+		}
+		if len(t.query("UPDATE page SET revision=? WHERE revision=? AND id=? RETURNING id", rev, p.Revision, s.id)) != 1 {
+			return colabpage.ErrNotOwner
+		}
+		return nil
+	})
+	if err == nil {
+		p.Revision, p.Left = rev, left
+	}
+	return err
+}
+
+func (t *tx) rows(step *colabpage.Step) {
+	for id, raw := range step.Parts {
+		if raw == nil {
+			t.query("DELETE FROM parts WHERE id=?", id)
+			continue
+		}
+		t.query("INSERT INTO parts VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value,size=excluded.size", id, string(raw), t.partSize(id, raw))
+	}
+	for id, v := range step.Trash {
+		if v == nil {
+			t.query("DELETE FROM trash WHERE id=?", id)
+			continue
+		}
+		t.query("INSERT OR REPLACE INTO trash VALUES(?,?,?,?)", id, v.Until, colabschema.TrashBytes(id, v.Value), t.encode(v))
+	}
+	c := step.Change
+	for _, v := range step.Versions {
+		v.Revision, v.At = c.Revision, c.At
+		t.query("INSERT INTO versions SELECT ?1,?2,?3,?4,?5,?6 WHERE ?4='' OR NOT EXISTS(SELECT 1 FROM versions WHERE id=?1 AND person=?4 AND at>?3-?7)", v.ID, v.Revision, v.At, v.Person, len(v.Value), t.encode(v), colabpage.TypingVersion)
+	}
+	if len(step.Versions) > 0 {
+		t.query("DELETE FROM versions WHERE (id,revision) IN (SELECT id,revision FROM (SELECT id,revision,sum(size) OVER (ORDER BY at DESC,revision DESC,id) AS held FROM versions) WHERE held>?)", colabpage.VersionBytes)
+	}
+	if c.Value != nil {
+		t.query("INSERT INTO changes VALUES(?,?,?)", c.Revision, c.At, string(c.Value))
+		t.query("DELETE FROM changes WHERE revision<?", step.KeepFrom)
+		// A tab that missed more gets a snapshot on rejoin.
+		t.query("DELETE FROM changes WHERE revision IN (SELECT revision FROM (SELECT revision,sum(length(CAST(value AS BLOB))) OVER (ORDER BY revision DESC) AS held FROM changes) WHERE held>?)", 1<<20)
+	}
+}
+
+func (t *tx) partSize(id string, raw []byte) int {
+	switch id {
+	case "html":
+		return 0
+	case "meta":
+		var meta map[string]any
+		t.decode(string(raw), &meta)
+		if t.err != nil {
+			return 0
+		}
+		files, _ := meta["attachments"].([]any)
+		n, err := sharepage.HostedBytes(meta, nil, len(files))
+		if err != nil {
+			t.err = err
+		}
+		return n - sharepage.HostedBraces(0)
+	default:
+		return sharepage.HostedBlockBytes(id, raw)
+	}
+}
+
+func (t *tx) measure() error {
+	rows := t.query("UPDATE page SET size=(SELECT coalesce(sum(size),0)+CASE WHEN count(*)>2 THEN 1 ELSE 2 END FROM parts) RETURNING size")
+	if len(rows) != 1 || t.number(rows[0][0]) > limit {
+		return ErrCapacity
+	}
+	return t.err
+}
+
+func (t *tx) left() (out colabpage.Left) {
+	for _, r := range t.query("SELECT count(*),coalesce(sum(size),0),coalesce(max(until=0),0) FROM trash") {
+		out = colabpage.Left{Blocks: int(t.number(r[0])), Bytes: int(t.number(r[1])), Held: r[2] == "1"}
+	}
+	return
+}
+
+func (s *Store) InTrash(ctx context.Context, p *colabpage.Page, ids []string) (found bool, err error) {
+	err = s.run(ctx, p, func(t *tx) error {
+		for _, id := range ids {
+			if len(t.query("SELECT 1 FROM trash WHERE id=?", id)) != 0 {
+				found = true
+				break
+			}
+		}
+		return nil
+	})
+	return
+}
+
+func (s *Store) Trash(ctx context.Context, p *colabpage.Page, now uint64) (map[string]*colabpage.Trashed, error) {
+	out := map[string]*colabpage.Trashed{}
+	err := s.run(ctx, p, func(t *tx) error {
+		for _, r := range t.query("SELECT id,value FROM trash WHERE until=0 OR until>=?", now) {
+			var v colabpage.Trashed
+			t.decode(r[1], &v)
+			out[r[0]] = &v
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) Versions(ctx context.Context, p *colabpage.Page, id string, now uint64) ([]colabpage.Version, error) {
+	return s.versions(ctx, p, now, " AND id=? ORDER BY revision DESC", id)
+}
+
+func (s *Store) AllVersions(ctx context.Context, p *colabpage.Page, now uint64) ([]colabpage.Version, error) {
+	return s.versions(ctx, p, now, " ORDER BY id,revision")
+}
+
+func (s *Store) versions(ctx context.Context, p *colabpage.Page, now uint64, suffix string, args ...any) (list []colabpage.Version, err error) {
+	err = s.run(ctx, p, func(t *tx) error {
+		for _, r := range t.query("SELECT value FROM versions WHERE at>=?"+suffix, append([]any{int64(now) - colabpage.KeptFor}, args...)...) {
+			var v colabpage.Version
+			t.decode(r[0], &v)
+			list = append(list, v)
+		}
+		return nil
+	})
+	return
+}
+
+func (s *Store) Expire(ctx context.Context, now uint64) error {
+	return s.owner(ctx, nil, func(t *tx) error {
+		if !t.exists() {
+			return nil
+		}
+		t.query("DELETE FROM trash WHERE until>0 AND until<?", now)
+		t.query("DELETE FROM versions WHERE at<?", int64(now)-colabpage.KeptFor)
+		t.query("DELETE FROM changes WHERE at<?", int64(now)-colabpage.KeptFor)
+		t.query("DELETE FROM writers WHERE at<?", int64(now)-colabpage.WriterKeptFor)
+		return nil
+	})
+}

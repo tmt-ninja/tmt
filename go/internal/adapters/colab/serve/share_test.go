@@ -129,10 +129,10 @@ func linkSecret(n int) string {
 	return encode(sum[:])
 }
 
-func givenLink(n int, edit bool, kind, name string) givenAddress {
+func givenLink(n int, edit bool, kind, name string) sharepage.GivenAddress {
 	raw, _ := colabmodel.Binary(linkSecret(n), 32)
 	hash := sha256.Sum256(raw)
-	return givenAddress{ID: id(n), Hash: encode(hash[:]), Edit: edit, Kind: kind, Name: name}
+	return sharepage.GivenAddress{ID: id(n), Hash: encode(hash[:]), Edit: edit, Kind: kind, Name: name}
 }
 
 func (s *sharer) ask(method, path, secret string, body io.Reader, more http.Header) (int, []byte) {
@@ -209,7 +209,7 @@ func (s *sharer) post(n int, page object, files map[string][]byte) (int, []byte)
 func (s *sharer) sharePlan() {
 	s.t.Helper()
 	code, raw := s.post(sharedPageID, object{"title": "Plan", "blocks": planBlocks(s.t),
-		"addresses": []givenAddress{givenLink(editLink, true, "browser", ""), givenLink(viewLink, false, "browser", ""), givenLink(mcpLink, true, "mcp", "Robin")}},
+		"addresses": []sharepage.GivenAddress{givenLink(editLink, true, "browser", ""), givenLink(viewLink, false, "browser", ""), givenLink(mcpLink, true, "mcp", "Robin")}},
 		map[string][]byte{id(pictureID): picture})
 	if code != 204 {
 		s.t.Fatal(code, string(raw))
@@ -422,7 +422,7 @@ func TestCommentsBelongToAPersonAtAnAddress(t *testing.T) {
 	second.joinAs(id(82))
 	viewer.joinAs("")
 	comment := page.GuestComment{Block: id(typedBlock), Body: "Why?"}
-	for i, name := range []string{"", " ", "Sam\nKim", strings.Repeat("x", nameLength+1)} {
+	for i, name := range []string{"", " ", "Sam\nKim", strings.Repeat("x", sharepage.NameLength+1)} {
 		if answer := say(first, 94+i, name, comment); answer["code"] != "COLAB_INVALID" {
 			t.Fatal(name, answer)
 		}
@@ -564,7 +564,7 @@ func (s *sharer) tabJoined(link, person, writer int) *guestTab {
 func TestAnAddressOpensOnePageUntilItEnds(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()
-	if code, raw := s.post(otherSharedPage, object{"title": "Other", "blocks": blocksOf(t, object{"op": "insert", "id": id(35), "type": "paragraph", "text": "Else."}), "addresses": []givenAddress{givenLink(59, true, "browser", "")}}, nil); code != 204 {
+	if code, raw := s.post(otherSharedPage, object{"title": "Other", "blocks": blocksOf(t, object{"op": "insert", "id": id(35), "type": "paragraph", "text": "Else."}), "addresses": []sharepage.GivenAddress{givenLink(59, true, "browser", "")}}, nil); code != 204 {
 		t.Fatal(code, string(raw))
 	}
 	for _, path := range []string{"/api/guest/" + id(otherSharedPage), "/api/guest/" + id(7)} {
@@ -630,7 +630,7 @@ func TestAnAddressOpensOnePageUntilItEnds(t *testing.T) {
 
 func TestPublishingIsAllOrNothingAndCanBeRepeated(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
-	link := []givenAddress{givenLink(editLink, true, "browser", "")}
+	link := []sharepage.GivenAddress{givenLink(editLink, true, "browser", "")}
 	whole := object{"title": "Plan", "blocks": planBlocks(t), "addresses": link}
 	with := func(key string, value any) object {
 		out := maps.Clone(whole)
@@ -644,8 +644,8 @@ func TestPublishingIsAllOrNothingAndCanBeRepeated(t *testing.T) {
 		page  object
 		files map[string][]byte
 	}{
-		"no address":          {with("addresses", []givenAddress{}), files},
-		"a bad address":       {with("addresses", []givenAddress{bad}), files},
+		"no address":          {with("addresses", []sharepage.GivenAddress{}), files},
+		"a bad address":       {with("addresses", []sharepage.GivenAddress{bad}), files},
 		"no blocks":           {with("blocks", nil), files},
 		"bad blocks":          {with("blocks", object{id(3): object{"type": "nothing"}}), files},
 		"another field":       {with("html", "<p>"), files},
@@ -683,8 +683,8 @@ func TestPublishingIsAllOrNothingAndCanBeRepeated(t *testing.T) {
 func TestAnIDOfAnotherPageIsTaken(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	files := map[string][]byte{id(pictureID): picture}
-	plan := func(title string, link givenAddress) object {
-		return object{"title": title, "blocks": planBlocks(t), "addresses": []givenAddress{link}}
+	plan := func(title string, link sharepage.GivenAddress) object {
+		return object{"title": title, "blocks": planBlocks(t), "addresses": []sharepage.GivenAddress{link}}
 	}
 	post := func(want, page int, p object) {
 		t.Helper()
@@ -726,7 +726,7 @@ func TestAPageIsSharedAgainAfterItStopped(t *testing.T) {
 	s.owner("DELETE", "pages/"+id(sharedPageID), nil, 204)
 
 	files := map[string][]byte{id(pictureID): picture}
-	again := object{"title": "Plan", "blocks": home.Blocks, "addresses": []givenAddress{givenLink(59, true, "browser", "")}}
+	again := object{"title": "Plan", "blocks": home.Blocks, "addresses": []sharepage.GivenAddress{givenLink(59, true, "browser", "")}}
 	if code, raw := s.post(sharedPageID, again, files); code != 409 {
 		t.Fatal(code, string(raw)) // it needs a new ID
 	}
@@ -802,7 +802,7 @@ func TestOneLargeEditIsKeptAndTheServiceGoesOn(t *testing.T) {
 	if n := len(s.read(200).Blocks); n != 8 {
 		t.Fatal(n)
 	}
-	link := []givenAddress{givenLink(400, true, "browser", "")}
+	link := []sharepage.GivenAddress{givenLink(400, true, "browser", "")}
 	if code, raw := s.post(300, object{"title": "Another", "blocks": blocksOf(t, object{"op": "insert", "id": id(41), "type": "paragraph", "text": "Here."}), "addresses": link}, nil); code != 204 {
 		t.Fatal(code, string(raw))
 	}
@@ -872,7 +872,7 @@ func TestEveryPageThatColabHoldsCanBeShared(t *testing.T) {
 	}
 	raw := bytes.ReplaceAll(wire(t, blocks), []byte("TEXT"), text)
 	must(t, json.Unmarshal(raw, &blocks))
-	link := []givenAddress{givenLink(editLink, true, "browser", "")}
+	link := []sharepage.GivenAddress{givenLink(editLink, true, "browser", "")}
 	if code, raw := s.post(sharedPageID, object{"title": "Big", "blocks": blocks, "addresses": link}, nil); code != 204 {
 		t.Fatal(code, string(raw))
 	}
@@ -1229,7 +1229,7 @@ func TestAKillBetweenAPagesFilesAndItsTextLeavesNoPage(t *testing.T) {
 	s := &sharer{t: t, dir: newShareFolder(t)}
 	must(t, os.WriteFile(s.dir+diesWithAFile, nil, 0o600))
 	kill := s.killedShare()
-	page := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []givenAddress{givenLink(editLink, true, "browser", "")}}
+	page := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []sharepage.GivenAddress{givenLink(editLink, true, "browser", "")}}
 	files := map[string][]byte{id(pictureID): picture}
 	body, header := s.publishForm(page, files)
 	r, err := http.NewRequestWithContext(t.Context(), "POST", s.base+"/owner/pages/"+id(sharedPageID), body)
@@ -1359,7 +1359,7 @@ func TestWhoFindsNoRoomToWriteIsTold(t *testing.T) {
 
 func TestAPageWhoseFilesFindNoRoomIsNotPublished(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
-	whole := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []givenAddress{givenLink(editLink, true, "browser", "")}}
+	whole := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []sharepage.GivenAddress{givenLink(editLink, true, "browser", "")}}
 	files := map[string][]byte{id(pictureID): picture}
 	folder := s.pages.Files
 	s.pages.Files = fullDisk{folder}

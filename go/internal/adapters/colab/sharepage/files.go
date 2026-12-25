@@ -185,3 +185,46 @@ func (s *Service) Objects(ctx context.Context) (map[string]bool, error) {
 	}
 	return used, nil
 }
+
+// Stage seals one upload before the owner sends the page and the file names.
+// The caller commits the returned descriptor and sealed bytes together.
+func Stage(p *colabpage.Page, id string, plain []byte) (colabmodel.AttachmentDescriptor, []byte, error) {
+	return sealer(p, p.ID).Seal(id, "upload", plain)
+}
+
+// OpenPiece checks a sealed piece against the page that admits it.
+func OpenPiece(p *colabpage.Page, d colabmodel.AttachmentDescriptor, raw []byte) ([]byte, error) {
+	w := sealer(p, p.ID)
+	defer clear(w.Secret[:])
+	return d.Open(raw, w.Context, w.Secret, colabmodel.SigningPublicKey(w.SigningSeed))
+}
+
+// PublishStaged uses descriptors from the object's verified uploads. The
+// caller holds the object's transaction throughout and checks retries against
+// the original request, even if the page has been edited since.
+func (s *Service) PublishStaged(ctx context.Context, fresh *colabpage.Page, p Publication, files []colabmodel.AttachmentDescriptor, now time.Time) error {
+	if p.Page != fresh.ID || len(files) > colabmodel.DocumentAttachments || len(p.Files) != 0 {
+		return ErrInvalid
+	}
+	ids := make([]string, len(files))
+	entries := make([]any, len(files))
+	for i, d := range files {
+		if d.Page != p.Page || d.Validate() != nil {
+			return ErrInvalid
+		}
+		ids[i] = d.AttachmentID
+		entry, err := pageowner.FileEntry(d)
+		if err != nil {
+			return err
+		}
+		entries[i] = entry
+	}
+	state, err := p.content(ids)
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		state.Meta["attachments"] = entries
+	}
+	return s.Pages.Publish(ctx, fresh, state, p.Hashes, p.Addresses, now)
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -313,20 +314,13 @@ func (p *guestPeer) leave() {
 	}
 }
 
-// guestFrame is all that a guest's tab sends.
+// guestFrame is all that a guest's tab sends here, where a change may also come
+// in parts.
 type guestFrame struct {
-	Type   string `json:"type"`
-	Writer string `json:"writer,omitzero"`
-	Fresh  bool   `json:"fresh,omitzero"`
-	// Change is a page-change, and Comment a comment with its Operation.
-	Change    json.RawMessage   `json:"change,omitzero"`
-	Index     int               `json:"index,omitzero"` // of a part of a change
-	Count     int               `json:"count,omitzero"`
-	Bytes     string            `json:"bytes,omitzero"`
-	Operation string            `json:"operation,omitzero"`
-	Comment   page.GuestComment `json:"comment,omitzero"`
-	// Name is who comments through an address.
-	Name string `json:"name,omitzero"`
+	sharepage.GuestFrame
+	Index int    `json:"index,omitzero"` // of a part of a change
+	Count int    `json:"count,omitzero"`
+	Bytes string `json:"bytes,omitzero"`
 }
 
 // frame handles one frame. An error ends the connection, and says nothing.
@@ -411,9 +405,9 @@ func (p *guestPeer) change(ctx context.Context, f guestFrame) error {
 		return colabstore.ErrDenied
 	}
 	defer s.admitted.Done()
-	c, err := pageChange(raw)
+	c, err := sharepage.PageChange(raw)
 	if err != nil {
-		return err
+		return colabstore.ErrInvalid
 	}
 	_, err = p.page.Change(ctx, p.sub, c, s.attribution())
 	if err == nil {
@@ -444,7 +438,7 @@ func (p *guestPeer) comment(ctx context.Context, f guestFrame) error {
 		return colabstore.ErrInvalid
 	}
 	err := page.ErrInvalid
-	if !p.who.shared || validPersonName(name) {
+	if !p.who.shared || sharepage.ValidPersonName(name) {
 		err = p.who.host.guestComment(ctx, p.who, name, f.Operation, f.Comment)
 	}
 	answer := object{"operation": f.Operation}

@@ -1,0 +1,86 @@
+# Hosted share service for synthetic pages
+
+This is the local Worker trial for [Share service v1](../contracts/share-service-v1.md).
+It needs a separate build. Keep test data disposable. A database administrator can
+read the content, including stored file keys.
+
+## Running locally
+
+From the repository root, use the Go version in `go/go.mod`, Node 26 and a local
+workerd supporting the 2026-12-01 compatibility date. Point `WORKERD` at its
+absolute path. The harness listens on a temporary loopback port and supplies the
+configured host, local assets and a stand-in for the edge rate limiter.
+
+```sh
+out=$(mktemp -d)
+sh extensions/tmt-colab/worker/build.sh "$out"
+node extensions/tmt-colab/qa/worker/smoke.mjs "$out"
+node extensions/tmt-colab/qa/worker/memory.mjs "$out" --hour
+```
+
+Use the repository's heavy slot for the memory run. Omit `--hour` for a short
+workload, or use `--upload` to finish after the file round trip. The harness
+reports the WebAssembly memory high-water mark, largest file buffer passed
+through the bridge and metered page SQL rows. The local isolate has a separate
+128 MiB limit. These runs measure neither network latency nor account usage.
+
+## Request path
+
+- `worker.mjs` owns the HTTPS routes. It uses the exact `HOST` binding and
+  `OWNER_SHA256` for owner requests. The browser gets a static shell from
+  `ASSETS`. MCP uses a bearer header at `/mcp/<page>`. `CLOSED=true` leaves
+  owner recovery available. A change of deployment can take time to reach a
+  running object.
+- `PAGE` selects one SQLite object per page. `bridge.mjs` runs a synchronous
+  transaction around each Go turn. `go/cmd/tmt-colab/worker` uses
+  `colabstore/objectstore` with the same page owner, schema, sharing service
+  and MCP handlers as the native server. Tabs in `tabs.mjs` retain their
+  identities across hibernation. A new operation reads current permissions.
+  Ending an address closes its sockets. Bytes already queued can still arrive.
+- `files.mjs` takes raw PUTs. A browser that receives `stream:true` uses
+  `/api/guest/<page>/files/<id>` with a percent-encoded `X-Colab-Name`.
+  Both clients send lowercase hex `X-Content-SHA256`. Each 512 KiB piece
+  has its own sealed object. A sealed index records their order, total length
+  and digest. The page entry describes the logical file. The uploads table
+  keeps the actual descriptor for opening the index. An interrupted transfer
+  has no entry. The next transfer or alarm collects stray pieces.
+- The workspace `INDEX` records a candidate before publication. One page
+  transaction checks the manifest and stores the content, grants and request
+  digest. An identical retry keeps subsequent edits. Listing consults each
+  candidate and removes a missing page only if its generation still matches.
+  Abandoned uploads expire after 24 hours. Removal retires a published ID.
+
+## Capacity
+
+A workspace indexes at most 32 pages. Each page allows 64 addresses over its
+lifetime, 32 tabs, eight per address, four waiting to authenticate, and one
+incoming file at once. A live object admits up to 600 guest actions per minute,
+180 per address. Transfers have 30 seconds. Page content uses
+`sharepage.HostedBytes` with a 4 MiB ceiling. File bytes travel separately.
+
+`limits.mjs` allocates at most 30,000 admitted operations, 3,000,000 row reads
+and 60,000 row writes per UTC day in batches. A sleeping page keeps its remaining
+allocation. Each indexed page has a daily share of 512 operations, 50,000
+reads and 1,536 writes, including batches it has already received. Any page
+can use the remainder in whole batches. No allowance is set aside for empty
+slots. A crash during spending can forfeit that batch.
+
+### When the daily limit is reached
+
+The workspace stops accepting new publications when it cannot reserve enough
+for another page of any size: 2,560 writes. An existing page can still use its
+allocation. When it needs more and none is available, HTTP requests receive 429
+`SHARE_DAILY_LIMIT` and `Retry-After`. A socket refused for the same reason
+closes with code 1013.
+
+The service keeps confirmed edits, comments and files. An open tab shows the
+last page it received and holds unsent text in memory. Leave the tab open until
+it retries at midnight UTC. Reloading or closing it can lose unsent text.
+A new visitor sees the reset time instead of the page. The owner can still
+list pages, retrieve them and their files, end addresses and remove pages.
+The reset leaves ended addresses closed.
+
+These counters cover page work. Index operations, authentication, rejected
+traffic, assets, cleanup and recovery also consume provider resources. The
+edge `GATE` is approximate. The provider can still interrupt service, including
+an attempt to end an address. Confirm the result before treating access as ended.

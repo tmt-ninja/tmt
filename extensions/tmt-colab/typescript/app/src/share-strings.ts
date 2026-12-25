@@ -109,6 +109,9 @@ export const guestText = {
   commentAs: (name: string) => `Commenting as ${name}`,
   changeName: 'Change',
   reconnecting: 'Reconnecting…',
+  daily: 'Daily sharing limit reached',
+  dailyBody: 'Sharing resumes at midnight UTC. This tab will try again then.',
+  dailyHeld: 'Daily limit reached. Keep this tab open for unsent text. Retrying at midnight UTC.',
   ended: 'This link has ended',
   endedBody:
     'Nothing more can be read or changed with it. Ask the person who shared the page for a new link.',

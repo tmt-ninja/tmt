@@ -235,7 +235,7 @@ is tested in `go/internal/adapters/colabdecoder`. The model in `go/internal/cola
 reads the frozen wire vectors. `go/cmd/tmt-colab` uses `internal/adapters/colab/serve`
 for the socket, registration, sync and Remote lifecycle. The [single-user container](extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
 keeps one serve per volume, its owner socket and Remote's loopback binding.
-One writer commits the capacity-triggered cut, edit and bounded recovery receipt together. Block pages use `pageowner.Store` and `colabpage` records independently of SQLite.
+One writer commits the capacity-triggered cut, edit and bounded recovery receipt together. Block pages use `pageowner.Store` and `colabpage` records in both the native store and the [Worker trial](extensions/tmt-colab/worker/README.md).
 Go `internal/adapters/storage/colabstore` uses the extension's `space.db` and migrations. Under the serve lock,
 Colab checks each page before switching stores. The `pages.db` key stays outside the data folder. That file holds a guest's grant; a guest gets no page key.
 Go `internal/adapters/colab/page` verifies the signed fold, prepares page and discussion

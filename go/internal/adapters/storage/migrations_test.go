@@ -1176,6 +1176,9 @@ var separateSQLiteStores = map[string]string{
 	"go/internal/adapters/storage/colabstore/pagestore/schema.sql":   "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
 	"go/internal/adapters/storage/colabstore/pagestore/store.go":     "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
 
+	"go/internal/adapters/storage/colabstore/objectstore/schema.sql": "Colab page Durable Object SQLite; objectstore.TestPageObjectSchema",
+	"go/internal/adapters/storage/colabstore/objectstore/store.go":   "Colab page Durable Object SQLite; objectstore.TestPageObjectSchema",
+
 	"go/internal/adapters/storage/remotestore/migrations.go": "Remote remote.db; remotestore.TestRemoteMigrationSQLMatchesNative",
 	"go/internal/adapters/remote/objects/ledger.go":          "Remote objects.db; objects.TestRustWrittenReopen",
 }
