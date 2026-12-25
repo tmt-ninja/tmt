@@ -178,3 +178,13 @@ func TestAnAnswerThatDidNotArriveKeepsItsText(t *testing.T) {
 		})
 	}
 }
+
+// A choice for a question that closed first: a fact, not a failure of the person's.
+func TestAChoiceForAClosedQuestionSaysNothingWasSent(t *testing.T) {
+	p := formPerson(t)
+	p.types("1")
+	p.answer(`{"error":{"code":"FORM_CLOSED","message":"No."}}`)
+	if n := p.a.notice; n == nil || n.failed || n.text != "The question was already closed in the terminal. Nothing was sent." {
+		t.Fatalf("notice %+v", n)
+	}
+}

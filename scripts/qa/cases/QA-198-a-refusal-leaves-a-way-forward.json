@@ -1,0 +1,85 @@
+{
+  "id": "QA-198",
+  "title": "A refusal about a member leaves a way forward",
+  "area": "commands",
+  "severity": "high",
+  "origin": [
+    9100
+  ],
+  "start": [
+    "A member with a fake agent, idle or in the middle of a turn, on the board or in tmux."
+  ],
+  "steps": [
+    "Type tmt rm NAME, answer n; type it again, answer y.",
+    "Open Edit, type a name that another member has, press Enter; type a free one, press Enter.",
+    "Open Edit and type a new name; end the agent, or rename the member from another terminal, then save.",
+    "In the shell that runs as the program of a member in tmux, start an agent under the member's name; then do what the refusal says."
+  ],
+  "expect": [
+    "tmt rm asks one question, which names a running turn only when there is one. No changes nothing; yes ends the agent and deletes the member.",
+    "A taken name leaves the form open with the draft and says why.",
+    "Edit keeps the draft and can save after the agent ended. When somebody else saved the same field, both values are shown and nothing is overwritten before the person saves.",
+    "The refusal names a step, and that step works."
+  ],
+  "symptom": [
+    "The command or form only refuses, or closes and loses what was typed."
+  ],
+  "control": "The member is known and its agent runs before each step.",
+  "proof": {
+    "fails_on": [
+      "d5c1e7faef for rm-idle, rm-working and name-taken"
+    ],
+    "passes_on": [
+      "7f760bfcf4, one run of each"
+    ],
+    "by": "tui-claude-24, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "next_step.py",
+  "variants": [
+    {
+      "name": "rm-idle",
+      "runs": 3,
+      "what": "tmt rm by a person while the agent is idle"
+    },
+    {
+      "name": "rm-working",
+      "runs": 3,
+      "what": "tmt rm by a person in the middle of a turn"
+    },
+    {
+      "name": "name-taken",
+      "runs": 3,
+      "what": "Edit with the name of another member"
+    },
+    {
+      "name": "edit-ends",
+      "runs": 3,
+      "what": "the agent ends while Edit is open"
+    },
+    {
+      "name": "edit-renamed",
+      "runs": 3,
+      "what": "another terminal renames the member while Edit is open"
+    },
+    {
+      "name": "shell-tmux",
+      "runs": 3,
+      "what": "an agent is started inside the shell of a member in tmux"
+    }
+  ],
+  "automated_by": "Go tests cover the single refusals; this is what a person sees and does on a built version"
+}
