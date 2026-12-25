@@ -287,8 +287,10 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 		return bindingFailure("OPERATION_NOT_STARTED", "The restart could not be started; nothing was stopped.", 1)
 	}
 	if operation.State != core.OperationWaiting {
-		if reason := app.refusedRestart(ctx, identity.ID, *operation); reason != "" {
-			return restartRefusal("RESTART_FAILED", fmt.Sprintf("Restart of %s failed. %s", identity.Name, reason))
+		if failed := app.refusedRestart(ctx, identity.ID, *operation); failed != nil {
+			failure := restartRefusal("RESTART_FAILED", fmt.Sprintf("Restart of %s failed. %s", identity.Name, failed.Reason))
+			failure.Suggestion = "Try again with: " + projectOperation(*failed).command(identity.Name)
+			return failure
 		}
 	}
 	report.Operation = projectOperation(*operation)
@@ -299,9 +301,9 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 // at once; the old agent usually leaves well before.
 const restartRefusedWithin = 2 * time.Second
 
-// refusedRestart is why this restart has failed by now, whether its old agent
+// refusedRestart is this restart once it has failed by now, whether its old agent
 // stays or not. Once that has gone, the rest is the operation's to tell.
-func (app application) refusedRestart(ctx context.Context, id core.IdentityID, operation core.MemberOperation) string {
+func (app application) refusedRestart(ctx context.Context, id core.IdentityID, operation core.MemberOperation) *core.MemberOperation {
 	for end := time.Now().Add(restartRefusedWithin); ctx.Err() == nil && time.Now().Before(end); waitPoll(ctx, 4*endingAgentPoll) {
 		var current *core.MemberOperation
 		if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
@@ -309,16 +311,16 @@ func (app application) refusedRestart(ctx context.Context, id core.IdentityID, o
 			current, err = readOperation(tx, id)
 			return err
 		}); err != nil || current == nil || current.ID != operation.ID {
-			return ""
+			return nil
 		}
 		if current.State == core.OperationFailed {
-			return current.Reason
+			return current
 		}
 		if current.Finished() || !processAlive(ctx, operation.Runtime) {
-			return ""
+			return nil
 		}
 	}
-	return ""
+	return nil
 }
 
 // beforeConversation: the bound agent has not told of a conversation, as while
@@ -360,9 +362,6 @@ func (app application) checkRestartSource(ctx context.Context, root home.Root, v
 	observer := runtime.Observer{Process: process.Runner{}, AcceptSuspended: true}
 	if alive && operation.Runtime != nil && *operation.Runtime != *b.Session.Runtime {
 		return restartRefusal("IDENTITY_CONFLICT", fmt.Sprintf("%s got another agent since this restart was asked for. Nothing was stopped.", name))
-	}
-	if alive && recorded && operation.Unstarted && !view.beforeConversation() && !view.untouched {
-		return restartBegan(name)
 	}
 	if alive && view.beforeConversation() {
 		binder := newBindingCLI(app.store, nil)
@@ -452,6 +451,21 @@ func (app application) nothingToHandOver(ctx context.Context, root home.Root, vi
 	return err == nil && nothing
 }
 
+// begun: the agent of a restart that found it without a turn has one now.
+func (v restartView) begun(operation core.MemberOperation) bool {
+	return operation.Unstarted && !v.beforeConversation() && !v.untouched && v.binding != nil &&
+		(operation.Runtime == nil || v.binding.Session.Runtime != nil && *operation.Runtime == *v.binding.Session.Runtime)
+}
+
+// conversation works out what the restart does with the member's conversation.
+func (v restartView) conversation(ctx context.Context, operation *core.MemberOperation) {
+	// After a tool that never came up there is nothing to continue, and the
+	// notes are what the next agent starts from.
+	operation.Fresh = operation.FreshAsked || operation.Driver == v.current() && v.resume.Selected == nil
+	operation.Unstarted = v.beforeConversation() && processAlive(ctx, v.binding.Session.Runtime)
+	operation.Blank = false
+}
+
 func restartBegan(name core.Name) *output.Failure {
 	return restartRefusal("IDENTITY_CONFLICT", fmt.Sprintf("%s has begun its first turn since this restart was asked for. Nothing was stopped.", name))
 }
@@ -517,16 +531,11 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 	now := uint64(wallClock{}.NowMs())
 	operation := &core.MemberOperation{ID: talkUUID(), Kind: core.MemberRestart, State: core.OperationQueued,
 		Driver: target, From: current, Model: inv.options["model"], Effort: inv.options["effort"],
-		Fresh: inv.has("new"), WhenIdle: inv.has("when-idle"), RequestedAtMs: now, SinceMs: now}
+		FreshAsked: inv.has("new"), WhenIdle: inv.has("when-idle"), RequestedAtMs: now, SinceMs: now}
 	if view.binding != nil {
 		operation.Runtime = view.binding.Session.Runtime
 	}
-	if target == current && view.resume.Selected == nil {
-		// Nothing to continue. After a tool that never came up, the notes are
-		// what the next agent starts from.
-		operation.Fresh = true
-	}
-	operation.Unstarted = view.beforeConversation() && processAlive(ctx, view.binding.Session.Runtime)
+	view.conversation(ctx, operation)
 	if last := view.operation; last != nil && last.State == core.OperationDone && last.Driver == target && !view.reported() {
 		// Its settings are not in the session's own state before its first turn.
 		operation.Model, operation.Effort = cmp.Or(operation.Model, last.Model), cmp.Or(operation.Effort, last.Effort)
@@ -803,6 +812,9 @@ func (w restartWorker) replace(ctx context.Context) (again bool, refused *output
 		return false, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
 	}
 	operation := *view.operation
+	if view.begun(operation) {
+		return w.begun(ctx, view)
+	}
 	if _, failure := w.app.checkRestartOptions(ctx, w.root, *view, &operation, invocation{}, io.Discard); failure != nil {
 		return false, failure
 	}
@@ -875,7 +887,7 @@ func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) 
 			return false, err
 		}
 		if unstarted {
-			began = !now.beforeConversation() && !now.untouched
+			began = now.begun(*view.operation)
 			return !began, nil
 		}
 		return !now.working(), nil
@@ -886,7 +898,7 @@ func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) 
 	case !failed:
 		return false, nil
 	case began:
-		return false, restartBegan(view.identity.Name)
+		return w.begun(ctx, view)
 	case fence != nil && fence.refused:
 		_ = w.advance(ctx, func(o *core.MemberOperation) {
 			o.State, o.Worker, o.Owner, o.Runtime = core.OperationWaiting, nil, nil, nil
@@ -898,6 +910,29 @@ func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) 
 		return false, restartRefusal(failure.Code, "The agent changed before the stop, so nothing was stopped.")
 	}
 	return false, restartStopFailure(view.identity.Name, failure)
+}
+
+// begun keeps an agent that began its first turn after the restart was asked
+// for: it has a conversation now, which the restart did not know. One that waits
+// for the turn's end waits anew and then continues it; any other fails.
+func (w restartWorker) begun(ctx context.Context, view *restartView) (again bool, refused *output.Failure) {
+	now, err := readRestartView(ctx, w.app.store, w.id)
+	if err != nil || now == nil {
+		return false, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
+	}
+	waits := view.operation.WhenIdle || now.binding == nil || !processAlive(ctx, now.binding.Session.Runtime)
+	if err := w.advance(ctx, func(o *core.MemberOperation) {
+		now.conversation(ctx, o)
+		if waits {
+			o.State, o.Worker, o.Owner, o.Runtime = core.OperationWaiting, nil, nil, nil
+		}
+	}); err != nil {
+		return false, nil
+	}
+	if !waits {
+		return false, restartBegan(view.identity.Name)
+	}
+	return true, nil
 }
 
 // stopLate waits for an agent that was asked to stop and did not end within the

@@ -48,6 +48,9 @@ type MemberOperation struct {
 	Effort string     `json:"effort,omitempty"`
 	// Fresh starts a new conversation from the member's notes.
 	Fresh bool `json:"fresh,omitempty"`
+	// FreshAsked: the request itself said so. Else Fresh follows from an agent
+	// without a conversation, and can end before that agent is stopped.
+	FreshAsked bool `json:"freshAsked,omitempty"`
 	// Unstarted: the old agent had no conversation yet, so it is asked for no
 	// handoff.
 	Unstarted bool `json:"unstarted,omitempty"`

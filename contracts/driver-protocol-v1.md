@@ -967,7 +967,9 @@ the restart goes on.
 A running agent that has told of no conversation, as at a sign-in, is replaced by a new
 conversation and not asked for a handoff. So is a Claude agent whose conversation has no file because
 it surely had no turn: its record is still the one of its start, and no turn end was
-captured since. Either one that begins a turn before the stop is kept, and the restart fails.
+captured since. Either one that begins a turn before the stop is kept, and the restart fails. With
+`--when-idle` the restart goes back to `waiting` and continues that conversation when the
+turn has ended, unless `--new` was asked for.
 The new agent still gets the fallback handoff text when the member has notes, open requests
 or a conversation of another tool. A member with none of these starts without a message.
 

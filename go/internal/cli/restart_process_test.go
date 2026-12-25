@@ -717,6 +717,67 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			member.Operation.State != "failed" || member.RunningDriver != "claude" || len(w.ended()) != 0 || len(w.starts()) != 1 {
 			t.Fatalf("restart %d: %s, member %+v, operation %+v", status, text, member, member.Operation)
 		}
+		// Its conversation has begun, so the next step does not leave it.
+		if next := w.named(text); next != "restart -- worker" {
+			t.Errorf("next step %q", next)
+		}
+	})
+	for _, asked := range []string{"", "--new"} {
+		run(strings.TrimSpace("a first turn before a restart when idle ends first "+asked), func(t *testing.T, w *restartWorld) {
+			w.start("one", "claude")
+			pane := w.start("two", "claude")
+			session := w.starts()[1].Session
+			file := filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")
+			w.forget(session)
+			w.mode("claude-slow", true)
+			w.run(0, "restart", "--driver", "codex", "--", "one")
+			w.settled("one", "handoff")
+			w.run(0, strings.Fields("restart --when-idle "+asked+" -- two")...)
+			w.settled("two", "queued")
+			w.mode("claude-work", true)
+			w.say(pane, "work")
+			w.until("two working", func() bool { return w.member("two").Session.Activity.State == "working" })
+			// Claude writes its file in the first turn.
+			if err := os.WriteFile(file, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			w.mode("claude-slow", false)
+			w.settled("one", "done")
+			if member := w.settled("two", "waiting", "done", "failed"); member.Operation.State != "waiting" || len(w.starts()) != 3 {
+				t.Fatalf("operation %+v, starts %+v", member.Operation, w.starts())
+			}
+			w.mode("claude-work", false)
+			member, starts := w.settled("two", "done", "failed"), w.starts()
+			last := starts[len(starts)-1]
+			if member.Operation.State != "done" || member.Pane != pane || len(starts) != 4 || last.Resumed == (asked != "") ||
+				(last.Session == session) == (asked != "") || strings.Contains(last.Prompt, "Continue identity two") != (asked != "") {
+				t.Fatalf("operation %+v, starts %+v", member.Operation, starts)
+			}
+		})
+	}
+	run("a first turn just before the stop has a restart when idle wait", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		w.forget(session)
+		w.beforeStop(`UPDATE identity_session_preferences SET driver_state = json_set(driver_state, '$.activity.state', 'working')`)
+		w.run(0, "restart", "--when-idle", "--", "worker")
+		if member := w.settled("worker", "waiting", "done", "failed"); member.Operation.State != "waiting" || len(w.ended()) != 0 {
+			t.Fatalf("operation %+v", member.Operation)
+		}
+		database := w.database()
+		for _, change := range []string{"DROP TRIGGER before_stop_INSERT", "DROP TRIGGER before_stop_UPDATE"} {
+			if _, err := database.ExecContext(w.ctx, change); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		w.turn("worker", pane)
+		member, starts := w.settled("worker", "done", "failed"), w.starts()
+		if member.Operation.State != "done" || len(starts) != 2 || !starts[1].Resumed || starts[1].Session != session {
+			t.Fatalf("operation %+v, starts %+v", member.Operation, starts)
+		}
 	})
 	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")

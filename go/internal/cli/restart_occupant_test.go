@@ -73,13 +73,17 @@ func TestRestartReportsAKnownFailureEvenAfterTheOldAgentEnds(t *testing.T) {
 		want string
 	}{{"stays", stays, "It failed."}, {"gone", gone, "It failed."}, {"none", nil, "It failed."}} {
 		operation.Runtime = tc.old
-		if got := app.refusedRestart(t.Context(), id, operation); got != tc.want {
+		got := ""
+		if failed := app.refusedRestart(t.Context(), id, operation); failed != nil {
+			got = failed.Reason
+		}
+		if got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	operation.ID = "another"
-	if got := app.refusedRestart(t.Context(), id, operation); got != "" {
-		t.Fatalf("borrowed another restart's failure: %q", got)
+	if got := app.refusedRestart(t.Context(), id, operation); got != nil {
+		t.Fatalf("borrowed another restart's failure: %+v", got)
 	}
 }
 
