@@ -237,6 +237,39 @@ test.describe('a comment for two agents', () => {
     expect(order.indexOf('And one more.')).toBeGreaterThan(order.lastIndexOf('One question.'));
   });
 
+  // Its record comes a moment before the first word about its delivery.
+  for (const width of [1440, 390])
+    test(`an agent that is still being asked is not called unconfirmed at ${width}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/');
+      await run(page, 'mount', { agents, observeSend: true, holdChatIntent: true });
+      await annotate(page, FIRST);
+      await input(page).fill('@Alpha One question.');
+      await run(page, 'pausePrepare');
+      await input(page).press('Enter');
+      await expect(dialog(page)).toHaveCount(0);
+      const entry = discussionThread(page).getByTestId('comment-entry');
+      await expect(entry).toContainText('One question.');
+      const height = async () => (await entry.boundingBox())!.height;
+      const before = await height();
+      await run(page, 'resumePrepare');
+      await expect(discussionThread(page).getByTestId('ask-state')).toHaveAttribute(
+        'data-state',
+        'dispatching',
+      );
+      await expect(entry).not.toContainText('Delivery unconfirmed');
+      await expect(entry).not.toContainText('Abandon tracking');
+      expect(await height()).toBe(before);
+      await run(page, 'finishChatIntent');
+      await expect(discussionThread(page).getByTestId('ask-state')).toHaveAttribute(
+        'data-state',
+        'accepted',
+      );
+      expect(await height()).toBe(before);
+    });
+
   test('an agent that could not be asked is at the comment, with the way to ask again', async ({
     page,
   }) => {

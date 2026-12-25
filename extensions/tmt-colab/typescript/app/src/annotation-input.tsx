@@ -61,6 +61,7 @@ import {
 } from './thread-records.js';
 
 import {
+  discussionKey,
   sendCommentAsks,
   ThreadSendFailureContext,
   type MessageSendFailure,
@@ -622,8 +623,9 @@ export function AnnotationInput({
       if (!separate) files.committed();
       // Messages reach their agents in the order they were sent: this send's Asks start once the
       // previous send from this composer, or into this discussion, has finished asking.
-      const discussionKey = `${origin.thread.writer}:${origin.thread.id}`;
-      const previous = Promise.all([dispatched.current, threadFailures?.asking.get(discussionKey)]);
+      const sentTo = discussionKey(origin.thread);
+      const before = threadFailures?.asking.get(sentTo);
+      const previous = Promise.all([dispatched.current, before]);
       const recordedOrigin = origin;
       // Runs to its end whatever becomes of this composer: each agent is asked, and one that could
       // not be is recorded where the discussion shows it (#9222).
@@ -672,11 +674,7 @@ export function AnnotationInput({
       const asked = ask();
       const own = asked.catch(() => {});
       dispatched.current = own;
-      threadFailures?.asking.set(discussionKey, own);
-      void own.then(() => {
-        if (threadFailures?.asking.get(discussionKey) === own)
-          threadFailures.asking.delete(discussionKey);
-      });
+      threadFailures?.ask(sentTo, own);
       asking = true;
       setDeliveringCount(++delivering.current);
       if (chat && echoed) {

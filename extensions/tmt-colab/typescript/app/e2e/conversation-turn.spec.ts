@@ -866,7 +866,8 @@ test('editable mention chips keep their original text in the confirmed discussio
   await expect(sent).toHaveCount(2);
   await expect(sent).toHaveText(['@Agent 1', '@someone']);
   await expect(sent.getByRole('button')).toHaveCount(0);
-  expect((await run(page, 'proof')).sends).toHaveLength(1);
+  // The discussion is there once the comment is stored; its agent is asked behind it (#9222).
+  await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
 });
 
 test('a long agent label wraps in the Chat placeholder without clipping or hiding Check again', async ({
