@@ -39,7 +39,9 @@ Browser runs are first come, first served. Every waiter holds a kernel lock on i
 own numbered ticket, so a holder that dies frees its place at once; there is no
 timeout. The holder runs the host-health gate, keeping its place and asking again
 while the host is busy, looks for other browsers right before the command, and
-keeps the slot closed while anything its run started is still alive.
+keeps the slot closed while anything its run started is still alive. For such a
+browser or leftover it waits up to 5 minutes in its place before it is refused, so
+a short browser run outside the line does not empty the line.
 While it waits at that gate no heavy or quick place is given out: the running jobs
 end, the host calms down, the browser runs, and the line goes on in its order.
 After 10 minutes without passing, the lines get a turn of up to 10 minutes, which
@@ -57,7 +59,8 @@ before the command started; 70 the run left processes behind.
 
 The gate is this repository's host-health.sh; TMT_HOST_HEALTH names another for tests.
 TMT_HEAVY_SLOT_DIR, TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
-TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT, TMT_BROWSER_SLOT_TURN, TMT_HEAVY_EXTRA_SETTLE,
+TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT, TMT_BROWSER_SLOT_TURN,
+TMT_BROWSER_SLOT_BROWSER_WAIT, TMT_HEAVY_EXTRA_SETTLE,
 TMT_QUICK_SECONDS, TMT_HOST_READING (a file holding
 "<load1> <cores> <pressure level> <GiB free on />")
 and TMT exist for isolated tests: another directory is another queue.
@@ -82,6 +85,7 @@ from pathlib import Path
 LEAD_MINUTES = 6
 CALM_LOAD = 8
 GATE_WAIT_SECONDS = 600
+BROWSER_WAIT_SECONDS = 300
 HEAVY_TURN_SECONDS = 600
 GATE_ROUNDS = 3
 GATE_POLL_SECONDS = 60
@@ -114,6 +118,10 @@ NO_PLACE = 75
 
 class Refused(Exception):
     pass
+
+
+class StillRunning(Refused):
+    """Something else runs that may end by itself."""
 
 
 def say(text):
@@ -568,12 +576,39 @@ def clear_previous(root):
     if previous:
         found = leftovers(previous)
         if found:
-            raise Refused(
+            raise StillRunning(
                 f"still running after the last run ({previous['seat']}, {previous['worktree']}); "
                 "a browser here may not be that run's:\n"
                 f"{describe(found)}\nIts owner stops them; the next run then clears the record."
             )
     holder.unlink(missing_ok=True)
+
+
+def no_other_browser():
+    """The processes right before a run, none of them a browser."""
+    rows = processes()
+    mine = own_line(rows)
+    others = {pid: cmd for pid, _, _, cmd in rows if pid not in mine and is_browser(cmd)}
+    if others:
+        raise StillRunning(f"another browser is running:\n{describe(others)}")
+    return rows
+
+
+def once_ended(check):
+    """The result of `check`, asked again for a while, in the caller's place, as long as something runs."""
+    limit = float(os.environ.get("TMT_BROWSER_SLOT_BROWSER_WAIT", BROWSER_WAIT_SECONDS))
+    deadline = time.time() + limit
+    announced = False
+    while True:
+        try:
+            return check()
+        except StillRunning as busy:
+            if time.time() >= deadline:
+                raise
+            if not announced:
+                say(f"keeping the place for up to {limit:.0f} s: {busy}")
+                announced = True
+        time.sleep(poll(5))
 
 
 def wake(identity, text):
@@ -1000,16 +1035,12 @@ def main():
         while not passed:
             wait_for_turn(root, ticket, claim=claim)
             wait_while_paused(root)
-            clear_previous(root)
+            once_ended(lambda: clear_previous(root))
             passed, rounds = gate(args.calm, root, ticket, rounds)
             if not passed:
                 say("letting the next run pass")
                 ticket, handle = step_back(root, ticket, handle, record, args.rank)
-        rows = processes()
-        mine = own_line(rows)
-        others = {pid: cmd for pid, _, _, cmd in rows if pid not in mine and is_browser(cmd)}
-        if others:
-            raise Refused(f"another browser is running:\n{describe(others)}")
+        rows = once_ended(no_other_browser)
         started = time.time()
         record["before"] = standing_doors(rows, tree)
         load = host_reading()[0]
