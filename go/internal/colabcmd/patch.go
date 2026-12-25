@@ -466,7 +466,11 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		edit.PublisherAgent = publisher
 		return edit, nil
 	}
-	operation, out, err := publishPatch(ctx, guarded, func(operation string) (*colabstore.Outcome, error) {
+	publish := publishPatch
+	if guarded {
+		publish = republish
+	}
+	operation, out, err := publish(ctx, func(operation string) (*colabstore.Outcome, error) {
 		if agent && caller != "" {
 			acquired, e := c.acquirePatch(ctx, id, caller, *publisher, revision, finds)
 			if e != nil {
@@ -515,15 +519,15 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 
 // Only a verified stale-base receipt proves the previous attempt wrote
 // nothing. Re-evaluate the original patch on a fresh fold and use a new
-// operation ID for the new payload. A revision fence forbids rebasing.
-func publishPatch(ctx context.Context, guarded bool, publish func(string) (*colabstore.Outcome, error)) (string, *colabstore.Outcome, error) {
+// operation ID for the new payload.
+func publishPatch(ctx context.Context, publish func(string) (*colabstore.Outcome, error)) (string, *colabstore.Outcome, error) {
 	for retries := 0; ; retries++ {
 		if err := ctx.Err(); err != nil {
 			return "", nil, err
 		}
 		id := newID()
 		out, err := publish(id)
-		if guarded || retries == 3 || !errors.Is(err, serve.ErrStaleBase) {
+		if retries == 3 || !errors.Is(err, serve.ErrStaleBase) {
 			return id, out, err
 		}
 	}

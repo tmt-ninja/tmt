@@ -179,15 +179,14 @@ func TestUnifiedDiffPublication(t *testing.T) {
 
 func TestPatchRetryRequiresConfirmedStaleBase(t *testing.T) {
 	for _, tc := range []struct {
-		guarded  bool
 		err      error
 		attempts int
 	}{
-		{false, serve.ErrStaleBase, 4}, {true, serve.ErrStaleBase, 1},
-		{false, colabstore.ErrConflict, 1}, {false, serve.ErrUnavailable, 1}, {false, errPatchConflict, 1},
+		{serve.ErrStaleBase, 4},
+		{colabstore.ErrConflict, 1}, {serve.ErrUnavailable, 1}, {errPatchConflict, 1},
 	} {
 		seen := map[string]bool{}
-		_, _, err := publishPatch(t.Context(), tc.guarded, func(op string) (*colabstore.Outcome, error) {
+		_, _, err := publishPatch(t.Context(), func(op string) (*colabstore.Outcome, error) {
 			if seen[op] {
 				t.Fatal("reused rejected operation")
 			}
@@ -208,7 +207,7 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 	}{
 		{"merge", "</p>", "</p><p>Peer</p>", "<p>Final</p><p>Peer</p>", false, nil},
 		{"overlap", "Draft", "Peer", "<p>Peer</p>", false, errPatchConflict},
-		{"fenced", "</p>", "</p><p>Peer</p>", "<p>Draft</p><p>Peer</p>", true, serve.ErrStaleBase},
+		{"fenced", "</p>", "</p><p>Peer</p>", "<p>Draft</p><p>Peer</p>", true, colabstore.ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, run := testLocalCommand(t)
@@ -228,9 +227,16 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 				}
 			}()
 			attempts := 0
-			op, out, err := publishPatch(ctx, tc.guarded, func(op string) (*colabstore.Outcome, error) {
+			publish, revision := publishPatch, ""
+			if tc.guarded {
+				publish, revision = republish, run("page", "read", id)["revision"].(string)
+			}
+			op, out, err := publish(ctx, func(op string) (*colabstore.Outcome, error) {
 				attempts++
 				return serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+					if revision != "" && revision != v.Revision {
+						return nil, colabstore.ErrConflict
+					}
 					next, err := replaceAnchors(v.Content["html"].(string), []string{"Draft"}, []string{"Final"})
 					if err != nil {
 						return nil, err
@@ -244,11 +250,7 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 					return prepared, err
 				})
 			})
-			wantAttempts := 2
-			if tc.guarded {
-				wantAttempts = 1
-			}
-			if !errors.Is(err, tc.err) || attempts != wantAttempts {
+			if !errors.Is(err, tc.err) || attempts != 2 {
 				t.Fatal(attempts, out, err)
 			}
 			got := run("page", "read", id)
