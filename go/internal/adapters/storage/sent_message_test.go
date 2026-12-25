@@ -256,6 +256,7 @@ func TestOnlyWhatCoreSendsIsCalledSendable(t *testing.T) {
 	w.enqueueLong("expired", "four", core.RequestDeliveryRequest)
 	w.enqueueLong("second", "five", core.RequestDeliveryRequest)
 	editResumeFixture(t, w.store, "UPDATE request_attempts SET expires_at_ms=? WHERE request_id='expired'", w.clock.ms)
+	w.clock.ms += core.ResponseAcceptanceWindowMs
 	if _, err := w.service.Withdraw(t.Context(), sender, "withdrawn", "no longer needed"); err != nil {
 		t.Fatal(err)
 	}
@@ -322,6 +323,77 @@ func TestAnsweredWithoutATurnIsDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.wantChat(true, "asked:delivered reply")
+}
+
+// A normal send expires after an hour. Send now takes it until its answer is
+// no longer accepted, and what the page says is what Core does.
+func TestSendNowIsOpenAsLongAsAnAnswerIsAccepted(t *testing.T) {
+	sender := *passthroughFixtureInput().Originator.IdentityID
+	for _, c := range []struct {
+		name           string
+		days           uint64
+		after          int64
+		reason         string
+		open, digested bool
+	}{
+		{"after two hours", 90, 2 * core.RequestMinExpiryMs, "waiting_for_delivery", true, true},
+		{"just before the end", 90, core.ResponseAcceptanceWindowMs - 1, "waiting_for_delivery", true, true},
+		{"at the end", 90, core.ResponseAcceptanceWindowMs, "expired", false, false},
+		{"its text is gone", 1, core.RetentionDayMs, "waiting_for_delivery", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newTurnWorld(t)
+			in := passthroughFixtureInput()
+			in.RequestID, in.RetentionDays, in.DeliveryPolicy.Mode = sendNowID, c.days, core.RequestDeliveryRequest
+			w.clock.ms += 1000
+			if _, err := w.service.Enqueue(t.Context(), in); err != nil {
+				t.Fatal(err)
+			}
+			editResumeFixture(t, w.store, "INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms) VALUES(?,?,'fyi','incoming',11000)", bindingOwnerID, in.RequestID)
+			w.clock.ms += c.after
+			page, err := w.store.ReadResponseTimeline(t.Context(), ResponseTimelineQuery{IdentityID: bindingOwnerID, Limit: 5, NowMs: uint64(w.clock.ms), IncludeWaiting: true})
+			if err != nil || len(page.Entries) != 1 {
+				t.Fatal(len(page.Entries), err)
+			}
+			state := page.Entries[0].Message.State
+			if held := state.Reason == "held_to_save_usage"; !held && state.Reason != c.reason || held && c.reason == "expired" || state.CanSendNow != c.open {
+				t.Errorf("the page says %+v", state)
+			}
+			due, err := w.store.MarkDue(t.Context(), core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: uint64(w.clock.ms)})
+			if err != nil || (due.HeldCount == 1) != c.digested {
+				t.Errorf("the Digest holds %+v, %v", due, err)
+			}
+			_, err = w.service.ReleaseSendNow(t.Context(), core.RequestRef(in.RequestID), sender)
+			if !c.open {
+				requireRequestFailure(t, err, "SEND_NOW_CLOSED", 1)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The release is worth nothing without the text that it types.
+			query := core.ReleasedWakeQuery{RequestID: in.RequestID, RecipientID: bindingOwnerID, SendNow: true}
+			payload, err := w.service.ReadClaimedWake(t.Context(), requireClaim(t, w.service, query))
+			if err != nil || payload == nil || payload.Message != in.Message {
+				t.Fatalf("payload %+v, %v", payload, err)
+			}
+		})
+	}
+}
+
+// Only Send now has the longer time: another wake ends with the expiry.
+func TestOrdinaryWakeKeepsItsExpiry(t *testing.T) {
+	w := newTurnWorld(t)
+	in := passthroughFixtureInput()
+	in.RequestID, in.RetentionDays, in.DeliveryPolicy.Mode = sendNowID, 90, core.RequestDeliveryRequest
+	if _, err := w.service.Enqueue(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.ms += core.RequestMinExpiryMs
+	proof := requireClaim(t, w.service, core.ReleasedWakeQuery{RequestID: in.RequestID, RecipientID: bindingOwnerID})
+	if payload, err := w.service.ReadClaimedWake(t.Context(), proof); err != nil || payload != nil {
+		t.Fatalf("payload %+v, %v", payload, err)
+	}
 }
 
 func TestMessageToAPersonHasNoTimeline(t *testing.T) {

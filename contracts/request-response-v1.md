@@ -1055,7 +1055,9 @@ applies to the message; who may ask is that operation's own check. It is false f
 withdrawn or has expired. A refusal's cause is not
 retained, so `not_sent` carries one of the two generic reasons, except a talk-limit hold that
 expired unresumed (`talk_hold_expired`) and a message withdrawn before it was handed over
-(`withdrawn`). One withdrawn later keeps the state of its delivery. A talk-limit hold (`held_at_talk_limit`, see
+(`withdrawn`). One withdrawn later keeps the state of its delivery. A request that nobody took
+by its submission deadline reads `expired`: neither a send-now nor the Digest delivers it
+after that. One on its way then, or held at the talk limit, keeps its state. A talk-limit hold (`held_at_talk_limit`, see
 [orchestration](orchestration-v1.md)) has no deadline and no send-now; only a talk resume releases it.
 
 | `reason.code`               | `state`       | `reason.text`                                                                                        |
@@ -1075,6 +1077,7 @@ expired unresumed (`talk_hold_expired`) and a message withdrawn before it was ha
 | `unreachable`               | `not_sent`    | queued, the agent could not be reached                                                               |
 | `refused`                   | `not_sent`    | not sent, nothing reached the agent                                                                  |
 | `withdrawn`                 | `not_sent`    | withdrawn before it was sent                                                                         |
+| `expired`                   | `not_sent`    | not sent in time, and it will not be sent any more                                                   |
 | `answered_by_reply`         | `answered`    | answered                                                                                             |
 | `answered_by_turn`          | `answered`    | answered, the agent's turn ended with this reply                                                     |
 | `answered_by_folded_turn`   | `answered`    | answered together with the earlier message: it was typed into the running turn                       |
@@ -1112,7 +1115,9 @@ it now. Core decides, in one transaction, from the message's `messageState`:
 - Only the request's originator, or a person (the reserved `user` mark), may ask
   (`SEND_NOW_NOT_ALLOWED`). Only an ordinary request to an identified recipient qualifies: not a
   passthrough, announcement or pane-routed request (`SEND_NOW_NOT_APPLICABLE`), and not one that
-  has a final, was withdrawn or expired (`SEND_NOW_CLOSED`).
+  has a final, was withdrawn or expired (`SEND_NOW_CLOSED`). Here a request expires at its
+  submission deadline, the later of its expiry and seven days after it was sent, or when its text is
+  no longer retained. Every other wake ends with the expiry of the request.
 - A `delivered` or `working` message is reported (`status: "already"`) and never typed again. An
   `unconfirmed` one is refused (`SEND_NOW_UNCONFIRMED`), and a state without `canSendNow` (a
   checklist in flight, an approval prompt) is refused with its reason (`SEND_NOW_NOT_AVAILABLE`).

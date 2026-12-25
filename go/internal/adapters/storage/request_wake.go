@@ -281,9 +281,13 @@ func readClaimedWakePayload(r records, q releasedWakeIntent, now uint64) (*core.
 	if err != nil || attempt == nil {
 		return nil, err
 	}
+	live := liveWakeRequest
+	if q.SendNow {
+		live = sendNowLive
+	}
 	if attempt.Kind != q.Kind() || attempt.Status != core.AttemptQueued ||
 		attempt.Route.Kind != core.RequestRouteInbox || !matchesIdentity(attempt.Route.Recipient, q.RecipientID) ||
-		!liveWakeRequest(*attempt, now) {
+		!live(*attempt, now) {
 		return nil, nil
 	}
 	wake, err := readRequestWake(r, q.RequestID)

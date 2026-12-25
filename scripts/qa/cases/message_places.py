@@ -1,8 +1,8 @@
 """QA-302: a person's message stands in the chat from the moment it is sent, at that place."""
-import os, re, sys, time
+import os, re, sqlite3, sys, time
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from world import Board, Failed, main, until
+from world import Board, Failed, NotTested, main, until
 
 MARK = re.compile(r'\b(?:mine|other)-[a-z0-9]+')
 
@@ -130,5 +130,35 @@ def late(w):
     w.check(passed is not None and passed <= 10, 'the time of that message is in the zone of this computer', shown)
 
 
+def aged(w, text, hours):
+    """Makes a message of this private world older, since no case can wait that long."""
+    store = sqlite3.connect(w.home + '/tmt/tmt.db', timeout=10)
+    with store:
+        found = store.execute('''UPDATE request_attempts SET prepared_at_ms = prepared_at_ms - ?1, expires_at_ms = expires_at_ms - ?1
+            WHERE message_text = ?2''', (hours * 3600000, text)).rowcount
+    store.close()
+    if found != 1:
+        raise NotTested(f'{found} messages are {text}')
+
+
+def hours(w):
+    """Two messages wait for hours, one of them after one that is too old; one press sends both."""
+    pane = start(w)
+    away(w, pane)
+    for text, old in (('mine-ancient', 8 * 24), ('mine-a', 3), ('mine-b', 2)):
+        w.must('talk', 'worker', text, '--identity', 'qa-person', '--detach')
+        aged(w, text, old)
+    board = chat(w)
+    board.wait('Send 2 waiting', fault=Failed)
+    w.check('it will not be sent any more' in board.text(), 'the message that is too old says so', board.text())
+    back(w, pane)
+    board.send('\x13', 1)
+    until('both messages', lambda: w.deliveries('mine-a') and w.deliveries('mine-b'), 20, Failed)
+    said = ' '.join(row['text'] for row in w.turns())
+    w.check(said.index('mine-a') < said.index('mine-b'), 'the oldest goes first', said)
+    w.check(all(len(w.deliveries(f'mine-{x}')) == 1 for x in 'ab'), 'each is sent once')
+    w.check(not w.deliveries('mine-ancient'), 'the one that is too old is not sent')
+
+
 if __name__ == '__main__':
-    main({'two': two, 'older': older, 'filled': filled, 'late': late}, __doc__)
+    main({'two': two, 'older': older, 'filled': filled, 'late': late, 'hours': hours}, __doc__)

@@ -151,3 +151,34 @@ func TestProviderCommandIsNoPath(t *testing.T) {
 		}
 	}
 }
+
+// A message that waits can be sent as long as its answer is accepted. After
+// that no path delivers it, and it says so, unless it is on its way already.
+func TestMessageThatIsTooLateToSend(t *testing.T) {
+	const sent, end = 10_000, 10_000 + ResponseAcceptanceWindowMs
+	for _, test := range []struct {
+		name   string
+		now    uint64
+		change func(*DeliveryFacts)
+		reason string
+	}{
+		{"just before the end", end - 1, func(*DeliveryFacts) {}, "waiting_for_delivery"},
+		{"at the end", end, func(*DeliveryFacts) {}, "expired"},
+		{"with a later expiry of its own", end, func(f *DeliveryFacts) { f.Attempt.ExpiresAtMs = end + 1 }, "waiting_for_delivery"},
+		{"held", end, func(f *DeliveryFacts) { f.Hold = DeliveryHoldOpen }, "expired"},
+		{"not reached", end, func(f *DeliveryFacts) { f.Wake = WakeUnavailable }, "expired"},
+		{"on its way", end, func(f *DeliveryFacts) { f.Wake = WakeClaimed }, "waiting_for_delivery"},
+		{"in a checklist on its way", end, func(f *DeliveryFacts) { f.Hold = DeliveryHoldClaimed }, "waiting_for_delivery"},
+		{"delivered", end, func(f *DeliveryFacts) { f.Wake = WakeSent }, "reached_the_agent"},
+		{"held at the talk limit, which has its own end", end, func(f *DeliveryFacts) { f.TalkHeld = true }, "held_at_talk_limit"},
+		{"an announcement, which stays in the inbox", end, func(f *DeliveryFacts) { f.Attempt.Kind = RequestKindAnnouncement }, "waiting_for_delivery"},
+	} {
+		f := DeliveryFacts{Wake: WakeNotAttempted, Attempt: RequestAttempt{Kind: RequestKindRequest, Status: AttemptQueued,
+			PreparedAtMs: sent, ExpiresAtMs: sent + RequestMinExpiryMs, Route: RequestRoute{Kind: RequestRouteInbox}}}
+		test.change(&f)
+		view := ProjectDelivery(f, test.now)
+		if view.Reason != test.reason || test.reason == "expired" && (view.State != "not_sent" || view.CanSendNow) {
+			t.Errorf("%s: %+v, want %s", test.name, view, test.reason)
+		}
+	}
+}

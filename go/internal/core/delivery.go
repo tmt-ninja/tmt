@@ -143,8 +143,9 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		return deliveryState("delivered", "waiting_for_person", "waiting for the person")
 	}
 	handover := f.handover()
-	if attempt.Withdrawal != nil && (handover == handoverWaiting || handover == handoverUnreachable) &&
-		(f.Hold == DeliveryHoldNone || f.Hold == DeliveryHoldOpen) {
+	unsent := (handover == handoverWaiting || handover == handoverUnreachable) &&
+		(f.Hold == DeliveryHoldNone || f.Hold == DeliveryHoldOpen)
+	if attempt.Withdrawal != nil && unsent {
 		return deliveryState("not_sent", "withdrawn", "withdrawn before it was sent")
 	}
 	if f.TalkHeld {
@@ -154,6 +155,11 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		case handover == handoverWaiting:
 			return deliveryState("batched", "held_at_talk_limit", "held at the talk limit, sends when a person or a lead resumes the pair")
 		}
+	}
+	// Send now, the Digest and the inbox all end with the time for an answer.
+	if unsent && attempt.Kind == RequestKindRequest && attempt.Route.Kind == RequestRouteInbox && !f.TalkHeld &&
+		ResponseDeadlinePassed(nowMs, attempt.PreparedAtMs, attempt.ExpiresAtMs) {
+		return deliveryState("not_sent", "expired", "not sent in time, and it will not be sent any more")
 	}
 	idle := f.Activity != nil && f.Activity.Phase == DigestPhaseIdle
 	waiting := f.Activity != nil && f.Activity.Phase == DigestPhaseWaiting
