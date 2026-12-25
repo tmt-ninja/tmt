@@ -5,7 +5,14 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Page, type Request, type Response } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Page,
+  type Request,
+  type Response,
+  type WebSocketRoute,
+} from '@playwright/test';
 import { observeTabStates, openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import {
   attachLiveState,
@@ -510,6 +517,140 @@ async function openFiles(page: Page) {
   await toggle.click();
   return page.getByTestId('files-panel');
 }
+
+test('one Add saves every file through a connection that is lost on the way (#8370)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const author = await pairBrowser(world, 'files-author');
+    const created = createPage(world, 'Page files', '<h1>Page files</h1>');
+    const lines = new Set<WebSocketRoute>();
+    let opened = 0;
+    await author.context.routeWebSocket(/\/sync/, (tab) => {
+      const server = tab.connectToServer();
+      opened++;
+      lines.add(tab);
+      tab.onClose((code, reason) => {
+        lines.delete(tab);
+        void server.close({ code, reason });
+      });
+      server.onClose((code, reason) => {
+        lines.delete(tab);
+        void tab.close({ code, reason });
+      });
+    });
+    const page = await openPage(door, author, created);
+    await expect(
+      page.frameLocator('iframe').getByRole('heading', { name: 'Page files', exact: true }),
+    ).toBeVisible();
+    const panel = await openFiles(page);
+    const chips = panel.getByTestId('attachment-chip');
+    const rows = panel.getByTestId('file-row');
+    const names: string[] = [];
+    // The first file, a later one, and the save of all three.
+    for (const [when, chip, state] of [
+      ['first', 0, 'uploading'],
+      ['later', 1, 'uploading'],
+      ['save', 2, 'stored'],
+    ] as const)
+      await test.step(when, async () => {
+        const picked = ['a', 'b', 'c'].map((name, n) => ({
+          name: `${when}-${name}.txt`,
+          mimeType: 'text/plain',
+          buffer: bytes(150 * 1024, names.length + n + 1),
+        }));
+        await panel.getByLabel(text.filesChoose, { exact: true }).setInputFiles(picked);
+        await expect(chips).toHaveCount(3);
+        names.push(...picked.map(({ name }) => name));
+        const before = opened;
+        await panel.getByRole('button', { name: text.filesAdd, exact: true }).click();
+        await page.waitForFunction(
+          ([chip, state]) =>
+            document
+              .querySelectorAll<HTMLElement>('[data-testid="attachment-chip"]')
+              [chip]?.matches(`[data-state="${state}"]`),
+          [chip, state] as const,
+          { polling: 5 },
+        );
+        for (const line of lines) await line.close({ code: 1011 });
+        await expect(rows).toHaveCount(names.length, { timeout: 30_000 });
+        await expect(chips).toHaveCount(0);
+        expect(opened).toBeGreaterThan(before);
+      });
+    const { meta } = JSON.parse(
+      run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
+    ) as { meta: { attachments: { filename: string }[] } };
+    expect(meta.attachments.map(({ filename }) => filename).sort()).toEqual([...names].sort());
+  });
+});
+
+for (const [when, cutAt] of [
+  ['before the first upload', 0],
+  ['during the first upload', 1],
+] as const)
+  test(`an Add that found no connection is told, and the next Add saves its files, lost ${when} (#8370)`, async () => {
+    test.setTimeout(180_000);
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const author = await pairBrowser(world, 'files-author');
+      const created = createPage(world, 'Page files', '<h1>Page files</h1>');
+      const lines = new Set<WebSocketRoute>();
+      let away = false;
+      let adding = false;
+      let sent = 0;
+      const cut = () => {
+        away = true;
+        for (const line of lines) void line.close({ code: 1011 });
+      };
+      await author.context.routeWebSocket(/\/sync/, (tab) => {
+        if (away) {
+          void tab.close({ code: 1011 });
+          return;
+        }
+        const server = tab.connectToServer();
+        lines.add(tab);
+        // The request at which the line is cut never arrives, so its answer stays open.
+        tab.onMessage((message) => {
+          if (away) return;
+          if (adding && sent++ === cutAt) cut();
+          else server.send(message);
+        });
+        tab.onClose((code, reason) => {
+          lines.delete(tab);
+          void server.close({ code, reason });
+        });
+        server.onClose((code, reason) => {
+          lines.delete(tab);
+          void tab.close({ code, reason });
+        });
+      });
+      const page = await openPage(door, author, created);
+      await expect(
+        page.frameLocator('iframe').getByRole('heading', { name: 'Page files', exact: true }),
+      ).toBeVisible();
+      const panel = await openFiles(page);
+      const chips = panel.getByTestId('attachment-chip');
+      await panel.getByLabel(text.filesChoose, { exact: true }).setInputFiles(
+        ['a', 'b', 'c'].map((name, n) => ({
+          name: `${name}.txt`,
+          mimeType: 'text/plain',
+          buffer: bytes(150 * 1024, n + 1),
+        })),
+      );
+      await expect(chips).toHaveCount(3);
+      const add = panel.getByRole('button', { name: text.filesAdd, exact: true });
+      adding = true;
+      await add.click();
+      await expect(panel.getByText(text.filesBlocked.connection)).toBeVisible({ timeout: 45_000 });
+      await expect(chips).toHaveCount(3);
+      adding = false;
+      away = false;
+      // The page comes back by itself.
+      await expect(add).toBeEnabled({ timeout: 60_000 });
+      await add.click();
+      await expect(panel.getByTestId('file-row')).toHaveCount(3, { timeout: 45_000 });
+      await expect(chips).toHaveCount(0);
+    });
+  });
 
 test('files added to the page reach another device and a read-only link byte-identically, and removal follows', async () => {
   await withWorld(async (world) => {

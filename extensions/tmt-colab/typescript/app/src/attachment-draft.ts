@@ -241,6 +241,30 @@ export class AttachmentDraft {
       attach: stored.length ? { messageId: this.#messageId, stored } : undefined,
     };
   }
+  /** The connection was lost under `prepare` or the save after it: readies what only that refused,
+   * waits until a connection stands, and asks what became of an unconfirmed upload. False when none
+   * stands before `until`; an unconfirmed upload is then still to be asked for. */
+  async reconnected(until: number): Promise<boolean> {
+    for (const { id, state } of this.#chips)
+      if (
+        state.kind === 'refused' &&
+        (state.reason === 'unavailable' || state.reason === 'no-object-channel')
+      )
+        this.retry(id);
+    for (;;) {
+      const left = until - Date.now();
+      if (left <= 0) return false;
+      try {
+        await within(this.binding.settle?.(), left);
+        if (this.binding.line?.()) break;
+      } catch {
+        // Not yet.
+      }
+      await new Promise((resolve) => setTimeout(resolve, RECONNECT_POLL_MS));
+    }
+    for (const { id, state } of this.#chips) if (state.kind === 'unknown') await this.check(id);
+    return true;
+  }
   /** The page moved after these originals froze their base. */
   stale(ids: readonly string[]) {
     for (const chip of this.#chips)
@@ -266,6 +290,17 @@ export class AttachmentDraft {
     for (const chip of this.#chips) this.#release(chip.state);
     this.#chips = [];
   }
+}
+
+const RECONNECT_POLL_MS = 250;
+/** `work`, or a rejection once `ms` have passed. */
+function within(work: Promise<void> | undefined, ms: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Not connected')), ms);
+    Promise.resolve(work)
+      .then(resolve, reject)
+      .finally(() => clearTimeout(timer));
+  });
 }
 
 function failed(error: unknown, original?: FrozenAttachmentUpload): ChipState {

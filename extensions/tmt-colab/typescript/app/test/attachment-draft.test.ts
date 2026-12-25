@@ -325,6 +325,79 @@ it('failed document verification keeps the local chips for an explicit Add', asy
   expect(uploads).toEqual([{ messageId: 'document:page', filename: 'picked.txt' }]);
 });
 
+it('a batch goes on over the next connection: the unconfirmed file is asked for, the refused one is ready (#8370)', async () => {
+  let line: object | undefined = {};
+  let settles = 0;
+  const frozen = original();
+  const { value, uploads } = binding({
+    line: () => line,
+    settle: vi.fn(async () => {
+      // The page is back at the third question.
+      if (!line && ++settles === 3) line = {};
+      if (!line) throw new Error('closed');
+    }),
+  });
+  const upload = value.upload;
+  const lost = (failure: ConstructorParameters<typeof AttachmentUploadError>[0]) =>
+    vi.fn(async () => {
+      line = undefined;
+      throw new AttachmentUploadError(failure);
+    });
+  const draft = new AttachmentDraft(
+    () => value,
+    () => ({ kind: 'document', source: 'page' }),
+  );
+  await draft.add([file('a.txt'), file('b.txt')]);
+  value.upload = lost({ kind: 'unknown', original: frozen });
+  expect(await draft.prepare()).toEqual({ ok: false, why: 'failed' });
+  expect(await draft.reconnected(Date.now() + 5_000)).toBe(true);
+  expect(value.resume).toHaveBeenCalledExactlyOnceWith(
+    frozen,
+    { filename: 'a.txt', size: 10 },
+    expect.any(Function),
+  );
+  expect(states(draft)).toEqual(['stored', 'ready']);
+
+  settles = 0;
+  value.upload = lost({ kind: 'refused', reason: 'unavailable' });
+  expect(await draft.prepare()).toEqual({ ok: false, why: 'failed' });
+  expect(await draft.reconnected(Date.now() + 5_000)).toBe(true);
+  expect(states(draft)).toEqual(['stored', 'ready']);
+  value.upload = upload;
+  const done = await draft.prepare();
+  expect(done.ok && done.attach?.stored.map((item) => item.filename)).toEqual(['a.txt', 'b.txt']);
+  expect(uploads.map((item) => item.filename)).toEqual(['b.txt']);
+});
+
+it('a connection that stays away leaves every file staged, and a refusal for a reason stays one', async () => {
+  const { value } = binding({
+    line: () => undefined,
+    settle: () => new Promise(() => {}),
+    upload: vi.fn(async () => {
+      throw new AttachmentUploadError({ kind: 'refused', reason: 'too-large' });
+    }),
+  });
+  const draft = new AttachmentDraft(() => value);
+  await draft.add([file('a.txt'), file('b.txt')]);
+  expect(await draft.prepare()).toEqual({ ok: false, why: 'failed' });
+  expect(await draft.reconnected(Date.now() + 30)).toBe(false);
+  expect(states(draft)).toEqual(['refused', 'ready']);
+  const lost = new AttachmentDraft(() => ({
+    ...value,
+    upload: vi.fn(async () => {
+      throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
+    }),
+  }));
+  await lost.add([file('a.txt')]);
+  expect(await lost.prepare()).toEqual({ ok: false, why: 'failed' });
+  expect(await lost.reconnected(Date.now() + 30)).toBe(false);
+  expect(states(lost)).toEqual(['ready']);
+  value.line = () => value;
+  value.settle = async () => {};
+  expect(await draft.reconnected(Date.now() + 1_000)).toBe(true);
+  expect(states(draft)).toEqual(['refused', 'ready']);
+});
+
 it('an old verification cannot start uploads on a replacement page binding', async () => {
   const replacement = binding();
   const first = binding({

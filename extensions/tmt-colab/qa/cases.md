@@ -620,6 +620,20 @@ IDs are never reused. A removed case leaves a gap.
   selected. Use in draft changes the selection. Only the final Send records an answer, and
   reopening shows that answer and the discussion.
 
+### QA-094 Add files while the connection drops
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open an HTML page and its Files panel. Choose three files.
+  2. Choose Add to page, and at once cut the network for about five seconds.
+  3. Repeat with new files, and cut the network when the last file says that it is uploaded.
+  4. Repeat, and leave the network off for a minute.
+- **Expected:** In steps 2 and 3 all of the files are on the page after the page is back, each one
+  once, with no second click. In step 4 the panel says that the page is not connected and the files
+  stay chosen; when the page is back, Add to page saves them.
+- **Automated by:** `acceptance/attachments.spec.ts` (#8370).
+
 ### QA-012 Confirm a fast answer without a busy flash
 
 - **Kind:** performance

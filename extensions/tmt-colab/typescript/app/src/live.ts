@@ -401,6 +401,8 @@ export class Live implements PageBinding {
         );
         return connection;
       },
+      line: () =>
+        this.#attachmentsReady() && this.#connection?.active ? this.#connection : undefined,
       reopen: (from) => this.#reopenForObjects(from),
       publish: (records) => this.#writer.submitOwnRecords(records),
       available: () => this.#attachmentsReady(),

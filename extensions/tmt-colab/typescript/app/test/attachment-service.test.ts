@@ -359,7 +359,7 @@ it('a status question that cannot be answered leaves the original unknown, not r
   expect(failure.failure.original).toBe(stored.original);
 });
 
-it('a status state of unavailable keeps the original unknown; expired, discarded and not-observed are gone', async () => {
+it('a status state of unavailable or unknown keeps the original unknown; expired, discarded and notObserved are gone', async () => {
   let state = 'unavailable';
   const { service } = await fixture({
     script: (request) =>
@@ -370,8 +370,9 @@ it('a status state of unavailable keeps the original unknown; expired, discarded
     service
       .resume(stored.original, { filename: 'notes.bin', size: 10 }, () => {})
       .catch((e) => e.failure);
-  expect(await ask()).toMatchObject({ kind: 'unknown', original: stored.original });
-  for (state of ['expired', 'discarded', 'not-observed'])
+  for (state of ['unavailable', 'unknown'])
+    expect(await ask()).toMatchObject({ kind: 'unknown', original: stored.original });
+  for (state of ['expired', 'discarded', 'notObserved'])
     expect(await ask()).toEqual({ kind: 'gone' });
 });
 

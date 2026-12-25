@@ -100,6 +100,9 @@ export interface AttachmentBinding {
    * reopen changes the disclosure scope, which ends any read under way, so a read settles first
    * and takes its scope after. */
   settle?(): Promise<void>;
+  /** The connection in force, as a value to compare; undefined while there is none. Without it
+   * a caller cannot tell a lost connection from a refusal. */
+  line?(): unknown;
   prepareDocumentReads?(descriptors: readonly attachment.AttachmentDescriptor[]): Promise<void>;
   /** The verified plaintext of one attachment of this page or of a message in it. */
   open(
@@ -114,6 +117,8 @@ export interface AttachmentServiceOptions {
    * recorded: the owner of the connection reopens it, once, when it has not. Without it a
    * read can only report that the cut is still unseen. */
   settled?(): Promise<Connection>;
+  /** The verified connection that stands now. */
+  line?(): Connection | undefined;
   /** A replacement for a connection the serve named as having no object channel, taken through
    * the connection-loss path so pending writes and drafts survive it. Without it such a
    * connection is refused as it is. */
@@ -153,6 +158,9 @@ export class AttachmentService implements AttachmentBinding {
     requireValue(c.active);
     if (c.objects.hasUnseenCut()) throw new AttachmentReadError('changed');
     return c;
+  }
+  line() {
+    return this.options.line?.();
   }
   async settle() {
     await this.options.settled?.();
@@ -346,8 +354,8 @@ export class AttachmentService implements AttachmentBinding {
     };
     let state = await answer(asked());
     if (state.result === 'state') {
-      // `unavailable` says nothing about the original: it stays unknown, never gone.
-      if (state.state === 'unavailable') throw unknown();
+      // Neither says anything about the original: it stays unknown, never gone.
+      if (state.state === 'unavailable' || state.state === 'unknown') throw unknown();
       throw new AttachmentUploadError({ kind: 'gone' });
     }
     if (state.result === 'pending') {

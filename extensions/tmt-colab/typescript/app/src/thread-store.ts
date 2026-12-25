@@ -140,6 +140,8 @@ export interface ThreadStoreOptions extends DiscussionScope {
   connection(): Promise<Connection>;
   /** See `AttachmentServiceOptions.settled`. */
   settled?(): Promise<Connection>;
+  /** See `AttachmentServiceOptions.line`. */
+  line?(): Connection | undefined;
   /** See `AttachmentServiceOptions.reopen`. */
   reopen?(from: Connection): Promise<Connection>;
   publish(records: OwnRecord[]): Promise<void>;

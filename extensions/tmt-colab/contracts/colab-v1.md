@@ -194,8 +194,8 @@ backend limit) never took effect and are retried only by an explicit action. A t
 request or an `unknown` answer once the first request has left makes the chip
 `unconfirmed`: Send is blocked until the user asks status of that same frozen original
 (a pending transfer continues, never replays) or removes it. A status answer of
-`expired`, `discarded` or `not-observed` attaches it again from the local bytes;
-`unavailable` says nothing about the original and leaves it unconfirmed. Removing, or leaving the
+`expired`, `discarded` or `notObserved` attaches it again from the local bytes;
+`unavailable` and `unknown` say nothing about the original and leave it unconfirmed. Removing, or leaving the
 composer unsent, releases stored originals best effort; the bytes are not kept in saved
 drafts.
 
@@ -246,7 +246,9 @@ Choosing files again only adds inert local chips. "Add to page" uploads each chi
 publishes the `intents` proof records first and only then writes the references through the
 existing Save path as a typed `{set}` change (see Browser Save). A changed page never
 attaches: a stale base or source digest makes the chips upload again from the retained local
-bytes on the next "Add to page". Removing a file saves a typed `{remove}` change; its stored
+bytes on the next "Add to page". A connection lost while an Add runs is no answer about a
+file: the same Add waits up to 30 s for the next connection, asks for the unconfirmed original
+and goes on with the rest (#8370). Every other stop is told at once, and the chips stay. Removing a file saves a typed `{remove}` change; its stored
 bytes are removed 30 days later unless a reference returns ([Unreferenced attachments](#unreferenced-attachments-5284)). A page holds at most 128 files and one
 batch at most 16. The `tmt colab` command line has no attach entry yet.
 
