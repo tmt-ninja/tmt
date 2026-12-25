@@ -204,8 +204,8 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 }
 
 func (b bindingCLI) guardedRecordedProbe(ctx context.Context, binding core.Binding) core.EndpointProbe {
-	if binding.Server.Host == "tmux" {
-		return b.recordedProbe(ctx, binding)
+	if binding.Server.Host == "tmux" || binding.Server.Host == "pty" {
+		return b.probePriorBinding(ctx, b.root, binding) // No driver answers for these.
 	}
 	// A returned pane whose process start could not be sampled is kept, as
 	// native's observation keeps it: read as lost, a saved name would be
