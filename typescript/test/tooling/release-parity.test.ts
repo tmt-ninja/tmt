@@ -396,7 +396,7 @@ describe('release gate parity inventory', () => {
       .split('\n  go-checks:\n')[1]!
       .split(/\n  [\w-]+:\n/)[0]!;
     expect(checks).toContain(
-      "needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
+      "needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || startsWith(needs.changes.outputs.native_scope, 'queue'))"
     );
     // Only the optional cache restore can fail without failing Go checks.
     const required = checks.replace(

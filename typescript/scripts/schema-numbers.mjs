@@ -1,6 +1,10 @@
 // The quick check of every store's schema numbers (#9238): unique, without a gap, and a migration
 // that a release already carries is unchanged. It reads Git objects only and opens no database.
 // The upgrade tests of the stores stay the proof that a migration works.
+// It does not compare tables made outside the numbered lists with CREATE TABLE IF NOT EXISTS, so a
+// changed column there stays unnoticed on a database that already has the table: networkSchema in
+// remotestore/migrations.go; page_usage.sql, page_view.sql, unwritten.go, pagestore/addresses.go and
+// pagestore/guests.go in colabstore; hook_queue_schema.go; and all of digesthistory.
 import { fileURLToPath } from 'node:url';
 import { runPackedCommand } from './packed-command.mjs';
 
@@ -156,6 +160,13 @@ export function checkSchemaNumbers(git, rev = 'HEAD') {
       );
     return `${store.name}: ${now.length} migrations, the first ${released.length} as in ${tag}.`;
   });
+}
+
+/** The stores that have a migration at `to` which `from` does not have. */
+export function storesWithNewMigrations(git, from, to) {
+  return SCHEMA_STORES.filter(
+    (store) => steps(store, git, to).length > steps(store, git, from).length
+  ).map((store) => store.name);
 }
 
 export const gitIn = (cwd) => (args) => runPackedCommand('git', args, { cwd });

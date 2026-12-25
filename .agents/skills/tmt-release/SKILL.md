@@ -55,6 +55,18 @@ upgrade proof do not publish. Never commit injected versions to main, create tag
 early, replace public assets or replay publication to recover a smoke failure.
 Published releases are immutable; a repair requires a new reviewed version.
 
+## Merge queue and red main
+
+`.github/merge-queue.json` on `main` is the one switch of the
+[light merge queue](references/ci-selection.md#light-merge-queue). Only tmt-infra-lead changes it.
+
+When main is red, no other work in that area comes first. Rerun a known unstable test once.
+Otherwise find the pull request with the failed tests only, revert it, and repair it afterwards.
+Its author does this, or the lead on duty when the author is away.
+
+During the trial week a red main run gets an owner at once. Tell tmt-core-pm when a cut has found no
+green commit for three hours.
+
 ## Story PRs
 
 [Front of the merge queue for a story](../../../site/README.md#front-of-the-merge-queue-for-a-story)
