@@ -2658,6 +2658,34 @@ it('keeps Go Colab chrome inputs in full verification', () => {
     );
 });
 
+it('runs every rule that reads files without a job of their own in Code quality (#9389)', () => {
+  const read = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+  const quality = read('.github/workflows/ci.yml')
+    .split('\n  code-quality:\n')[1]
+    .split(/\n {2}[a-z0-9-]+:\n/)[0];
+  // The job itself runs whatever the change selects.
+  expect(quality.split('    steps:\n')[0]).not.toContain('native_scope');
+  const step = quality.split('      - name: ').find((text) => text.startsWith('Check the rules'))!;
+  expect(step).not.toMatch(/^ +(?:if|continue-on-error):/m);
+  for (const [name, input] of [
+    ['architecture', 'extensions/tmt-colab/typescript/app/src/reader.ts'],
+    ['colab-acceptance-shards', 'extensions/tmt-colab/typescript/app/acceptance/ask.spec.ts'],
+    ['fill-tool-cache', '.github/workflows/site.yml'],
+    ['go-toolchain-pin', '.github/workflows/browser-addon.yml'],
+    ['repository-layout', 'extensions/tmt-colab/qa/cases.md'],
+    ['tmux-server-boundary', 'extensions/tmt-colab/scripts/generate-renderer-style.mjs'],
+    ['xcrun-warmup', '.github/workflows/site.yml'],
+  ]) {
+    expect(selectNativeScope([input]), input).toBe('none');
+    expect(step.split(/\s+/), name).toContain(`test/tooling/${name}.test.ts`);
+  }
+  // The layout test runs the check, and qa.py reads Colab's list by a path joined from parts.
+  expect(read('typescript/test/tooling/repository-layout.test.ts')).toContain(
+    "'scripts/qa/qa.py', 'check'"
+  );
+  expect(read('scripts/qa/qa.py')).toContain("'extensions', 'tmt-colab', 'qa', 'cases.md')");
+});
+
 describe('Colab QA outlines', () => {
   const noGo = () => ({ packages: [], embedded: [] });
 
