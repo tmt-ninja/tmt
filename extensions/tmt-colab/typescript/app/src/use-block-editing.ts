@@ -1188,7 +1188,7 @@ export function useBlockEditing(
     (current: BlockTextSync, shown: Shown) => {
       if (sync.current !== current) return;
       caret.current = shown.caret;
-      setEditing({
+      const next: Editing = {
         id: current.id,
         column: current.cell?.column,
         text: shown.text,
@@ -1196,7 +1196,16 @@ export function useBlockEditing(
         version: ++version.current,
         from: shown.from,
         draw: drawOf(current),
-      });
+      };
+      // An agent that writes elsewhere on the page leaves the editor alone (#9184).
+      setEditing((now) =>
+        now?.id === next.id &&
+        now.column === next.column &&
+        now.text === shown.text &&
+        shown.from === shown.text
+          ? now
+          : next,
+      );
       // Typing that waited for the op in flight goes out now.
       if (current.pending && !current.sending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
     },

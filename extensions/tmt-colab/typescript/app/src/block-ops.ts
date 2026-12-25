@@ -578,26 +578,24 @@ export function indentOf(block: BlockRecord): 0 | 1 | 2 {
   return indent === 1 || indent === 2 ? indent : 0;
 }
 
-/** The number a numbered list item shows: one more than the numbered items before it at its
- * indent in the same run. A run ends at a block that is not a list item, at a bulleted item of the
- * same indent and at an item of a smaller indent; deeper items inside it do not end it. */
-export function listNumber(tree: BlockTree, id: string): number {
-  const block = tree.get(id);
-  const parent = tree.parentOf(id);
-  if (!block || parent === undefined) return 1;
-  const level = indentOf(block);
-  const siblings = tree.children(parent);
-  let number = 1;
-  for (let at = tree.indexOf(id) - 1; at >= 0; at--) {
-    const before = siblings[at]!;
-    if (before.type !== 'list' && before.type !== 'todo') break;
-    const indent = indentOf(before);
-    if (indent < level) break;
-    if (indent > level) continue;
-    if (before.type !== 'list' || before.props.style !== 'number') break;
-    number++;
+/** The numbers of the numbered items among `siblings`, by ID. Items of one indent count on across
+ * deeper ones between them; another block, a shallower item or another kind of item starts anew. */
+export function listNumbers(siblings: readonly BlockRecord[]): Map<string, number> {
+  const numbers = new Map<string, number>();
+  /** How far each indent has counted. */
+  let counted: number[] = [];
+  for (const block of siblings) {
+    if (block.type !== 'list' && block.type !== 'todo') {
+      counted = [];
+      continue;
+    }
+    const indent = indentOf(block);
+    counted.length = Math.min(counted.length, indent + 1);
+    const numbered = block.type === 'list' && block.props.style === 'number';
+    counted[indent] = numbered ? (counted[indent] ?? 0) + 1 : 0;
+    if (numbered) numbers.set(block.id, counted[indent]);
   }
-  return number;
+  return numbers;
 }
 
 /** Tab (`by` 1) or Shift+Tab (`by` -1) on a list item or to-do: its indent moves one step, within

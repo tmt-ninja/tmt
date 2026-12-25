@@ -19,6 +19,7 @@ import type { BlockEntry } from './blocks.js';
 import type { DirectorySource } from './agent-directory.js';
 import type { MountMockup, StructuredPageProps } from './structured-page.js';
 import { StructuredPage } from './structured-page.js';
+import { sameData, useSteady } from './steady.js';
 import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
 import { heldText, useBlockEditing } from './use-block-editing.js';
@@ -158,8 +159,21 @@ export function LiveStructuredPage({
     select: (state) => (state.location.search as { anchor?: unknown }).anchor,
   });
   const anchor = hash || (typeof linked === 'string' ? linked : '');
-  const records = useMemo(() => blockRecords(blocks).records, [blocks]);
-  const codes = useMemo(() => topicCodes(records), [records]);
+  // Each view brings every block anew. One that did not change keeps its record, so it is not
+  // compared or drawn again (#9184).
+  const known = useRef<ReadonlyMap<string, BlockRecord>>(new Map());
+  const records = useMemo(() => {
+    const read = blockRecords(blocks).records.map((record) => {
+      const before = known.current.get(record.id);
+      return before && sameData(before, record) ? before : record;
+    });
+    known.current = new Map(read.map((record) => [record.id, record]));
+    return read;
+  }, [blocks]);
+  const codes = useSteady(
+    useMemo(() => topicCodes(records), [records]),
+    (a, b) => a.size === b.size && [...a].every(([id, code]) => b.get(id) === code),
+  );
   // The agents an @ names (#6203): the ones this page can ask, and its creator.
   const agents = { creator, directory: ask };
   const write: BlockWrite | undefined = useMemo(() => binding?.blocks?.bind(binding), [binding]);
