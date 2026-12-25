@@ -24,7 +24,7 @@ import {
   type EntryType,
 } from './block-model.js';
 import { filterInsert, insertType, opensInsert, type InsertEntry } from './block-insert.js';
-import { BlockHistory, RUN_PAUSE_MS } from './block-history.js';
+import { BlockHistory, RUN_PAUSE_MS, type Entry } from './block-history.js';
 import {
   addRow,
   deleteBlocks,
@@ -486,6 +486,13 @@ function shownRefusal(refusal: Refusal | undefined, retry: () => void): DeleteTo
   return refusal && { count: 0, notice: refusal.message, retry, id: -refusal.key };
 }
 
+/** The step an undo key took while typing, and the text of that editor at the key. */
+interface UndoneTyping {
+  entry: Entry;
+  current: BlockTextSync;
+  text: string;
+}
+
 /** What a block's editor typed past the split at scalar `at` of `before`, now showing `after`: the
  * inserted text and its offset in the new block, or none when it is not a plain insertion there. */
 function carried(before: string, after: string, at: number): { at: number; text: string } | null {
@@ -536,7 +543,7 @@ const allKey = (event: KeyboardEvent) =>
   (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a';
 
 /** A finger is this device's pointer: a field with the focus would open its keyboard. */
-const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
+export const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
 
 /** Gives the focus and the caret to the editor that waits, without moving the page. */
 export function focusWaiting(page: Element | null) {
@@ -761,7 +768,7 @@ export function useBlockEditing(
   const freshRun = useRef(false);
   const lastKeyAt = useRef(0);
   /** ⌘Z and ⌘⇧Z while typing, which is defined after the keys that reach it. */
-  const replayRef = useRef<(direction: 'undo' | 'redo') => void>(() => {});
+  const replayRef = useRef<(direction: 'undo' | 'redo', typing?: UndoneTyping) => void>(() => {});
   const [selection, setSelection] = useState<BlockSelection>();
   // A selected block the page no longer draws leaves the selection, in the drawing that takes it
   // away: later, it would undo a selection that a quick next key made (⌘X ⌘V ⌘Z ⌘Z).
@@ -1084,33 +1091,36 @@ export function useBlockEditing(
   /** The typing not sent yet, with the marks its new characters take from the text they were
    * typed into (as the editor draws them). It joins this tab's history as a typing run (#6742),
    * unless the caller records it inside a gesture of its own (`record` false). */
-  const typedOps = useCallback((current: BlockTextSync, record = true): BlockOp[] => {
-    const op = current.flush();
-    if (!op) return [];
-    if (op.op === 'table' && op.action === 'set-cell') {
-      // A cell's typing is a step too, so ⌘Z in a cell takes it back (#6742).
-      const row = [treeRef.current.get(op.row), pageRef.current.get(op.row)].find(
-        (block) => (block?.cells?.[op.column] ?? '') === op.base,
+  const typedOps = useCallback(
+    (current: BlockTextSync, record = true, upTo?: string): BlockOp[] => {
+      const op = current.flush(upTo);
+      if (!op) return [];
+      if (op.op === 'table' && op.action === 'set-cell') {
+        // A cell's typing is a step too, so ⌘Z in a cell takes it back (#6742).
+        const row = [treeRef.current.get(op.row), pageRef.current.get(op.row)].find(
+          (block) => (block?.cells?.[op.column] ?? '') === op.base,
+        );
+        if (record && row) {
+          history.current.typing(row, op, freshRun.current);
+          freshRun.current = false;
+        }
+        return [op];
+      }
+      if (op.op !== 'text' || !('set' in op)) return [op];
+      const from = [treeRef.current.get(op.id), pageRef.current.get(op.id)].find(
+        (block) => block?.text === op.base,
       );
-      if (record && row) {
-        history.current.typing(row, op, freshRun.current);
+      if (record && from) {
+        history.current.typing(from, op, freshRun.current);
         freshRun.current = false;
       }
-      return [op];
-    }
-    if (op.op !== 'text' || !('set' in op)) return [op];
-    const from = [treeRef.current.get(op.id), pageRef.current.get(op.id)].find(
-      (block) => block?.text === op.base,
-    );
-    if (record && from) {
-      history.current.typing(from, op, freshRun.current);
-      freshRun.current = false;
-    }
-    const closed = closedAt.current;
-    closedAt.current = undefined;
-    const plainAt = closed?.id === op.id && closed.text === op.base ? closed.at : undefined;
-    return [op, ...typedMarks(op.id, op.base, op.set, from?.marks, plainAt)];
-  }, []);
+      const closed = closedAt.current;
+      closedAt.current = undefined;
+      const plainAt = closed?.id === op.id && closed.text === op.base ? closed.at : undefined;
+      return [op, ...typedMarks(op.id, op.base, op.set, from?.marks, plainAt)];
+    },
+    [],
+  );
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const current = sync.current;
@@ -1593,6 +1603,31 @@ export function useBlockEditing(
     },
     [edit, flush, open, out, ready, leave],
   );
+  /** ⌘Z while typing takes back the latest step as it is at the key (#9191). What is not saved yet
+   * goes out as a step first; the letters typed until it is saved are not part of that step. */
+  const replayTyped = useCallback(
+    async (current: BlockTextSync, step: 'undo' | 'redo') => {
+      if (step === 'redo') {
+        await settle();
+        replayRef.current(step);
+        return;
+      }
+      let text = current.text;
+      if (current.sending) {
+        const sent = current.sent ?? current.base;
+        await inflight.current;
+        text = textMerge.merge(sent, current.base, text, 'both').text;
+      }
+      clearTimeout(timer.current);
+      const ops = typedOps(current, true, text);
+      if (ops.length) void out(current, ops, undefined, false);
+      const entry = history.current.take();
+      await lastBatch.current;
+      if (entry) replayRef.current(step, { entry, current, text });
+      if (current.pending && !current.sending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+    },
+    [settle, typedOps, out, flush],
+  );
   /** A key in the focused cell; true when the cell took it. Tab and Shift+Tab move along the
    * table's cells, and Tab in the last cell adds a row; Esc selects the table. A cell is plain
    * text, so the format keys and Enter do nothing. */
@@ -1606,7 +1641,7 @@ export function useBlockEditing(
       const step = historyKey(event);
       if (step) {
         current.typed(text);
-        void settle().then(() => replayRef.current(step));
+        void replayTyped(current, step);
         return true;
       }
       if (allKey(event) && range.from === 0 && range.to === [...text].length) {
@@ -1637,7 +1672,7 @@ export function useBlockEditing(
       // Tab never leaves the table, even at its first cell.
       return true;
     },
-    [selectAll, focusCell, addRowTo, settle, leave, walk],
+    [selectAll, focusCell, addRowTo, replayTyped, leave, walk],
   );
 
   /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. */
@@ -2465,7 +2500,7 @@ export function useBlockEditing(
       const step = historyKey(event);
       if (current?.id === id && step) {
         current.typed(text);
-        void settle().then(() => replayRef.current(step));
+        void replayTyped(current, step);
         return true;
       }
       const formatKey = formatKeyOf(event);
@@ -2643,7 +2678,7 @@ export function useBlockEditing(
       join,
       pick,
       leave,
-      settle,
+      replayTyped,
       format,
       indent,
       convertStart,
@@ -2674,10 +2709,12 @@ export function useBlockEditing(
   /** Take this tab's latest gesture back (or make it again), as a new batch that merges with what
    * others wrote meanwhile. A restored block is selected again. */
   const replay = useCallback(
-    (direction: 'undo' | 'redo') => {
+    (direction: 'undo' | 'redo', typing?: UndoneTyping) => {
       const tree = treeRef.current;
       const recorded =
-        direction === 'undo' ? history.current.undo(tree) : history.current.redo(tree);
+        direction === 'undo'
+          ? history.current.undo(tree, typing?.entry)
+          : history.current.redo(tree);
       // Nothing of the step is left on the page: others replaced all of it.
       if (!recorded?.length) return;
       // Undo leaves inserted IDs as tombstones. Redo restores those same blocks.
@@ -2757,16 +2794,32 @@ export function useBlockEditing(
         const near =
           order.slice(0, Math.max(first, 0)).at(-1) ??
           order.find((id) => ![...gone].some((one) => tree.within(id, one)));
-        const next = near === undefined ? undefined : selectBlock(drawnAs(tree, near));
-        if (caret) {
-          sync.current = undefined;
-          setEditing(undefined);
+        const place = near === undefined ? undefined : drawnAs(tree, near);
+        const next = place === undefined ? undefined : selectBlock(place);
+        const block = place === near && near !== undefined ? tree.get(near) : undefined;
+        if (caret && block && TEXT_TYPES.has(block.type)) {
+          // The person was typing, and goes on at the end of the text before, with the letters
+          // typed since the key.
+          const next = edit(block.id, block.text ?? '');
+          const since =
+            typing &&
+            typing.current === sync.current &&
+            carried(typing.text, typing.current.text, 0)?.text;
+          if (since) next.put(next.text + since);
+          open(next, [...next.text].length);
+          setSelection(undefined);
+          if (since) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+        } else {
+          if (caret) {
+            sync.current = undefined;
+            setEditing(undefined);
+          }
+          setSelection((now) => (caret || (now && gone.has(now.focus)) ? next : now));
         }
-        setSelection((now) => (caret || (now && gone.has(now.focus)) ? next : now));
       }
       void out(undefined, ops);
     },
-    [edit, out, over, open, questionRefused],
+    [edit, out, over, open, questionRefused, flush],
   );
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);
@@ -3059,7 +3112,10 @@ export function useBlockEditing(
       const ids = chosen(event);
       const tree = treeRef.current;
       // An empty page has nothing to select, and still takes a paste.
-      const bare = event.target === event.currentTarget && !sync.current && !tree.children().length;
+      const bare =
+        (event.target === event.currentTarget || inWaiting(event.target)) &&
+        !sync.current &&
+        !tree.children().length;
       if (!ids.length && !(bare && event.type === 'paste')) return false;
       if (event.type === 'paste') {
         const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');

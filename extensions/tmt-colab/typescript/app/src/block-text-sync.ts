@@ -280,19 +280,25 @@ export class BlockTextSync {
     return this.#changed;
   }
 
-  /** The op for typing not sent yet, or none (nothing new, or an op already on its way). */
-  flush(): BlockOp | undefined {
-    if (this.sending || this.#local === this.#base) return undefined;
+  /** The op for typing not sent yet, or none (nothing new, or an op already on its way). `upTo` is
+   * the text at an earlier moment: what was typed after it stays for the next op. */
+  flush(upTo = this.#local): BlockOp | undefined {
+    if (this.sending || upTo === this.#base) return undefined;
     const ordered = this.#order();
-    const change = this.#typing;
-    const op = this.operation(this.#local, this.#base);
+    const all = upTo === this.#local;
+    const change = all ? this.#typing : typedChange(this.#base, upTo);
+    const op = this.operation(upTo, this.#base);
     const typed = ordered ? { change, watcher: this.#watcher, since: [] } : undefined;
-    this.#inflight = { set: this.#local, base: this.#base, op, typed, change };
-    this.#typing = [];
+    this.#inflight = { set: upTo, base: this.#base, op, typed, change };
+    this.#typing = all ? [] : typedChange(upTo, this.#local);
     if (typed) typedChanges.set(op, typed);
     return op;
   }
 
+  /** The text of the op on its way. */
+  get sent(): string | undefined {
+    return this.#inflight?.set;
+  }
   /** What was typed after the op on its way, which goes out next. */
   get rest(): BlockOp | undefined {
     return this.#inflight && this.#local !== this.#inflight.set

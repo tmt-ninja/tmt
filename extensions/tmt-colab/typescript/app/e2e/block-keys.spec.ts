@@ -580,6 +580,79 @@ test.describe('with the clipboard', () => {
     await expect.poll(() => drawn(page)).toEqual(before);
   });
 
+  test('typing goes on after undo took away the paragraph with the caret', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    const text = await block(page, 'short').innerText();
+    await block(page, 'short').click();
+    await press(page, 'End');
+    await press(page, 'Enter');
+    await expect.poll(async () => (await drawn(page)).length).toBe(before.length + 1);
+    await press(page, 'ControlOrMeta+z');
+    await page.keyboard.type(' and on');
+    await expect(block(page, 'short')).toHaveText(`${text} and on`);
+    await expect.poll(() => page.evaluate(() => window.serveText('short'))).toContain('and on');
+    expect(await drawn(page)).toEqual(before);
+  });
+
+  // The undo waits for the save of what is typed; the letters typed in that time stay.
+  for (const sending of [false, true])
+    test(`letters typed right after an undo stay, ${sending ? 'with a save on its way' : 'before any save'}`, async ({
+      page,
+    }) => {
+      await mount(page);
+      const text = await block(page, 'short').innerText();
+      await block(page, 'short').click();
+      await press(page, 'End');
+      await page.keyboard.type(' away');
+      if (sending) {
+        await page.evaluate(() => window.holdServe(true));
+        await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+        await page.keyboard.type(' too');
+      }
+      await press(page, 'ControlOrMeta+z');
+      await page.keyboard.type(' stays');
+      if (sending) await page.evaluate(() => window.holdServe(false));
+      await expect(block(page, 'short')).toHaveText(`${text} stays`);
+      await expect.poll(() => page.evaluate(() => window.serveText('short'))).toBe(`${text} stays`);
+      // It is a step of its own.
+      await press(page, 'ControlOrMeta+z');
+      await expect(block(page, 'short')).toHaveText(text);
+    });
+
+  for (const how of ['type', 'compose', 'paste a word'] as const)
+    test(`an emptied page takes the keys at once: ${how}`, async ({ page }) => {
+      await mount(page);
+      const before = await drawn(page);
+      await page.evaluate(() => navigator.clipboard.writeText('word'));
+      await block(page, 'short').click();
+      await press(page, 'ControlOrMeta+a', 2);
+      await press(page, 'Delete');
+      await expect.poll(() => drawn(page)).toEqual([]);
+      await expect(page.getByRole('textbox', { name: 'Empty paragraph' })).toBeFocused();
+      if (how === 'type') await page.keyboard.type('word');
+      else if (how === 'compose') {
+        const ime = await page.context().newCDPSession(page);
+        for (const text of ['ㄋ', 'ㄋㄧ', '你'])
+          await ime.send('Input.imeSetComposition', {
+            text,
+            selectionStart: text.length,
+            selectionEnd: text.length,
+          });
+        expect(await drawn(page), 'nothing is made yet').toEqual([]);
+        await ime.send('Input.insertText', { text: '你' });
+      } else await press(page, 'ControlOrMeta+v');
+      await expect.poll(async () => (await drawn(page)).length).toBe(1);
+      await expect(page.locator('[data-block-id]')).toHaveText(how === 'compose' ? '你' : 'word');
+      const [id] = await drawn(page);
+      await expect
+        .poll(() => page.evaluate((id) => window.serveText(id!), id))
+        .toBe(how === 'compose' ? '你' : 'word');
+      for (let n = 0; n < 5 && (await drawn(page)).length < before.length; n++)
+        await press(page, 'ControlOrMeta+z');
+      await expect.poll(() => drawn(page)).toEqual(before);
+    });
+
   test('redo goes on after undo took away the paragraph with the caret', async ({ page }) => {
     await mount(page);
     const before = await drawn(page);
@@ -588,7 +661,7 @@ test.describe('with the clipboard', () => {
       expect(made.length).toBeGreaterThan(before.length);
       await press(page, 'ControlOrMeta+z');
       await expect.poll(() => drawn(page)).toEqual(before);
-      expect(await at(page)).toEqual(['short']);
+      expect(await at(page), 'the caret, at the end of the text before').toBe('short');
       await press(page, 'ControlOrMeta+Shift+z');
       await expect.poll(() => drawn(page)).toEqual(made);
       await press(page, 'ControlOrMeta+z');

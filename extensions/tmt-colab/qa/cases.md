@@ -351,6 +351,9 @@ IDs are never reused. A removed case leaves a gap.
       Repeat, but press Escape in the middle of the word.
   15. While an agent adds blocks to the page every second, type one letter and press Down, block by
       block to the last one, then the same with Up. Go twice, at a normal speed and as fast as you can.
+  16. Press Enter at the end of a text, Command+Z (Ctrl+Z on Windows and Linux) and type on at once.
+      Then type a word, press Command+Z at once and type another word. Empty the page (Command+A twice,
+      Delete) and type a word at once; undo, empty it again and paste a word.
 - **Expected:** Each press moves the caret one drawn line or to the next block, near the same
   horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
   word is composed the arrows belong to the input method. Letters are selected inside one block and
@@ -369,7 +372,9 @@ IDs are never reused. A removed case leaves a gap.
   block. In step 14 the word takes the place of the blocks, with every key in it; after Escape the
   blocks are there again, still selected. A guest's change that would remove the question is refused
   with the reason and changes nothing. In step 15 every letter is in its block once, the caret is
-  never gone, and the arrows never scroll the page instead.
+  never gone, and the arrows never scroll the page instead. In step 16 every letter typed after an undo
+  stays, at the end of the text before when the undo took the new paragraph away, and the emptied
+  page takes the first letter and the paste.
 
 ### QA-010 Recover from a refused Chat send
 
