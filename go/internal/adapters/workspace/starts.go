@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -28,6 +29,8 @@ const (
 type startedMember struct {
 	row int
 	id  core.IdentityID
+	// name is what the start was asked for with.
+	name string
 	// here says that a binding is for the place this restore started it in. A
 	// new server hands out the pane IDs of the old one again.
 	here func(core.Binding) bool
@@ -152,7 +155,7 @@ func confirmStarts(ctx context.Context, root home.Root, started []startedMember,
 					settle(member, startResult{Status: "started", Message: "resumed"})
 					continue
 				case startEnded:
-					settle(member, member.failure(record.Remembered))
+					settle(member, member.failure(record.Remembered, startRefusal(root, member.name, member.steps.CommandSentAtMs)))
 					continue
 				case startWaiting:
 					if !waiting[member.row] && tell != nil {
@@ -222,7 +225,8 @@ func launcherLives(observer runtime.Observer, owner core.ProcessIncarnation) boo
 	return err == nil && observed.Match(runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}) == runtime.Alive
 }
 
-func (m startedMember) failure(remembered *core.ResumeSession) startResult {
+// failure tells the reason that the start left, or else where to look for it.
+func (m startedMember) failure(remembered *core.ResumeSession, reason string) startResult {
 	why := "it did not start"
 	if m.answered || !m.since.IsZero() {
 		why = "it did not stay running"
@@ -233,5 +237,5 @@ func (m startedMember) failure(remembered *core.ResumeSession) startResult {
 		why = "its conversation could not be opened"
 	}
 	retry := m.retry("")
-	return startResult{Status: "failed", Message: "failed (" + why + "; " + m.look + "; " + retry + ")", Retry: &retry}
+	return startResult{Status: "failed", Message: "failed (" + why + "; " + cmp.Or(reason, m.look) + "; " + retry + ")", Retry: &retry}
 }
