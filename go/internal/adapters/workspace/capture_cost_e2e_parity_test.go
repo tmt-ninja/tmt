@@ -37,6 +37,28 @@ func (w *restoreWorld) captureAPI(ctx context.Context) (map[string]any, error) {
 	return report, err
 }
 
+// captureThatRan answers with the first capture that read the host to its end.
+// One that found the store held, or whose 200 ms ran out on a busy computer,
+// saved nothing, so the snapshot still shows what was before it (#9202).
+func (w *restoreWorld) captureThatRan(t *testing.T) map[string]any {
+	t.Helper()
+	for {
+		resetCaptureAttempt(t, filepath.Dir(w.snapshotPath()))
+		report, err := w.captureAPI(w.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reasons, _ := report["reasons"].(map[string]any)
+		switch {
+		case fmt.Sprint(report["published"]) == "1" || reasons["unchanged"] != nil:
+			return report
+		case reasons["busy"] == nil && reasons["deadline"] == nil:
+			t.Fatalf("the capture did not run: %v", report)
+		}
+		t.Logf("capture again, this one saved nothing: %v", report)
+	}
+}
+
 func (w *restoreWorld) captureStage(deadline time.Time, meter string, changed bool, limit time.Duration, run func(context.Context) (map[string]any, error)) (map[string]any, error) {
 	stage, detail := "unchanged acquisition", "unchanged capture"
 	start := time.Now()
