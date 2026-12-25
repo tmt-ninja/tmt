@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { anchorNow, nearBlocks, type BlockPlaces } from './block-places.js';
+import { anchorNow, guessStep, nearBlocks, type BlockPlaces } from './block-places.js';
 import type { BlockTree } from './block-tree.js';
 import { PAGE_PARENT } from './block-model.js';
 import { leftPages } from './left-pages.js';
@@ -55,6 +55,9 @@ export function laterTop(id: string): number | undefined {
     .reduce((top, before) => top + shown!.step(before), room.getBoundingClientRect().top);
 }
 
+const bodyOf = (root: HTMLElement | null) =>
+  root?.querySelector<HTMLElement>('.tmt-block-doc-body') ?? null;
+
 const rows = (body: HTMLElement) =>
   [...body.children].filter(
     (node): node is HTMLElement => node instanceof HTMLElement && !!node.dataset.blockId,
@@ -97,9 +100,6 @@ export function placeBack(places: BlockPlaces) {
 
 export const LATER = 'tmt-block-later';
 
-/** Room for a block nobody has drawn yet: its lines at the width of a page's text. */
-const guess = (text: string) => 18 + 24 * Math.max(1, Math.ceil(text.length / 95));
-
 export interface LaterBlocks {
   /** The blocks whose turn has not come. */
   ids: ReadonlySet<string>;
@@ -115,28 +115,41 @@ export function useLaterBlocks(
   root: RefObject<HTMLElement | null>,
   tree: BlockTree,
   pageId: string | undefined,
-  /** The block that the page's address names. */
-  addressed: string | undefined,
+  /** Where the window goes on opening: to the block that the address names, or as deep as Back,
+   * Forward or a reload had it. */
+  opens: { block?: string; depth?: number },
 ): LaterBlocks {
   const latest = useRef(tree);
   latest.current = tree;
   const order = useCallback(() => latest.current.children(PAGE_PARENT).map(({ id }) => id), []);
   const known = useRef<BlockPlaces>(undefined);
-  const step = useCallback(
-    (id: string) => known.current?.sizes.get(id)?.[0] ?? guess(latest.current.get(id)?.text ?? ''),
-    [],
-  );
+  const step = useCallback((id: string) => {
+    const block = latest.current.get(id);
+    return (
+      known.current?.sizes.get(id)?.[0] ??
+      (block ? guessStep(latest.current, block, Math.min(720, innerWidth - 32)) : 0)
+    );
+  }, []);
   /** The block of the page's own level that holds this one. */
   const topLevel = useCallback((id: string) => {
-    let block = latest.current.get(id);
-    while (block && block.parent !== PAGE_PARENT) block = latest.current.get(block.parent);
-    return block?.id;
+    let at = id;
+    for (
+      let up = latest.current.parentOf(at);
+      up !== PAGE_PARENT;
+      up = latest.current.parentOf(at)
+    ) {
+      if (up === undefined) return undefined;
+      at = up;
+    }
+    return at;
   }, []);
   const [later, setLater] = useState<ReadonlySet<string>>(() => {
     if (!pageId) return new Set();
     const ids = order();
     const places = (known.current = leftPages.back(pageId)?.blocks);
-    const start = addressed && topLevel(addressed);
+    const start = opens.block && topLevel(opens.block);
+    // A depth says nothing of the block that stands there until all of them stand.
+    if (!start && !places && opens.depth) return new Set();
     const anchor = start
       ? { id: start, top: 0 }
       : places && anchorNow(places, (id) => ids.includes(id));
@@ -151,15 +164,11 @@ export function useLaterBlocks(
   });
   const waits = useRef(later);
   waits.current = later;
-  const body = useCallback(
-    () => root.current?.querySelector<HTMLElement>('.tmt-block-doc-body') ?? null,
-    [root],
-  );
 
   useLayoutEffect(() => {
     if (!pageId) return;
     const page: Shown = {
-      body,
+      body: () => bodyOf(root.current),
       order,
       step,
       complete: () => waits.current.size && flushSync(() => setLater(new Set())),
@@ -176,28 +185,40 @@ export function useLaterBlocks(
     return () => {
       if (shown === page) shown = undefined;
     };
-  }, [body, order, pageId, step, topLevel]);
+  }, [root, order, pageId, step, topLevel]);
 
-  const near = useCallback(() => {
-    // What the window reaches now, and as much again on both sides, before the next frame.
-    const reached = new Set<string>();
-    for (const room of root.current?.querySelectorAll<HTMLElement>(`.${LATER}`) ?? []) {
-      const { top, bottom } = room.getBoundingClientRect();
-      if (bottom < -innerHeight || top > 2 * innerHeight) continue;
-      const run = room.dataset.run!.split(' ');
-      const share = (bottom - top) / run.length;
-      run.forEach((id, n) => {
-        const at = top + n * share;
-        if (at > -innerHeight - share && at < 2 * innerHeight) reached.add(id);
-      });
-    }
-    if (reached.size)
-      flushSync(() => setLater((all) => new Set([...all].filter((id) => !reached.has(id)))));
-  }, [root]);
+  // Blocks lower than their room would shrink the page: the room at its end keeps the difference,
+  // so that on a first visit the scrollbar goes one way.
+  const tallest = useRef(0);
+  useLayoutEffect(() => {
+    const page = bodyOf(root.current);
+    if (!page || !later.size) return;
+    const height = page.offsetHeight;
+    const end = page.lastElementChild;
+    if (height < tallest.current && end instanceof HTMLElement && end.classList.contains(LATER))
+      end.style.height = `${end.offsetHeight + tallest.current - height}px`;
+    else tallest.current = height;
+  }, [later, root]);
 
   const open = later.size > 0;
   useLayoutEffect(() => {
     if (!open) return;
+    const near = () => {
+      // What the window reaches now, and as much again on both sides, before the next frame.
+      const reached = new Set<string>();
+      for (const room of root.current?.querySelectorAll<HTMLElement>(`.${LATER}`) ?? []) {
+        const { top, bottom } = room.getBoundingClientRect();
+        if (bottom < -innerHeight || top > 2 * innerHeight) continue;
+        const run = room.dataset.run!.split(' ');
+        const share = (bottom - top) / run.length;
+        run.forEach((id, n) => {
+          const at = top + n * share;
+          if (at > -innerHeight - share && at < 2 * innerHeight) reached.add(id);
+        });
+      }
+      if (reached.size)
+        flushSync(() => setLater((all) => new Set([...all].filter((id) => !reached.has(id)))));
+    };
     const key = (event: KeyboardEvent) => {
       // Find, select all, and the keys that travel over the page.
       if (event.metaKey || event.ctrlKey || /^(End|Home|Page|Arrow|Tab)/.test(event.key))
@@ -209,7 +230,7 @@ export function useLaterBlocks(
       removeEventListener('keydown', key, true);
       removeEventListener('scroll', near);
     };
-  }, [open, near]);
+  }, [open, root]);
 
   // One piece, a frame, the next piece: below the window first, then above it.
   useEffect(() => {

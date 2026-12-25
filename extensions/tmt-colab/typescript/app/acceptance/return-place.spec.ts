@@ -239,6 +239,24 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         expect(Math.abs((await top(target)) - settled), 'where it stays').toBeLessThanOrEqual(1);
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
       });
+    for (const [what, go] of [
+      ['a reload', () => page.reload()],
+      [
+        'Back',
+        async () => {
+          await press(notes);
+          await whole(notes.ids.at(-1)!, SIZE);
+          await page.goBack();
+        },
+      ],
+    ] as const)
+      await test.step(`${what} keeps the place`, async () => {
+        await block(AT).evaluate((node) => node.scrollIntoView({ block: 'start' }));
+        const before = await top(AT);
+        await go();
+        await whole(plan.ids.at(-1)!, SIZE);
+        await expect.poll(async () => Math.abs((await top(AT)) - before)).toBeLessThanOrEqual(1);
+      });
     await test.step('an address that names a block', async () => {
       const other = await owner.context.newPage();
       await other.setViewportSize({ width: 1440, height: 900 });
@@ -253,3 +271,64 @@ test('a jump right after the page comes ends where it ends on the whole page', a
     });
   });
 });
+
+/** #9038: nobody has measured the page yet. Its text stands still from the first frame, and the
+ * page only grows while its blocks come, so the scrollbar goes one way. */
+for (const { width, height } of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+])
+  test(`a first visit moves no text and only grows, ${width}px wide`, async () => {
+    test.setTimeout(180_000);
+    await withWorld(async (world) => {
+      const { page, press, whole, notes } = await twoTabs(world, width, height);
+      await page.evaluate((id) => {
+        const frames: { drawn: number; top: number; height: number }[] = [];
+        Object.assign(window, { frames });
+        requestAnimationFrame(function read() {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => {
+            const node = document.querySelector(`[data-block-id="${id}"]`);
+            const body = node?.closest<HTMLElement>('.tmt-block-doc-body');
+            if (node && body)
+              frames.push({
+                drawn: body.querySelectorAll('[data-block-id]').length,
+                top: node.getBoundingClientRect().top,
+                height: body.offsetHeight,
+              });
+            requestAnimationFrame(read);
+          };
+          channel.port2.postMessage(0);
+        });
+      }, notes.ids[3]!);
+      await press(notes);
+      await whole(notes.ids.at(-1)!, SIZE);
+      const frames = await page.evaluate(
+        () =>
+          new Promise<{ drawn: number; top: number; height: number }[]>((done) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                done(
+                  (
+                    window as unknown as {
+                      frames: { drawn: number; top: number; height: number }[];
+                    }
+                  ).frames,
+                ),
+              ),
+            ),
+          ),
+      );
+      expect(frames[0]!.drawn).toBeLessThan(SIZE);
+      const steps = frames.slice(1).map(({ height }, n) => height - frames[n]!.height);
+      test.info().annotations.push({
+        type: 'page height',
+        description: `${frames[0]!.height} to ${frames.at(-1)!.height}, largest step ${Math.max(...steps)}`,
+      });
+      const heights = JSON.stringify(frames.map(({ drawn, height }) => [drawn, height]));
+      console.log(`page height at ${width}: ${heights}`);
+      expect(Math.min(...steps), heights).toBeGreaterThanOrEqual(0);
+      const tops = frames.map(({ top }) => top);
+      expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+    });
+  });

@@ -243,6 +243,8 @@ function RecoveryNotice({
 export interface StructuredPageProps {
   /** The page, for how it was left. */
   pageId?: string;
+  /** How deep Back, Forward or a reload opens the page. */
+  restoredDepth?: number;
   restored?: readonly RecoveryDraft[];
   onRestore?(draft: RecoveryDraft): void;
   onForget?(draft: RecoveryDraft): void;
@@ -615,7 +617,10 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  */
 export function StructuredPage(props: StructuredPageProps) {
   const root = useRef<HTMLDivElement>(null);
-  const later = useLaterBlocks(root, props.tree, props.pageId, props.anchorBlock);
+  const later = useLaterBlocks(root, props.tree, props.pageId, {
+    block: props.anchorBlock,
+    depth: props.restoredDepth,
+  });
   const rootElement = useCallback(() => root.current, []);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.

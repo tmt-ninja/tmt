@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { anchorNow, nearBlocks, type BlockPlaces } from '../src/block-places.js';
+import { anchorNow, guessStep, nearBlocks, type BlockPlaces } from '../src/block-places.js';
+import type { BlockRecord } from '../src/block-model.js';
+import type { BlockTree } from '../src/block-tree.js';
 
 const order = ['a', 'b', 'c', 'd', 'e'];
 const places = (id: string, top: number): BlockPlaces => ({
@@ -34,4 +36,20 @@ it('the blocks near the window are counted from the anchor both ways', () => {
   // 200 above the window and 600 from its top down.
   expect([...near].map(Number).sort((a, b) => a - b)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26]);
   expect(nearBlocks(ids, () => 100, 0, 0, 400).size).toBe(6);
+});
+
+it('the room of a block that nobody drew yet follows its kind and the column', () => {
+  const block = (type: string, text = '', id = type) =>
+    ({ id, type, parent: '', pos: '', props: {}, text, deleted: false }) as unknown as BlockRecord;
+  const tree = {
+    children: (id: string) => (id === 'card' ? [block('paragraph', 'In it')] : []),
+  } as unknown as BlockTree;
+  const step = (record: BlockRecord, column = 720) => guessStep(tree, record, column);
+  expect(step(block('paragraph', 'x'.repeat(300)), 350)).toBeGreaterThan(
+    step(block('paragraph', 'x'.repeat(300))),
+  );
+  expect(step(block('paragraph', '\u4e00'.repeat(200)))).toBe(
+    step(block('paragraph', 'x'.repeat(400))),
+  );
+  expect(step(block('card'))).toBeGreaterThan(step(block('paragraph', 'In it')));
 });

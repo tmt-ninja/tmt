@@ -159,6 +159,7 @@ import {
   useParams,
   useRouterState,
   useRouter,
+  useElementScrollRestoration,
 } from '@tanstack/react-router';
 import type { PageView, PageSnapshot, PageTransport, SpaceHome } from './transport.js';
 import type { PageRouting } from './page-routing.js';
@@ -2615,6 +2616,10 @@ function OpenPage({
   const unseenThreads = (view.threadPresentations ?? []).some((value) => value.status.unseen);
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
+  const restored = useElementScrollRestoration({ getElement: () => window })?.scrollY;
+  // Where Back, Forward or a reload puts the window when this page comes; later it only follows it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const restoredDepth = useMemo(() => (embedded ? 0 : (restored ?? 0)), [snapshot.id]);
   const [frameState, setState] = useState<RenderState | 'loading'>('loading');
   // A page of blocks waits for no frame: ready from its first drawing, it is not drawn again to say
   // so (#9038).
@@ -4792,6 +4797,7 @@ function OpenPage({
                     <StillBlocks
                       key={snapshot.id}
                       pageId={snapshot.id}
+                      restoredDepth={restoredDepth}
                       facts={{
                         annotatable: canSelect,
                         annotations: blockAnchors,

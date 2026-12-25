@@ -1,3 +1,6 @@
+import type { BlockRecord } from './block-model.js';
+import type { BlockTree } from './block-tree.js';
+
 /** Where the page's own blocks stood when the page was left (#9038). */
 export interface BlockPlaces {
   /** The blocks in page order. */
@@ -23,6 +26,34 @@ export function anchorNow(
   if (next) return { id: next, top: Math.max(0, anchor.top) };
   const before = order.slice(0, Math.max(0, from)).findLast(has);
   return before ? { id: before, top: anchor.top - (sizes.get(before)?.[0] ?? 0) } : undefined;
+}
+
+/** The room, from its top to the next block's, that a block will take which nobody has drawn yet.
+ * It is a low estimate: the page then only grows as its blocks come, and its scrollbar goes one way. */
+export function guessStep(tree: BlockTree, block: BlockRecord, column: number): number {
+  const text = block.text ?? '';
+  // A wide letter takes the room of two.
+  const letters = text.length + (text.match(/[\u1100-\uffdc]/g)?.length ?? 0);
+  const lines = Math.max(1, Math.ceil(letters / (column / 7)));
+  switch (block.type) {
+    case 'heading':
+      return 48;
+    case 'list':
+    case 'todo':
+      return 4 + 24 * lines;
+    case 'code':
+      return 48 + 20 * text.split('\n').length;
+    case 'divider':
+      return 20;
+    case 'paragraph':
+      return 18 + 24 * lines;
+    case 'table':
+      return 60 + 36 * tree.rows(block.id).length;
+    default:
+      return tree
+        .children(block.id)
+        .reduce((sum, child) => sum + guessStep(tree, child, column), 40);
+  }
 }
 
 /** The blocks that the window shows, and half a window more on both sides, when `at` stands `top`
