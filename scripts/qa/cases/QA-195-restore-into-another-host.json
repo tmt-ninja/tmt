@@ -1,0 +1,115 @@
+{
+  "id": "QA-195",
+  "title": "A restore brings the team back in another host, and later back again",
+  "area": "restore",
+  "severity": "high",
+  "origin": [
+    8731
+  ],
+  "start": [
+    "Two members with start options, one in another folder. One has notes, a job, a Digest setting and an open request; both are in a squad.",
+    "The workspace is saved. Then everything ends, as when the computer restarts."
+  ],
+  "steps": [
+    "`tmt workspace restore --host HOST` with a host that is not the one before.",
+    "Everything ends again: the same command with the host of the start, then once more.",
+    "Or: one provider does not start at the restore; repair it and type the same command again."
+  ],
+  "expect": [
+    "Each member runs once, in the chosen host, with its conversation, start options, folder, notes, squad, job, Digest setting and open request. A message arrives once.",
+    "The way back does the same, and a second restore starts nobody twice.",
+    "After a restore that stopped halfway the same command brings the rest."
+  ],
+  "symptom": [
+    "The way back says \"No saved workspace records any agents\" or \"0 started\", although the team was saved in the other host."
+  ],
+  "control": "Before the loss each agent runs with its options and has taken a turn; `tmt workspace ls` is printed.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.954 (b94dec14c6) for all but tmux-to-rex"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.954 (b94dec14c6) for tmux-to-rex"
+    ],
+    "by": "qa-claude, 1 to 3 runs of each, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "also": "For the variants with Rex: Rex, and QA_CLI, the folder of an unpacked tmt-cli archive"
+  },
+  "limit_seconds": 400,
+  "run": "restore_elsewhere.py",
+  "variants": [
+    {
+      "name": "tmux-to-built-in",
+      "runs": 3,
+      "what": "tmux, a restore into the built-in host, and back",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "tmux-to-rex",
+      "runs": 3,
+      "what": "tmux, a restore into Rex, and back"
+    },
+    {
+      "name": "built-in-to-tmux",
+      "runs": 3,
+      "what": "the built-in host, a restore into tmux, and back",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "built-in-to-rex",
+      "runs": 3,
+      "what": "the built-in host, a restore into Rex, and back",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "rex-to-tmux",
+      "runs": 3,
+      "what": "Rex, a restore into tmux, and back",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "rex-to-built-in",
+      "runs": 3,
+      "what": "Rex, a restore into the built-in host, and back",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "halfway-built-in",
+      "runs": 3,
+      "what": "into the built-in host while one provider does not start, and the same command after its repair",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "halfway-tmux",
+      "runs": 3,
+      "what": "the same into tmux",
+      "open": [
+        8731
+      ]
+    }
+  ],
+  "automated_by": "Nothing yet. Not covered here: Herdr, layouts, nested squads, agy, pi, and a real Claude or Codex"
+}
