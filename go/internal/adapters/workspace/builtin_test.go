@@ -96,7 +96,7 @@ func TestWorkspaceBuiltinPreviewUsesCurrentDurableState(t *testing.T) {
 		{action: "no_remembered_session", active: true, cwd: &base},
 	} {
 		member := BuiltinMember{Cwd: test.cwd, Identity: SnapshotIdentity{ID: "old-id", Name: "Recorded"}}
-		if got := builtinMemberAction(member, test.saved, test.live, test.active); got != test.action {
+		if got := builtinMemberAction(member, test.saved, test.live, test.active, false); got != test.action {
 			t.Errorf("want %q, got %q", test.action, got)
 		}
 	}

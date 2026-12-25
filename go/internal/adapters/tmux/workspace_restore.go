@@ -709,6 +709,16 @@ func (h *WorkspaceRestoreHost) IdlePane(ctx context.Context, marker string) (Res
 	return RestoredTarget{}, false
 }
 
+// IdlePaneAt proves the same of a pane without a mark, by its ID.
+func (h *WorkspaceRestoreHost) IdlePaneAt(ctx context.Context, id string) (RestoredTarget, bool) {
+	for _, pane := range h.live {
+		if pane.Pane == id && pane.mark == "" {
+			return h.idlePane(ctx, pane.RestoredTarget, "")
+		}
+	}
+	return RestoredTarget{}, false
+}
+
 func (h *WorkspaceRestoreHost) idlePane(ctx context.Context, target RestoredTarget, marker string) (RestoredTarget, bool) {
 	live, err := h.liveProcess(ctx, target.process.PID)
 	if err != nil || !live.Valid() {

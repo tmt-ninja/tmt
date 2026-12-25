@@ -54,6 +54,11 @@ func main() {
 	signal.Notify(stop, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	body, _ := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "source": source, "session_id": session})
 	self, _ := os.Executable()
+	// A conversation named in this file cannot be opened.
+	if broken, err := os.ReadFile(self + ".broken"); err == nil && source == "resume" && string(broken) == session {
+		fmt.Println("the provider is broken")
+		os.Exit(1)
+	}
 	core, _ := os.ReadFile(self + ".json")
 	hook := exec.Command(strings.Trim(string(core), "\""), "__hook", "claude")
 	hook.Env = append(os.Environ(), "CLAUDE_PID="+strconv.Itoa(os.Getpid()))

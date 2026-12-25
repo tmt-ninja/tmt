@@ -169,7 +169,8 @@ func checkBuiltinRestoreMember(ctx context.Context, root home.Root, member Built
 			}
 		}
 	}
-	row.Action = builtinMemberAction(member, record.Remembered, live, true)
+	row.again = failedStartEnded(ctx, record.Remembered, record.Binding)
+	row.Action = builtinMemberAction(member, record.Remembered, live, true, row.again)
 	return row, ctx.Err()
 }
 
@@ -285,7 +286,7 @@ func restoreBuiltinMember(
 			return row
 		}
 	case "stale_requires_retry":
-		if !fresh {
+		if !fresh && !checked.again {
 			command := row.retryCommand("")
 			row.Reason = "stale"
 			row.Message = "needs you (its last start failed; " + command + ")"

@@ -336,7 +336,7 @@ member's write is taken again.
 The preview grants nothing. A member already
 running is `skipped` (`live`) and never stopped, signalled or rebound. A member whose agent
 ended on a terminal the built-in host kept is `skipped` (`ended`, "ended, not restored") with the
-`retry` command that relaunches it there; restore never relaunches it itself. A resumable member starts
+`retry` command that relaunches it there; restore relaunches it itself only after a [start that failed](#a-start-that-failed). A resumable member starts
 through ordinary `tmt resume --host pty -- <name>` as a child process in its recorded folder (the
 caller's folder when none was recorded), so binding, preset and channel admission keep their one
 owner; `--fresh` passes `--new` instead and also starts members with a stale or no remembered
@@ -525,8 +525,7 @@ not ended yet, or because its launch lives and has not recorded its agent, which
 and never advises another start. The command alone never counts as a start. Each started member has `steps` in
 the JSON result: `paneOpenedAtMs`, `commandSentAtMs`, `launchBegunAtMs` (TMT began its launch in the pane) and `agentRecordedAtMs`
 (the restore first saw the agent recorded and alive). A step that was not seen is absent. A saved member that does not run at the end makes the
-restore partial, with exit 1, whatever the reason. A failed start whose conversation could not be opened names
-the plain `tmt resume`, which tries it again. Restore starts a
+restore partial, with exit 1, whatever the reason. [The next restore starts](#a-start-that-failed) a member whose start failed. Restore starts a
 server in `tmux-<uid>` only when it made that directory or finds a real one that belongs to this
 user and is closed to other users; otherwise it opens nothing there and says why. When none of the
 saved members exist in this data directory, a full restore opens nothing and returns
@@ -534,6 +533,18 @@ saved members exist in this data directory, a full restore opens nothing and ret
 not open is `needs_you` with the reason and the exact command. A placeholder
 shell tmt cannot prove its own is kept with `retainedBootstrap` and `retainedReason` in
 a session that is otherwise whole, which is not a partial restore.
+
+### A start that failed
+
+The same restore command starts a member again whose last start failed, so that after a repair one command brings back the rest.
+This needs proof that the first start is over: TMT saw its program end with an error (the remembered conversation is marked
+stale), no other start is under way, and the recorded agent is gone. A start that is slow, or of which that is not known, is
+never repeated; the member is `needs_you` with its command. The record is read again right before the start, and `tmt resume`
+itself refuses a member that runs, so nobody is started twice. A member whose agent a person ended did not fail and is only named.
+
+In the host where it opened, the member starts in the pane that the failed start left. In tmux TMT proves that only a waiting
+shell is there. A host with a driver cannot prove that of a shell in which a command ran, so there the member is named with its
+command. For a pane opened in another host, `failed` in `restore-opened-<host>.json` holds the panes in which a restore saw a start end.
 
 ### Time and interruption
 
