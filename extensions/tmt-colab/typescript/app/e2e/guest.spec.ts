@@ -728,7 +728,11 @@ for (const look of LOOKS) {
     await page.evaluate(() => window.guestPage.held(true));
     await expect(page.getByText('Reconnecting…')).toBeVisible();
     await reviewScreenshot(page, `guest-reconnecting-${name}.png`);
-    for (const state of ['opening', 'ended', 'no-address', 'failed']) {
+    await guest(page, 'signed-out', look);
+    await expect(page.getByRole('link', { name: 'Sign in again' })).toBeVisible();
+    expect(await fits(page)).toBe(true);
+    await reviewScreenshot(page, `guest-sign-in-${name}.png`);
+    for (const state of ['opening', 'ended', 'signed-out', 'no-address', 'failed']) {
       await guest(page, `state=${state}`, look);
       await expect(page.locator('.notice-card')).toBeVisible();
       await reviewScreenshot(page, `guest-${state}-${name}.png`);
