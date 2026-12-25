@@ -580,7 +580,7 @@ func TestAnAddressOpensOnePageUntilItEnds(t *testing.T) {
 	viewer.joinAs("")
 	visit := s.pages.Visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
 	for range 2 {
-		s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+		s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(editLink), nil, 204)
 	}
 	editor.closed()
 	if code, _ := s.ask("GET", "/api/guest/"+id(sharedPageID), linkSecret(editLink), nil, nil); code != 401 {
@@ -1161,7 +1161,7 @@ func TestWhatWasConfirmedLastsThroughAKillAndACopy(t *testing.T) {
 	kill := s.killedShare()
 	s.sharePlan()
 	key := s.ownerKey
-	s.owner("DELETE", "addresses/"+id(viewLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(viewLink), nil, 204)
 	first, second := s.tabJoined(editLink, sam, 81), s.tabJoined(editLink, kim, 82)
 	first.send(typed("Before the kill. "))
 	first.changed()
@@ -1287,7 +1287,7 @@ func TestABackupOfARunningShareServiceStarts(t *testing.T) {
 	}
 	tab.send(typed("Later. ")) // the service goes on
 	tab.changed()
-	s.owner("DELETE", "addresses/"+id(viewLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(viewLink), nil, 204)
 
 	again := startShare(t, to)
 	if text := blockText(again.read(200).Blocks, typedBlock); !strings.Contains(text, "Saved. Start.") || strings.Contains(text, "Later") {

@@ -144,6 +144,9 @@ func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
 func TestEveryAddressOfAPageEndsAtOnceAndGoesWithIt(t *testing.T) {
 	_, s := sharing(t)
 	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(5)}, []colabpage.Address{{ID: laptop, Page: otherPage, Kind: colabpage.BrowserAddress, Made: now}}))
+	if ended, err := s.EndAddresses(t.Context(), laptop, page, now); err != nil || len(ended) != 0 {
+		t.Fatal("an address of another page ended", ended, err)
+	}
 	ended, err := s.EndAddresses(t.Context(), "", page, now)
 	must(t, err)
 	if len(ended) != 3 {

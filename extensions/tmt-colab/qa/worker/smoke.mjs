@@ -1,10 +1,10 @@
-import { once } from 'node:events';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { local, key, access, grant, sha, tab } from './local.mjs';
+import { local, key, access, grant, sha, signIn, tab, token } from './local.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'colab-object-'));
 const owner = key(),
@@ -61,7 +61,7 @@ try {
   await start();
   await check(400, path, 'GET', { ...admin, 'X-Trial-URL': 'version-trial.local.workers.dev' });
   await check(400, path, 'GET', { ...admin, 'X-Trial-Host': 'foreign.invalid' });
-  for (const name of ['HOST', 'OWNER_SHA256'])
+  for (const name of ['HOST', 'OWNER_SHA256', ...Object.keys(signIn)])
     await check(503, '/' + id, 'GET', { 'X-Trial-Bad': name });
   for (const n of [1, 2, 32]) {
     const budget = (status, op) => check(status, '/' + op, 'GET', { 'X-Trial-Index': String(n) });
@@ -90,6 +90,39 @@ try {
     180,
     true,
   ]);
+  // Nothing is answered without the right sign-in: no page, file, route or key.
+  const as = (given) => ({ 'X-Trial-Access': given });
+  for (const place of ['/', '/' + id, '/renderer.html', '/signed-in', path, guest, '/mcp/' + id])
+    for (const given of [
+      'none',
+      'x.y.z',
+      token('person', -1),
+      token('person', 60, { email: 'b@example.com' }),
+    ]) {
+      const { code } = await check(403, place, 'GET', { ...admin, ...as(given) });
+      assert.equal(code, 'SIGN_IN');
+    }
+  // Each token opens its own part and no other, with the right key too.
+  for (const [who, place, method] of [
+    ['agent', path, 'GET'],
+    ['person', path, 'GET'],
+    ['owner', guest, 'GET'],
+    ['agent', guest, 'GET'],
+    ['owner', '/' + id, 'GET'],
+    ['owner', '/mcp/' + id, 'POST'],
+    ['person', '/mcp/' + id, 'POST'],
+  ])
+    await check(403, place, method, { ...admin, ...as(token(who)) });
+  assert.match(await check(200, '/signed-in'), /You are signed in/);
+  // What stands there first lets the same ones through, and has nothing for them.
+  const door = { 'X-Trial-Door': 'yes' };
+  assert.equal((await check(403, '/' + id, 'GET', door)).code, 'SHARE_DOOR');
+  assert.equal((await check(403, '/' + id, 'GET', { ...door, ...as('none') })).code, 'SIGN_IN');
+  const through = new WebSocket(server.base.replace('http:', 'ws:') + '/owner/pages', {
+    headers: door,
+  });
+  const [{ data: said }] = await once(through, 'message', { signal: AbortSignal.timeout(5000) });
+  assert.equal(said, 'owner trial');
   const app = await server.ask('/' + id);
   assert.equal(app.status, 200);
   assert.equal(app.headers.get('cache-control'), 'no-store');
@@ -217,6 +250,16 @@ try {
   const view = await make('browser', false);
   await check(403, url, 'PUT', { Authorization: view.Authorization, ...uploadHeaders }, bytes);
   await check(204, view['X-Trial-End'], 'DELETE', admin);
+  // A connection ends with the sign-in that opened it.
+  const brief = await tab(server.base, id, secret, true, as(token('person', 2)));
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  brief.send({
+    type: 'comment',
+    name: 'Guest',
+    operation: randomUUID(),
+    comment: { block, body: 'Late' },
+  });
+  assert.equal(await brief.ended, 1008);
   const one = await tab(server.base, id, secret);
   const two = await tab(server.base, id, secret);
   assert.equal(one.joined.revision, 1);

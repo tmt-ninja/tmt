@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
@@ -26,7 +27,8 @@ const (
 
 var (
 	ErrName        = errors.New("a workspace name is 1 to 40 lowercase letters, digits and hyphens")
-	ErrAddress     = errors.New("a workspace address is on this computer")
+	ErrUnfinished  = errors.New("the hosted share service is not finished")
+	ErrAddress     = errors.New("a workspace address is on this computer, or https for a hosted one")
 	ErrKey         = errors.New("a workspace key is 32 bytes in base64url")
 	ErrTaken       = errors.New("there is a workspace with this name")
 	ErrUnknown     = errors.New("there is no workspace with this name")
@@ -39,6 +41,16 @@ type Workspace struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Key     string `json:"key"`
+	// Hosted is a service on the internet, which takes a page in pieces.
+	Hosted bool `json:"hosted,omitempty"`
+	// Unmade is a hosted service that never answered yet, and Next the key that
+	// the service is being given. Until it takes that, nobody can say which it has.
+	Unmade bool   `json:"unmade,omitempty"`
+	Next   string `json:"next,omitempty"`
+	// Closed is a hosted service that a person shut down.
+	Closed bool `json:"closed,omitempty"`
+	// Access is what a hosted service is closed with.
+	Access *Access `json:"access,omitempty"`
 }
 
 // Workspaces is the list, with the one that a share goes to when none is named.
@@ -71,12 +83,60 @@ func (w Workspaces) index(name string) int {
 	return slices.IndexFunc(w.List, func(x Workspace) bool { return x.Name == name })
 }
 
+// Ready reports ErrUnfinished while a deployment has to be done again first.
+func (w Workspace) Ready() error {
+	if w.Unmade || w.Next != "" {
+		return ErrUnfinished
+	}
+	return nil
+}
+
+// Host is what a hosted workspace's address names.
+func (w Workspace) Host() string { return strings.TrimPrefix(w.Address, "https://") }
+
+// Hosting changes a hosted workspace.
+func (w *Workspaces) Hosting(name string, change func(*Workspace)) error {
+	i := w.index(name)
+	if i < 0 || !w.List[i].Hosted {
+		return ErrUnknown
+	}
+	change(&w.List[i])
+	return nil
+}
+
+// Uses returns the pages that a workspace has or may still have.
+func (w Workspaces) Uses(name string) (ids []string) {
+	for _, p := range slices.Concat(w.Pages, w.Unconfirmed) {
+		if p.Workspace == name && !slices.Contains(ids, p.ID) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
+}
+
+// HostedFolder is where a hosted workspace's program is kept, so that it can be
+// shut down without building it again.
+func HostedFolder(root, name string) (string, error) {
+	if !validName.MatchString(name) {
+		return "", ErrName
+	}
+	layout, err := extstate.OpenLayout(root, "colab", []string{fileName})
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(layout.Directory, "hosted", name), nil
+}
+
 // Add takes in a workspace. The first one becomes the default.
 func (w *Workspaces) Add(x Workspace) error {
 	if !validName.MatchString(x.Name) {
 		return ErrName
 	}
-	address, err := loopback(x.Address)
+	check := loopback
+	if x.Hosted {
+		check = hostAddress
+	}
+	address, err := check(x.Address)
 	if err != nil {
 		return err
 	}

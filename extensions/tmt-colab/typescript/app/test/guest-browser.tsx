@@ -262,6 +262,7 @@ const session = { binding, discussion, images };
 const ready = (): GuestState => ({
   kind: 'ready',
   held,
+  signedOut: params.has('signed-out'),
   full: params.has('full'),
   right: params.has('view') ? 'view' : 'edit',
   name: called,
@@ -283,11 +284,15 @@ draw(
     ? { kind: 'opening' }
     : start === 'ended'
       ? { kind: 'ended' }
-      : start === 'no-address'
-        ? { kind: 'no-address' }
-        : start === 'failed'
-          ? { kind: 'failed', retry: () => draw(ready()) }
-          : ready(),
+      : start === 'signed-out'
+        ? { kind: 'signed-out' }
+        : start === 'daily'
+          ? { kind: 'daily' }
+          : start === 'no-address'
+            ? { kind: 'no-address' }
+            : start === 'failed'
+              ? { kind: 'failed', retry: () => draw(ready()) }
+              : ready(),
 );
 const guestPage = {
   blocks: BLOCKS,

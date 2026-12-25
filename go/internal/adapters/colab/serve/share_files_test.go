@@ -173,7 +173,7 @@ func TestAnAddressThatEndsDuringAnUploadAddsNothing(t *testing.T) {
 	}()
 	go func() {
 		<-begun
-		s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+		s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(editLink), nil, 204)
 		close(ended)
 	}()
 	if code, raw := s.ask("POST", guestFiles+id(sharedPageID)+"/files", linkSecret(editLink), body, http.Header{"Content-Type": {form.FormDataContentType()}}); code != 401 {
@@ -241,7 +241,7 @@ func TestSlowUploadsKeepNoPlaceOfOtherRequests(t *testing.T) {
 	if code, raw := s.upload(editLink, 41, "a.txt", []byte("a")); code != 503 || raw != `{"code":"UNAVAILABLE"}` {
 		t.Error(code, raw)
 	}
-	s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(editLink), nil, 204)
 	for _, out := range bodies {
 		must(t, out.Close())
 	}

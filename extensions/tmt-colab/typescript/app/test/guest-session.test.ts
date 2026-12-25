@@ -124,7 +124,8 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     vi.stubGlobal('fetch', async (url: URL, { headers }: { headers: Record<string, string> }) => {
       asked.push({ url: String(url), ...headers });
       if (status === undefined) throw new TypeError('offline');
-      return { status, json: async () => ({ right }) };
+      const told = status === 401 ? { code: 'SHARE_ENDED' } : { right };
+      return { status, ok: status === 200, json: async () => told };
     });
   });
   afterEach(() => {
@@ -169,6 +170,40 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     expect(daily).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['Access', 401, '<html>Sign in</html>'],
+    ['the service', 403, '{"code":"SIGN_IN"}'],
+  ])(
+    'keeps the page while %s wants a sign-in, and goes on after it',
+    async (_who, refusal, body) => {
+      const heard = new Map<string, () => void>();
+      vi.stubGlobal('addEventListener', (name: string, go: () => void) => heard.set(name, go));
+      const answers = fetch;
+      await start();
+      Socket.all[0]!.open();
+      const { page } = ready();
+      const asks = vi.fn(async () => new Response(body, { status: refusal }));
+      vi.stubGlobal('fetch', asks);
+      Socket.all[0]!.close();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ready()).toMatchObject({ held: true, signedOut: true, daily: false, page });
+      const before = asks.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(58_000);
+      expect(asks).toHaveBeenCalledTimes(before);
+      // Back from the tab where they signed in.
+      vi.stubGlobal('fetch', answers);
+      heard.get('focus')!();
+      await vi.advanceTimersByTimeAsync(0);
+      Socket.all[1]!.open();
+      expect(ready()).toMatchObject({ held: false, signedOut: false, page: { title: 'Weekly' } });
+    },
+  );
+  it('says so when the sign-in is missing before the page was ever shown', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 401 }));
+    await start();
+    expect(state).toEqual({ kind: 'signed-out' });
+  });
+
   it('asks for the page of its address, and shows the one that the serve sends with its comments', async () => {
     await start();
     expect(state).toEqual({ kind: 'opening' });
@@ -183,6 +218,8 @@ describe('a tab’s connection to a shared page (#8980)', () => {
       {
         url: `https://hub.example/r/x/x/colab/api/guest/${PAGE}`,
         authorization: `Bearer ${SECRET}`,
+        // Else an ended sign-in is an answer from another site, which nothing here can read.
+        'X-Requested-With': 'XMLHttpRequest',
       },
     ]);
     expect(socket!.sent).toEqual([

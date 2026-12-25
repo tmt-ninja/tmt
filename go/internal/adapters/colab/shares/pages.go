@@ -55,9 +55,14 @@ type Address struct {
 
 // NewAddress makes an address with a secret of its own.
 func NewAddress(kind string, edit bool, name string) Address {
-	secret := make([]byte, 32)
-	_, _ = rand.Read(secret) // it never fails
-	return Address{ID: colabmodel.NewGeneratedID(), Edit: edit, Kind: kind, Name: name, Secret: base64.RawURLEncoding.EncodeToString(secret)}
+	return Address{ID: colabmodel.NewGeneratedID(), Edit: edit, Kind: kind, Name: name, Secret: NewKey()}
+}
+
+// NewKey returns 256 random bits, for an address or for the owner of a hosted service.
+func NewKey() string {
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw) // it never fails
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 // hash is what the service keeps of an address.
@@ -67,12 +72,17 @@ func (a Address) hash() string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// URL is what a person gives to others.
-func (p Page) URL(w Workspace, a Address) string {
-	if a.Kind == MCP {
-		return w.Address + "/mcp/" + p.Remote + "/" + a.Secret
+// URL is what a person gives to others. A hosted service takes the secret of an
+// MCP client in the Authorization header only, because paths get logged. It comes
+// back as bearer then, and is not in the URL.
+func (p Page) URL(w Workspace, a Address) (url, bearer string) {
+	if a.Kind == MCP && w.Hosted {
+		return w.Address + "/mcp/" + p.Remote, a.Secret
 	}
-	return w.Address + "/" + p.Remote + "#" + a.Secret
+	if a.Kind == MCP {
+		return w.Address + "/mcp/" + p.Remote + "/" + a.Secret, ""
+	}
+	return w.Address + "/" + p.Remote + "#" + a.Secret, ""
 }
 
 // Address returns one of the page's addresses.

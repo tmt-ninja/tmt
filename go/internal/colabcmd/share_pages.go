@@ -24,6 +24,11 @@ func init() {
 		"share url PAGE ADDRESS [--json]",
 		"share end PAGE ADDRESS [--json]",
 		"share stop PAGE [--keep-local [--yes]] [--json]",
+		"share hosted deploy NAME --host HOST --worker DIR [--app-dir DIR] [--new-key] [--dry-run] [--json]",
+		"share hosted access NAME",
+		"share hosted close NAME [--dry-run] [--json]",
+		"share hosted open NAME [--dry-run] [--json]",
+		"share hosted remove NAME [--json]",
 		"share workspace ls [--json]",
 		"share workspace add NAME ADDRESS --key-file FILE|- [--json]",
 		"share workspace remove NAME [--json]",
@@ -39,6 +44,8 @@ func (c *command) shareService(ctx context.Context, args []string) (known bool, 
 	}
 	verb, args := args[0], args[1:]
 	switch verb {
+	case "hosted":
+		return true, c.hosted(ctx, args)
 	case "workspace":
 		return true, c.shareWorkspace(ctx, args)
 	case "ls", "list":
@@ -51,11 +58,13 @@ func (c *command) shareService(ctx context.Context, args []string) (known bool, 
 
 // sharing is what the serve answers about a page.
 type sharing struct {
-	Share    sharingView `json:"share"`
-	Address  string      `json:"address"`
-	URL      string      `json:"url"`
-	Saved    string      `json:"saved"`
-	Comments []string    `json:"comments"`
+	Share   sharingView `json:"share"`
+	Address string      `json:"address"`
+	URL     string      `json:"url"`
+	// Bearer goes beside URL, for an MCP client of a hosted service.
+	Bearer   string   `json:"bearer"`
+	Saved    string   `json:"saved"`
+	Comments []string `json:"comments"`
 	// Unconfirmed: the page is open here, and its service did not say that the
 	// sharing has ended. Earlier: such a share has ended now.
 	Unconfirmed bool `json:"unconfirmed"`
@@ -79,14 +88,27 @@ type sharingView struct {
 		Name    string `json:"name"`
 		Address string `json:"address"`
 		Default bool   `json:"default"`
+		Hosted  bool   `json:"hosted"`
 	} `json:"workspaces"`
 	Goes *struct {
 		Pictures int      `json:"pictures"`
 		Files    int      `json:"files"`
 		Bytes    uint64   `json:"bytes"`
 		Missing  []string `json:"missing"`
+		// Only with a hosted workspace: its count of the page, and its limit.
+		Text       uint64 `json:"text"`
+		HostedText uint64 `json:"hostedText"`
 	} `json:"goes"`
 	Unavailable string `json:"unavailable"`
+}
+
+// silent says that a service did not answer, and what that leaves open.
+func silent(w shares.Workspace, operation string) string {
+	next := unreachable
+	if w.Hosted {
+		next = strings.Replace(unreachableHosted, "WORKSPACE", w.Name, 1)
+	}
+	return fmt.Sprintf("The share service of the workspace %s, at %s, does not answer. %s%s", w.Name, w.Address, unconfirmed[operation], next)
 }
 
 func (c *command) askSharing(ctx context.Context, id, operation string, payload object) (sharing, error) {
@@ -95,7 +117,7 @@ func (c *command) askSharing(ctx context.Context, id, operation string, payload 
 	if refused := (refusal{}); errors.As(err, &refused) && refused.code == "COLAB_SHARE_UNREACHABLE" {
 		name, _ := payload["workspace"].(string)
 		if w, found := c.workspaceOf(id, name); found {
-			err = says(err, "The share service of the workspace %s, at %s, does not answer. %s", w.Name, w.Address, unreachable)
+			err = says(err, "%s", silent(w, operation))
 		}
 	}
 	return out, err
@@ -341,16 +363,22 @@ func (c *command) startSharing(ctx context.Context, id, selector, workspace stri
 	case len(view.Goes.Missing) > 0:
 		return says(errors.New("COLAB_SHARE_FILE_MISSING"), "Nothing was shared: the page shows files that are not here: %s. Add them again or delete their blocks, then share the page.", strings.Join(view.Goes.Missing, ", "))
 	}
-	address := ""
+	address, hosted := "", false
 	for _, w := range view.Workspaces {
 		if w.Name == workspace || workspace == "" && w.Default {
-			workspace, address = w.Name, w.Address
+			workspace, address, hosted = w.Name, w.Address, w.Hosted
 		}
 	}
 	if address == "" {
 		return errors.New("COLAB_SHARE_WORKSPACE_UNKNOWN")
 	}
+	if hosted && view.Goes.Text > view.Goes.HostedText {
+		return says(errors.New("COLAB_SHARE_TOO_LARGE"), "Nothing was shared, and nothing was sent: the page is %s, and the hosted workspace %s takes at most %s. Move a part of it to another page, or share it in a workspace on this computer, which takes larger ones.", size(view.Goes.Text), workspace, size(view.Goes.HostedText))
+	}
 	goes := fmt.Sprintf("1 page, %s, %s, %s", count(view.Goes.Pictures, "picture"), count(view.Goes.Files, "file"), size(view.Goes.Bytes))
+	if hosted {
+		goes += fmt.Sprintf(", %s of at most %s of text", size(view.Goes.Text), size(view.Goes.HostedText))
+	}
 	what := fmt.Sprintf("This goes to the workspace %s (%s): %s. Everyone with the address can change it there, and the page here is read-only until you stop.", workspace, address, goes)
 	if !yes && c.ask != nil {
 		if yes, err = c.ask(what + " Share it? [y/N] "); err != nil {
@@ -403,7 +431,15 @@ func (c *command) printAddress(ctx context.Context, id, address string, view sha
 	}
 	for _, a := range view.Shared.Addresses {
 		if a.ID == address {
-			return c.say(object{"pageId": id, "workspace": view.Shared.Workspace, "address": a, "url": out.URL}, "%s\n%s in a %s; whoever has this address can use it. Its ID is %s.", out.URL, map[string]string{"edit": "View and edit", "view": "View only"}[a.Right], map[string]string{"browser": "browser", "mcp": "MCP client"}[a.Client], a.ID)
+			shown, value := out.URL, object{"pageId": id, "workspace": view.Shared.Workspace, "address": a, "url": out.URL}
+			if out.Bearer != "" {
+				value["bearer"] = out.Bearer
+				shown += "\nAuthorization: Bearer " + out.Bearer + "\nThe client needs both lines, the second one as a header. It also sends CF-Access-Client-Id and CF-Access-Client-Secret, with the service token for agents. That token is not on this computer, so put it in yourself."
+			} else if a.Client == "browser" && strings.HasPrefix(out.URL, "https://") {
+				host, _, _ := strings.Cut(strings.TrimPrefix(out.URL, "https://"), "/")
+				shown += "\nSign in first at https://" + host + "/signed-in, then open the address."
+			}
+			return c.say(value, "%s\n%s in a %s; whoever has this address can use it. Its ID is %s.", shown, map[string]string{"edit": "View and edit", "view": "View only"}[a.Right], map[string]string{"browser": "browser", "mcp": "MCP client"}[a.Client], a.ID)
 		}
 	}
 	return errors.New("COLAB_SHARE_ADDRESS_UNKNOWN")
@@ -524,6 +560,9 @@ func (c *command) shareWorkspace(ctx context.Context, args []string) error {
 					open = append(open, p.ID)
 				}
 			}
+			if slices.ContainsFunc(w.List, func(x shares.Workspace) bool { return x.Name == name && x.Hosted }) {
+				return errHostedWorkspace
+			}
 			return w.Remove(name)
 		})
 		if err != nil {
@@ -584,6 +623,9 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 	rows := []object{}
 	for _, w := range list.List {
 		rows = append(rows, object{"name": w.Name, "address": w.Address, "default": w.Name == list.Default})
+		if w.Hosted {
+			rows[len(rows)-1]["hosted"], rows[len(rows)-1]["state"] = true, hostedState(w)
+		}
 	}
 	if c.json {
 		out := object{"workspaces": rows}
@@ -606,6 +648,9 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 		if row["default"] == true {
 			mark = "  (default)"
 		}
+		if state, _ := row["state"].(string); state != "" {
+			mark += "  (hosted, " + state + ")"
+		}
 		if _, err := fmt.Fprintf(c.out, "%s  %s%s\n", row["name"], row["address"], mark); err != nil {
 			return err
 		}
@@ -619,12 +664,13 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 
 func workspaceRefusal(err error) error {
 	for cause, text := range map[error]string{
-		shares.ErrName:    "The workspace was not added: its name takes 1 to 40 lowercase letters, digits and hyphens.",
-		shares.ErrAddress: "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
-		shares.ErrKey:     "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",
-		shares.ErrTaken:   "The workspace was not added: another one has this name. Choose another name, or remove that one first.",
-		shares.ErrInUse:   "The workspace was not removed: a page is still shared there, and its key is needed to stop that. Stop sharing the page first.",
-		shares.ErrUnknown: "There is no share workspace with this name, so nothing was changed. tmt colab share workspace ls lists them.",
+		errHostedWorkspace: "The workspace was not removed: it runs at Cloudflare, and without its key here nobody could take its pages home. tmt colab share hosted remove NAME says how to delete the service, and then forgets the workspace.",
+		shares.ErrName:     "The workspace was not added: its name takes 1 to 40 lowercase letters, digits and hyphens.",
+		shares.ErrAddress:  "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
+		shares.ErrKey:      "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",
+		shares.ErrTaken:    "The workspace was not added: another one has this name. Choose another name, or remove that one first.",
+		shares.ErrInUse:    "The workspace was not removed: a page is still shared there, and its key is needed to stop that. Stop sharing the page first.",
+		shares.ErrUnknown:  "There is no share workspace with this name, so nothing was changed. tmt colab share workspace ls lists them.",
 	} {
 		if errors.Is(err, cause) {
 			return says(errInputInvalid, "%s", text)

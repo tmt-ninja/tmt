@@ -43,7 +43,7 @@ func TestAShareNeverGoesToAnotherWorkspace(t *testing.T) {
 	}
 	add := func(name, port string) {
 		t.Helper()
-		if err := w.Add(Workspace{name, "http://127.0.0.1:" + port, key}); err != nil {
+		if err := w.Add(Workspace{Name: name, Address: "http://127.0.0.1:" + port, Key: key}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -73,9 +73,9 @@ func TestAShareNeverGoesToAnotherWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	for want, x := range map[error]Workspace{
-		ErrTaken: {"work", "http://127.0.0.1:1", key},
-		ErrName:  {"Work", "http://127.0.0.1:1", key},
-		ErrKey:   {"next", "http://127.0.0.1:1", key[1:]},
+		ErrTaken: {Name: "work", Address: "http://127.0.0.1:1", Key: key},
+		ErrName:  {Name: "Work", Address: "http://127.0.0.1:1", Key: key},
+		ErrKey:   {Name: "next", Address: "http://127.0.0.1:1", Key: key[1:]},
 	} {
 		if err := w.Add(x); !errors.Is(err, want) {
 			t.Errorf("%v: %v", want, err)
@@ -91,7 +91,9 @@ func TestAFailedChangeStoresNothingAndTheFileIsPrivate(t *testing.T) {
 	if w, err := Read(root); err != nil || len(w.List) != 0 {
 		t.Fatal(w, err)
 	}
-	add := func(w *Workspaces) error { return w.Add(Workspace{"home", "http://127.0.0.1:7420", key}) }
+	add := func(w *Workspaces) error {
+		return w.Add(Workspace{Name: "home", Address: "http://127.0.0.1:7420", Key: key})
+	}
 	if _, err := Change(t.Context(), root, add); err != nil {
 		t.Fatal(err)
 	}
