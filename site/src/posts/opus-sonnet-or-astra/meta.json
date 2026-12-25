@@ -1,0 +1,12 @@
+{
+  "slug": "opus-sonnet-or-astra",
+  "title": "Opus, Sonnet or Astra?",
+  "date": "2026-12-25",
+  "language": "en",
+  "summary": "Opus 5.6, Sonnet 5.6 and GPT-6.3 Astra solved the same 40 issues from our repository, graded by two judges. Their averages lie within two points, and flaky tests were hard for all of them. Interim results.",
+  "tags": ["eval", "engineering"],
+  "keyNumber": {
+    "value": "2 points",
+    "label": "between first and last"
+  }
+}

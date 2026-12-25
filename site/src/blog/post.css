@@ -1089,3 +1089,430 @@ article.report .seal strong {
 article:not(.report) > .spread + .end {
   margin-top: -16px;
 }
+
+/* Evaluation stories. */
+.eval .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.eval .txt {
+  text-align: left;
+}
+.eval td.txt,
+.eval tbody th {
+  font-weight: 400;
+}
+.eval td.num {
+  font-weight: 700;
+}
+.eval td,
+.eval th {
+  vertical-align: top;
+  padding-right: 14px;
+}
+.eval td.num:last-child,
+.eval th.num:last-child {
+  padding-right: 5px;
+}
+.eval .chapter > .ledgerlike {
+  max-width: 990px;
+  margin-inline: auto;
+}
+.eval .chapter ul {
+  max-width: 760px;
+  margin-inline: auto;
+}
+.eval .chapter > figure + h2,
+.eval .chapter > p + h2 {
+  margin-top: 64px;
+}
+.eval .chapter figure + p {
+  margin-top: 28px;
+}
+.eval .chapter table + p {
+  margin-top: 24px;
+}
+@media (max-width: 600px) {
+  .eval .ledgerlike thead {
+    position: absolute;
+    clip-path: inset(100%);
+    width: 1px;
+    overflow: hidden;
+  }
+  .eval .ledgerlike tr {
+    display: block;
+    border-bottom: 2px solid;
+    padding: 10px 0;
+  }
+  .eval .ledgerlike tbody th {
+    display: block;
+    border: 0;
+    padding: 0 0 4px;
+    font-weight: 700;
+    font-size: 18px;
+  }
+  .eval .ledgerlike tbody th:before {
+    display: none;
+  }
+  .eval .ledgerlike td {
+    display: grid;
+    grid-template-columns: 38% 1fr;
+    gap: 12px;
+    border: 0;
+    padding: 3px 0;
+    text-align: left;
+    white-space: normal;
+  }
+  .eval .ledgerlike td:before {
+    content: attr(data-col);
+    color: #393d3e;
+    font-weight: 400;
+    font-size: 16px;
+  }
+}
+.eval .under {
+  margin-top: 34px;
+}
+/* Data drawings play once when they come into view. Without scripts or with reduced motion they are simply there. */
+.wait .mv {
+  opacity: 0;
+}
+.wait .slide,
+.wait .back {
+  opacity: 1;
+}
+.go .mv {
+  animation: var(--how) var(--t, 0.42s) cubic-bezier(0.2, 0.7, 0.25, 1)
+    calc(var(--i)*var(--gap, 70ms)) both;
+}
+.mv {
+  transform-box: fill-box;
+}
+.mv.print {
+  --how: prints;
+  transform-origin: 0 50%;
+}
+.mv.back {
+  --how: prints;
+  transform-origin: 100% 50%;
+}
+.mv.slow {
+  --t: 1.1s;
+}
+.mv.drop {
+  --how: drops;
+  --gap: 38ms;
+  --t: 0.36s;
+}
+.mv.slide {
+  --how: slides;
+}
+.mv.punch {
+  --how: punches;
+  --t: 0.22s;
+  transform-origin: center;
+}
+.mv.deal {
+  --how: deals;
+  transform-origin: 50% 100%;
+}
+.mv.ink {
+  --how: shows;
+  --t: 0.2s;
+}
+.go .mv.ink path {
+  stroke-dasharray: 1;
+  animation: inks 0.7s ease-in-out calc(var(--i)*70ms) both;
+}
+.wait .back {
+  transform: scaleX(0);
+}
+.wait .slide {
+  transform: translate(var(--x), var(--y));
+}
+@keyframes prints {
+  from {
+    opacity: 1;
+    transform: scaleX(0);
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes drops {
+  from {
+    opacity: 0;
+    transform: translateY(-46px) rotate(-2deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes slides {
+  from {
+    transform: translate(var(--x), var(--y));
+  }
+}
+@keyframes punches {
+  from {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes deals {
+  from {
+    opacity: 0;
+    transform: translate(60px, -40px) rotate(14deg);
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes shows {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes inks {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wait .mv,
+  .go .mv,
+  .go .mv path {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+.paused .mv,
+.paused .mv path {
+  animation-play-state: paused !important;
+}
+
+/* Sample size: the same strip under every heading that shows a result. */
+.eval .sample {
+  max-width: 760px;
+  margin: 18px auto 26px;
+  border-block: 3px solid #16191b;
+  padding: 12px 0 10px;
+}
+.eval .spread .sample {
+  margin-inline: 0;
+}
+.eval .sample .eq {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin: 0;
+  max-width: none;
+  font-size: 18px;
+  line-height: 1.3;
+}
+.eval .sample span {
+  white-space: nowrap;
+}
+.eval .sample b {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.eval .sample i {
+  font-style: normal;
+  color: #393d3e;
+  font-size: 22px;
+}
+.eval .sample .total b {
+  color: #a82018;
+}
+.eval .sample .say {
+  font-size: 17px;
+  line-height: 1.45;
+  margin: 6px 0 0;
+  max-width: none;
+}
+@media (max-width: 600px) {
+  .eval .sample b {
+    font-size: 26px;
+  }
+  .eval .sample .eq {
+    gap: 0 9px;
+    font-size: 17px;
+  }
+}
+
+/* One centred column, 800 wide, for heading, text, sample, picture, caption, fold and small table. Nothing in a chapter is wider. */
+@media (min-width: 901px) {
+  article.eval > section,
+  article.eval > .hero,
+  article.eval > .spread {
+    padding-inline: max(4%, (100% - 1140px)/2) !important;
+  }
+  .eval .chapter > *,
+  .eval .chapter > p,
+  .eval .chapter > h2,
+  .eval .chapter > ul,
+  .eval .chapter > .sample,
+  .eval .chapter > figure,
+  .eval .chapter > details,
+  .eval .chapter > .ledgerlike {
+    max-width: 800px !important;
+    width: 100%;
+    margin-inline: auto !important;
+  }
+  .eval .chapter figcaption,
+  .eval .chapter details > p {
+    max-width: none;
+    margin-inline: 0;
+  }
+  .eval .chapter > ul {
+    padding-left: 1.1em;
+    box-sizing: border-box;
+  }
+  .eval .spread {
+    align-items: start;
+  }
+  .eval .spread > figure {
+    margin-top: 0;
+  }
+  .eval .ledgerlike {
+    table-layout: fixed;
+  }
+  .eval .ledgerlike .num,
+  .eval .ledgerlike .txt {
+    text-align: left;
+    white-space: normal;
+    padding-left: 0;
+    padding-right: 24px;
+  }
+  .eval .ledgerlike.rounds,
+  .eval .ledgerlike.asked {
+    font-size: 16.5px;
+  }
+  .eval .ledgerlike th,
+  .eval .ledgerlike td {
+    padding-right: 16px !important;
+  }
+  .eval .ledgerlike:not(.rounds):not(.asked) th:nth-child(1) {
+    width: 23%;
+  }
+  .rounds th:nth-child(1) {
+    width: 27%;
+  }
+  .rounds th:nth-child(2) {
+    width: 15%;
+  }
+  .rounds th:nth-child(3) {
+    width: 20%;
+  }
+  .rounds th:nth-child(4) {
+    width: 9%;
+  }
+  .rounds th:nth-child(5) {
+    width: 8%;
+  }
+  .asked th:nth-child(1) {
+    width: 24%;
+  }
+  .asked th:nth-child(2) {
+    width: 27%;
+  }
+  .asked th:nth-child(3) {
+    width: 18%;
+  }
+  .asked th:nth-child(4) {
+    width: 21%;
+  }
+  .eval .hero figcaption,
+  .eval .spread figcaption {
+    margin-top: -14px;
+  }
+}
+.eval .sample i {
+  margin-right: 8px;
+}
+.eval figcaption,
+.eval .sample .say,
+.eval p {
+  text-wrap: pretty;
+}
+.eval .cut {
+  display: block;
+  font-weight: 400;
+}
+.eval .rounds th b {
+  font-weight: 700;
+}
+@media (min-width: 901px) {
+  .eval .spread .ledgerlike th:nth-child(1) {
+    width: 46% !important;
+  }
+}
+.eval blockquote {
+  border-left: 5px solid #f23b24;
+  margin: 22px 0;
+  padding: 2px 0 2px 20px;
+  font-size: 21px;
+}
+.eval blockquote p {
+  margin: 0;
+}
+@media (min-width: 901px) {
+  .eval .chapter > blockquote {
+    max-width: 800px !important;
+    box-sizing: border-box;
+  }
+  .broke th:nth-child(1) {
+    width: 44% !important;
+  }
+  .broke th:nth-child(2) {
+    width: 24%;
+  }
+  .flaky th:nth-child(1) {
+    width: 32% !important;
+  }
+}
+
+/* Tablets: every section starts at the same edge, and numbers stand under their headings as on the desktop. */
+@media (max-width: 900px) {
+  article.eval > section,
+  article.eval > .hero,
+  article.eval > .spread {
+    padding-inline: 5% !important;
+  }
+  .eval .spread > *,
+  .eval .chapter > *,
+  .eval .hero > * {
+    max-width: none !important;
+    margin-inline: 0 !important;
+  }
+  .eval .spread > figure,
+  .eval .hero > figure {
+    max-width: 620px !important;
+    margin-inline: auto !important;
+  }
+}
+@media (min-width: 601px) and (max-width: 900px) {
+  .eval .ledgerlike .num,
+  .eval .ledgerlike .txt {
+    text-align: left;
+    padding-left: 0;
+    padding-right: 12px;
+  }
+}

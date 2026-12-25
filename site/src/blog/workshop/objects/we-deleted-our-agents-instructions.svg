@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -169 188 169" role="img" aria-label="Two stacks show how the seven skill pages shrank from 102 KB before the rewrite to 28 KB after it.">
+  <path fill="#f4f4ee" d="M5 0V-6H2V-15H7V-22H4V-33H1V-37H6V-50H3V-59H7V-65H4V-77H1V-81H6V-94H3V-101H8V-111H4V-118H1V-123H6V-137H3V-146H7V-155H4V-163.2H85V-155H88V-146H84V-137H87V-123H82V-118H85V-111H89V-101H84V-94H87V-81H82V-77H85V-65H88V-59H84V-50H87V-37H82V-33H85V-22H88V-15H83V-6H86V0Z"/>
+  <path fill="#fffef8" d="M4 -163.2H85V-158H4ZM1 -123H82V-118H1ZM6 -94H87V-86H6ZM4 -77H85V-69H4ZM3 -59H84V-50H3ZM1 -37H82V-33H1ZM2 -15H83V-6H2Z"/>
+  <path stroke="#969b9b" stroke-width="2" d="M4 -156H65M38 -151H88M7 -145H31M56 -138H84M6 -132H73M1 -122H49M30 -117H85M8 -110H62M60 -105H89M3 -100H35M21 -93H87M6 -87H46M1 -80H71M53 -73H85M4 -69H31M22 -64H88M3 -58H47M59 -51H84M6 -45H69M1 -36H32M31 -32H85M7 -26H48M52 -21H88M2 -14H71M5 -7H39M64 -5H86"/>
+  <g fill="none" stroke="#16191b">
+    <path stroke-width="4" d="M42 0L45 -106 43 -163.2M4 -109L45 -106 89 -108"/>
+    <path stroke-width="3" d="M45 -106C7 -105 19 -137 45 -106C66 -133 85 -111 45 -106Q32 -100 28 -86M46 -106C73 -87 95 -127 120 -105"/>
+  </g>
+  <path fill="#16191b" d="M40 -110L49 -112 51 -103 42 -101Z"/>
+  <path fill="#fffef8" d="M101 0V-5H96V-11H104V-18H99V-25H94V-29H102V-36H98V-40H105V-44.8H186V-40H179V-36H183V-29H175V-25H180V-18H185V-11H177V-5H182V0Z"/>
+  <path stroke="#969b9b" stroke-width="2" d="M105 -41H163M122 -35H183M94 -28H144M111 -24H180M104 -17H163M135 -12H185M96 -6H151"/>
+  <path fill="#f23b24" d="M116 -57H184V-44.8H116Z"/>
+  <path fill="#a92119" d="M116 -49H184V-44.8H116Z"/>
+  <path fill="#fffef8" d="M99 -51L116 -57 120 -54 116 -50 119 -47 116 -44.8Z"/>
+  <path fill="#16191b" d="M98 -51L107 -54V-48ZM168 -57H177V-44.8H168Z"/>
+  <path stroke="#f4f4ee" stroke-width="2" d="M173 -57V-44.8"/>
+  <g class="tag" transform="translate(114 -111) rotate(0)"><path d="M-4 4L4 -3 45 -1 43 31 0 33Z" fill="#fffef8" stroke="#16191b" stroke-width="1.8"></path><text x="21" y="24" font-size="24" fill="#16191b" text-anchor="middle" font-family="Gill Sans,sans-serif" font-weight="700">00</text></g></svg>

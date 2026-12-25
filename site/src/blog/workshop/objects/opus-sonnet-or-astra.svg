@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -152 154 152" role="img" aria-label="Four rulers measuring the same parcel show average scores of 91.8, 91.8, 90.3 and 89.8 points.">
+  <g transform="translate(2 0)">
+    <path fill="#16191b" d="M0 0V-146.9H30V0Z"/>
+    <path fill="#f4f4ee" d="M2 0V-144.9H26V0Z"/>
+    <circle fill="#16191b" cx="15" cy="-136.9" r="4"/>
+    <path stroke="#16191b" stroke-width="2" d="M0 -8h6M0 -16h10M0 -24h6M0 -32h15M0 -40h6M0 -48h10M0 -56h6M0 -64h15M0 -72h6M0 -80h10M0 -88h6M0 -96h15M0 -104h6M0 -112h10M0 -120h6M0 -128h15"/>
+  </g>
+  <g transform="translate(42 0)">
+    <path fill="#16191b" d="M0 0V-146.9H30V0Z"/>
+    <path fill="#f4f4ee" d="M2 0V-144.9H26V0Z"/>
+    <circle fill="#16191b" cx="15" cy="-136.9" r="4"/>
+    <path stroke="#16191b" stroke-width="2" d="M0 -8h6M0 -16h10M0 -24h6M0 -32h15M0 -40h6M0 -48h10M0 -56h6M0 -64h15M0 -72h6M0 -80h10M0 -88h6M0 -96h15M0 -104h6M0 -112h10M0 -120h6M0 -128h15"/>
+  </g>
+  <g transform="translate(82 0)">
+    <path fill="#16191b" d="M0 0V-144.5H30V0Z"/>
+    <path fill="#f4f4ee" d="M2 0V-142.5H26V0Z"/>
+    <circle fill="#16191b" cx="15" cy="-134.5" r="4"/>
+    <path stroke="#16191b" stroke-width="2" d="M0 -8h6M0 -16h10M0 -24h6M0 -32h15M0 -40h6M0 -48h10M0 -56h6M0 -64h15M0 -72h6M0 -80h10M0 -88h6M0 -96h15M0 -104h6M0 -112h10M0 -120h6M0 -128h15"/>
+  </g>
+  <g transform="translate(122 0)">
+    <path fill="#16191b" d="M0 0V-143.7H30V0Z"/>
+    <path fill="#f4f4ee" d="M2 0V-141.7H26V0Z"/>
+    <circle fill="#16191b" cx="15" cy="-133.7" r="4"/>
+    <path stroke="#16191b" stroke-width="2" d="M0 -8h6M0 -16h10M0 -24h6M0 -32h15M0 -40h6M0 -48h10M0 -56h6M0 -64h15M0 -72h6M0 -80h10M0 -88h6M0 -96h15M0 -104h6M0 -112h10M0 -120h6M0 -128h15"/>
+  </g>
+  <path fill="#f23b24" d="M31 -51L122 -52 124 0H30Z"/>
+  <path fill="#a92119" d="M31 -51L48 -30 30 0ZM122 -52L106 -28 124 0Z"/>
+  <path fill="#16191b" d="M49 -51H55V0H49ZM31 -29L123 -31V-27L31 -25Z"/>
+  <path fill="none" stroke="#16191b" stroke-width="2.5" d="M52 -27Q53 -46 72 -33"/>
+  <g class="tag" transform="translate(66 -40) rotate(0)"><path d="M-4 4L4 -3 45 -1 43 31 0 33Z" fill="#fffef8" stroke="#16191b" stroke-width="1.8"></path><text x="21" y="24" font-size="24" fill="#16191b" text-anchor="middle" font-family="Gill Sans,sans-serif" font-weight="700">00</text></g></svg>
