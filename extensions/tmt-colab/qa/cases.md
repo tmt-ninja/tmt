@@ -55,6 +55,20 @@ IDs are never reused. A removed case leaves a gap.
   and after staying both agents get the comment.
 - **Automated by:** `e2e/annotation-pending.spec.ts` (#9222).
 
+### QA-091 Pair a browser again with an unsent message
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page as the owner. Type a message in Chat and one in a discussion, and send neither.
+  2. On the machine, remove this browser's pairing. Read the page.
+  3. Pair the browser again and open the same page.
+  4. Load the page again.
+- **Expected:** In step 2 one notice stands in the page's place. It says that what was typed is
+  kept, and shows none of it. In step 3 both messages are back in their boxes. Nothing was sent to
+  an agent, and in step 4 each message is there once.
+- **Automated by:** `stress/connection-soak.spec.ts` and `test/draft-store.test.ts` (#8014).
+
 ### QA-003 See an image from Chat on a second device
 
 - **Kind:** functional

@@ -1,9 +1,15 @@
 import { decodeText, exactKeys, requireValue, text } from '@tmt/colab-client';
 import type { ComposerEdit } from './components/message-composer-edit.js';
-import { draftKey } from './keyring.js';
+import { draftKey, legacyBlockDraftKey } from './keyring.js';
 import { open, seal, type Sealed } from './local-seal.js';
 import { MESSAGE_RECIPIENT_LIMIT } from './message-recipient.js';
-import { record } from './storage.js';
+import {
+  deleteRecord,
+  readAdmittedRecord,
+  record,
+  recordKeys,
+  writeAdmittedRecord,
+} from './storage.js';
 import {
   COMMENT_BYTES,
   validateAnchor,
@@ -89,6 +95,8 @@ const TARGET_BYTES = 64 * 1024;
 /** Bounds one page's decrypted record, which is always read and written whole. */
 const RECORD_BYTES = 3 * 1024 * 1024;
 const WRITE_DELAY_MS = 400;
+/** Record names read at once when an earlier pairing's drafts are looked for. */
+const SCAN = 256;
 
 /**
  * Device-local persistence behind the page's in-memory drafts. A target is the owner's
@@ -100,6 +108,17 @@ export interface DraftStore {
   load(page: string): Promise<ReadonlyMap<string, StoredDraft> | undefined>;
   /** Applies the changes (`null` removes) on top of what is stored. True only once durable. */
   apply(page: string, changes: ReadonlyMap<string, StoredDraft | null>): Promise<boolean>;
+  /**
+   * Moves here what an earlier pairing of the same owner in this browser kept for the page, and
+   * returns it (#8014). Marks this pairing as the owner's for the next one.
+   * `check` throws once the space's owner is no longer proven; a target that is `taken` stays
+   * where it is, as newer words have its place.
+   */
+  adopt?(
+    page: string,
+    check: () => void,
+    taken: (target: string) => boolean,
+  ): Promise<ReadonlyMap<string, StoredDraft>>;
 }
 
 /** A nonblank, deliberately edited message is a draft; a creator seed alone is not. */
@@ -192,6 +211,9 @@ function encodeRecord(drafts: ReadonlyMap<string, StoredDraft>): Uint8Array<Arra
   );
 }
 
+const fits = (drafts: ReadonlyMap<string, StoredDraft>) =>
+  drafts.size <= DRAFTS_PER_PAGE && encodeRecord(drafts).length <= RECORD_BYTES;
+
 /** The newest drafts that fit the per-page count and byte bounds. */
 function bounded(drafts: Map<string, StoredDraft>): Map<string, StoredDraft> {
   while (
@@ -213,11 +235,11 @@ export class LocalDraftStore implements DraftStore {
     readonly space: string,
     readonly device: string,
   ) {}
-  #scope(page: string) {
-    return ['tmt-colab-drafts-v1', this.space, this.device, page];
+  #scope(page: string, device = this.device) {
+    return ['tmt-colab-drafts-v1', this.space, device, page];
   }
-  #record(page: string) {
-    return `drafts:${this.space}:${this.device}:${page}`;
+  #record(page: string, device = this.device) {
+    return `drafts:${this.space}:${device}:${page}`;
   }
   async #read(page: string): Promise<Map<string, StoredDraft>> {
     const stored = await record<Sealed>(this.#record(page));
@@ -284,6 +306,90 @@ export class LocalDraftStore implements DraftStore {
       return false;
     }
   }
+  /** Says that a pairing was proven to be the owner's. The space ID is made from the owner's key, so
+   * the device is all it has to name. */
+  #ownerMark(device: string) {
+    return `draft-owner:${this.space}:${device}`;
+  }
+  async adopt(page: string, check: () => void, taken: (target: string) => boolean) {
+    // Marked while it is proven, for the pairing after this one.
+    await writeAdmittedRecord(this.#ownerMark(this.device), true, check);
+    const moved = new Map<string, StoredDraft>();
+    const prefix = `drafts:${this.space}:`;
+    for (let after: string | undefined; ;) {
+      const names = await recordKeys(prefix, after, SCAN, check);
+      for (const name of names) {
+        const [from, of, more] = String(name).slice(prefix.length).split(':');
+        if (!from || from === this.device || of !== page || more !== undefined) continue;
+        try {
+          // Another person may have paired in this browser: their words are never offered.
+          if ((await readAdmittedRecord(this.#ownerMark(from), check)) !== true) continue;
+          for (const [target, edit] of await this.#adoptFrom(from, page, check, taken))
+            moved.set(target, edit);
+        } catch {
+          check(); // One record that cannot be opened stays, and hides no other.
+        }
+      }
+      if (names.length < SCAN) return moved;
+      after = String(names.at(-1));
+    }
+  }
+  /** Copies first and removes after, each under its own record's lock: a stop between the two
+   * leaves the text twice, never nowhere, and two tabs cannot wait for each other. */
+  async #adoptFrom(
+    from: string,
+    page: string,
+    check: () => void,
+    taken: (target: string) => boolean,
+  ) {
+    const oldName = this.#record(page, from);
+    const key = await legacyBlockDraftKey(from, check);
+    const readOld = async () => {
+      const sealed = await readAdmittedRecord<Sealed>(oldName, check);
+      if (!key || !sealed) return new Map<string, StoredDraft>();
+      return decodeRecord(await open(key, this.#scope(page, from), sealed, RECORD_BYTES));
+    };
+    const old = await readOld();
+    const moved = new Map<string, StoredDraft>();
+    if (!old.size) return moved;
+    const done = await navigator.locks.request(`colab-drafts:${this.#record(page)}`, async () => {
+      let kept = await this.#read(page);
+      const copied = new Map<string, StoredDraft>();
+      // The newest first, for as long as there is room beside this pairing's own.
+      for (const [target, edit] of [...old].reverse()) {
+        const own = kept.get(target);
+        if (own ? own.value !== edit.value : taken(target)) continue;
+        const next = own ? kept : new Map([[target, edit], ...kept]);
+        if (!fits(next)) break;
+        kept = next;
+        copied.set(target, edit);
+      }
+      if (copied.size)
+        await writeAdmittedRecord(
+          this.#record(page),
+          await seal(await draftKey(this.device), this.#scope(page), encodeRecord(kept)),
+          check,
+        );
+      return copied;
+    });
+    for (const [target, edit] of done) if (!taken(target)) moved.set(target, edit);
+    await navigator.locks.request(`colab-drafts:${oldName}`, async () => {
+      const rest = await readOld();
+      for (const [target, edit] of moved)
+        if (rest.get(target)?.value === edit.value) rest.delete(target);
+      if (rest.size)
+        await writeAdmittedRecord(
+          oldName,
+          await seal(key!, this.#scope(page, from), encodeRecord(rest)),
+          check,
+        );
+      else {
+        check();
+        await deleteRecord(oldName);
+      }
+    });
+    return moved;
+  }
 }
 
 /**
@@ -307,6 +413,22 @@ export class DraftSession {
     const saved = await this.store.load(this.page);
     for (const target of saved?.keys() ?? []) this.#present.add(target);
     return saved;
+  }
+  /** What an earlier pairing kept for this page, now this pairing's own. `owner` is the session in
+   * which this device is proven to be the space owner's; without one nothing is even looked for. */
+  async adopt(owner: () => object | undefined, taken: (target: string) => boolean) {
+    const session = owner();
+    if (!session) return undefined;
+    await this.flush();
+    const adopted = await this.store.adopt?.(
+      this.page,
+      () => {
+        if (this.#closed || owner() !== session) throw new Error('Owner draft admission ended');
+      },
+      (target) => this.#pending.has(target) || taken(target),
+    );
+    for (const target of adopted?.keys() ?? []) this.#present.add(target);
+    return adopted;
   }
   set(target: string, edit: ComposerEdit | null) {
     if (this.#closed) return;

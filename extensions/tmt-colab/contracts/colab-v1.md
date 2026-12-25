@@ -5634,7 +5634,7 @@ dropped first and each message within the comment limit. Restoring only fills th
 composer. It never opens a window, prepares, sends, signs, revokes or reopens a
 Session, and nothing in it is authority: recipients are revalidated against the current
 directory as for an in-tab draft. A draft returns only to the exact space, device, page
-and target; a record that fails decryption, scope, version or shape checks is ignored
+and target, or to the owner's next pairing as below; a record that fails decryption, scope, version or shape checks is ignored
 and replaced by the next write. A selection draft is listed under Comments as Saved drafts
 with its quote and text until that quote is selected again or the draft is discarded; a
 reply whose thread no longer exists is listed the same way. Nothing is deleted,
@@ -5643,6 +5643,16 @@ adopted send, so a reload shows ledger state and never becomes a fresh send. Whe
 device cannot store drafts (unavailable, blocked, full), the draft stays in the tab and a
 single line says `Drafts are not saved on this device.`; success is claimed only after
 the storage transaction completed. Source-editor text is outside this record.
+
+Pairing the browser again gives it a new device. Once the new pairing is proven to be the space
+owner's, with the admission that [block draft recovery](#block-draft-recovery-after-pairing-again-6796)
+needs, opening a page moves the message drafts that the owner's earlier pairings in this browser
+kept for it to the new device's record. Each pairing is marked as the owner's while that admission
+holds. Records of a pairing without the mark, such as a visitor's, stay as they are and are never
+offered. A draft whose place holds newer words, or for which the record has no room, stays where it
+is until a later open. The move copies before it removes, so a stop leaves the text twice and never
+nowhere, and it only fills composers. The notice of an ended pairing says that the text is kept,
+and shows none of it. A pairing that is not the owner's recovers nothing.
 
 #### Block draft recovery after pairing again (#6796)
 
