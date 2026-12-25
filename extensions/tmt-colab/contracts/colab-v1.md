@@ -2225,6 +2225,8 @@ Positions count Unicode scalar values.
   in the block. What is behind it goes to the new one, and an operation over the cut becomes two.
   Letters typed exactly at the cut stay before it. Without `follows` they all stay in the block that was
   cut, as a tab from before splits shows them. Pages that are not in the page store have no splits.
+- **A bound:** a change has at most 256 operations as it is sent, and 2,048 once it is moved. One that others'
+  changes make larger is refused as `COLAB_CAPACITY`, and can be made again on the page as it is now.
 - **All or nothing.** If one operation is refused, nothing of the change is stored. An operation whose
   place another change deleted is no error and does nothing.
 - **Sent twice:** the same number with the same content gets the first answer. With other content it is

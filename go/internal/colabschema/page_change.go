@@ -3,6 +3,7 @@ package colabschema
 import (
 	"encoding/json"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -107,37 +108,58 @@ func (c AppliedChange) Shown() AppliedChange {
 
 // Rebase moves operations over every change stored since they were made.
 // Where two writers insert at one place, the smaller name comes first.
-// follows is PageChange.Follows.
-func Rebase(ops []PageOp, writer string, since []AppliedChange, follows bool) []PageOp {
+// follows is PageChange.Follows. It refuses a change that what others did
+// makes very large: made again on the page as it is now, it is small.
+func Rebase(ops []PageOp, writer string, since []AppliedChange, follows bool) ([]PageOp, error) {
+	work := moveSteps
 	for _, c := range since {
 		for _, theirs := range c.Ops {
 			if !follows {
 				theirs.To = ""
 			}
-			ops, _ = Over(ops, theirs, writer < c.Writer)
+			ops, _ = over(ops, theirs, writer < c.Writer, &work)
+			if work < 0 || len(ops) > movedOps {
+				return nil, errMoved
+			}
 		}
 	}
-	return ops
+	return ops, nil
 }
+
+// movedOps is the most operations of one change after it was moved, and
+// moveSteps the work of moving it. People stay far below both.
+const movedOps, moveSteps = 8 * PageChangeOps, 4_000_000
+
+var errMoved = &BlockRefused{Code: "COLAB_CAPACITY", Reason: "the text was changed in too many places since this change was made; make it again on the page as it is now"}
 
 // Over moves operations over one applied one, and that one over them. Either
 // can become several where the other split the text.
 func Over(ops []PageOp, theirs AppliedOp, left bool) ([]PageOp, []AppliedOp) {
+	work := math.MaxInt
+	return over(ops, theirs, left, &work)
+}
+
+// over stops in the middle when work is used up, and its result has no use then.
+func over(ops []PageOp, theirs AppliedOp, left bool, work *int) ([]PageOp, []AppliedOp) {
 	if len(theirs.Text) == 0 && len(theirs.Moves) == 0 || !slices.ContainsFunc(ops, func(op PageOp) bool { return op.ID == theirs.ID }) {
 		return ops, []AppliedOp{theirs}
 	}
-	return overAll(ops, []AppliedOp{theirs}, left)
+	return overAll(ops, []AppliedOp{theirs}, left, work)
 }
 
-func overAll(ops []PageOp, theirs []AppliedOp, left bool) (out []PageOp, _ []AppliedOp) {
+func overAll(ops []PageOp, theirs []AppliedOp, left bool, work *int) (out []PageOp, _ []AppliedOp) {
 	for _, op := range ops {
 		mine, after := []PageOp{op}, []AppliedOp(nil)
 		for _, t := range theirs {
+			if *work < 0 {
+				return nil, nil
+			}
 			var ts []AppliedOp
 			if len(mine) == 1 {
+				*work -= 1 + len(mine[0].Text) + len(t.Text)
 				mine, ts = overOne(mine[0], t, left)
 			} else {
-				mine, ts = overAll(mine, []AppliedOp{t}, left)
+				mine, ts = overAll(mine, []AppliedOp{t}, left, work)
 			}
 			after = append(after, ts...)
 		}

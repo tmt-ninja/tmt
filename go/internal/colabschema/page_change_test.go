@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pageChangeVector is the file that Go and TypeScript share. Over has two
@@ -158,7 +159,10 @@ func (p *smallOwner) change(writer string, c PageChange, attribution map[string]
 			delete(p.hidden, id)
 		}
 	}
-	ops := Rebase(c.Ops, writer, p.changes[c.Base-1:], c.Follows)
+	ops, err := Rebase(c.Ops, writer, p.changes[c.Base-1:], c.Follows)
+	if err != nil {
+		return AppliedChange{}, err
+	}
 	held := slices.ContainsFunc(slices.Collect(maps.Values(p.hidden)), func(h HiddenBlock) bool { return h.Until == 0 })
 	names, whole := DeletedFor(p.page, ops, len(p.trash), held)
 	whole = whole || p.whole || slices.ContainsFunc(names, func(id string) bool { return p.trash[id] != nil })
@@ -294,7 +298,10 @@ func TestSplitsMeet(t *testing.T) {
 			}
 			stored.make(t, op)
 		}
-		moved := Rebase(second, "b", []AppliedChange{{Writer: "a", Ops: applied}}, true)
+		moved, err := Rebase(second, "b", []AppliedChange{{Writer: "a", Ops: applied}}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, op := range moved {
 			stored.make(t, op)
 		}
@@ -336,6 +343,82 @@ func TestSplitsMeet(t *testing.T) {
 		if string(got) != string(want) {
 			t.Fatalf("run %d: %q became %v", run, string(start), stored)
 		}
+	}
+}
+
+// What others did can make a change larger, up to a bound that is counted while
+// it is moved. A change at the bound is made on a page near its most blocks.
+func TestAMovedChangeHasABound(t *testing.T) {
+	who := fieldsMap{"writerId": testID(1), "timeMs": number(1)}
+	const size = 60_000
+	block := testID(1)
+	blocks := fieldsMap{block: fieldsMap{"type": "paragraph", "parent": "root", "pos": "V", "props": fieldsMap{}, "text": plain(strings.Repeat("a", size))}}
+	for n := range 1839 {
+		blocks[testID(n+10)] = fieldsMap{"type": "paragraph", "parent": "root", "pos": fmt.Sprintf("a%05dV", n), "props": fieldsMap{}, "text": plain("word")}
+	}
+	var marks, typing []PageOp
+	for n := range PageChangeOps {
+		marks = append(marks, PageOp{ID: block, Format: &TextFormat{From: 0, To: size, Mark: "bold", Value: n%2 == 0}})
+		var d Delta
+		for range 128 {
+			d = append(d, Step{Keep: 400}, Step{Insert: "y"})
+		}
+		typing = append(typing, PageOp{ID: block, Text: d})
+	}
+	for _, c := range []struct {
+		name         string
+		ops          []PageOp
+		splits, kept int
+		refused      bool
+	}{
+		{"one mark over 200 splits", marks[:1], 1, 200, false},
+		{"256 marks over seven splits", marks, 1, 7, false},
+		{"256 marks over eight splits", marks, 1, 8, true},
+		{"256 marks over 200 changes of 256 splits", marks, 256, 200, true},
+		{"long typing over 200 changes of 256 splits", typing, 256, 200, true},
+	} {
+		p := newSmallOwner(PageState{Meta: fieldsMap{"title": "P", "pageType": "blocks"}, Blocks: blocks})
+		var since []AppliedChange
+		at, id := size, 100_000
+		for n := range c.kept {
+			one := AppliedChange{Revision: uint64(n + 2), Writer: "a"}
+			for range c.splits {
+				id++
+				one.Ops = append(one.Ops, AppliedOp{ID: block, To: testID(id), Text: Delta{{Keep: at - 1}, {Delete: 1}}})
+				at--
+			}
+			since = append(since, one)
+		}
+		began := time.Now()
+		ops, err := Rebase(c.ops, "b", since, true)
+		moved := time.Since(began)
+		if c.refused {
+			var refused *BlockRefused
+			if !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" || len(ops) > 0 {
+				t.Errorf("%s: %d operations, %v", c.name, len(ops), err)
+			}
+			t.Logf("%s: refused after %v", c.name, moved)
+			continue
+		}
+		if err != nil || len(ops) != len(c.ops)*(c.splits*c.kept+1) {
+			t.Errorf("%s: %d operations, %v", c.name, len(ops), err)
+			continue
+		}
+		var cuts []PageOp
+		for _, one := range since {
+			for _, op := range one.Ops {
+				cuts = append(cuts, PageOp{ID: block, Split: &TextSplit{At: op.Text[0].Keep, New: op.To}})
+			}
+		}
+		made, err := ApplyChange(p.page, nil, cuts, who)
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		began = time.Now()
+		if _, err = ApplyChange(made.Page, nil, ops, who); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		t.Logf("%s: %d operations, moved in %v and made in %v", c.name, len(ops), moved, time.Since(began))
 	}
 }
 
