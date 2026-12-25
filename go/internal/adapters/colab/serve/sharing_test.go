@@ -361,21 +361,29 @@ func TestAPageIsReadBackBeforeItsServiceRemovesIt(t *testing.T) {
 	if len(blocks) == 0 {
 		t.Fatal("the page has no block")
 	}
-	must(t, f.readBack(t.Context(), id(1), blocks, nil, nil))
+	must(t, f.readBack(t.Context(), id(1), blocks, true, nil, nil))
 	missing := maps.Clone(blocks)
 	missing[id(40)] = object{"type": "paragraph"}
-	changed := object{}
+	changed, moved := object{}, object{}
 	for key, value := range blocks {
 		block := maps.Clone(value.(object))
 		block["parent"] = id(41)
 		changed[key] = block
+		block = maps.Clone(value.(object))
+		block["pos"] = block["pos"].(string) + "V"
+		moved[key] = block
 	}
-	for name, written := range map[string]object{"missing": missing, "changed": changed} {
-		if err := f.readBack(t.Context(), id(1), written, nil, nil); !errors.Is(err, errUnfinished) {
-			t.Errorf("a block that is %s: %v", name, err)
+	for name, written := range map[string]object{"missing": missing, "changed": changed, "moved": moved} {
+		for _, placed := range []bool{true, false} {
+			err := f.readBack(t.Context(), id(1), written, placed, nil, nil)
+			if name == "moved" && !placed {
+				must(t, err)
+			} else if !errors.Is(err, errUnfinished) {
+				t.Errorf("a block that is %s: %v", name, err)
+			}
 		}
 	}
-	if err := f.readBack(t.Context(), id(1), blocks, []shares.File{{ID: id(42)}}, nil); !errors.Is(err, errUnfinished) {
+	if err := f.readBack(t.Context(), id(1), blocks, true, []shares.File{{ID: id(42)}}, nil); !errors.Is(err, errUnfinished) {
 		t.Errorf("a file that is missing: %v", err)
 	}
 }

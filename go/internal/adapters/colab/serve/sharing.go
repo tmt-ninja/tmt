@@ -665,20 +665,25 @@ func (s *Server) writeHome(ctx context.Context, p *shares.Page, home *shares.Hom
 	}); err != nil {
 		return err
 	}
-	return s.readBack(ctx, p.ID, written, home.Files, names)
+	return s.readBack(ctx, p.ID, written, true, home.Files, names)
 }
 
 // readBack reads a page from the store again, before its service is told to
 // remove its copy: every block as it was written, and every file listed. Another
-// try writes what is not there.
-func (s *Server) readBack(ctx context.Context, id string, written object, files []shares.File, names map[string]string) error {
+// try writes what is not there. A page of comments that an earlier try made is only
+// added to, so there a block may stand at another place: placed is false.
+func (s *Server) readBack(ctx context.Context, id string, written object, placed bool, files []shares.File, names map[string]string) error {
 	v, err := s.owner.Read(ctx, id)
 	if err != nil {
 		return err
 	}
 	stored, _ := v.Content["blocks"].(object)
 	for block, value := range written {
-		same, err := sameJSON(value, stored[block])
+		here := stored[block]
+		if !placed {
+			value, here = withoutPlace(value), withoutPlace(here)
+		}
+		same, err := sameJSON(value, here)
 		if err != nil {
 			return err
 		}
@@ -700,6 +705,16 @@ func (s *Server) readBack(ctx context.Context, id string, written object, files 
 		}
 	}
 	return nil
+}
+
+func withoutPlace(value any) any {
+	block, ok := value.(object)
+	if !ok {
+		return value
+	}
+	block = maps.Clone(block)
+	delete(block, "pos")
+	return block
 }
 
 // sameJSON compares values that came by different ways, whatever holds their numbers.
@@ -834,7 +849,7 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 		if err = s.fill(ctx, id, blocks); err != nil {
 			return "", err
 		}
-		return id, s.readBack(ctx, id, blocks, home.Files, names)
+		return id, s.readBack(ctx, id, blocks, true, home.Files, names)
 	}
 	if err = create(blocks); doesNotFit(err) || errors.Is(err, colabdecoder.ErrInvalidOutput) {
 		var some object
@@ -848,7 +863,7 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 	if err = s.fill(ctx, id, blocks); err != nil {
 		return "", err
 	}
-	return id, s.readBack(ctx, id, blocks, nil, nil)
+	return id, s.readBack(ctx, id, blocks, comments == nil, nil, nil)
 }
 
 // fill adds the blocks that a new page does not have yet.
