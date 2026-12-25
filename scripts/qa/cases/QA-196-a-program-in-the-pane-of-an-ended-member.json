@@ -1,0 +1,84 @@
+{
+  "id": "QA-196",
+  "title": "Deleting an ended member never ends a person's program in its pane without a question",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9221,
+    9084
+  ],
+  "start": [
+    "A member in a pane that TMT opened on a private Rex server, or in a pane of a private Herdr server. Its agent has ended, and a person started a program in that pane.",
+    "Fake provider that reports through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Delete the member on the board, and choose End it and delete.",
+    "Run `tmt stop --close` in a terminal, and answer y.",
+    "Run it without a terminal, and with `--json`.",
+    "Run it when no program is in the pane.",
+    "Delete a member in Herdr on the board."
+  ],
+  "expect": [
+    "Before anything ends, the question names the program; pane and program still work, by the program's own record.",
+    "The yes ends the program, closes the pane and, on the board, deletes the member.",
+    "Without a terminal the command refuses with exit 5 and names the command for the person.",
+    "Without a program the pane closes the first time, without a question.",
+    "In Herdr the member is deleted, the pane and the program stay, and the board says so."
+  ],
+  "symptom": [
+    "\"Deleted worker\", and the pane with the person's program is gone."
+  ],
+  "control": "A pane proves that it is private before a member starts, and the program runs before the delete.",
+  "proof": {
+    "fails_on": [
+      "main at d00a0dcfbc for board, person and script"
+    ],
+    "passes_on": [
+      "the change of #9221 for all"
+    ],
+    "by": "tui-claude-22, 1 run of each"
+  },
+  "needs": {
+    "platform": [
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "also": "QA_CLI: the folder of an unpacked tmt-cli archive; Rex, and Herdr for its variant"
+  },
+  "limit_seconds": 180,
+  "run": "close_host_pane.py",
+  "variants": [
+    {
+      "name": "board",
+      "runs": 3,
+      "what": "delete on the board, a program in the Rex pane"
+    },
+    {
+      "name": "person",
+      "runs": 3,
+      "what": "tmt stop --close in a person's terminal"
+    },
+    {
+      "name": "script",
+      "runs": 3,
+      "what": "the same without a terminal, and with --json"
+    },
+    {
+      "name": "nothing",
+      "runs": 3,
+      "what": "no program: the pane closes the first time"
+    },
+    {
+      "name": "herdr",
+      "runs": 3,
+      "what": "a Herdr pane, which TMT never closes"
+    }
+  ],
+  "automated_by": "TestStopAsksBeforeItClosesAHostPaneOverAProgram covers the stop with a stand-in driver, not a real host or the board"
+}

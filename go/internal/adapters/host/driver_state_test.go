@@ -231,6 +231,10 @@ func TestCloseExternalPaneNeedsTheVerifiedPaneTMTOpened(t *testing.T) {
 				}
 				return fixtureHostAnswer(t, driverprotocol.SnapshotResponse{Panes: panes}), nil
 			})
+			if closes, err := ExternalPaneCloses(t.Context(), root, runner, identity, binding); err != nil || closes != slices.Contains(tc.calls, "close") {
+				t.Fatalf("closes = %v, %v", closes, err)
+			}
+			calls = nil
 			got, err := CloseExternalPane(t.Context(), root, runner, identity, binding)
 			if got != tc.want || (err != nil) != tc.fails || !slices.Equal(calls, tc.calls) {
 				t.Fatalf("close = %v, %v after %v; want %v after %v", got, err, calls, tc.want, tc.calls)

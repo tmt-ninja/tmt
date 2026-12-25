@@ -467,13 +467,22 @@ policy, and a driver adds no delay of its own.
 - **Optional.** A driver lists `close` only when it can close exactly one pane. A
   driver that does not, such as Herdr today, is never asked: `tmt stop --close`
   leaves its panes open and says so.
-- **When core asks:** only for `tmt stop --close`, after the member's agent was
+- **When core asks:** only for `tmt stop --close` and the same `close` of
+  [`identity.stop`](extension-api.md#verified-stop-and-identity-remove), which a delete on
+  the board uses, after the member's agent was
   stopped (or had already ended), and only for the binding's own pane. Core
   first reads that one pane with `snapshot` and asks only while it is still the
   verified shell and carries `openedByTmt: true`. A pane without the mark or an
   unknown answer is never closed. A pane the snapshot proves absent needs no close:
   `--close` reports it already gone. Core sends at most one `close` per command
   and never retries it, whatever the answer.
+- **Programs in the pane:** no driver tells what runs there: `command` is one name for
+  display. Core reads the processes below `panePid` itself. When another program than
+  the member's agent runs there, or the first process is no shell any more, a person is
+  asked once, and the yes is only for what was named. When core cannot read them, or one
+  began while the agent stopped, the pane stays open and the answer says so. What a
+  program there runs elsewhere, such as over `ssh` or in a nested tmux, core does not
+  see: it names the program in the pane.
 - **What the driver closes:** exactly that pane, and only while it still runs the
   shell `panePid`; otherwise it answers `not_found`. It closes no neighbouring
   pane. A window or tab that holds only that pane goes with it, but a session,

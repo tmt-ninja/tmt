@@ -60,6 +60,8 @@ func (r stopReport) Human(w io.Writer) error {
 		message = fmt.Sprintf("%s's agent had already ended; nothing was signalled", name)
 		if r.Pane == "closed" {
 			message = fmt.Sprintf("%s's agent had already ended; closed its pane, nothing was signalled", name)
+		} else if r.Pane == "gone" {
+			message = fmt.Sprintf("%s's agent had already ended and its pane is gone; nothing was signalled", name)
 		}
 	default:
 		message = fmt.Sprintf("%s has no running agent; nothing to stop", name)
@@ -135,7 +137,11 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 		report, fence = app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil, stopChoice{seen: fence.seen})
 	}
 	if failure, ok := report.(*output.Failure); ok && fence != nil && len(fence.programs) != 0 {
-		failure.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s stop -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
+		command := "stop"
+		if inv.has("close") {
+			command += " --close"
+		}
+		failure.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s %s -- %s", flavor.Binary, command, core.CommandWord(string(identity.Name)))
 	} else if ok && failure.Suggestion == "" && failure.Code != "IDENTITY_CONFLICT" && failure.Code != "IDENTITY_ERROR" {
 		failure.Suggestion = fmt.Sprintf("Quit it in its pane. To delete the member: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
 	}
@@ -254,6 +260,15 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 			return failure
 		}
 	}
+	if host := binding.Server.Host; closePane && host != "pty" && host != "tmux" {
+		// Asked before the stop, so that a no leaves the agent too. What cannot be
+		// read stays open after it.
+		if programs, seen, err := closingPanePrograms(ctx, fence.root, identity, *binding); err == nil {
+			if failure := fence.mayEnd(identity.Name, programs, seen, nil); failure != nil {
+				return failure
+			}
+		}
+	}
 	if failure := app.explicitStop(ctx, identity, *binding, fence, observer, expected); failure != nil {
 		return failure
 	}
@@ -303,6 +318,67 @@ func keptShellPrograms(ctx context.Context, root home.Root, identity core.Identi
 		return nil, nil, nil
 	}
 	return read.Jobs, read.Seen, nil
+}
+
+// paneSettle is how long the shell of a pane may take to start after a stop ended
+// the agent there, and paneSettleEnded after an earlier end: what its start files
+// run is no person's program.
+const (
+	paneSettle      = 3 * time.Second
+	paneSettleEnded = time.Second
+)
+
+// closingPanePrograms are the programs that would end with the member's pane on a
+// host with a driver, beside its own agent, and what a yes about them covers.
+// None when TMT would not close the pane. A pane whose first process is no shell
+// any more, as after exec, is itself such a program.
+func closingPanePrograms(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (programs, seen []string, err error) {
+	closes, err := host.ExternalPaneCloses(ctx, root, process.Runner{}, identity, binding)
+	if err != nil || !closes {
+		return nil, nil, err
+	}
+	if binding.PaneIncarnation == nil || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 {
+		return nil, nil, runtime.ErrTerminalProcesses
+	}
+	tree, err := runtime.Observer{Process: process.Runner{}}.ProgramTree(ctx, runtime.Incarnation{PID: int(binding.PanePID), Start: *binding.PaneIncarnation})
+	if err != nil {
+		return nil, nil, err
+	}
+	var own []int
+	for _, key := range []*core.ProcessIncarnation{binding.Session.Runtime, binding.Session.LaunchOwner} {
+		if key != nil && key.PID <= math.MaxInt32 {
+			own = append(own, int(key.PID))
+		}
+	}
+	for _, program := range tree {
+		// A person may type this command in that very shell. A board there, which
+		// starts this command itself, is a program like any other.
+		if program.Job && program.PID == os.Getpid() {
+			own = append(own, program.PID)
+		}
+	}
+	tree = runtime.WithoutPrograms(tree, own...)
+	programs = runtime.JobNames(tree)
+	if !bindingShell(tree[0].Name) {
+		programs = append([]string{tree[0].Name}, programs...)
+	}
+	return programs, runtime.SeenPrograms(tree), nil
+}
+
+// settledPanePrograms waits a moment for the pane to have nothing that this
+// person did not agree to.
+func settledPanePrograms(ctx context.Context, fence *stopAPIFence, identity core.Identity, binding core.Binding, settle time.Duration) (programs, seen []string, err error) {
+	for until := time.Now().Add(settle); ; {
+		programs, seen, err = closingPanePrograms(ctx, fence.root, identity, binding)
+		if err != nil || len(programs) == 0 || !runtime.NewSince(seen, fence.seen) || time.Now().After(until) {
+			return programs, seen, err
+		}
+		select {
+		case <-ctx.Done():
+			return programs, seen, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 // settleStopped records the end of an agent whose process is proven gone and
@@ -380,18 +456,34 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 			}
 		}
 	} else if binding.Server.Host != "pty" {
-		return app.closeExternalPane(ctx, fence.root, stopped, identity, binding)
+		return app.closeExternalPane(ctx, fence, stopped, identity, binding)
 	}
 	return stopped.withKeptPane(reason)
 }
 
 // closeExternalPane closes a stopped member's own pane through its host driver.
-func (app application) closeExternalPane(ctx context.Context, root home.Root, stopped stopReport,
+func (app application) closeExternalPane(ctx context.Context, fence *stopAPIFence, stopped stopReport,
 	identity core.Identity, binding core.Binding,
 ) output.Report {
 	expected := endedCloseBinding(binding)
+	settle := paneSettle
+	if stopped.Outcome == "already_ended" {
+		settle = paneSettleEnded
+	}
+	programs, seen, err := settledPanePrograms(ctx, fence, identity, expected, settle)
+	if err != nil {
+		return stopped.withKeptPane(flavor.Binary + " cannot tell what runs in it")
+	}
+	if failure := fence.mayEnd(identity.Name, programs, seen, nil); failure != nil {
+		if stopped.Outcome == "already_ended" {
+			return failure
+		}
+		// It began while the agent stopped, so nobody was asked about it.
+		fence.programs = nil
+		return stopped.withKeptPane(strings.Join(programs, ", ") + " runs in it")
+	}
 	var allowed bool
-	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+	err = app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		allowed, err = tx.Bindings().CanClosePane(expected, uint64(wallClock{}.NowMs()))
 		return err
@@ -399,7 +491,7 @@ func (app application) closeExternalPane(ctx context.Context, root home.Root, st
 	if err != nil || !allowed {
 		return stopped.withKeptPane("the stopped binding could not be confirmed or has a pending launch")
 	}
-	outcome, err := host.CloseExternalPane(ctx, root, process.Runner{}, identity, expected)
+	outcome, err := host.CloseExternalPane(ctx, fence.root, process.Runner{}, identity, expected)
 	switch {
 	case outcome == host.ExternalPaneClosed:
 		stopped.Pane = "closed"
@@ -464,7 +556,11 @@ func (app application) finishStop(ctx context.Context, closePane bool, stopped s
 
 func (r stopReport) withKeptPane(reason string) stopReport {
 	r.Pane = "kept"
-	r.PaneReason = fmt.Sprintf("%s's agent was stopped, but its pane was left open: %s. Close the pane yourself if you no longer need it.", r.Identity.Name, reason)
+	left := "%s's agent was stopped, but its pane was left open"
+	if r.Outcome == "already_ended" {
+		left = "%s's pane was left open"
+	}
+	r.PaneReason = fmt.Sprintf(left+": %s. Close the pane yourself if you no longer need it.", r.Identity.Name, reason)
 	return r
 }
 

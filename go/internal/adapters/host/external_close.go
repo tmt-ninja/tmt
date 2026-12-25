@@ -26,32 +26,49 @@ const (
 	ExternalPaneClosed
 )
 
-// CloseExternalPane asks a member's host once to close its own pane, and only
-// while the pane is still the verified shell that TMT opened. The caller has
-// already stopped the agent.
-func CloseExternalPane(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity, binding core.Binding) (ExternalPaneClose, error) {
+// ExternalPaneCloses tells whether CloseExternalPane would ask the host to close
+// the pane now. No means that a close ends nothing there.
+func ExternalPaneCloses(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity, binding core.Binding) (bool, error) {
+	driver, _, err := closingDriver(ctx, root, runner, identity, binding)
+	return driver != nil, err
+}
+
+// closingDriver is the driver that can close the member's pane, while the pane is
+// still the verified shell that TMT opened. Without one it says what stays.
+func closingDriver(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity, binding core.Binding) (*externalDriver, ExternalPaneClose, error) {
 	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpSnapshot)
 	if err != nil {
-		return ExternalPaneUnverified, err
+		return nil, ExternalPaneUnverified, err
 	}
 	if !driver.supports(driverprotocol.OpClose) {
-		return ExternalPaneUnsupported, nil
+		return nil, ExternalPaneUnsupported, nil
 	}
 	opened := false
 	probe, err := driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, refuseUnsampled,
 		func(pane driverprotocol.Pane) { opened = pane.OpenedByTMT })
 	if err != nil {
-		return ExternalPaneUnverified, err
+		return nil, ExternalPaneUnverified, err
 	}
 	switch state, _ := core.EvaluateBinding(identity, &binding, probe); state {
 	case core.BindingActive:
 	case core.BindingEndpointLost:
-		return ExternalPaneGone, nil
+		return nil, ExternalPaneGone, nil
 	default:
-		return ExternalPaneUnverified, nil
+		return nil, ExternalPaneUnverified, nil
 	}
 	if !opened {
-		return ExternalPaneForeign, nil
+		return nil, ExternalPaneForeign, nil
+	}
+	return driver, ExternalPaneUnverified, nil
+}
+
+// CloseExternalPane asks a member's host once to close its own pane, and only
+// while the pane is still the verified shell that TMT opened. The caller has
+// already stopped the agent and looked what else runs there.
+func CloseExternalPane(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity, binding core.Binding) (ExternalPaneClose, error) {
+	driver, stays, err := closingDriver(ctx, root, runner, identity, binding)
+	if driver == nil {
+		return stays, err
 	}
 	err = driver.deliver(ctx, driverprotocol.OpClose, driverprotocol.CloseRequest{
 		Socket: binding.Server.Socket, PaneID: binding.PaneID, PanePID: binding.PanePID,

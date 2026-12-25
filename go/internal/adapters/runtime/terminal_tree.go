@@ -165,6 +165,27 @@ func (children processTable) tree(root terminalRow) ([]TerminalProcess, error) {
 	return tree, nil
 }
 
+// WithoutPrograms is the tree without the head's jobs that these processes belong
+// to, such as the member's own agent and its launcher.
+func WithoutPrograms(tree []TerminalProcess, own ...int) []TerminalProcess {
+	groups := map[int]bool{}
+	for _, process := range tree {
+		if slices.Contains(own, process.PID) {
+			groups[process.group] = true
+		}
+	}
+	left := make([]TerminalProcess, 0, len(tree))
+	for i, process := range tree {
+		if i == 0 && groups[process.foreground] {
+			process.foreground = process.group // An own job in front is no other program.
+		}
+		if !process.Job || !groups[process.group] {
+			left = append(left, process)
+		}
+	}
+	return left
+}
+
 // JobNames names what the head of the tree started, one name for each process
 // group. No name means an idle shell: in the foreground, without any child.
 func JobNames(tree []TerminalProcess) []string {
