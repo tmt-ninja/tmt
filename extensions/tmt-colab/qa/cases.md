@@ -1547,14 +1547,19 @@ IDs are never reused. A removed case leaves a gap.
      device without touching it.
   3. On the phone, scroll up to the first message. Send one from the computer.
   4. Press "New messages" on the phone. Reload both.
+  5. Ask an agent something that takes it a while, and send messages until the question has left the
+     screen at the top. Stay at the end until the answer comes. Press "New messages".
 - **Expected:** The messages stand in the order they were sent, the same on both devices and after the
   reload. In step 2 each new message is at the end and in view. In step 3 nothing moves on the phone and
-  "New messages" shows; it leads to the new message.
+  "New messages" shows; it leads to the new message. In step 5 "New messages" shows at the top edge
+  with an up arrow though the reader is at the end, covers nothing of the last message, and leads to
+  the answer.
 - **Reproduce:** On a version without the fix, one device's messages all stand above the other's, so a
   new one comes in out of sight on one of the two. Which one depends on the pairing.
 - **Verify:** 10 rounds out of 10, with a new pairing each time.
 - **Automated by:** "messages of two devices stand in Chat in the order they were sent" in
-  `acceptance/discussion.spec.ts` and `test/chat-rows.test.ts`.
+  `acceptance/discussion.spec.ts` and `test/chat-rows.test.ts`; step 5: "above the visible part of
+  Chat" in `e2e/conversation-turn.spec.ts`.
 - **Origin:** #9369
 
 ### QA-400 Type lines while an agent deletes the line above them

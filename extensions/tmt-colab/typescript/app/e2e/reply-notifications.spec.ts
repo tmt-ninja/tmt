@@ -293,7 +293,7 @@ test('an open Chat at the end suppresses the toast after closing; scrolled-away 
   await expect(cards(page)).toContainText('Not at the reader position');
 });
 
-test('Chat New messages attention clears at the history end without changing the discussion total', async ({
+test('Chat New messages attention leads to a reply above the reader without changing the discussion total', async ({
   page,
 }) => {
   await mount(page);
@@ -308,6 +308,12 @@ test('Chat New messages attention clears at the history end without changing the
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
   await expect.poll(() => history.evaluate((node) => node.scrollTop)).toBe(100);
+  // The reply comes in under the first turn, above what the reader has in view: their place is that
+  // of the words they read, not of the scroll offset (#9369).
+  const read = chat.getByTestId('comment-entry').filter({ hasText: 'Earlier turn 2.' });
+  await expect(read).toBeInViewport();
+  const place = () => read.evaluate((node) => node.getBoundingClientRect().top);
+  const before = await place();
   await run(page, 'complete', { index, body: 'Retained reply beyond the reading position' });
   const attention = chat.getByRole('button', { name: 'New messages', exact: true });
   await expect(attention).toBeVisible();
@@ -315,13 +321,11 @@ test('Chat New messages attention clears at the history end without changing the
   await expect(page.locator('.tmt-side-rail-count').first()).toHaveText('1');
   await run(page, 'repeat');
   await expect(attention).toBeVisible();
-  await expect.poll(() => history.evaluate((node) => node.scrollTop)).toBe(100);
+  await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
   await attention.click();
   await expect(attention).toHaveCount(0);
   await expect(history).toBeFocused();
-  await expect
-    .poll(() => history.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
-    .toBeLessThanOrEqual(1);
+  await expect(chat.getByTestId('ask-reply')).toBeInViewport({ ratio: 0.99 });
   await expect(chat.getByTestId('ask-reply')).toHaveText(
     'Retained reply beyond the reading position',
   );

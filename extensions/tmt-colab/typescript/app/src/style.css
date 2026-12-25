@@ -1357,6 +1357,24 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   bottom: 10px;
   right: 14px;
 }
+/* One that leads up stands at the top edge, where scrolling frees what it covers, and stays in view
+   when an ancestor scrolls the history. */
+.conversation-arrivals-place[data-above] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.conversation-arrivals-place[data-above] > .conversation-arrivals {
+  position: sticky;
+  inset: 10px auto auto;
+  width: fit-content;
+  margin: 10px auto 0;
+  pointer-events: auto;
+}
+/* The arrow and the label are centred as one, without the action's empty track after the label. */
+.conversation-arrivals-place[data-above] > .conversation-arrivals > .tmt-ui-action {
+  grid-template-columns: auto auto;
+}
 .conversation-arrivals:not(:empty) {
   background: var(--tmt-ui-surface-sheet);
   border: 1px solid var(--tmt-ui-surface-rule);
