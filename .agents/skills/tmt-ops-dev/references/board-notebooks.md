@@ -178,6 +178,11 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
 - The filter works on the rows that the board holds and waits for no read. Drawn text of hidden
   messages is kept. While it leaves room in the pane, the board reads older pages one at a time and
   says "Reading older messages…" in the last empty row.
+- Core lists a message once the agent has it, at the place it took on its way, so it can come in
+  before entries that the board holds. From the first entry that both hold, the page of Core counts.
+- What the board knows from before the loaded page waits for the older page that has its place.
+  Messages that still wait for delivery and open questions stay in view. An older page never moves the
+  text in view.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
 conversation stream and canonical response bodies together. `conversation::committed`

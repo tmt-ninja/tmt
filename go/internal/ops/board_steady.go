@@ -394,8 +394,8 @@ func (v *transcriptViewport) nearest(next *renderedTranscript) {
 	}
 }
 
-// fillChat reads on, one page at a time, while the filter leaves room in the
-// pane and Core has older messages. It says so in the last empty row, where
+// fillChat reads on, one page at a time, while the filter or what was not
+// read yet leaves room in the pane and Core has older messages. It says so in the last empty row, where
 // it moves no text.
 func (a *boardApp) fillChat(buffer *tui.Buffer, pane tui.Rect, used uint16) {
 	if a.conversation.active == nil {
@@ -405,7 +405,7 @@ func (a *boardApp) fillChat(buffer *tui.Buffer, pane tui.Rect, used uint16) {
 	if s == nil || s.rendered == nil {
 		return
 	}
-	wanted := s.onlyUs && a.paneOutputEnabled() && s.paneFailure == answerOK && s.paneOutput.kind == observationObserved &&
+	wanted := (s.onlyUs || s.rendered.unread) && a.paneOutputEnabled() && s.paneFailure == answerOK && s.paneOutput.kind == observationObserved &&
 		s.paneOutput.page.cursor() != nil && len(s.rendered.mapped.lines)-s.rendered.spare < int(pane.Height)
 	if wanted || s.filling {
 		s.olderDemand = wanted

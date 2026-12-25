@@ -72,6 +72,8 @@ type convPaint struct {
 	// while it has no answer.
 	batches   map[string]bool
 	openBatch *string
+	// unread: some of what the board knows belongs to an older page.
+	unread    bool
 	feedback  []feedbackSpan
 	keepable  []keepableReply
 	paneStart *int
@@ -399,7 +401,7 @@ func (p *convPaint) finish() *renderedTranscript {
 	for _, message := range p.ours {
 		p.originals[message.key] = [2]int{message.start, message.end}
 	}
-	return &renderedTranscript{ours: p.ours, hidden: p.hiddenAll, deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
+	return &renderedTranscript{ours: p.ours, unread: p.unread, hidden: p.hiddenAll, deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
 		anchors: p.anchors, liveNotes: p.liveNotes, updateRows: p.updateRows, timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
 		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors, sources: p.sources}
 }
@@ -684,7 +686,6 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	pending := slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending)
 	paint.turns = s.askedTurns(page)
 	paint.readTurns(page)
-	history := newLegacyHistory(s, page)
 	if activity := context.activity; activity != nil {
 		for _, caption := range activity.captions {
 			paint.notice(caption)
@@ -710,6 +711,10 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		times[index] = s.committedTime(block, page)
 	}
 	clocks := nextKnown(times)
+	history := newLegacyHistory(s, page)
+	if page.nextBefore != nil && len(clocks) > 0 && clocks[0] != nil {
+		paint.unread = history.leaveBefore(*clocks[0])
+	}
 	runs := s.talkRuns
 	for index, block := range blocks {
 		at := ^uint64(0)
@@ -1326,6 +1331,31 @@ func (s *convSession) waitingEntries(committed map[string]bool) []legacyEntry {
 
 // leavesOut is betweenAgents for a waiting message.
 func (s *convSession) leavesOut(message waitingMessage) bool { return s.onlyUs && message.from != nil }
+
+// leaveBefore drops what is older than the messages that were read, and says
+// whether there was any. Its place is among those of an older page, which
+// brings it back; until then it would stand above messages that are newer
+// than those around it. What waits for somebody stays in view.
+func (h *legacyHistory) leaveBefore(start uint64) bool {
+	known := len(h.events)
+	h.events = slices.DeleteFunc(h.events, func(event legacyEntry) bool {
+		switch event.kind {
+		case legacyLocal, legacyWaiting:
+			return false
+		case legacyInput:
+			if state := event.send.messageState; state.waits() || state != nil && state.state == feedbackNotSent {
+				return false
+			}
+		case legacyReply:
+			if event.reply.key == nil || event.reply.key.kind != exchangeReply {
+				return false
+			}
+		}
+		at := event.time()
+		return at > 0 && at < start
+	})
+	return len(h.events) < known
+}
 
 func (h *legacyHistory) boundary() { h.previousChecklist = false }
 

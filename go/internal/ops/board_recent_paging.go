@@ -217,16 +217,21 @@ func (r answerRead) acquireTimeline(call apiCall) *recentPage {
 	for range 20 {
 		if !r.rebuild && held != nil && len(held.entries) > 0 {
 			last := held.entries[len(held.entries)-1].id
-			if position := slices.IndexFunc(page.entries, func(entry timelineEntry) bool { return entry.id == last }); position >= 0 {
-				result := cloneTimeline(held)
-				// Immutable entry IDs align the held window; fresh metadata
-				// replaces only the same IDs.
-				for index, old := range result.entries {
-					if fresh := slices.IndexFunc(page.entries, func(entry timelineEntry) bool { return entry.id == old.id }); fresh >= 0 {
-						result.entries[index] = page.entries[fresh]
+			if slices.ContainsFunc(page.entries, func(entry timelineEntry) bool { return entry.id == last }) {
+				// Entry IDs align the two. From the first one that both hold,
+				// the page is what Core has now: a message that was on its way
+				// to the agent comes in before entries that are held already.
+				from := 0
+				for _, entry := range page.entries {
+					if from = slices.IndexFunc(held.entries, func(old timelineEntry) bool { return old.id == entry.id }); from >= 0 {
+						break
 					}
 				}
-				result.entries = append(result.entries, page.entries[position+1:]...)
+				result := cloneTimeline(held)
+				result.entries = append(result.entries[:from:from], page.entries...)
+				if from == 0 {
+					result.nextBefore = page.nextBefore
+				}
 				for id, item := range page.responses {
 					result.responses[id] = item
 				}

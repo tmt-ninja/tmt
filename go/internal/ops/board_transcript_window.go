@@ -37,6 +37,11 @@ type transcriptViewport struct {
 
 func (v *transcriptViewport) selectRow(r *renderedTranscript, row int) {
 	*v = transcriptViewport{rendered: r, row: row, rows: v.rows}
+	if start := r.paneStart; start != nil && row < *start && *start < row+v.rows && r.anchors[*start] != "" {
+		// An older page comes in between what stands above the stream and it.
+		v.key, v.delta = r.anchors[*start], row-*start
+		return
+	}
 	for i := min(row, len(r.anchors)-1); i >= 0; i-- {
 		if key := r.anchors[i]; key != "" {
 			v.key, v.delta = key, row-i

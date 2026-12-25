@@ -140,8 +140,10 @@ type renderedTranscript struct {
 	spare int
 	// ours are the viewer's messages with the agent; hidden the agents' own
 	// messages this transcript leaves out.
-	ours     []ourMessage
-	hidden   int
+	ours   []ourMessage
+	hidden int
+	// unread: an older page has messages that the board knows already.
+	unread   bool
 	feedback []feedbackSpan
 	keepable []keepableReply
 	copy     copyMap
