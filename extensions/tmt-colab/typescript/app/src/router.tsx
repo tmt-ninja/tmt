@@ -126,8 +126,7 @@ import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
 import { openFailure } from './open-failure.js';
 import { mountUrl } from './bootstrap.js';
 import { FIRST_MOUNT_PROBE_DELAY_MS, nextMountProbeDelay } from './readmit.js';
-import { classify } from './connection-state.js';
-import { AdmissionRefusedError } from './registration.js';
+import { classify, passes } from './connection-state.js';
 import { addVisibilityListener, pageHidden, removeVisibilityListener } from './page-visibility.js';
 import {
   createContext,
@@ -312,6 +311,9 @@ import {
   selectedWords,
   SelectionAnnotation,
 } from './selection-annotation.js';
+import { codeReloaded, loadBlocks, reloadForCode } from './blocks-code.js';
+import { CodeUnavailableError } from './code-unavailable.js';
+import { mountAnswers } from './mount-probe.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
@@ -738,10 +740,15 @@ type AppContext = {
 };
 const pageOpenFailureTitle = (failure: { kind: 'retry' | 'large' }) =>
   failure.kind === 'retry' ? text.openFailed : text.openTooLarge;
+/** The view that was tried again by itself last. One that fails again waits longer each time. */
+let recovered: { pathname: string; delay: number; at: number } | undefined;
+const RECOVERY_SETTLED_MS = 60_000;
 // Keep the failure card in place during the outage. Once the same mount responds, the
-// normal router loader still owns page/list verification and the resulting route.
+// normal router loader still owns page/list verification and the resulting route. Every failure
+// that passes is waited out, whichever step of the open it stopped (#8174).
 function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
-  const eligible = error instanceof AdmissionRefusedError && classify(error).recovery === 'retry';
+  const code = error instanceof CodeUnavailableError;
+  const eligible = code ? !codeReloaded() : passes(error);
   const cancel = useRef<(() => void) | undefined>(undefined);
   const [trying, setTrying] = useState(false);
 
@@ -750,16 +757,20 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
       setTrying(false);
       return;
     }
-    let endpoint: URL;
+    const again = code ? reloadForCode : retry;
+    let mount: URL;
     try {
-      endpoint = new URL('api/session', mountUrl());
+      mount = mountUrl();
     } catch {
       setTrying(false);
       return;
     }
 
     let stopped = false;
-    let delay = FIRST_MOUNT_PROBE_DELAY_MS;
+    let delay =
+      recovered?.pathname === pathname && Date.now() - recovered.at < RECOVERY_SETTLED_MS
+        ? nextMountProbeDelay(recovered.delay)
+        : FIRST_MOUNT_PROBE_DELAY_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let probe: AbortController | undefined;
     const schedule = () => {
@@ -772,24 +783,13 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
     const check = async () => {
       const attempt = new AbortController();
       probe = attempt;
-      let reachable = false;
-      try {
-        const response = await fetch(endpoint, {
-          cache: 'no-store',
-          redirect: 'error',
-          signal: AbortSignal.any([attempt.signal, AbortSignal.timeout(2_000)]),
-        });
-        reachable = response.ok || response.status === 401 || response.status === 403;
-        await response.body?.cancel();
-      } catch {
-        // A connection failure or bounded timeout is another unavailable probe.
-      } finally {
-        probe = undefined;
-      }
+      const reachable = await mountAnswers(mount, attempt.signal);
+      probe = undefined;
       if (stopped || pageHidden()) return;
       if (!attempt.signal.aborted && reachable) {
         stop();
-        retry();
+        recovered = { pathname, delay, at: Date.now() };
+        again();
         return;
       }
       if (!attempt.signal.aborted) delay = nextMountProbeDelay(delay);
@@ -815,14 +815,15 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
     addVisibilityListener(visibility);
     visibility();
     return stop;
-  }, [eligible, error, pathname, retry]);
+  }, [eligible, code, error, pathname, retry]);
 
   return {
     trying: eligible && trying,
     retry() {
       cancel.current?.();
       setTrying(false);
-      retry();
+      if (code) reloadForCode();
+      else retry();
     },
   };
 }
@@ -948,11 +949,17 @@ const root = createRootRouteWithContext<AppContext>()({
     const opening = pathname.startsWith('/pages/');
     const onList = isListPath(pathname);
     const retryRoute = useCallback(() => void router.invalidate(), [router]);
-    const recovery = useMountRecovery(onList || opening ? error : undefined, pathname, retryRoute);
+    // A short address is a page that opens too, and waits as its own address does (#8174).
+    const shortened = pathname.startsWith('/short/') && passes(error);
+    const recovery = useMountRecovery(
+      onList || opening || shortened ? error : undefined,
+      pathname,
+      retryRoute,
+    );
     const listFailure = onList && error instanceof HomeReadFailure;
     const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
     const failure =
-      error instanceof Error && (opening || error.message === text.reconnectFailed)
+      error instanceof Error && (opening || shortened || error.message === text.reconnectFailed)
         ? openFailure(error)
         : undefined;
     const accessEnded =
@@ -1374,7 +1381,18 @@ const page = createRoute({
     route.update({
       pendingMs: context.transport.keeps?.(params.pageId) ? KEPT_OPEN_MS : SLOW_OPEN_MS,
     });
+    // Beside the page, as most pages are of blocks. A page says it is Live only with its code here:
+    // a Colab that stops in between would take the page away (#8174).
+    const code = loadBlocks();
+    code.catch(() => {});
     const snapshot = await context.transport.page(params.pageId, signal);
+    if (snapshot.blocks)
+      try {
+        await code;
+      } catch (error) {
+        snapshot.binding?.close();
+        throw error;
+      }
     context.rememberPage?.(snapshot);
     return openedPage(snapshot, signal);
   },
@@ -1514,7 +1532,7 @@ function ShortPageChoice() {
 const LazyDesign = lazyRouteComponent(() => import('./design-route.js'), 'DesignRoute');
 // In the same file as the blocks it lies on (still-blocks.tsx).
 const LazyBlockLocks = lazy(() =>
-  import('./structured-page-live.js').then(({ BlockLockLayer }) => ({ default: BlockLockLayer })),
+  loadBlocks().then(({ BlockLockLayer }) => ({ default: BlockLockLayer })),
 );
 function Design() {
   return (

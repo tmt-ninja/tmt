@@ -1,13 +1,12 @@
 import { type PageFacts, PageFactsProvider } from './page-facts.js';
+import { loadBlocks } from './blocks-code.js';
 import { lazy, memo, type ComponentProps } from 'react';
 import { sameData, shallowSame, useSteady, useSteadyHandlers } from './steady.js';
 import type { LiveStructuredPage } from './structured-page-live.js';
 
-// Structured pages (#6005) load their block parts and editor only when one opens.
+// The page's route waits for the same code before it shows the page (router.tsx).
 const LazyStructuredPage = lazy(() =>
-  import('./structured-page-live.js').then(({ LiveStructuredPage }) => ({
-    default: LiveStructuredPage,
-  })),
+  loadBlocks().then(({ LiveStructuredPage }) => ({ default: LiveStructuredPage })),
 );
 type BlocksProps = ComponentProps<typeof LiveStructuredPage>;
 

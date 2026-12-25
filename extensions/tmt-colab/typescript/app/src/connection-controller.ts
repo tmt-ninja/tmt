@@ -120,9 +120,8 @@ export class ConnectionController<Page = unknown> {
   }
 
   /**
-   * One reconnect loop at a time, for as long as the page's failure stays recoverable. A series
-   * that gives up ends the connection with the failure it stopped on: with no button left,
-   * nothing else would ever leave `reconnecting`.
+   * One reconnect loop at a time, for as long as the page's failure stays recoverable. With no
+   * button left, nothing else would ever leave `reconnecting`.
    */
   #loop(): void {
     const binding = this.options.binding();

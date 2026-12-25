@@ -58,6 +58,8 @@ export type FoldCommand =
    * non-empty when there is, so a conflict is an answer, never a rejected command. A key
    * holding the byte-identical value is already present, not a conflict. */
   | { type: 'own-conflict'; writer: string; update: Uint8Array }
+  /** One update that writes `records`; commits nothing. Empty when a key already holds a different
+   * value: that refuses this write alone and keeps the decoder. */
   | {
       type: 'prepare-own';
       writer: string;

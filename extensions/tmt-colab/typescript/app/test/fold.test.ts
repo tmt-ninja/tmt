@@ -973,7 +973,9 @@ it('opens a writer with retired proposal records and retains them when a new com
       writer,
       records: [{ root: 'threads', key: oldKey, value: { ...thread, threadId: retiredId } }],
     });
-    expect(overwrite.error).toBeDefined();
+    // Refused with an empty answer: nothing is written, and the decoder goes on.
+    expect(overwrite.error).toBeUndefined();
+    expect(overwrite.update).toHaveLength(0);
     source.destroy();
   } finally {
     doc.destroy();

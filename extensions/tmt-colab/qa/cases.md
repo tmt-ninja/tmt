@@ -1031,15 +1031,20 @@ IDs are never reused. A removed case leaves a gap.
      leave a Chat draft. On the other, open a comment and type in it without sending.
   2. Upgrade Colab with `tmt upgrade` while both pages stay open. Type on during the upgrade.
   3. Wait until `tmt colab ls` names no difference between the installed and the running release.
+  4. With three pages open, type in one and restart `tmt colab serve` ten times, a minute apart.
+     Before every second restart open one more page and restart while it still opens.
 - **Expected:** Colab moves to the new release by itself within about ten seconds. Neither page shows
   "Preview stopped" or needs a reload, and both show every letter that was typed, once. The Chat
-  draft and the open comment are kept.
+  draft and the open comment are kept. In step 4 every page says "Reconnecting…" or that it tries
+  again, and is Live within a minute after Colab is back, without a click.
 - **Reproduce:** On a version without the fix, type in a page for 45 seconds, then restart
   `tmt colab serve`. The page ends with "Preview stopped". With little typing it does not happen.
 - **Verify:** 3 upgrades out of 3 as expected.
 - **Automated by:** "a page with many changes stays open over a restart and keeps every typed text"
-  in `acceptance/connection-reconnect.spec.ts`. It restarts the serve and does not upgrade it.
-- **Origin:** #8716
+  in `acceptance/connection-reconnect.spec.ts`. It restarts the serve and does not upgrade it. "a page
+  whose code is missing when Colab stops…" in `acceptance/structured-page-editing.spec.ts` has the page
+  that still opens.
+- **Origin:** #8716, #8174
 
 ### QA-088 A new Colab with the Remote before it, and the other way round
 

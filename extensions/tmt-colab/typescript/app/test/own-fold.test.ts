@@ -207,13 +207,13 @@ it('prepares immutable own records without publishing until the durable append i
     own: [{ writer: a, update: prepared.update }],
   });
   expect(admitted.own[a].messages[`${a}:1`]).toEqual(value);
-  await expect(
-    run({
-      type: 'prepare-own',
-      writer: a,
-      records: [{ root: 'messages', key: `${a}:1`, value: { ...value, state: 'accepted' } }],
-    }),
-  ).rejects.toThrow();
+  // A held key refuses the write with an empty answer; the document and the decoder stay (#8174).
+  const held = await run({
+    type: 'prepare-own',
+    writer: a,
+    records: [{ root: 'messages', key: `${a}:1`, value: { ...value, state: 'accepted' } }],
+  });
+  expect(held.update).toHaveLength(0);
   expect((await run({ type: 'apply', updates: [] })).own).toEqual(admitted.own);
 });
 
@@ -263,13 +263,12 @@ it('an edit request is one own update within the cap, and the fold admits and re
   });
   await run({ type: 'apply', updates: [], own: [{ writer: b, update: kept.update }] });
   const other = expand(corpus.cases[2].record);
-  await expect(
-    run({
-      type: 'prepare-own',
-      writer: b,
-      records: [{ root: first.root, key: first.key, value: other as never }],
-    }),
-  ).rejects.toThrow();
+  const held = await run({
+    type: 'prepare-own',
+    writer: b,
+    records: [{ root: first.root, key: first.key, value: other as never }],
+  });
+  expect(held.update).toHaveLength(0);
   // Nor can a later update of that writer's stream replace or remove it.
   for (const replace of [true, false]) {
     const doc = new Y.Doc();
@@ -310,13 +309,12 @@ it('thread creation prepares one atomic typed batch; malformed and conflicting c
   });
   expect(Object.keys(committed.own[fixture.thread.senderDevice].threads)).toHaveLength(1);
   expect(Object.keys(committed.own[fixture.thread.senderDevice].messages)).toHaveLength(1);
-  await expect(
-    run({
-      type: 'prepare-own',
-      writer: fixture.thread.senderDevice,
-      records: [records[0], { ...records[1], value: { ...records[1].value, body: 'conflicting' } }],
-    }),
-  ).rejects.toThrow();
+  const held = await run({
+    type: 'prepare-own',
+    writer: fixture.thread.senderDevice,
+    records: [records[0], { ...records[1], value: { ...records[1].value, body: 'conflicting' } }],
+  });
+  expect(held.update).toHaveLength(0);
   await expect(
     run({
       type: 'prepare-own',

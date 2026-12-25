@@ -87,15 +87,17 @@ export const CONNECTION_CODES: Readonly<Record<string, Classification>> = {
   GAP: generic,
   CONFLICT: generic,
   REMOTE_INPUT_INVALID: generic,
-  REMOTE_RATE_LIMITED: generic,
   REMOTE_REPLAY: generic,
   REMOTE_INTENT_CONFLICT: generic,
-  REMOTE_STATE_UNAVAILABLE: generic,
-  REMOTE_CORE_UNAVAILABLE: generic,
+  // These pass by themselves, and come with a restart or an upgrade: the page waits (#8174).
+  REMOTE_RATE_LIMITED: recover('retry'),
+  REMOTE_STATE_UNAVAILABLE: recover('retry'),
+  REMOTE_CORE_UNAVAILABLE: recover('retry'),
 };
 
-/** HTTP statuses with which the door's mount reports that the extension behind it is not serving. */
-const UNREACHABLE_STATUSES: readonly number[] = [404, 502, 503, 504];
+/** HTTP statuses that pass: the door's mount reports that the extension behind it is not serving, or
+ * that it was asked too often (429). */
+const PASSING_STATUSES: readonly number[] = [404, 429, 502, 503, 504];
 
 /** The decision for each reason Remote gives when a fresh open fails (R2). */
 const REOPEN_REASONS: Readonly<Record<ReopenFailedError['reason'], Classification>> = {
@@ -111,6 +113,16 @@ const REOPEN_REASONS: Readonly<Record<ReopenFailedError['reason'], Classificatio
   // card; a capacity reason without one is unverifiable and ends as a plain failure.
   capacity: generic,
 };
+
+/** Whether a failure of a fresh open or read passes by itself, as while Colab or Remote stops and
+ * starts (#8174): no answer, none in time, or a refusal that says so. */
+export function passes(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (error instanceof DOMException && error.name === 'TimeoutError') return true;
+  if (!(error instanceof Error)) return false;
+  const { recovery } = classify(error);
+  return recovery === 'retry' || recovery === 'resync';
+}
 
 /** The single decision for a live-path failure; callers never read raw messages. */
 export function classify(error: Error): Classification {
@@ -129,7 +141,8 @@ export function classify(error: Error): Classification {
     if (named?.recovery === 'none' && named.cause !== 'generic') return named;
     // The mount answering for an extension that is not there (restarting or upgrading) says
     // nothing about the device, so it waits in the silent transport loop.
-    if (!named && UNREACHABLE_STATUSES.includes(error.status)) return recover('retry');
+    if (named?.recovery === 'retry' || (!named && PASSING_STATUSES.includes(error.status)))
+      return recover('retry');
     // A stale or unclassified HTTP admission uses the existing finite reopen owner.
     return recover('reopen');
   }

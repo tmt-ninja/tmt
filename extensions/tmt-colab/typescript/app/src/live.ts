@@ -38,7 +38,7 @@ import { ownerBlockDraftStore, type BlockDraftStore } from './block-drafts.js';
 import { LiveAsk, pageAsks } from './live-ask.js';
 import { attachment, digest, encodeBinary, requireValue, text as bytesOf } from '@tmt/colab-client';
 import type { Bootstrap, PageInfo } from './bootstrap.js';
-import { AdmissionRefusedError, ReopenFailedError, type Registration } from './registration.js';
+import { ReopenFailedError, type Registration } from './registration.js';
 import type {
   BlocksOutcome,
   MetadataRevisionScope,
@@ -49,7 +49,7 @@ import type {
   WorkOutcome,
 } from './transport.js';
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
-import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
+import { classify, passes, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
 import { shareView } from './share-view.js';
 import type { KeptPage, KeptPages, LastKnown, ShownPart } from './kept-pages.js';
@@ -135,6 +135,12 @@ interface LiveOpen {
 /** How long a lost connection waits for Remote to say why. Remote can take up to 40 s to answer, and
  * until then the page still reads as live although nothing reaches it (#8174). */
 const DIAGNOSIS_MS = 5_000;
+
+/** A failure that passes waits for the page's silent retry. Any other refusal of a fresh open ends the
+ * page with its typed reason. */
+function waitsWhenPassing(error: unknown): never {
+  throw passes(error) ? new RecoveryRequiredError(error as Error) : error;
+}
 
 /** Mounted update-only page binding. A fresh reconnect reconstructs from seq 1;
  * unsupported history is a blocking failure rather than a partial projection. */
@@ -827,17 +833,9 @@ export class Live implements PageBinding {
     try {
       if (open.replaceSession) {
         if (!this.sessionOwner) throw new Error('Session replacement unavailable');
-        const session = await this.sessionOwner.reconnect(open.registration).catch((error) => {
-          // A network failure, or a refusal that may pass, waits for the page's silent retry;
-          // any other refusal of the fresh open ends the page with its typed reason.
-          if (
-            error instanceof TypeError ||
-            ((error instanceof ReopenFailedError || error instanceof AdmissionRefusedError) &&
-              classify(error).recovery === 'retry')
-          )
-            throw new RecoveryRequiredError(error);
-          throw error;
-        });
+        const session = await this.sessionOwner
+          .reconnect(open.registration)
+          .catch(waitsWhenPassing);
         requireValue(this.#owns(open));
         this.registration = open.registration = session.registration;
         open.remote = session.remote;
@@ -847,7 +845,7 @@ export class Live implements PageBinding {
       // descriptor against the signed log before publishing it to this binding.
       const sharing =
         refreshSharing && this.sessionOwner?.refreshSharing
-          ? await this.sessionOwner.refreshSharing(open.registration)
+          ? await this.sessionOwner.refreshSharing(open.registration).catch(waitsWhenPassing)
           : this.page.sharing;
       requireValue(this.#owns(open));
       const admission = async () => {
@@ -1397,10 +1395,17 @@ export class Live implements PageBinding {
       .then(async () => {
         if (this.#closed) return false;
         this.#current = this.#startOpen(true);
-        const open = this.#opening!;
+        let open = this.#opening!;
         try {
           await this.#current;
           await this.#views;
+          // The new line can drop before its page is read. It is opened again by itself, so this
+          // attempt goes on with that one instead of leaving it behind (#8174).
+          while (this.#opening && this.#opening !== open && this.#error === stopped) {
+            open = this.#opening;
+            await this.#current;
+            await this.#views;
+          }
           if (!this.#owns(open) || this.#error !== stopped) return false;
           // #block retired the old writer. Its existing lock/staging owner keeps
           // exact pending envelopes; replacement itself submits nothing.

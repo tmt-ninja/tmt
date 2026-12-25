@@ -584,6 +584,7 @@ export class Writer {
         }),
       );
     });
+    if (prepared.update.length === 0) throw new OwnRecordConflict();
     try {
       // A refusal here is before anything is sealed, stored or sent.
       fits?.(prepared.update.length);

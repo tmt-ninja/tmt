@@ -18,8 +18,9 @@ export function backoffMs(index: number, jitter: () => number = Math.random): nu
 
 /**
  * One reconnect attempt's outcome for a page whose failure state lives with the caller: a
- * successful reconnect clears it, and a failed or rejected one keeps the series going only while
- * the page's current failure is still recoverable (a rejection leaves the failure unchanged).
+ * successful reconnect clears it, and a failed or rejected one keeps the series going for as long as
+ * the page's current failure is recoverable. An attempt that tells no new failure is no reason to
+ * end a page: a stopped Colab comes back (#8174).
  */
 export function reconnectAttempt(page: {
   reconnect(): Promise<boolean>;
@@ -36,11 +37,9 @@ export function reconnectAttempt(page: {
         return 'connected';
       }
     } catch {
-      return page.recoverable(page.failure()) ? 'retry' : 'ended';
+      // As a failed one: only the page's failure says whether to go on.
     }
-    // A fresh interruption is still recoverable; no new failure, or a terminal one, ends it.
-    const failure = page.failure();
-    return failure !== interrupted && page.recoverable(failure) ? 'retry' : 'ended';
+    return page.recoverable(page.failure()) ? 'retry' : 'ended';
   };
 }
 
