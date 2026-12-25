@@ -78,10 +78,13 @@ IDs are never reused. A removed case leaves a gap.
   2. Send a photo of about 3 MB with a few words. Read the line under the message.
   3. Close the browser while the line says that the photo uploads. Open the page and Chat again.
   4. Send the photo again. Wait until the line says "Photo saved", then close and open again.
+  5. Send another photo and cut the connection while it uploads. Press Retry when the connection is
+     back.
 - **Expected:** The message stands in Chat at once, and the line under it says "Uploading photo…" with
   a percent. A computer's browser asks before it leaves; a phone's may not. In step 3 the words are
   back with "Not sent. The photo was not saved: attach it again." In step 4 the line changes and
-  nothing moves, and the photo is there after opening again.
+  nothing moves, and the photo is there after opening again. In step 5 the message says "Not sent.",
+  and after Retry the percent goes on from where it stopped.
 - **Automated by:** `acceptance/owner-phone.spec.ts` and `e2e/chat-upload.spec.ts` (#9337).
 
 ### QA-003 See an image from Chat on a second device

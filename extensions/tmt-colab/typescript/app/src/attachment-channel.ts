@@ -32,6 +32,39 @@ const readCodeReason = (code: string): ReadFailure =>
 
 const POLICY_BYTES = 2048;
 export const ATTACHMENT_CHUNK_BYTES = 32 * 1024;
+/** The chunks of one object on their way at once (#9339). */
+const CHUNKS_AT_ONCE = 5;
+/** An answer within this lets one more go; one later than the second sends them singly again. */
+const QUICK_MS = 1_500;
+const SLOW_MS = 5_000;
+/**
+ * Asks for the chunks `from` to `to` several at once and takes each answer in its turn; the first
+ * failure ends it. It starts with one: a line that is slow by its width gains nothing from more, and
+ * each would wait for the ones before it within its own bound.
+ */
+export async function inTurn<T>(
+  from: number,
+  to: number,
+  ask: (index: number) => Promise<T>,
+  take: (answer: Promise<T>, index: number) => Promise<void>,
+): Promise<void> {
+  const sent: { at: number; answer: Promise<T> }[] = [];
+  let next = from;
+  let room = 1;
+  for (let index = from; index < to; index++) {
+    for (; next < to && sent.length < room; next++) {
+      const answer = ask(next);
+      // Taken in its turn; after an earlier one failed nobody takes it.
+      answer.catch(() => {});
+      sent.push({ at: performance.now(), answer });
+    }
+    const { at, answer } = sent.shift()!;
+    await take(answer, index);
+    const took = performance.now() - at;
+    if (took < QUICK_MS) room = Math.min(room + 1, CHUNKS_AT_ONCE);
+    else if (took > SLOW_MS) room = 1;
+  }
+}
 function bounded(value: unknown): Uint8Array {
   const bytes = text(JSON.stringify(value));
   requireValue(bytes.length <= POLICY_BYTES);
@@ -183,9 +216,8 @@ export function objectOutcome(
     exactKeys(
       error,
       error.code === 'capacity'
-        ? 'usage' in error
-          ? ['code', 'limit', 'usage']
-          : ['code', 'limit']
+        ? // An earlier serve names no limit for its own bound on unfinished uploads.
+          ['code', 'limit', 'usage'].filter((key) => key === 'code' || key in error)
         : ['code'],
     );
     if ('usage' in error) {
@@ -219,7 +251,7 @@ export function objectOutcome(
         requireValue(usage.state === 'unknown');
       }
     }
-    if (error.code === 'capacity')
+    if ('limit' in error)
       requireValue(
         [
           'namespace-bytes',
@@ -554,17 +586,27 @@ export class AttachmentObjectChannel {
         const length = Number(decimal(descriptor.payloadBytes));
         requireValue(length > 0 && length <= attachment.ATTACHMENT_PAYLOAD_BYTES);
         const bytes = new Uint8Array(length);
-        for (let offset = 0; offset < length;) {
-          requireValue(performance.now() < deadline);
-          const count = Math.min(ATTACHMENT_CHUNK_BYTES, length - offset),
-            outcome = await this.call(request(offset, count), deadline);
-          if ('error' in outcome) throw new AttachmentReadError(readCodeReason(outcome.error.code));
-          const ok = outcome.ok;
-          exactKeys(ok, ['result', 'offset', 'totalBytes', 'bytes']);
-          requireValue(ok.result === 'read' && ok.offset === offset && ok.totalBytes === length);
-          bytes.set(binary(ok.bytes, count, count), offset);
-          offset += count;
-        }
+        const start = (index: number) => index * ATTACHMENT_CHUNK_BYTES;
+        const size = (index: number) => Math.min(ATTACHMENT_CHUNK_BYTES, length - start(index));
+        await inTurn(
+          0,
+          Math.ceil(length / ATTACHMENT_CHUNK_BYTES),
+          async (index) => {
+            requireValue(performance.now() < deadline);
+            return this.call(request(start(index), size(index)), deadline);
+          },
+          async (answer, index) => {
+            const outcome = await answer;
+            if ('error' in outcome)
+              throw new AttachmentReadError(readCodeReason(outcome.error.code));
+            const ok = outcome.ok;
+            exactKeys(ok, ['result', 'offset', 'totalBytes', 'bytes']);
+            requireValue(
+              ok.result === 'read' && ok.offset === start(index) && ok.totalBytes === length,
+            );
+            bytes.set(binary(ok.bytes, size(index), size(index)), start(index));
+          },
+        );
         requireValue(
           performance.now() < deadline && hex(await digest(bytes)) === descriptor.payloadSha256,
         );

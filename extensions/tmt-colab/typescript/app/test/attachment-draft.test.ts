@@ -440,6 +440,41 @@ it('ignores a file read completing after disposal or publication replaces its me
   }
 });
 
+it('an explicit second try goes on with what was cut off and sends the refused again (#9339)', async () => {
+  const line = { current: undefined as object | undefined };
+  const lost = original();
+  let n = 0;
+  const { value } = binding({
+    upload: vi.fn(async (input, _target, progress) => {
+      progress(1, 2);
+      if (++n === 1) throw new AttachmentUploadError({ kind: 'unknown', original: lost });
+      return { original: original(), filename: input.filename, size: input.bytes.length };
+    }),
+    resume: vi.fn(async (original, input, progress) => {
+      expect(line.current).toBeDefined();
+      progress(3, 4);
+      return { original, filename: input.filename, size: input.size };
+    }),
+    settle: vi.fn(async () => void (line.current = {})),
+    line: () => line.current,
+  });
+  const draft = new AttachmentDraft(() => value);
+  await draft.add([file('a', 30), file('b', 10)]);
+  expect((await draft.prepare()).ok).toBe(false);
+  // Without it nothing changes: this is what a Retry did before.
+  expect(await draft.prepare()).toEqual({ ok: false, why: 'unknown' });
+  expect(draft.uploaded).toBe(37);
+  const percents: number[] = [];
+  draft.subscribe(() => percents.push(draft.uploaded));
+  await draft.again(5_000);
+  // The percent goes on from where the cut left it.
+  expect(percents[0]).toBe(37);
+  expect(percents).toEqual([...percents].sort((a, b) => a - b));
+  expect(await draft.prepare()).toMatchObject({ ok: true });
+  expect(value.resume).toHaveBeenCalledOnce();
+  expect(value.upload).toHaveBeenCalledTimes(2);
+});
+
 it('tells how much is stored, and never sends without the files when its composer goes away', async () => {
   let finish = () => {};
   const held = new Promise<void>((resolve) => (finish = resolve));

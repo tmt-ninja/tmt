@@ -132,7 +132,7 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 	reply := func(result object) error {
 		return p.send(f.scope, "object-result", object{"requestId": f.RequestID, "result": result})
 	}
-	fail := func(code string) error { return reply(object{"error": object{"code": code}}) }
+	fail := func(code string) error { return reply(object{"error": refusedObject(code)}) }
 	m := &p.objects
 	if m.origin == "" {
 		return fail("no-object-channel")
@@ -174,6 +174,10 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 	var tag struct{ Method string }
 	if json.Unmarshal(f.Request, &tag) == nil && (tag.Method == "history" || tag.Method == "historynext" || tag.Method == "historycancel") {
 		result, err := p.historyRequest(ctx, f.scope, f.Request)
+		if errors.Is(err, objectchannel.ErrFull) {
+			// One history at a time, and only so much of it: no upload is in the way.
+			return reply(object{"error": object{"code": "capacity", "limit": "requests"}})
+		}
 		if err != nil {
 			return replyOutcome(reply, fail, nil, err)
 		}
@@ -187,6 +191,15 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 	}
 	ok, err := m.peer.UploadRequest(ctx, f.Request)
 	return replyOutcome(reply, fail, ok, err)
+}
+
+// refusedObject is an error the browser reads. A capacity error names its
+// limit: past the history, only a peer's unfinished uploads run into one.
+func refusedObject(code string) object {
+	if code == "capacity" {
+		return object{"code": code, "limit": "active-intents"}
+	}
+	return object{"code": code}
 }
 
 // replyOutcome answers one object request's outcome or its refusal code.
@@ -256,7 +269,7 @@ func (p *peer) mintEach(ctx context.Context, f frame, selectors []json.RawMessag
 			case errors.Is(err, objectchannel.ErrStale):
 				code = "conflict"
 			}
-			item["result"] = object{"error": object{"code": code}}
+			item["result"] = object{"error": refusedObject(code)}
 		}
 		if err := p.send(f.scope, "object-result", item); err != nil {
 			return err

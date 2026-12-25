@@ -25,7 +25,9 @@ const json = (world: AcceptanceWorld, binary: string, ...args: string[]) =>
 async function network(world: AcceptanceWorld, target: string) {
   const [host, port] = target.split(':') as [string, string];
   const sockets = new Set<net.Socket>();
-  const state = { silent: false };
+  const state = { silent: false, left: Infinity };
+  let fell = () => {};
+  const fellSilent = new Promise<void>((resolve) => (fell = resolve));
   const server = net.createServer((client) => {
     const machine = net.connect(Number(port), host);
     for (const [from, to] of [
@@ -35,6 +37,10 @@ async function network(world: AcceptanceWorld, target: string) {
       sockets.add(from);
       from.on('data', (data) => {
         if (!state.silent) to.write(data);
+        if (from !== client || (state.left -= data.length) > 0) return;
+        state.left = Infinity;
+        state.silent = true;
+        fell();
       });
       from.on('error', () => {});
       from.on('close', () => {
@@ -56,6 +62,9 @@ async function network(world: AcceptanceWorld, target: string) {
   return {
     address,
     goSilent: () => void (state.silent = true),
+    /** Goes silent by itself once the phone has sent so many bytes more. */
+    silentAfter: (bytes: number) => void (state.left = bytes),
+    fellSilent,
     comeBack() {
       state.silent = false;
       close();
@@ -484,6 +493,55 @@ test('a refused file or a machine that went silent does not leave the phone with
   );
 });
 
+/** A picture that no compression makes small. */
+async function noisyPhoto(context: BrowserContext, width: number, height: number) {
+  const drawing = await context.newPage();
+  const base64 = await drawing.evaluate(
+    ([width, height]) => {
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [width!, height!];
+      const draw = canvas.getContext('2d')!;
+      const dots = draw.createImageData(width!, height!);
+      let noise = 123456789;
+      for (let at = 0; at < dots.data.length; at++) {
+        noise ^= noise << 13;
+        noise ^= noise >>> 17;
+        noise ^= noise << 5;
+        dots.data[at] = at % 4 === 3 ? 255 : noise & 255;
+      }
+      draw.putImageData(dots, 0, 0);
+      return canvas.toDataURL('image/png').split(',')[1]!;
+    },
+    [width, height],
+  );
+  await drawing.close();
+  return Buffer.from(base64, 'base64');
+}
+
+async function openChat(context: BrowserContext, path: string) {
+  const page = await context.newPage();
+  await page.goto(`${ORIGIN}${path}`);
+  await expect(page.locator('[data-block-id]').first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: /^Chat/ }).tap();
+  return { page, chat: page.getByTestId('chat-panel') };
+}
+async function sendPhoto(
+  { page, chat }: Awaited<ReturnType<typeof openChat>>,
+  photo: Buffer,
+  words: string,
+) {
+  const chooser = page.waitForEvent('filechooser');
+  await chat.getByRole('button', { name: 'Attach files' }).tap();
+  await (await chooser).setFiles({ name: 'coast.png', mimeType: 'image/png', buffer: photo });
+  await expect(chat.getByTestId('attachment-chip')).toHaveCount(1);
+  await chat.getByRole('combobox', { name: 'Message', exact: true }).tap();
+  await page.keyboard.insertText(words);
+  await chat
+    .getByRole('button', { name: /^(Send|Comment)$/ })
+    .last()
+    .tap();
+}
+
 test('a photo that was cut off on its way is said to be not saved, and one that arrived stays', async () => {
   await withWorld(
     async (world) => {
@@ -491,44 +549,10 @@ test('a photo that was cut off on its way is said to be not saved, and one that 
       const paired = await pair(world, context);
       await expect(pill(paired)).toContainText('desk', { timeout: 30_000 });
       await paired.close();
-      const drawing = await context.newPage();
-      const photo = Buffer.from(
-        await drawing.evaluate(() => {
-          const canvas = document.createElement('canvas');
-          [canvas.width, canvas.height] = [400, 300];
-          const draw = canvas.getContext('2d')!;
-          const dots = draw.createImageData(400, 300);
-          for (let at = 0; at < dots.data.length; at++)
-            dots.data[at] = at % 4 === 3 ? 255 : (at * 7919) % 251;
-          draw.putImageData(dots, 0, 0);
-          return canvas.toDataURL('image/png').split(',')[1]!;
-        }),
-        'base64',
-      );
-      await drawing.close();
-      const open = async () => {
-        const page = await context.newPage();
-        await page.goto(`${ORIGIN}${path}`);
-        await expect(page.locator('[data-block-id]').first()).toBeVisible({ timeout: 30_000 });
-        await page.getByRole('button', { name: /^Chat/ }).tap();
-        return { page, chat: page.getByTestId('chat-panel') };
-      };
-      const post = async ({ page, chat }: Awaited<ReturnType<typeof open>>, words: string) => {
-        const chooser = page.waitForEvent('filechooser');
-        await chat.getByRole('button', { name: 'Attach files' }).tap();
-        await (await chooser).setFiles({ name: 'coast.png', mimeType: 'image/png', buffer: photo });
-        await expect(chat.getByTestId('attachment-chip')).toHaveCount(1);
-        await chat.getByRole('combobox', { name: 'Message', exact: true }).tap();
-        await page.keyboard.insertText(words);
-        await chat
-          .getByRole('button', { name: /^(Send|Comment)$/ })
-          .last()
-          .tap();
-      };
-
-      const first = await open();
+      const photo = await noisyPhoto(context, 400, 300);
+      const first = await openChat(context, path);
       between.goSilent();
-      await post(first, 'Cut off.');
+      await sendPhoto(first, photo, 'Cut off.');
       await expect(first.chat.getByTestId('upload-line')).toContainText('Uploading photo…');
       await expect(first.chat.getByTestId('comment-echo')).toContainText('Cut off.');
       // The browser asks before it leaves; a phone that closes it anyway asks nobody.
@@ -540,17 +564,17 @@ test('a photo that was cut off on its way is said to be not saved, and one that 
       await first.page.close();
       between.comeBack();
 
-      const second = await open();
+      const second = await openChat(context, path);
       const kept = second.chat.getByTestId('saved-draft');
       await expect(kept).toContainText('Cut off.');
       await expect(kept).toContainText('Not sent. The photo was not saved: attach it again.');
-      await post(second, 'Arrived.');
+      await sendPhoto(second, photo, 'Arrived.');
       await expect(second.chat.getByTestId('upload-line')).toHaveText('Photo saved', {
         timeout: 30_000,
       });
       await second.page.close();
 
-      const third = await open();
+      const third = await openChat(context, path);
       const image = third.chat.getByTestId('comment-entry').locator('img');
       await expect
         .poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), {
@@ -558,6 +582,56 @@ test('a photo that was cut off on its way is said to be not saved, and one that 
         })
         .toBe(400);
       await expect(third.chat.getByTestId('comment-entry')).toHaveCount(1);
+    },
+    undefined,
+    { networkColab: true },
+  );
+});
+
+test('a photo whose line breaks in the middle goes on from there with Retry', async () => {
+  await withWorld(
+    async (world) => {
+      const { context, between, path } = await phone(world);
+      const paired = await pair(world, context);
+      await expect(pill(paired)).toContainText('desk', { timeout: 30_000 });
+      await paired.close();
+      const photo = await noisyPhoto(context, 800, 800);
+      const here = await openChat(context, path);
+      const line = here.chat.getByTestId('upload-line');
+      const percent = async () => Number(/(\d+)%/.exec((await line.textContent()) ?? '')?.[1]);
+      // More than half of the photo passes, then nothing does.
+      between.silentAfter(photo.length * 0.6);
+      await sendPhoto(here, photo, 'By train.');
+      await expect.poll(percent, { timeout: 30_000 }).toBeGreaterThan(20);
+      const reached = await between.fellSilent.then(percent);
+      between.comeBack();
+      const failed = here.chat.locator('.comment-echo-failure');
+      await expect(failed).toContainText('Not sent.', { timeout: 30_000 });
+      const seen = here.page.evaluate(
+        () =>
+          new Promise<number>((resolve) => {
+            const look = () => {
+              const said = document.querySelector('[data-testid="upload-line"]')?.textContent ?? '';
+              const now = Number(/(\d+)%/.exec(said)?.[1] ?? 0);
+              if (said) resolve(now);
+              else requestAnimationFrame(look);
+            };
+            look();
+          }),
+      );
+      await here.chat.getByRole('button', { name: 'Retry' }).tap();
+      // What was stored is not sent again.
+      expect(await seen).toBeGreaterThanOrEqual(reached);
+      await expect(line).toHaveText('Photo saved', { timeout: 30_000 });
+      await here.page.close();
+      const { chat } = await openChat(context, path);
+      const image = chat.getByTestId('comment-entry').locator('img');
+      await expect
+        .poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), {
+          timeout: 30_000,
+        })
+        .toBe(800);
+      await expect(chat.getByTestId('comment-entry')).toHaveCount(1);
     },
     undefined,
     { networkColab: true },

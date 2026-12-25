@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -212,6 +213,18 @@ func TestDocumentRequestsDoNotWaitForAnObjectRequest(t *testing.T) {
 	for n := range objectQueue {
 		f.ack(t, c)
 		answered(t, c, 200+n, "no-object-channel")
+	}
+}
+
+// The browser takes a capacity error only with its limit; without one it
+// closed the connection, and every upload on it.
+func TestAPeerWithTooManyUnfinishedUploadsNamesTheLimit(t *testing.T) {
+	var got object
+	reply := func(result object) error { got = result; return nil }
+	fail := func(code string) error { return reply(object{"error": refusedObject(code)}) }
+	must(t, replyOutcome(reply, fail, nil, objectchannel.ErrFull))
+	if want := (object{"error": object{"code": "capacity", "limit": "active-intents"}}); !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
 	}
 }
 

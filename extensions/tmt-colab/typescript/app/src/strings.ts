@@ -707,6 +707,7 @@ export const text = {
     'no-object-channel': 'Storage is not ready yet. Try again.',
     denied: 'Not allowed on this page.',
     capacity: 'Storage is full.',
+    unfinished: 'Too many uploads are not finished. Reload the page and attach it again.',
     invalid: 'Could not be stored.',
     conflict: 'Could not be stored.',
   },
