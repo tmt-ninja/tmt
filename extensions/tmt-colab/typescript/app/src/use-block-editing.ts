@@ -439,8 +439,12 @@ export interface Editing {
   /** The text the editor showed when `text` was made; absent when the editor opens on `text`. Keys
    * it takes before it draws `text` merge onto it from here (#6221). */
   from?: string;
-  /** The latest of both, when the editor draws; absent where it merges its keys itself (`from`). */
-  draw?(): Shown | undefined;
+  /** Somebody else's text, or an answer: the caret stays where the person sees it, not at `caret`
+   * (#9285). */
+  follows?: boolean;
+  /** The latest of both, when the editor draws, from what it shows until now; absent where it merges
+   * its keys itself (`from`). */
+  draw?(seen?: { readonly text: string; readonly caret: number }): Shown | undefined;
 }
 
 /** A batch the serve refused: what the status line says, and whether it may be sent again. It may
@@ -949,8 +953,8 @@ export function useBlockEditing(
   const drawOf = useCallback(
     (current: BlockTextSync) =>
       current.ordered
-        ? () => {
-            const shown = current.draw(caret.current);
+        ? (seen?: { readonly text: string; readonly caret: number }) => {
+            const shown = current.draw(caret.current, seen);
             if (shown) caret.current = shown.caret;
             return shown;
           }
@@ -987,7 +991,9 @@ export function useBlockEditing(
   }, []);
   const restRef = useRef<(current: BlockTextSync) => void>(() => {});
   // `flush` and `show` call each other; `flush` reaches `show` through a ref, so both stay stable.
-  const showRef = useRef<(current: BlockTextSync, shown: Shown) => void>(() => {});
+  const showRef = useRef<(current: BlockTextSync, shown: Shown, follows?: boolean) => void>(
+    () => {},
+  );
   /** Send `ops`, with `current`'s text op among them, and show its settle in the editor. Resolves
    * `true` once the page shows the batch and `false` when the serve refused it for good; it never
    * rejects. A refusal goes to the status line with Retry (#6220), unless `report` is off: typing
@@ -1068,12 +1074,12 @@ export function useBlockEditing(
             typeof at === 'number' ? at : undefined,
           );
           if (current.left) restRef.current(current);
-          else showRef.current(current, shown);
+          else showRef.current(current, shown, true);
         },
         (error: unknown) => {
           if (!current) return;
           const shown = current.settled(false, caret.current);
-          if (!current.left) return showRef.current(current, shown);
+          if (!current.left) return showRef.current(current, shown, true);
           if (current.breaking) return;
           drawRest(current);
           // No editor holds the text any more, so the status line offers it.
@@ -1206,7 +1212,7 @@ export function useBlockEditing(
     } while (sync.current?.pending || lastBatch.current !== last);
   }, [flush]);
   const show = useCallback(
-    (current: BlockTextSync, shown: Shown) => {
+    (current: BlockTextSync, shown: Shown, follows = false) => {
       if (sync.current !== current) return;
       caret.current = shown.caret;
       const next: Editing = {
@@ -1216,6 +1222,7 @@ export function useBlockEditing(
         caret: shown.caret,
         version: ++version.current,
         from: shown.from,
+        follows,
         draw: drawOf(current),
       };
       // An agent that writes elsewhere on the page leaves the editor alone (#9184).
@@ -1415,7 +1422,7 @@ export function useBlockEditing(
       return;
     }
     if (arriving.current === current.id) arriving.current = undefined;
-    show(current, current.remote(text, caret.current, seq));
+    show(current, current.remote(text, caret.current, seq), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageTree, restoringEditor]);
 
