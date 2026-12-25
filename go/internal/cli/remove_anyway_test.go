@@ -35,12 +35,6 @@ func TestDeleteAnyway(t *testing.T) {
 	server := tmuxtest.Start(t)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
-	short, err := os.MkdirTemp("/tmp", "a-") // The socket of an extra terminal needs a short path.
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(short) })
-	t.Setenv("TMPDIR", short)
 	root, store := bindingCommandWorld(t)
 	for key, value := range map[string]string{"HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir(), flavor.EnvHome: root.Dir, "TMUX": "", "TMUX_PANE": ""} {
 		t.Setenv(key, value)

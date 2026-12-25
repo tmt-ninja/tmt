@@ -30,7 +30,6 @@ func (w *restartWorld) clearly(pane string) string {
 
 // Claude finds a conversation only from the folder it began in (#9055).
 func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
-	t.Setenv("TMPDIR", "/tmp")
 	bin := t.TempDir()
 	tmt := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
@@ -39,7 +38,7 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 	run := func(name string, body func(t *testing.T, w *restartWorld, home string)) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			world, err := os.MkdirTemp("/tmp", "tmt-rf-")
+			world, err := os.MkdirTemp("", "tmt-rf-")
 			if err != nil {
 				t.Fatal(err)
 			}

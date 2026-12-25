@@ -521,7 +521,7 @@ func TestARecordThatServeWouldNotTakeIsNone(t *testing.T) {
 func TestARestartFromAnotherFolderKeepsADirectCertificate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	root, err := os.MkdirTemp("/tmp", "direct-")
+	root, err := os.MkdirTemp("", "direct-")
 	if err != nil {
 		t.Fatal(err)
 	}
