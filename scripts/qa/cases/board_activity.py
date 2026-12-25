@@ -3,6 +3,7 @@ import json, os, re, signal, sys
 from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, Failed, NotTested, main, until
+from first_start import hosted  # Beside this file.
 
 
 def roster(w):
@@ -71,6 +72,8 @@ def flow(w):
 
 
 def usage(w):
+    if not hosted():
+        raise NotTested('it runs `tmt setup`, which writes settings of a provider: only on a hosted CI runner')
     # The Providers panel on Agents replaced the separate Rankings page.
     w.must('setup', 'claude', '--usage', '--yes')
     view = roster(w)

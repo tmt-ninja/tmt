@@ -69,7 +69,7 @@
     },
     {
       "name": "usage",
-      "what": "Compare the live provider panel on two boards",
+      "what": "Compare the live provider panel on two boards (hosted runner only: it runs `tmt setup`)",
       "runs": 3
     },
     {

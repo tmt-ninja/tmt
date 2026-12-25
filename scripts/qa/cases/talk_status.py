@@ -2,6 +2,7 @@
 import json, os, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, Failed, NotTested, Terminal, main, until
+from first_start import hosted  # Beside this file.
 
 ANSWER = '答えは二番 🌸'
 
@@ -109,6 +110,8 @@ def retry(w):
 
 
 def live(w, away=False):
+    if not hosted():
+        raise NotTested('it runs `tmt setup`, which writes settings of a provider: only on a hosted CI runner')
     for provider in ('claude', 'codex'):
         w.must('setup', provider, '--no-usage', '--yes')
         w.member(provider + '-qa', provider)

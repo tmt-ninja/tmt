@@ -75,7 +75,7 @@
     {
       "name": "live",
       "runs": 3,
-      "what": "Talk to both providers",
+      "what": "Talk to both providers (hosted runner only: it runs `tmt setup`)",
       "open": [
         9169
       ]
@@ -83,7 +83,7 @@
     {
       "name": "away",
       "runs": 3,
-      "what": "Switch to Activity before the answer and return to Agents",
+      "what": "Switch to Activity before the answer and return to Agents (hosted runner only: it runs `tmt setup`)",
       "open": [
         9169
       ]
