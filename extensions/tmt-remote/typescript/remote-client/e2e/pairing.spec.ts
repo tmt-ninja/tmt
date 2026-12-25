@@ -3631,7 +3631,7 @@ test('settings shared presentation keeps unavailable initialization read-only', 
   const page = await context.newPage();
   await gotoSettings(page);
   await expect(page.locator('#access')).toHaveText(
-    "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.",
+    "Remote may have stopped, or its reply couldn't be verified. Whether this browser is still paired could not be checked.",
   );
   await expect(page.locator('#remote-list [data-role]').first()).toHaveText('Role unknown');
   await expect(page.locator('#opening')).toBeDisabled();

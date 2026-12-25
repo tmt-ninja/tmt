@@ -136,7 +136,7 @@ for (const code of [
       } else if (['REMOTE_CLOSED', 'REMOTE_GRANT_CHANGED', 'REMOTE_SERVE_STOPPED'].includes(code)) {
         assert.equal(
           nodes.get('access')!.textContent,
-          "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.",
+          "Remote may have stopped, or its reply couldn't be verified. Whether this browser is still paired could not be checked.",
         );
         assert.equal(nodes.get('access-announcement')!.textContent, 'Access unconfirmed');
       } else {

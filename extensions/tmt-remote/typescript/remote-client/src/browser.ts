@@ -13,6 +13,7 @@ import {
   ReopenSessionError,
   type ReopenSessionOptions,
   pairingRecovery,
+  UNCHECKED,
 } from './session-reopen.js';
 export { ReopenSessionError } from './session-reopen.js';
 export type {
@@ -450,12 +451,7 @@ export async function landingPage(
             ? 'This pairing was removed or has expired. To use Remote here, run tmt remote pair on the machine.'
             : "This page's connection ended. Try again. Your pairing is unchanged.",
       ],
-      unconfirmed: [
-        '',
-        "Can't reach Remote",
-        "Couldn't confirm the connection",
-        "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.",
-      ],
+      unconfirmed: ['', "Can't reach Remote", "Couldn't confirm the connection", UNCHECKED],
       unreadable: [
         '',
         'Pairing unreadable',
@@ -1013,7 +1009,7 @@ async function ceremony(
     status,
     'waiting',
     secret
-      ? 'Compare these four words with the ones on the computer that sent the invitation. Confirm there only if they match.'
+      ? 'On the computer, run tmt remote members confirm with the invite ID and these four words.'
       : 'Waiting for confirmation in your terminal. Compare these words and confirm only if they match.',
   );
   const result = await pair({

@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import net from 'node:net';
+import { join } from 'node:path';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { freePort, run } from './harness/ask.js';
 import { startDoor } from './harness/browser.js';
@@ -78,6 +80,22 @@ async function phone(world: AcceptanceWorld) {
   const made = json(world, colab, ...page) as { pageId: string; path: string };
   const insert = ['block', 'insert', made.pageId, '--type', 'paragraph', '--text', 'We leave.'];
   const block = (json(world, colab, ...insert) as { blockIds: string[] }).blockIds[0]!;
+  const drawPicture = async (from: BrowserContext) => {
+    const drawing = await from.newPage();
+    await drawing.setContent('<body style="background:#cfe3d6;font:40px sans-serif">The coast');
+    const file = join(world.workspace, 'coast.png');
+    fs.writeFileSync(
+      file,
+      await drawing.screenshot({ clip: { x: 0, y: 0, width: 200, height: 160 } }),
+    );
+    await drawing.close();
+    const { attachment } = json(world, colab, 'attachment', 'attach', made.pageId, file) as {
+      attachment: { attachmentId: string };
+    };
+    const images = [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'The coast' }];
+    const props = ['--type', 'image', '--props', JSON.stringify({ images })];
+    json(world, colab, 'block', 'insert', made.pageId, ...props);
+  };
   const stored = () =>
     (json(world, colab, 'block', 'get', made.pageId, block) as { block: { base: string } }).block
       .base;
@@ -94,7 +112,7 @@ async function phone(world: AcceptanceWorld) {
     isMobile: true,
     hasTouch: true,
   });
-  return { context, between, path: made.path, block, stored };
+  return { context, between, path: made.path, block, stored, drawPicture };
 }
 
 /** Pair as the owner does it: the four words are compared on the machine. */
@@ -109,7 +127,7 @@ async function pair(world: AcceptanceWorld, context: BrowserContext): Promise<Pa
   await page.goto(invite.url);
   await page.getByRole('button', { name: 'Pair', exact: true }).tap();
   await expect(page.locator('#words')).toHaveText(/^\S+ \S+ \S+ \S+$/);
-  await expect(page.locator('#status')).toContainText('Compare these four words');
+  await expect(page.locator('#status')).toContainText('tmt remote members confirm');
   const words = (await page.locator('#words').innerText()).split(' ');
   await expect
     .poll(
@@ -325,7 +343,8 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
 test('a refused file or a machine that went silent does not leave the phone with a broken page', async () => {
   await withWorld(
     async (world) => {
-      const { context, between, path, block, stored } = await phone(world);
+      const { context, between, path, block, stored, drawPicture } = await phone(world);
+      await drawPicture(context);
       const paired = await pair(world, context);
       await expect(pill(paired)).toContainText('desk', { timeout: 30_000 });
 
@@ -422,7 +441,17 @@ test('a refused file or a machine that went silent does not leave the phone with
       await page.goto(`${ORIGIN}${path}`);
       await expect(text).toContainText('We leave.', { timeout: 30_000 });
 
-      // Nothing closes the connection of a computer that sleeps: the page says it by itself.
+      // Nothing closes the connection of a computer that sleeps: the page says it by itself, and
+      // its picture stays as it was.
+      const picture = page.getByRole('img', { name: 'The coast' });
+      const drawn = () =>
+        picture.evaluate((image: HTMLImageElement) => {
+          const { x, y, width, height } = image.getBoundingClientRect();
+          return { whole: image.complete && image.naturalWidth, box: [x, y, width, height] };
+        });
+      await expect(picture).toBeVisible({ timeout: 30_000 });
+      await expect.poll(async () => (await drawn()).whole).toBe(200);
+      const seen = await drawn();
       between.goSilent();
       const sign = page.locator('.colab-topbar-phone-title');
       await expect(sign).toHaveText('Reconnecting…', { timeout: 45_000 });
@@ -440,8 +469,10 @@ test('a refused file or a machine that went silent does not leave the phone with
       expect(
         await sign.locator('> span').evaluate((word) => word.scrollWidth - word.clientWidth),
       ).toBe(0);
+      expect(await drawn()).toEqual(seen);
       between.comeBack();
       await expect(sign).toHaveCount(0, { timeout: 45_000 });
+      expect(await drawn()).toEqual(seen);
       await expect(dot).toHaveCSS('background-color', await colour('--tmt-ui-color-working'));
       await text.tap();
       await text.locator('[contenteditable="true"]').press(textEnd);

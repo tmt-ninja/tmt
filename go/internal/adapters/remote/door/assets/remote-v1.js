@@ -9867,11 +9867,13 @@ async function boundedAdmission(attempt, signal, clock = runtime) {
 	active(signal);
 	throw new ReopenSessionError(ambiguous ? "unconfirmed" : last.reason, "budget-exhausted");
 }
+/** No answer, or one that could not be verified, says nothing about the pairing. */
+var UNCHECKED = "Remote may have stopped, or its reply couldn't be verified. Whether this browser is still paired could not be checked.";
 /** What a person is told when the machine did not let this browser in for now. */
 function pairingRecovery(error) {
 	if (error instanceof ReopenSessionError && error.detail === "pairing-unavailable") return "Your saved pairing could not be read. Check browser storage and try again.";
 	if (error instanceof ReopenSessionError && error.reason === "capacity") return "This browser has reached your machine's connection limit. Close another tab, or change the limit on your machine. Your pairing is unchanged.";
-	return "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.";
+	return UNCHECKED;
 }
 //#endregion
 //#region src/pairing-notice.ts
@@ -12998,7 +13000,7 @@ async function landingPage(lifetime, registry, connected, sharedSession) {
 				"",
 				"Can't reach Remote",
 				"Couldn't confirm the connection",
-				"Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged."
+				UNCHECKED
 			],
 			unreadable: [
 				"",
@@ -13428,7 +13430,7 @@ async function ceremony({ descriptor, code, secret }, name, status, signal) {
 	const comparison = element("comparison");
 	comparison.hidden = false;
 	if (document.activeElement === status) comparison.focus({ preventScroll: true });
-	showState(status, "waiting", secret ? "Compare these four words with the ones on the computer that sent the invitation. Confirm there only if they match." : "Waiting for confirmation in your terminal. Compare these words and confirm only if they match.");
+	showState(status, "waiting", secret ? "On the computer, run tmt remote members confirm with the invite ID and these four words." : "Waiting for confirmation in your terminal. Compare these words and confirm only if they match.");
 	const result = await pair({
 		descriptor,
 		code,

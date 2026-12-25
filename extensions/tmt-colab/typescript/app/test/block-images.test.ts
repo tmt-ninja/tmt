@@ -192,6 +192,51 @@ it('retries only the transient image and revokes cached originals on access loss
   }
 });
 
+it('keeps an image in sight while the connection is replaced, and drops it with the access', async () => {
+  let scope = 'one';
+  const file = descriptor(1);
+  let answer!: (bytes: Uint8Array) => void;
+  const open = vi
+    .fn()
+    .mockImplementationOnce(async () => raster.slice())
+    .mockImplementation(() => new Promise<Uint8Array>((resolve) => (answer = resolve)));
+  const binding = { open, scope: () => scope } as unknown as AttachmentBinding;
+  const blobs = async () => true;
+  const first = new BlockImageSession(binding, scope, blobs);
+  const watching = { priority: () => 0, changed: vi.fn() };
+  first.watch(file, watching);
+  await vi.waitFor(() => expect(first.result(file)).toHaveProperty('url'));
+  const shown = first.result(file) as { url: string };
+
+  // Away: the image stays, and nothing is read.
+  scope = 'closed';
+  expect(first.result(file)).toEqual(shown);
+  first.watch(descriptor(2), watching);
+  await Promise.resolve();
+  expect(open).toHaveBeenCalledOnce();
+
+  // Back under another admission: the image stays until the new read settled.
+  scope = 'two';
+  const second = new BlockImageSession(binding, scope, blobs, first);
+  first.close();
+  second.watch(file, watching);
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+  expect(second.result(file)).toEqual(shown);
+  expect((await fetch(shown.url)).ok).toBe(true);
+  answer(raster.slice());
+  await vi.waitFor(() => expect(second.result(file)).not.toEqual(shown));
+  await expect(fetch(shown.url)).rejects.toThrow();
+
+  const last = second.result(file) as { url: string };
+  scope = 'blocked';
+  expect(second.result(file)).toBeUndefined();
+  const none = new BlockImageSession(binding, scope, blobs, second);
+  expect(none.result(file)).toBeUndefined();
+  second.close();
+  none.close();
+  await expect(fetch(last.url)).rejects.toThrow();
+});
+
 it('keeps an authorized full raster in the session cache when the shell blocks blob images', async () => {
   let bytes: Uint8Array | undefined;
   const open = vi.fn(async () => (bytes = raster.slice()));

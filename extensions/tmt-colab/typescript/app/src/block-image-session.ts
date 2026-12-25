@@ -38,12 +38,31 @@ export class BlockImageSession {
   private scheduled = false;
   private preparing = false;
   private closed = false;
+  /** Images read before the connection was replaced, each shown until its new read settled. */
+  private readonly kept = new Map<string, { key: string; url: string }>();
 
   constructor(
     private readonly binding: AttachmentBinding,
     private readonly scope: string | undefined,
     private readonly blobImages = supportsRasterBlob,
-  ) {}
+    before?: BlockImageSession,
+  ) {
+    if (!before?.holds(binding)) return;
+    for (const [id, image] of before.kept) this.kept.set(id, image);
+    before.kept.clear();
+    for (const [id, entry] of before.entries)
+      if (entry.result && 'url' in entry.result) {
+        this.release(id);
+        this.kept.set(id, { key: entry.key, url: entry.result.url });
+        entry.result = undefined;
+      }
+  }
+
+  /** Whether what was read may still be shown: also while the connection is away, never after
+   * the access ended. */
+  holds(binding: AttachmentBinding | undefined): boolean {
+    return !this.closed && this.binding === binding && binding.scope?.() !== 'blocked';
+  }
 
   matches(binding: AttachmentBinding | undefined, scope: string | undefined): boolean {
     return !this.closed && this.binding === binding && this.scope === scope;
@@ -60,11 +79,24 @@ export class BlockImageSession {
     for (const entry of this.entries.values()) {
       if (listed.get(entry.descriptor.attachmentId) !== entry.key) this.drop(entry);
     }
+    for (const [id, image] of this.kept) if (listed.get(id) !== image.key) this.release(id);
   }
 
   close(): void {
     this.closed = true;
     for (const entry of this.entries.values()) this.drop(entry);
+    for (const id of this.kept.keys()) this.release(id);
+  }
+
+  /** Read on after the connection came back unchanged. */
+  resume(): void {
+    this.schedule();
+  }
+
+  private release(id: string): void {
+    const url = this.kept.get(id)?.url;
+    if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+    this.kept.delete(id);
   }
 
   private drop(entry: Entry): void {
@@ -76,9 +108,13 @@ export class BlockImageSession {
   }
 
   result(descriptor: Descriptor): ImageDisplay | undefined {
-    if (!this.standing()) return;
+    if (!this.holds(this.binding)) return;
+    const key = identity(descriptor);
     const entry = this.entries.get(descriptor.attachmentId);
-    if (entry?.key === identity(descriptor)) return entry.result;
+    const kept = this.kept.get(descriptor.attachmentId);
+    const shown = kept?.key === key ? { url: kept.url } : undefined;
+    if (entry?.key === key) return entry.result ?? shown;
+    if (shown) return shown;
     if (!(RASTER_TYPES as readonly string[]).includes(descriptor.mediaType)) {
       return { reason: 'unsupported' };
     }
@@ -91,7 +127,7 @@ export class BlockImageSession {
   }
 
   watch(descriptor: Descriptor, listener: Listener): () => void {
-    if (!this.standing()) return () => {};
+    if (!this.holds(this.binding)) return () => {};
     const key = identity(descriptor);
     let entry = this.entries.get(descriptor.attachmentId);
     if (entry && entry.key !== key) {
@@ -99,7 +135,8 @@ export class BlockImageSession {
       entry = undefined;
     }
     if (!entry) {
-      if (this.result(descriptor)) return () => {};
+      const known = this.result(descriptor);
+      if (known && 'reason' in known) return () => {};
       const chargedBytes = Number(descriptor.plaintextBytes);
       entry = { descriptor, key, chargedBytes, attempts: 0, listeners: new Set() };
       this.entries.set(descriptor.attachmentId, entry);
@@ -132,10 +169,7 @@ export class BlockImageSession {
     // Defer until all blocks from this commit have registered their viewport positions.
     queueMicrotask(async () => {
       this.scheduled = false;
-      if (!this.standing()) {
-        this.close();
-        return;
-      }
+      if (!this.standing()) return this.rest();
       const waiting = [...this.entries.values()]
         .filter(
           (entry) => !entry.result && !entry.running && !entry.backoff && entry.listeners.size,
@@ -157,11 +191,16 @@ export class BlockImageSession {
           this.preparing = false;
         }
       }
-      if (!this.standing()) return this.close();
+      if (!this.standing()) return this.rest();
       const now = waiting.filter(({ entry }) => this.current(entry) && entry.listeners.size);
       for (const { entry } of now.slice(0, PARALLEL_IMAGES - this.active)) void this.read(entry);
       if (now.length < waiting.length && this.active < PARALLEL_IMAGES) this.schedule();
     });
+  }
+
+  /** Without a standing connection nothing is read; without the access nothing is kept either. */
+  private rest(): void {
+    if (!this.holds(this.binding)) this.close();
   }
 
   private current(entry: Entry): boolean {
@@ -205,7 +244,10 @@ export class BlockImageSession {
       bytes?.fill(0);
       entry.running = false;
       this.active--;
-      if (this.current(entry) && entry.result) this.notify(entry);
+      if (this.current(entry) && entry.result) {
+        this.release(descriptor.attachmentId);
+        this.notify(entry);
+      }
       this.schedule();
     }
   }

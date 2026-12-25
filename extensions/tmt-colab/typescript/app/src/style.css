@@ -3451,7 +3451,7 @@ p.question-history,
 }
 
 /* A view that comes back on another machine shows only its bare frame until the machine answered
-   (machine-watch.ts). Nothing moves, and focus and scroll stay where they were. */
+   (machine-cover.ts names the same parts, which are inert meanwhile). Nothing moves. */
 html[data-machine-asked]
   :is(
     body > :not(.tmt-ui-shell),
