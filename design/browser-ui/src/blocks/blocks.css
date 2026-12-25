@@ -830,6 +830,14 @@ a.tmt-block-mention:focus-visible {
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
+/* A question's first line ends in buttons (Edit, and the one that folds it). They stand beside the
+   narrow handle, whose two buttons are 46px wide with their padding, and never under it (#9335). */
+:where(.tmt-block-doc[data-narrow]) .tmt-block-question-eyebrow {
+  padding-inline-end: calc(
+    var(--tmt-block-handle-end, 0px) + 46px + var(--tmt-ui-rule-width) + var(--tmt-ui-space-xs) -
+      var(--tmt-ui-space-m)
+  );
+}
 
 /* Phone: the container, not the viewport, decides. */
 @container tmt-block-doc (max-width: 480px) {
@@ -849,6 +857,12 @@ a.tmt-block-mention:focus-visible {
     border-radius: var(--tmt-ui-radius-card);
     background: var(--tmt-ui-surface-sheet);
     box-shadow: var(--tmt-ui-shadow-overlay);
+  }
+  .tmt-block-question-eyebrow {
+    padding-inline-end: calc(
+      var(--tmt-block-handle-end, 0px) + 46px + var(--tmt-ui-rule-width) + var(--tmt-ui-space-xs) -
+        var(--tmt-ui-space-m)
+    );
   }
   .tmt-block-todo {
     grid-template-columns: 20px minmax(0, 1fr);

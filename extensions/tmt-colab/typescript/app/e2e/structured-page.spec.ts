@@ -7954,6 +7954,58 @@ for (const kind of ['single', 'multiple', 'short'] as const) {
   });
 }
 
+// #9335: on a phone the handle lay over the button that folds a question, so a tap never folded it.
+for (const width of [390, 360])
+  test(`a question's first line stands clear of the block handle, and a tap folds it ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'spec');
+    const card = host.locator('[data-block-id="' + QUESTION + '"]');
+    const fold = card.locator('.tmt-block-question-fold');
+    const handle = card.locator('.tmt-block-handle');
+    await card.scrollIntoViewIfNeeded();
+    /** The button's place on its card. */
+    const place = () =>
+      fold.evaluate((node) => {
+        const own = node.getBoundingClientRect();
+        const block = node.closest('[data-block-id]')!.getBoundingClientRect();
+        return [own.x - block.x, own.y - block.y, own.width, own.height].map(Math.round);
+      });
+    await page.mouse.move(0, 0);
+    await expect(handle).toHaveCount(0);
+    const rest = await place();
+    const clear = async (what: string) => {
+      const [line, over, title] = await Promise.all([
+        fold.boundingBox(),
+        handle.boundingBox(),
+        card.locator('.tmt-block-question-heading').boundingBox(),
+      ]);
+      expect(line!.x + line!.width, `${what}: ends before the handle`).toBeLessThanOrEqual(over!.x);
+      expect(title!.y, `${what}: the title is under the line`).toBeGreaterThanOrEqual(
+        line!.y + line!.height,
+      );
+      expect(await place(), `${what}: the button keeps its place`).toEqual(rest);
+    };
+    const touch = await page.context().newCDPSession(page);
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    for (const open of [false, true, false, true]) {
+      const box = (await fold.boundingBox())!;
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(fold).toHaveAttribute('aria-expanded', String(open));
+      await expect(handle).toBeVisible();
+      await clear(open ? 'open' : 'folded');
+    }
+    await card.locator('.tmt-block-question-heading').evaluate((node) => {
+      node.textContent = 'Which of these blocks should be built first, and why that one? '.repeat(
+        3,
+      );
+    });
+    await clear('a long title');
+  });
+
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
     test(`discuss a choice as a comment, then explicitly adopt it and send the answer ${width} ${theme}`, async ({
