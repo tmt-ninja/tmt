@@ -16,13 +16,6 @@ import (
 // Version is the only Wrangler that is run. Another one is a change to review.
 const Version = "4.177.0"
 
-// Wrangler reads who it acts for from these two. A login of Wrangler opens the
-// whole account, so it is not used in their place.
-const (
-	TokenVariable   = "CLOUDFLARE_API_TOKEN"
-	AccountVariable = "CLOUDFLARE_ACCOUNT_ID"
-)
-
 var (
 	// ErrNode reports a computer without Node, or with one that is too old.
 	ErrNode = errors.New("Node 22.19 or later with npx is not here")
@@ -113,7 +106,8 @@ func (w Wrangler) Check(ctx context.Context, dir string, s Site, secrets map[str
 // Reaches reports whether there is a token, and whether it finds the Worker. It
 // is a person who makes the Worker: nothing here can take another one's place.
 func (w Wrangler) Reaches(ctx context.Context, dir string, s Site) error {
-	if os.Getenv(TokenVariable) == "" || os.Getenv(AccountVariable) == "" {
+	// A login of Wrangler opens the whole account, so it does not take their place.
+	if os.Getenv("CLOUDFLARE_API_TOKEN") == "" || os.Getenv("CLOUDFLARE_ACCOUNT_ID") == "" {
 		return ErrToken
 	}
 	_, err := w.Run(ctx, dir, "deployments", "list", "--name", s.Worker(), "--json")
