@@ -100,6 +100,33 @@ func TestSnapshotOpensInAHostWithoutLayoutsAndOnlyOnce(t *testing.T) {
 	}
 }
 
+// A pane whose command is held back opens as a plain shell, and says so.
+func TestAHeldCommandIsNotReportedAsStarted(t *testing.T) {
+	for name, test := range map[string]struct {
+		hold func(source *Source)
+		want string
+	}{
+		"not one that starts again": {func(source *Source) { source.Refuse = func([]string) string { return "only extensions start again" } },
+			"needs you (only extensions start again)"},
+		"its folder is gone": {func(source *Source) { source.Document.Snapshot.Panes[0].Cwd += "/gone" }, "is missing; recreate it, then run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source, _ := openFixture(t)
+			test.hold(&source)
+			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+			host := &fakeOpenHost{panes: map[string]bool{}}
+			result, err := source.Open(t.Context(), root, "fake", host, "/opt/tmt", nil)
+			if err != nil || len(result.Panes) != 3 || !strings.HasSuffix(host.calls[2], "|true") {
+				t.Fatalf("open = %+v, %v after %q", result, err, host.calls)
+			}
+			pane := result.Panes[2]
+			if pane.Status != "needs_you" || !strings.Contains(pane.Message, test.want) || pane.Native == nil || !result.Partial() {
+				t.Fatalf("only a shell opened, and the report says %+v", pane)
+			}
+		})
+	}
+}
+
 func TestOpeningStopsWhenTheHostStopsAnswering(t *testing.T) {
 	source, _ := openFixture(t)
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
