@@ -81,8 +81,7 @@ func startMemberProcess(ctx context.Context, root home.Root, id string, size pty
 
 func (m *memberProcess) startChild(slave *os.File, path, argv0 string, args []string) error {
 	child := &exec.Cmd{Path: path, Args: append([]string{argv0}, args...), Dir: m.dir, Env: m.env}
-	sys.CommandOnPTY(child, slave)
-	if err := child.Start(); err != nil {
+	if err := sys.StartOnPTY(child, slave); err != nil {
 		return err
 	}
 	owned := &memberChild{pid: child.Process.Pid, exited: make(chan struct{}), signals: make(chan memberSignal)}

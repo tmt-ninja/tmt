@@ -4,7 +4,9 @@ package sys
 
 import (
 	"bufio"
+	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,6 +48,30 @@ func TestPTYChildUsesControllingTerminalAndNewSize(t *testing.T) {
 	}
 	if err := command.Wait(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A member started from a background job, where the shell ignores Ctrl-C.
+func TestATerminalsKeysWorkWhateverItsStarterIgnores(t *testing.T) {
+	for name, key := range map[string]syscall.Signal{"INT": syscall.SIGINT, "QUIT": syscall.SIGQUIT, "HUP": syscall.SIGHUP} {
+		signal.Ignore(key)
+		t.Cleanup(func() { signal.Reset(key) })
+		master, slave, err := OpenPTY(80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		command := exec.CommandContext(t.Context(), "/bin/sh", "-c", "ulimit -c 0; kill -"+name+" $$; exit 7")
+		if err := StartOnPTY(command, slave); err != nil {
+			t.Fatal(err)
+		}
+		_ = command.Wait()
+		_, _ = slave.Close(), master.Close()
+		if status, ok := command.ProcessState.Sys().(syscall.WaitStatus); !ok || !status.Signaled() || status.Signal() != key {
+			t.Errorf("%s in the terminal: %v", name, command.ProcessState)
+		}
+		if err := syscall.Kill(os.Getpid(), key); err != nil {
+			t.Fatal(err) // the starter still ignores it
+		}
 	}
 }
 

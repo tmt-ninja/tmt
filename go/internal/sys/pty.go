@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -77,4 +78,20 @@ func ReadAvailablePTY(terminal *os.File, buffer []byte) (int, error) {
 func CommandOnPTY(command *exec.Cmd, slave *os.File) {
 	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+}
+
+// StartOnPTY starts the command as the first process of a new terminal. A
+// program inherits the signals that its parent ignores, and a shell ignores
+// Ctrl-C for what it runs in the background. A terminal started from there
+// must not pass that on, or its keys would stop nothing, for as long as it lives.
+func StartOnPTY(command *exec.Cmd, slave *os.File) error {
+	CommandOnPTY(command, slave)
+	for _, key := range []os.Signal{unix.SIGINT, unix.SIGQUIT, unix.SIGHUP, unix.SIGTSTP, unix.SIGTTIN, unix.SIGTTOU} {
+		if signal.Ignored(key) {
+			// A caught signal gets its default action in the new process.
+			signal.Notify(make(chan os.Signal, 1), key)
+			defer signal.Ignore(key)
+		}
+	}
+	return command.Start()
 }
