@@ -1839,6 +1839,10 @@ a.tmt-block-mention:focus-visible {
   top: auto;
   bottom: calc(100% - var(--tmt-ui-space-m));
 }
+:where(.tmt-block-doc[data-narrow]) .tmt-block[data-kind='code'] > .tmt-block-handle {
+  top: auto;
+  bottom: calc(100% - 2px);
+}
 
 
 @container tmt-block-doc (max-width: 480px) {
@@ -1862,6 +1866,10 @@ a.tmt-block-mention:focus-visible {
   .tmt-block[data-kind='question'] > .tmt-block-handle {
     top: auto;
     bottom: calc(100% - var(--tmt-ui-space-m));
+  }
+  .tmt-block[data-kind='code'] > .tmt-block-handle {
+    top: auto;
+    bottom: calc(100% - 2px);
   }
   .tmt-block-todo {
     grid-template-columns: 20px minmax(0, 1fr);

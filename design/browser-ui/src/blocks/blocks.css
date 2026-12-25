@@ -830,11 +830,15 @@ a.tmt-block-mention:focus-visible {
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
-/* A question's first line ends in its own buttons: the narrow handle lies across the card's top
-   edge, above them (#9335). */
+/* The first line of a question, and of code, ends in its own buttons: the narrow handle lies
+   across the block's top edge, above them (#9335). */
 :where(.tmt-block-doc[data-narrow]) .tmt-block[data-kind='question'] > .tmt-block-handle {
   top: auto;
   bottom: calc(100% - var(--tmt-ui-space-m));
+}
+:where(.tmt-block-doc[data-narrow]) .tmt-block[data-kind='code'] > .tmt-block-handle {
+  top: auto;
+  bottom: calc(100% - 2px);
 }
 
 /* Phone: the container, not the viewport, decides. */
@@ -859,6 +863,10 @@ a.tmt-block-mention:focus-visible {
   .tmt-block[data-kind='question'] > .tmt-block-handle {
     top: auto;
     bottom: calc(100% - var(--tmt-ui-space-m));
+  }
+  .tmt-block[data-kind='code'] > .tmt-block-handle {
+    top: auto;
+    bottom: calc(100% - 2px);
   }
   .tmt-block-todo {
     grid-template-columns: 20px minmax(0, 1fr);
