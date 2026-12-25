@@ -1579,10 +1579,18 @@ IDs are never reused. A removed case leaves a gap.
      at once type 70 keys, 30 ms apart: letters, and now and then Enter, Home and End.
   2. After about 30 keys let an agent delete the block that has the caret (`tmt colab block delete`).
   3. When all is stored, reload. Repeat with 0 and 150 ms, and with other keys.
+  4. Repeat, and cut the connection twice for a moment while you type: with no agent, with the agent of
+     step 2, and with an agent that deletes only blocks you are not in.
+  5. Type a sentence into a block while an agent deletes it. Reload at once and press "Keep as a new block".
 - **Expected:** Each letter that was typed in a line stands on the page, or in the deleted block
-  (`tmt colab block ls --all`), or is offered back. The lines typed after the deleted one never leave the page.
+  (`tmt colab block ls --all`), or is offered back, and none stands twice. A letter typed while no line
+  has the caret counts as lost. The lines typed after the deleted one never leave the page. When the agent
+  deletes only other blocks, every letter stands on the page. In step 5 the page offers
+  every word, before and after the reload, and keeps each once.
 - **Reproduce:** On a version without the fix, the letters right after an Enter near the delete are gone.
-- **Verify:** 15 orders of keys, and no letter lost in any.
+- **Verify:** 15 orders of keys for each kind of step 4, and no letter lost or doubled in any. Run it for each
+  version that changes typing.
 - **Automated by:** "a line typed after an Enter stays when somebody deletes the line above it" in
-  `e2e/block-keys-order.spec.ts`. The random keys are run by hand.
+  `e2e/block-keys-order.spec.ts`. The random keys are `stress/typing-storm.spec.ts`, run by hand on the
+  published version.
 - **Origin:** #9376
