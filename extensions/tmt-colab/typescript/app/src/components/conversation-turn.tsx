@@ -54,7 +54,7 @@ export function ConversationTurn({
     if (clock.at !== at) setClock({ at, now: Date.now() });
   }, [at, clock.at]);
   const now = clock.now;
-  const dateTime = new Date(at).toISOString();
+  const dateTime = new Date(Math.min(at, now)).toISOString();
   const time = compactRelativeTime(at, now);
   // Chat draws each turn as the shared chat bubble (#7026); the person's own turns carry their
   // name for assistive technology only, as the bubble's side already says who wrote them.

@@ -27,6 +27,8 @@ import {
   anchorContext,
   discussionKey,
   nextSequence,
+  chatTime,
+  isChatThread,
   readThreads,
   validateDiscussionRecord,
   validateRef,
@@ -245,9 +247,9 @@ export class ThreadStore implements ThreadBinding {
       | Omit<ThreadNotificationRecord, 'at'>
     )[],
     prefix: readonly OwnRecord[] = [],
+    at = String(Date.now()),
   ) {
     requireValue(this.options.available());
-    const at = String(Date.now());
     const values = records.map((record) => ({ ...record, at }));
     const entries = values.map((value) => {
       const root = value.kind === 'thread' ? ('threads' as const) : ('messages' as const);
@@ -257,6 +259,9 @@ export class ThreadStore implements ThreadBinding {
     });
     await this.options.publish([...prefix, ...entries]);
     return values;
+  }
+  #chatTime(c: Connection) {
+    return String(chatTime(this.#views(c), Date.now()));
   }
   async #exclusive(action: (connection: Connection) => Promise<void>) {
     const { spaceId, pageId, epoch } = this.options;
@@ -342,7 +347,7 @@ export class ThreadStore implements ThreadBinding {
         }
       const view = this.#thread(c, ref);
       revision = view.revision;
-      await this.#say(view, body, messageId, attach, undefined, undefined, fromPage);
+      await this.#say(c, view, body, messageId, attach, undefined, undefined, fromPage);
     });
     return {
       thread: ref,
@@ -422,10 +427,12 @@ export class ThreadStore implements ThreadBinding {
         },
       ],
       attached.records,
+      threadId === this.deviceId ? this.#chatTime(c) : undefined,
     );
   }
   /** One more message in a thread that stands; runs under the discussion lock. */
   async #say(
+    c: Connection,
     view: ThreadView,
     body: string,
     messageId: string,
@@ -458,6 +465,7 @@ export class ThreadStore implements ThreadBinding {
         },
       ],
       attached.records,
+      isChatThread(view) ? this.#chatTime(c) : undefined,
     );
   }
   async reply(
@@ -476,7 +484,7 @@ export class ThreadStore implements ThreadBinding {
       const view = this.#thread(c, ref);
       revision = view.revision;
       requireValue(expectedRevision === undefined || revision === expectedRevision);
-      await this.#say(view, body, messageId, attach, questionId, expectedFormDigest, fromPage);
+      await this.#say(c, view, body, messageId, attach, questionId, expectedFormDigest, fromPage);
     });
     return {
       thread: ref,

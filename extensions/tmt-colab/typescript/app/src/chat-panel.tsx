@@ -27,6 +27,7 @@ import { MessageEchoContext } from './message-echo.js';
 import { SendIdentityLine } from './send-identity-line.js';
 import {
   isChatThread,
+  sentAt,
   type CommentView,
   type FromPage,
   type ThreadView,
@@ -40,6 +41,21 @@ export const CHAT_TURN_BATCH = 50;
 
 /** A Chat turn's identity in history order, as its row's React key. */
 const turnKey = (comment: CommentView) => `${comment.ref.writer}:${comment.messageId}`;
+
+/** Every device's turns as one conversation, by their time (#9369). A device's own turns keep their
+ * order whatever its clock says, and turns of one moment stay in the order of their threads. */
+export function chatRows(chats: readonly ThreadView[]) {
+  return chats
+    .flatMap((thread) => {
+      let at = 0;
+      return thread.comments.map((comment) => ({
+        thread,
+        comment,
+        at: (at = Math.max(at, sentAt(comment))),
+      }));
+    })
+    .sort((left, right) => left.at - right.at);
+}
 
 /** Chat that comes with a page leaves the focus where the reader is, as on the tab just chosen
  * (#8815). Chat the reader opens already has the focus in its panel. */
@@ -209,10 +225,11 @@ function ChatContents({
   const today = new Date().toDateString();
   // Opening mounts the newest turns; older ones mount in batches as the reader scrolls up, and stay
   // (gui-smooth). Every turn's ID still counts, so a batch is never taken for new messages.
-  const turns = useMemo(
-    () => chats.flatMap((thread) => thread.comments.filter((c) => !held(c)).map(turnKey)),
+  const rows = useMemo(
+    () => chatRows(chats).filter(({ comment }) => !held(comment)),
     [chats, held],
   );
+  const turns = useMemo(() => rows.map(({ comment }) => turnKey(comment)), [rows]);
   // The window's top is a turn, not a count from the end: arrivals add below it, so a drawn turn is
   // never unmounted while the Chat is open (#7489). It is set when the Chat first has turns, and only
   // a scroll to the top moves it; a top that leaves the list falls back to the newest batch.
@@ -295,7 +312,9 @@ function ChatContents({
       ));
     let previousDay: string | undefined;
     const dayHeading = (at: string | number) => {
-      const date = new Date(Number(at));
+      // A message may carry another device's clock; its day is never one that has not come yet.
+      const [sent, now] = [new Date(Number(at)), new Date()];
+      const date = sent > now ? now : sent;
       const day = date.toDateString();
       if (day === previousDay) return null;
       previousDay = day;
@@ -313,43 +332,23 @@ function ChatContents({
         </p>
       );
     };
-    // The oldest `unmounted` turns, in history order, are not drawn yet.
-    let skip = unmounted;
-    const history = chats.map((thread) => {
-      const comments = thread.comments.filter((comment) => !held(comment));
-      const drawn = comments.slice(Math.min(skip, comments.length));
-      skip = Math.max(0, skip - comments.length);
-      return (
-        <section
-          key={
-            thread === own
-              ? `own:${discussion?.deviceId}`
-              : `${thread.ref.writer}:${thread.threadId}`
-          }
-          data-testid="chat-thread"
-          data-thread-id={thread.threadId}
-          data-writer={thread.ref.writer}
-        >
-          {drawn.map((comment) => (
-            <Fragment key={turnKey(comment)}>
-              {dayHeading(comment.at)}
-              {saidOn?.(comment)}
-              {exchange(thread, comment)}
-            </Fragment>
-          ))}
-          {thread === own && echoTurn()}
-        </section>
-      );
-    });
-    if (!own && visibleEchoes.length > 0)
-      history.push(
-        <section key={`own:${discussion?.deviceId}`} data-testid="chat-thread">
-          {echoTurn()}
-        </section>,
-      );
+    // The oldest `unmounted` turns, in history order, are not drawn yet. One flat list: a turn that
+    // comes in between two others moves neither into another parent, which would draw it anew.
+    const history = (rows.length > 0 || visibleEchoes.length > 0) && (
+      <section data-testid="chat-history">
+        {rows.slice(unmounted).map(({ thread, comment }) => (
+          <Fragment key={turnKey(comment)}>
+            {dayHeading(sentAt(comment))}
+            {saidOn?.(comment)}
+            {exchange(thread, comment)}
+          </Fragment>
+        ))}
+        {echoTurn()}
+      </section>
+    );
     const legacyDays = legacy.map((record) => dayHeading(record.issuedAt));
     return { history, legacyDays };
-  }, [chats, own, legacy, visibleEchoes, held, discussion, exchange, today, saidOn, unmounted]);
+  }, [rows, legacy, visibleEchoes, discussion, exchange, today, saidOn, unmounted]);
   return (
     <ConversationPresentation value="chat">
       <ConversationWindow

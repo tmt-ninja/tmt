@@ -102,9 +102,10 @@ for (const surface of ['chat', 'thread'])
       const comment = panel.getByTestId('comment-entry');
       await expect(comment).toHaveCount(1);
       const messageId = await comment.getAttribute('data-message-id');
-      const threadId = await (
-        surface === 'chat' ? panel.locator('[data-thread-id]').first() : panel
-      ).getAttribute('data-thread-id');
+      // A device's Chat thread has its writer's id.
+      const threadId = await (surface === 'chat'
+        ? comment.getAttribute('data-writer')
+        : panel.getAttribute('data-thread-id'));
       await expect(comment.locator('.comment-body')).toHaveText(shown, { useInnerText: true });
       const siblingOperation = await panel
         .getByTestId('ask-entry')

@@ -32,6 +32,7 @@ import {
   run,
   selectInRenderer,
 } from './harness/ask.js';
+import { captureResponsive } from './harness/captures.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -1822,7 +1823,6 @@ test('the first Chat messages of two tabs, sent at once, both stand in Chat (#93
         await expect(entries).toHaveCount(2, { timeout: 30_000 });
         for (const words of said) await expect(entries.filter({ hasText: words })).toHaveCount(1);
         await expect(chatRegion(tab).getByRole('alert')).toHaveCount(0);
-        await expect(chatRegion(tab).getByTestId('chat-thread')).toHaveCount(1);
       }
     };
     await stands();
@@ -1833,3 +1833,84 @@ test('the first Chat messages of two tabs, sent at once, both stand in Chat (#93
     await stands();
   });
 });
+
+// Remote refuses a device whose clock is more than 60 seconds off, so a fast one stays within that.
+for (const [clock, ahead] of [
+  ['the same clock', 0],
+  ['one clock 40 seconds fast', 40_000],
+] as const)
+  test(`messages of two devices stand in Chat in the order they were sent, each new one in view, ${clock} (#9369)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const created = createPage(world, 'Two devices', '<p>Two devices.</p>');
+      const pages: Page[] = [];
+      for (const name of ['phone', 'laptop']) {
+        const page = await openPage(door, await pairBrowser(world, name), created);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await openChat(page);
+        if (name === 'phone')
+          await page.evaluate((ahead) => {
+            const real = Date.now.bind(Date);
+            Date.now = () => real() + ahead;
+          }, ahead);
+        pages.push(page);
+      }
+      // Enough lines that a message put anywhere but at the end is out of sight.
+      const said: string[] = [];
+      for (let n = 0; n < 6; n++) {
+        const words = `Message ${n + 1} from the ${n % 2 ? 'laptop' : 'phone'}`;
+        said.push(words);
+        const from = chatRegion(pages[n % 2]!);
+        await (await inputFor(from)).fill([words, ...'abcdefgh'].join('\n'));
+        await from.getByRole('button', { name: /^(?:Send|Comment)$/ }).click();
+        for (const page of pages) {
+          const entries = chatRegion(page).getByTestId('comment-entry');
+          await expect(entries).toHaveCount(said.length);
+          await expect(entries.last()).toContainText(words);
+          // The other device did nothing but have its Chat open.
+          await expect(entries.last()).toBeInViewport({ ratio: 0.99 });
+        }
+      }
+      const inOrder = async () => {
+        for (const page of pages)
+          for (const [n, words] of said.entries())
+            await expect(chatRegion(page).getByTestId('comment-entry').nth(n)).toContainText(words);
+      };
+      await inOrder();
+      // Neither device shows a time that is still to come.
+      for (const page of pages)
+        await expect(chatRegion(page).getByText(/\bin \d+[mhd]\b/)).toHaveCount(0);
+      if (!ahead)
+        await captureResponsive(pages[0]!, 'two-devices', () =>
+          pages[0]!
+            .waitForFunction(() =>
+              document.getAnimations().every((animation) => animation.playState !== 'running'),
+            )
+            .then(() => {}),
+        );
+      await pages[0]!.setViewportSize({ width: 390, height: 844 });
+      // A reader who has scrolled up stays where they are, and Chat says that there is more.
+      const [phone, laptop] = pages.map((page) => chatRegion(page)) as [Locator, Locator];
+      const oldest = phone.getByTestId('comment-entry').first();
+      await oldest.scrollIntoViewIfNeeded();
+      const place = () => oldest.evaluate((node) => node.getBoundingClientRect().top);
+      const before = await place();
+      said.push('Message 7 from the laptop');
+      await (await inputFor(laptop)).fill(said.at(-1)!);
+      await laptop.getByRole('button', { name: /^(?:Send|Comment)$/ }).click();
+      await expect(phone.getByTestId('comment-entry')).toHaveCount(said.length);
+      const more = phone.getByRole('button', { name: text.newMessages });
+      await expect(more).toBeVisible();
+      expect(await place()).toBe(before);
+      await more.click();
+      await expect(phone.getByTestId('comment-entry').last()).toBeInViewport({ ratio: 0.99 });
+      await expect(more).toHaveCount(0);
+      for (const page of pages) {
+        await page.reload();
+        await openChat(page);
+        await expect(chatRegion(page).getByTestId('comment-entry')).toHaveCount(said.length);
+        await expect(chatRegion(page).getByTestId('comment-entry').last()).toBeInViewport();
+      }
+      await inOrder();
+    });
+  });

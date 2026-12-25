@@ -110,8 +110,15 @@ export interface CommentView extends CommentRecord {
   formBinding?: { digest: string | null; prompt?: string } | 'superseded';
   /** Projection only: authenticated device provenance, never an author-supplied record field. */
   readonly deviceAuthor?: boolean;
+  /** Projection only: the first revision's time, where a later revision has another. */
+  readonly sentAt?: string;
   ref: DiscussionRef;
 }
+/** The latest time a record may carry, the last that a date can show. */
+const LATEST_AT = 8_640_000_000_000_000;
+/** When a message was sent, whatever was done to it since; for display order only. */
+export const sentAt = (comment: Pick<CommentView, 'at' | 'sentAt'>) =>
+  Number(comment.sentAt ?? comment.at);
 export interface ThreadView extends ThreadRecord {
   /** Revision-1 author clock, for display ordering only; never a trust claim. */
   readonly createdAt: string;
@@ -229,7 +236,7 @@ export function validateDiscussionRecord(
   decimal(r.epoch as string);
   decimal(r.revision as string);
   requireValue(typeof r.deviceName === 'string' && text(r.deviceName).length <= 128);
-  requireValue(decimal(r.at as string, true) <= 8_640_000_000_000_000n);
+  requireValue(decimal(r.at as string, true) <= BigInt(LATEST_AT));
   requireValue(key === discussionKey(r as unknown as DiscussionRecord));
 }
 export const MAX_SEQUENCE = Number.MAX_SAFE_INTEGER;
@@ -376,6 +383,7 @@ export function readThreads(
         comments.push({
           ...record,
           deviceAuthor: statusWriter(writer),
+          ...(records.length > 1 ? { sentAt: records[0].at } : {}),
           ref: { writer, id: record.messageId },
         });
     }
@@ -420,6 +428,17 @@ export function readThreads(
   return [...threads.values()].sort((a, b) => refKey(a.ref).localeCompare(refKey(b.ref)));
 }
 
+/** The earliest time a new Chat message may carry: just after the newest one this device has, from
+ * any device. Chat is in the order of these times, so a slow clock puts no message above what its
+ * sender had read (#9369). Two that cross on the way may stand either way round. A writer who claimed
+ * the latest time blocks nobody: a message ties at it. */
+export function chatTime(threads: readonly ThreadView[], now: number) {
+  const known = threads.filter(isChatThread).flatMap(({ comments }) => comments.map(sentAt));
+  return Math.min(
+    known.reduce((latest, at) => Math.max(latest, at + 1), now),
+    LATEST_AT,
+  );
+}
 /** Chat is a designated writer-owned page thread, not a separate record kind. */
 export function isChatThread(thread: ThreadView) {
   return thread.threadId === thread.ref.writer && thread.anchor === null;
