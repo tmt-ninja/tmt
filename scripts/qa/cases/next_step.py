@@ -67,7 +67,7 @@ def renamed(w):
     view = board(w)
     renames(view, 'third')
     w.must('mv', 'worker', 'helper')
-    shown = reached('both names', lambda: 'saved helper · yours third' in ' '.join(view.text().split()), 15)
+    shown = reached('both names', lambda: 'saved helper · yours third · Save keeps yours.' in ' '.join(view.text().split()), 15)
     w.check(shown, 'the form shows the saved name and the typed one', view.text()[:2500])
     w.check(w.identity('helper') and not w.identity('third'), 'the other name is not overwritten')
     view.send('\r', 1)

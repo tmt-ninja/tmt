@@ -176,7 +176,7 @@ func TestEditTakesWhatChangedMeanwhile(t *testing.T) {
 		if c.stage != memberStageForm || w.requests() != "" {
 			t.Fatalf("it wrote over the other name: stage %v, %s", c.stage, w.requests())
 		}
-		if screen := screenOf(w.app, 160, 48); !strings.Contains(screen, "Name · saved helper · yours worker-two") {
+		if screen := screenOf(w.app, 160, 48); !strings.Contains(screen, "Name · saved helper · yours worker-two · Save keeps yours.") {
 			t.Fatalf("the form does not show both names:\n%s", screen)
 		}
 		w.save(t) // The person saw both.

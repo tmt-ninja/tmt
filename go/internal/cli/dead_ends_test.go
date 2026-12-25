@@ -73,7 +73,7 @@ func TestALaunchInsideTheMembersShellSaysToLeaveIt(t *testing.T) {
 	}
 	_, failure := foregroundLaunchAdmissionWith(t.Context(), alive, nil, &entry, false, &bytes.Buffer{})
 	if failure == nil || failure.Message != "This shell runs as the program of Scout. Nothing was started." ||
-		failure.Suggestion != "Type exit to end this shell, then run the same command again." {
+		failure.Suggestion != "Type exit to end this shell, then run the same command again, in another terminal if this one closes." {
 		t.Fatalf("%+v", failure)
 	}
 }

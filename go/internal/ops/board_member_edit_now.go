@@ -3,6 +3,7 @@ package ops
 import (
 	"slices"
 
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
@@ -224,6 +225,9 @@ func (a *boardApp) takeEditSquad(e *memberEdit, draft *memberDraft) {
 	e.take(draft, slotSquad, name, false)
 }
 
+// saveKeeps says what Save does with a contested value, where the line has room.
+const saveKeeps = " · Save keeps yours."
+
 // contestedLines name each value that somebody else saved beside the person's.
 func (e *memberEdit) contestedLines(draft *memberDraft) []string {
 	var lines []string
@@ -243,6 +247,9 @@ func (e *memberEdit) contestedLines(draft *memberDraft) []string {
 	}
 	if e.afterContested {
 		add("After", e.afterSaved, e.after.String())
+	}
+	if last := len(lines) - 1; last >= 0 && clistyle.DisplayWidth(lines[last]+saveKeeps) <= 60 {
+		lines[last] += saveKeeps
 	}
 	return lines
 }

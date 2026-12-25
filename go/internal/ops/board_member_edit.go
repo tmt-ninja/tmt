@@ -629,7 +629,7 @@ const editRetryFor = 15_000
 // something to say.
 func (a *boardApp) readForEdit(what string) {
 	if a.editAgain.trying {
-		a.say(what + " could not be read, also not a second time. Edit did not open; try again in a moment.")
+		a.say(what + " could not be read twice in a row. Edit did not open; try again in a moment.")
 		return
 	}
 	wanted := *a.workspace.Selected

@@ -54,7 +54,7 @@ func foregroundLaunchAdmissionWith(ctx context.Context, observe func(context.Con
 	if (observed.State == runtime.Alive || observed.State == runtime.Suspended) && observed.Incarnation.Same(expected) {
 		if program := binding.Session.PlainProgram; observed.State == runtime.Alive && program != nil && core.ShellCommand(*program) {
 			failure := bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf("This shell runs as the program of %s. Nothing was started.", entry.identity.Name), 5)
-			failure.Suggestion = "Type exit to end this shell, then run the same command again."
+			failure.Suggestion = "Type exit to end this shell, then run the same command again, in another terminal if this one closes."
 			return false, failure
 		}
 		return false, bindingFailure("RUNTIME_CONFLICT",
