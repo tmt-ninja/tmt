@@ -13,6 +13,7 @@ import { type BlockEntry, type RichText } from './blocks.js';
 import {
   admitPage,
   applyChange,
+  applyText,
   over,
   projectionOf,
   rebase,
@@ -492,10 +493,19 @@ export class PageChannel implements OrderedTexts {
       if (gone && this.#page.blocks[id])
         this.#gone[id] = { ...this.#page.blocks[id], deleted: Date.now() };
     const first = !own && this.#writer < (change.writer ?? '');
+    // One change can change a text more than once: each starts from the text that the last one left.
+    const texts = new Map<string, string | undefined>();
     for (const op of change.ops) {
-      const [from, moved] = [this.text(op.id), op.text ?? op.moves?.['']];
-      if (from !== undefined && moved && !op.cell && !op.hidden)
+      if (op.cell || op.hidden) continue;
+      const from = texts.has(op.id) ? texts.get(op.id) : this.text(op.id);
+      const moved = op.text ?? op.moves?.[''];
+      if (from !== undefined && moved)
         this.#texts.push({ id: op.id, from, change: moved, own, first });
+      const to = op.text && from !== undefined ? applyText(from, op.text) : from;
+      texts.set(op.id, op.gone ? undefined : op.put ? (op.put as BlockEntry).text?.s : to);
+      // A block that left and came back, say: nothing leads from the texts before to the one now.
+      if (!moved && from !== texts.get(op.id))
+        this.#texts = this.#texts.filter(({ id }) => id !== op.id);
     }
     this.#texts = this.#texts.slice(-TEXTS_KEPT);
     this.#page = applyChange(this.#page, change);

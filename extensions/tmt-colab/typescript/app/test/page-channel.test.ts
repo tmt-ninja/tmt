@@ -535,6 +535,71 @@ describe('a page of the page store in a tab', () => {
     }
   });
 
+  it.each(['typed', 'replaced', 'both'] as const)(
+    'moves Enter over one change that changes the text twice (%s, #9260)',
+    async (how) => {
+      const owner = new Owner('head|TAIL');
+      const [mine] = await open(owner, 1);
+      // Somebody else's one change: "x" after the T, then "yy" before all.
+      const texts = ['head|TAIL', 'head|TxAIL', 'yyhead|TxAIL'];
+      let page = owner.page;
+      const ops = texts.slice(1).map((to, at): AppliedOp => {
+        const move = typedChange(texts[at]!, to);
+        const replaced = how === 'replaced' || (how === 'both' && at === 0);
+        const op: AppliedOp = replaced
+          ? {
+              id: ID,
+              put: { ...page.blocks[ID], text: { s: to, marks: [] } },
+              moves: { '': move },
+            }
+          : { id: ID, text: move };
+        page = applyChange(page, { revision: 0, ops: [op] });
+        return op;
+      });
+      const change = { revision: ++owner.revision, writer: 'another', number: 1, ops };
+      owner.page = page;
+      owner.log.push(change);
+      mine!.hear('page-changed', change);
+      while (mine!.step(false));
+      expect(mine!.channel.text(ID)).toBe('yyhead|TxAIL');
+      // Enter was pressed on the text before it.
+      void mine!.send([
+        { op: 'text', id: ID, set: 'head|', base: 'head|TAIL', overlap: 'both' },
+        { ...insert(NEW), text: 'TAIL' } as BlockOp,
+      ]);
+      await settle([mine!]);
+      expect(owner.page.blocks[ID]!.text!.s).toBe('yyhead|x');
+      expect(owner.page.blocks[NEW]!.text!.s).toBe('TAIL');
+      expect(mine!.channel.page).toEqual(owner.page);
+    },
+  );
+
+  it('merges a text whose block left and came back since (#9260)', async () => {
+    const owner = new Owner('head|TAIL');
+    const [mine] = await open(owner, 1);
+    mine!.sync = undefined;
+    const block = owner.page.blocks[ID]!;
+    const back = { ...block, text: { s: 'new words', marks: [] } };
+    for (const op of [
+      { id: ID, text: typedChange('head|TAIL', 'head|TAILx') },
+      { id: ID, gone: true },
+      { id: ID, put: back },
+    ] as AppliedOp[]) {
+      const change = { revision: ++owner.revision, writer: 'another', ops: [op] };
+      owner.page = applyChange(owner.page, change);
+      owner.log.push(change);
+      mine!.hear('page-changed', change);
+    }
+    while (mine!.step(false));
+    void mine!.send([
+      { op: 'text', id: ID, set: 'head|', base: 'head|TAIL', overlap: 'both' },
+      { ...insert(NEW), text: 'TAIL' } as BlockOp,
+    ]);
+    await turn();
+    // It goes out with the text it was made from, for the serve to merge.
+    expect(JSON.stringify(mine!.up)).toContain('"base":"head|TAIL"');
+  });
+
   it('never loses or repeats a letter, whatever the order of events', async () => {
     let seed = 11;
     const next = (below: number) => {
