@@ -358,6 +358,25 @@ IDs are never reused. A removed case leaves a gap.
   `structured-page.spec.ts`, and "a link grows only from inside" in `block-marks.test.ts`.
 - **Origin:** #9262
 
+### QA-087 Type on right after a format key
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. On a slow connection, for example with 3G in the browser's developer tools, open a paragraph
+     that has a bold word and a link.
+  2. Select another word, press the key for bold, press End and type a few words at once.
+  3. Do the same with a link added by Cmd/Ctrl+K, and with an input method.
+  4. Watch the paragraph all the time. Reload at the end.
+- **Expected:** Bold words and links stay as they are the whole time. The new letters do not change
+  their look when they are saved. The reload shows the same.
+- **Reproduce:** On a version without the fix, all marks of the paragraph go for about a third of a
+  second when the answer to the format key comes, and then come back.
+- **Verify:** 3 rounds out of 3.
+- **Automated by:** "bold and links stay in sight while letters are typed ahead of their save" in
+  `structured-page.spec.ts`.
+- **Origin:** #9291
+
 ### QA-076 Read a page's status while an agent changes it
 
 - **Kind:** visual

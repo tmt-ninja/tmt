@@ -136,6 +136,19 @@ export function typedMarks(
   return ops;
 }
 
+/** `marks` of `before` on `after`, a text typed from it: as `typedMarks` stores them. */
+export function marksTyped(
+  before: string,
+  after: string,
+  marks: readonly Mark[] = [],
+): readonly Mark[] {
+  if (before === after || !marks.length) return marks;
+  return typedMarks('', before, after, marks).reduce(
+    (now, op) => ('format' in op && op.format ? formatMarks(after, now, op.format) : now),
+    marksThrough(before, after, marks),
+  );
+}
+
 /** What gives block `id` another text with its marks: `to` in place of `from`. */
 export function replaceText(
   id: string,
