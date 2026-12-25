@@ -3220,13 +3220,15 @@ function OpenPage({
     [frameOutline, host, renderer],
   );
   const locateStructuredHeading = useCallback((id: string) => {
-    const drawn = structuredStage.current?.querySelector<HTMLElement>(
-      `[data-block-id="${CSS.escape(id)}"]`,
-    );
-    const later = drawn ? undefined : laterTop(id);
-    if (!drawn && later === undefined) return undefined;
+    // Asked anew each time: a heading that waits for its turn is drawn in the meantime (#9038).
+    const top = () =>
+      structuredStage.current
+        ?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)
+        ?.getBoundingClientRect().top ?? laterTop(id);
+    const found = top();
+    if (found === undefined) return undefined;
     return {
-      top: () => (drawn ? drawn.getBoundingClientRect().top : (laterTop(id) ?? later!)),
+      top: () => top() ?? found,
       scrollTo: (keyboard: boolean) => {
         const node = blockNode(structuredStage.current, id);
         node?.scrollIntoView({ block: 'start', behavior: 'instant' });
