@@ -701,12 +701,17 @@ export function StructuredPage(props: StructuredPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.onMove],
   );
-  // The block that had the focus last, else the first one.
+  // The block that had the focus or a click last, else the first one. A screen reader reads on
+  // without moving the focus: its click on a block brings the button there.
   const [focused, setFocused] = useState<string>();
   const commentStop =
     focused !== undefined && props.tree.visible(focused)
       ? focused
       : props.tree.children(PAGE_PARENT)[0]?.id;
+  const commentStopAt = ({ target }: { target: EventTarget }) => {
+    const block = (target as Element).closest<HTMLElement>('[data-block-id]');
+    if (block) setFocused(block.dataset.blockId);
+  };
   const onCommentStep = useCallback((from: string, by: 1 | -1) => {
     const blocks = [
       ...(root.current?.querySelectorAll<HTMLElement>(
@@ -962,10 +967,8 @@ export function StructuredPage(props: StructuredPageProps) {
         onCopy={pageClipboard}
         onCut={pageClipboard}
         onPaste={pageClipboard}
-        onFocus={(event) => {
-          const block = event.target.closest<HTMLElement>('[data-block-id]');
-          if (block) setFocused(block.dataset.blockId);
-        }}
+        onFocus={commentStopAt}
+        onClick={commentStopAt}
         // The handle follows the last block the pointer entered and stays when the pointer leaves
         // it (toward the handle, or into the space between blocks); only entering another block
         // moves it (#6283). Going back out from a nested block to its parent enters nothing.
@@ -1732,6 +1735,7 @@ function BlockCommentAction({
         tooltipHost={tooltipHost}
         icon={<MessageSquare aria-hidden="true" />}
         variant="text"
+        ariaKeyShortcuts="ArrowUp ArrowDown"
         onKeyDown={(event) => {
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
           event.preventDefault();
