@@ -49,6 +49,16 @@ func (r unbindReport) Human(w io.Writer) error {
 }
 
 func (app application) runUnbind(ctx context.Context, root home.Root) output.Report {
+	report := app.unbindCaller(ctx, root)
+	if failure, ok := report.(*output.Failure); ok && failure != nil && failure.Code == "PANE_NOT_FOUND" && app.outsideMembersHere(root) {
+		worded := *failure
+		worded.Message = outsideMembers + ". Nothing was unbound."
+		return &worded
+	}
+	return report
+}
+
+func (app application) unbindCaller(ctx context.Context, root home.Root) output.Report {
 	// Native binding_command.rs:221.
 	if failure := requireIndependentHost(ctx, ""); failure != nil {
 		return failure

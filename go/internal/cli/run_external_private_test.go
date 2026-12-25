@@ -883,8 +883,8 @@ printf '%s' "$?" > "$3/status"`
 			strings.TrimSpace(string(ran.Stdout)), stderr)
 		t.Logf("%s: %s", rt.name, results[rt.name])
 	}
-	want := "status=3 identities=0 stdout= stderr=error: The caller is not in the requested tmux host; no member was launched and no fallback was used\n" +
-		"hint: Run the same command in a pane of the requested host, or select the built-in host"
+	want := "status=3 identities=0 stdout= stderr=error: This terminal is not in tmux. Nothing was started\n" +
+		"hint: Run the same command in a tmux pane, or leave out --host"
 	if results["go"] != want {
 		t.Fatalf("Go --host tmux from herdr = %s\nwant %s", results["go"], want)
 	}

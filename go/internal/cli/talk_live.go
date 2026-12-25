@@ -460,8 +460,27 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		if failure := settle(core.SettlementDefinitelyFailed); failure != nil {
 			return failure
 		}
+		failure = app.pausedInShell(ctx, plan, &report, target, failure)
 	}
 	return app.afterTalkInput(ctx, plan, prepared, report, deadline, outcome, failure)
+}
+
+// pausedInShell answers a message that did not reach an agent which somebody
+// suspended with Ctrl-Z: only fg in its own shell lets it go on.
+// Any other failure stays as it is.
+func (app application) pausedInShell(ctx context.Context, plan talkPlan, report *talkReport, target delivery.PasteTarget, unsent *output.Failure) *output.Failure {
+	binding := target.Binding
+	if unsent == nil || plan.passthrough || binding == nil || binding.Server.Host == "pty" || binding.Session.Runtime == nil || binding.Session.Runtime.PID > math.MaxInt32 {
+		return unsent
+	}
+	agent := runtime.Incarnation{PID: int(binding.Session.Runtime.PID), Start: binding.Session.Runtime.StartIdentity}
+	if !(runtime.Observer{Process: process.Runner{}}).SuspendedInShell(ctx, agent) {
+		return unsent
+	}
+	name := target.Identity.Name
+	failure := report.failure("MEMBER_PAUSED", string(name)+" is paused. The request is queued.", 1)
+	failure.Suggestion = "Go to it and type fg: " + newBindingCLI(app.store, app.caller.lookup).reachCommand(name, *binding) + " · " + report.inspection()
+	return failure
 }
 
 // A named inbox attempt stays queued while the one-shot wake owns delivery.
@@ -542,6 +561,8 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		settlement = core.WakeSent
 	case ports.DeliveryUncertain:
 		settlement = core.WakeUncertain
+	default:
+		failure = app.pausedInShell(ctx, plan, &report, target, failure)
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -959,7 +980,7 @@ func hostTalkRefusal(report *talkReport, identity core.Identity, binding core.Bi
 	switch code {
 	case "MEMBER_PAUSED":
 		failure = report.failure(code, name+" is paused. The request is queued.", 1)
-		retry = pausedStep + " "
+		retry = pausedStep(core.CommandWord(name)) + " "
 	case "MEMBER_ENDED":
 		failure = report.failure(code, name+"'s agent has ended. The request is queued.", 1)
 		retry = endedStep(core.CommandWord(name)) + " "

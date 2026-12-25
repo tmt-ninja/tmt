@@ -188,12 +188,18 @@ func (a *boardApp) idleJob(save *idleSave) {
 	a.submit("", func(core *Core) func(a *boardApp) {
 		squad, err := (roomTarget{id: room, name: name}).current(core)
 		var config, recovered *Config
+		if err != nil && save == nil {
+			squad, err = (roomTarget{id: room, name: name}).current(core)
+		}
 		refresh := ""
 		if err == nil {
 			if save != nil && squad.Name != name {
 				refresh = "Squad renamed. Check the alert before saving."
 			} else {
 				config, recovered, err = completeIdleAlert(core, squad.Name, save)
+				if save == nil && err != nil {
+					config, recovered, err = completeIdleAlert(core, squad.Name, nil)
+				}
 				if save != nil && err != nil && err.Code == "SQUAD_CONFIG_CHANGED" && recovered == nil {
 					refresh = "Settings changed. Check the alert before saving."
 				}

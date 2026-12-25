@@ -86,7 +86,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	var external *host.ExternalFocusCaller
 	if selected := inv.options["host"]; !builtin {
 		external = app.launchCaller(ctx, root)
-		if selected == "tmux" && external != nil ||
+		if selected == "tmux" && (external != nil || app.callerOutsideAnyHost(root)) ||
 			selected != "" && selected != "tmux" && (external == nil || external.Server.Host != selected) {
 			return fail(externalHostRefused(selected))
 		}
@@ -577,6 +577,12 @@ func (b bindingCLI) reconcileResumeAfterDestinationCheck(ctx context.Context, se
 			return nil, resumeConflict()
 		}
 		name := *selection.explicit
+		if near := b.nearName(ctx, name); near != "" {
+			failure := bindingFailure("RESUME_UNAVAILABLE", fmt.Sprintf("No member is named %s. Nothing was started.", name), 1)
+			failure.Reason = "no_remembered_session"
+			failure.Suggestion = fmt.Sprintf("Did you mean %s? %s", near, resumeCommand(near))
+			return nil, failure
+		}
 		failure := bindingFailure("RESUME_UNAVAILABLE",
 			fmt.Sprintf("%s has no remembered session to resume. Start fresh with: "+flavor.Binary+" run %s", name, name), 1)
 		failure.Reason = "no_remembered_session"

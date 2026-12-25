@@ -631,7 +631,7 @@ func (a *boardApp) sendGlance(member, done string, closes bool, input *Object) {
 				}
 				a.notice = &boardNotice{text: done}
 			case err.Code == "FORM_CLOSED":
-				a.notice = &boardNotice{text: "The form changed in the terminal before the answer; nothing was sent.", failed: true}
+				a.notice = &boardNotice{text: "The question was already closed in the terminal. Nothing was sent."}
 			case err.Code == "FORM_DELIVERY_UNCERTAIN" || err.Code == "SQUAD_CORE_UNAVAILABLE":
 				unsure = answer != nil && answer != ""
 				if g.member == member {

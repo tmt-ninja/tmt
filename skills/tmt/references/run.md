@@ -192,8 +192,10 @@ asked once, anyone else gets the refusal with the command. `resume`, `mv`, `rm` 
 
 `tmt rm <name>` refuses `AGENT_RUNNING` (exit 5) while the member's recorded agent is
 alive, suspended or unobservable, and removes nothing: run `tmt stop <name>` first. A person on
-their own terminal is asked once whether to delete the member anyway, which stops nothing; the question
-says where the agent may still run. The same goes for programs in the shell of its terminal, which
+their own terminal is asked once instead: for an agent that runs, whether to stop it and delete the
+member, and for a saved member without one, whether to delete it, so a person needs no `--force`.
+When the agent cannot be stopped, the question is whether to delete the member anyway, which stops
+nothing and says where the agent may still run. The same goes for programs in the shell of its terminal, which
 would end with it. An agent or script never gets past the refusal: it hands the printed
 command to the user. When the recorded agent provably ended, a host that does not answer no longer
 matters. A hand-bound pane with no recorded agent removes when its host answers. `--force` only

@@ -550,6 +550,8 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.keepSelection(&view.home.workspace.Roster)
 			a.saveLanding()
 			a.dropGoneEdits()
+			a.followEdit()
+			a.reopenEdit()
 			if a.workspace.Selected == nil {
 				rows := a.rows()
 				// The editor can commit before the first roster arrives.

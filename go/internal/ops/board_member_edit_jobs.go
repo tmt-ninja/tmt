@@ -283,6 +283,10 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 				err = newError("SQUAD_EDIT_PARTIAL", membershipDetails(outcome.Document))
 			}
 		}
+		if err != nil && renameRefused(err) {
+			// Nothing was applied: the form stays open with its draft.
+			return "", nil, err
+		}
 		if err != nil {
 			lines = editFailed(lines, "Name", err)
 			return stop()
@@ -326,16 +330,11 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 			if _, err := room.admit(core); err != nil {
 				return err
 			}
-			// idle_alert_editor/load.rs: the room is still this squad, then the save.
-			shown, err := core.JSON("room", "show", room.id)
-			if err != nil {
-				return err
-			}
-			if Path(shown, "room", "id") != room.id || Path(shown, "room", "name") != roomName(name) || Path(shown, "room", "retired") != false {
-				return roomChanged("The squad changed. Close and reopen Idle alert.")
-			}
 			return saveIdleAlert(config, name, alert.enabled, alert.after)
 		}()
+		if err != nil && len(lines) == 0 && editChanged(err) {
+			return "", nil, err // Nothing was applied: the form takes the new state.
+		}
 		if err != nil {
 			lines = editFailed(lines, "Idle alert", err)
 			return stop()
@@ -389,10 +388,24 @@ func (a *boardApp) applyMemberEdit(plan *editPlan) {
 	preset, preferences := owner.edit.preset, owner.edit.preferences
 	a.submit("", func(core *Core) func(a *boardApp) {
 		message, next, err := applyEdit(core, plan, &held, preset, preferences)
+		var now *editNow
+		if err != nil && editChanged(err) {
+			now = readEditNow(core, plan.target)
+		}
 		return func(a *boardApp) {
 			a.finishMemberForm(owner, func() {
+				if now != nil && now.err == nil {
+					owner.stage = memberStageForm
+					a.saveOnNow(plan, now, err)
+					a.hiddenMemberNotice()
+					return
+				}
 				if err != nil {
-					owner.notice, owner.stage = &err.Message, memberStageForm
+					text := "Not saved: " + err.Message
+					if err.Code == "NAME_ALREADY_ACTIVE" && plan.rename != nil {
+						text = "Not saved: another member is named " + *plan.rename + ". Choose another name."
+					}
+					owner.notice, owner.stage = &text, memberStageForm
 					a.hiddenMemberNotice()
 					return
 				}

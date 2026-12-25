@@ -518,7 +518,9 @@ func restartInShell(ctx context.Context, view restartView, lookup func(string) (
 func (app application) prepareRestart(ctx context.Context, root home.Root, view restartView, inv invocation) (*core.MemberOperation, *output.Failure) {
 	name := string(view.identity.Name)
 	if active := view.operation; active != nil && active.Working() && processAlive(ctx, active.Worker) {
-		return nil, restartRefusal("OPERATION_CONFLICT", name+" is already restarting; nothing changed.")
+		failure := restartRefusal("OPERATION_CONFLICT", name+" is already restarting; nothing changed.")
+		failure.Suggestion = "Follow it with: " + flavor.Binary + " ls -- " + core.CommandWord(name)
+		return nil, failure
 	}
 	for _, option := range []string{"model", "effort"} {
 		if inv.has(option) && !validResumeSetting(inv.options[option]) {
@@ -539,7 +541,8 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 	case target == core.DriverAgy && inv.options["effort"] != "":
 		return nil, bindingFailure("RESUME_SETTINGS_INVALID", "agy has no effort setting; nothing was stopped.", 1)
 	case view.binding != nil && view.binding.Server.Host == "pty" && target != core.DriverClaude && target != core.DriverCodex:
-		return nil, bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf("The built-in host starts only claude and codex, not %s; nothing was stopped.", target), 1)
+		return nil, bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf(
+			"The built-in terminal can start only Claude and Codex. Nothing was stopped. For %s, use a tmux, Herdr or Rex pane.", target), 1)
 	}
 	if target != current {
 		if _, err := exec.LookPath(string(target)); err != nil {
@@ -1077,8 +1080,8 @@ func (w restartWorker) launchElsewhere(ctx context.Context, view restartView, bi
 	}
 	at := slices.IndexFunc(hosts.Hosts, func(host hostTemplateDocument) bool { return host.Host == hostName && host.Launch != nil })
 	if at < 0 {
-		return bindingFailure("LAUNCH_FAILED", fmt.Sprintf("The old agent has ended and %s cannot open a pane for the new one. Run in its pane: %s resume -- %s",
-			hostName, flavor.Binary, core.CommandWord(string(view.identity.Name))), 1)
+		return bindingFailure("LAUNCH_FAILED", fmt.Sprintf("The old agent has ended and %s cannot open a pane for the new one. Start it in any terminal with: %s",
+			hostName, resumeCommand(view.identity.Name)), 1)
 	}
 	argv := slices.Clone(hosts.Hosts[at].Launch.Argv)
 	for index, word := range argv {

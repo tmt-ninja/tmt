@@ -352,17 +352,35 @@ func (a *boardApp) terminalClose() {
 		return
 	}
 	if row.busy {
-		line := "A program is still running. Closing ends it."
-		if row.program != nil {
-			line = "A program is still running (" + programLabel(*row.program) + "). Closing ends it."
-		}
-		id := row.id
-		a.confirmWith("Close "+row.title()+"?", []string{line}, "Close", false, func(a *boardApp) {
-			a.terminals.close(identity, id, true)
-		})
+		a.askTerminalClose(identity, row.id)
 		return
 	}
 	a.terminals.close(identity, row.id, false)
+}
+
+// askTerminalClose asks before a close ends the program in a terminal. Core can
+// find one that the board's last list did not show.
+func (a *boardApp) askTerminalClose(identity, id string) {
+	member := a.terminals.members[identity]
+	if member == nil {
+		return
+	}
+	at := slices.IndexFunc(member.rows, func(row terminalRow) bool { return row.id == id })
+	if at < 0 {
+		return
+	}
+	row := member.rows[at]
+	if a.overlayOpen() {
+		a.say("Not closed: a program runs in " + row.title() + ". Close it again to end both.")
+		return
+	}
+	line := "A program is still running. Closing ends it."
+	if row.program != nil {
+		line = "A program is still running (" + programLabel(*row.program) + "). Closing ends it."
+	}
+	a.confirmWith("Close "+row.title()+"?", []string{line}, "Close", false, func(a *boardApp) {
+		a.terminals.close(identity, id, true)
+	})
 }
 
 // renderTerminalPanel is the right panel while a terminal row is selected:

@@ -686,7 +686,7 @@ func (a *boardApp) workspaceAction(name string) {
 			return
 		}
 		if !slices.Contains(a.boundMembers(), *owner) {
-			a.say("Only an agent with a live pane has terminals.")
+			a.say(a.noTerminals(*owner))
 			return
 		}
 		a.terminals.open(*owner)

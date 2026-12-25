@@ -93,6 +93,15 @@ type memberEdit struct {
 	dialog tui.DialogState
 	// heading is the title of a result without an edit.
 	heading string
+	// contested are the fields that the person edits and that were changed
+	// elsewhere since; initial holds what is saved now.
+	contested [memberFieldCount]bool
+	// afterContested is the same for a squad's After.
+	afterContested bool
+	afterSaved     string
+	// reading is set while the target is read again, and retried once a Save
+	// went on by itself after such a read.
+	reading, retried bool
 	// hits are the form geometry the last paint drew.
 	hits tui.DialogHits
 }
@@ -174,7 +183,7 @@ func (e *memberEdit) plan(draft *memberDraft, loaded *launchLoaded) (*editPlan, 
 	}
 	if room := e.target.squad; room != nil {
 		if !validSquadName(name) {
-			return nil, "Squad names use 1–24 lowercase letters, digits and '-', starting with a letter."
+			return nil, squadNameRule(name)
 		}
 		original, err := loaded.config.IdleAlert(room.name)
 		if err != nil {
@@ -539,40 +548,28 @@ func (e *memberEdit) buttons(c *newMemberForm, current bool) []tui.Button {
 	return append(buttons, tui.SecondaryButton("Cancel"))
 }
 
-// currentError: the target as Edit opened it, or a kept draft's refusal.
+// currentError: why nothing can be saved now. What only changed is no reason:
+// followEdit takes it.
 func (e *memberEdit) currentError(a *boardApp) string {
-	const changed = "The target changed. Draft kept; choose Discard to start again."
-	if (a.view.meID == nil) != (e.actor == nil) || a.view.meID != nil && *a.view.meID != *e.actor {
-		return changed
-	}
-	if a.workspace.Selected == nil || *a.workspace.Selected != e.target.selected() {
-		return changed
-	}
+	name := e.target.targetName()
+	unread := name + " cannot be read now. Draft kept; Save comes back when it can."
 	snapshot := a.snapshot()
-	if snapshot == nil {
-		return changed
+	if snapshot == nil || a.references.err != nil {
+		return unread
 	}
-	roomCurrent := func(room *roomTarget) bool {
-		for _, squad := range snapshot.Roster.Squads {
-			if squad.RoomID == room.id && squad.Name == room.name && squad.Observation == ObservationComplete {
-				return true
-			}
-		}
-		return false
-	}
+	gone := name + " no longer exists, so nothing can be saved."
 	if room := e.target.squad; room != nil {
-		if !roomCurrent(room) {
-			return changed
+		squad := a.rosterSquad(room.id)
+		switch {
+		case squad != nil && squad.Observation == ObservationComplete:
+			return ""
+		case squad != nil || snapshot.Roster.Observation != ObservationComplete:
+			return unread
 		}
-		return ""
+		return gone
 	}
-	agent, ok := a.references.agents[e.target.id]
-	if !ok || a.references.err != nil {
-		return changed
-	}
-	held := reviewed(e.target.observation)
-	if agent.name != e.target.name || !held.sameRuntimeObservation(agent.parameters) || e.target.source != nil && !roomCurrent(e.target.source) {
-		return changed
+	if _, listed := a.references.agents[e.target.id]; !listed {
+		return gone
 	}
 	return ""
 }
@@ -624,6 +621,35 @@ func (a *boardApp) dropGoneEdits() {
 	})
 }
 
+// editRetryFor is how long an Edit waits for the read that it asked for.
+const editRetryFor = 15_000
+
+// readForEdit reads the board again when what Edit needs is not known, and then
+// opens it by itself. Only when that read does not bring it either is there
+// something to say.
+func (a *boardApp) readForEdit(what string) {
+	if a.editAgain.trying {
+		a.say(what + " could not be read twice in a row. Edit did not open; try again in a moment.")
+		return
+	}
+	wanted := *a.workspace.Selected
+	a.editAgain.target, a.editAgain.untilMS = &wanted, a.nowMS+editRetryFor
+	a.refreshWanted = true
+	a.say(what + " is read again; Edit opens then.")
+}
+
+// reopenEdit opens the Edit that waited for a read, unless the person went on.
+func (a *boardApp) reopenEdit() {
+	wanted := a.editAgain.target
+	a.editAgain.target = nil
+	if wanted == nil || a.nowMS > a.editAgain.untilMS || a.workspace.Selected == nil || *a.workspace.Selected != *wanted || a.modalOpen() || a.searching {
+		return
+	}
+	a.notice, a.editAgain.trying = nil, true
+	a.openMemberEdit()
+	a.editAgain.trying = false
+}
+
 // openMemberEdit opens Edit on the selected member or squad.
 func (a *boardApp) openMemberEdit() {
 	if a.tab != TabAgents || !a.selectionVisible() {
@@ -637,6 +663,7 @@ func (a *boardApp) openMemberEdit() {
 		c := a.newMember
 		c.edit.rename = false
 		c.shown, c.reopened = true, c.stage == memberStageForm
+		a.followEdit()
 		return
 	}
 	draft := a.newMemberDraft(a.loginShell())
@@ -650,15 +677,10 @@ func (a *boardApp) openMemberEdit() {
 	case selected != nil && selected.Kind == TargetMember:
 		agent, ok := a.references.agents[selected.Identity]
 		if !ok || a.references.err != nil {
-			a.say("Agent observation unavailable; refresh before editing.")
+			a.readForEdit("This agent")
 			return
 		}
-		var memberships []string
-		for _, squad := range snapshot.Roster.Squads {
-			if contains(squad.Members, selected.Identity) {
-				memberships = append(memberships, squad.RoomID)
-			}
-		}
+		memberships := a.memberSquads(selected.Identity)
 		var sourceID *string
 		switch {
 		case selected.HasRoom:
@@ -675,7 +697,7 @@ func (a *boardApp) openMemberEdit() {
 				}
 			}
 			if source == nil {
-				a.say("Squad observation unavailable; refresh before editing.")
+				a.readForEdit("Its squad")
 				return
 			}
 		}
@@ -700,7 +722,7 @@ func (a *boardApp) openMemberEdit() {
 			}
 		}
 		if room == nil {
-			a.say("Squad observation unavailable; refresh before editing.")
+			a.readForEdit("This squad")
 			return
 		}
 		draft.set(slotName, room.name)
@@ -733,18 +755,9 @@ func (c *newMemberForm) loadEditPreset(preset *launchPreset, problem string) {
 	}
 	switch {
 	case preset != nil && preset.associated:
-		recorded := ""
-		if model, ok := Str(Path(e.target.observation, "resume", "model")); ok && e.target.squad == nil {
-			recorded = model
-		} else if preset.model != nil {
-			recorded = *preset.model
-		}
-		c.draft.set(slotModel, recorded)
+		model, effort := recordedLaunch(e.target.observation, preset)
+		c.draft.set(slotModel, model)
 		e.initial[slotModel] = c.draft.text(slotModel)
-		effort := ""
-		if preset.effort != nil {
-			effort = *preset.effort
-		}
 		c.draft.set(slotEffort, effort)
 		e.initial[slotEffort] = c.draft.text(slotEffort)
 	case preset == nil:
@@ -753,6 +766,20 @@ func (c *newMemberForm) loadEditPreset(preset *launchPreset, problem string) {
 	}
 	e.preset, e.presetError = preset, problem
 	e.repeat(&c.draft)
+}
+
+// recordedLaunch is the model and effort that the member runs with.
+func recordedLaunch(observation *Object, preset *launchPreset) (model, effort string) {
+	model, known := Str(Path(observation, "resume", "model"))
+	if preset != nil && preset.associated {
+		if !known && preset.model != nil {
+			model = *preset.model
+		}
+		if preset.effort != nil {
+			effort = *preset.effort
+		}
+	}
+	return model, effort
 }
 
 // repeat asks again for what a failed restart was to change.
@@ -900,8 +927,12 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	for _, line := range preview {
 		notes = max(notes, clistyle.DisplayWidth(line))
 	}
-	if notice != "" {
-		notes = max(notes, clistyle.DisplayWidth(notice))
+	contested := e.contestedLines(&c.draft)
+	if !current || c.stage != memberStageForm {
+		contested = nil
+	}
+	for _, line := range append(contested, notice) {
+		notes = max(notes, clistyle.DisplayWidth(line))
 	}
 	wide := formDialogWidth(max(values, notes))
 	probe := dialog.Areas(body, [2]uint16{wide, 30}, false)
@@ -942,7 +973,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			}
 			lines = append(lines, noteWrap("Last observed model: "+last, width)...)
 		}
-		if hasRuns || len(preview) > 0 || notice != "" || c.reopened {
+		if hasRuns || len(preview) > 0 || notice != "" || len(contested) > 0 || c.reopened {
 			lines = append(lines, "")
 		}
 		if hasRuns {
@@ -951,6 +982,9 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	}
 	if notice != "" {
 		lines = append(lines, noteWrap(sanitize(notice), width)...)
+	}
+	for _, line := range contested {
+		lines = append(lines, noteWrap(sanitize(line), width)...)
 	}
 	for _, line := range preview {
 		lines = append(lines, noteWrap(sanitize(line), width)...)

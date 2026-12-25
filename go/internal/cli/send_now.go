@@ -484,7 +484,9 @@ func sendNowClosed() *output.Failure {
 }
 
 // Both talk and send-now get these refusals from the built-in terminal.
-const pausedStep = "On the board, open the member's terminal and choose Resume."
+func pausedStep(name string) string {
+	return "Let it go on with " + flavor.Binary + " resume -- " + name + ", or on the board with Resume in its terminal."
+}
 
 // endedStep needs no exit from a shell there: a resume takes the terminal back.
 func endedStep(name string) string {
@@ -508,7 +510,7 @@ func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 	case "RECIPIENT_NOT_AGENT":
 		message = "Could not send now: the member runs a plain program, not an AI agent"
 	case "MEMBER_PAUSED", "MEMBER_ENDED":
-		reason, step := "The member is paused.", pausedStep
+		reason, step := "The member is paused.", pausedStep("<name>")
 		if code == "MEMBER_ENDED" {
 			reason, step = "The member's agent has ended.", endedStep("<name>")
 		}
