@@ -2876,11 +2876,12 @@ function TodoNumber({ block }: { block: string }) {
 function PageDiagram({
   onTell,
   ...props
-}: Omit<ComponentProps<typeof DiagramBlock>, 'tellLabel' | 'tellBlocked'>) {
+}: Omit<ComponentProps<typeof DiagramBlock>, 'drawings' | 'tellLabel' | 'tellBlocked'>) {
   const tell = usePageFact('diagramTell');
   return (
     <DiagramBlock
       {...props}
+      drawings={usePageFact('drawings')}
       {...(tell && { tellLabel: tell.label, tellBlocked: tell.blocked, onTell })}
     />
   );

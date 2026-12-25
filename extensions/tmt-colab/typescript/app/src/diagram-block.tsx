@@ -93,6 +93,7 @@ export interface DiagramBlockProps {
   /** The source is open in the editor (`children`): the drawing of what the page holds sits under it. */
   editing?: boolean;
   children?: ReactNode;
+  drawings?: Drawings;
   tellLabel?: string;
   /** Why Tell waits (the page's agent is busy, #7157): Tell stays, disabled with this reason. */
   tellBlocked?: string;
@@ -100,6 +101,9 @@ export interface DiagramBlockProps {
 }
 
 type View = { key: string; drawn?: Drawn; failed?: true };
+/** The last drawing of each diagram of a page, by block: its cleaned SVG, and the source and theme it
+ * was drawn from. It is kept with a page this window left, so a return draws nothing again (#9038). */
+export type Drawings = Map<string, { readonly key: string; readonly svg: string }>;
 
 /**
  * A diagram block (#6746): its source drawn as a flowchart, sequence, state, Gantt or class diagram
@@ -112,6 +116,7 @@ export function DiagramBlock({
   source,
   editing,
   children,
+  drawings,
   tellLabel,
   tellBlocked,
   onTell,
@@ -121,9 +126,12 @@ export function DiagramBlock({
   const admitted = admitDiagram(source);
   const key = `${dark}\n${source}`;
   const [host, setHost] = useState<HTMLElement | null>(null);
-  const [view, setView] = useState<View>({ key: '' });
+  const [view, setView] = useState<View>(() => {
+    const drawn = drawings?.get(id);
+    return drawn?.key === key ? { key, drawn } : { key: '' };
+  });
   useEffect(() => {
-    if (!admitted.ok || !host) return;
+    if (!admitted.ok || !host || view.key === key) return;
     let live = true;
     drawer ??= import('./diagram-draw.js');
     void drawer
@@ -136,6 +144,7 @@ export function DiagramBlock({
         (drawn) => {
           const size = 'svg' in drawn && /\sviewBox="([-\d.e ]+)"/.exec(drawn.svg)?.[1];
           if (size) sizes.set(source, size);
+          if (live && 'svg' in drawn) drawings?.set(id, { key, svg: drawn.svg });
           if (live) keepReadingPlace(host, () => flushSync(() => setView({ key, drawn })));
         },
         () => {
@@ -147,7 +156,7 @@ export function DiagramBlock({
     return () => {
       live = false;
     };
-    // `admitted` follows `source`; `key` holds both inputs.
+    // `admitted` follows `source`; `key` holds both inputs, and `view` is only read for a kept one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, host, id]);
   const shown = view.key === key ? view : undefined;

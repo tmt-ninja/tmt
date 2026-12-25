@@ -4779,6 +4779,7 @@ function OpenPage({
                         annotatable: canSelect,
                         annotations: blockAnchors,
                         diagramTell,
+                        drawings: snapshot.binding?.drawings,
                         imageSource,
                         locksRead: !!view.editLocks,
                         pageViewSource,

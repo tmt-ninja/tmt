@@ -1,5 +1,6 @@
 import type { VerifiedAsks } from './ask-records.js';
 import type { RetainedFold } from './connection.js';
+import type { Drawings } from './diagram-block.js';
 import type { PageChannel } from './page-channel.js';
 import type { PageView } from './transport.js';
 
@@ -17,6 +18,7 @@ export interface KeptPage {
   /** The asks whose signatures were verified; each is known by its own bytes. */
   readonly asks: VerifiedAsks;
   readonly shown: ShownPart;
+  readonly drawings: Drawings;
 }
 
 /** What the page showed beside its document, which a return shows again until its own answers come. */
@@ -79,8 +81,10 @@ export class KeptPages {
   }
   #bytes() {
     let bytes = 0;
-    for (const { state } of this.#pages.values())
+    for (const { state, drawings } of this.#pages.values()) {
       bytes += WORKER_BYTES + HELD_PER_BYTE * state.bytes;
+      for (const { svg } of drawings.values()) bytes += 2 * svg.length;
+    }
     return bytes;
   }
   /** A page that is gone from the verified list, or has a new key, is not kept any longer. */

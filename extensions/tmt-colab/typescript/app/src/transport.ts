@@ -193,6 +193,8 @@ export interface PageBinding {
    * Throws `SaveRefused` with the serve's code (`COLAB_BLOCK_BAD_AFTER`, …). */
   /** The exact text of the blocks, on a page of the page store (#8101). */
   readonly texts?: import('./page-channel.js').OrderedTexts;
+  /** The drawings of the page's diagrams, which a return to it shows again. */
+  readonly drawings?: import('./diagram-block.js').Drawings;
   /** What left a page of the page store and can come back (#8101), while this tab may ask. */
   readonly earlier?: import('./page-channel.js').EarlierContent;
   blocks?(ops: readonly BlockOp[], attachments?: attachment.DocumentChange): Promise<BlocksOutcome>;
