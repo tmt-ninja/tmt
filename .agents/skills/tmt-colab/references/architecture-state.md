@@ -415,8 +415,8 @@ discussion, status and to-do numbers that were verified when the page was left, 
 the page as it was; the new connection's own answers replace them, and a refused resume drops them.
 
 The page on screen stays until the next one takes its place whole; only the tab says that it loads.
-The opening frame (`PageFrame` in `router.tsx`) is for a page the window does not hold and whose
-content is slow. It shows the page's head only where the list says it is a page of blocks.
+The opening frame (`PageFrame` in `router.tsx`) is for a page whose content is slow, and for a kept
+page only when its connection does not come (`KEPT_OPEN_MS`). It shows the page's head only where the list says it is a page of blocks.
 
 What the reader left on a page is separate from that state and has one owner, `leftPages`
 (`left-pages.ts`): the scroll place, an HTML frame's height, the open discussion, and the selected

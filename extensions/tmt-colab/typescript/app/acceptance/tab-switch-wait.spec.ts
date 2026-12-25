@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { reviewScreenshot } from '../e2e/captures.js';
 import { backToComments, commentsClose, discussionThread } from '../test/comments-region.js';
 import { annotationInput, freePort } from './harness/ask.js';
-import { pairBrowser, startDoor } from './harness/browser.js';
+import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
 
@@ -49,6 +49,7 @@ async function threeTabs(world: AcceptanceWorld) {
   // What a later serve's list says of a page of blocks; of the HTML page it says nothing.
   await owner.context.route(/\/api\/pages$/, async (route) => {
     const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
     const list = (await response.json()) as { pages: { pageId: string; pageType?: string }[] };
     for (const row of list.pages) if (row.pageId !== article.pageId) row.pageType = 'blocks';
     await route.fulfill({ response, json: list });
@@ -70,7 +71,7 @@ async function threeTabs(world: AcceptanceWorld) {
     });
     return held;
   };
-  return { page, colab, plan, notes, article, hold };
+  return { door, page, colab, plan, notes, article, hold };
 }
 
 /** #9038: the page on screen stays until the next one can take its place whole. What is typed in it
@@ -105,7 +106,7 @@ test('what is typed after a tab press stays in the page it was typed in', async 
     await page.keyboard.press('Enter');
     await page.keyboard.type('A new line.');
     await expect(page.getByText('A new line.')).toBeVisible();
-    // The router's own wait is long over.
+    // The wait for a page that is new here is long over; this one was open before.
     await page.waitForFunction(
       (from) => performance.now() - from > 600,
       await page.evaluate(() => performance.now()),
@@ -133,6 +134,65 @@ test('what is typed after a tab press stays in the page it was typed in', async 
     for (const text of ['stray', 'Typed late.', 'A new line.']) expect(other).not.toContain(text);
   });
 });
+
+/** The two ways a page that was open before does not come: nothing answers, or the service is away.
+ * The page on screen must not go on under its name, and each page keeps its own text. */
+for (const [why, says] of [
+  ['nothing answers', '[data-page-frame]'],
+  ['the service is away', '[data-testid="page-open-failure"]'],
+] as const)
+  test(`a page that was open before does not wait behind another one: ${why}`, async () => {
+    test.setTimeout(120_000);
+    await withWorld(async (world) => {
+      const { door, page, colab, plan, notes, hold } = await threeTabs(world);
+      const live = () =>
+        expect(page.locator('.page-connection .status-label')).toHaveText('Live', {
+          timeout: 45_000,
+        });
+      const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
+      const tab = ({ pageId }: { pageId: string }) =>
+        page.locator(`[data-document-tab="${pageId}"]`);
+      await live();
+      for (const to of [notes, plan]) {
+        await tab(to).click();
+        await expect(block(to.ids[0]!)).toBeVisible();
+        await live();
+      }
+      const leave = async () => {
+        await block(plan.ids[0]!).click();
+        await page.keyboard.press('End');
+        await page.keyboard.type(' Typed before.');
+        await expect(block(plan.ids[0]!)).toHaveText('Plan 0. Typed before.');
+        await tab(notes).click();
+        await expect(page.locator(says).first()).toBeVisible();
+        await expect(block(plan.ids[0]!)).toBeHidden();
+        await page.keyboard.type('stray');
+      };
+      if (why === 'nothing answers') {
+        const held = await hold();
+        await leave();
+        held.answer();
+      } else await restartColab(world, door, leave);
+      // It comes by itself.
+      await expect(block(notes.ids[0]!)).toBeVisible({ timeout: 45_000 });
+      await live();
+      await expect(page.locator('[data-block-id]')).toHaveText(['Notes 0.', 'Notes 1.']);
+      await tab(plan).click();
+      // What could not be stored before Plan was left is offered there.
+      if (why === 'the service is away')
+        await page.getByRole('button', { name: 'Keep and continue' }).click();
+      await expect(page.locator('[data-block-id]')).toHaveText([
+        'Plan 0. Typed before.',
+        'Plan 1.',
+      ]);
+      // Stored, not only shown.
+      await expect
+        .poll(() => colab('page', 'read', plan.pageId, '--json'), { timeout: 30_000 })
+        .toContain('Plan 0. Typed before.');
+      const other = await colab('page', 'read', notes.pageId, '--json');
+      for (const text of ['stray', 'Typed before.']) expect(other).not.toContain(text);
+    });
+  });
 
 /** A first visit whose content is slow shows a ring, and the head of a page of blocks where it stays:
  * the text comes under it. Of another page the place is not known, so its head comes with it. */

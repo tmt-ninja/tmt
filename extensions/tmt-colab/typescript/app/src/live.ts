@@ -379,7 +379,13 @@ export class Live implements PageBinding {
         this.#threadProjection.view.own === this.#admitted.own
           ? this.#threadProjection.view.threads
           : undefined,
-      connection: () => this.#current,
+      // A page that came back shows its discussion before this connection has verified it (#9038):
+      // what is sent in that moment waits for it, and is not refused.
+      connection: async () => {
+        const connection = await this.#current;
+        if (!this.#discussionVerified) await this.#views;
+        return connection;
+      },
       settled: async () => {
         const connection = await this.#settled();
         await this.#views;

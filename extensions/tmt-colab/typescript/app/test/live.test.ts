@@ -656,12 +656,12 @@ it.each(['nothing changed', 'the discussion changed', 'the kept state is refused
     const live = new Live(
       new URL('https://example.test/colab/'),
       {
-        space: 'space',
+        space: 'a'.repeat(32),
         revision: '1',
         owner: new Uint8Array(32),
         pages: [],
       } as unknown as Bootstrap,
-      { deviceId: 'device' } as Registration,
+      { deviceId: '30000000-0000-4000-8000-000000000001', deviceName: 'Mac' } as Registration,
       { pageId, epoch: '1', sharing: 'private' } as PageInfo,
       undefined,
       undefined,
@@ -679,7 +679,25 @@ it.each(['nothing changed', 'the discussion changed', 'the kept state is refused
       expect(first.discussionPending).toBe(whole ? undefined : true);
       expect(first.threads).toEqual(whole ? threads : undefined);
       expect(first.editLocks).toEqual(meanwhile === 'nothing changed' ? editLocks : undefined);
+      // What is sent in this moment waits for that check, and then goes.
+      vi.stubGlobal('navigator', {
+        locks: { request: (_name: string, action: () => Promise<void>) => action() },
+      });
+      Object.assign(connections.at(-1)!.admission, {
+        head: { revision: 1n },
+        root: {},
+        validatePage: () => {},
+        author: () => {},
+      });
+      mutations.submitOwnRecords.mockClear();
+      let ended = false;
+      const sent = live.discussion.createChat('Sent at once').finally(() => (ended = true));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(ended).toBe(false);
+      expect(mutations.submitOwnRecords).not.toHaveBeenCalled();
       release();
+      await sent;
+      expect(mutations.submitOwnRecords).toHaveBeenCalledOnce();
       // This connection's own answer takes its place.
       await vi.waitFor(async () => expect((await live.snapshot()).threads).toEqual([]));
     } finally {

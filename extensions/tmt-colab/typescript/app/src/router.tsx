@@ -1148,7 +1148,7 @@ const allPages = createRoute({
 });
 /**
  * Timings of opening a page, for whoever profiles it: local performance entries only, no report.
- * The frame appears after `SLOW_OPEN_MS`, never for a page the window still holds.
+ * The frame appears after `SLOW_OPEN_MS`, or `KEPT_OPEN_MS` for a page the window still holds.
  */
 const openMarks = { start: 'colab:page-open', frame: 'colab:page-frame', page: 'colab:page-shown' };
 function markOpen(name: string, from?: string) {
@@ -1348,6 +1348,10 @@ function openedPage(snapshot: PageSnapshot, signal: AbortSignal): OpenedPage {
 }
 /** How long the page on screen stands in for one whose content has not arrived. */
 const SLOW_OPEN_MS = 400;
+/** The same for a page this window holds. Only its connection is missing, which comes in a moment, so
+ * nothing is hidden for it (#9038). When nothing answers it does not come, and nobody may go on
+ * reading and typing in the page before under this one's name. */
+const KEPT_OPEN_MS = 2000;
 const page = createRoute({
   getParentRoute: () => root,
   path: '/pages/$pageId',
@@ -1357,9 +1361,10 @@ const page = createRoute({
   }),
   beforeLoad: () => markOpen(openMarks.start),
   loader: async ({ context, params, route, abortController: { signal } }) => {
-    // The router's wait is a clock, which also runs while the computer draws. A page this window holds
-    // has nothing to wait for, and hiding the screen for a frame would only draw it once more (#9038).
-    route.update({ pendingMs: context.transport.keeps?.(params.pageId) ? Infinity : SLOW_OPEN_MS });
+    // The router's wait is a clock, which also runs while the computer draws.
+    route.update({
+      pendingMs: context.transport.keeps?.(params.pageId) ? KEPT_OPEN_MS : SLOW_OPEN_MS,
+    });
     const snapshot = await context.transport.page(params.pageId, signal);
     context.rememberPage?.(snapshot);
     return openedPage(snapshot, signal);
