@@ -450,7 +450,6 @@ func TestLiveRunInRexSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := t.TempDir()
-	t.Setenv("TMPDIR", "/tmp")
 	server := clitest.StartHostTmux(t, bin)
 	path := os.Getenv("PATH")
 	r := startRex(t)

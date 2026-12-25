@@ -15,7 +15,6 @@ import (
 )
 
 func TestRunSessionFromScript(t *testing.T) {
-	t.Setenv("TMPDIR", "/tmp")
 	bin := t.TempDir()
 	exe := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, t.Context(), exe, "../../cmd/tmt")
