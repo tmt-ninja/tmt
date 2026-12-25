@@ -8,6 +8,7 @@ import {
   chatRegion,
   commentsClose,
   commentsRegion,
+  openCard,
 } from '../test/comments-region.js';
 
 async function tap(page: Page, target: ReturnType<Page['locator']>) {
@@ -152,8 +153,9 @@ test('the annotation window closes by Cancel, Escape anywhere in it, an outside 
     await close.click();
     expect(agent.received()).toHaveLength(0);
 
-    // A send in flight belongs to its window (#5816): the × closes it without waiting, and the same
-    // quote shows that window again, still sending and still fencing a second send.
+    // The window goes once its comment is stored (#9222): the discussion takes over, while its agent
+    // is still to be asked. A comment that is still being stored keeps its window (#5816), which
+    // e2e/annotation-pending.spec.ts holds.
     await selectInRenderer(page, '#quote');
     await page.getByTestId('selection-ask').click();
     await expect(popover.getByText('Draft kept', { exact: true })).toHaveCount(0);
@@ -178,31 +180,27 @@ test('the annotation window closes by Cancel, Escape anywhere in it, an outside 
     });
     await input.fill(`@${agent.name} Hold this send.`);
     await input.press('Enter');
-    // The echo clears the draft immediately; the send fence still prevents a second send.
-    await expect(popover.getByTestId('comment-echo')).toContainText('Hold this send.');
-    await expect(input).toHaveAttribute('contenteditable', 'true');
-    await expect(
-      popover.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
-    ).toBeDisabled();
-    // From its echo the window is drawn as its thread's view (#7415): the Comments caption's Back
-    // puts it away with the send still running. Comments stays open beside the page at 1440, and
-    // the next selection still offers Annotate.
+    const discussion = discussionThread(page);
+    await expect(popover).toHaveCount(0);
+    await expect(discussion.getByTestId('comment-entry')).toContainText('Hold this send.');
+    // Put away and selected again, the quote starts a new comment: nothing of the first is in it.
     const putAway = backToComments(page);
     await expect(putAway).toBeVisible();
     await putAway.click({ timeout: 2_000 });
-    await expect(popover).toHaveCount(0);
+    await expect(discussion).toHaveCount(0);
     await expect(commentsRegion(page)).toBeVisible();
     await selectInRenderer(page, '#quote');
     await page.getByTestId('selection-ask').click();
-    await expect(popover.getByTestId('comment-echo')).toContainText('Hold this send.');
-    await expect(
-      popover.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
-    ).toBeDisabled();
+    await expect(input).toHaveAttribute('contenteditable', 'true');
+    await expect(popover.getByTestId('comment-echo')).toHaveCount(0);
+    await expect(input).not.toContainText('Hold this send.');
+    await close.click();
+    await expect(popover).toHaveCount(0);
+    await openCard(page);
+    await expect(discussion.getByTestId('comment-entry')).toContainText('Hold this send.');
     expect(agent.received()).toHaveLength(0);
     release();
     await expect.poll(() => agent.received().length).toBe(1);
-    await expect(popover).toHaveCount(0);
-    const discussion = discussionThread(page);
     const replyInput = discussion.getByRole('combobox', { name: 'Message', exact: true });
     await expect.poll(() => agent.rows().find((row) => row.event === 'replied')?.body).toBeTruthy();
     const reply = agent.rows().find((row) => row.event === 'replied')!.body as string;

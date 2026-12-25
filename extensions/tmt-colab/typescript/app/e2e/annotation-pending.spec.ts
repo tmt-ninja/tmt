@@ -136,6 +136,15 @@ for (const close of ['Back', 'Escape', 'outside'] as const)
       )
       .toBe(1);
     if (close === 'Back') await captureUnsent(page, 'sending');
+    if (close === 'Back') {
+      // The same quote shows that window again, still sending and still fencing a second send.
+      await annotate(page, FIRST);
+      await expect(dialog(page).getByTestId('comment-echo')).toContainText('First comment, held.');
+      await expect(input(page)).toHaveAttribute('contenteditable', 'true');
+      await expect(send(page)).toBeDisabled();
+      await backToComments(page).click();
+      await expect(dialog(page)).toHaveCount(0);
+    }
     // The second annotation is not fenced by the first send: a fresh, enabled composer.
     await annotate(page, SECOND);
     await expect(input(page)).toBeEnabled();
