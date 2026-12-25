@@ -107,6 +107,8 @@ export class BlockTextSync {
   /** Its editor closed or went to another block, and what is typed here still goes out. It does not
    * follow the page any more: another text may. */
   left = false;
+  /** A change of it was refused after its editor closed, and goes once more by itself. */
+  again = false;
   constructor(
     readonly id: string,
     text: string,

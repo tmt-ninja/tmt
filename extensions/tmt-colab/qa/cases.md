@@ -1486,16 +1486,21 @@ IDs are never reused. A removed case leaves a gap.
      paragraphs, then a word; a word in one cell of a table, Tab, a word in the next;
      a word, Enter, Backspace, a word, a rest of two seconds, a word.
   4. Press Enter, take the network away at once, type a word, press Enter, and bring the network back.
-  5. Repeat with 0 and 250 ms each way, on a page in the page store and on one that is not.
+  5. Type a word, rest for a second and press Enter while its save is on its way, then type another
+     word. Let the server refuse that save once.
+  6. Repeat with 0 and 250 ms each way, on a page in the page store and on one that is not.
 - **Expected:** Each key does at once what it says to what is on the screen. No letter is lost, stands
   twice or changes its place, and one Undo takes back one press. In step 4 the first Enter and the word
-  stay, and the second Enter does nothing but show a notice. A reload shows the same.
+  stay, and the second Enter does nothing but show a notice. In step 5 both words stand, each in its
+  own line, also when the next keys were Backspace, a paste, or Tab in a table. Refused a second time,
+  the page says so and keeps the text. A reload shows the same.
 - **Reproduce:** On a version without the fix, at 150 ms: the second Backspace of step 2 and the Shift+Tab
   of step 3 do nothing, and Undo takes back another step than the last one.
 - **Verify:** 3 rounds out of 3 at each delay.
 - **Automated by:** "every key takes its turn" in `acceptance/keys-in-order.spec.ts` (23 orders of keys), and
-  `e2e/block-keys-order.spec.ts` (refusals, a reconnect and random keys).
-- **Origin:** #9308
+  `e2e/block-keys-order.spec.ts` (step 5, refusals, a reconnect and
+  random keys).
+- **Origin:** #9308, #9363
 
 ### QA-096 Send the first Chat message of a page from two tabs at once
 

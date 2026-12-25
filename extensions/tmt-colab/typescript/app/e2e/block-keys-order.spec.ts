@@ -1,14 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // #9308: a key takes effect once, in the order it was pressed, however long the saves before it take.
-async function open(page: Page, width: number) {
+async function open(page: Page, width: number, content: 'plan' | 'spec' = 'plan') {
   await page.setViewportSize({ width, height: 900 });
   await page.goto('/');
-  await page.evaluate(async () => {
+  await page.evaluate(async (content) => {
     const path = '/test/structured-page-browser.tsx';
-    (await import(path)).mount('plan');
-  });
+    (await import(path)).mount(content);
+  }, content);
   const host = page.locator('#structured-page-fixture');
+  if (content === 'spec') return host;
   await host.locator('[data-block-id="p"]').click();
   await page.keyboard.press('End');
   return host;
@@ -121,6 +122,121 @@ for (const width of [1440, 390]) {
       await expect(page.locator('[data-slot="block-toast"]')).toHaveCount(1);
       await page.keyboard.type('!');
       await settled(page, ['Ship the stack. Onetwo three four!'], 4);
+    });
+
+    // #9363: the refusal of a line's text comes when an Enter took the editor on already.
+    const leftBehind = async (page: Page) => {
+      await behind(page);
+      await page.keyboard.type(' two');
+      // The typing timer runs out: the text waits as a change of its own, before the Enter.
+      await page.waitForTimeout(1200);
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('three');
+    };
+
+    /** Only the first save is answered; what was going to be refused is, and the next one waits. */
+    const answerOne = async (page: Page) => {
+      await page.evaluate(() => {
+        window.holdServe(false);
+        window.holdServe(true);
+      });
+      await held(page, 1);
+    };
+
+    test('a line whose text is refused after the Enter goes once more by itself', async ({
+      page,
+    }) => {
+      await leftBehind(page);
+      await answer(page);
+      await settled(page, ['Ship the stack. One two', 'three'], 5);
+      await expect(page.locator('[data-slot="block-toast"]')).toHaveCount(0);
+    });
+
+    test('a line that is refused again after the Enter is told, and its draft stays', async ({
+      page,
+    }) => {
+      await leftBehind(page);
+      await answerOne(page);
+      await page.evaluate(() => window.refuseBatch('unavailable'));
+      await answer(page);
+      const toast = page.locator('[data-slot="block-toast"]');
+      await expect(toast).toHaveCount(1);
+      // A tab closed now offers it when the page is opened again.
+      expect(await page.evaluate(() => window.blockDrafts().map(({ value }) => value))).toContain(
+        'Ship the stack. One two',
+      );
+      await toast.getByRole('button', { name: 'Retry' }).click();
+      await settled(page, ['Ship the stack. One two', 'three'], 5);
+      expect(await page.evaluate(() => window.blockDrafts())).toEqual([]);
+    });
+
+    test('a refused text that Backspace joined, or a paste went on from, is not lost', async ({
+      page,
+    }) => {
+      await leftBehind(page);
+      await page.keyboard.press('Home');
+      await page.keyboard.press('Backspace');
+      await page.locator('#structured-page-fixture [data-block-id="h"]').click();
+      await answer(page);
+      await settled(page, ['Ship the stack. One twothree'], 4);
+
+      await page.locator('#structured-page-fixture [data-block-id="p"]').click();
+      await page.keyboard.press('End');
+      await page.evaluate(() => window.holdServe(true));
+      await page.keyboard.type(' four');
+      await held(page, 1);
+      await page.evaluate(() => window.refuseBatch('missing'));
+      await page.keyboard.type(' five');
+      await page.waitForTimeout(1200);
+      await press(page, 'Paste');
+      await page.keyboard.type('six');
+      await answer(page);
+      await settled(page, ['Ship the stack. One twothree four five甲乙', '丙丁six'], 5);
+    });
+
+    test('a refused Backspace gives both lines back after the person went on', async ({ page }) => {
+      await open(page, width);
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('two');
+      await page.evaluate(() => window.settleEdits());
+      await page.evaluate(() => window.holdServe(true));
+      await page.keyboard.type(' a');
+      await held(page, 1);
+      await page.evaluate(() => window.refuseBatch('missing'));
+      await page.keyboard.type('b');
+      await page.keyboard.press('Home');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('+');
+      await page.locator('#structured-page-fixture [data-block-id="h"]').click();
+      await answer(page);
+      await settled(page, ['Ship the stack.+', 'two ab'], 5);
+    });
+
+    test('a refused cell goes once more, and a refused row comes back with its text', async ({
+      page,
+    }) => {
+      await open(page, width, 'spec');
+      const table = page.locator('#structured-page-fixture [data-block-id="table"]');
+      const rows = () => page.evaluate(() => window.serveRows('table').map(({ cells }) => cells));
+      await table.locator('[data-cell-row="r2"][data-cell-column="use"]').click();
+      await page.keyboard.press('End');
+      const before = await rows();
+      await page.evaluate(() => window.refuseBatch('missing'));
+      await page.keyboard.type('+');
+      await page.keyboard.press('Tab');
+      await expect.poll(async () => (await rows())[1]!.use).toBe(`${before[1]!.use}+`);
+
+      await table.locator('tbody tr').last().locator('[data-cell-column]').last().click();
+      await page.evaluate(() => window.refuseBatch('unavailable'));
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('new');
+      const retry = page
+        .locator('[data-slot="block-toast"]')
+        .getByRole('button', { name: 'Retry' });
+      await expect(retry).toHaveCount(1);
+      await expect(table.locator('tbody tr')).toHaveCount(before.length);
+      await retry.click();
+      await expect.poll(async () => Object.values((await rows()).at(-1) ?? {})).toContain('new');
     });
 
     test('a refused Enter that Backspace took back leaves the letters once', async ({ page }) => {

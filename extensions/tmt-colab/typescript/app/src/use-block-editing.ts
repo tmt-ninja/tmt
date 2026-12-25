@@ -585,6 +585,12 @@ function sentTexts(ops: readonly BlockOp[]): SentText[] {
   );
 }
 
+/** Whether `op` makes the block or the table row `id`. */
+const makes = (op: BlockOp, id: string) =>
+  op.op === 'insert'
+    ? op.id === id
+    : op.op === 'table' && 'row' in op && op.action === 'add-row' && op.row === id;
+
 /** No draft holds what this change adds: the text of new blocks, or more than one frame takes. */
 const hasNoDraft = (ops: readonly BlockOp[]) =>
   ops.some((op) => op.op === 'insert' && op.text) ||
@@ -964,6 +970,17 @@ export function useBlockEditing(
     setPending((now) => [...now, { key: next, ops }]);
   }, []);
   const restRef = useRef<(current: BlockTextSync) => void>(() => {});
+  /** What was typed and refused is never dropped (#9363). The open editor keeps it and sends it with
+   * its next op. Any other text comes here, and once the page is drawn without the refused batch:
+   * - its block is there: it goes once more by itself. Refused again it is told, and its draft stays;
+   * - its block was refused too: it joins that refusal, so Retry brings both back;
+   * - its block is gone: its draft stays, which the page offers when it is opened again. */
+  const owed = useRef(new Set<BlockTextSync>());
+  const [owing, setOwing] = useState(0);
+  const owe = useCallback((text: BlockTextSync) => {
+    owed.current.add(text);
+    setOwing((now) => now + 1);
+  }, []);
   // `flush` and `show` call each other; `flush` reaches `show` through a ref, so both stay stable.
   const showRef = useRef<(current: BlockTextSync, shown: Shown, follows?: boolean) => void>(
     () => {},
@@ -1085,6 +1102,7 @@ export function useBlockEditing(
               typeof at === 'number' ? at : undefined,
               count,
             );
+            text.again = false;
             if (text.left) restRef.current(text);
             else showRef.current(text, shown, true);
           }
@@ -1093,17 +1111,20 @@ export function useBlockEditing(
           for (const op of ops) if (op.op === 'insert') absent.current.add(op.id);
           for (const [text, count] of texts) {
             const shown = text.settled(false, caret.current, undefined, count);
-            if (!text.left) {
-              showRef.current(text, shown, true);
+            if (text.left) drawRest(text);
+            else showRef.current(text, shown, true);
+            // The open editor sends it again, and an op behind this one has it too.
+            if (text === sync.current || !text.pending || text.sending) continue;
+            if (!text.again || drawnText(treeRef.current, text) === undefined) {
+              owe(text);
               continue;
             }
-            drawRest(text);
             // No editor holds the text any more, so the status line offers it.
-            if (text.pending && !report && drawnText(treeRef.current, text) !== undefined)
-              setRefusals((now) => [
-                ...now,
-                refusalOf(key, [text.operation(text.text, text.base)], error),
-              ]);
+            text.again = false;
+            setRefusals((now) => [
+              ...now,
+              refusalOf(key, [text.operation(text.text, text.base)], error),
+            ]);
           }
         },
       );
@@ -1127,7 +1148,7 @@ export function useBlockEditing(
       lastBatch.current = settled;
       return settled;
     },
-    [recovery, drawRest],
+    [recovery, drawRest, owe],
   );
   /** The typing not sent yet, with the marks its new characters take from the text they were
    * typed into (as the editor draws them). It joins this tab's history as a typing run (#6742),
@@ -1180,6 +1201,28 @@ export function useBlockEditing(
     [drawRest, out, typedOps],
   );
   restRef.current = rest;
+  useEffect(() => {
+    const texts = [...owed.current];
+    owed.current.clear();
+    for (const text of texts) {
+      if (text === sync.current) {
+        clearTimeout(timer.current);
+        timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+      } else if (!text.pending || text.sending) continue;
+      else if (drawnText(treeRef.current, text) === undefined)
+        setRefusals((now) =>
+          now.map((refusal) =>
+            refusal.ops.some((op) => makes(op, text.id))
+              ? { ...refusal, ops: [...refusal.ops, text.operation(text.text, text.base)] }
+              : refusal,
+          ),
+        );
+      else {
+        text.left = text.again = true;
+        rest(text);
+      }
+    }
+  }, [owing, flush, rest]);
   /** The editor closes or goes to another block. What is typed goes out; while an op is on its way,
    * the rest follows it (#8368). */
   const leave = useCallback(() => {
@@ -1220,8 +1263,9 @@ export function useBlockEditing(
       await last;
       // With more typed meanwhile, a gesture that waited for the same save goes on first: a flush
       // before it would send typing that the gesture then takes for unsent (#8592).
-      if (sync.current?.pending) await new Promise((resolve) => setTimeout(resolve));
-    } while (sync.current?.pending || lastBatch.current !== last);
+      if (sync.current?.pending || owed.current.size)
+        await new Promise((resolve) => setTimeout(resolve));
+    } while (sync.current?.pending || owed.current.size || lastBatch.current !== last);
   }, [flush]);
   const show = useCallback(
     (current: BlockTextSync, shown: Shown, follows = false) => {
@@ -1625,12 +1669,13 @@ export function useBlockEditing(
         // Refused: no row was added, and the editor closes.
         if (sync.current?.id === row) {
           arriving.current = undefined;
+          owe(sync.current);
           sync.current = undefined;
           setEditing(undefined);
         }
       }
     },
-    [edit, flush, open, out, mayChange, leave],
+    [edit, flush, open, out, mayChange, leave, owe],
   );
   /** What is typed goes out, as a step of its own, and the page's blocks as they are after it. */
   const typedFirst = useCallback(
@@ -1723,13 +1768,9 @@ export function useBlockEditing(
         arriving.current = undefined;
         openNow(current, [...head].length + caret.current, current.text);
       }
-      if (sync.current === current) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
-      else {
-        current.left = true;
-        restRef.current(current);
-      }
+      owe(current);
     },
-    [openNow, flush, recovery],
+    [openNow, owe, recovery],
   );
   /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. */
   const split = useCallback(
@@ -1764,7 +1805,8 @@ export function useBlockEditing(
       const landed = await out(undefined, [...typing, ...kept, ...ops.filter((op) => !own(op))]);
       if (!landed) return giveBack(current, into);
       cameFrom.current.delete(into);
-      if (ahead) void recovery?.admitted(ahead);
+      // A text that was refused before the split did not land with it.
+      if (ahead && !current.pending) void recovery?.admitted(ahead);
     },
     [edit, open, out, flush, over, recovery, mayChange, typedFirst, typedOps, giveBack],
   );
@@ -1807,8 +1849,10 @@ export function useBlockEditing(
       current.put(now.slice(back).join(''));
       if (sync.current === into) openNow(current, Math.max(0, place), current.text);
       flush();
+      owe(into);
+      owe(current);
     },
-    [edit, flush, open, openNow, out, mayChange, typedFirst, typedOps, drawRest],
+    [edit, flush, open, openNow, out, mayChange, typedFirst, typedOps, drawRest, owe],
   );
 
   /** A format key or a pasted link on `range` of the focused block: the mark goes on, or off when
