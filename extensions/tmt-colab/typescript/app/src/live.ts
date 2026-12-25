@@ -52,8 +52,7 @@ import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
 import { shareView } from './share-view.js';
-import type { Drawings } from './diagram-block.js';
-import type { KeptPage, KeptPages, ShownPart } from './kept-pages.js';
+import type { KeptPage, KeptPages, LastDrawn, ShownPart } from './kept-pages.js';
 import { blocksOverFrame, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { PageChannel } from './page-channel.js';
 import { Writer, type OwnCompaction } from './writer.js';
@@ -192,7 +191,7 @@ export class Live implements PageBinding {
   #admitted: PageView = { source: '', title: '' };
   /** The page's content where the page store has it. */
   readonly texts: PageChannel;
-  readonly drawings: Drawings;
+  readonly last: LastDrawn;
   #connection: Connection | null = null;
   #current: Promise<Connection>;
   #writer: Writer;
@@ -223,7 +222,7 @@ export class Live implements PageBinding {
       state,
       texts: this.texts.hold(),
       asks: this.#verifiedAsks,
-      drawings: this.drawings,
+      last: this.last,
       shown: {
         discussion: this.#shownDiscussion(),
         workFacts: this.#workFacts?.known ? this.#workFacts : undefined,
@@ -263,7 +262,7 @@ export class Live implements PageBinding {
     readonly signal?: AbortSignal,
     remote: RemoteClient | null = null,
     private sessionOwner?: LiveSessionOwner,
-    before?: Pick<Live, 'drawings' | 'texts'>,
+    before?: Pick<Live, 'last' | 'texts'>,
     /** The state of pages this window left; going back to one reads only what changed (#8815). */
     private readonly kept?: KeptPages,
   ) {
@@ -279,7 +278,7 @@ export class Live implements PageBinding {
     // save the binding before still waits for ends in the same order.
     this.texts = (before?.texts ?? left?.texts ?? new PageChannel()).hold();
     left?.texts.close();
-    this.drawings = before?.drawings ?? left?.drawings ?? new Map();
+    this.last = before?.last ?? left?.last ?? { diagrams: new Map() };
     this.#diagnostics = !!(sessionOwner && registration.remoteSession && registration.issuer);
     this.#unwatch = sessionOwner?.onLost?.(() => {
       if (this.#connection?.active) this.#connection.close(new Error(SYNC_DISCONNECTED));

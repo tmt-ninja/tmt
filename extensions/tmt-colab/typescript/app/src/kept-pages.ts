@@ -1,6 +1,7 @@
 import type { VerifiedAsks } from './ask-records.js';
 import type { RetainedFold } from './connection.js';
 import type { Drawings } from './diagram-block.js';
+import type { OwnerRead } from './owner-activity.js';
 import type { PageChannel } from './page-channel.js';
 import type { PageView } from './transport.js';
 
@@ -11,6 +12,13 @@ const HELD_PER_BYTE = 32;
 /** For all of them together. */
 const KEPT_BYTES = 128 * 1024 * 1024;
 
+/** What parts of the page found out for themselves and drew last. Each part writes its own here, and a
+ * return starts from it instead of finding it out again (#9038). */
+export interface LastDrawn {
+  readonly diagrams: Drawings;
+  owner?: OwnerRead;
+}
+
 /** All a page that is left goes on from: its applied updates, and where it stood in the page store. */
 export interface KeptPage {
   readonly state: RetainedFold;
@@ -18,7 +26,7 @@ export interface KeptPage {
   /** The asks whose signatures were verified; each is known by its own bytes. */
   readonly asks: VerifiedAsks;
   readonly shown: ShownPart;
-  readonly drawings: Drawings;
+  readonly last: LastDrawn;
 }
 
 /** What the page showed beside its document, which a return shows again until its own answers come. */
@@ -81,9 +89,9 @@ export class KeptPages {
   }
   #bytes() {
     let bytes = 0;
-    for (const { state, drawings } of this.#pages.values()) {
+    for (const { state, last } of this.#pages.values()) {
       bytes += WORKER_BYTES + HELD_PER_BYTE * state.bytes;
-      for (const { svg } of drawings.values()) bytes += 2 * svg.length;
+      for (const { svg } of last.diagrams.values()) bytes += 2 * svg.length;
     }
     return bytes;
   }

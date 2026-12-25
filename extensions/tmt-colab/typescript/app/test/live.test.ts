@@ -381,7 +381,7 @@ it('a save that ends after the page was opened again ends in the order of the pa
   vi.spyOn(texts, 'page', 'get').mockReturnValue({ html: '', meta: {}, blocks: {} } as never);
   let stored = () => {};
   vi.spyOn(texts, 'change').mockReturnValue(new Promise((resolve) => (stored = resolve)));
-  const open = (before: Pick<Live, 'drawings' | 'texts'>) =>
+  const open = (before: Pick<Live, 'last' | 'texts'>) =>
     new Live(
       new URL('https://example.test/colab/'),
       { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
@@ -396,7 +396,7 @@ it('a save that ends after the page was opened again ends in the order of the pa
       undefined,
       before,
     );
-  const first = open({ texts, drawings: new Map() });
+  const first = open({ texts, last: { diagrams: new Map() } });
   let second: Live | undefined;
   try {
     await first.snapshot();
@@ -559,7 +559,7 @@ it('a return that is left before it is ready leaves the decoder alive for the ne
     texts: new PageChannel().hold(),
     asks: new VerifiedAsks(),
     shown: {},
-    drawings: new Map(),
+    last: { diagrams: new Map() },
   });
   const waiting = Promise.withResolvers<PageView>();
   const constructed = Promise.withResolvers<void>();
@@ -631,7 +631,7 @@ it.each(['nothing changed', 'the discussion changed', 'the kept state is refused
       } as unknown as RetainedFold,
       texts: new PageChannel().hold(),
       asks: new VerifiedAsks(),
-      drawings: new Map(),
+      last: { diagrams: new Map() },
       shown: {
         // The fixture's connection publishes a page without own records.
         discussion: {

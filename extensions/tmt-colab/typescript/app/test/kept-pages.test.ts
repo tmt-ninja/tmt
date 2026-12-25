@@ -7,7 +7,7 @@ const state = (bytes = 1, epoch = '1') => {
   const held = {
     state: { fold: { close }, objects: { epoch }, bytes },
     texts: { close: left },
-    drawings: new Map(),
+    last: { diagrams: new Map() },
   } as unknown as KeptPage;
   return { close, left, held };
 };

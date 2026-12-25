@@ -282,6 +282,20 @@ async function watchScreen(page: Page) {
   });
 }
 
+/** Keeps the screen as the first frame with this block painted it, before anything the next brings. */
+const watchFirstFrame = (page: Page, block: string) =>
+  page.evaluate((id) => {
+    window.firstFrame = new Promise((resolve) => {
+      const look = () => {
+        if (!document.querySelector(`[data-block-id="${id}"]`)) return requestAnimationFrame(look);
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => resolve(window.onScreen());
+        port2.postMessage(null);
+      };
+      requestAnimationFrame(look);
+    });
+  }, block);
+
 /** A page that was left comes back whole: its first frame is the one it settles in, with its comments,
  * their number, its status and its progress. */
 for (const width of [1440, 390])
@@ -347,19 +361,7 @@ for (const width of [1440, 390])
       for (const round of [1, 2]) {
         await show(notes);
         await settled();
-        await page.evaluate((id) => {
-          window.firstFrame = new Promise((resolve) => {
-            const look = () => {
-              if (!document.querySelector(`[data-block-id="${id}"]`))
-                return requestAnimationFrame(look);
-              // After this frame is painted, before anything the next one brings.
-              const { port1, port2 } = new MessageChannel();
-              port1.onmessage = () => resolve(window.onScreen());
-              port2.postMessage(null);
-            };
-            requestAnimationFrame(look);
-          });
-        }, plan.ids[0]!);
+        await watchFirstFrame(page, plan.ids[0]!);
         await show(plan);
         const first = await page.evaluate(() => window.firstFrame);
         const last = await settled();
@@ -370,3 +372,101 @@ for (const width of [1440, 390])
       }
     });
   });
+
+/** What a page's parts drew or found out themselves is there in the first frame of a return: its
+ * diagrams, as the same drawings, and its agent's state in the menu pill. What changed meanwhile is
+ * drawn anew. */
+test('a return starts from the diagrams and the agent state its page was left with', async () => {
+  test.setTimeout(120_000);
+  await withWorld(async (world) => {
+    const { door, page, notes } = await threeTabs(world);
+    const agent = await world.startAgent('gui-claude');
+    const colab = async (...args: string[]) =>
+      (await promisify(execFile)(world.binaries.colab, args, { env: world.env(agent.pane) }))
+        .stdout;
+    const [same, changing] = [randomUUID(), randomUUID()];
+    const batch = async (ops: object[]) => {
+      const file = join(world.root, 'diagrams.json');
+      writeFileSync(file, JSON.stringify(ops));
+      await colab('block', 'batch', drawn.pageId, '--file', file);
+    };
+    const create = ['page', 'create', '--title', 'Drawn', '--no-open', '--structured', '--json'];
+    const drawn = JSON.parse(await colab(...create)) as { pageId: string; path: string };
+    const source = 'flowchart LR\n  a[Before] --> b[End]';
+    await batch(
+      [same, changing].map((id) => ({ op: 'insert', id, type: 'diagram', text: source })),
+    );
+
+    await page.emulateMedia({ colorScheme: 'light' });
+    const url = new URL(drawn.path, door.origin);
+    url.searchParams.set('tabs', `-,${notes.pageId}`);
+    await page.goto(url.href);
+    const svg = (id: string) => page.locator(`[data-block-id="${id}"] [data-state="drawn"] svg`);
+    const mark = page.locator('.tmt-ui-shell-open:visible .tmt-ui-shell-open-state');
+    const settled = async () => {
+      await expect(svg(same)).toBeVisible();
+      await expect(svg(changing)).toBeVisible();
+      await expect(mark).toHaveAttribute('title', /^gui-claude is /);
+      await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
+    };
+    await settled();
+    // The drawings on the screen, each with its own id, size and words, and what the mark says.
+    await page.evaluate(
+      (ids) => {
+        window.onScreen = () => [
+          ...ids.map((id) => {
+            const drawing = document.querySelector(
+              `[data-block-id="${id}"] [data-state="drawn"] svg`,
+            );
+            const { width, height } = drawing?.getBoundingClientRect() ?? {};
+            return [drawing?.id, width, height, drawing?.textContent].join(' | ');
+          }),
+          document
+            .querySelector('.tmt-ui-shell-open .tmt-ui-shell-open-state')
+            ?.getAttribute('title') ?? '',
+        ];
+      },
+      [same, changing],
+    );
+    const tab = (id: string) => page.locator(`[data-document-tab="${id}"]`);
+    const leave = async () => {
+      await tab(notes.pageId).click();
+      await expect(page.locator(`[data-block-id="${notes.ids[0]}"]`)).toBeVisible();
+      await expect(mark).toHaveAttribute('title', '');
+    };
+    const back = async () => {
+      await watchFirstFrame(page, same);
+      await tab(drawn.pageId).click();
+      return page.evaluate(() => window.firstFrame);
+    };
+
+    const left = await screen(page);
+    await leave();
+    expect(await back()).toEqual(left);
+    await settled();
+    expect(await screen(page), 'nothing is drawn again').toEqual(left);
+
+    // One source changes while its page is away: only that one is drawn anew.
+    await leave();
+    await batch([
+      { op: 'text', id: changing, base: source, set: source.replace('Before', 'After') },
+    ]);
+    await back();
+    await expect(svg(changing)).toContainText('After');
+    const changed = await screen(page);
+    expect(changed[0]).toBe(left[0]);
+    expect(changed[1]).not.toBe(left[1]);
+
+    // Another theme has other colours, so both are.
+    await leave();
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await back();
+    await expect
+      .poll(async () => (await screen(page))[0]!.split(' | ')[0])
+      .not.toBe(left[0]!.split(' | ')[0]);
+    await expect
+      .poll(async () => (await screen(page))[1]!.split(' | ')[0])
+      .not.toBe(changed[1]!.split(' | ')[0]);
+    await settled();
+  });
+});

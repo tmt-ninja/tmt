@@ -414,6 +414,9 @@ epoch or outlived the session is released. The main side checks once whatever it
 skips only what it found unchanged itself, never on the Worker's word. `KeptPage.shown` keeps the
 discussion, status and to-do numbers that were verified when the page was left, so its first frame is
 the page as it was; the new connection's own answers replace them, and a refused resume drops them.
+`KeptPage.last` holds what parts of the page found out themselves: each diagram's cleaned drawing, by
+block, with the source and theme it was made from, and the last read of the owner's agent state. The
+part writes it and starts from it; `DiagramDrawing` draws a kept drawing as it does a new one.
 
 The page on screen stays until the next one takes its place whole; only the tab says that it loads.
 The opening frame (`PageFrame` in `router.tsx`) is for a page whose content is slow, and for a kept
