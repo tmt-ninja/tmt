@@ -142,11 +142,18 @@ func claudePeer(t *testing.T) {
 	record("started", map[string]any{"args": args, "parent": os.Getppid()})
 	var announce <-chan time.Time
 	stall := os.Getenv("TMT_TEST_STALL_HINT") != ""
+	// Below the hook fixture this is one half of the agent. A stop signals the
+	// other half, the parent, and a real agent would be gone with that.
+	_, half := os.LookupEnv("TMT_TEST_CLAUDE_MOCK")
+	parent := os.Getppid()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
+			if half && os.Getppid() != parent {
+				return
+			}
 			if data, err := os.ReadFile(log + ".hook"); err == nil {
 				if err := os.Remove(log + ".hook"); err != nil {
 					t.Fatal(err)

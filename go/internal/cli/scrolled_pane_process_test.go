@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,10 @@ func TestStopOfAMemberInAScrolledPane(t *testing.T) {
 				stopped := c.jsonCommand("stop", name)
 				s.step.wait()
 				requireSubset(c.t, stopped, map[string]any{"outcome": "stopped"})
+				peer := fmt.Sprint(s.events("started")[0]["pid"])
+				waitWithin(c.t, 5*time.Second, "the agent's child ended with it", func() bool {
+					return c.tool("/bin/ps", "-p", peer).ExitCode == 1
+				})
 				if typed := len(s.events("paste")); (typed == 1) != (keys == "emacs") {
 					c.t.Fatalf("%d lines typed: the agent gets its whole quit command or nothing", typed)
 				}
