@@ -44,6 +44,8 @@ type pageJoined struct {
 	// ChangeBytes is the most that a change may take in parts, for a tab that may
 	// change the page. A tab sends a change whole to a serve that does not say it.
 	ChangeBytes int `json:"changeBytes,omitempty"`
+	// Splits says that a change may have a split, and Follows.
+	Splits bool `json:"splits,omitempty"`
 }
 
 type joinedPage struct {
@@ -96,7 +98,7 @@ func (p *peer) joinPage(ctx context.Context, f frame) error {
 	p.joined.page = owner
 	answer := pageJoined{Stored: true, Revision: joined.Revision, Last: joined.Last, Known: joined.Known, Page: joined.Page, Missed: joined.Missed}
 	if p.reader == "" {
-		answer.Earlier, answer.ChangeBytes = true, changeBytes
+		answer.Earlier, answer.ChangeBytes, answer.Splits = true, changeBytes, true
 	}
 	if err = p.sendWhole(f.scope, "page-joined", answer); err != nil {
 		return err

@@ -158,7 +158,7 @@ func (p *smallOwner) change(writer string, c PageChange, attribution map[string]
 			delete(p.hidden, id)
 		}
 	}
-	ops := Rebase(c.Ops, writer, p.changes[c.Base-1:])
+	ops := Rebase(c.Ops, writer, p.changes[c.Base-1:], c.Follows)
 	held := slices.ContainsFunc(slices.Collect(maps.Values(p.hidden)), func(h HiddenBlock) bool { return h.Until == 0 })
 	names, whole := DeletedFor(p.page, ops, len(p.trash), held)
 	whole = whole || p.whole || slices.ContainsFunc(names, func(id string) bool { return p.trash[id] != nil })
@@ -215,6 +215,126 @@ func TestTwoChangesMeet(t *testing.T) {
 		two := spliced(t, spliced(t, string(base), b), a.Over(b, left))
 		if one != two {
 			t.Fatalf("%q a=%v b=%v left=%v: %q %q", string(base), a, b, left, one, two)
+		}
+	}
+}
+
+// textPage is a page for the test below: what a tab has once it moves letters as
+// AppliedOp.To says.
+type textPage map[string]string
+
+func (p textPage) make(t testing.TB, op PageOp) {
+	switch {
+	case op.Split != nil:
+		all := []rune(p[op.ID])
+		p[op.Split.New] = string(all[op.Split.At:])
+		p[op.ID] = string(all[:op.Split.At])
+	case op.Text != nil:
+		p[op.ID] = spliced(t, p[op.ID], op.Text)
+	}
+}
+
+func (p textPage) take(t testing.TB, op AppliedOp) {
+	if op.To != "" {
+		at, moved := 0, 0
+		for _, s := range op.Text {
+			at, moved = at+s.Keep, moved+s.Delete
+		}
+		all := []rune(p[op.ID])
+		if moved > 0 && at+moved != len(all) {
+			t.Fatalf("%v is not the end of %q", op, p[op.ID])
+		}
+		if moved > 0 {
+			p[op.To] = string(all[at:])
+		}
+	}
+	p[op.ID] = spliced(t, p[op.ID], op.Text)
+}
+
+// Splits and typing of two people give the same blocks in either order, with
+// each letter once (#9263).
+func TestSplitsMeet(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	const block = "a"
+	for run := range 100_000 {
+		start := make([]rune, r.Intn(10))
+		for i := range start {
+			start[i] = rune('0' + i)
+		}
+		// change is up to three operations, each on what the last one left.
+		change := func(new string, letter rune, deletes bool) (ops []PageOp) {
+			p := textPage{block: string(start)}
+			for n := range 1 + r.Intn(3) {
+				ids := slices.Sorted(maps.Keys(p)) // also a block that this change made
+				id := ids[r.Intn(len(ids))]
+				length := len([]rune(p[id]))
+				op := PageOp{ID: id}
+				if r.Intn(2) == 0 {
+					op.Split = &TextSplit{At: r.Intn(length + 1), New: fmt.Sprint(new, n)}
+				} else if op.Text = randomDelta(r, length, letter); !deletes {
+					op.Text = Delta{}.add(Step{Keep: r.Intn(length + 1)}).add(Step{Insert: string(letter)})
+				}
+				p.make(t, op)
+				ops = append(ops, op)
+			}
+			return ops
+		}
+		deletes := r.Intn(2) == 0
+		first, second := change("first", 'x', deletes), change("second", '😀', deletes)
+		stored, tab := textPage{block: string(start)}, textPage{block: string(start)}
+		var applied []AppliedOp
+		for _, op := range first {
+			if op.Split != nil {
+				n := len([]rune(stored[op.ID]))
+				if op.Split.At < n { // with nothing after it, nothing went anywhere
+					applied = append(applied, AppliedOp{ID: op.ID, To: op.Split.New, Text: Delta{}.add(Step{Keep: op.Split.At}).add(Step{Delete: n - op.Split.At})})
+				}
+			} else if d := op.Text.trim(); len(d) > 0 {
+				applied = append(applied, AppliedOp{ID: op.ID, Text: d})
+			}
+			stored.make(t, op)
+		}
+		moved := Rebase(second, "b", []AppliedChange{{Writer: "a", Ops: applied}}, true)
+		for _, op := range moved {
+			stored.make(t, op)
+		}
+		waiting := second
+		for _, op := range second {
+			tab.make(t, op)
+		}
+		for _, op := range applied {
+			var rest []AppliedOp
+			waiting, rest = Over(waiting, op, false)
+			for _, one := range rest {
+				tab.take(t, one)
+			}
+		}
+		if asJSON(t, waiting) != asJSON(t, moved) {
+			t.Fatal("the tab and the owner move the change differently")
+		}
+		maps.DeleteFunc(tab, func(_, s string) bool { return s == "" })
+		maps.DeleteFunc(stored, func(_, s string) bool { return s == "" })
+		if !maps.Equal(tab, stored) {
+			t.Fatalf("run %d, %q: %s and %s give %v at the owner and %v at the tab", run, string(start), asJSON(t, first), asJSON(t, second), stored, tab)
+		}
+		if deletes {
+			continue
+		}
+		want, got := slices.Clone(start), []rune{}
+		for _, ops := range [][]PageOp{first, second} {
+			for _, op := range ops {
+				for _, s := range op.Text {
+					want = append(want, []rune(s.Insert)...)
+				}
+			}
+		}
+		for _, s := range stored {
+			got = append(got, []rune(s)...)
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		if string(got) != string(want) {
+			t.Fatalf("run %d: %q became %v", run, string(start), stored)
 		}
 	}
 }

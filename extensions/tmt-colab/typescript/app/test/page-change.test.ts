@@ -31,7 +31,7 @@ const vectors = JSON.parse(
     page: PageContent;
     changes: {
       writer: string;
-      change: { number: number; base: number; ops: PageOp[] };
+      change: { number: number; base: number; follows?: boolean; ops: PageOp[] };
       applied?: AppliedChange;
     }[];
     result: PageContent;
@@ -59,7 +59,8 @@ describe('the shared rules of ordered changes', () => {
         text ? text.length : format && format.from < format.to,
       );
       const made = applied.ops.filter(({ text, format, hidden }) => (text || format) && !hidden);
-      if (made.length === applied.ops.length) expect(texts).toEqual(made);
+      // Following a split comes with the tab's own splits (#9263). A tab without it says no `follows`.
+      if (made.length === applied.ops.length && !change.follows) expect(texts).toEqual(made);
       stored.push(applied);
       page = applyChange(page, applied);
     }

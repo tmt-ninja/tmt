@@ -317,12 +317,12 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		return s, nil, nil
 	case p.away.Has(p.page.ID):
 		return s, nil, ErrShared
-	case c.Number != last.Number+1 || c.Base > s.revision:
+	case c.Number != last.Number+1 || c.Base > s.revision || len(c.Ops) > colabschema.PageChangeOps:
 		return s, nil, ErrInvalid
 	case !s.keeps(c.Base):
 		return s, nil, ErrTooOld
 	}
-	ops := colabschema.Rebase(c.Ops, name, s.since(c.Base))
+	ops := colabschema.Rebase(c.Ops, name, s.since(c.Base), c.Follows)
 	if save != nil && s.revision != p.now.revision {
 		// Changes before this one are not stored yet. If they or this one touch
 		// what is off the page, that comes first.

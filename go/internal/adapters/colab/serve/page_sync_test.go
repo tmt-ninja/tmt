@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +222,54 @@ func (f *fixture) reads(t *testing.T, root string) (text string) {
 		return err
 	}))
 	return text
+}
+
+// Two people press Enter in one paragraph at the same moment, and a tab from
+// before splits types behind both places (#9263).
+func TestTwoTabsSplitOneBlockAtOnce(t *testing.T) {
+	for _, first := range []string{"later place", "earlier place"} {
+		t.Run(first+" first", func(t *testing.T) {
+			f := typedFixture(t) // "Start."
+			a, b, old := f.openTab(t, f.dial(t, 4), id(4)), f.openTab(t, f.dial(t, 4), id(4)), f.openTab(t, f.dial(t, 4), id(4))
+			for _, tab := range []*openTab{a, b, old} {
+				if joined := tab.join(colabmodel.NewGeneratedID(), true); !joined.Splits {
+					t.Fatal("the serve does not say that it takes splits")
+				}
+			}
+			split := func(tab *openTab, at int, new string) {
+				tab.number++
+				tab.put("page-change", object{"change": colabschema.PageChange{Number: tab.number, Base: tab.revision, Follows: true,
+					Ops: []colabschema.PageOp{{ID: id(typedBlock), Split: &colabschema.TextSplit{At: at, New: new}}}}})
+			}
+			at := [2]int{4, 2}
+			if first == "earlier place" {
+				at = [2]int{2, 4}
+			}
+			split(a, at[0], id(41))
+			a.changed()
+			split(b, at[1], id(42))
+			a.changed()
+			old.send(colabschema.PageOp{ID: id(typedBlock), Text: colabschema.Delta{{Keep: 5}, {Insert: "!"}}})
+			a.changed()
+			a.revision = 0 // it asks for the whole page
+			page := a.join(colabmodel.NewGeneratedID(), true).Page
+			var blocks []object
+			for _, one := range []string{id(typedBlock), id(41), id(42)} {
+				blocks = append(blocks, page.Blocks[one].(object))
+			}
+			slices.SortFunc(blocks, func(x, y object) int { return strings.Compare(x["pos"].(string), y["pos"].(string)) })
+			got := ""
+			for _, one := range blocks {
+				got += one["text"].(object)["s"].(string) + "|"
+			}
+			if got != "St!|ar|t.|" {
+				t.Fatal(got)
+			}
+			if text := f.reads(t, f.root); text != "St!" {
+				t.Fatal("a command reads " + text)
+			}
+		})
+	}
 }
 
 func TestTabsTypeTogetherAndCommandsSeeItAtOnce(t *testing.T) {

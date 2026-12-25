@@ -366,7 +366,7 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 	p.page, p.sub = owner, sub
 	answer := pageJoined{Stored: true, Revision: joined.Revision, Last: joined.Last, Known: joined.Known, Page: joined.Page}
 	if !p.who.view {
-		answer.ChangeBytes = changeBytes
+		answer.ChangeBytes, answer.Splits = changeBytes, true
 	}
 	if err = p.send("page-joined", answer); err != nil {
 		return err

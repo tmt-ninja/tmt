@@ -3378,6 +3378,2197 @@
         }
       },
       "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 2
+                  },
+                  {
+                    "d": 3
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000012"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000012",
+                "put": {
+                  "parent": "root",
+                  "pos": "VF",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "me "
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 2,
+                  "new": "10000000-0000-4000-8000-000000000012"
+                }
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "two splits of one text, the later place first",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "so"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000012": {
+            "parent": "root",
+            "pos": "VF",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "me "
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 2
+                  },
+                  {
+                    "d": 7
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "me text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 2,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "text": [
+                  {
+                    "k": 3
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000012"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000012",
+                "put": {
+                  "parent": "root",
+                  "pos": "Vk",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000012"
+                }
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "two splits of one text, the earlier place first",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "so"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "me "
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000012": {
+            "parent": "root",
+            "pos": "Vk",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "text"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000012",
+                "put": {
+                  "parent": "root",
+                  "pos": "VF",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": ""
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000012"
+                }
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "two splits at one place leave an empty block between",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some "
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000012": {
+            "parent": "root",
+            "pos": "VF",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": ""
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 4
+                  },
+                  {
+                    "d": 5
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": " text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 4,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "text": [
+                  {
+                    "k": 3
+                  },
+                  {
+                    "d": 2
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000012"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000012",
+                "put": {
+                  "parent": "root",
+                  "pos": "Vk",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "xt"
+                  },
+                  "type": "paragraph"
+                }
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 2
+                  },
+                  {
+                    "d": 2
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000013"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000013",
+                "put": {
+                  "parent": "root",
+                  "pos": "VF",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "me"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 7,
+                  "new": "10000000-0000-4000-8000-000000000012"
+                }
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 2,
+                  "new": "10000000-0000-4000-8000-000000000013"
+                }
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "two splits in one change, from the last to the first, beside another",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "so"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": " te"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000012": {
+            "parent": "root",
+            "pos": "Vk",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "xt"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000013": {
+            "parent": "root",
+            "pos": "VF",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "me"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 2
+                  },
+                  {
+                    "i": "A"
+                  }
+                ]
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "text": [
+                  {
+                    "k": 2
+                  },
+                  {
+                    "i": "B"
+                  }
+                ]
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 2
+                  },
+                  {
+                    "i": "A"
+                  },
+                  {
+                    "k": 5
+                  },
+                  {
+                    "i": "B"
+                  }
+                ]
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "typing at both sides of a split goes to the block that has its place",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "soAme "
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "teBxt"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "i": "A"
+                  }
+                ]
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "i": "A"
+                  }
+                ]
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "typing at the place of a split stays before it",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some A"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "text"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 3
+                  },
+                  {
+                    "d": 2
+                  }
+                ]
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "text": [
+                  {
+                    "d": 2
+                  }
+                ]
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 3
+                  },
+                  {
+                    "d": 4
+                  }
+                ]
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "a deletion over the place of a split takes from both blocks",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "som"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "xt"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "text": [
+                  {
+                    "i": "X"
+                  },
+                  {
+                    "d": 4
+                  }
+                ]
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "i": "X"
+                  },
+                  {
+                    "d": 4
+                  }
+                ]
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "a word that replaces the first one after a split goes with it",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some "
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "X"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "format": {
+                  "from": 3,
+                  "to": 5,
+                  "mark": "bold",
+                  "value": true
+                }
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "format": {
+                  "from": 0,
+                  "to": 2,
+                  "mark": "bold",
+                  "value": true
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "format": {
+                  "from": 3,
+                  "mark": "bold",
+                  "to": 7,
+                  "value": true
+                },
+                "id": "10000000-0000-4000-8000-000000000001"
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "a mark over the place of a split marks both blocks",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [
+                {
+                  "from": 3,
+                  "mark": "bold",
+                  "to": 5
+                }
+              ],
+              "s": "some "
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [
+                {
+                  "from": 0,
+                  "mark": "bold",
+                  "to": 2
+                }
+              ],
+              "s": "text"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "d": 2
+                  },
+                  {
+                    "k": 5
+                  },
+                  {
+                    "i": "new "
+                  }
+                ]
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "d": 2
+                  },
+                  {
+                    "k": 5
+                  },
+                  {
+                    "i": "new "
+                  }
+                ]
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 3
+                  },
+                  {
+                    "d": 8
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000012"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000012",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "tenew xt"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000012"
+                }
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "a split after typing, and one that deletes, takes what is there by then",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "me "
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000012": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "tenew xt"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "applied": {
+            "revision": 3,
+            "writer": "b",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 2
+                  },
+                  {
+                    "i": "A"
+                  },
+                  {
+                    "k": 3
+                  },
+                  {
+                    "i": "B"
+                  }
+                ]
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 2
+                  },
+                  {
+                    "i": "A"
+                  },
+                  {
+                    "k": 5
+                  },
+                  {
+                    "i": "B"
+                  }
+                ]
+              }
+            ]
+          },
+          "writer": "b"
+        }
+      ],
+      "name": "a tab that does not follow splits keeps its letters in the block that was cut",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "soAme B"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "text"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
+    },
+    {
+      "changes": [
+        {
+          "applied": {
+            "revision": 2,
+            "writer": "a",
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "text": [
+                  {
+                    "k": 5
+                  },
+                  {
+                    "d": 4
+                  }
+                ],
+                "to": "10000000-0000-4000-8000-000000000011"
+              },
+              {
+                "id": "10000000-0000-4000-8000-000000000011",
+                "put": {
+                  "parent": "root",
+                  "pos": "VV",
+                  "props": {},
+                  "text": {
+                    "marks": [],
+                    "s": "text"
+                  },
+                  "type": "paragraph"
+                }
+              }
+            ]
+          },
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 1,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 5,
+                  "new": "10000000-0000-4000-8000-000000000011"
+                }
+              }
+            ]
+          },
+          "writer": "a"
+        },
+        {
+          "attribution": {
+            "timeMs": 1900000000000,
+            "writerId": "10000000-0000-4000-8000-000000000900"
+          },
+          "change": {
+            "base": 2,
+            "follows": true,
+            "number": 1,
+            "ops": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "split": {
+                  "at": 10,
+                  "new": "10000000-0000-4000-8000-000000000012"
+                }
+              }
+            ]
+          },
+          "refused": "does not fit",
+          "writer": "b"
+        }
+      ],
+      "name": "a split past the text is refused",
+      "page": {
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some text"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          }
+        },
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        }
+      },
+      "result": {
+        "html": "",
+        "meta": {
+          "pageType": "blocks",
+          "title": "P"
+        },
+        "blocks": {
+          "10000000-0000-4000-8000-000000000001": {
+            "parent": "root",
+            "pos": "V",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "some "
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000002": {
+            "parent": "root",
+            "pos": "W",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "Next"
+            },
+            "type": "paragraph"
+          },
+          "10000000-0000-4000-8000-000000000011": {
+            "parent": "root",
+            "pos": "VV",
+            "props": {},
+            "text": {
+              "marks": [],
+              "s": "text"
+            },
+            "type": "paragraph"
+          }
+        }
+      },
+      "trash": {}
     }
   ]
 }
