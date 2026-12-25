@@ -34,8 +34,10 @@ export interface QuestionBlockProps {
    * change it: changing one choice keeps the rest (#6749). */
   saved?: { choices: readonly string[]; other?: string; text?: string };
   busy?: boolean;
-  /** The given answer is on its way: no write of it is confirmed yet. */
+  /** The given answer is on its way: no write of it is confirmed yet, or its agent is not asked. */
   sending?: boolean;
+  /** The given answer is stored, but its agent was not told, or may not have been. */
+  undelivered?: boolean;
   error?: string;
   onSend?(answer: { choices: string[]; other?: string; text?: string }): void;
   onRetry?(): void;
@@ -75,6 +77,7 @@ export function QuestionBlock({
   saved,
   busy = false,
   sending = false,
+  undelivered = false,
   error,
   onSend,
   onRetry,
@@ -148,7 +151,9 @@ export function QuestionBlock({
   const sendingShown = useBusyMark(sending);
   const status = sending
     ? { mark: '◆', words: sendingShown ? 'Not sent yet' : 'Waiting for your answer' }
-    : { mark: '✓', words: 'Answered' };
+    : undelivered
+      ? { mark: '◆', words: 'Not delivered' }
+      : { mark: '✓', words: 'Answered' };
   if (state === 'dismissed')
     return (
       <div className="tmt-block-question-dismissed">
@@ -170,7 +175,7 @@ export function QuestionBlock({
       >
         <span aria-hidden="true">{status.mark}</span>
         <span>{title}</span>
-        <span>{sending ? `Not sent yet: ${answer}` : answer}</span>
+        <span>{sending ? `Not sent yet: ${answer}` : undelivered ? `Not delivered: ${answer}` : answer}</span>
       </button>
     );
   const inPlaceAnswered = state === 'answered' && stayInPlace && !editingAnswer;
@@ -280,7 +285,7 @@ export function QuestionBlock({
         }}
       >
         <div className="tmt-block-question-mark" aria-hidden="true">
-          {inPlaceAnswered && !sending ? '✓' : '?'}
+          {inPlaceAnswered && !sending && !undelivered ? '✓' : '?'}
         </div>
         <div className="tmt-block-question-content">
           {expanded && (
@@ -290,7 +295,7 @@ export function QuestionBlock({
               aria-expanded={true}
               onClick={() => setExpanded(false)}
             >
-              <span aria-hidden="true">✓</span>
+              <span aria-hidden="true">{status.mark}</span>
               <span>{title}</span>
               <span>{answer ?? lastAnswer.current}</span>
             </button>

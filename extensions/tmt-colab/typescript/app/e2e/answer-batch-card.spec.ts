@@ -1,4 +1,5 @@
 import { resetAskPage, runAsk as run } from './ask-fixture.js';
+import { capturePath } from './captures.js';
 import { anchorQuote } from '../src/thread-records.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -740,3 +741,52 @@ for (const [width, theme] of [
     });
   }
 }
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`stored answers whose agents were never asked say so after a reload, and go once as one batch (#9353) ${width} ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    const group = await mount(page, { count: 3, agents: ['Agent 1', 'Agent 2', 'Agent 1'] });
+    await answerThree(page, group);
+    await run(page, 'pausePrepare');
+    await group.getByRole('button', { name: /^Send 3 answers/ }).click();
+    await recorded(page, 3);
+    const lines = group.locator('.question-line');
+    for (const line of await lines.all())
+      await expect(line).toHaveAttribute('data-state', 'sending');
+    await run(page, 'saveQuestionPage');
+    // The page asks before it goes; here the person leaves all the same.
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.reload();
+    await run(page, 'mount', { restoreQuestionPage: true });
+    const failures = group.getByTestId('recipient-failure');
+    await expect(failures).toHaveCount(2);
+    await expect(failures).toHaveText([/Agent 1 · Not delivered/, /Agent 2 · Not delivered/]);
+    for (const line of await lines.all())
+      await expect(line).toHaveAttribute('data-state', 'undelivered');
+    expect((await run(page, 'proof')).sends).toHaveLength(0);
+    await group.scrollIntoViewIfNeeded();
+    await group.screenshot({
+      path: capturePath(`9353-group-not-delivered-${width}-${theme}.png`),
+    });
+    for (const left of [1, 0]) {
+      await failures.first().getByRole('button', { name: 'Ask again', exact: true }).click();
+      await expect(failures).toHaveCount(left);
+    }
+    for (const line of await lines.all())
+      await expect(line).toHaveAttribute('data-state', 'answered');
+    const attempts = await run(page, 'answerBatchProof');
+    expect(attempts).toHaveLength(2);
+    for (const { input } of attempts) {
+      expect(input.batch.answers).toHaveLength(3);
+      expect(input.retryOf).toBeNull();
+    }
+    await recorded(page, 3);
+  });

@@ -48,6 +48,16 @@ it('stored answers need no warning; an answer that cannot be stored keeps it unt
   expect(warns()).toBe(false);
 });
 
+it('stored answers that go to an agent keep the warning until the Send ends (#9353)', async () => {
+  const { store } = memory();
+  const copies = new AnswerCopies();
+  await copies.keep(store, [answer('a', 'Yes')], true);
+  copies.confirmed(store, 'a', 'Yes');
+  expect(warns()).toBe(true);
+  copies.ended(store);
+  expect(warns()).toBe(false);
+});
+
 it('one group that ends leaves the warning of another group', async () => {
   const first = new AnswerCopies();
   const second = new AnswerCopies();

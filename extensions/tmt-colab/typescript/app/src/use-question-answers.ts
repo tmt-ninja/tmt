@@ -8,6 +8,12 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { AnswerCopies } from './answer-copies.js';
+import {
+  answerSendsEnded,
+  holdAnswerSend,
+  openHandovers,
+  type Handover,
+} from './answer-handover.js';
 import { AnswerFiles } from './answer-files.js';
 import { text } from './strings.js';
 import { askedForm } from './question-form.js';
@@ -35,8 +41,14 @@ import {
 } from './questions.js';
 import type { QuestionState, RegisteredAgent, RegisteredQuestion } from './question-registry.js';
 import type { QuestionDraft } from './components/question-card.js';
-import type { CommentContext, ThreadBinding } from './thread-store.js';
-import { anchorQuote, type QuoteSelector, type ThreadView } from './thread-records.js';
+import { captureConversation, type CommentContext, type ThreadBinding } from './thread-store.js';
+import {
+  anchorQuote,
+  isOwnDiscussionWriter,
+  type CommentView,
+  type QuoteSelector,
+  type ThreadView,
+} from './thread-records.js';
 
 export interface Draft extends QuestionDraft {
   pending?: CommentContext;
@@ -87,6 +99,18 @@ export interface QuestionAnswersInput {
   /** Called after an explicit Send recorded answers, with the recorded comments. */
   onRecorded?(questionIds: readonly string[], contexts: readonly CommentContext[]): void;
 }
+
+const storedAnswer = (question: string, thread: ThreadView, comment: CommentView) => ({
+  question,
+  thread,
+  comment,
+  context: {
+    thread: thread.ref,
+    threadRevision: thread.revision,
+    message: comment.ref,
+    messageRevision: comment.revision,
+  },
+});
 
 /**
  * The parent's answer path for one question group (#6005): its drafts and answer files, its
@@ -191,7 +215,7 @@ export function useQuestionAnswers({
   const setFailures = (value: SetStateAction<MessageSendFailure[]>) =>
     updateBlock('failures', value);
   // An admitted Ask for the same comments and recipient replaces the failure it retried.
-  const undelivered = failures.filter(
+  const failed = failures.filter(
     (failure) =>
       !asks.some(
         (record) =>
@@ -201,14 +225,26 @@ export function useQuestionAnswers({
       ),
   );
   /** What an explicit retry came to: adopted, not sent after all, or unknown (never sent again). */
-  const settleFailure = (failure: MessageSendFailure, outcome: { adopted?: boolean }) =>
-    setFailures((previous) =>
-      outcome.adopted === true
-        ? previous.filter((item) => item !== failure)
-        : outcome.adopted === false
-          ? previous
-          : previous.map((item) => (item === failure ? { ...item, uncertain: true } : item)),
+  const settleFailure = (failure: MessageSendFailure, outcome: { adopted?: boolean }) => {
+    if (outcome.adopted === false) return;
+    if (outcome.adopted === true) addAsked(askedMessageIds(failure.input), [failure.agent]);
+    setFailures((previous) => {
+      const others = previous.filter((item) => item !== failure);
+      return outcome.adopted === true ? others : [...others, { ...failure, uncertain: true }];
+    });
+  };
+  /** Answers whose agents this tab asked: their records may still be on the way into its view. */
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
+  const addAsked = (messages: readonly string[], names: readonly string[]) =>
+    setAsked(
+      (previous) =>
+        new Set([
+          ...previous,
+          ...messages.flatMap((message) => names.map((name) => `${message}:${name}`)),
+        ]),
     );
+  /** Answers that no tab still sends, so what is open for them stays open. */
+  const [ended, setEnded] = useState<ReadonlySet<string>>(new Set());
   const [sending, setSending] = useState<readonly string[]>([]);
   const busy = useRef(false);
   const pendingMessages = useContext(PendingMessageContext);
@@ -334,9 +370,63 @@ export function useQuestionAnswers({
         ? answerOf(question, body)
         : undefined;
     // The echo is an answer only once the discussion holds it; until then it is not sent (#8921).
-    const unsent = echo !== undefined && (!answer || answerOf(question, answer.body) !== echo);
-    return { question, draft, threads, thread, answer, body, eligible, echo, unsent };
+    const unstored = echo !== undefined && (!answer || answerOf(question, answer.body) !== echo);
+    // Stored is not told: the agents that it names are asked after it (#9353).
+    const open =
+      answer &&
+      !readOnly &&
+      states?.find((state) => state.id === question.id)?.state !== 'handled' &&
+      isOwnDiscussionWriter(answer.ref.writer, discussion?.deviceId)
+        ? openHandovers(answer, asks).filter(
+            ({ agent }) => !asked.has(`${answer.messageId}:${agent}`),
+          )
+        : [];
+    const reported = failed.some((failure) =>
+      askedMessageIds(failure.input).includes(answer?.messageId ?? ''),
+    );
+    const lost = !!answer && !sending.includes(question.id) && ended.has(answer.messageId);
+    const undelivered = !unstored && (reported || (lost && open.length > 0));
+    const unsent = unstored || (!undelivered && open.length > 0);
+    return {
+      question,
+      draft,
+      threads,
+      thread,
+      answer,
+      body,
+      eligible,
+      echo,
+      /** On its way: not stored yet, or its agents are not asked yet. */
+      unsent,
+      /** Stored, and an agent that it names was not told or may not have been. */
+      undelivered,
+      open: lost ? open : [],
+    };
   });
+  const waiting = rows.filter(
+    (row) => row.unsent && row.answer && !ended.has(row.answer.messageId),
+  );
+  const waitingKey = JSON.stringify(
+    waiting.map(({ question, answer }) => [question.id, answer!.messageId]),
+  );
+  const device = discussion?.deviceId;
+  useEffect(() => {
+    const answers = JSON.parse(waitingKey) as [question: string, message: string][];
+    if (!answers.length || device === undefined) return;
+    const stop = new AbortController();
+    answerSendsEnded(
+      device,
+      answers.map(([question]) => question),
+      stop.signal,
+    ).then(
+      () => {
+        if (!stop.signal.aborted)
+          setEnded((previous) => new Set([...previous, ...answers.map(([, message]) => message)]));
+      },
+      () => {},
+    );
+    return () => stop.abort();
+  }, [waitingKey, device]);
   // A write whose confirmation was lost can still arrive: its answer needs no copy any more.
   useEffect(() => {
     for (const { question, answer } of rows)
@@ -377,6 +467,10 @@ export function useQuestionAnswers({
     }
     ui.before?.();
     busy.current = true;
+    const release = holdAnswerSend(
+      discussion!.deviceId,
+      answers.map((answer) => answer.question.id),
+    );
     setSending(answers.map((answer) => answer.question.id));
     setError(undefined);
     try {
@@ -387,6 +481,7 @@ export function useQuestionAnswers({
           body,
           destination: thread?.ref ?? selector,
         })),
+        !!ask && decision.agents.length > 0,
       );
       const result = await sendAnswers(
         { discussion: discussion!, ask },
@@ -417,6 +512,11 @@ export function useQuestionAnswers({
       });
       setFailures((previous) => [...previous, ...result.failures]);
       const recorded = result.answers.filter((outcome) => outcome.state === 'recorded');
+      if (ask)
+        addAsked(
+          recorded.map((outcome) => outcome.context!.message.id),
+          decision.agents.map((agent) => agent.agentName),
+        );
       for (const outcome of recorded) copies.confirmed(copyStore.current, outcome.question);
       if (recorded.length)
         onRecorded?.(
@@ -429,6 +529,7 @@ export function useQuestionAnswers({
       setError('Could not confirm these answers. Your drafts are kept.');
     } finally {
       busy.current = false;
+      release();
       copies.ended(copyStore.current);
       setSending([]);
     }
@@ -449,17 +550,7 @@ export function useQuestionAnswers({
                 (comment.questionId === undefined &&
                   answerOf(question, comment.body) !== undefined)),
           )
-          .map((comment) => ({
-            question: question.id,
-            thread,
-            comment,
-            context: {
-              thread: thread.ref,
-              threadRevision: thread.revision,
-              message: comment.ref,
-              messageRevision: comment.revision,
-            },
-          })),
+          .map((comment) => storedAnswer(question.id, thread, comment)),
       ),
     );
     if (answers.length !== record.messageIds.length) return;
@@ -470,18 +561,71 @@ export function useQuestionAnswers({
       !sameMessageIds(record.messageIds, answers.map((answer) => answer.context.message.id).sort())
     )
       return;
+    return askInput(answers);
+  }
+  /** The Ask of stored answers, in tab order: one as its comment, more as one batch. */
+  function askInput(answers: readonly ReturnType<typeof storedAnswer>[]): AskAgainInput {
+    const [{ thread, comment, context }] = answers;
     return {
-      context: canonical.context,
-      quote: anchorQuote(canonical.thread.anchor)?.exact ?? '',
-      comment: canonical.comment.body,
+      context:
+        answers.length > 1
+          ? context
+          : {
+              ...context,
+              conversation: captureConversation(
+                { ...thread, comments: thread.comments.slice(0, thread.comments.indexOf(comment)) },
+                asks,
+              ),
+            },
+      quote: anchorQuote(thread.anchor)?.exact ?? '',
+      comment: comment.body,
       title,
       url: askMountUrl(),
-      batch: {
-        group: group.id,
-        answers: answers.map(({ question, context }) => ({ question, context })),
-      },
+      ...(answers.length > 1 && {
+        batch: {
+          group: group.id,
+          answers: answers.map(({ question, context }) => ({ question, context })),
+        },
+      }),
     };
   }
+  // What an earlier page left open is one notice for each agent, beside this page's own failures.
+  const left = (state: Handover) => {
+    const found = new Map<
+      string,
+      { answers: ReturnType<typeof storedAnswer>[]; record?: PageAsk }
+    >();
+    for (const { question, thread, answer, open } of rows) {
+      if (!scopeMembers.some((member) => member.id === question.id)) continue;
+      for (const { agent, record } of open.filter((item) => item.state === state)) {
+        if (
+          failed.some(
+            (failure) =>
+              failure.agent === agent && askedMessageIds(failure.input).includes(answer!.messageId),
+          )
+        )
+          continue;
+        const key = record?.operationId ?? agent;
+        const entry = found.get(key) ?? { answers: [], record };
+        entry.answers.push(storedAnswer(question.id, thread!, answer!));
+        found.set(key, entry);
+      }
+    }
+    return [...found].map(([agent, { answers, record }]): MessageSendFailure => {
+      const known = agents?.filter((destination) => destination.agentName === agent) ?? [];
+      const { machine, agent: id } = record ??
+        (known.length === 1 ? known[0] : undefined) ?? { machine: '', agent };
+      return {
+        agent: record?.agentName ?? agent,
+        message: answers[0].context.message.id,
+        uncertain: state === 'unconfirmed',
+        stage: state === 'missing' ? 'prepare' : undefined,
+        recipient: { machine, agent: id },
+        input: askInput(answers),
+      };
+    });
+  };
+  const undelivered = [...failed, ...left('missing'), ...left('unconfirmed')];
   return {
     drafts,
     setDrafts,

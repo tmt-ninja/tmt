@@ -11,8 +11,9 @@ export interface SentAnswer {
 /**
  * The stored copies of one group's answers that no write has confirmed yet (#8921). While the page
  * is open its card holds the answer, so the copy stays out of the unconfirmed messages; a page that
- * closes or reloads first leaves the copy for them. Without a stored copy the browser asks before
- * it leaves, until the answer is confirmed or back in its card.
+ * closes or reloads first leaves the copy for them. The browser asks before it leaves until the
+ * answer is confirmed or back in its card, when it has no stored copy, and until the agents were
+ * asked, when it goes to any (#9353): a copy keeps the words, it does not ask an agent.
  */
 export class AnswerCopies {
   #kept = new Map<string, { key: string; body: string }>();
@@ -23,8 +24,12 @@ export class AnswerCopies {
     event.returnValue = true;
   };
 
-  /** Before the write: every answer is stored, or leaving the page asks first. */
-  async keep(store: PendingMessageStore | undefined, answers: readonly SentAnswer[]) {
+  /** Before the write: every answer is stored and goes to no agent, or leaving the page asks first. */
+  async keep(
+    store: PendingMessageStore | undefined,
+    answers: readonly SentAnswer[],
+    asksAgents = false,
+  ) {
     window.addEventListener('beforeunload', this.#warn);
     let stored = store !== undefined;
     for (const { question, body, destination } of store ? answers : []) {
@@ -40,7 +45,7 @@ export class AnswerCopies {
       this.#kept.set(question, { key, body });
       if (earlier) this.#clear(store!, earlier.key);
     }
-    if (stored) window.removeEventListener('beforeunload', this.#warn);
+    if (stored && !asksAgents) window.removeEventListener('beforeunload', this.#warn);
   }
 
   /** The answer is in the discussion: its copy goes. */
