@@ -431,7 +431,9 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
 The document is `{version, host, from: {host, socket?}, name, generation, digest, status, panes, failures,
 report}`. Each pane has `recorded`, `native`, `name`, `session`, `status` and `message`. `status` is
 `started` ([seen running](#restore-authority) in its new pane), `unconfirmed` (not seen [in time](#time-and-interruption)),
-`relaunched`, `opened`, `skipped`, `needs_you` or `failed`. A pane whose command is not started, because it is not
+`relaunched`, `opened`, `skipped`, `needs_you` or `failed`. A `failed` member's `message` holds the reason that its start gave, on tmux too: while a restore runs,
+a `tmt resume` that ends without a running agent leaves its refusal in the private folder `restore-starting` of the data
+directory, which the restore reads and removes. Without a reason the message points to the pane. A pane whose command is not started, because it is not
 an extension's or its folder is missing, opens as a plain shell and is `needs_you` with the reason. A failed or unconfirmed pane, one that needs the person, or one not attempted because the host
 stopped answering or a person stopped the restore, makes the result `partial` with exit 1. The same document replaces
 `restore-last-<host>.json`. An open never changes which generation is protected.

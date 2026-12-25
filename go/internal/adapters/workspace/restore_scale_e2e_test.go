@@ -605,6 +605,12 @@ func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *t
 		if got := result.statuses(); got["failed"] != scaleMembers || result.Status != "partial" {
 			t.Fatalf("restore without the provider = %s %v", result.Status, got)
 		}
+		for _, row := range result.Revival {
+			// The person of the restore does not look into 22 panes.
+			if row.Status == "failed" && !strings.Contains(row.Message, "claude") {
+				t.Fatalf("the restore does not say why %s failed: %s", row.Name, row.Message)
+			}
+		}
 		if err := os.Rename(claude+".off", claude); err != nil {
 			t.Fatal(err)
 		}

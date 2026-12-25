@@ -32,5 +32,6 @@ func LockRestore(root home.Root) (release func(), err error) {
 		_ = file.Close()
 		return nil, err
 	}
-	return func() { _ = file.Close() }, nil
+	done := openStartRefusals(root)
+	return func() { done(); _ = file.Close() }, nil
 }

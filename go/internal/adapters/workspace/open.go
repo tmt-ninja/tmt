@@ -354,7 +354,7 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 			case member:
 				attempted[row.saved.Identity.ID] = true
 				id := core.IdentityID(row.saved.Identity.ID)
-				started = append(started, startedMember{row: len(result.Panes), id: id, before: before[id],
+				started = append(started, startedMember{row: len(result.Panes), id: id, name: row.Name, before: before[id],
 					here: func(binding core.Binding) bool {
 						return binding.Server.Host == hostName && (server.PID == 0 || binding.Server.PID == server.PID) && binding.PaneID == native
 					},

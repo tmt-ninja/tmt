@@ -702,7 +702,7 @@ func (r *restoreApplication) revive(ctx, caller context.Context, root home.Root,
 		if !row.floating {
 			sent := time.Now()
 			if target, ok := r.revivePane(ctx, root, &row, names, err, attempted); ok && row.saved.Command == nil {
-				started = append(started, startedMember{row: len(r.result.Revival), id: core.IdentityID(row.saved.Identity.ID),
+				started = append(started, startedMember{row: len(r.result.Revival), id: core.IdentityID(row.saved.Identity.ID), name: row.Name,
 					here:  func(binding core.Binding) bool { return r.host.Holds(target, binding) },
 					ended: func() bool { return r.host.StartEnded(target) }, look: "its pane shows why", retry: row.retry,
 					steps: StartSteps{PaneOpenedAtMs: r.opened[row.Recorded], CommandSentAtMs: stepTime(sent)}})
