@@ -9,7 +9,8 @@
 //
 // Usage: recipient.mjs <tmt-executable> <log-path> [gate-dir|-] [claude|codex] [stop-gate-dir|-]
 // The optional provider fixture executes the installed hook in an isolated world.
-// A gate directory parks the reply until `<gate>/<requestId>.release` exists.
+// A gate directory parks the reply until `<gate>/<requestId>.release` exists. A Codex turn that is
+// captured stays at work until `<gate>/turn.release` exists.
 // A nonempty release file supplies the reply text for that isolated test.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -68,6 +69,13 @@ function find(value, key) {
   return undefined;
 }
 
+/** The gate's file of this name, once it is there. */
+async function opened(name) {
+  const release = path.join(gateDirectory, name);
+  while (!fs.existsSync(release)) await new Promise((resolve) => setTimeout(resolve, 20));
+  return release;
+}
+
 // One counted delivery. The `received` row is durable before any reply work.
 async function answer(source, requestId, identityId, receipt, message, extra = {}) {
   const digest = createHash('sha256').update(message).digest('hex');
@@ -83,9 +91,7 @@ async function answer(source, requestId, identityId, receipt, message, extra = {
   if (!receipt) return log({ event: 'failure', stage: 'receipt', requestId });
   let body = `ask-reply:${digest.slice(0, 16)}`;
   if (gateDirectory) {
-    const release = path.join(gateDirectory, `${requestId}.release`);
-    while (!fs.existsSync(release)) await new Promise((resolve) => setTimeout(resolve, 20));
-    body = fs.readFileSync(release, 'utf8') || body;
+    body = fs.readFileSync(await opened(`${requestId}.release`), 'utf8') || body;
   }
   const reply = await run(['reply', requestId, '--receipt', receipt, '--stdin', '--json'], body);
   log({
@@ -179,6 +185,7 @@ async function captureTurn(lines) {
   const turn = randomUUID();
   log({ event: 'received', source: 'talk', turn, message, messageDigest: digest });
   await installedHook('UserPromptSubmit', { turn_id: turn, prompt });
+  if (gateDirectory) await opened('turn.release');
   await installedHook('Stop', {
     turn_id: turn,
     last_assistant_message: `ask-reply:${digest.slice(0, 16)}`,

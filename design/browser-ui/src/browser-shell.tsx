@@ -114,16 +114,21 @@ export function BrowserTopBar({
   const reading = pillAgent === 'reading';
   const { name: agentName, state: agentState } = reading || !pillAgent ? {} : pillAgent;
   // Not taken back when the route goes: the next route says its own, and between them nothing blinks
-  // (#9242).
+  // (#9242). A host that cannot wait has it taken back, as every route did before (#9299).
   useLayoutEffect(() => {
+    if (reading && slot?.awaitPillAgent) return slot.awaitPillAgent();
     slot?.setPillAgent?.(
-      reading
-        ? 'reading'
-        : agentName === undefined || agentState === undefined
-          ? undefined
-          : { name: agentName, state: agentState },
+      agentName === undefined || agentState === undefined
+        ? undefined
+        : { name: agentName, state: agentState },
     );
   }, [slot, reading, agentName, agentState]);
+  useLayoutEffect(
+    () => () => {
+      if (!slot?.awaitPillAgent) slot?.setPillAgent?.();
+    },
+    [slot],
+  );
   const drawn = { title, status, actions };
   return parts.map(({ name, node }) => createPortal(drawn[name], node, name));
 }

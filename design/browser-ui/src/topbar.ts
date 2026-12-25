@@ -53,9 +53,13 @@ export interface ShellTopBar {
   setSurface?(surface?: ShellTopBarSurface): void;
   /** Optional for host bundles which predate the pill identity. */
   setPillTitle?(identity?: ShellPillTitle): void;
-  /** `reading` is a route that does not know yet: the mark stays as it is until it does. Without an
-   * agent the pairing dot shows. Optional for host bundles which predate the pill's agent state. */
-  setPillAgent?(agent?: ShellPillAgent | 'reading'): void;
+  /** Without an agent the pairing dot shows. Optional for host bundles which predate the pill's agent
+   * state. The host and the route come from two packages, each of any age: a host throws on a value
+   * that it does not know, so what is new gets a method of its own (#9299). */
+  setPillAgent?(agent?: ShellPillAgent): void;
+  /** The route does not know its agent yet: the mark stays as the route before left it until it does
+   * (#9242). Optional for host bundles which predate it, where a route takes its agent back. */
+  awaitPillAgent?(): void;
 }
 
 const NOTICES = 'tmt-ui-shell-notices';
@@ -180,14 +184,21 @@ export function createShellTopBar(
       if (base === null) navigation.removeAttribute('aria-label');
       else navigation.setAttribute('aria-label', [base, agentPhrase].filter(Boolean).join(' · '));
     };
-    const setPillAgent = (agent?: ShellPillAgent | 'reading') => {
-      if (header.parentNode !== bar) return;
-      // The words are of the page before, so they go at once; its mark waits for the answer.
-      const known = agent === 'reading' ? undefined : agent;
-      if (agent !== 'reading') agentWorking = known?.state === 'working';
-      agentPhrase = known && `${known.name} ${pillAgentPhrases[known.state]}`;
+    const showAgent = (agent?: ShellPillAgent) => {
+      agentPhrase = agent && `${agent.name} ${pillAgentPhrases[agent.state]}`;
       onAgent?.(agentWorking, agentPhrase);
       relabel();
+    };
+    const awaitPillAgent = () => {
+      // The words are of the page before, so they go at once; its mark waits for the answer.
+      if (header.parentNode === bar) showAgent();
+    };
+    const setPillAgent = (agent?: ShellPillAgent | 'reading') => {
+      if (header.parentNode !== bar) return;
+      // Colab 0.1.0-alpha.776 to .778 say that they wait in this way (#9299).
+      if (agent === 'reading') return awaitPillAgent();
+      agentWorking = agent?.state === 'working';
+      showAgent(agent);
     };
     const setPillTitle = (identity?: ShellPillTitle) => {
       if (header.parentNode !== bar) return;
@@ -306,6 +317,7 @@ export function createShellTopBar(
         status: statusSlot,
         setPillTitle,
         setPillAgent,
+        awaitPillAgent,
         setSurface(surface?: ShellTopBarSurface) {
           if (header.parentNode !== bar) return;
           if (surface === 'flat') {

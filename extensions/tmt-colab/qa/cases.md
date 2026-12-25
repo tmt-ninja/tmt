@@ -900,6 +900,21 @@ IDs are never reused. A removed case leaves a gap.
   in `acceptance/connection-reconnect.spec.ts`. It restarts the serve and does not upgrade it.
 - **Origin:** #8716
 
+### QA-088 A new Colab with the Remote before it, and the other way round
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Run the new Colab with the last published Remote before it. Open a page of blocks, an HTML page
+     and Work, and change between them with the tabs.
+  2. Give the agent of a page something to do and look at the menu pill.
+  3. Repeat with the new Remote and the last published Colab before it.
+- **Expected:** Every page opens and says Live. The pill shows the working mark while the page's agent
+  works. No error stands in the browser's console.
+- **Reproduce:** Colab 0.1.0-alpha.776 to .778 with Remote 0.1.0-alpha.476 or older: no page opened,
+  "Cannot destructure property 'phrase'" (#9299).
+- **Automated by:** `acceptance/other-version.spec.ts`
+
 ## Sharing
 
 ### QA-039 Keep working when another owner tab enables a link

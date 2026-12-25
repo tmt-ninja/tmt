@@ -71,7 +71,9 @@ discussion is unavailable, the creator's agent is working, a tidy send is pendin
 unsent message. That busy state (`useOwnerActivity`, the [contract's owner busy
 state](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-working-state-line-3331)) also
 holds back a diagram's Tell and sets the shell pill's `pillAgent`, which is `reading` while the page
-opens and until its first answer, so the pill's one mark does not blink between pages (#9242).
+opens and until its first answer, so the pill's one mark does not blink between pages (#9242). The
+shell comes with Remote, of any age: what is new to it goes through a new optional method, never as a
+new value through an old one (#9299).
 
 `page-header-actions.tsx` owns the page's More menu. It is the side rail's last control, after
 Chat, Comments, Select and Tidy (`BrowserSideRail`'s `end` slot): after a separator on a wide

@@ -639,11 +639,12 @@ it('keeps one mark in the pill: the page only says whether its agent works (#924
   bar.setPillAgent!({ name: 'gui', state: 'working' });
   expect(state()).toEqual([true, 'gui is working', ' · gui is working']);
   // The next page does not know yet: the mark waits, the words of the page before do not.
-  bar.setPillAgent!('reading');
+  bar.awaitPillAgent!();
   expect(state()).toEqual([true, '', '']);
   bar.setPillAgent!({ name: 'core', state: 'ended' });
   expect(state()).toEqual([false, 'core is offline', ' · core is offline']);
-  bar.setPillAgent!('reading');
+  // Colab 0.1.0-alpha.776 to .778 say it this way (#9299).
+  bar.setPillAgent!('reading' as never);
   expect(state()).toEqual([false, '', '']);
   bar.setPillAgent!({ name: 'gui', state: 'working' });
   bar.setPillAgent!();
