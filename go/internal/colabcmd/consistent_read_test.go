@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -59,7 +61,13 @@ func newBusySpace(t *testing.T) *busySpace {
 
 func (s *busySpace) call(c *command, args ...string) (object, error) {
 	s.out.Reset()
-	if err := c.local(s.t.Context(), args); err != nil {
+	ctx := s.t.Context()
+	if c == s.reader {
+		// The writer commands run inside a decode, and one decode has 2 s: on a busy
+		// host the read ended with that and not with its own result (#9323).
+		ctx = serve.WithDecodeTime(ctx, time.Minute)
+	}
+	if err := c.local(ctx, args); err != nil {
 		return nil, err
 	}
 	var out object
