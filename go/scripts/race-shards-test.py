@@ -63,9 +63,21 @@ class PartitionTest(unittest.TestCase):
                      inventory=sorted(concurrent), allPackages=packages, packages=race)
         normal = (self.ordinary, "TestOrdinary")
         budget = (self.ordinary, "TestOrdinaryBudget")
-        for kind, key in (("ordinary", normal), ("ordinary-workspace", budget)):
-            self.receipt("ordinary", kind, [key], inventory=[normal, budget],
-                         allPackages=packages, packages=self.normal)
+        cli = "m/" + suite["CLI"]
+        cli_tests = [(cli, f"TestOrdinary{index}") for index in range(4)]
+        rest = [package for package in self.normal if package not in (cli, self.ordinary)]
+        other = (rest[0], "TestOther")
+        for index, key in enumerate(cli_tests):
+            self.receipt(f"ordinary-cli-{index}", f"ordinary-cli-{index}", [key], assigned=[key],
+                         inventory=cli_tests, allPackages=packages, packages=[cli])
+        for shard, key, listed, owners in (
+            ("ordinary-rest-0", other, [other], rest),
+            ("ordinary-rest-1", normal, [normal, budget], [self.ordinary]),
+        ):
+            self.receipt(shard, shard, [key], assigned=[key], inventory=listed,
+                         allPackages=packages, packages=owners)
+        self.receipt("ordinary-rest-1", "ordinary-workspace", [budget],
+                     allPackages=packages, packages=self.normal)
         tagged = (self.ordinary, "TestTagged")
         self.receipt("nativecompat", "race-nativecompat", [tagged, self.skipped],
                      inventory=[tagged, self.skipped, normal], requested=[self.skipped],
@@ -146,13 +158,23 @@ class PartitionTest(unittest.TestCase):
         matrix = re.search(r"shard: .*inputs\.race == 'full'\) && '(\[.*?\])'", suite["WORKFLOW"].read_text())
         self.assertEqual(json.loads(matrix[1]), list(suite["SHARDS"]))
 
+    def test_dispatched_ordinary_matrix_matches_the_shards(self):
+        workflow = suite["WORKFLOW"].read_text()
+        line = re.search(r"include: \$\{\{ fromJSON\((github\.event_name != 'workflow_dispatch'.*)\) \}\}", workflow)[1]
+        push, both, linux = (json.loads(part) for part in re.findall(r"'(\[.*?\])'", line))
+        shards = [shard.removeprefix("ordinary-") for shard in suite["ORDINARY_SHARDS"]]
+        self.assertEqual(push, [{"os": "ubuntu-latest", "shard": "all"}])
+        self.assertEqual(linux, [{"os": "ubuntu-latest", "shard": shard} for shard in shards])
+        self.assertEqual(both, linux + [{"os": "macos-latest", "shard": shard} for shard in shards])
+        self.assertIn("name: go-race-ordinary-${{ matrix.shard }}\n", workflow)
+
     def test_nightly_covers_every_package_without_ordinary_receipts(self):
         with patch.dict(os.environ, GO_FULL_RACE="true", WORKSPACE_BUDGET_TESTS="^(TestRaceBudget|TestOrdinaryBudget)$", WORKSPACE_BUDGET_COUNT="2"):
             self.skipped = ("m/internal/ops", "TestSkip")
             self.receipt("nativecompat", "race-nativecompat", [(self.ordinary, "TestTagged"), self.skipped],
                          inventory=[(self.ordinary, "TestTagged"), self.skipped], requested=[self.skipped],
                          absent=[], skipNotes=[])
-            for path in self.directory.glob("go-race-ordinary/*.json"):
+            for path in self.directory.glob("go-race-ordinary-*/*.json"):
                 path.unlink()
             inventory = {("m/" + pkg, f"Test{i}") for pkg in suite["PACKAGE_SHARDS"] for i in range(5)}
             inventory.update([self.skipped, ("m/internal/cli", "TestRaceBudget")])
@@ -197,8 +219,14 @@ class PartitionTest(unittest.TestCase):
 
     def test_reject_incomplete_or_overlapping_receipts(self):
         for filename, field, value in (
-            ("ordinary/ordinary", "packages", [self.ordinary, "m/internal/cli"]),
-            ("ordinary/ordinary-workspace", "started", []),
+            ("ordinary-rest-0/ordinary-rest-0", "packages", ["m/internal/ops"]),
+            ("ordinary-rest-1/ordinary-rest-1", "packages", [self.ordinary, "m/internal/cli"]),
+            ("ordinary-rest-1/ordinary-rest-1", "allPackages", [self.ordinary]),
+            ("ordinary-cli-0/ordinary-cli-0", "started", []),
+            ("ordinary-cli-0/ordinary-cli-0", "assigned", [["m/internal/cli", "TestOrdinary1"]]),
+            ("ordinary-cli-3/ordinary-cli-3", "inventory",
+             [["m/internal/cli", f"TestOrdinary{index}"] for index in range(5)]),
+            ("ordinary-rest-1/ordinary-workspace", "started", []),
             ("concurrent/race-concurrent", "packages", []),
             ("concurrent/race-concurrent", "started", []),
             ("nativecompat/race-nativecompat", "finished", []),
