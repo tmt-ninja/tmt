@@ -59,7 +59,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	modes := []string{"move", "same", "marker", "pane-process", "stale", "other-session", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval",
+	modes := []string{"move", "same", "marker", "pane-process", "stale", "other-session", "foreign", "switch", "handoff-changed", "handoff-reported", "talk-blank", "talk-approval",
 		"move-driver", "move-unbound", "move-driver-same", "starting", "starting-plain"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
@@ -97,6 +97,8 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		// The old attachment changed while the handoff waited: no stop.
 		"handoff-changed": {"move=5 ", "The old attachment changed during handoff; no stop was requested. No new agent was launched",
 			"pane=A", "markerA=owned", "replied=true", "codex=none"},
+		// What the agent reported while the handoff waited is no change.
+		"handoff-reported": {"move=0 ", "pane=B resumed=false", "markerA=none", "replied=true", "codex=launched"},
 		// Another identity's marker in the old pane: the pane is no longer
 		// Worker's, and the marker is never cleared.
 		"foreign": {"move=5 ", "recorded for Worker, now carries the mark of another member, 'Worker', so no agent was stopped there. No new agent was launched",
@@ -218,7 +220,7 @@ func resumeMoveOutcome(t *testing.T, ctx context.Context, executable, rootKey, o
 	case "switch", "move-driver", "member-switch", "pty-refused-switch":
 		// The old fake answers the handoff request (opt-in).
 		env = append(env, "TMT_FAKE_CLAUDE_REPLY=1")
-	case "handoff-changed":
+	case "handoff-changed", "handoff-reported":
 		env = append(env, "TMT_FAKE_CLAUDE_REPLY=hold")
 	case "talk-blank", "talk-approval":
 		env = append(env, "TMT_FAKE_CLAUDE_REPLY=1", "TMT_FAKE_CLAUDE_SCREEN="+strings.TrimPrefix(mode, "talk-"))
@@ -263,7 +265,7 @@ until [ -e "$4.go-b" ]; do /bin/sleep 0.02; done
 if [ "$6" = marker ]; then "$1" name Other > /dev/null 2> "$4.name.err" || { printf 'name\n' > "$4.move"; exit 1; }; fi
 mode=--move
 case "$6" in
-switch|handoff-changed) mode="--driver codex" ;;
+switch|handoff-changed|handoff-reported) mode="--driver codex" ;;
 move-driver) mode="--move --driver codex" ;;
 starting-plain) mode= ;;
 pty-refused-move) mode="--host pty --move" ;;
@@ -372,10 +374,14 @@ IFS= read -r keep
 			}
 			return " paneA=" + paneAState + " markerA=" + markerA
 		}, func() { send(paneA.PaneID, "exit") })
-	case "handoff-changed":
+	case "handoff-changed", "handoff-reported":
 		release("b")
 		poll("handoff request", exists(filepath.Join(claudeDir, "request")))
-		edit(`UPDATE bindings SET launch_owner_pid = launch_owner_pid + 1`)
+		if mode == "handoff-changed" {
+			edit(`UPDATE bindings SET launch_owner_pid = launch_owner_pid + 1`)
+		} else {
+			edit(`UPDATE identity_session_preferences SET driver_state = driver_state || ' '`)
+		}
 		if err := os.WriteFile(filepath.Join(claudeDir, "go-reply"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -416,7 +422,7 @@ IFS= read -r keep
 		release("b")
 	}
 	launched := filepath.Join(claudeDir, "ready")
-	switching := mode == "switch" || mode == "move-driver" || mode == "member-switch" || mode == "move-driver-same"
+	switching := mode == "switch" || mode == "handoff-reported" || mode == "move-driver" || mode == "member-switch" || mode == "move-driver-same"
 	if switching {
 		launched = filepath.Join(codexDir, "provider-ready")
 	}

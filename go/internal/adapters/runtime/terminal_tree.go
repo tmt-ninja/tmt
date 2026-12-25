@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // TerminalProcess is one process on a built-in terminal.
@@ -30,6 +32,43 @@ var ErrTerminalProcesses = errors.New("the terminal's processes could not be rea
 // own children, for a shell with any child is not idle. An empty tree means that
 // nothing runs there.
 func (o Observer) TerminalTree(ctx context.Context, supervisor int) ([]TerminalProcess, error) {
+	return o.liveTree(ctx, func(processes processTable) ([]TerminalProcess, error) {
+		head, err := processes.onTerminalOf(supervisor)
+		if err != nil || head == nil {
+			return nil, err
+		}
+		return processes.tree(*head)
+	})
+}
+
+// ProgramTree is the same tree for a known head, such as a member's shell on a
+// host without a supervisor. It fails once another process has the head's number.
+func (o Observer) ProgramTree(ctx context.Context, head Incarnation) ([]TerminalProcess, error) {
+	tree, err := o.liveTree(ctx, func(processes processTable) ([]TerminalProcess, error) {
+		for _, siblings := range processes {
+			for _, process := range siblings {
+				if process.PID == head.PID {
+					return processes.tree(process)
+				}
+			}
+		}
+		return nil, nil
+	})
+	if err == nil && (len(tree) == 0 || !tree[0].Same(head)) {
+		err = ErrTerminalProcesses
+	}
+	return tree, err
+}
+
+// treeBudget bounds the one read of the whole process table. It starts ps,
+// which takes 0.4 s on a quiet Mac and seconds on a busy one.
+const treeBudget = 10 * time.Second
+
+// liveTree reads the process table once and adds the start of each process
+// that build takes from it.
+func (o Observer) liveTree(ctx context.Context, build func(processTable) ([]TerminalProcess, error)) ([]TerminalProcess, error) {
+	ctx, cancel := context.WithTimeout(ctx, treeBudget)
+	defer cancel()
 	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tpgid=,tty=,comm=")
 	if err != nil {
 		return nil, err
@@ -37,7 +76,11 @@ func (o Observer) TerminalTree(ctx context.Context, supervisor int) ([]TerminalP
 	if got.ExitCode != 0 {
 		return nil, ErrTerminalProcesses
 	}
-	tree, err := terminalTree(string(got.Stdout), supervisor)
+	processes, err := readProcessTable(string(got.Stdout))
+	if err != nil {
+		return nil, err
+	}
+	tree, err := build(processes)
 	if err != nil || len(tree) == 0 {
 		return nil, err
 	}
@@ -59,12 +102,16 @@ func (o Observer) TerminalTree(ctx context.Context, supervisor int) ([]TerminalP
 	return live, nil
 }
 
-func terminalTree(snapshot string, supervisor int) ([]TerminalProcess, error) {
-	type row struct {
-		TerminalProcess
-		tty string
-	}
-	children := map[int][]row{}
+// processTable holds the processes by their parent.
+type processTable map[int][]terminalRow
+
+type terminalRow struct {
+	TerminalProcess
+	tty string
+}
+
+func readProcessTable(snapshot string) (processTable, error) {
+	children := processTable{}
 	for line := range strings.Lines(snapshot) {
 		pidText, rest := splitPSField(line)
 		parentText, rest := splitPSField(rest)
@@ -79,9 +126,14 @@ func terminalTree(snapshot string, supervisor int) ([]TerminalProcess, error) {
 			return nil, ErrTerminalProcesses
 		}
 		name := strings.TrimLeft(filepath.Base(strings.TrimSpace(command)), "-")
-		children[parent] = append(children[parent], row{TerminalProcess{Incarnation: Incarnation{PID: pid}, Name: name, group: group, foreground: foreground}, tty})
+		children[parent] = append(children[parent], terminalRow{TerminalProcess{Incarnation: Incarnation{PID: pid}, Name: name, group: group, foreground: foreground}, tty})
 	}
-	var root *row
+	return children, nil
+}
+
+// onTerminalOf is the supervisor's one child with a controlling terminal.
+func (children processTable) onTerminalOf(supervisor int) (*terminalRow, error) {
+	var root *terminalRow
 	for i, child := range children[supervisor] {
 		if strings.Trim(child.tty, "?-") == "" {
 			continue // The supervisor's own helper has no terminal.
@@ -91,9 +143,10 @@ func terminalTree(snapshot string, supervisor int) ([]TerminalProcess, error) {
 		}
 		root = &children[supervisor][i]
 	}
-	if root == nil {
-		return nil, nil
-	}
+	return root, nil
+}
+
+func (children processTable) tree(root terminalRow) ([]TerminalProcess, error) {
 	tree := []TerminalProcess{root.TerminalProcess}
 	for i := 0; i < len(tree) && len(tree) <= 256; i++ {
 		if tree[i].Left {
@@ -127,4 +180,25 @@ func JobNames(tree []TerminalProcess) []string {
 		names = append(names, "another program")
 	}
 	return names
+}
+
+// SeenPrograms names, by process number and start, what a person is asked about:
+// the head of the tree and what it started. What those start in turn belongs to
+// them.
+func SeenPrograms(tree []TerminalProcess) []string {
+	var seen []string
+	for i, process := range tree {
+		if i == 0 || process.Job {
+			seen = append(seen, process.Seen())
+		}
+	}
+	return seen
+}
+
+// Seen names the process for SeenPrograms.
+func (i Incarnation) Seen() string { return strconv.Itoa(i.PID) + " " + i.Start }
+
+// NewSince: something runs now that is not in seen. Less than that is no change.
+func NewSince(now, seen []string) bool {
+	return slices.ContainsFunc(now, func(process string) bool { return !slices.Contains(seen, process) })
 }

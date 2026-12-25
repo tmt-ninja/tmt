@@ -218,7 +218,7 @@ func TestBindingReconciliationProcess(t *testing.T) {
 			requireJSONEqual(t, "list", listedIdentities(t, caller), []map[string]any{unknown})
 			// An unobserved host never proves the agent ended.
 			message := caller.preflightError(5, "AGENT_RUNNING", "rm", "Uncertain", "--force")
-			if !strings.Contains(message, "host could not be observed") {
+			if !strings.Contains(message, "does not answer, so TMT cannot tell whether its agent ended") {
 				t.Fatalf("message %q", message)
 			}
 			requireJSONEqual(t, "state", w.durableIdentityState(), before)

@@ -26,6 +26,13 @@ type SquadError struct {
 	Signalled *bool
 	// Current is a transaction conflict snapshot from the metadata API.
 	Current any
+	// Agent is what a refused identity.remove names.
+	Agent any
+	// Programs are what runs in the member's shell. With Seen a
+	// delete would end them; without it their terminal does not answer.
+	Programs []string
+	// Seen goes back with the person's yes about Programs.
+	Seen any
 	// Request is a request Core accepted before failing; never resent.
 	Request string
 	hintAt  [2]int

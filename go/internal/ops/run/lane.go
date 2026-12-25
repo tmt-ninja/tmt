@@ -15,6 +15,10 @@ import (
 // A job with a slot is latest-wins: a newer job of the same slot replaces a
 // queued one, and stops a running one at its next Core request; a
 // superseded job's result never reaches Events (#7784).
+//
+// A job aside waits for long, as a member's stop does: it runs in a goroutine of
+// its own, so the jobs after it do not wait for it. Close neither cancels nor
+// awaits it: what the person asked for goes on in Core without the board.
 type Lane struct {
 	cancelled atomic.Bool
 	events    chan ops.BoardEvent
@@ -24,6 +28,9 @@ type Lane struct {
 	queue     []ops.LaneJob
 	running   laneRun // the job handed to the worker, until it finishes
 	closed    bool
+	// asideRunning counts the jobs aside until their events are taken.
+	asideRunning atomic.Int32
+	core         *ops.Core // for the jobs aside, which Close does not cancel
 }
 
 // laneRun is one job on its way through the worker.
@@ -42,6 +49,7 @@ func StartReadLane(core *ops.Core) *Lane { return startLane(core, ops.NewReadMem
 func startLane(core *ops.Core, memo *ops.ReadMemo) *Lane {
 	l := &Lane{events: make(chan ops.BoardEvent, 1), done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	reader := core.Cancellable(l.cancelled.Load)
+	l.core = core
 	go func() {
 		defer close(l.done)
 		for {
@@ -96,6 +104,12 @@ func (l *Lane) Submit(jobs ...ops.LaneJob) {
 	}
 	l.mu.Lock()
 	for _, job := range jobs {
+		if job.Aside() {
+			if !l.closed {
+				l.runAside(job)
+			}
+			continue
+		}
 		if slot := job.Slot(); slot != "" {
 			l.queue = slices.DeleteFunc(l.queue, func(queued ops.LaneJob) bool { return queued.Slot() == slot })
 			if l.running.gone != nil && l.running.job.Slot() == slot {
@@ -111,11 +125,24 @@ func (l *Lane) Submit(jobs ...ops.LaneJob) {
 	}
 }
 
+// runAside runs one job next to the worker.
+func (l *Lane) runAside(job ops.LaneJob) {
+	l.asideRunning.Add(1)
+	go func() {
+		defer l.asideRunning.Add(-1)
+		event := job.Run(l.core)
+		select {
+		case l.events <- event:
+		case <-l.done: // The board has closed.
+		}
+	}()
+}
+
 // idle reports no queued job and none running.
 func (l *Lane) idle() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.queue) == 0 && l.running.gone == nil
+	return len(l.queue) == 0 && l.running.gone == nil && l.asideRunning.Load() == 0
 }
 
 // Events delivers each finished job's event, in submission order.

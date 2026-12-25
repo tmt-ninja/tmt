@@ -170,8 +170,12 @@ TMT opened it; a pane you created, or one whose origin is unknown, stays open an
 command says so. `resume`, `mv`, `rm` and `stop` also take the saved identity UUID.
 
 `{{binary}} rm <name>` refuses `AGENT_RUNNING` (exit 5) while the member's recorded agent is
-alive, suspended or unobservable, and removes nothing: run `{{binary}} stop <name>` first. When the host cannot be observed, the message says
-so instead. A hand-bound pane with no recorded agent removes as before. `--force` only
+alive, suspended or unobservable, and removes nothing: run `{{binary}} stop <name>` first. A person on
+their own terminal is asked once whether to delete the member anyway, which stops nothing; the question
+says where the agent may still run. The same goes for programs in the shell of its terminal, which
+would end with it. An agent or script never gets past the refusal: it hands the printed
+command to the user. When the recorded agent provably ended, a host that does not answer no longer
+matters. A hand-bound pane with no recorded agent removes when its host answers. `--force` only
 confirms removing a saved identity and never overrides this check.
 
 `{{binary}} ls` shows an agent that was suspended with Ctrl-Z as `paused`. In a built-in terminal

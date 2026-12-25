@@ -616,6 +616,9 @@ func (a *boardApp) workspaceBegin(kind workspaceKind) {
 			a.say("The selected agent name is unavailable; refresh before Rename.")
 			return
 		}
+		if kind == kindRemoveMember && a.reopenDeletion(member.ID) {
+			return
+		}
 		member.Name = name
 	}
 	losesLead := false
@@ -655,6 +658,9 @@ func (a *boardApp) workspaceBegin(kind workspaceKind) {
 // and Close and delete; in Common pool, Close and delete.
 func (a *boardApp) removeMember() {
 	selected := a.workspace.Selected
+	if a.form == nil && selected != nil && selected.Kind == TargetMember && a.reopenDeletion(selected.Identity) {
+		return
+	}
 	if a.form != nil && a.form.stage == stagePending || selected == nil || selected.Kind != TargetMember ||
 		!selected.HasRoom {
 		a.workspaceBegin(kindRemoveMember)
@@ -756,6 +762,15 @@ func (a *boardApp) workspaceSubmitField(text string) {
 func (a *boardApp) workspaceClose() {
 	draft := a.form
 	if draft == nil {
+		return
+	}
+	if draft.kind == kindRemoveMember && draft.stage != stageReview {
+		// The member's row shows it and opens it again. A member that changed
+		// meanwhile is a new question.
+		if result := draft.close.result; result != nil && result.kind == "changed" {
+			delete(a.deletions, draft.member.ID)
+		}
+		a.form = nil
 		return
 	}
 	if draft.stage == stageReview && draft.operation != nil && draft.operation.leads != nil {

@@ -797,29 +797,30 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 		draft := app.form
 		switch scene {
 		case "close-member-pending":
-			draft.stage = stagePending
+			app.deletions = map[string]*memberDeletion{sceneMember: {member: *draft.member}}
+			app.reopenDeletion(sceneMember)
 		case "close-member-delete-focused":
 			draft.review.Focus = tui.Focus{Kind: tui.FocusButtons}
 		case "close-member-confirm":
 		default:
-			step, code, message, signalled := closeStepStop, "RUNTIME_CONFLICT", "The agent shares a runtime; quit it yourself in its pane.", ptr(false)
+			// What Core answers when a stop, then the remove after it, is refused.
+			err := newError("RUNTIME_CONFLICT", "TMT cannot be sure that this is still worker's agent.")
+			outcome := &closeOutcome{kind: "refused", err: err, agent: &closeAgent{binding: sceneMember, host: "tmux", pane: "%7", process: 4242}}
 			switch scene {
 			case "close-member-signalled":
-				code, message, signalled = "PROCESS_ERROR", "The agent did not exit within three seconds.", ptr(true)
+				outcome.err, outcome.proven = newError("PROCESS_ERROR", "The agent did not end in time."), true
 			case "close-member-unavailable":
-				code, message = "RESUME_UNAVAILABLE", "No recorded agent session."
+				outcome.err, outcome.agent = newError("API_UNAVAILABLE", "No answer."), nil
+				outcome.unknown = true
 			case "close-member-running":
-				step, code, message, signalled = closeStepDelete, "AGENT_RUNNING", "The recorded agent is still running or unproven.", nil
+				outcome.err = newError("AGENT_RUNNING", "worker's terminal does not answer, so TMT cannot tell whether its agent ended. Nothing was removed.")
+				outcome.agent.process = 0
 			case "close-member-pane-kept":
-				step, code, message, signalled = closeStepDelete, "API_UNAVAILABLE", "Core command did not complete.", nil
+				// Deletion was not confirmed, but the member can be read.
+				outcome.err, outcome.unknown = newError("API_UNAVAILABLE", "No answer."), true
 			}
-			err := newError(code, message)
-			err.Signalled = signalled
-			outcome := &closeOutcome{kind: "refused", step: step, err: err}
-			if scene == "close-member-pane-kept" {
-				outcome.paneReason = ptr("The pane was opened by you.")
-			}
-			draft.stage, draft.close.result = stageResult, outcome
+			app.deletions = map[string]*memberDeletion{sceneMember: {member: *draft.member, dialog: closeDialog{result: outcome}, seen: app.memberSeen(sceneMember)}}
+			app.reopenDeletion(sceneMember)
 		}
 	case "delete-squad-confirm", "delete-squad-empty", "delete-squad-pending", "delete-squad-deleted", "delete-squad-refused", "delete-squad-partial":
 		both := []string{squadLead, sceneMember}

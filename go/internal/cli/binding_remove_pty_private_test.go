@@ -46,7 +46,7 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	modes := []string{"plain-ended", "claude-ended", "plain-running", "claude-running"}
+	modes := []string{"plain-ended", "claude-ended", "plain-running", "claude-running", "claude-marker-cleared-ended"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -58,7 +58,10 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	removed := "rm=0 ✓ Removed identity 'Member'; exchanges are retained identities=0 bindings=0 socket=gone"
 	refused := "rm=5 error: Member's agent is still running"
 	want := map[string]string{"plain-ended": removed, "claude-ended": removed,
-		"plain-running": refused, "claude-running": refused}
+		"plain-running": refused, "claude-running": refused, "claude-marker-cleared-ended": "socket=kept"}
+	if left := results["go"]["claude-marker-cleared-ended"]; !strings.Contains(left, "rm=0 ") || !strings.Contains(left, "Its terminal stays open: TMT cannot prove that it is still Member's identities=") {
+		t.Fatalf("Go rm --force of a member whose terminal does not name it = %s", left)
+	}
 	for _, mode := range modes {
 		part := want[mode]
 		if !strings.Contains(results["go"][mode], part) {

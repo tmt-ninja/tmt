@@ -47,6 +47,12 @@ type Fault struct {
 	Current    map[string]*string `json:"current,omitempty"`
 	Signalled  *bool              `json:"signalled,omitempty"`
 	TerminalID string             `json:"terminalId,omitempty"`
+	// Agent is what a refused identity.remove may leave behind.
+	Agent *IdentityAgent `json:"agent,omitempty"`
+	// Programs run in the member's shell, which a stop would end with it.
+	Programs []string `json:"programs,omitempty"`
+	// Seen goes back with the stop that may end them.
+	Seen []string `json:"seen,omitempty"`
 }
 
 func (f *Fault) Error() string { return f.Message }

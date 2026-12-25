@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -61,11 +59,65 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 		// under this state root, as CLI rm does.
 		binder.root = root
 		if action.Stop {
+			if action.Agent != nil && (binding == nil || !agentOf(*binding).Same(*action.Agent)) {
+				result.Outcome = "conflict"
+				return result, nil
+			}
+			if action.Check {
+				result.Outcome = "not-running"
+				if binding != nil {
+					result.Outcome, result.Agent = "running", agentOf(*binding)
+				}
+				return result, nil
+			}
 			app.store = store
-			return app.stopIdentityAPI(ctx, root, binder, action, *identity, binding, resume, result)
+			stopped, fault := app.stopIdentityAPI(ctx, root, binder, action, *identity, binding, resume, result)
+			if !action.Remove || fault != nil && len(fault.Programs) != 0 { // A remove would end them too.
+				return stopped, fault
+			}
+			return removeStoppedAPI(ctx, root, binder, *identity, binding, result, fault, action.Seen)
 		}
-		return removeIdentityAPI(ctx, root, binder, *identity, binding, result)
+		if action.Anyway != nil {
+			return removeAnywayAPI(ctx, binder, *identity, *action.Anyway, result)
+		}
+		return removeIdentityAPI(ctx, root, binder, *identity, binding, result, nil)
 	}
+}
+
+// removeStoppedAPI removes the member right after its stop, in the same call, so
+// that nobody who goes away in between leaves a member that is only stopped. The
+// remove decides by its own proof: it also takes out one whose agent ended
+// although the stop could not say so. A refusal keeps the stop's reason, unless
+// only the programs in the member's shell are left to ask about. A member
+// that got another terminal or agent meanwhile stays.
+func removeStoppedAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
+	asked *core.Binding, result *identityActionResult, stopFault *api.Fault, seen []string,
+) (any, *api.Fault) {
+	var binding *core.Binding
+	if err := binder.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		binding, err = tx.Bindings().FindByIdentity(identity.ID)
+		return err
+	}); err != nil {
+		return nil, identityActionUnavailable(nil)
+	}
+	if binding != nil && (asked == nil || !agentOf(*binding).Same(*agentOf(*asked))) {
+		return nil, &api.Fault{Code: "IDENTITY_CONFLICT", Message: fmt.Sprintf("%s got another agent or terminal meanwhile. Nothing was removed.", identity.Name)}
+	}
+	left := result.TerminalsLeft
+	removed, fault := removeIdentityAPI(ctx, root, binder, identity, binding, result, seen)
+	if result.TerminalsLeft == nil {
+		result.TerminalsLeft = left
+	}
+	if fault != nil && stopFault != nil {
+		if len(fault.Programs) != 0 {
+			fault.Signalled = stopFault.Signalled
+			return nil, fault
+		}
+		stopFault.Agent = fault.Agent
+		return nil, stopFault
+	}
+	return removed, fault
 }
 
 func identityActionUnavailable(signalled *bool) *api.Fault {
@@ -80,7 +132,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		result.Outcome = "not-running"
 		return result, nil
 	}
-	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil)
+	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil, stopChoice{now: action.Now, seen: action.Seen})
 	signalled := fence != nil && fence.signalled
 	switch report := report.(type) {
 	case stopReport:
@@ -90,7 +142,11 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		if report.Code == "IDENTITY_ERROR" {
 			return nil, identityActionUnavailable(&signalled)
 		}
-		return nil, &api.Fault{Code: report.Code, Message: report.Message, Signalled: &signalled}
+		fault := &api.Fault{Code: report.Code, Message: report.Message, Signalled: &signalled}
+		if fence != nil {
+			fault.Programs, fault.Seen = fence.programs, fence.seen
+		}
+		return nil, fault
 	default:
 		return nil, identityActionUnavailable(&signalled)
 	}
@@ -101,7 +157,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 // driver, the binding's proven ownership and exact recorded session, then the
 // verified stop. The fence it returns records whether a signal was sent.
 func (app application) verifiedStop(ctx context.Context, root home.Root, binder bindingCLI, closePane bool,
-	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once *stopOnce,
+	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once *stopOnce, choice stopChoice,
 ) (output.Report, *stopAPIFence) {
 	if binding == nil {
 		stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
@@ -131,12 +187,12 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	state := probe(probeCtx)
 	cancel()
 	if state != core.BindingActive && state != core.BindingEndpointLost {
-		return stopVerification("RUNTIME_CONFLICT", "The old binding's ownership could not be verified."), nil
+		return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s's terminal does not answer, or it belongs to somebody else now.", identity.Name)), nil
 	}
 	if !launched && (binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession) {
-		return stopVerification("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
+		return stopRefusal("RESUME_UNAVAILABLE", fmt.Sprintf(stopUnsure, identity.Name)), nil
 	}
-	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched}
+	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched, now: choice.now, seen: choice.seen}
 	report := app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence)
 	if stopped, ok := report.(stopReport); ok && once == nil {
 		stopped.StillListed = takeOut(ctx, root, identity.ID, identity.Name)
@@ -205,11 +261,12 @@ func lifecycleBindingEvidence(ctx context.Context, root home.Root, binder bindin
 }
 
 func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
-	binding *core.Binding, result *identityActionResult,
+	binding *core.Binding, result *identityActionResult, seen []string,
 ) (any, *api.Fault) {
 	cleanupCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
+	// A host that does not answer uses up its own time, not that of the rest.
+	probeCtx, stopProbe := context.WithTimeout(ctx, 3*time.Second)
+	defer stopProbe()
 	active := false
 	if binding != nil {
 		var evidence core.BindingEvidence
@@ -218,38 +275,43 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 			// verified supervisor reports no marker. A supervisor proven gone
 			// (a stop closed the terminal) is a lost endpoint, not an
 			// unobservable one.
-			probe, _, _ := pty.ProbeMember(ctx, root, *binding)
+			probe, _, _ := pty.ProbeMember(probeCtx, root, *binding)
 			evidence, _ = core.EvaluateBinding(identity, binding, probe)
 		} else {
-			evidence = lifecycleBindingEvidence(ctx, root, binder, identity, *binding)
+			evidence = lifecycleBindingEvidence(probeCtx, root, binder, identity, *binding)
 		}
 		active = evidence == core.BindingActive
-		switch {
-		case evidence == core.BindingUnknown: // native agent_ended
-			return nil, &api.Fault{Code: "AGENT_RUNNING", Message: fmt.Sprintf(
-				"%s's host could not be observed, so TMT cannot tell whether its agent ended. Nothing was removed; retry once the host is reachable.", identity.Name)}
-		case binding.Session.Runtime != nil:
-			recorded := *binding.Session.Runtime
-			match := runtime.Unknown
-			if recorded.PID <= math.MaxInt32 {
-				pid := int(recorded.PID)
-				if observed, err := binder.process(ctx, pid); err == nil {
-					match = observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity})
+		stopProbe()
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		failure := binder.checkRemovable(ctx, identity, *binding, evidence)
+		cancel()
+		if failure != nil {
+			return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agentOf(*binding)}
+		}
+		left, err := binder.shellPrograms(cleanupCtx, identity, *binding, active)
+		if !active && len(left.programs) != 0 {
+			failure := silentShell(identity.Name, left.programs)
+			return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agentOf(*binding), Programs: left.programs}
+		}
+		if left.unproven {
+			result.Pane, result.PaneReason = "kept", terminalStaysOpen(identity.Name)
+		}
+		if active || err != nil { // The remove closes a terminal that answers.
+			yes := &stopAPIFence{seen: seen}
+			if failure := yes.mayEnd(identity.Name, left.programs, left.seen, err); failure != nil {
+				fault := &api.Fault{Code: failure.Code, Message: failure.Message, Programs: yes.programs, Seen: yes.seen}
+				if err != nil { // Only an anyway can go on.
+					fault.Agent = agentOf(*binding)
 				}
-			}
-			if match == runtime.Alive {
-				return nil, &api.Fault{Code: "AGENT_RUNNING", Message: fmt.Sprintf(
-					"%s's agent is still running; stop it first with tmt stop %s or quit it in its pane, then remove. Nothing was removed.", identity.Name, identity.Name)}
-			}
-			if match != runtime.Gone {
-				return nil, &api.Fault{Code: "AGENT_RUNNING", Message: fmt.Sprintf(
-					"%s's agent is suspended or could not be observed, so it cannot be proven ended; exit it in its pane, then remove. Nothing was removed.", identity.Name)}
+				return nil, fault
 			}
 		}
 	}
 	// Native remove_by_id clears an active marker through the binding's own
 	// host: the shared writer does tmux and a built-in member's supervisor;
 	// an external host's driver clears right after, as before.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	onHost := binding != nil && (binding.Server.Host == "tmux" || binding.Server.Host == "pty")
 	if err := binder.retireIdentity(ctx, identity, binding, active && onHost); err != nil {
 		var failure *output.Failure
@@ -270,6 +332,7 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 	if active && binding.Server.Host == "pty" {
 		_ = pty.CloseRemovedMember(cleanupCtx, root, *binding)
 	}
+	result.StillListed = takeOut(cleanupCtx, root, identity.ID, identity.Name)
 	result.Outcome = "removed"
 	return result, nil
 }
@@ -285,4 +348,6 @@ type identityActionResult struct {
 	Pane          string          `json:"pane,omitempty"`
 	PaneReason    string          `json:"paneReason,omitempty"`
 	StillListed   []string        `json:"stillListed,omitempty"`
+	// Agent may still run after a remove that did not prove its end.
+	Agent *api.IdentityAgent `json:"agent,omitempty"`
 }

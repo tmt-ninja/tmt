@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,9 +22,6 @@ const (
 	// killAllowance what the kernel may take after the kill.
 	hangupAllowance = 2 * time.Second
 	killAllowance   = 5 * time.Second
-	// treeBudget bounds the one read of the whole process table. It starts ps,
-	// which takes 0.4 s on a quiet Mac and seconds on a busy one.
-	treeBudget = 10 * time.Second
 )
 
 // TerminalPrograms is what runs in a member's built-in terminal.
@@ -44,21 +40,6 @@ type TerminalPrograms struct {
 	// What those start in turn belongs to them.
 	Seen []string
 	tree []runtime.TerminalProcess
-}
-
-func (p *TerminalPrograms) see(server core.ServerEvidence) {
-	name := func(process runtime.Incarnation) string { return strconv.Itoa(process.PID) + " " + process.Start }
-	p.Seen = []string{name(runtime.Incarnation{PID: int(server.PID), Start: server.StartTime})}
-	for i, process := range p.tree {
-		if i == 0 || process.Job {
-			p.Seen = append(p.Seen, name(process.Incarnation))
-		}
-	}
-}
-
-// newSince: something runs that is not in seen. Less than that is no change.
-func (p *TerminalPrograms) newSince(seen []string) bool {
-	return slices.ContainsFunc(p.Seen, func(process string) bool { return !slices.Contains(seen, process) })
 }
 
 // ErrHostBusy: this computer took too long to list its processes. That is no
@@ -111,15 +92,14 @@ func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Ide
 		return programs, ErrTerminalUnverified
 	}
 	programs.tree, programs.Jobs = tree, runtime.JobNames(tree)
-	programs.see(binding.Server)
+	supervisor := runtime.Incarnation{PID: int(binding.Server.PID), Start: binding.Server.StartTime}
+	programs.Seen = append([]string{supervisor.Seen()}, runtime.SeenPrograms(tree)...)
 	programs.Inside = slices.ContainsFunc(tree, func(process runtime.TerminalProcess) bool { return process.PID == os.Getpid() })
 	// The tree hangs from the same supervisor before and after it was read.
 	return programs, liveSupervisor(ctx, binding)
 }
 
 func readTree(ctx context.Context, observer runtime.Observer, supervisor int) ([]runtime.TerminalProcess, error) {
-	ctx, cancel := context.WithTimeout(ctx, treeBudget)
-	defer cancel()
 	tree, err := observer.TerminalTree(ctx, supervisor)
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = ErrHostBusy
@@ -158,7 +138,7 @@ func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Ident
 		return context.DeadlineExceeded
 	case programs.Inside:
 		return ErrCallerInside
-	case programs.newSince(seen):
+	case runtime.NewSince(programs.Seen, seen):
 		return &ProgramsChanged{Now: programs}
 	}
 	stopper, first := terminalStopper(), programs.tree[0].Incarnation
@@ -219,7 +199,7 @@ func EndSilentTerminal(ctx context.Context, root home.Root, identity core.Identi
 	if programs.Inside {
 		return ErrCallerInside
 	}
-	if programs.newSince(seen) {
+	if runtime.NewSince(programs.Seen, seen) {
 		return &ProgramsChanged{Now: programs}
 	}
 	stopper := terminalStopper()

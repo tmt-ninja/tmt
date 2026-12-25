@@ -206,8 +206,8 @@ remain independent of storage access.
 | `user.identity`                                                    | `{}`                                                                                                                                                                          | `identityId`, `name`, `created`, optional `renamedFrom`: the person's saved identity (see [below](#the-persons-identity))                                                                                                                                                              |
 | `user.person`                                                      | `{}`                                                                                                                                                                          | `person`: `{identityId, name}` of the configured person, or `null`; never creates or marks (see [below](#the-persons-identity))                                                                                                                                                        |
 | `identity.rename`                                                  | `identityId` (canonical UUID), `expectedName`, `name`                                                                                                                         | `outcome`: `applied`, `conflict` or `not-found`; atomic conditional rename (see below)                                                                                                                                                                                                 |
-| `identity.stop`                                                    | `identityId` (canonical UUID), `expectedName`, `close` (bool)                                                                                                                 | `outcome`: `stopped`, `already-ended`, `not-running`, `conflict` or `not-found`; with `close`, `pane`: `closed`, `gone` or `kept` (see [below](#verified-stop-and-identity-remove))                                                                                                    |
-| `identity.remove`                                                  | `identityId` (canonical UUID), `expectedName`                                                                                                                                 | `outcome`: `removed`, `conflict` or `not-found`; refuses `AGENT_RUNNING` (see [below](#verified-stop-and-identity-remove))                                                                                                                                                             |
+| `identity.stop`                                                    | `identityId` (canonical UUID), `expectedName`, `close` (bool), `now?`, `remove?`, `check?` (bool), `seen?` (list), `agent?`                                                   | `outcome`: `stopped`, `already-ended`, `not-running`, `conflict` or `not-found`; with `close`, `pane`: `closed`, `gone` or `kept` (see [below](#verified-stop-and-identity-remove))                                                                                                    |
+| `identity.remove`                                                  | `identityId` (canonical UUID), `expectedName`, `anyway?`: `{bindingId, process?, processStart?, close?}`                                                                      | `outcome`: `removed`, `conflict` or `not-found`; refuses `AGENT_RUNNING` (see [below](#verified-stop-and-identity-remove))                                                                                                                                                             |
 | `identities.status`                                                | `identityIds` (canonical UUIDs, at most 256)                                                                                                                                  | `identities`: `{id, found}` and, when found, `status`: the `tmt identity status` value or `null`, `canPassthrough` (see [below](#passthrough-dispatch)), `paused`, `ended` and `foreground` as for `terminal.stream`, and `session.activity` as in [lifecycle hooks](#lifecycle-hooks) |
 | `extensions.uses`                                                  | `extension`, `feature`                                                                                                                                                        | `available`, `installed`, `reason`, `hint` for a declared optional use (see [Optional cross-extension uses](#optional-cross-extension-uses))                                                                                                                                           |
 
@@ -993,7 +993,8 @@ is `TERMINAL_OPEN_FAILED`. Its supervisor checks every second that the owner's P
 exists, and compares its start time when it opens and every 30 s, so a reused PID is gone
 too; it closes itself when the owner is gone. A check that cannot observe the owner keeps the
 terminal. `identity.stop` with `close`, `identity.remove` and `tmt rm`
-also close all of the member's terminals at once within one 5 s bound. That close is
+also close all of the member's terminals at once within one 5 s bound. A remove with `anyway`
+stops nothing and leaves them running, unless `anyway.close` is true; `terminalsLeft` then names them. That close is
 advisory: the member action stands, and its answer adds `terminalsLeft`, the ids still
 running, only when some are. The stream on a terminal's `socket` is
 [terminal stream v1](terminal-stream-v1.md) with the member stream's access rules.
@@ -1188,8 +1189,18 @@ launcher. Activity, usage, transitions and another conversation that the agent's
 hooks report meanwhile are no change. A suspended agent gets no keys: TERM comes with a continue,
 TERM again after 1 s, then KILL. A program that TMT started and that recorded no conversation (a plain
 program, or an agent still at its sign-in) is proven by its live launcher in the
-member's terminal; it gets no keys, and a plain program gets a hangup before TERM. A
-shell in which a program runs is refused with `RUNTIME_CONFLICT` and that name.
+member's terminal; it gets no keys, and a plain program gets a hangup before TERM.
+`remove: true` removes the member right after the stop in the same call, as `identity.remove`
+does and with its result; a caller that goes away in between leaves no half-done delete. When both
+fail, the fault is the stop's, with the remove's `agent`. A shell in which programs run is refused with
+their names in `programs`, also a shell that a person opened in the built-in terminal of an ended
+member, and also when only the remove would end them; then nothing is removed. The refusal's `seen`, sent back, lets exactly those end (a
+person only, like `now`); a program that started since is refused again.
+`check: true` changes nothing and answers `running` with the recorded `agent`, or `not-running`.
+With that `agent` in a later stop, another binding, process or start of the process is `conflict`.
+`now` and `seen` need it: a yes is always about one agent.
+`now: true` skips the keys and starts at TERM, with 3 s before KILL; only a person's own
+terminal, or the board there, may ask for it, and anyone else gets `HUMAN_REQUIRED`.
 Allow the whole call at least 60 s: a shorter limit can end Core between two actions. Without a safe
 quit input path (third-party hosts, a built-in supervisor from before this
 control, or a driver without quit), Core starts at TERM. Failed proof refuses the action without retry. The binding
@@ -1213,8 +1224,7 @@ On every host, `close` also closes the member's
 
 **Every `identity.stop` fault means the agent may still be running.** It uses the
 ordinary fault envelope plus `signalled` (bool): whether a TERM or KILL was, or may have
-been, sent. The message identifies the failed stop phase when an action or its
-exit observation fails. A stop fault never proves the agent ended, so a caller does not treat
+been, sent. A stop fault never proves the agent ended, so a caller does not treat
 it as permission to delete; it may still call `identity.remove`, whose own check
 refuses `AGENT_RUNNING` while a recorded agent is alive or unproven (a hand-bound
 pane with no recorded agent removes).
@@ -1223,15 +1233,30 @@ pane with no recorded agent removes).
 role and preamble go; exchanges are retained) and needs no Saved-identity force: the caller's own
 confirmation is the consent. It refuses `AGENT_RUNNING`, changing and signalling
 nothing, while the identity's recorded agent process is alive or not proven ended, or
-its host could not be observed:
+none is recorded and its host does not answer. While programs run in a shell that it would close, it
+refuses with `programs` like a stop; a person agrees to their end through `identity.stop` with `close`,
+`remove` and `seen`. When the terminal of an ended member does not answer, a remove can neither end nor
+keep such programs: it refuses with `AGENT_RUNNING`, `programs` and `agent`, and `anyway` leaves them running. A terminal
+that no longer names the member is not closed: the result then has `pane: "kept"` with `paneReason`:
 
-| Binding                    | Recorded agent process (PID and start) | Removed                                                           |
-| -------------------------- | -------------------------------------- | ----------------------------------------------------------------- |
-| none                       | none                                   | yes                                                               |
-| any observed state         | proven gone                            | yes                                                               |
-| any observed state         | none recorded (a hand-bound pane)      | yes                                                               |
-| any observed state         | alive, suspended or unobservable       | no: `AGENT_RUNNING`                                               |
-| host could not be observed | any                                    | no: `AGENT_RUNNING`, whose message says the host was not observed |
+| Binding              | Recorded agent process (PID and start) | Removed             |
+| -------------------- | -------------------------------------- | ------------------- |
+| none                 | none                                   | yes                 |
+| any state            | proven gone                            | yes                 |
+| any state            | alive, suspended or unobservable       | no: `AGENT_RUNNING` |
+| host answers         | none recorded (a hand-bound pane)      | yes                 |
+| host does not answer | none recorded                          | no: `AGENT_RUNNING` |
+
+That fault carries `agent`: `{bindingId, host, pane, process?, processStart?}`, what may still run and
+where. A person can then decide: `anyway` with that `bindingId`, `process` and `processStart` removes
+the member without the proof and signals no process. The result repeats `agent`, for it may still run,
+and TMT no longer controls it. `anyway.close: true`, for a built-in member, first ends what runs in its
+terminal through its own supervisor; nothing is removed unless that terminal closed.
+Only a person's own terminal, or the board there, may use `anyway`; anyone else, or a caller in
+doubt, gets `HUMAN_REQUIRED`. Another binding or process than the one named is
+`IDENTITY_CONFLICT`, and a start or restart under way is `MEMBER_STARTING`; neither removes
+anything. A removed member is off every restore list, and a start that comes late finds no
+identity to run for. On a terminal, `tmt rm` asks a person the same question.
 
 The delete rechecks the name and the captured binding in one IMMEDIATE binding
 transaction. If the launcher recorded the exit of the same proven-gone child
@@ -1242,21 +1267,25 @@ and child must still match by PID and start. Any other binding change returns
 calls, not one transaction: what keeps the guarantee is the remove's own recheck
 (the liveness rule above plus that transaction), never the order of the calls.
 
-| Operation    | Result                                                                                                                                              | `signalled`   | Agent afterwards  | Caller's next step                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ----------------- | ---------------------------------------------------------------------------------------------------------- |
-| stop         | `stopped`, `pane` `closed` or `gone`                                                                                                                | —             | not running       | remove                                                                                                     |
-| stop         | `stopped`, `pane: kept` with `paneReason`                                                                                                           | —             | not running       | remove; show the reason                                                                                    |
-| stop         | `already-ended` or `not-running`                                                                                                                    | —             | not running       | remove                                                                                                     |
-| stop, remove | `conflict` or `not-found`                                                                                                                           | —             | unchanged         | refresh; nothing was written                                                                               |
-| stop         | `RUNTIME_CONFLICT`: shared server, nested runtime, the pane process, an unverifiable process, a program in the member's shell, or ownership changed | false or true | may run           | the person quits it in its pane                                                                            |
-| stop         | `IDENTITY_CONFLICT`: the member got another agent or terminal before a stop action                                                                  | false or true | may run           | refresh                                                                                                    |
-| stop         | `RESUME_UNAVAILABLE`: no recorded agent session and no TMT launcher                                                                                 | false         | unproven          | remove may follow (its own check decides: a hand-bound pane removes); else the person quits it in its pane |
-| stop         | `RESUME_UNSUPPORTED`: driver not registered, or no private main foreground proof                                                                    | false         | may run           | the person quits it in its pane                                                                            |
-| stop         | `PROCESS_ERROR`: a stop action or its exit observation failed                                                                                       | false or true | may run           | the person quits it in its pane                                                                            |
-| stop, remove | host or storage faults (`TMUX_PERMISSION_DENIED`, `RECONCILIATION_FAILED`, `API_UNAVAILABLE`)                                                       | false         | unknown           | inspect, then retry                                                                                        |
-| remove       | `removed`, with `identityId` and `name`                                                                                                             | —             | —                 | done                                                                                                       |
-| remove       | `AGENT_RUNNING`                                                                                                                                     | —             | alive or unproven | stop first                                                                                                 |
-| remove       | `IDENTITY_CONFLICT`: the binding changed beyond the same launch’s exit                                                                              | —             | unknown           | refresh                                                                                                    |
+| Operation    | Result                                                                                                                                              | `signalled`     | Agent afterwards  | Caller's next step                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| stop         | `stopped`, `pane` `closed` or `gone`                                                                                                                | —               | not running       | remove                                                                                                     |
+| stop         | `stopped`, `pane: kept` with `paneReason`                                                                                                           | —               | not running       | remove; show the reason                                                                                    |
+| stop         | `already-ended` or `not-running`                                                                                                                    | —               | not running       | remove                                                                                                     |
+| stop, remove | `conflict` or `not-found`                                                                                                                           | —               | unchanged         | refresh; nothing was written                                                                               |
+| stop         | `RUNTIME_CONFLICT`: shared server, nested runtime, the pane process, an unverifiable process, a program in the member's shell, or ownership changed | false or true   | may run           | the person quits it in its pane                                                                            |
+| stop         | `IDENTITY_CONFLICT`: the member got another agent or terminal before a stop action                                                                  | false or true   | may run           | refresh                                                                                                    |
+| stop         | `RESUME_UNAVAILABLE`: no recorded agent session and no TMT launcher                                                                                 | false           | unproven          | remove may follow (its own check decides: a hand-bound pane removes); else the person quits it in its pane |
+| stop         | `RESUME_UNSUPPORTED`: driver not registered, or no private main foreground proof                                                                    | false           | may run           | the person quits it in its pane                                                                            |
+| stop         | `PROCESS_ERROR`: a stop action or its exit observation failed                                                                                       | false or true   | may run           | the person quits it in its pane                                                                            |
+| stop, remove | host or storage faults (`TMUX_PERMISSION_DENIED`, `RECONCILIATION_FAILED`, `API_UNAVAILABLE`)                                                       | false           | unknown           | inspect, then retry                                                                                        |
+| remove       | `removed`, with `identityId` and `name`                                                                                                             | —               | —                 | done                                                                                                       |
+| remove       | `AGENT_RUNNING`                                                                                                                                     | —               | alive or unproven | stop first; else a person may use `anyway`                                                                 |
+| remove       | `RUNTIME_CONFLICT` with `programs`: they run in a shell that the remove would close                                                                 | —               | not running       | a person agrees with `seen` in a stop that also removes                                                    |
+| remove       | `PROCESS_ERROR` with `agent`: what runs in the member's shell could not be read                                                                     | —               | not running       | a person may use `anyway`                                                                                  |
+| remove       | `IDENTITY_CONFLICT`: the binding changed beyond the same launch’s exit                                                                              | —               | unknown           | refresh                                                                                                    |
+| remove       | `MEMBER_STARTING`: `anyway` during a start or restart                                                                                               | —               | starting          | once the start has ended                                                                                   |
+| stop, remove | `HUMAN_REQUIRED`: `now` or `anyway`, not from a person                                                                                              | false or absent | unchanged         | the person decides                                                                                         |
 
 Results use exit 0; faults use exit 1 with the ordinary fault envelope.
 

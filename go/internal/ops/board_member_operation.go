@@ -43,6 +43,9 @@ func readMemberOperation(row any) *memberOperation {
 
 // operationOf is the member's operation while its row shows it.
 func (a *boardApp) operationOf(identity string) *memberOperation {
+	if deletion := a.deletionShown(identity); deletion != nil {
+		return deletion
+	}
 	agent, ok := a.references.agents[identity]
 	if !ok {
 		return nil
@@ -74,6 +77,8 @@ func (a *boardApp) operationState(o *memberOperation, width int) (tui.Line, bool
 		if o.driver != "" && o.driver != o.from {
 			words = append([]string{o.verb("ing") + " as " + o.driver}, words...)
 		}
+	case "stopping":
+		mark, words = glyph.pick("⠋", "*"), []string{"stopping…"}
 	case "needs_you":
 		mark, words = glyph.pick("◆", "*"), []string{"needs you"}
 	case "done":
@@ -114,6 +119,9 @@ func (a *boardApp) paintOperationNote(buffer *tui.Buffer, line tui.Rect) bool {
 	case "failed":
 		mark, role, next = clistyle.MarkFailed.Symbol(), clistyle.RoleBlocked, "open and try again"
 		key = a.shortcut(func(action *Action) bool { return uiIs(action, "Rename") })
+		if o.kind == "delete" {
+			next, key = "choose what to do", a.shortcut(func(action *Action) bool { return uiIs(action, "RemoveMember") })
+		}
 	case "needs_you":
 		mark, next = cardGlyph{a.asciiGlyphs}.pick("◆", "*"), "go to its pane"
 		key = a.shortcut(func(action *Action) bool { return action.Verb == "jump" })

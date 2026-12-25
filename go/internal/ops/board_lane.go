@@ -26,7 +26,16 @@ type LaneJob struct {
 	// newer job of the same slot replaces a queued one and stops a running
 	// one, whose result is never applied (#7784).
 	slot string
+	// aside is a job that waits for long: it runs next to the others, which do
+	// not wait for it, and holds nothing back on the board.
+	aside bool
 }
+
+// AsideJob is a job that runs next to the lane's order.
+func AsideJob(work func(core *Core) BoardEvent) LaneJob { return LaneJob{aside: true, result: work} }
+
+// Aside reports a job that runs next to the lane's order.
+func (j LaneJob) Aside() bool { return j.aside }
 
 // Slot is the job's latest-wins slot; empty for ordinary work.
 func (j LaneJob) Slot() string { return j.slot }

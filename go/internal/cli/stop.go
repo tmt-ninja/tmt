@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
-const stopNoRememberedSession = "The member has no recorded agent session, so its process cannot be proven; no agent was stopped."
+const stopNoRememberedSession = "TMT did not start this agent and knows no conversation of it, so it was not stopped."
 
 type stopIdentity struct {
 	ID   core.IdentityID `json:"id"`
@@ -76,6 +77,14 @@ func warnRunningTerminals(w io.Writer, left []string) error {
 	return warn(w, fmt.Sprintf("its terminals %s were still running; each ends once its member is gone", strings.Join(left, ", ")))
 }
 
+// warnTerminalsGoOn is for a remove that stopped nothing.
+func warnTerminalsGoOn(w io.Writer, left []string) error {
+	if len(left) == 0 {
+		return nil
+	}
+	return warn(w, fmt.Sprintf("its terminals %s still run too; each ends once the terminal of its agent is gone", strings.Join(left, ", ")))
+}
+
 func (app application) runStop(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
 	if app.store == nil {
 		store, err := storage.Open(ctx, root)
@@ -120,7 +129,16 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 			_, _ = io.WriteString(stderr, "Waiting for the agent to stop…\n")
 		}
 	}
-	report, _ := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil)
+	report, fence := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil, stopChoice{})
+	if fence != nil && len(fence.programs) != 0 && app.askPerson(ctx, inv.json, stderr)(
+		shellQuestion(fence.programs, identity.Name)) == saidYes {
+		report, fence = app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil, stopChoice{seen: fence.seen})
+	}
+	if failure, ok := report.(*output.Failure); ok && fence != nil && len(fence.programs) != 0 {
+		failure.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s stop -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
+	} else if ok && failure.Suggestion == "" && failure.Code != "IDENTITY_CONFLICT" && failure.Code != "IDENTITY_ERROR" {
+		failure.Suggestion = fmt.Sprintf("Quit it in its pane. To delete the member: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
+	}
 	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
 		return stopRefusal("PANE_NOT_CLOSED", ended.PaneReason)
 	}
@@ -136,6 +154,12 @@ func (app application) stopWithAuxiliaryCleanup(ctx context.Context, root home.R
 		return stopped
 	}
 	return report
+}
+
+// stopChoice is what a person decided about a stop.
+type stopChoice struct {
+	now  bool
+	seen []string
 }
 
 type stopAPIFence struct {
@@ -154,11 +178,15 @@ type stopAPIFence struct {
 	launched bool
 	// suspended is set when the agent did not run as the stop began.
 	suspended bool
+	// now: a person did not want to wait until the agent quits by itself.
+	now bool
+	// programs run in the member's shell and need a person's yes, for they end
+	// with it. seen is what that yes covers, and what the refusal asks about.
+	programs, seen []string
 }
 
 // stopOnce is a restart's stop: TERM, once more for an agent that was suspended,
-// and never KILL, sent only while may
-// still allows it under the binding writer.
+// and never KILL, sent only while may still allows it under the binding writer.
 type stopOnce struct {
 	may func(tx ports.StoreTx) (bool, error)
 }
@@ -170,14 +198,14 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 	current := *binding // The caller keeps the record it asked about.
 	binding = &current
 	if binding.PanePID > math.MaxInt32 || binding.Session.Runtime.PID > math.MaxInt32 {
-		return stopVerification("RUNTIME_CONFLICT", "The old agent is suspended or its process could not be verified.")
+		return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf(stopUnsure, identity.Name))
 	}
 	observer := runtime.Observer{Process: process.Runner{}, AcceptSuspended: true}
 	expected := runtime.Incarnation{PID: int(binding.Session.Runtime.PID), Start: binding.Session.Runtime.StartIdentity}
 	// observer reads a suspended agent as alive; this read tells them apart.
 	visible, err := runtime.Observer{Process: observer.Process}.Observe(ctx, expected.PID)
 	if err != nil {
-		return stopVerification("PROCESS_ERROR", "Could not observe the recorded agent.")
+		return stopRefusal("PROCESS_ERROR", fmt.Sprintf("%s's process could not be read.", identity.Name))
 	}
 	// A suspended agent reads no keys: it is stopped by signals alone.
 	fence.suspended = visible.State == runtime.Suspended
@@ -196,13 +224,13 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 		return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
 	case runtime.Alive:
 	default:
-		return stopVerification("RUNTIME_CONFLICT", "The old agent is suspended or its process could not be verified.")
+		return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf(stopUnsure, identity.Name))
 	}
 	if expected.PID == int(binding.PanePID) {
-		return stopVerification("RUNTIME_CONFLICT", "The agent is the pane process; stopping it would close the pane.")
+		return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s's agent is the pane's own program; ending it would close the pane.", identity.Name))
 	}
 	if fence.evidence(ctx) != core.BindingActive {
-		return stopVerification("RUNTIME_CONFLICT", "The old agent is alive but its pane ownership is no longer verified.")
+		return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf(stopUnsure, identity.Name))
 	}
 
 	saved := fence.resume.Selected
@@ -211,24 +239,19 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 		return err
 	})
 	if errors.Is(err, errAgentReplaced) {
-		return stopVerification("IDENTITY_CONFLICT", stopReplaced)
+		return stopRefusal("IDENTITY_CONFLICT", stopReplaced)
 	} else if err != nil {
 		if fence.launched {
-			return stopVerification("RUNTIME_CONFLICT", "The program could not be proven to be the one that the member's launcher started.")
+			return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf(stopUnsure, identity.Name))
 		}
-		return stopVerification("RESUME_UNSUPPORTED", fmt.Sprintf(
-			"The %s driver cannot prove a private main foreground for this %s runtime; shared/channel servers are not stopped.",
-			saved.Driver, saved.Mode))
+		return stopRefusal("RESUME_UNSUPPORTED", fmt.Sprintf(
+			"This %s process may also serve others, so TMT does not stop it for %s.", saved.Driver, identity.Name))
 	}
 
 	if fence.launched && binding.Session.PlainProgram != nil && bindingShell(*binding.Session.PlainProgram) {
-		programs, err := observer.ChildCommands(ctx, expected.PID)
-		if err != nil {
-			return stopVerification("PROCESS_ERROR", "Could not observe what runs in the member's shell.")
-		}
-		if len(programs) > 0 {
-			return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s still runs in %s's shell, so nothing was stopped. Quit it there first.",
-				strings.Join(programs, ", "), identity.Name))
+		tree, err := observer.ProgramTree(ctx, expected)
+		if failure := fence.mayEnd(identity.Name, runtime.JobNames(tree), runtime.SeenPrograms(tree), err); failure != nil {
+			return failure
 		}
 	}
 	if failure := app.explicitStop(ctx, identity, *binding, fence, observer, expected); failure != nil {
@@ -240,6 +263,46 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 	// Native stop_identity: an agent alive at the proof is reported stopped.
 	stopped.Outcome = "stopped"
 	return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
+}
+
+// mayEnd refuses while programs run in the member's shell that no person let
+// end with it.
+func (f *stopAPIFence) mayEnd(name core.Name, programs, seen []string, err error) *output.Failure {
+	switch {
+	case err != nil:
+		return stopRefusal("PROCESS_ERROR", fmt.Sprintf("What runs in %s's shell could not be read.", name))
+	case len(programs) == 0 || !runtime.NewSince(seen, f.seen):
+		return nil
+	}
+	f.programs, f.seen = programs, seen
+	return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s runs in %s's shell and would end with it. Nothing was stopped.",
+		strings.Join(programs, ", "), name))
+}
+
+// keptShellPrograms are the programs in the shell that a person has in a
+// built-in terminal after the member's agent ended there, and what a yes about
+// them covers. A terminal whose supervisor or socket is gone cannot be closed, so
+// nothing there would end. Any other failed read is an error: what runs there
+// would end unasked.
+func keptShellPrograms(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (programs, seen []string, err error) {
+	if binding.Server.Host != "pty" {
+		return nil, nil, nil
+	}
+	read, err := pty.ReadTerminalPrograms(ctx, root, identity, binding)
+	switch {
+	case err != nil:
+		var failure *pty.HostFailure
+		if errors.As(err, &failure) && errors.Is(failure.IO, os.ErrNotExist) {
+			return nil, nil, nil
+		}
+		if probe, _, _ := pty.ProbeMember(ctx, root, binding); probe.State == core.EndpointProbeDead {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	case read.Ended || !read.Kept && !read.Silent:
+		return nil, nil, nil
+	}
+	return read.Jobs, read.Seen, nil
 }
 
 // settleStopped records the end of an agent whose process is proven gone and
@@ -280,6 +343,12 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 	if fence.evidence(ctx) == core.BindingEndpointLost {
 		stopped.Pane = "gone"
 		return stopped
+	}
+	if stopped.Outcome == "already_ended" {
+		programs, seen, err := keptShellPrograms(ctx, fence.root, identity, binding)
+		if failure := fence.mayEnd(identity.Name, programs, seen, err); failure != nil {
+			return failure
+		}
 	}
 	if binding.Server.Host == "pty" {
 		expected := endedCloseBinding(binding)
@@ -445,9 +514,11 @@ const (
 	stopKeyGap = 50 * time.Millisecond
 	// stopKeyProbe is native explicit.rs STOP_KEY_PROBE: the built-in host's
 	// stop-key feature probe.
-	stopKeyProbe = time.Second
-	stopChanged  = "The member's ownership changed before the stop action."
-	stopReplaced = "The member got another agent or terminal before the stop."
+	stopKeyProbe   = time.Second
+	stopChanged    = "TMT cannot be sure whose agent this is now, so it was not stopped."
+	stopUnsure     = "TMT cannot be sure that this is still %s's agent."
+	stopNotInFront = "Another program is in front of the agent in its terminal, so it was not stopped."
+	stopReplaced   = "The member got another agent or terminal before the stop."
 )
 
 // stopGracefulQuit is the driver's bounded interactive quit (native
@@ -496,7 +567,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 			case errors.Is(err, errTerminalChanged):
 				refusal = stopRefusal("RUNTIME_CONFLICT", stopChanged)
 			case errors.Is(err, errAgentUnproven):
-				refusal = stopRefusal("RUNTIME_CONFLICT", "The old agent's exclusive foreground proof changed before the stop.")
+				refusal = stopRefusal("RUNTIME_CONFLICT", stopNotInFront)
 			case errors.As(err, &unverified), errors.Is(err, verifiedstop.ErrUnverified):
 				refusal = stopProcessRefusal(err)
 			case err != nil:
@@ -530,14 +601,14 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 		return !alive, nil
 	}
 	foregroundChanged := func() *output.Failure {
-		return stopRefusal("RUNTIME_CONFLICT", "The recorded agent could not be proven in the pane foreground.")
+		return stopRefusal("RUNTIME_CONFLICT", stopNotInFront)
 	}
 
 	// tmux proves the pane's foreground itself; the built-in host's
 	// supervisor proves it for each key (#7252). Other hosts, and an older
 	// supervisor, start at TERM.
 	var keys []ports.KeyStep
-	if fence.once == nil && !fence.launched && !fence.suspended {
+	if fence.once == nil && !fence.launched && !fence.suspended && !fence.now {
 		keys = stopGracefulQuit(fence.resume.Selected.Driver)
 	}
 	tmuxQuit := keys != nil && binding.Server.Host == "tmux" && app.tmux != nil
@@ -552,7 +623,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 		if tmuxQuit {
 			var err error
 			if client, err = app.tmux(); err != nil {
-				return stopAtPhase(foregroundChanged(), "graceful quit")
+				return foregroundChanged()
 			}
 		}
 		pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
@@ -563,7 +634,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 			if i > 0 {
 				select {
 				case <-ctx.Done():
-					return stopAtPhase(stopProcessRefusal(verifiedstop.ErrTimedOut), "graceful quit")
+					return stopProcessRefusal(verifiedstop.ErrTimedOut)
 				case <-time.After(stopKeyGap):
 				}
 			}
@@ -586,7 +657,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 				return true, nil
 			})
 			if refusal != nil {
-				return stopAtPhase(refusal, "graceful quit")
+				return refusal
 			}
 			if !sent {
 				return nil
@@ -602,20 +673,22 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 				return nil
 			case errors.Is(err, verifiedstop.ErrTimedOut):
 			default:
-				return stopAtPhase(stopProcessRefusal(err), "graceful quit")
+				return stopProcessRefusal(err)
 			}
 		}
 	}
 
 	type phase struct {
 		signal    verifiedstop.Signal
-		name      string
 		allowance time.Duration
 	}
-	phases := []phase{{verifiedstop.Term, "TERM", stopGrace}, {verifiedstop.Kill, "KILL", stopAllowance}}
+	phases := []phase{{verifiedstop.Term, stopGrace}, {verifiedstop.Kill, stopAllowance}}
+	if fence.now {
+		phases[0].allowance = stopAllowance
+	}
 	if binding.Session.PlainProgram != nil {
 		// What closing its terminal sends: a shell ignores TERM.
-		phases = append([]phase{{verifiedstop.Hangup, "HUP", stopAllowance}}, phases...)
+		phases = append([]phase{{verifiedstop.Hangup, stopAllowance}}, phases...)
 	}
 	last := len(phases) - 1
 	if fence.once != nil {
@@ -652,7 +725,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 			return sent, nil
 		})
 		if refusal != nil {
-			return stopAtPhase(refusal, phase.name)
+			return refusal
 		}
 		if !sent {
 			return nil
@@ -663,7 +736,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 			return nil
 		case errors.Is(err, verifiedstop.ErrTimedOut) && i < last:
 		default:
-			return stopAtPhase(stopProcessRefusal(err), phase.name)
+			return stopProcessRefusal(err)
 		}
 	}
 	return nil
@@ -675,24 +748,12 @@ func stopProcessRefusal(err error) *output.Failure {
 	var unverified verifiedstop.Unverified
 	switch {
 	case errors.Is(err, verifiedstop.ErrTimedOut):
-		reason = "The agent did not conclusively exit within the stop allowance"
+		reason = "The agent did not end in time"
 	case errors.As(err, &unverified):
 	case errors.Is(err, verifiedstop.ErrUnverified):
 		reason = verifiedstop.Unverified{Observation: verifiedstop.Unreadable}.Error()
 	}
-	return stopRefusal("PROCESS_ERROR", reason+". Exit the old agent in its pane before retrying.")
-}
-
-// stopAtPhase is native explicit.rs at_phase.
-func stopAtPhase(failure *output.Failure, phase string) *output.Failure {
-	failure.Message = "Stop " + phase + " phase: " + failure.Message
-	return failure
-}
-
-// stopVerification is a refusal of native verified_stop::prove, which
-// stop_identity reports at its verification phase.
-func stopVerification(code, reason string) *output.Failure {
-	return stopAtPhase(stopRefusal(code, reason), "verification")
+	return stopRefusal("PROCESS_ERROR", reason+".")
 }
 
 // builtinStopKey is native explicit.rs builtin_key: one quit key on the

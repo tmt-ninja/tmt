@@ -319,16 +319,16 @@ membership (Common pool, above the first squad, leaves the squad); `tmt ops squa
 Right-click a visible Agents row to select it and open Actions, or open Settings
 (default comma) and choose Actions. Leave squad and Close and delete are also named actions, each opening its own
 review. The delete
-confirmation starts on Cancel. Confirm stops the agent through Core and closes
-only a pane TMT opened, then deletes the identity after Core proves it stopped.
-Conversation history and notes are kept. A kept pane's reason remains in the result.
-A stop refusal deletes nothing automatically: the dialog shows Core's reason and
-whether a stop was requested, with Cancel, Jump to pane (`z`) and Delete identity.
-Explicit Delete asks Core to check and remove the identity without retrying stop;
-a hand-bound pane with no recorded agent may remove. If Core reports still running
-or unproven, quit it in its pane, then Delete. Missing or changed identities require
-a fresh review. Esc hides pending work without cancelling or replaying it; `x`
-after a refused result starts a fresh confirmation. `D` opens Digest and `c` opens
+confirmation starts on Cancel. Confirm closes the dialog: the row says `stopping…` while Core stops
+the agent and closes only a pane TMT opened, and the member goes once Core proved the end. The rest
+of the board stays usable; `x` on that row offers Stop it now and delete, which does not wait for the agent.
+Conversation history and notes are kept.
+If Core refuses, the row says `delete failed` and the dialog gives Core's reason and only what can
+still work: Stop it now and delete, Delete and close the terminal (built-in host), or Delete anyway,
+which stops nothing and names where the agent may still run. The focus starts on Cancel; the row keeps the
+word until the member is used again. When a program runs in the member's shell, the dialog names it and asks once:
+End it and delete. Closing the board does not stop a delete that began. Only a person can use these; for anyone else Core answers `HUMAN_REQUIRED`.
+A changed identity requires a fresh review. `D` opens Digest and `c` opens
 Timers outside a modal.
 
 On Agents, `r` opens Edit for the selected agent or squad with Name focused and the caret at the end. An agent form has Name,

@@ -438,7 +438,7 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 				"%s's agent is the only process of pane %s, and stopping it would close that pane. It was not stopped. Exit it there.",
 				snapshot.Identity.Name, old.PaneID))
 		}
-		if main, err := movableProcess(ctx, observer, *session, old, expected); err != nil || !main.Same(expected) {
+		if main, err := terminalProgram(ctx, observer, session, old, expected); err != nil || !main.Same(expected) {
 			return moveSource{}, moveByHand("RESUME_UNSUPPORTED", snapshot, old,
 				"TMT cannot prove that it would stop only %s's agent in pane %s, because its process may serve other sessions. Nothing was stopped.")
 		}
@@ -494,17 +494,6 @@ func untilNothing(ctx context.Context, limit time.Duration, look func() (string,
 	}
 }
 
-// movableProcess is the driver's RuntimeLifecycle::movable_process: only a
-// private main foreground (never a shared Codex server) can be stopped.
-func movableProcess(ctx context.Context, observer runtime.Observer, session core.ResumeSession, old core.Binding,
-	expected runtime.Incarnation,
-) (runtime.Incarnation, error) {
-	if session.Driver == core.DriverCodex && session.Mode != "embedded" {
-		return runtime.Incarnation{}, nil
-	}
-	return observer.MainInPane(ctx, expected.PID, int(old.PanePID), string(session.Driver))
-}
-
 // sameMoveServer reports whether the destination is still the server that the
 // move first observed. A server that TMT has not used has no ID until the first
 // member binds there, so another member may give it one in between.
@@ -516,17 +505,17 @@ func sameMoveServer(first, now core.ServerEvidence) bool {
 }
 
 // requestMoveStop is native verified_stop::request with the move's own
-// recheck: under the binding writer, the captured entry and preferences, the
-// still-unbound destination with the same pane process, the source evidence
-// and the main proof hold, then the exact incarnation gets its one TERM. The
-// wait runs after the writer.
+// recheck: under the binding writer, the conversation to move, the
+// still-unbound destination with the same pane process, and proveAgent for the
+// old agent hold, then the exact incarnation gets its one TERM. What the agent
+// reported meanwhile is no change. The wait runs after the writer.
 func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store, captured core.ResumeSnapshot, source moveSource,
 	destination moveTarget, server core.ServerEvidence, target core.PaneObservation,
 ) *output.Failure {
 	observer := runtime.Observer{Process: process.Runner{}}
 	stopper := verifiedstop.Stopper{Observer: observer}
 	prove := func(ctx context.Context) (runtime.Incarnation, error) {
-		return movableProcess(ctx, observer, *captured.Selected, source.old, source.expected)
+		return terminalProgram(ctx, observer, captured.Selected, source.old, source.expected)
 	}
 	var pending verifiedstop.Pending
 	err := store.Write(ctx, func(tx ports.StoreTx) error {
@@ -534,9 +523,9 @@ func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store
 		if err != nil {
 			return err
 		}
-		if current == nil || current.Identity != captured.Identity || !reflect.DeepEqual(current.PriorBinding, &source.old) ||
-			current.Fence != captured.Fence {
-			return moveRefusal("IDENTITY_CONFLICT", "A binding or its session preferences changed before the stop.")
+		if current == nil || current.Identity != captured.Identity || !sameMovedAttachment(current.PriorBinding, source.old) ||
+			!sameMovedSession(current, captured) {
+			return moveRefusal("IDENTITY_CONFLICT", "The member got another agent, terminal or conversation before the stop.")
 		}
 		const changed = "The source or destination ownership changed before the stop."
 		observed, now, err := destination.probe(ctx)
@@ -550,20 +539,30 @@ func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store
 			return err
 		}
 		if occupant != nil {
-			return moveRefusal("IDENTITY_CONFLICT", "A binding or its session preferences changed before the stop.")
+			return moveRefusal("IDENTITY_CONFLICT", "Another member took this pane before the stop.")
 		}
-		old, err := bindings.probeMoveSource(ctx, source.old)
-		if err != nil {
-			return moveRefusal("RUNTIME_CONFLICT", changed)
-		}
-		if evidence, _ := core.EvaluateBinding(captured.Identity, &source.old, old); evidence != source.evidence {
-			return moveRefusal("RUNTIME_CONFLICT", changed)
+		evidence := func(ctx context.Context) core.BindingEvidence {
+			old, err := bindings.probeMoveSource(ctx, source.old)
+			if err != nil {
+				return core.BindingUnknown
+			}
+			evidence, _ := core.EvaluateBinding(captured.Identity, &source.old, old)
+			return evidence
 		}
 		if !source.alive {
+			if evidence(ctx) != source.evidence {
+				return moveRefusal("RUNTIME_CONFLICT", changed)
+			}
 			return nil
 		}
-		if main, err := prove(ctx); err != nil || !main.Same(source.expected) {
-			return moveRefusal("RUNTIME_CONFLICT", "The old agent's exclusive foreground proof changed before the stop.")
+		proven, err := proveAgent(ctx, tx, observer, evidence, source.old)
+		switch {
+		case errors.Is(err, errAgentReplaced), errors.Is(err, errTerminalChanged):
+			return moveRefusal("RUNTIME_CONFLICT", changed)
+		case errors.Is(err, errAgentUnproven):
+			return moveRefusal("RUNTIME_CONFLICT", stopNotInFront)
+		case err != nil || proven.gone:
+			return err
 		}
 		pending, err = stopper.Request(ctx, source.expected, int(source.old.PanePID), prove)
 		return err

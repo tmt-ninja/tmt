@@ -7577,19 +7577,9 @@ describe('close and delete through Core', () => {
           expect(await active(worker)).toBe(true);
           await openDelete();
           tmux(['send-keys', '-t', pane, 'Left', 'Enter']);
-          if (binding === 'offline') {
-            // Core proves an unbound saved identity is not running, so the
-            // confirmed close may automatically proceed to guarded removal.
-            await painted('Closed and deleted worker');
-          } else {
-            await painted('No recorded agent session · nothing was signalled.');
-            await painted('Delete may follow; Core checks it.');
-            expect(await active(worker)).toBe(true);
-            // A hand-bound pane has no recorded agent session. Only a fresh
-            // explicit Delete invokes Core's independent removal guard.
-            tmux(['send-keys', '-t', pane, 'Left', 'Left', 'Enter']);
-            await painted('Deleted identity worker');
-          }
+          // One yes is enough: Core proves that no recorded agent runs. What runs
+          // in a hand-bound pane is not the member's, and goes on (below).
+          await painted('Deleted worker');
           expect(await active(worker)).toBe(false);
           expect(await active(ben)).toBe(true);
           expect(await api('requests.show', { requestId })).toMatchObject({
