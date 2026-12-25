@@ -109,7 +109,8 @@ test('packaged permissions and no-gesture/page-message paths cannot capture or s
     await Promise.all(
       (
         [
-          ['addon-icon-small', [16, 24, 32]],
+          ['addon-icon-16', [16]],
+          ['addon-icon-small', [24, 32]],
           ['addon-icon', [48, 128]],
         ] as const
       ).map(async ([name, sizes]) => {

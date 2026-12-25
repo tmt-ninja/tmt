@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'extensions/tmt-remote/typescript/browser-addon/**'
+      - 'design/browser-ui/generated/addon-icon-16.svg'
       - 'design/browser-ui/generated/addon-icon-small.svg'
       - 'design/browser-ui/generated/addon-icon.svg'
       - '.github/workflows/browser-addon.yml'
