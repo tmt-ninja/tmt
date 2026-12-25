@@ -249,8 +249,8 @@ export function useLaterBlocks(
         flushSync(() => setLater((all) => new Set([...all].filter((id) => !reached.has(id)))));
     };
     const key = (event: KeyboardEvent) => {
-      // Find, select all, and the keys that travel over the page.
-      if (event.metaKey || event.ctrlKey || /^(End|Home|Page|Arrow|Tab)/.test(event.key))
+      // Find, select all, the way to the browser's menu, and the keys that travel over the page.
+      if (event.metaKey || event.ctrlKey || /^(Alt|F\d|End|Home|Page|Arrow|Tab)/.test(event.key))
         completePage();
     };
     // The browser's own menus lie outside the page: its Find and its Print see every block.

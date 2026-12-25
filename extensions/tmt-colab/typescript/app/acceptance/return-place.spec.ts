@@ -56,6 +56,32 @@ async function settle(page: Page) {
     .toBeGreaterThanOrEqual(8);
 }
 
+/** `come` brings a page whose pieces stop as soon as its first blocks stand, as if the person were
+ * that quick. The rooms of the others, until `goOn`. */
+async function holdPieces(page: Page, come: () => Promise<unknown>) {
+  await page.evaluate(() => {
+    const own = window.requestAnimationFrame;
+    const held: FrameRequestCallback[] = [];
+    Object.assign(window, {
+      goOn() {
+        window.requestAnimationFrame = own;
+        held.forEach((step) => own(step));
+      },
+    });
+    new MutationObserver((_, seen) => {
+      if (!document.querySelector('.tmt-block-later')) return;
+      seen.disconnect();
+      window.requestAnimationFrame = (step) => held.push(step);
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await come();
+  await page.mouse.move(400, 400);
+  const later = page.locator('.tmt-block-later');
+  await expect(later.first()).toBeAttached();
+  return later;
+}
+const goOn = (page: Page) => page.evaluate(() => (window as unknown as { goOn(): void }).goOn());
+
 /** Two open tabs of blocks, Plan and Notes; Plan shows. `every`: with each kind of block that draws
  * itself late or holds others. */
 async function twoTabs(world: AcceptanceWorld, width: number, height: number, every = false) {
@@ -339,27 +365,7 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         await page.mouse.move(400, 400);
         await press(notes);
         await whole(notes);
-        // The pieces stop as soon as the first blocks stand, as if the person were that quick.
-        await page.evaluate(() => {
-          const own = window.requestAnimationFrame;
-          const held: FrameRequestCallback[] = [];
-          Object.assign(window, {
-            goOn() {
-              window.requestAnimationFrame = own;
-              held.forEach((step) => own(step));
-            },
-          });
-          new MutationObserver((_, seen) => {
-            if (!document.querySelector('.tmt-block-later')) return;
-            seen.disconnect();
-            window.requestAnimationFrame = (step) => held.push(step);
-          }).observe(document, { childList: true, subtree: true });
-        });
-        await press(plan);
-        await page.mouse.move(400, 400);
-        await expect(page.locator('.tmt-block-later').first()).toBeAttached();
-        const later = page.locator('.tmt-block-later');
-        expect(await later.count()).toBeGreaterThan(0);
+        const later = await holdPieces(page, () => press(plan));
         // A finger leaves the page with every touch, and draws nothing for it.
         await page.evaluate(() =>
           document.documentElement.addEventListener(
@@ -380,7 +386,7 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         await act();
         expect(await later.count()).toBe(0);
         await expect(block(plan.ids.length - 1)).toBeAttached();
-        await page.evaluate(() => (window as unknown as { goOn(): void }).goOn());
+        await goOn(page);
       });
     await test.step('Back keeps the place', async () => {
       await block(AT).evaluate((node) => node.scrollIntoView({ block: 'start' }));
@@ -500,5 +506,180 @@ test('the caret goes back into a block far from the window', async () => {
     await expect.poll(typing, 'typing again').toBe(plan.ids[21]);
     expect(Math.abs((await last.boundingBox())!.y - left)).toBeLessThanOrEqual(1);
     await page.keyboard.press('Escape');
+  });
+});
+
+/** #9038: what takes the whole page takes all of it, also while its blocks are still to come. */
+test('selecting all, printing and the way to the browser’s menu find every block', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const { page, press, whole, plan, notes } = await twoTabs(world, 1440, 900);
+    const quickly = async (act: (later: ReturnType<Page['locator']>) => Promise<unknown>) => {
+      await press(notes);
+      await whole(notes);
+      const later = await holdPieces(page, () => press(plan));
+      await act(later);
+      expect(await later.count(), 'all blocks stand').toBe(0);
+      await goOn(page);
+      await whole(plan);
+    };
+    const paragraphs = () =>
+      page.evaluate(
+        () =>
+          new Set(
+            getSelection()!
+              .toString()
+              .match(/Block \d+\./g),
+          ).size,
+      );
+    const sheets = async () =>
+      (await page.pdf()).toString('latin1').match(/\/Type\s*\/Page\b/g)?.length ?? 0;
+
+    await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+    await page.keyboard.press('ControlOrMeta+a');
+    const all = await paragraphs();
+    expect(all).toBeGreaterThan(SIZE / 2);
+    const paper = await sheets();
+    expect(paper).toBeGreaterThan(5);
+
+    await test.step('all text', () =>
+      quickly(async () => {
+        await page.keyboard.press('ControlOrMeta+a');
+        expect(await paragraphs()).toBe(all);
+      }));
+    await test.step('all blocks', () =>
+      quickly(async (later) => {
+        await page
+          .locator(`[data-block-id="${plan.ids[1]}"]`)
+          .click({ position: { x: 60, y: 14 } });
+        await page.keyboard.press('Escape');
+        await expect(page.locator('[data-block-id][data-selected]')).toHaveCount(1);
+        expect(await later.count()).toBeGreaterThan(0);
+        await page.keyboard.press('ControlOrMeta+a');
+        await expect(page.locator('[data-block-id][data-selected]')).toHaveCount(SIZE);
+        await page.keyboard.press('Escape');
+      }));
+    await test.step('printing', () => quickly(async () => expect(await sheets()).toBe(paper)));
+    // F3 searches on, and Alt and F10 open the browser's menu.
+    for (const key of ['F3', 'Alt', 'F10'])
+      await test.step(key, () => quickly(() => page.keyboard.press(key)));
+    // A headless window keeps its focus for good, so a frame takes it: the page gets the same event.
+    await test.step('the focus leaves the page', () =>
+      quickly(async (later) => {
+        expect(await later.count()).toBeGreaterThan(0);
+        await page.evaluate(() => {
+          const frame = document.body.appendChild(document.createElement('iframe'));
+          frame.contentWindow!.focus();
+        });
+        await expect(later).toHaveCount(0);
+        await page.evaluate(() => document.querySelector('body > iframe:last-child')!.remove());
+      }));
+  });
+});
+
+/** #9038: a drag that begins on the first blocks goes on over those that come during it. */
+test('a drag in the first moment keeps its start and lands where it is let go', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const { owner, page, colab, press, whole, plan, notes } = await twoTabs(world, 1440, 900);
+    const block = (n: number) => page.locator(`[data-block-id="${plan.ids[n]}"]`);
+    const selected = () =>
+      page
+        .locator('[data-block-id][data-selected]')
+        .evaluateAll((all) => all.map((node) => (node as HTMLElement).dataset.blockId));
+    /** A place in the text of a block, `up` pixels above its lower edge. */
+    const inside = async (n: number, up = 12) => {
+      const box = (await block(n).boundingBox())!;
+      return [box.x + 80, box.y + box.height - up] as const;
+    };
+    const leave = async () => {
+      await page.keyboard.press('Escape');
+      await page.evaluate((id) => {
+        const node = document.querySelector(`[data-block-id="${id}"]`)!;
+        scrollBy({ top: node.getBoundingClientRect().top - 120, behavior: 'instant' });
+      }, plan.ids[AT]!);
+      await press(notes);
+      await whole(notes);
+    };
+    await test.step('over blocks, while the others come', async () => {
+      await leave();
+      const later = await holdPieces(page, () => press(plan));
+      await page.mouse.move(...(await inside(AT + 1)));
+      await page.mouse.down();
+      await page.mouse.move(...(await inside(AT + 2)), { steps: 4 });
+      await expect.poll(selected).toEqual(plan.ids.slice(AT + 1, AT + 3));
+      expect(await later.count()).toBeGreaterThan(0);
+      await goOn(page);
+      await whole(plan);
+      expect(await selected()).toEqual(plan.ids.slice(AT + 1, AT + 3));
+      await page.mouse.move(...(await inside(AT + 4)), { steps: 4 });
+      await page.mouse.up();
+      await expect.poll(selected).toEqual(plan.ids.slice(AT + 1, AT + 5));
+    });
+    await test.step('past the lower edge of the window', async () => {
+      await leave();
+      const cdp = await owner.context.newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      await press(plan);
+      await expect(block(AT + 1)).toBeInViewport();
+      await page.mouse.move(...(await inside(AT + 1)));
+      await page.mouse.down();
+      const waiting = await page.evaluate(() => {
+        const empty: number[] = [];
+        Object.assign(window, { empty });
+        requestAnimationFrame(function read() {
+          for (const room of document.querySelectorAll('.tmt-block-later')) {
+            const { top, bottom } = room.getBoundingClientRect();
+            if (bottom > 0 && top < innerHeight) empty.push(scrollY);
+          }
+          requestAnimationFrame(read);
+        });
+        return !!document.querySelector('.tmt-block-later');
+      });
+      expect(waiting, 'some blocks are still to come').toBe(true);
+      const from = await page.evaluate(() => scrollY);
+      await page.mouse.move(500, 895, { steps: 6 });
+      await expect
+        .poll(() => page.evaluate(() => scrollY), { timeout: 20_000 })
+        .toBeGreaterThan(from + 1500);
+      await page.mouse.up();
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      await whole(plan);
+      const ids = await selected();
+      expect(ids.length).toBeGreaterThan(8);
+      expect(ids).toEqual(plan.ids.slice(AT + 1, AT + 1 + ids.length));
+      await expect(block(AT + ids.length)).toBeInViewport();
+      expect(
+        await page.evaluate(() => (window as unknown as { empty: number[] }).empty),
+        'no empty room in the window',
+      ).toEqual([]);
+    });
+    await test.step('a block by its grip', async () => {
+      await leave();
+      const later = await holdPieces(page, () => press(plan));
+      await page.mouse.move(...(await inside(AT + 1)));
+      const grip = (await block(AT + 1)
+        .getByRole('button', { name: 'Block actions', exact: true })
+        .boundingBox())!;
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2, { steps: 4 });
+      await page.mouse.down();
+      await page.mouse.move(...(await inside(AT + 2)), { steps: 4 });
+      expect(await later.count()).toBeGreaterThan(0);
+      await goOn(page);
+      await whole(plan);
+      await page.mouse.move(...(await inside(AT + 4, 3)), { steps: 4 });
+      await page.mouse.up();
+      const moved = [
+        ...plan.ids.slice(0, AT + 1),
+        ...plan.ids.slice(AT + 2, AT + 5),
+        plan.ids[AT + 1],
+        ...plan.ids.slice(AT + 5),
+      ];
+      await expect
+        .poll(async () =>
+          (await colab('block', 'ls', plan.id)).blocks.map(({ id }: { id: string }) => id),
+        )
+        .toEqual(moved);
+    });
   });
 });

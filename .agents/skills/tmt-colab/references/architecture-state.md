@@ -434,7 +434,7 @@ its turn a run of blocks is an empty room (`.tmt-block-later`) with the height t
 measured, or an estimate scaled by the blocks already drawn. So the DOM is not the whole page for a
 moment, and code that needs a block asks for it: `blockNode` draws the blocks around a jump's target
 first, `laterTop` tells where a waiting block will stand, `completePage` draws everything at once. The
-last runs by itself for keys that search, select or travel, when the mouse or the focus leaves the
+last runs by itself for keys that search, select, travel or open the menu, when the mouse or the focus leaves the
 page (the browser's own Find menu), and for print. `ReadingPosition` keeps the first visible block in
 its place for each piece, and a return goes back to the block that was in the window, not to a depth.
 A test that measures the page waits until no `.tmt-block-later` is left.
