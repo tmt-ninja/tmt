@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "比完加入到文章裡面多一個章節，但是整個內文也要調整確保文意通順 (direct chat with tmt-mkt-lead, 2026-12-25, about the published story on the shorter instructions: add a chapter that compares the cost of finished work before and after)",
+  "instruction": "比完加入到文章裡面多一個章節，但是整個內文也要調整確保文意通順; 好吧補上去吧 (direct chat with tmt-mkt-lead, 2026-12-25, about the published story on the shorter instructions: add a chapter that compares the cost of finished work before and after, and explain why real issues got no cheaper)",
   "pageId": "54f0908f-240a-40a9-884a-ebd2200ea21c",
-  "pageRevision": "v1:5bcf5852e8329784aa12c2f60b00900dff5c412cbcf5b232d0a9bdd2d3529c2c",
+  "pageRevision": "v1:007e7950bbabfe404366cfdc630f067802e8932789b8c973d1caf1e954927830",
   "sourceSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "approvedAt": "2026-12-25T09:30:00.000Z",
-  "artifactSha256": "3a157910f012f4a34aed42d0122e31db2470c899ce805a3984d684611fab6ac3"
+  "artifactSha256": "dc711894ee8b203da561fa1af7ce369b7e51020218bf2b46098076fac41bdb2f"
 }
