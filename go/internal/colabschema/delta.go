@@ -112,6 +112,40 @@ func (d Delta) trim() Delta {
 	return d
 }
 
+// cut is the change of the text up to a place, and of the rest. An insertion at
+// the place belongs to the first part, unless it replaces what comes next.
+func (d Delta) cut(at int) (head, tail Delta) {
+	head, tail = Delta{}, Delta{}
+	from := 0
+	for i, s := range d {
+		if s.Insert != "" {
+			if from < at || from == at && (i+1 == len(d) || d[i+1].Delete == 0) {
+				head = head.add(s)
+			} else {
+				tail = tail.add(s)
+			}
+			continue
+		}
+		n := s.Keep + s.Delete
+		first := min(n, max(at-from, 0))
+		if s.Delete > 0 {
+			head, tail = head.add(Step{Delete: first}), tail.add(Step{Delete: n - first})
+		} else {
+			head, tail = head.add(Step{Keep: first}), tail.add(Step{Keep: n - first})
+		}
+		from += n
+	}
+	return head.trim(), tail.trim()
+}
+
+// growth is how much longer the change makes a text.
+func (d Delta) growth() (n int) {
+	for _, s := range d {
+		n += utf8.RuneCountInString(s.Insert) - s.Delete
+	}
+	return n
+}
+
 type walk struct {
 	steps Delta
 	done  int // of the first step

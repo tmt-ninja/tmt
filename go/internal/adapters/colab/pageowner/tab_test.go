@@ -132,9 +132,11 @@ func (t *tab) take(c colabschema.AppliedChange) error {
 	blocks := maps.Clone(t.Blocks)
 	for _, o := range c.Ops {
 		if !mine {
-			theirs := o
-			t.Moved, theirs = colabschema.Over(t.Moved, theirs, t.Writer < c.Writer)
-			t.Waiting, _ = colabschema.Over(t.Waiting, theirs, t.Writer < c.Writer)
+			var theirs []colabschema.AppliedOp
+			t.Moved, theirs = colabschema.Over(t.Moved, o, t.Writer < c.Writer)
+			for _, one := range theirs {
+				t.Waiting, _ = colabschema.Over(t.Waiting, one, t.Writer < c.Writer)
+			}
 		}
 		switch {
 		case o.Hidden, o.ID == metaPart:
@@ -271,6 +273,6 @@ func (t *tab) place(base, page object, id string, own []op) {
 	rest := colabschema.AppliedOp{ID: id, Text: moved}
 	for _, o := range own { // each over what the others made of the text
 		ops, after := colabschema.Over([]op{o}, rest, true)
-		t.Waiting, rest = append(t.Waiting, ops[0]), after
+		t.Waiting, rest = append(t.Waiting, ops[0]), after[0]
 	}
 }

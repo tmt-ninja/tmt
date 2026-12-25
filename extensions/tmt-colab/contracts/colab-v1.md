@@ -2161,7 +2161,7 @@ that the tab shows come from the page store.
 | -------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `page-ready`   | Serve | `on`. The tab is subscribed and may join if it is true, also again after a page was converted to blocks. A serve without the page store sends it with false |
 | `page-join`    | Tab   | `writer`, `fresh` if the writer was never here, and `from`, the revision the tab has, or 0. A link reader has an empty `writer`                             |
-| `page-joined`  | Serve | `stored`. If true also `revision`, `last` (the writer's last stored number), `known`, `missed` changes or the whole `page`, and `changeBytes`               |
+| `page-joined`  | Serve | `stored`. If true also `revision`, `last` (the writer's last stored number), `known`, `missed` changes or the whole `page`, `changeBytes` and `splits`      |
 | `page-change`  | Tab   | One `change`, or a part of it as `index`, `count` and `bytes`. The next goes out after the answer                                                           |
 | `page-changed` | Serve | One stored change. Every tab gets each of them in order, and for the sender it is the answer                                                                |
 | `page-earlier` | Tab   | A `number` and a `block`, or an empty one. It asks what [left the page](#the-trash): the block's earlier texts, or the deleted blocks                       |
@@ -2184,6 +2184,8 @@ each. A tab ends the connection on a change that does not follow the last one, a
   way. The serve checks the sender's right for each part, and the size that `count` declares before it
   keeps the first. A wrong part, 30 seconds without the next one or the end of the connection drops all
   of it, and the tab sends the whole change again.
+- **`splits`** in `page-joined` says that a change may have a [split](#a-change) and `follows`. A serve
+  that does not say it refuses both fields. No tab sends them yet: Enter goes out as a text change and a new block.
 - **A change that cannot go out** is refused with a named reason and does not hold up the ones after it.
 - **The connection ends:** the tab keeps the page and the change on its way. Back again, `last` says
   whether that was stored, and if not it goes out again from the revision the tab has by then.
@@ -2203,7 +2205,8 @@ each. A tab ends the connection on a change that does not follow the last one, a
 #### A change
 
 A change has a writer, a number, the revision it was made on and its operations. An operation edits the
-text of one block or table cell, sets a mark on a range, or makes a structured edit (the same as today's).
+text of one block or table cell, sets a mark on a range, splits a block, or makes a structured edit (the
+same as today's).
 Positions count Unicode scalar values.
 [`page-change-v1.json`](vectors/page-change-v1.json) holds the rules as cases for Go and TypeScript.
 
@@ -2212,6 +2215,18 @@ Positions count Unicode scalar values.
   it and only then tells everyone. The stored order decides, and everyone follows it.
 - **Two insertions at one place:** the writer with the smaller ID comes first. Letters typed into a range
   that another change deletes stay. New letters have no marks; a change that wants some sets them.
+- **A split** (#9263) is `{id, split: {at, new}}`. It says where the person cut, not which letters move: the
+  owner takes what the text has from that place on, marks included, to the new block `new`, right after
+  the old one and of its type. It gets no properties, so a list item's indent is not carried on.
+  Operations of one change count one after the other: a later one may type in `new`, or split it again.
+  If the change is refused there is no `new`, and an operation on it is refused as well. Others get the
+  text change that takes the letters out, with `to` naming the new block, and that block.
+- **Following a split:** a change with `follows` has its operations moved over a `to`. Up to the cut they stay
+  in the block. What is behind it goes to the new one, and an operation over the cut becomes two.
+  Letters typed exactly at the cut stay before it. Without `follows` they all stay in the block that was
+  cut, as a tab from before splits shows them. Pages that are not in the page store have no splits.
+- **A bound:** a change has at most 256 operations as it is sent, and 2,048 once it is moved. One that others'
+  changes make larger is refused as `COLAB_CAPACITY`, and can be made again on the page as it is now.
 - **All or nothing.** If one operation is refused, nothing of the change is stored. An operation whose
   place another change deleted is no error and does nothing.
 - **Sent twice:** the same number with the same content gets the first answer. With other content it is

@@ -77,6 +77,9 @@ func DeletedFor(p PageState, ops []PageOp, count int, held bool) (names []string
 	}
 	for _, op := range ops {
 		name(op.ID)
+		if op.Split != nil {
+			name(op.Split.New)
+		}
 		if op.Edit["kind"] != "blocks" {
 			continue
 		}

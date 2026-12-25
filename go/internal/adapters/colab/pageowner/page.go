@@ -317,12 +317,15 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		return s, nil, nil
 	case p.away.Has(p.page.ID):
 		return s, nil, ErrShared
-	case c.Number != last.Number+1 || c.Base > s.revision:
+	case c.Number != last.Number+1 || c.Base > s.revision || len(c.Ops) > colabschema.PageChangeOps:
 		return s, nil, ErrInvalid
 	case !s.keeps(c.Base):
 		return s, nil, ErrTooOld
 	}
-	ops := colabschema.Rebase(c.Ops, name, s.since(c.Base))
+	ops, err := colabschema.Rebase(c.Ops, name, s.since(c.Base), c.Follows)
+	if err != nil {
+		return s, nil, err
+	}
 	if save != nil && s.revision != p.now.revision {
 		// Changes before this one are not stored yet. If they or this one touch
 		// what is off the page, that comes first.
@@ -333,7 +336,6 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		}
 	}
 	var trash map[string]*pagestore.Trashed
-	var err error
 	names, whole := colabschema.DeletedFor(s.PageState, ops, p.page.Left.Blocks, p.page.Left.Held)
 	if !whole && len(names) > 0 {
 		if whole, err = p.store.InTrash(w.ctx, p.page, names); err != nil {

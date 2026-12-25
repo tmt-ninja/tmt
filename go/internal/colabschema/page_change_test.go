@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pageChangeVector is the file that Go and TypeScript share. Over has two
@@ -158,7 +159,10 @@ func (p *smallOwner) change(writer string, c PageChange, attribution map[string]
 			delete(p.hidden, id)
 		}
 	}
-	ops := Rebase(c.Ops, writer, p.changes[c.Base-1:])
+	ops, err := Rebase(c.Ops, writer, p.changes[c.Base-1:], c.Follows)
+	if err != nil {
+		return AppliedChange{}, err
+	}
 	held := slices.ContainsFunc(slices.Collect(maps.Values(p.hidden)), func(h HiddenBlock) bool { return h.Until == 0 })
 	names, whole := DeletedFor(p.page, ops, len(p.trash), held)
 	whole = whole || p.whole || slices.ContainsFunc(names, func(id string) bool { return p.trash[id] != nil })
@@ -216,6 +220,205 @@ func TestTwoChangesMeet(t *testing.T) {
 		if one != two {
 			t.Fatalf("%q a=%v b=%v left=%v: %q %q", string(base), a, b, left, one, two)
 		}
+	}
+}
+
+// textPage is a page for the test below: what a tab has once it moves letters as
+// AppliedOp.To says.
+type textPage map[string]string
+
+func (p textPage) make(t testing.TB, op PageOp) {
+	switch {
+	case op.Split != nil:
+		all := []rune(p[op.ID])
+		p[op.Split.New] = string(all[op.Split.At:])
+		p[op.ID] = string(all[:op.Split.At])
+	case op.Text != nil:
+		p[op.ID] = spliced(t, p[op.ID], op.Text)
+	}
+}
+
+func (p textPage) take(t testing.TB, op AppliedOp) {
+	if op.To != "" {
+		at, moved := 0, 0
+		for _, s := range op.Text {
+			at, moved = at+s.Keep, moved+s.Delete
+		}
+		all := []rune(p[op.ID])
+		if moved > 0 && at+moved != len(all) {
+			t.Fatalf("%v is not the end of %q", op, p[op.ID])
+		}
+		if moved > 0 {
+			p[op.To] = string(all[at:])
+		}
+	}
+	p[op.ID] = spliced(t, p[op.ID], op.Text)
+}
+
+// Splits and typing of two people give the same blocks in either order, with
+// each letter once (#9263).
+func TestSplitsMeet(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	const block = "a"
+	for run := range 100_000 {
+		start := make([]rune, r.Intn(10))
+		for i := range start {
+			start[i] = rune('0' + i)
+		}
+		// change is up to three operations, each on what the last one left.
+		change := func(new string, letter rune, deletes bool) (ops []PageOp) {
+			p := textPage{block: string(start)}
+			for n := range 1 + r.Intn(3) {
+				ids := slices.Sorted(maps.Keys(p)) // also a block that this change made
+				id := ids[r.Intn(len(ids))]
+				length := len([]rune(p[id]))
+				op := PageOp{ID: id}
+				if r.Intn(2) == 0 {
+					op.Split = &TextSplit{At: r.Intn(length + 1), New: fmt.Sprint(new, n)}
+				} else if op.Text = randomDelta(r, length, letter); !deletes {
+					op.Text = Delta{}.add(Step{Keep: r.Intn(length + 1)}).add(Step{Insert: string(letter)})
+				}
+				p.make(t, op)
+				ops = append(ops, op)
+			}
+			return ops
+		}
+		deletes := r.Intn(2) == 0
+		first, second := change("first", 'x', deletes), change("second", '😀', deletes)
+		stored, tab := textPage{block: string(start)}, textPage{block: string(start)}
+		var applied []AppliedOp
+		for _, op := range first {
+			if op.Split != nil {
+				n := len([]rune(stored[op.ID]))
+				if op.Split.At < n { // with nothing after it, nothing went anywhere
+					applied = append(applied, AppliedOp{ID: op.ID, To: op.Split.New, Text: Delta{}.add(Step{Keep: op.Split.At}).add(Step{Delete: n - op.Split.At})})
+				}
+			} else if d := op.Text.trim(); len(d) > 0 {
+				applied = append(applied, AppliedOp{ID: op.ID, Text: d})
+			}
+			stored.make(t, op)
+		}
+		moved, err := Rebase(second, "b", []AppliedChange{{Writer: "a", Ops: applied}}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range moved {
+			stored.make(t, op)
+		}
+		waiting := second
+		for _, op := range second {
+			tab.make(t, op)
+		}
+		for _, op := range applied {
+			var rest []AppliedOp
+			waiting, rest = Over(waiting, op, false)
+			for _, one := range rest {
+				tab.take(t, one)
+			}
+		}
+		if asJSON(t, waiting) != asJSON(t, moved) {
+			t.Fatal("the tab and the owner move the change differently")
+		}
+		maps.DeleteFunc(tab, func(_, s string) bool { return s == "" })
+		maps.DeleteFunc(stored, func(_, s string) bool { return s == "" })
+		if !maps.Equal(tab, stored) {
+			t.Fatalf("run %d, %q: %s and %s give %v at the owner and %v at the tab", run, string(start), asJSON(t, first), asJSON(t, second), stored, tab)
+		}
+		if deletes {
+			continue
+		}
+		want, got := slices.Clone(start), []rune{}
+		for _, ops := range [][]PageOp{first, second} {
+			for _, op := range ops {
+				for _, s := range op.Text {
+					want = append(want, []rune(s.Insert)...)
+				}
+			}
+		}
+		for _, s := range stored {
+			got = append(got, []rune(s)...)
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		if string(got) != string(want) {
+			t.Fatalf("run %d: %q became %v", run, string(start), stored)
+		}
+	}
+}
+
+// What others did can make a change larger, up to a bound that is counted while
+// it is moved. A change at the bound is made on a page near its most blocks.
+func TestAMovedChangeHasABound(t *testing.T) {
+	who := fieldsMap{"writerId": testID(1), "timeMs": number(1)}
+	const size = 60_000
+	block := testID(1)
+	blocks := fieldsMap{block: fieldsMap{"type": "paragraph", "parent": "root", "pos": "V", "props": fieldsMap{}, "text": plain(strings.Repeat("a", size))}}
+	for n := range 1839 {
+		blocks[testID(n+10)] = fieldsMap{"type": "paragraph", "parent": "root", "pos": fmt.Sprintf("a%05dV", n), "props": fieldsMap{}, "text": plain("word")}
+	}
+	var marks, typing []PageOp
+	for n := range PageChangeOps {
+		marks = append(marks, PageOp{ID: block, Format: &TextFormat{From: 0, To: size, Mark: "bold", Value: n%2 == 0}})
+		var d Delta
+		for range 128 {
+			d = append(d, Step{Keep: 400}, Step{Insert: "y"})
+		}
+		typing = append(typing, PageOp{ID: block, Text: d})
+	}
+	for _, c := range []struct {
+		name         string
+		ops          []PageOp
+		splits, kept int
+		refused      bool
+	}{
+		{"one mark over 200 splits", marks[:1], 1, 200, false},
+		{"256 marks over seven splits", marks, 1, 7, false},
+		{"256 marks over eight splits", marks, 1, 8, true},
+		{"256 marks over 200 changes of 256 splits", marks, 256, 200, true},
+		{"long typing over 200 changes of 256 splits", typing, 256, 200, true},
+	} {
+		p := newSmallOwner(PageState{Meta: fieldsMap{"title": "P", "pageType": "blocks"}, Blocks: blocks})
+		var since []AppliedChange
+		at, id := size, 100_000
+		for n := range c.kept {
+			one := AppliedChange{Revision: uint64(n + 2), Writer: "a"}
+			for range c.splits {
+				id++
+				one.Ops = append(one.Ops, AppliedOp{ID: block, To: testID(id), Text: Delta{{Keep: at - 1}, {Delete: 1}}})
+				at--
+			}
+			since = append(since, one)
+		}
+		began := time.Now()
+		ops, err := Rebase(c.ops, "b", since, true)
+		moved := time.Since(began)
+		if c.refused {
+			var refused *BlockRefused
+			if !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" || len(ops) > 0 {
+				t.Errorf("%s: %d operations, %v", c.name, len(ops), err)
+			}
+			t.Logf("%s: refused after %v", c.name, moved)
+			continue
+		}
+		if err != nil || len(ops) != len(c.ops)*(c.splits*c.kept+1) {
+			t.Errorf("%s: %d operations, %v", c.name, len(ops), err)
+			continue
+		}
+		var cuts []PageOp
+		for _, one := range since {
+			for _, op := range one.Ops {
+				cuts = append(cuts, PageOp{ID: block, Split: &TextSplit{At: op.Text[0].Keep, New: op.To}})
+			}
+		}
+		made, err := ApplyChange(p.page, nil, cuts, who)
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		began = time.Now()
+		if _, err = ApplyChange(made.Page, nil, ops, who); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		t.Logf("%s: %d operations, moved in %v and made in %v", c.name, len(ops), moved, time.Since(began))
 	}
 }
 
