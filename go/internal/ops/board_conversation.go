@@ -140,8 +140,10 @@ type renderedTranscript struct {
 	spare int
 	// ours are the viewer's messages with the agent; hidden the agents' own
 	// messages this transcript leaves out.
-	ours     []ourMessage
-	hidden   int
+	ours   []ourMessage
+	hidden int
+	// unread: an older page has messages that the board knows already.
+	unread   bool
 	feedback []feedbackSpan
 	keepable []keepableReply
 	copy     copyMap
@@ -1019,9 +1021,10 @@ func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
 	atBottom := responseArea != nil && session.rendered != nil &&
 		a.scrollOffset(pane)+scrollViewport(*responseArea, len(session.rendered.mapped.lines)) >= len(session.rendered.mapped.lines)
 	session.setFollow(step.bottom || forward && atBottom)
+	session.viewport.top = step.top
 	// A resize or an older page may rebuild before the next paint. Apply
 	// the scroll to the same rows the input was issued against.
-	if !session.follow && session.rendered != nil && session.viewport.row != a.scrollOffset(pane) {
+	if !session.follow && session.rendered != nil && (step.top || session.viewport.row != a.scrollOffset(pane)) {
 		session.viewport.selectRow(session.rendered, a.scrollOffset(pane))
 	}
 	if session.follow {

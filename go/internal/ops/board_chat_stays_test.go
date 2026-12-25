@@ -734,7 +734,7 @@ func (f *chatFilm) above(texts ...string) {
 }
 
 // Without the header above it, the view holds on to the next one in view. At
-// the very top it stays at the top, where an older page then begins.
+// the top too, unless Home went there: an older page then begins there.
 func TestViewportFindsItsPlace(t *testing.T) {
 	transcript := func(anchors ...string) *renderedTranscript {
 		r := &renderedTranscript{anchors: anchors, starts: map[string]int{}}
@@ -749,13 +749,15 @@ func TestViewportFindsItsPlace(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		row, want int
+		home      bool
 		next      *renderedTranscript
 	}{
-		{"older page at the top", 0, 0, transcript("", "a", "", "b", "", "c", "", "d")},
-		{"older page further down", 1, 3, transcript("", "a", "", "b", "", "c", "", "d")},
-		{"the header above is gone", 2, 1, transcript("", "", "c", "", "d")},
+		{"Home goes on into the older page", 0, 0, true, transcript("", "a", "", "b", "", "c", "", "d")},
+		{"older page at the top", 0, 2, false, transcript("", "a", "", "b", "", "c", "", "d")},
+		{"older page further down", 1, 3, false, transcript("", "a", "", "b", "", "c", "", "d")},
+		{"the header above is gone", 2, 1, false, transcript("", "", "c", "", "d")},
 	} {
-		view := transcriptViewport{rows: 4}
+		view := transcriptViewport{rows: 4, top: tc.home}
 		view.selectRow(old, tc.row)
 		if got := view.restore(tc.next, -1); got != tc.want {
 			t.Errorf("%s: row %d, want %d", tc.name, got, tc.want)
