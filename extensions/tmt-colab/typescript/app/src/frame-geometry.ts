@@ -122,7 +122,7 @@ export function placeStructuredComments(
   all.forEach((row, at) => {
     const id = row.dataset.blockId!;
     const noted = annotations?.get(id);
-    if (change && !noted && !change.blocks.has(id) && !change.moved.has(id)) return;
+    if (change && !noted && !change.moved.has(id)) return;
     rows.add(at);
     const buttons = row.querySelectorAll<HTMLElement>(
       ':scope > .structured-annotation-markers > [data-structured-marker]',
@@ -145,6 +145,7 @@ export function placeStructuredComments(
     }
     for (let at = marker.row + 1; at < all.length && boxOf(at).top < next; at++) rows.add(at);
   }
+  if (change && !rows.size) return new Set();
   const viewport = documentBox.getBoundingClientRect();
   const rtl = getComputedStyle(documentBox).direction === 'rtl';
   const placed = [...rows].flatMap((at) => {
