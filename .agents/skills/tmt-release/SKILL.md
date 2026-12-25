@@ -64,6 +64,9 @@ When main is red, no other work in that area comes first. Rerun a known unstable
 Otherwise find the pull request with the failed tests only, revert it, and repair it afterwards.
 Its author does this, or the lead on duty when the author is away.
 
+During the trial week a red main run gets an owner at once. Tell tmt-core-pm when a cut has found no
+green commit for three hours.
+
 ## Story PRs
 
 [Front of the merge queue for a story](../../../site/README.md#front-of-the-merge-queue-for-a-story)
