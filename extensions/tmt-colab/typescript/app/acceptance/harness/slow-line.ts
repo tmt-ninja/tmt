@@ -1,12 +1,34 @@
-import type { Page } from '@playwright/test';
+import type { Page, WebSocketRoute } from '@playwright/test';
 
-/** Every message of the page needs `ms` to its server and `ms` back, in order. */
-export async function slowLine(page: Page, sockets: RegExp, ms: number): Promise<void> {
+/** Every message of the page needs `ms` to its server and `ms` back, in order. `cut` ends the
+ * connection, and none is made until `back`. */
+export async function slowLine(page: Page, sockets: RegExp, ms: number) {
+  const open = new Set<WebSocketRoute>();
+  let away = false;
   await page.routeWebSocket(sockets, (tab) => {
+    if (away) return void tab.close({ code: 1011 });
     const server = tab.connectToServer();
-    tab.onMessage((message) => setTimeout(() => server.send(message), ms));
-    server.onMessage((message) => setTimeout(() => tab.send(message), ms));
+    open.add(tab);
+    tab.onMessage((message) => setTimeout(() => open.has(tab) && server.send(message), ms));
+    server.onMessage((message) => setTimeout(() => open.has(tab) && tab.send(message), ms));
+    const end = (other: WebSocketRoute) => (code?: number, reason?: string) => {
+      open.delete(tab);
+      void other.close({ code, reason });
+    };
+    tab.onClose(end(server));
+    server.onClose(end(tab));
   });
+  return {
+    async cut() {
+      away = true;
+      const ended = [...open];
+      open.clear();
+      await Promise.all(ended.map((tab) => tab.close({ code: 1011 })));
+    },
+    back() {
+      away = false;
+    },
+  };
 }
 
 /** What `typeLines` leaves behind the text that it starts at the end of. */

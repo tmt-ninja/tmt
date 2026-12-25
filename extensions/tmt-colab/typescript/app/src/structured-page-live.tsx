@@ -23,7 +23,7 @@ import { StructuredPage } from './structured-page.js';
 import { sameData, useSteady } from './steady.js';
 import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
-import { heldText, useBlockEditing } from './use-block-editing.js';
+import { useBlockEditing } from './use-block-editing.js';
 import { LeftBlocks } from './left-blocks.js';
 import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
@@ -283,8 +283,8 @@ export function LiveStructuredPage({
       // A batch the page moved under is sent again as a new one (#6220); a batch that adds files
       // keeps its own recovery.
       if (!stored?.length) {
-        // Only typed text waits for the page; anything else is refused while it reconnects.
-        if (!live.current && !heldText(ops)) throw new SaveHeld();
+        // What is made while the page reconnects is refused before it comes here, but for typed text.
+        // A change made before that waits behind another one, and for the page too (#9375).
         const waited = !live.current;
         const now =
           live.current ??
@@ -477,6 +477,7 @@ export function LiveStructuredPage({
       return;
     busy.current.add(draft.target);
     try {
+      if (!live.current) throw new SaveHeld();
       const current = present(draft);
       if (current === undefined || !heldByPage(draft, current)) {
         if (current === undefined) {

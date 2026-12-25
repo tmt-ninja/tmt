@@ -1502,6 +1502,24 @@ IDs are never reused. A removed case leaves a gap.
   random keys).
 - **Origin:** #9308, #9363
 
+### QA-100 Press Enter while the connection is cut twice
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page whose messages need 250 ms to the server and 250 ms back. Click at the end of a text.
+  2. At once type a word, press Enter, type a word, press Enter and type a word.
+  3. Cut the connection as soon as the first change is stored, let it back, and cut it again within
+     two seconds. Let it back.
+  4. Reload.
+- **Expected:** Each word stands once, in its own line, before and after the reload. The page offers back
+  nothing that stands in it.
+- **Reproduce:** On a version without the fix, the first words stand in the old line and in the new one,
+  and the page offers words of a line as deleted.
+- **Verify:** 10 rounds out of 10.
+- **Automated by:** "an Enter at a cut leaves each letter once" in `acceptance/keys-in-order.spec.ts`.
+- **Origin:** #9375
+
 ### QA-096 Send the first Chat message of a page from two tabs at once
 
 - **Kind:** functional

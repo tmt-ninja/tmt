@@ -6160,6 +6160,8 @@ the root-local operation record by (page, root-local stream, `operationId`). A r
 outcome exists when the new save would change nothing (an operation ID answers only for the
 save that used it, never `unchanged` for another, including a different attachment change). The browser never resends a
 save: an unanswered status names the original ID, and a later Save is a new operation.
+A `blocks` batch is different, since more typing waits behind it: the browser asks on each new connection until it
+has an answer, and sends an `absent` batch again with the same `operationId` and bytes.
 The browser queues concurrent save, work, blocks, metadata and status requests in admission order
 on one connection. Each retains its operation ID, base and deadline. Closing the connection or
 expiring a request before it sends leaves that request unsent. A sent request keeps the status
