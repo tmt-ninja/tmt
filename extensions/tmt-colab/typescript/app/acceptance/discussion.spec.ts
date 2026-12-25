@@ -1771,3 +1771,65 @@ test('a lost receipt does not publish another Chat copy after reload', async () 
     expect(appends).toBe(sentBeforeReload);
   });
 });
+
+test('the first Chat messages of two tabs, sent at once, both stand in Chat (#9350)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'two-tabs');
+    const created = createPage(world, 'Two tabs', '<p>Two tabs.</p>');
+    // Nothing leaves either tab until both have sent, so neither knows of the other's message.
+    let holding = false;
+    const held: (() => void)[] = [];
+    await browser.context.routeWebSocket(/\/sync/, (tab) => {
+      const server = tab.connectToServer();
+      tab.onMessage((message) => {
+        if (holding) held.push(() => server.send(message));
+        else server.send(message);
+      });
+    });
+    const first = await openPage(door, browser, created);
+    const second = await browser.context.newPage();
+    await second.goto(first.url());
+    const said = ['From the first tab', 'From the second tab'];
+    const tabs = [first, second];
+    for (const [n, tab] of tabs.entries()) {
+      await openChat(tab);
+      await (await inputFor(chatRegion(tab))).fill(said[n]!);
+    }
+    holding = true;
+    for (const tab of tabs) {
+      await chatRegion(tab)
+        .getByRole('button', { name: /^(?:Send|Comment)$/ })
+        .click();
+      await expect(chatRegion(tab).getByTestId('comment-echo')).toHaveCount(1);
+    }
+    // One tab writes, and the other has decided too and waits for its turn.
+    await expect
+      .poll(() =>
+        first.evaluate(async () => {
+          const { held, pending } = await navigator.locks.query();
+          return [held, pending].map(
+            (locks) => locks!.filter(({ name }) => name!.startsWith('discussion:')).length,
+          );
+        }),
+      )
+      .toEqual([1, 1]);
+    holding = false;
+    for (const send of held.splice(0)) send();
+    const stands = async () => {
+      for (const tab of tabs) {
+        const entries = chatRegion(tab).getByTestId('comment-entry');
+        await expect(entries).toHaveCount(2, { timeout: 30_000 });
+        for (const words of said) await expect(entries.filter({ hasText: words })).toHaveCount(1);
+        await expect(chatRegion(tab).getByRole('alert')).toHaveCount(0);
+        await expect(chatRegion(tab).getByTestId('chat-thread')).toHaveCount(1);
+      }
+    };
+    await stands();
+    for (const tab of tabs) {
+      await tab.reload();
+      await openChat(tab);
+    }
+    await stands();
+  });
+});

@@ -1,3 +1,4 @@
+import { OwnRecordConflict } from './own-publication.js';
 import { StaleQuestionFormError } from './question-form.js';
 import {
   readNeedsYouAcknowledgements,
@@ -164,6 +165,16 @@ const recipientKey = (value: { machine: string; agent: string }) =>
 const statusBytes = (value: Omit<ThreadStatusRecord, 'at'>) =>
   new TextEncoder().encode(`${value.actionId}:thread-status${JSON.stringify(value)}`).length + 128;
 const STATUS_BATCH_BYTES = UPDATE_BYTES - 4096;
+/** How long a tab waits for a thread that another tab has just recorded. */
+const ARRIVAL_MS = 5_000;
+async function becomes(holds: () => boolean): Promise<boolean> {
+  for (const until = performance.now() + ARRIVAL_MS; !holds();) {
+    if (performance.now() > until) return false;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return true;
+}
+
 /** Discussion records never leave Colab. The existing own envelope authenticates
  * each record, while current connection admission gates every publication. */
 export class ThreadStore implements ThreadBinding {
@@ -290,11 +301,55 @@ export class ThreadStore implements ThreadBinding {
     if (anchor && 'block' in anchor) requireValue(this.options.blockAnchors?.() === true);
     const threadId = crypto.randomUUID();
     requireValue(threadId !== this.deviceId);
-    return this.#create(body, anchor, threadId, attach, questionId, expectedFormDigest);
+    const captured = structuredClone(anchor),
+      messageId = attach?.messageId ?? crypto.randomUUID();
+    await this.#exclusive((c) =>
+      this.#open(c, body, captured, threadId, messageId, attach, questionId, expectedFormDigest),
+    );
+    return {
+      thread: { writer: this.deviceId, id: threadId },
+      message: { writer: this.deviceId, id: messageId },
+      threadRevision: '1',
+      messageRevision: '1',
+    };
   }
-  /** This device's Chat thread; a turn said on a page under a Work page names it (#7314). */
+  /** The first turn of this device's Chat thread; a turn said on a page under a Work page names it
+   * (#7314). When another tab's first turn was recorded meanwhile, this one follows it (#9350). */
   async createChat(body: string, attach?: MessageAttachments, fromPage?: FromPage) {
-    return this.#create(body, null, this.deviceId, attach, undefined, undefined, fromPage);
+    const ref = { writer: this.deviceId, id: this.deviceId },
+      messageId = attach?.messageId ?? crypto.randomUUID();
+    let revision = '1';
+    await this.#exclusive(async (c) => {
+      const stands = () =>
+        this.#views(c).some((view) => view.ref.writer === ref.writer && view.ref.id === ref.id);
+      if (!stands())
+        try {
+          await this.#open(
+            c,
+            body,
+            null,
+            ref.id,
+            messageId,
+            attach,
+            undefined,
+            undefined,
+            fromPage,
+          );
+          return;
+        } catch (error) {
+          // Refused before anything was stored: the other tab's thread has not come in here yet.
+          if (!(error instanceof OwnRecordConflict) || !(await becomes(stands))) throw error;
+        }
+      const view = this.#thread(c, ref);
+      revision = view.revision;
+      await this.#say(view, body, messageId, attach, undefined, undefined, fromPage);
+    });
+    return {
+      thread: ref,
+      message: { writer: this.deviceId, id: messageId },
+      threadRevision: revision,
+      messageRevision: '1',
+    };
   }
   /** The message record's attachment list and the verified publication records for it.
    * Preparation runs under the discussion lock, so the batch is checked against the
@@ -316,65 +371,94 @@ export class ThreadStore implements ThreadBinding {
       list: { attachments: descriptors },
     };
   }
-  async #create(
+  /** A new thread and its opening message, in one batch; runs under the discussion lock. */
+  async #open(
+    c: Connection,
     body: string,
     anchor: ThreadAnchor | null,
     threadId: string,
+    messageId: string,
     attach?: MessageAttachments,
     questionId?: string,
     expectedFormDigest?: string,
     fromPage?: FromPage,
   ) {
-    const captured = structuredClone(anchor),
-      messageId = attach?.messageId ?? crypto.randomUUID();
-    await this.#exclusive(async (c) => {
-      if (captured && 'block' in captured) requireValue(this.options.blockAnchors?.() === true);
-      const attached = await this.#attached(attach);
-      if (
-        expectedFormDigest &&
-        questionId &&
-        this.options.currentQuestionForm?.(questionId) !== expectedFormDigest
-      )
-        throw new StaleQuestionFormError();
-      requireValue(
-        !this.#views(c).some(
-          (thread) => thread.ref.writer === this.deviceId && thread.threadId === threadId,
-        ),
-      );
-      await this.#write(
-        [
-          {
-            ...this.#scope(),
-            kind: 'thread',
-            threadId,
-            revision: '1',
-            anchor: captured,
-            resolved: false,
-            deleted: false,
-          },
-          {
-            ...this.#scope(),
-            kind: 'comment',
-            ...(questionId === undefined ? {} : { questionId }),
-            messageId,
-            revision: '1',
-            thread: { writer: this.deviceId, id: threadId },
-            body,
-            sequence: '1',
-            ...attached.list,
-            ...(fromPage ? { fromPage: structuredClone(fromPage) } : {}),
-            deleted: false,
-          },
-        ],
-        attached.records,
-      );
-    });
-    return {
-      thread: { writer: this.deviceId, id: threadId },
-      message: { writer: this.deviceId, id: messageId },
-      threadRevision: '1',
-      messageRevision: '1',
-    };
+    if (anchor && 'block' in anchor) requireValue(this.options.blockAnchors?.() === true);
+    const attached = await this.#attached(attach);
+    if (
+      expectedFormDigest &&
+      questionId &&
+      this.options.currentQuestionForm?.(questionId) !== expectedFormDigest
+    )
+      throw new StaleQuestionFormError();
+    requireValue(
+      !this.#views(c).some(
+        (thread) => thread.ref.writer === this.deviceId && thread.threadId === threadId,
+      ),
+    );
+    await this.#write(
+      [
+        {
+          ...this.#scope(),
+          kind: 'thread',
+          threadId,
+          revision: '1',
+          anchor,
+          resolved: false,
+          deleted: false,
+        },
+        {
+          ...this.#scope(),
+          kind: 'comment',
+          ...(questionId === undefined ? {} : { questionId }),
+          messageId,
+          revision: '1',
+          thread: { writer: this.deviceId, id: threadId },
+          body,
+          sequence: '1',
+          ...attached.list,
+          ...(fromPage ? { fromPage: structuredClone(fromPage) } : {}),
+          deleted: false,
+        },
+      ],
+      attached.records,
+    );
+  }
+  /** One more message in a thread that stands; runs under the discussion lock. */
+  async #say(
+    view: ThreadView,
+    body: string,
+    messageId: string,
+    attach?: MessageAttachments,
+    questionId?: string,
+    expectedFormDigest?: string,
+    fromPage?: FromPage,
+  ) {
+    const attached = await this.#attached(attach);
+    if (
+      expectedFormDigest &&
+      questionId &&
+      this.options.currentQuestionForm?.(questionId) !== expectedFormDigest
+    )
+      throw new StaleQuestionFormError();
+    await this.#write(
+      [
+        {
+          ...this.#scope(),
+          kind: 'comment',
+          ...(questionId === undefined ? {} : { questionId }),
+          messageId,
+          revision: '1',
+          thread: { ...view.ref },
+          body,
+          sequence: nextSequence(view.comments),
+          ...attached.list,
+          ...(fromPage ? { fromPage: structuredClone(fromPage) } : {}),
+          deleted: false,
+        },
+      ],
+      attached.records,
+    );
   }
   async reply(
     thread: DiscussionRef,
@@ -392,31 +476,7 @@ export class ThreadStore implements ThreadBinding {
       const view = this.#thread(c, ref);
       revision = view.revision;
       requireValue(expectedRevision === undefined || revision === expectedRevision);
-      const attached = await this.#attached(attach);
-      if (
-        expectedFormDigest &&
-        questionId &&
-        this.options.currentQuestionForm?.(questionId) !== expectedFormDigest
-      )
-        throw new StaleQuestionFormError();
-      await this.#write(
-        [
-          {
-            ...this.#scope(),
-            kind: 'comment',
-            ...(questionId === undefined ? {} : { questionId }),
-            messageId,
-            revision: '1',
-            thread: ref,
-            body,
-            sequence: nextSequence(view.comments),
-            ...attached.list,
-            ...(fromPage ? { fromPage: structuredClone(fromPage) } : {}),
-            deleted: false,
-          },
-        ],
-        attached.records,
-      );
+      await this.#say(view, body, messageId, attach, questionId, expectedFormDigest, fromPage);
     });
     return {
       thread: ref,
