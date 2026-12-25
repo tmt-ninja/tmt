@@ -124,8 +124,9 @@ export function SelectionAnnotation({
       ref={element}
       className="selection-control"
       data-testid={control ? 'selection-ask' : undefined}
-      // The control never takes the pointer from the selection it annotates.
-      onPointerDown={(event) => event.preventDefault()}
+      // The control never takes the pointer from the selection it annotates. On `pointerdown` this
+      // would take the click from a finger's tap in WebKit (#9342).
+      onMouseDown={(event) => event.preventDefault()}
       style={{
         ...(position ? { left: position.left, top: position.top, bottom: position.bottom } : {}),
         visibility: position && control ? 'visible' : 'hidden',

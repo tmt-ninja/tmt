@@ -418,6 +418,40 @@ it('says which files a cut upload lost, and nothing of them once they are stored
   expect((await store().load('page'))?.size).toBe(0);
 });
 
+it('never calls a message not sent when the store refused to note that its files are stored (#9342)', async () => {
+  const marks = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (name: string) => marks.get(name) ?? null,
+    setItem: (name: string, value: string) => void marks.set(name, value),
+    removeItem: (name: string) => void marks.delete(name),
+  });
+  const kept = store();
+  let refuse = false;
+  const pending = pendingMessageStore(
+    {
+      load: (page) => kept.load(page),
+      apply: async (page, changes) => (refuse ? false : kept.apply(page, changes)),
+    },
+    'page',
+  );
+  const listed = async () => unconfirmedDrafts((await kept.load('page'))!, 'chat');
+  const key = (await pending.retain(
+    'chat',
+    edit('Our photo', { edited: true }),
+    undefined,
+    'photo',
+  ))!;
+  refuse = true;
+  expect(await pending.uploaded(key)).toBe(key);
+  pending.settle(key);
+  expect(await listed()).toEqual([{ key, text: 'Our photo', unconfirmed: true }]);
+  refuse = false;
+  await pending.clear(key);
+  expect(await listed()).toEqual([]);
+  expect(marks.size).toBe(0);
+  vi.unstubAllGlobals();
+});
+
 it('refuses a new interrupted message instead of evicting earlier unconfirmed sends', async () => {
   const pending = pendingMessageStore(store(), 'page');
   const keys: string[] = [];

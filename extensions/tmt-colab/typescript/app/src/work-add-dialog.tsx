@@ -218,7 +218,7 @@ export function AddSubpageDialog({
                     disabled={busy}
                     leading={<Plus aria-hidden="true" />}
                     onSelect={() => {}}
-                    onPointerDown={(event) => event.preventDefault()}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClickCapture={(event) => {
                       if (event.isTrusted) choose({ kind: 'create', title: typed });
                     }}
@@ -235,7 +235,7 @@ export function AddSubpageDialog({
                     leading={<FileText aria-hidden="true" />}
                     meta={pageLocation(page, offered)}
                     onSelect={() => {}}
-                    onPointerDown={(event) => event.preventDefault()}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClickCapture={(event) => {
                       if (event.isTrusted)
                         choose({ kind: 'attach', pageId: page.id, title: page.title });
