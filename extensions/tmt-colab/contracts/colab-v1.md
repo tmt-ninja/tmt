@@ -5072,7 +5072,7 @@ An answered question folds to a 32px strip showing its state, title, one-line an
 Expanding it in place shows the answer once as “Your answer”, with its existing message actions and Ask status/retry, alongside the conversation, Change answer, Follow up and Dismiss. The underlying comment retains its full content.
 An answer reads as answered once it is stored and its agents were asked. Until then the browser
 asks before the page goes. Before a Send the device notes the answer and its agents in its own
-storage; an agent leaves the note once it was asked. A page opened later on that device compares a
+storage, sealed with the key of its drafts; an agent leaves the note once it was asked. A page opened later on that device compares a
 note that is left with the Ask records: an agent without one is shown as `Not delivered` with one
 Ask again, and an Ask without a known outcome as `Delivery unconfirmed`. An answer without a note
 is never shown so. The page waits for other tabs of the browser that still send the answer, and

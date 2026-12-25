@@ -1,5 +1,8 @@
+import { decodeText, text } from '@tmt/colab-client';
 import type { PageAsk } from './ask-panel.js';
-import { deleteRecord, record } from './storage.js';
+import { draftKey } from './keyring.js';
+import { open, seal, type Sealed } from './local-seal.js';
+import { deleteRecord, record, recordKeys } from './storage.js';
 
 /**
  * Whether the agents that an answer goes to were asked about it (#9353). The comment is stored
@@ -19,13 +22,52 @@ export interface OpenHandover {
   record?: PageAsk;
 }
 
+const NOTES = 'answer-ask:';
 /** Where an answer's note is kept on this device: one for each question of a page. */
 export const noteKey = (device: string, page: string, question: string) =>
-  `answer-ask:${device}:${page}:${question}`;
-export const readNote = (key: string) => record<HandoverNote>(key).catch(() => undefined);
+  `${NOTES}${device}:${page}:${question}`;
+
+/** The answer's words are sealed with the key of this device's drafts, as those are. */
+const NOTE_BYTES = 1024 * 1024;
+const noteScope = (key: string) => ['tmt-colab-answer-ask-v1', key];
+const deviceOf = (key: string) => key.slice(NOTES.length).split(':')[0]!;
+
+/** One after another, so that the removal of a note never comes before its write. */
+let last: Promise<unknown> = Promise.resolve();
+const inTurn = <T>(work: () => Promise<T>) => {
+  const done = last.then(work);
+  last = done.catch(() => {});
+  return done;
+};
+const store = async (key: string, note: HandoverNote) =>
+  record(
+    key,
+    await seal(await draftKey(deviceOf(key)), noteScope(key), text(JSON.stringify(note))),
+  );
+
+/** Colab 0.1.0-alpha.790 kept notes unsealed: each is sealed in its place, once for a page load. */
+let sealed: Promise<void> | undefined;
+const sealOlder = () =>
+  (sealed ??= inTurn(async () => {
+    for (const name of await recordKeys(NOTES, undefined, 1024, () => {})) {
+      const kept = await record<HandoverNote | Sealed>(String(name));
+      if (kept && 'body' in kept) await store(String(name), kept);
+    }
+  }).catch(() => {}));
+
+export async function readNote(key: string): Promise<HandoverNote | undefined> {
+  await sealOlder();
+  return inTurn(async () => {
+    const kept = await record<Sealed>(key);
+    if (!kept) return undefined;
+    const bytes = await open(await draftKey(deviceOf(key)), noteScope(key), kept, NOTE_BYTES);
+    return JSON.parse(decodeText(bytes)) as HandoverNote;
+  }).catch(() => undefined);
+}
+
 /** Without agents the note goes. A device that cannot store it asks as before, and forgets. */
 export const writeNote = (key: string, note: HandoverNote) =>
-  (note.agents.length ? record(key, note) : deleteRecord(key)).catch(() => {});
+  inTurn(() => (note.agents.length ? store(key, note) : deleteRecord(key))).catch(() => {});
 
 /** What stands open for each agent of the note; an agent with an Ask that went out is absent. */
 export function openHandovers(
