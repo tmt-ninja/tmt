@@ -138,6 +138,7 @@ func (a *boardApp) offlineResumeCaptured(members []capturedMember, err *SquadErr
 	}
 	if len(rows) > 0 {
 		a.offline.dialog = &offlineDialog{rows: rows, shown: true, state: tui.NewDialogState(nil, offlineButtons(true))}
+		a.openedItself()
 	}
 }
 

@@ -17,7 +17,7 @@ Naming does not save: use `tmt this --save <name>` or `tmt run --save <agent>`.
 Normal exit keeps the binding; temporary retirement still follows unbind or
 conclusive pane loss. A failed spawn retires only the new temporary auto-name.
 An existing destination name refuses without merging identities. Ordinary named
-panes retain their conflict rules; intentional later renaming uses `tmt mv`.
+panes retain their conflict rules; intentional later renaming uses `tmt mv`, which the refusal names.
 If an identity holds the executable name, shorthand refuses: use
 `tmt run claude claude` for that identity or `tmt run <new-name> claude`.
 TMT options precede the first operand; shorthand provider arguments stay verbatim.

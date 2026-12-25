@@ -56,6 +56,7 @@ type boardApp struct {
 	groups     groupProjections
 	overview   overviewProjection
 	keyTable   bindingProjection
+	late       lateDialog
 	paintKeys  Bindings
 
 	view *boardView

@@ -33,7 +33,8 @@ def team(w):
 
 def shows(view):
     if 'Welcome' in view.text():
-        view.send('\r', 1)  # The card of the first start covers the list.
+        view.send('\r', 1)  # The card of the first start covers the list; go on when it is gone.
+        return False
     return 'alpha' in view.text()  # Its row is closed at first, so no member stands there.
 
 
