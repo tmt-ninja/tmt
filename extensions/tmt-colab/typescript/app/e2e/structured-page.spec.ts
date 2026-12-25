@@ -550,6 +550,44 @@ test('an agent edit while the person sends lands without moving the caret back',
     .toBe('Ship the whole stack. AB');
 });
 
+test('typing without a pause goes out once a second, also with keys while a change is on its way', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const host = await mountFixture(page);
+  await host.locator('[data-block-id="p"]').click();
+  await host.locator('[data-block-id="p"] [contenteditable="true"]').press('End');
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const words = ' every letter of this goes out';
+  for (const key of words) {
+    await page.keyboard.type(key);
+    await page.clock.runFor(200);
+  }
+  // Six seconds of typing; the serve takes 120 ms for each change.
+  expect(await page.evaluate(() => window.attempts.length)).toBeLessThanOrEqual(6);
+  await page.clock.runFor(1000);
+  expect(await page.evaluate(() => window.serveText('p'))).toBe(`Ship the stack.${words}`);
+});
+
+test('the last letters go out at once when the block is left', async ({ page }) => {
+  await page.clock.install();
+  const host = await mountFixture(page);
+  await host.locator('[data-block-id="p"]').click();
+  await host.locator('[data-block-id="p"] [contenteditable="true"]').press('End');
+  await page.clock.pauseAt(Date.now() + 60_000);
+  // The second letter comes while the first is on its way, the third after that.
+  await page.keyboard.type('A');
+  await page.clock.runFor(350);
+  expect(await page.evaluate(() => window.attempts.length)).toBe(1);
+  await page.keyboard.type('B');
+  await page.clock.runFor(100);
+  await page.keyboard.type('C');
+  await host.locator('[data-block-id="h"]').click();
+  expect(await page.evaluate(() => window.attempts.length)).toBe(2);
+  await page.clock.runFor(120);
+  expect(await page.evaluate(() => window.serveText('p'))).toBe('Ship the stack.ABC');
+});
+
 test('Enter splits a block at the caret and Backspace at its start joins it back', async ({
   page,
 }) => {

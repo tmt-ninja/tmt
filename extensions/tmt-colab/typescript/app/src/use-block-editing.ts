@@ -1198,7 +1198,9 @@ export function useBlockEditing(
         draw: drawOf(current),
       });
       // Typing that waited for the op in flight goes out now.
-      if (current.pending && !current.sending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+      if (!current.pending || current.sending) return;
+      clearTimeout(timer.current); // a key set it meanwhile
+      timer.current = setTimeout(flush, TEXT_FLUSH_MS);
     },
     [drawOf, flush],
   );
