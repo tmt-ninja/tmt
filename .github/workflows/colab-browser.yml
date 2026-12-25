@@ -13,6 +13,9 @@ on:
     - cron: '37 2 * * 0,2-6'
   workflow_dispatch:
     inputs:
+      tab_trial:
+        type: boolean
+        default: false
       release_cut:
         description: Exact main commit requested by the release cut
         required: false
@@ -29,7 +32,7 @@ jobs:
   changes:
     name: Select affected Colab browser checks
     # Adding the acceptance label reads the selection too, so a selected head never runs twice.
-    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
+    if: (inputs.tab_trial != true || inputs.release_cut != '' || github.event_name != 'workflow_dispatch') && github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
     concurrency:
       group: colab-browser-changes-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && '-label' || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -222,7 +225,7 @@ jobs:
 
   colab-webkit-macos:
     name: Colab WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut && (inputs.tab_trial != true || inputs.release_cut != '' || github.event_name != 'workflow_dispatch'))
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -359,7 +362,7 @@ jobs:
     name: Colab real executables (built once)
     needs: changes
     if: >-
-      !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
+      !cancelled() && (inputs.tab_trial != true || inputs.release_cut != '' || github.event_name != 'workflow_dispatch') && (!inputs.release_cut || needs.changes.result == 'success') && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
@@ -670,3 +673,42 @@ jobs:
     permissions:
       issues: write
     uses: ./.github/workflows/report-scheduled-failure.yml
+
+  tab-trial:
+    if: github.event_name == 'workflow_dispatch' && inputs.tab_trial && !inputs.release_cut
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 8 }
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Compare the same component test on main and the rebased PR
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/drop"
+          result=0
+          for revision in 24713421cbbc6b5e4d11d49acdc933e7a766fb5e 15fc111e63515f962fcad7abbd4140b808e7bbf4; do
+            git worktree add --detach "$RUNNER_TEMP/$revision" "$revision"
+            (
+              cd "$RUNNER_TEMP/$revision/typescript"
+              git rev-parse HEAD
+              pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+              pnpm --filter @tmt/colab-app exec playwright install chromium
+            )
+            export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/drop/$revision.json"
+            (
+              cd "$RUNNER_TEMP/$revision/typescript"
+              pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/document-tabs-steady.spec.ts:406 --repeat-each=20 --retries=0 --workers=2 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/drop/$revision"
+            ) || result=1
+            node -e 'const {stats:s}=require(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE); console.log(s); if (s.expected!==20 || s.skipped || s.unexpected || s.flaky) process.exit(1)' || result=1
+          done
+          exit "$result"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tab-drop-comparison
+          path: ${{ runner.temp }}/drop
+          retention-days: 2
