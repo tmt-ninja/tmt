@@ -1,5 +1,5 @@
 import { CornerDownRight, ExternalLink, FileText } from 'lucide-react';
-import { useContext, useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { use, useContext, useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { BrowserChip } from '@tmt/browser-ui/react';
 import '@tmt/browser-ui/chips-action.css';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
@@ -160,16 +160,17 @@ function useCitedPages(value: string, scope?: ReplyPageScope) {
 }
 
 export function useBlockReferenceText(value: string) {
-  const scope = useContext(ReplyBlockReferenceContext);
+  const cites = value.length <= MAX_SOURCE && /colab:\/\/(?:block|page)\/|https?:\/\//u.test(value);
+  // The page's blocks change with each edit in it. Only a message that cites something hears of
+  // them, so a change of the page does not draw every message of a Chat (#9243).
+  const scope = cites ? use(ReplyBlockReferenceContext) : undefined;
   useCitedTopicPages(value, scope);
-  const pageScope = useContext(ReplyPageReferenceContext);
+  const pageScope = cites ? use(ReplyPageReferenceContext) : undefined;
   useCitedPages(value, pageScope);
   const outside = useContext(OutsideLinkContext);
   const projected = useMemo(
     () =>
-      (scope || pageScope) &&
-      value.length <= MAX_SOURCE &&
-      /colab:\/\/(?:block|page)\/|https?:\/\//u.test(value)
+      scope || pageScope
         ? projectReplyBlockReferences(
             parseMarkdown(value, location.origin, outside ? { outsideLinks: true } : undefined),
             scope,

@@ -64,6 +64,15 @@ async function countDraws(page: Page) {
             seen.set(block.id, props);
           }
         }
+        // A message of Chat, known by what its turn is given.
+        const message = props?.['data-testid'] === 'comment-entry' && props['data-message-id'];
+        if (fiber.tag === 0 && props && typeof message === 'string') {
+          there.add(message);
+          if (seen.get(message) !== props) {
+            (log.draws[message] ??= []).push([]);
+            seen.set(message, props);
+          }
+        }
         if (fiber.sibling) stack.push(fiber.sibling);
         if (fiber.child) stack.push(fiber.child);
       }
@@ -303,5 +312,32 @@ test('typing in a block, and an agent writing in one, draw that block alone', as
       }),
     ).toEqual({ typed: false, written: true, others: [] });
     await expect(message).toHaveText('A question about the page');
+
+    // Chat's messages stay as they are when an agent changes the page: each read the list of the
+    // page's blocks, for the names of the blocks it cites, also when it cites none.
+    const said = page.getByTestId('chat-panel').getByTestId('comment-entry');
+    for (const words of ['A question about the page', `See colab://block/${pageId}/${written}`]) {
+      await message.fill(words);
+      const before = await said.count();
+      await expect(async () => {
+        if ((await message.textContent()) !== '') await message.press('Enter');
+        await expect(said).toHaveCount(before + 1, { timeout: 1000 });
+      }).toPass({ timeout: 30_000 });
+      await expect(message).toHaveText('');
+    }
+    await expect(said.nth(1).locator('[data-block-reference]')).toContainText('Written while');
+    await settled(page);
+    const ids = await said.evaluateAll((turns) =>
+      turns.map((turn) => (turn as HTMLElement).dataset.messageId!),
+    );
+    await page.evaluate(() => {
+      (window as unknown as { blockDraws: { draws: Draws } }).blockDraws.draws = {};
+    });
+    await colab('block', 'text', pageId, written, '--find', 'Written', '--replace', 'Changed');
+    // The one that cites the block shows its new name.
+    await expect(said.nth(1).locator('[data-block-reference]')).toContainText('Changed while');
+    const now = await settled(page);
+    expect(!!now[ids[0]!], 'the message that cites nothing is drawn').toBe(false);
+    expect(!!now[ids[1]!], 'the message that cites the block is drawn').toBe(true);
   });
 });

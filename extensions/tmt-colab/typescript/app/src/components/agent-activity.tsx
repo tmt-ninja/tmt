@@ -1,8 +1,8 @@
 import { BusyMark } from '@tmt/browser-ui/react';
 import { BrowserChatTyping } from '@tmt/browser-ui/chat';
 import { CircleDashed } from 'lucide-react';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { activityAt, type ActivityObservation } from '../agent-activity.js';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { activityAt, type ActivityAgent, type ActivityObservation } from '../agent-activity.js';
 import type { PageAsk } from '../ask-panel.js';
 import {
   clock,
@@ -23,6 +23,10 @@ const ActivityPresentation = createContext<{
 }>({
   now: 0,
 });
+
+/** The states without the clock beside them: each message of a Chat reads them, and only a new
+ * state draws it again (#9243). */
+const MessageStatesContext = createContext<MessageStates | undefined>(undefined);
 
 type Presentation = { observation?: ActivityObservation; messages?: MessageStates; now: number };
 
@@ -127,8 +131,10 @@ export function ChatAgentPlaceholder({
 
 /** Core's state of each sent message, as the observer last read it; none outside the provider. */
 export function useMessageStates(): MessageStates | undefined {
-  return useContext(ActivityPresentation).messages;
+  return useContext(MessageStatesContext);
 }
+
+const NO_AGENTS: readonly ActivityAgent[] = [];
 
 /** One page clock paints elapsed time and the countdowns; network reads belong only to the Ask
  * observer. `messages` is Core's state of each sent message, as the observer last read it. */
@@ -167,14 +173,23 @@ export function AgentActivityProvider({
     update();
     return () => clearTimeout(timer);
   }, [observation, messages, visible]);
-  const current = visible ? observation : observation && { ...observation, active: false };
+  const current = useMemo(
+    () => (visible ? observation : observation && { ...observation, active: false }),
+    [visible, observation],
+  );
+  const presentation = useMemo(
+    () => ({ observation: current, messages, now }),
+    [current, messages, now],
+  );
   const agents =
     current?.active && now - current.receivedAt < 2 * current.intervalMs
-      ? (current.agents ?? [])
-      : [];
+      ? (current.agents ?? NO_AGENTS)
+      : NO_AGENTS;
   return (
-    <ActivityPresentation value={{ observation: current, messages, now }}>
-      <AgentChipActivity value={agents}>{children}</AgentChipActivity>
+    <ActivityPresentation value={presentation}>
+      <MessageStatesContext value={messages}>
+        <AgentChipActivity value={agents}>{children}</AgentChipActivity>
+      </MessageStatesContext>
     </ActivityPresentation>
   );
 }
