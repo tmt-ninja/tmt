@@ -29,6 +29,8 @@ type Access struct {
 var (
 	// ErrAccess reports that Cloudflare Access did not let this computer in.
 	ErrAccess = errors.New("Cloudflare Access did not let this computer in")
+	// errSentOn is the ErrAccess that only the team's own application gives.
+	errSentOn = fmt.Errorf("%w: it asks for a sign-in", ErrAccess)
 	// ErrOpen reports a service that a stranger reaches.
 	ErrOpen = errors.New("a request without a sign-in reached the Worker")
 	// ErrNoSocket reports an Access that lets requests in, but no live connection.
@@ -46,19 +48,22 @@ func (a *Access) sign(h http.Header) {
 	}
 }
 
-// answered reports a refusal by Access itself: a way to its sign-in, or a plain no.
-func (a *Access) answered(reply *http.Response) bool {
+// answered returns the refusal by Access: a way to its sign-in, or a plain no,
+// which something else before the Worker can give as well.
+func (a *Access) answered(reply *http.Response) error {
 	if a == nil {
-		return false
+		return nil
 	}
 	switch reply.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return true
+		return ErrAccess
 	case http.StatusFound:
 		to, err := url.Parse(reply.Header.Get("Location"))
-		return err == nil && to.Scheme == "https" && to.Host == a.Team
+		if err == nil && to.Scheme == "https" && to.Host == a.Team {
+			return errSentOn
+		}
 	}
-	return false
+	return nil
 }
 
 // knock asks for the service's front page, and returns the code of our Worker, or
@@ -81,18 +86,19 @@ func (w Workspace) knock(ctx context.Context, header func(http.Header)) (string,
 	if err == nil && json.Unmarshal(raw, &told) == nil && told.Code != "" {
 		return told.Code, nil
 	}
-	if w.Access.answered(reply) {
-		return "", ErrAccess
+	if err := w.Access.answered(reply); err != nil {
+		return "", err
 	}
 	return "", fmt.Errorf("%w: status %d", ErrUnreachable, reply.StatusCode)
 }
 
 // Fenced reports whether Access turns strangers away before our Worker: one with
-// nothing, one with a wrong secret, and one who asks for a live connection.
+// nothing, one with a wrong secret, and one who asks for a live connection. The
+// first has to be sent to the team's sign-in: a plain no is not proof of Access.
 func (w Workspace) Fenced(ctx context.Context) error {
 	wrong := *w.Access
 	wrong.Secret = NewKey()
-	for _, header := range []func(http.Header){
+	for i, header := range []func(http.Header){
 		(*Access)(nil).sign,
 		wrong.sign,
 		func(h http.Header) {
@@ -109,6 +115,9 @@ func (w Workspace) Fenced(ctx context.Context) error {
 		}
 		if !errors.Is(err, ErrAccess) {
 			return err
+		}
+		if i == 0 && !errors.Is(err, errSentOn) {
+			return fmt.Errorf("%w: a stranger is refused, but not sent to the sign-in of %s", ErrUnreachable, w.Access.Team)
 		}
 	}
 	return nil

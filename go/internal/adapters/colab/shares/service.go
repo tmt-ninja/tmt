@@ -101,8 +101,8 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 	if reply.StatusCode/100 != 2 {
 		var refusal struct{ Code string }
 		if json.Unmarshal(data, &refusal) != nil || refusal.Code == "" {
-			if w.Access.answered(reply) {
-				return nil, fmt.Errorf("%w: %w", ErrUnreachable, ErrAccess)
+			if err := w.Access.answered(reply); err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
 			}
 			// Something else has the port.
 			return nil, fmt.Errorf("%w: status %d", ErrUnreachable, reply.StatusCode)

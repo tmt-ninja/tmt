@@ -68,6 +68,20 @@ func TestAnAddressCountsAsClosedOnlyWhenAccessAnswersStrangers(t *testing.T) {
 			t.Errorf("%s: enters: %v", name, err)
 		}
 	}
+	// A plain no, or another team's sign-in, is not proof of this Access.
+	for _, to := range []string{"", "https://other.cloudflareaccess.com/login"} {
+		w := served(t, func(w http.ResponseWriter, _ *http.Request) {
+			if w.Header().Set("Location", to); to == "" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusFound)
+		})
+		w.Access = &Access{Team: "team.cloudflareaccess.com"}
+		if err := w.Fenced(t.Context()); !errors.Is(err, ErrUnreachable) {
+			t.Errorf("%q: %v", to, err)
+		}
+	}
 	// Something else, or nothing, proves neither.
 	w := served(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
 	w.Access = &Access{Team: "team.cloudflareaccess.com"}
