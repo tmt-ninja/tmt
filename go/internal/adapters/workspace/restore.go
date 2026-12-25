@@ -119,6 +119,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 			return LayoutRestoreResult{}, ErrRestoreMembersUnknown
 		}
 		revival = prepareRevival(snapshot, records, executable, "tmux")
+		startFailedAgain(ctx, revival, records, executable)
 		skipRunningMembers(ctx, revival, records, running)
 		holdMembers(revival, r.Held)
 		holdCommands(revival, r.Refuse)
@@ -559,6 +560,10 @@ type preparedRevival struct {
 	saved    SnapshotPane
 	argv     []string
 	floating bool
+	// stale says that the last start failed; again, that it is over and the
+	// member starts once more. agent is the one recorded then.
+	stale, again bool
+	agent        *core.ProcessIncarnation
 }
 
 func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable, destination string) []preparedRevival {
@@ -603,6 +608,7 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable, dest
 			row.needsYou("no remembered conversation; " + command)
 			row.RestoreOmission.retry = &command
 		case plan.Action == "stale_requires_retry":
+			row.stale = true
 			row.needsYou("its last start failed; " + row.resumeCommand(""))
 		}
 		rows = append(rows, row)
@@ -876,6 +882,10 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 		if unread != nil || names[id] != string(core.NormalizeName(row.Name)) {
 			// resume starts by name, so the name must still be this member's.
 			row.needsYou("its name changed or could not be checked just now; run the restore again")
+			return target, false
+		}
+		if row.again && !stillOver(ctx, root, id, row.agent) {
+			row.needsYou("its last start failed, and another one may be under way; check tmt ls, then " + row.retry(""))
 			return target, false
 		}
 		attempted[id] = true
