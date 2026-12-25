@@ -86,17 +86,13 @@ func (s Source) Members() []SourceMember {
 }
 
 // Without leaves out members that another snapshot opens. Their panes stay as
-// plain shells where the layout is kept, and are not opened otherwise.
-func (s Source) Without(claimed map[string]bool, keepLayout bool) Source {
-	var panes []SnapshotPane
-	for _, pane := range s.Document.Snapshot.Panes {
-		if pane.Identity != nil && pane.Command == nil && claimed[pane.Identity.ID] {
-			if !keepLayout {
-				continue
-			}
+// plain shells in a layout, and get no tab of their own.
+func (s Source) Without(claimed map[string]bool) Source {
+	panes := slices.Clone(s.Document.Snapshot.Panes)
+	for i := range panes {
+		if pane := &panes[i]; pane.Identity != nil && pane.Command == nil && claimed[pane.Identity.ID] {
 			pane.Identity, pane.LeftBy = nil, pane.Identity.ID
 		}
-		panes = append(panes, pane)
 	}
 	s.Document.Snapshot.Panes = panes
 	if s.builtin != nil {

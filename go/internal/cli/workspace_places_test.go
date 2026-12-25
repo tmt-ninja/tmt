@@ -66,7 +66,7 @@ func TestARestoreIntoOneHostLeavesNoEmptyPanes(t *testing.T) {
 	t.Setenv("PATH", bin)
 	socket := filepath.Join(t.TempDir(), "socket") // No server runs there.
 	part := func(source workspace.Source) restorePart {
-		return restorePart{source: source, elsewhere: source, members: source.Members()}
+		return restorePart{source: source, members: source.Members()}
 	}
 	tmux := func(windows ...string) restorePart { return part(savedPlaces("tmux", socket, "rex", windows...)) }
 	rex := func(windows ...string) restorePart {
@@ -82,11 +82,11 @@ func TestARestoreIntoOneHostLeavesNoEmptyPanes(t *testing.T) {
 	}{
 		{
 			"the way back to tmux", everybody{parts: []restorePart{rex("a", "b", "c", "=%4", "."), tmux("-a+-b", "-c+e", ".")}}, "tmux",
-			"a@rex/rex+b@rex/rex c@rex/rex+e@tmux/tmux .", ".",
+			"a@rex/rex+b@rex/rex c@rex/rex+e@tmux/tmux .", "-a -b -c .",
 		},
 		{
 			"everybody had left tmux", everybody{parts: []restorePart{rex("a", "new")}, left: []restorePart{tmux("-a+.")}}, "tmux",
-			"a@rex/rex+.", "new@rex/rex",
+			"a@rex/rex+.", "-a new@rex/rex",
 		},
 		{
 			"a smaller snapshot that nobody agreed to", everybody{parts: []restorePart{rex("a", "b")}, left: []restorePart{smaller}}, "tmux",
@@ -109,7 +109,7 @@ func TestARestoreIntoOneHostLeavesNoEmptyPanes(t *testing.T) {
 			for _, part := range found.parts {
 				if part.source.Host == "tmux" {
 					opens = placesOf(part.source)
-				} else if tabs = placesOf(part.elsewhere); len(part.members) != len(part.elsewhere.Members()) {
+				} else if tabs = placesOf(part.source); len(part.members) != len(part.source.Members()) {
 					t.Errorf("the members %v are not those of the tabs %q", part.members, tabs)
 				}
 			}

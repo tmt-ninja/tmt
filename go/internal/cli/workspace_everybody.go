@@ -32,9 +32,6 @@ const askedServerAge = 7 * 24 * time.Hour
 type restorePart struct {
 	source  workspace.Source
 	members []workspace.SourceMember
-	// elsewhere is the same snapshot for another host, where the pane of a
-	// member that a newer snapshot opens would only be an empty tab.
-	elsewhere workspace.Source
 	// note is who else the store knows; the first part of a store carries it.
 	note workspace.StoreNote
 	// failure is why this part cannot open; it never stops the others.
@@ -180,9 +177,7 @@ func (e *everybody) withRest(root home.Root) {
 			at, listed := part.note.Seen[member.ID]
 			moved[member.ID] = listed && at < seen[member.ID]
 		}
-		part.source = part.source.Without(moved, part.source.Host == "tmux")
-		part.elsewhere = part.source.Without(claimed, false)
-		part.source = part.source.Without(claimed, part.source.Host == "tmux")
+		part.source = part.source.Without(moved).Without(claimed)
 		if part.members = part.source.Members(); len(part.members) == 0 {
 			found.noAgents = found.noAgents || saved == 0
 			found.left = append(found.left, part)
@@ -795,9 +790,7 @@ func (app application) restorePart(ctx context.Context, root home.Root, inv invo
 	}
 	source, host := part.source, templateHost{name: part.source.Host, socket: part.source.Socket, root: root}
 	if target != nil {
-		if host = *target; host.name != source.Host {
-			source = part.elsewhere
-		}
+		host = *target
 	} else if source.Host != "tmux" && source.Host != "pty" {
 		hosts, _, unusable, failure := app.restoreHosts(ctx, root)
 		if failure != nil {
@@ -922,7 +915,7 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 	chosen := inv.selector() != "" || inv.has("expect")
 	var found everybody
 	one := func(source workspace.Source) everybody {
-		return everybody{parts: []restorePart{{source: source, elsewhere: source, members: source.Members()}}}
+		return everybody{parts: []restorePart{{source: source, members: source.Members()}}}
 	}
 	switch {
 	case chosen && interactive:

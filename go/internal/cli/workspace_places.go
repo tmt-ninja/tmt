@@ -23,7 +23,7 @@ func (e *everybody) arrange(ctx context.Context, target *templateHost) {
 		}
 		for i := range e.parts {
 			if part := &e.parts[i]; part.source.Host != target.name {
-				part.elsewhere = part.elsewhere.WithoutPlainOf(own)
+				part.source = part.source.WithoutPlainOf(own)
 			}
 		}
 	}
@@ -73,7 +73,7 @@ func (e *everybody) takeBack(ctx context.Context, target templateHost) {
 			}
 		}
 		own.source = own.source.TakeBack(part.source, back)
-		part.source, part.elsewhere = part.source.Without(back, false), part.elsewhere.Without(back, false)
+		part.source = part.source.Without(back)
 		part.members = part.source.Members()
 	}
 	if own.members = own.source.Members(); len(own.members) == 0 {
