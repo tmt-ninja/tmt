@@ -43,9 +43,9 @@ const hostWanted = "It is a new name below a domain that you have at Cloudflare,
 // before it leads anywhere.
 const byHand = `Make these by hand once, in Cloudflare's dashboard and in this order. TMT changes no domain, no DNS record and no rule.
 1. Zero Trust, Access controls, Service credentials: two service tokens, one for this computer and one for agents.
-2. Zero Trust, Access controls, Applications: a self-hosted application for exactly %[1]s, not for a Worker, which would stop every live connection. Session Duration: 24 hours or less. Cookies: HttpOnly on, SameSite Lax. Managed OAuth stays off. Its policies: one that allows your email address alone, and one with the action Service Auth for those two tokens alone. Change no rule for the whole domain.
+2. Zero Trust, Access controls, Applications: a self-hosted application for exactly %[1]s, not for a Worker, which would stop every live connection. Session Duration: 24 hours or less. Cookies: HttpOnly on, SameSite Lax. Managed OAuth and 401 Response for Service Auth policies stay off. Its policies: one that allows your email address alone, and one with the action Service Auth for those two tokens alone. Change no rule for the whole domain.
 3. Workers & Pages: an empty Worker with the name %[2]s. Under its Domains & Routes turn off workers.dev and the preview addresses, and add the custom domain %[1]s.
-4. Manage Account, Account API tokens: a token with the role Workers Editor for %[2]s alone, and nothing for the domain. An account-wide one could move every name of your domains.
+4. Manage account, Account API tokens: a token with the scope Specified Workers, there %[2]s alone, with Editor, and nothing else. An account-wide one could move every name of your domains.
 Give this terminal the token without showing it: read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
 Then the account's ID: export CLOUDFLARE_ACCOUNT_ID=ID
 Then run the command again.`
