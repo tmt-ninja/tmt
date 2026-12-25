@@ -21,6 +21,7 @@ import {
 } from './design-system.js';
 import { whenIdle } from './when-idle.js';
 import { mountRenderer, sourceFrameKey } from './renderer.js';
+import { leftPages } from './left-pages.js';
 import type {
   AnchorCheck,
   OutlineSnapshot,
@@ -65,10 +66,6 @@ export interface RendererLayers {
 }
 
 const NO_PLACES: ReadonlyMap<string, SelectionRect> = new Map();
-
-/** How high the frame of each page this window showed was. The page opened again starts at that
- * height, so the place it was left at is there before its frame has measured itself (#9038). */
-const frameHeights = new Map<string, number>();
 
 /**
  * The page's frame: mounts the renderer for the page and layout, tears it down and mounts it again
@@ -210,9 +207,11 @@ export function usePageRenderer({
 
   const { onSlots, onQuestions, onReadings, onEditLocks } = layers;
   // The window is placed right after this commit, before the effect below has put in the frame.
+  const startHeight = useRef<number>(undefined);
   useLayoutEffect(() => {
-    const height = frameHeights.get(snapshot.id);
-    if (height) host.current?.style.setProperty('min-height', `${height}px`);
+    startHeight.current = leftPages.take(snapshot.id, 'frameHeight');
+    if (startHeight.current)
+      host.current?.style.setProperty('min-height', `${startHeight.current}px`);
   }, [host, snapshot.id]);
   useEffect(() => {
     const controller = new AbortController();
@@ -239,7 +238,7 @@ export function usePageRenderer({
     frameSource.current = latestSource.current;
     void mountRenderer(host.current!, latestSource.current, {
       signal: controller.signal,
-      startHeight: frameHeights.get(snapshot.id),
+      startHeight: startHeight.current,
       layout: view.layout,
       sheet: !framedLayout(view.layout),
       onAnchorPlaces: setAnchorPlaces,
@@ -318,7 +317,7 @@ export function usePageRenderer({
       // Retire messages before replacing the frame, retaining its layout and the
       // parent's frozen selection. Unmount removes the host itself.
       const height = Number.parseFloat(box?.querySelector('iframe')?.style.height ?? '');
-      if (height) frameHeights.set(snapshot.id, height);
+      if (height) leftPages.note(snapshot.id, { frameHeight: height });
       renderer.current?.release();
       resetPageLinks();
       controller.abort();
@@ -347,6 +346,7 @@ export function usePageRenderer({
   ]);
   // The frame holds the height itself from here on.
   useEffect(() => {
+    startHeight.current = undefined;
     host.current?.style.removeProperty('min-height');
   }, [host, snapshot.id]);
 

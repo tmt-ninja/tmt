@@ -22,6 +22,7 @@ import { StructuredPage } from './structured-page.js';
 import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
 import { heldText, useBlockEditing } from './use-block-editing.js';
+import { LeftBlocks } from './left-blocks.js';
 import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
@@ -302,6 +303,23 @@ export function LiveStructuredPage({
         : undefined,
     [pageFiles],
   );
+  const blockEditing = useBlockEditing(
+    records,
+    send,
+    seq,
+    files,
+    agents,
+    mentionPages,
+    recovery,
+    binding?.blocksOver?.bind(binding),
+    !write && held,
+    !editable,
+    canComment,
+    onCopyBlockLink,
+    binding?.texts,
+    !!earlier,
+    guest,
+  );
   const {
     tree,
     drafts,
@@ -370,23 +388,7 @@ export function LiveStructuredPage({
     mention,
     pickMention,
     hoverMention,
-  } = useBlockEditing(
-    records,
-    send,
-    seq,
-    files,
-    agents,
-    mentionPages,
-    recovery,
-    binding?.blocksOver?.bind(binding),
-    !write && held,
-    !editable,
-    canComment,
-    onCopyBlockLink,
-    binding?.texts,
-    !!earlier,
-    guest,
-  );
+  } = blockEditing;
   settled.current = settle;
   /** The question about leaving while it is open: whoever wants to leave meanwhile shares its answer. */
   const staying = useRef<Promise<boolean> | undefined>(undefined);
@@ -629,6 +631,7 @@ export function LiveStructuredPage({
     <>
       <ReadFacts annotatable={canComment} listed={listed} />
       {page}
+      <LeftBlocks pageId={pageId} blocks={blockEditing} editable={editable} locked={lockedBlocks} />
       {earlier && earlierBlock && (
         <EarlierTextDialog block={earlierBlock} source={earlier} onClose={closeEarlier} />
       )}

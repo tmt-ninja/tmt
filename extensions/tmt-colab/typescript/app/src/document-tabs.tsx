@@ -25,6 +25,7 @@ import {
 import { pageTitle } from './page-index.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { pageLinkKey } from './page-link.js';
+import { leftPages } from './left-pages.js';
 import { openSearch, pageSearch } from './reading-link.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { text } from './strings.js';
@@ -71,24 +72,32 @@ export function useDocumentTabs(
   // A link to a passage opens its tab there, the first time the reader looks at it. The address
   // holds pages only, so a reload before that opens the page at its top.
   const places = useRef(new Map<string, PageHint>());
-  // How far down the reader left each page of this window. Its tab goes back there; a link to the
-  // page starts at the top, and Back and Forward keep their own places (#9038).
-  const depths = useRef(new Map<string, number>());
-  const returning = useRef<{ id: string; depth: number }>(undefined);
+  // A page's tab goes back to how far down the reader left it; a link to the page starts at the
+  // top, and Back and Forward keep their own places (#9038).
   useEffect(() => {
     const ends = [
-      router.subscribe('onBeforeLoad', ({ fromLocation, pathChanged }) => {
-        const id = pathChanged && openPageId(fromLocation?.pathname);
-        if (id) depths.current.set(id, window.scrollY);
+      router.subscribe('onBeforeLoad', ({ fromLocation, toLocation, pathChanged }) => {
+        if (!pathChanged) return;
+        const id = openPageId(fromLocation?.pathname);
+        if (id) leftPages.note(id, { depth: window.scrollY });
+        leftPages.shown(openPageId(toLocation.pathname));
       }),
       // The router has placed the new page by now, in this same task.
       router.subscribe('onRendered', ({ toLocation }) => {
-        const to = returning.current;
-        returning.current = undefined;
-        if (to && to.id === openPageId(toLocation.pathname)) window.scrollTo(0, to.depth);
+        const id = openPageId(toLocation.pathname);
+        const depth = id ? leftPages.take(id, 'depth') : undefined;
+        if (depth !== undefined) window.scrollTo(0, depth);
       }),
     ];
-    return () => ends.forEach((end) => end());
+    const focused = ({ target }: FocusEvent) => {
+      if (target instanceof Element && !target.closest('.tmt-ui-document-tabs'))
+        leftPages.elsewhere();
+    };
+    document.addEventListener('focusin', focused);
+    return () => {
+      ends.forEach((end) => end());
+      document.removeEventListener('focusin', focused);
+    };
   }, [router]);
   const [names, setNames] = useState<ReadonlyMap<string, { title: string; icon?: string }>>(
     new Map(),
@@ -127,7 +136,7 @@ export function useDocumentTabs(
       resetScroll: false,
     });
   }, [named, pathname, search, router]);
-  return useMemo(() => {
+  const tabs = useMemo((): DocumentTabs | undefined => {
     if (current === undefined) return undefined;
     const { ids, place = undefined } = current
       ? { ids: documentIds(search, current) }
@@ -136,8 +145,6 @@ export function useDocumentTabs(
       current ? tabValue(next, current) : listTabValue(next, place);
     // Changing the set is not a visit: Back leaves the page rather than undoing it.
     const keep = (next: readonly string[]) => {
-      // A closed tab that is opened again starts at the top.
-      for (const id of next) if (!ids.includes(id)) depths.current.delete(id);
       void router.navigate({
         ...(current
           ? {
@@ -153,11 +160,10 @@ export function useDocumentTabs(
       });
     };
     const show = (id: string, next: readonly string[]) => {
-      const depth = ids.includes(id) ? depths.current.get(id) : undefined;
       const hint = places.current.get(id);
       places.current.delete(id);
       // A passage the tab was opened for wins over where the page stood.
-      returning.current = hint || depth === undefined ? undefined : { id, depth };
+      leftPages.opening(id, !hint && ids.includes(id));
       return router.navigate({
         to: '/pages/$pageId',
         params: { pageId: id },
@@ -233,6 +239,11 @@ export function useDocumentTabs(
       },
     };
   }, [current, left, pathname, search, pages, router, names, name, opening]);
+  // What a page was left with goes with its tab.
+  useEffect(() => {
+    if (tabs) leftPages.open(tabs.tabs.map((tab) => tab.id));
+  }, [tabs]);
+  return tabs;
 }
 export const DocumentTabsContext = createContext<DocumentTabs | undefined>(undefined);
 

@@ -2420,6 +2420,8 @@ function OpenPage({
     if (
       panel !== 'comments' ||
       discussionPending ||
+      // Absent rather than empty: a page on its way in has not read its threads yet (#9145).
+      !view.threads ||
       changingStatus ||
       annotation ||
       handoffSelected
@@ -2437,6 +2439,7 @@ function OpenPage({
     handoffSelected,
     activeThread,
     listed,
+    view.threads,
     setActiveThread,
   ]);
   const position =
@@ -4636,6 +4639,7 @@ function OpenPage({
                         annotations: blockAnchors,
                         diagramTell,
                         imageSource,
+                        locksRead: !!view.editLocks,
                         pageViewSource,
                         questionPage: {
                           title: view.title || snapshot.title,
