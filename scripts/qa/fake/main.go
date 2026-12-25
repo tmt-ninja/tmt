@@ -1,5 +1,5 @@
 // Command fake stands in for a provider in a private QA world. Installed as
-// "claude" or "codex" it reports its session through the real TMT hooks and
+// "claude", "codex", "agy" or "pi" it reports its session through the real TMT hooks and
 // answers each line; under any other name it only records its input.
 //
 // Its records are the truth that a case compares with, never the screen:
@@ -53,6 +53,11 @@ func (a *agent) hook(event string, more map[string]any) {
 	for key, value := range more {
 		body[key] = value
 	}
+	if a.name == "agy" || a.name == "pi" {
+		if body = a.own(event, body); body == nil {
+			return
+		}
+	}
 	in, _ := json.Marshal(body)
 	hook := exec.Command("tmt", "__hook", a.name)
 	hook.Stdin = bytes.NewReader(in)
@@ -63,6 +68,34 @@ func (a *agent) hook(event string, more map[string]any) {
 		row["error"] = err.Error()
 	}
 	a.record("hooks.jsonl", row)
+}
+
+// own says the same in the words of agy (its hooks.md) and of the bridge that TMT gives to Pi.
+func (a *agent) own(event string, said map[string]any) map[string]any {
+	if a.name == "pi" {
+		body := map[string]any{"session_id": a.session, "session_file": a.transcript, "model": "fake", "idle": event != "UserPromptSubmit"}
+		switch event {
+		case "SessionStart":
+			body["event"], body["reason"], body["startup_ready"] = "session_start", said["source"], said["source"] == "startup"
+		case "UserPromptSubmit":
+			body["event"], body["prompt"] = "before_agent_start", said["prompt"]
+		case "Stop":
+			body["event"], body["aborted"], body["final_text"] = "agent_settled", false, said["last_assistant_message"]
+		case "SessionEnd":
+			body["event"] = "session_shutdown"
+		}
+		return body
+	}
+	body := map[string]any{"conversationId": a.session, "transcriptPath": a.transcript, "modelName": "fake", "hookEventName": event}
+	switch event {
+	case "UserPromptSubmit":
+		body["hookEventName"], body["invocationNum"], body["initialNumSteps"], body["lastUserInput"] = "PreInvocation", 0, a.turn, said["prompt"]
+	case "Stop":
+		body["executionNum"], body["terminationReason"], body["fullyIdle"], body["finalModelOutput"] = 1, "NO_TOOL_CALL", true, said["last_assistant_message"]
+	case "SessionEnd":
+		return nil // agy has no such event.
+	}
+	return body
 }
 
 func (a *agent) record(file string, row map[string]any) {
@@ -84,10 +117,10 @@ func stty(args ...string) string {
 
 func main() {
 	a := &agent{name: filepath.Base(os.Args[0]), home: os.Getenv("HOME")}
-	a.provider = a.name == "claude" || a.name == "codex"
+	a.provider = a.name == "claude" || a.name == "codex" || a.name == "agy" || a.name == "pi"
 	args := os.Args[1:]
 	if a.provider && len(args) > 0 && (args[0] == "--version" || args[0] == "-V") {
-		fmt.Println(map[string]string{"claude": "2.1.0 (Claude Code)", "codex": "codex-cli 0.150.0"}[a.name])
+		fmt.Println(map[string]string{"claude": "2.1.0 (Claude Code)", "codex": "codex-cli 0.150.0", "agy": "1.6.4", "pi": "1.10.0"}[a.name])
 		return
 	}
 	fault, _ := os.ReadFile(filepath.Join(a.home, "fault")) // A deliberate mistake that a case has to catch.
@@ -101,7 +134,7 @@ func main() {
 		switch {
 		case resume && uuid.MatchString(arg) && a.fault != "forgets":
 			a.session, source, resume = arg, "resume", false
-		case arg == "--resume" || arg == "resume":
+		case arg == "--resume" || arg == "resume" || arg == "--conversation" || arg == "--session":
 			resume = true
 		case arg == "--session-id" && i+1 < len(args):
 			a.session = args[i+1]
@@ -120,7 +153,10 @@ func main() {
 		if a.name == "codex" {
 			dir = filepath.Join(a.home, ".codex/sessions/2026/01/01")
 			a.transcript = filepath.Join(dir, "rollout-2026-01-01T00-00-00-"+a.session+".jsonl")
-		} else {
+		} else if a.name == "pi" {
+			dir = filepath.Join(a.home, ".pi/agent/sessions", notInAName.ReplaceAllString(a.cwd, "-"))
+			a.transcript = filepath.Join(dir, "2026-01-01T00-00-00_"+a.session+".jsonl")
+		} else if a.name == "claude" {
 			os.Setenv("CLAUDECODE", "1")
 			os.Setenv("CLAUDE_CODE_SESSION_ID", a.session)
 			os.Setenv("CLAUDE_PID", pid)
@@ -131,7 +167,11 @@ func main() {
 		}
 		os.MkdirAll(dir, 0o700)
 		if f, err := os.OpenFile(a.transcript, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-			fmt.Fprintf(f, "{\"type\":\"user\",\"sessionId\":%q}\n", a.session)
+			if a.name == "pi" {
+				fmt.Fprintf(f, "{\"type\":\"session\",\"id\":%q}\n", a.session)
+			} else {
+				fmt.Fprintf(f, "{\"type\":\"user\",\"sessionId\":%q}\n", a.session)
+			}
 			f.Close()
 		}
 	}

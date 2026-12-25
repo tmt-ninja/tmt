@@ -1,0 +1,158 @@
+{
+  "id": "QA-199",
+  "title": "A member does the same in every host and with every provider",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9264,
+    8731
+  ],
+  "start": [
+    "No member yet. For Rex and Herdr a private server of the case."
+  ],
+  "steps": [
+    "Start a member with an option of its provider: `tmt run --save worker PROVIDER OPTION`.",
+    "Send it a message. Ask it a question, and let it answer.",
+    "`tmt stop worker`, then `tmt resume worker` in the same place.",
+    "`tmt restart worker`.",
+    "Everything ends, as at a restart of the computer. `tmt workspace restore --host HOST` with the same host."
+  ],
+  "expect": [
+    "After each step the member runs once, in its host, with its conversation and the option it was started with.",
+    "A message arrives once after each step. The answer reaches the sender.",
+    "`tmt stop` ends the agent and keeps its conversation."
+  ],
+  "symptom": [
+    "A step works in tmux and not in another host, and nobody knows it."
+  ],
+  "control": "The same steps in tmux, with the same provider.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.959 (2ab3b22587) for the restore in Rex and in Herdr: \"No workspace has been saved yet\""
+    ],
+    "passes_on": [],
+    "by": "qa-claude, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "also": "For the variants with Rex: Rex, and QA_CLI, the folder of an unpacked tmt-cli archive"
+  },
+  "limit_seconds": 200,
+  "run": "hosts_providers.py",
+  "variants": [
+    {
+      "name": "claude-tmux",
+      "what": "Claude in tmux",
+      "runs": 1
+    },
+    {
+      "name": "claude-built-in",
+      "what": "Claude in the built-in terminal",
+      "runs": 1
+    },
+    {
+      "name": "claude-rex",
+      "what": "Claude in Rex",
+      "runs": 1,
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "claude-herdr",
+      "what": "Claude in Herdr",
+      "runs": 1,
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "codex-tmux",
+      "what": "Codex in tmux",
+      "runs": 1
+    },
+    {
+      "name": "codex-built-in",
+      "what": "Codex in the built-in terminal",
+      "runs": 1
+    },
+    {
+      "name": "codex-rex",
+      "what": "Codex in Rex",
+      "runs": 1,
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "codex-herdr",
+      "what": "Codex in Herdr",
+      "runs": 1,
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "agy-tmux",
+      "what": "agy in tmux",
+      "runs": 1
+    },
+    {
+      "name": "agy-built-in",
+      "what": "agy in the built-in terminal",
+      "runs": 1
+    },
+    {
+      "name": "agy-rex",
+      "what": "agy in Rex",
+      "runs": 1,
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "agy-herdr",
+      "what": "agy in Herdr",
+      "runs": 1,
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "pi-tmux",
+      "what": "pi in tmux",
+      "runs": 1
+    },
+    {
+      "name": "pi-built-in",
+      "what": "pi in the built-in terminal",
+      "runs": 1
+    },
+    {
+      "name": "pi-rex",
+      "what": "pi in Rex",
+      "runs": 1,
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "pi-herdr",
+      "what": "pi in Herdr",
+      "runs": 1,
+      "open": [
+        8731
+      ]
+    }
+  ],
+  "automated_by": "Nothing runs all steps in one host. The way into another host is QA-195, focus is QA-165 and QA-191. Not covered: a real provider"
+}
