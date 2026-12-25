@@ -316,7 +316,7 @@ test('typing in a block, and an agent writing in one, draw that block alone', as
     // Chat's messages stay as they are when an agent changes the page: each read the list of the
     // page's blocks, for the names of the blocks it cites, also when it cites none.
     const said = page.getByTestId('chat-panel').getByTestId('comment-entry');
-    for (const words of ['A question about the page', `See colab://block/${written}`]) {
+    for (const words of ['A question about the page', `See colab://block/${pageId}/${written}`]) {
       await message.fill(words);
       const before = await said.count();
       await expect(async () => {
