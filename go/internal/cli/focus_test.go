@@ -472,19 +472,18 @@ func TestFocusReconcilesMissingTargetBeforeRefusal(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			lists := 0
+			var lists []bool
 			client := tmux.Client{Path: "/fixture/tmux", Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				if len(spec.Args) < 4 || !slices.Equal(spec.Args[:3], []string{"-u", "-S", server.Socket}) {
 					t.Fatalf("unexpected host command: %v", spec.Args)
 				}
 				switch spec.Args[3] {
 				case "list-panes":
-					// Each lookup is scoped first; then the list without a filter
-					// proves that the pane is gone (#9319).
-					lists++
-					if scoped := slices.Contains(spec.Args, "-f") && strings.Contains(strings.Join(spec.Args, " "), binding.PaneID); scoped != (lists%2 == 1) {
-						t.Fatalf("lookup %d is scoped to %s: %t: %v", lists, binding.PaneID, scoped, spec.Args)
+					scoped := slices.Contains(spec.Args, "-f") && strings.Contains(strings.Join(spec.Args, " "), binding.PaneID)
+					if !scoped && slices.Contains(spec.Args, "-f") {
+						t.Fatalf("lookup was not scoped to %s: %v", binding.PaneID, spec.Args)
 					}
+					lists = append(lists, scoped)
 					return ports.Bounded{}, nil
 				case "display-message":
 					text := fmt.Sprintf("%s\t%s\t%d\t%s\n", server.Socket, tc.serverID, server.PID, server.StartTime)
@@ -500,6 +499,11 @@ func TestFocusReconcilesMissingTargetBeforeRefusal(t *testing.T) {
 				t.Fatalf("fixture target was not resolved by UUID: %+v, %t, %+v", entry, direct, failure)
 			}
 			_, failure = focusTarget(ctx, home.Root{Dir: t.TempDir()}, store, client, server.Socket, selector, entry, false)
+			// The lookup of the target, then the probe: scoped, and the list
+			// without a filter that proves that the pane is gone (#9319).
+			if !slices.Equal(lists, []bool{true, true, false}) {
+				t.Errorf("scoped lists = %v", lists)
+			}
 			want := focusChanged()
 			if tc.failure != "" {
 				want = bindingFailure("NAME_NOT_FOUND", "Identity '"+selector+"' "+tc.failure, 3)
