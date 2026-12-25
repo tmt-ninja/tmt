@@ -180,6 +180,63 @@ type bindingPresence struct {
 	conflict     *bindingConflictDocument
 	headless     bool
 	questionLost bool
+	marked       *bindingMarkedDocument
+}
+
+// bindingMarkedDocument names the pane that still carries the exact mark of a
+// member TMT has no pane for, and the command that binds it there again (#9319).
+type bindingMarkedDocument struct {
+	Pane     string `json:"pane"`
+	NextStep string `json:"nextStep"`
+}
+
+func (m *bindingMarkedDocument) writeWarning(w io.Writer, term clistyle.Terminal, name core.Name) error {
+	if m == nil {
+		return nil
+	}
+	return clistyle.WriteWarning(w, term, fmt.Sprintf("%s has no pane in %s, but pane %s still carries its mark, so it may run there. Messages wait in its inbox.",
+		name, flavor.Binary, m.Pane), "If it is "+string(name)+"'s pane, run: "+m.NextStep)
+}
+
+// findMarked looks for saved members without a pane in the panes of the tmux
+// servers that this listing knows. It only names them: a person decides.
+func (b bindingCLI) findMarked(ctx context.Context, rows []bindingPresence) {
+	finder, ok := b.host.(interface {
+		MarkedMembers(context.Context, string) (map[core.IdentityID]string, error)
+	})
+	lost := func(row bindingPresence) bool {
+		return row.binding == nil && !row.person && row.identity.Lifetime == core.LifetimeSaved
+	}
+	if !ok || !slices.ContainsFunc(rows, lost) {
+		return
+	}
+	own := b.socket("")
+	sockets := []string{own}
+	for _, row := range rows {
+		if row.binding != nil && row.binding.Server.Host == "tmux" && !slices.Contains(sockets, row.binding.Server.Socket) {
+			sockets = append(sockets, row.binding.Server.Socket)
+		}
+	}
+	for _, socket := range sockets {
+		if socket == "" {
+			continue
+		}
+		marked, err := finder.MarkedMembers(ctx, socket)
+		if err != nil {
+			continue
+		}
+		for i := range rows {
+			pane, found := marked[rows[i].identity.ID]
+			if !found || !lost(rows[i]) || rows[i].marked != nil {
+				continue
+			}
+			elsewhere := ""
+			if socket != own {
+				elsewhere = "--socket " + core.CommandWord(socket) + " "
+			}
+			rows[i].marked = &bindingMarkedDocument{Pane: pane, NextStep: flavor.Binary + " add --save " + elsewhere + pane + " " + core.CommandWord(string(rows[i].identity.Name))}
+		}
+	}
 }
 
 // bindingConflictDocument names the pane that TMT recorded for a member and
@@ -439,6 +496,8 @@ type bindingListDocument struct {
 	// it starts again.
 	Headless     bool `json:"headless,omitzero"`
 	QuestionLost bool `json:"questionLost,omitzero"`
+	// Marked is set when a member without a pane still has its mark on one.
+	Marked *bindingMarkedDocument `json:"marked,omitempty"`
 	// Starting is set while a launch lives in the pane and its agent, which may
 	// run already, is not recorded.
 	Starting bool `json:"starting,omitzero"`
@@ -454,7 +513,7 @@ func (p bindingPresence) listed() bindingListDocument {
 		QuestionLost:     p.questionLost,
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation, Conflict: p.conflict, Wait: p.wait, Headless: p.headless, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
+		Operation: p.operation, Conflict: p.conflict, Marked: p.marked, Wait: p.wait, Headless: p.headless, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -1115,6 +1174,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	slices.SortFunc(rows, func(a, b bindingPresence) int {
 		return strings.Compare(a.identity.CanonicalName, b.identity.CanonicalName)
 	})
+	if mode != listBoardSnapshot { // A board asks again and again.
+		b.findMarked(ctx, rows)
+	}
 	return rows, nil
 }
 
@@ -1353,6 +1415,9 @@ func (r bindingListReport) Human(w io.Writer) error {
 		if err := row.conflict.writeWarning(w, term, row.identity.Name); err != nil {
 			return err
 		}
+		if err := row.marked.writeWarning(w, term, row.identity.Name); err != nil {
+			return err
+		}
 		if err := row.writeFailedOperation(w, term); err != nil {
 			return err
 		}
@@ -1480,10 +1545,11 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 		Driver       *string                  `json:"driver"`
 		Operation    *memberOperationDocument `json:"operation,omitempty"`
 		Conflict     *bindingConflictDocument `json:"conflict,omitempty"`
+		Marked       *bindingMarkedDocument   `json:"marked,omitempty"`
 		Headless     bool                     `json:"headless,omitzero"`
 		Wait         *headless.Wait           `json:"wait,omitempty"`
 		QuestionLost bool                     `json:"questionLost,omitzero"`
-	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict, row.headless, row.wait, row.questionLost},
+	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict, row.marked, row.headless, row.wait, row.questionLost},
 		render: row.writeDetail}
 }
 
@@ -1540,6 +1606,9 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 		return err
 	}
 	if err := p.conflict.writeWarning(w, term, p.identity.Name); err != nil {
+		return err
+	}
+	if err := p.marked.writeWarning(w, term, p.identity.Name); err != nil {
 		return err
 	}
 	if err := p.session.Learning.writeWarning(w, term, ""); err != nil {
