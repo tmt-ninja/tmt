@@ -181,7 +181,8 @@ for (const { width, height } of [
 test('a jump right after the page comes ends where it ends on the whole page', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const { owner, page, press, whole, plan, notes, url } = await twoTabs(world, 1440, 900);
+    // Wide enough for the pinned outline beside the page and the open panel.
+    const { owner, page, press, whole, plan, notes, url } = await twoTabs(world, 1800, 900);
     const FAR = 170;
     const HEADING = 180;
     const block = (n: number) => page.locator(`[data-block-id="${plan.ids[n]}"]`);
@@ -259,7 +260,7 @@ test('a jump right after the page comes ends where it ends on the whole page', a
       });
     await test.step('an address that names a block', async () => {
       const other = await owner.context.newPage();
-      await other.setViewportSize({ width: 1440, height: 900 });
+      await other.setViewportSize({ width: 1800, height: 900 });
       await other.goto(`${url.href}#block-${plan.ids[FAR]}`);
       const far = other.locator(`[data-block-id="${plan.ids[FAR]}"]`);
       await expect(far).toBeInViewport();
