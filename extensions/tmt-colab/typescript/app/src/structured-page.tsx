@@ -1456,8 +1456,10 @@ const PageBlock = memo(function PageBlock({
           event.key === 'Enter' &&
           event.target === event.currentTarget
         ) {
+          // A folded question keeps the draft controls mounted but hidden. Enter reaches
+          // the disclosure before any of those controls, so the reader can reopen it.
           const answer = event.currentTarget.querySelector<HTMLElement>(
-            '.tmt-block-question input:not(:disabled), .tmt-block-question textarea:not(:disabled), .tmt-block-question-change, .tmt-block-question-answered',
+            '.tmt-block-question-fold[aria-expanded="false"], .tmt-block-question input:not(:disabled), .tmt-block-question textarea:not(:disabled), .tmt-block-question-change, .tmt-block-question-answered',
           );
           if (answer) {
             event.preventDefault();
@@ -2380,7 +2382,7 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
             onFitWidth={fitWidth}
             onFailed={() => setFailed(true)}
             onEscape={full ? closeFull : undefined}
-            // Full screen and an explicit carousel/single screen switch are in front of the
+            // Full screen and an explicit page switch are in front of the
             // person: start at once without waiting in the page's queue.
             eager={full || (several && mockupLayout(block) !== 'grid' && screen > 0)}
           />

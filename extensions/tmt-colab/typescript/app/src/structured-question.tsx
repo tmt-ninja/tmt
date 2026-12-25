@@ -18,6 +18,8 @@ import {
   verifiedQuestionStates,
 } from './question-registry.js';
 import { answerOf, draftOf, earlierRoundAnswers, type QuestionGroup } from './questions.js';
+import { useQuestionDiscussion } from './components/question-discussion.js';
+import { CommentExchange } from './thread-panel.js';
 import { MarkdownText } from './components/markdown-text.js';
 import { CommentSendFailures } from './comment-send-failures.js';
 import { blockAnswerChoices, blockQuestion } from './question-form.js';
@@ -83,12 +85,16 @@ export function StructuredQuestion({
       (threads ?? []).filter(
         (thread) =>
           !thread.deleted &&
-          thread.comments.some(
-            (comment) =>
-              !comment.deleted && comment.deviceAuthor === true && comment.questionId === id,
-          ),
+          ((thread.anchor &&
+            'block' in thread.anchor &&
+            thread.anchor.block === id &&
+            thread.anchor.quote?.exact === question.title) ||
+            thread.comments.some(
+              (comment) =>
+                !comment.deleted && comment.deviceAuthor === true && comment.questionId === id,
+            )),
       ),
-    [threads],
+    [threads, question.title],
   );
   // A new answer thread is anchored on the question's own text.
   const selectors = useMemo(
@@ -117,6 +123,17 @@ export function StructuredQuestion({
     readOnly: !page.discussion,
   });
   const row = answers.rows[0]!;
+  const target = entry?.agent ?? creator;
+  const { choiceAction, renderDiscussion } = useQuestionDiscussion({
+    anchor: { block: question.id, quote: selectors.get(question.id) },
+    thread: row.thread,
+    recipient: target ? { agentId: target.id, label: target.name } : undefined,
+    discussion: page.discussion,
+    ask: page.ask,
+    asks: page.asks ?? [],
+    title: page.title,
+    blocked: answers.disabled || !!page.discussionPending || row.unsent,
+  });
   // The part owns its selection until Send; the draft takes it, and the Send goes once the hook's
   // rows show that draft.
   const [sendNext, setSendNext] = useState(false);
@@ -212,6 +229,31 @@ export function StructuredQuestion({
         agent={recipient ?? text.questionPageOnly}
         kind={question.kind === 'long' ? 'short' : question.kind}
         choices={choices}
+        choiceAction={choiceAction}
+        renderDiscussion={
+          renderDiscussion &&
+          ((apply) =>
+            renderDiscussion(
+              apply,
+              <div className="question-history">
+                {row.threads.map((thread) =>
+                  thread.comments.map((comment) => (
+                    <CommentExchange
+                      key={comment.ref.writer + ':' + comment.ref.id}
+                      comment={comment}
+                      thread={thread}
+                      binding={page.discussion}
+                      ask={page.ask}
+                      asks={page.asks ?? []}
+                      title={page.title}
+                      blocked={answers.disabled}
+                      retryInput={answers.retryInput}
+                    />
+                  )),
+                )}
+              </div>,
+            ))
+        }
         other={question.other}
         state={shown}
         answer={answered}
@@ -244,7 +286,7 @@ export function StructuredQuestion({
         }
         onRetry={row.draft.failed ? () => void send() : undefined}
         onFollowUp={
-          answered !== undefined
+          !renderDiscussion && answered !== undefined
             ? () =>
                 answers.setDrafts((previous) => ({
                   ...previous,

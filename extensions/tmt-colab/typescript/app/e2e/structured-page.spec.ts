@@ -1,7 +1,7 @@
 import { fixturePage } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
-import { captureForReview, capturePath } from './captures.js';
+import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
 
 /** The platform's key to the line's end: End, and Cmd+Right on macOS, where End scrolls the
@@ -5072,6 +5072,7 @@ test('an outline badge reads in a light stage and in a dark one (#7244)', async 
 });
 
 test('a mockup shows loading until its design system draws', async ({ page }) => {
+  if (loadingCaptures) test.slow(); // Four full turns in this test, one per width and theme.
   await servePageRuntime(page);
   for (const width of [1440, 390]) {
     for (const theme of ['light', 'dark'] as const) {
@@ -5087,8 +5088,12 @@ test('a mockup shows loading until its design system draws', async ({ page }) =>
       await mock.first().scrollIntoViewIfNeeded();
       await expect(mock.getByRole('status')).toHaveText('Loading…');
       await expect(mock.locator('.tmt-block-mockup-frame')).toHaveAttribute('aria-busy', 'true');
-      const dir = process.env.COLAB_MOCKUP_CAPTURE_DIR;
+      const dir = process.env.COLAB_MOCKUP_CAPTURE_DIR ?? loadingCaptures;
       if (dir) await mock.screenshot({ path: `${dir}/loading-${width}-${theme}.png` });
+      await captureTurn(
+        mock.locator('.tmt-block-mockup-loading .tmt-ui-busy-steps'),
+        `block-${width}-${theme}`,
+      );
       await page.evaluate(() => window.releaseMockup());
       await expect(
         mock.frameLocator('iframe').getByRole('heading', { name: '手機上的區塊選單' }),
@@ -5514,7 +5519,12 @@ test('a stage height the markup declares is reserved on a first view, and the dr
 
 const SCREENS = [
   { markup: '<main><h1>Desktop</h1></main>', label: 'Desktop', preset: '1440' },
-  { markup: '<main><h1>Dark desktop</h1></main>', label: 'Dark', preset: '1440', theme: 'dark' },
+  {
+    markup: '<main style="color:var(--tmt-ui-color-text)"><h1>Dark desktop</h1></main>',
+    label: 'Dark',
+    preset: '1440',
+    theme: 'dark',
+  },
   { markup: '<main><h1>Phone</h1></main>', label: 'Phone', preset: '390' },
 ];
 
@@ -5603,7 +5613,7 @@ for (const [combination, markup] of [
         .toEqual({ theme, palette: true, shadow: true, role: true });
     });
 
-test('a carousel of screens draws the shown one, the next when reached, and full screen moves between them (#7449)', async ({
+test('paged mockups fill the well and retain each visited frame through full screen (#7449)', async ({
   page,
 }) => {
   await servePageRuntime(page);
@@ -5617,12 +5627,26 @@ test('a carousel of screens draws the shown one, the next when reached, and full
   const heading = (index: number, name: string) =>
     screen(index).frameLocator('iframe').getByRole('heading', { name });
   await expect(heading(0, 'Desktop')).toBeVisible();
-  // Only the shown screen has a frame; the next one's box shows at the strip's edge.
+  // A pending neighbour never peeks out, and its frame has not started.
   await expect(mock.locator('iframe')).toHaveCount(1);
-  await expect(screen(1)).toBeVisible();
-  // The strip is as tall as the screen it shows: the phone screen's taller box leaves no empty
+  await expect(screen(1)).toBeHidden();
+  await expect(screen(2)).toBeHidden();
+  await expect(mock.getByRole('button', { name: 'Previous screen' })).toBeDisabled();
+  // The well is as tall as the screen it shows: the phone screen's taller box leaves no empty
   // band under the desktop one.
   const strip = mock.locator('.tmt-block-mockup-well');
+  await expect(strip).toHaveAttribute('data-layout', 'single');
+  expect(
+    await strip.evaluate((well) => {
+      const css = getComputedStyle(well);
+      return Math.abs(
+        well.clientWidth -
+          parseFloat(css.paddingLeft) -
+          parseFloat(css.paddingRight) -
+          well.querySelector<HTMLElement>('[data-screen="0"]')!.offsetWidth,
+      );
+    }),
+  ).toBeLessThanOrEqual(1);
   const bottoms = async () => {
     const [shown, well] = [(await screen(0).boundingBox())!, (await strip.boundingBox())!];
     return [Math.round(shown.y + shown.height + 16), Math.round(well.y + well.height)];
@@ -5634,6 +5658,8 @@ test('a carousel of screens draws the shown one, the next when reached, and full
   await mock.getByRole('button', { name: 'Next screen' }).click();
   await expect(mock.getByText('2 / 3', { exact: true })).toBeVisible();
   await expect(heading(1, 'Dark desktop')).toBeVisible();
+  await expect(screen(0)).toBeHidden();
+  await expect(screen(2)).toBeHidden();
   await expect(mock.locator('iframe')).toHaveCount(2);
   await mock
     .locator('iframe')
@@ -5664,6 +5690,35 @@ test('a carousel of screens draws the shown one, the next when reached, and full
   // Every frame drawn so far stays, the same ones.
   await expect(mock.locator('iframe')).toHaveCount(3);
   await expect(mock.locator('iframe[data-kept="yes"]')).toHaveCount(2);
+});
+
+test('legacy mockup pages keep long and absent labels usable without a strip', async ({ page }) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.goto(fixturePage);
+  const label = 'One long screen title that has to wrap in a narrow column';
+  await mountMockup(page, {
+    layout: 'carousel',
+    screens: [{ ...SCREENS[0], label }, { markup: '<main><h1>Unnamed</h1></main>' }],
+  });
+  const mock = page.locator('[data-block-id="mock"]').first();
+  await mock.scrollIntoViewIfNeeded();
+  const well = mock.locator('.tmt-block-mockup-well');
+  const name = mock.locator('button.tmt-block-mockup-name');
+  await expect(name).toHaveAttribute('title', label);
+  await name.click();
+  await expect(name).toHaveAttribute('aria-expanded', 'true');
+  await expect(mock.locator('.tmt-block-mockup-loading .tmt-ui-busy-steps')).toBeVisible();
+  await page.evaluate(() => window.releaseMockup());
+  await well.press('ArrowRight');
+  await expect(mock.getByText('2 / 2', { exact: true })).toBeVisible();
+  await expect(mock.locator('.tmt-block-mockup-name')).toHaveCount(0);
+  await expect(mock.getByRole('button', { name: 'Next screen' })).toBeDisabled();
+  await well.press('ArrowRight');
+  await expect(mock.locator('[data-screen="1"]')).toBeVisible();
+  expect(await well.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await well.press('ArrowLeft');
+  await expect(name).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('grid tiles screens two to a row and each opens full screen on itself; single shows one at a time (#7449)', async ({
@@ -5711,7 +5766,7 @@ test('grid tiles screens two to a row and each opens full screen on itself; sing
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`a mockup's screens as a carousel, tiles and one at a time, and in full screen, at ${width} ${theme} (#7449)`, async ({
+    test(`a mockup's screens with legacy paging, tiles and explicit paging, and in full screen, at ${width} ${theme} (#7449)`, async ({
       page,
     }) => {
       await servePageRuntime(page);
@@ -5735,12 +5790,14 @@ for (const width of [1440, 390])
       };
       // In view: a sandboxed frame paints in an element capture only then.
       const shot = async (name: string, of: import('@playwright/test').Locator) => {
-        if (!process.env.COLAB_CAPTURE_DIR) return;
+        if (!process.env.COLAB_CAPTURE_DIR && !loadingCaptures) return;
         await settled(of);
         await of.scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
         await of.screenshot({
-          path: capturePath(`mockup-screens-${name}-${width}-${theme}.png`),
+          path: loadingCaptures
+            ? `${loadingCaptures}/mockup-screens-${name}-${width}-${theme}.png`
+            : capturePath(`mockup-screens-${name}-${width}-${theme}.png`),
           animations: 'disabled',
         });
       };
@@ -5752,6 +5809,12 @@ for (const width of [1440, 390])
         await page.evaluate(() => window.releaseMockup());
         await mock.scrollIntoViewIfNeeded();
         if (layout !== 'grid') {
+          await expect(mock.locator('.tmt-block-mockup-well')).toHaveAttribute(
+            'data-layout',
+            'single',
+          );
+          await expect(screen(1)).toBeHidden();
+          await expect(mock.locator('iframe')).toHaveCount(1);
           // The themes are off for these screens, and the group still has both rounded ends.
           const corners = await mock
             .getByRole('group', { name: 'Theme' })
@@ -5798,6 +5861,45 @@ for (const width of [1440, 390])
       ).toBeVisible();
       await expect(view.getByText('2 / 3', { exact: true })).toBeVisible();
       await shot('full', view);
+      if (width === 390) {
+        const well = view.locator('.tmt-block-mockup-well');
+        const stages = view.locator('[data-screen="1"] .tmt-block-mockup-stage');
+        // A centered oversized stage can start outside the scrollable area. Check both
+        // ends against the actual scrollport, including both rows in the stacked view.
+        const checkEdges = async (count: number, fixed: boolean) => {
+          await expect(stages).toHaveCount(count);
+          await settled(view);
+          const edges = await well.evaluate((node) => {
+            const left = node.getBoundingClientRect().left + node.clientLeft;
+            const right = left + node.clientWidth;
+            const visible = [...node.querySelectorAll('[data-screen="1"] .tmt-block-mockup-stage')];
+            const start = visible.map((stage) => stage.getBoundingClientRect());
+            node.scrollLeft = node.scrollWidth;
+            const end = visible.map((stage) => stage.getBoundingClientRect().right - right);
+            node.scrollLeft = 0;
+            return start.map((box, i) => ({
+              left: box.left - left,
+              right: end[i]!,
+              width: box.width,
+              available: node.clientWidth,
+            }));
+          });
+          expect(edges).toHaveLength(count);
+          for (const edge of edges) {
+            if (fixed) expect(edge.width).toBe(1440);
+            else expect(edge.width).toBeLessThanOrEqual(edge.available);
+            expect(edge.left).toBeGreaterThanOrEqual(0);
+            expect(edge.right).toBeLessThanOrEqual(1);
+          }
+        };
+        await checkEdges(1, true);
+        await view.getByRole('button', { name: 'Both', exact: true }).click();
+        await checkEdges(2, true);
+        await shot('full-both', view);
+        await view.getByRole('button', { name: 'Auto', exact: true }).click();
+        await checkEdges(2, false);
+        await shot('full-auto-both', view);
+      }
       await page.keyboard.press('Escape');
       await expect(view).toHaveCount(0);
     });
@@ -7771,6 +7873,72 @@ for (const kind of ['single', 'multiple', 'short'] as const) {
     await expect(answer).toBeFocused();
   });
 }
+
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`discuss a choice as a comment, then explicitly adopt it and send the answer ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      const host = await mountFixture(page, 'spec');
+      const card = host.locator('[data-block-id="' + QUESTION + '"]');
+      const image = card.getByRole('radio', { name: '圖片' });
+      await image.check();
+      if (loadingCaptures) {
+        await page.mouse.move(0, 0);
+        await card.screenshot({ path: `${loadingCaptures}/question-${width}-${theme}.png` });
+      }
+      await card.getByRole('button', { name: 'Discuss Mockup' }).click();
+      const input = card
+        .locator('.question-discuss-panel')
+        .getByRole('combobox', { name: 'Message' });
+      await input.fill('Will this fit on a phone?');
+      await card.getByRole('button', { name: 'Collapse 先做哪個區塊？' }).click();
+      await expect(input).toBeHidden();
+      const expand = card.getByRole('button', { name: 'Expand 先做哪個區塊？' });
+      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      if (loadingCaptures) {
+        await page.mouse.move(0, 0);
+        await card.screenshot({ path: `${loadingCaptures}/question-folded-${width}-${theme}.png` });
+      }
+      await card.focus();
+      await page.keyboard.press('Enter');
+      await expect(expand).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(input).toContainText('Will this fit on a phone?');
+      await expect(image).toBeChecked();
+      const panel = card.locator('.question-discuss-panel');
+      await expect(panel).toBeVisible();
+      expect(
+        await panel.evaluate((node) => node.scrollWidth - node.clientWidth),
+      ).toBeLessThanOrEqual(1);
+      if (captureForReview || loadingCaptures) {
+        await page.mouse.move(0, 0);
+        const file = `structured-question-${width}-${theme}-discussion.png`;
+        await card.screenshot({
+          path: loadingCaptures ? `${loadingCaptures}/${file}` : capturePath(file),
+        });
+      }
+      await input.press('Enter');
+      const note = { body: 'About “Mockup”\nWill this fit on a phone?' };
+      await expect.poll(() => page.evaluate(() => window.answers())).toEqual([note]);
+      await expect(image).toBeChecked();
+      await expect(image).toBeEnabled();
+      await card.getByRole('button', { name: 'Use in draft' }).click();
+      await expect(card.getByRole('radio', { name: 'Mockup' })).toBeChecked();
+      expect(await page.evaluate(() => window.answers())).toEqual([note]);
+      await card.getByRole('button', { name: 'Hide discussion' }).click();
+      await card.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.answers()))
+        .toEqual([
+          note,
+          { body: 'Answer to “先做哪個區塊？”: Mockup\nPage: 區塊編輯器', questionId: QUESTION },
+        ]);
+      await expect(card.getByRole('button', { name: 'Change answer' })).toBeVisible();
+      expect(await page.evaluate(() => window.sent)).toEqual([]);
+    });
 
 test('answering and re-answering a question block causes zero layout shift (#8043)', async ({
   page,

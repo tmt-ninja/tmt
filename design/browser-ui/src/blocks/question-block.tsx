@@ -1,5 +1,6 @@
-import { Pencil, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pencil, Plus, X } from 'lucide-react';
 import {
+  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
@@ -42,6 +43,9 @@ export interface QuestionBlockProps {
   onEdit?(): void;
   onUndo?(): void;
   onFollowUp?(): void;
+  /** Host-owned conversation. The optional draft action changes a pick without sending it. */
+  choiceAction?(choice: string): ReactNode;
+  renderDiscussion?(apply?: (choice: string) => void): ReactNode;
   /** The round asked now, from 2 on: the question was asked again in the same block. */
   round?: number;
   /** The rounds asked before it, oldest first, each with the answer it got. They fold under the
@@ -77,6 +81,8 @@ export function QuestionBlock({
   onEdit,
   onUndo,
   onFollowUp,
+  choiceAction,
+  renderDiscussion,
   round,
   earlierRounds = [],
 }: QuestionBlockProps) {
@@ -88,6 +94,7 @@ export function QuestionBlock({
   const [value, setValue] = useState('');
   const [otherAttempted, setOtherAttempted] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [folded, setFolded] = useState(false);
   // A question answered in this session stays in place at its open height so answering never shifts
   // blocks below (#8043). A question loaded already-answered still renders its compact strip.
   const [stayInPlace, setStayInPlace] = useState(false);
@@ -96,6 +103,7 @@ export function QuestionBlock({
   const [lastRound, setLastRound] = useState(round);
   if (lastRound !== round) {
     setLastRound(round);
+    setFolded(false);
     setStayInPlace(false);
     setEditingAnswer(false);
     setHeldHeight(undefined);
@@ -203,7 +211,14 @@ export function QuestionBlock({
       );
   };
   const keys = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (
+      folded ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      (event.target as Element).closest('.tmt-block-question-discussion')
+    )
+      return;
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault();
       send();
@@ -247,15 +262,18 @@ export function QuestionBlock({
         ref={card}
         className="tmt-block-question"
         data-answered={inPlaceAnswered ? '' : undefined}
-        style={heldHeight ? { minHeight: heldHeight } : undefined}
+        style={heldHeight && !folded ? { minHeight: heldHeight } : undefined}
         role="group"
         aria-label={title}
-        aria-describedby={description ? `${id}-description` : undefined}
+        aria-describedby={!folded && description ? `${id}-description` : undefined}
         onKeyDown={inPlaceAnswered ? undefined : keys}
         onClick={(event) => {
           if (
+            !folded &&
             state === 'waiting' &&
-            !(event.target as Element).closest('button, input, textarea, label, a') &&
+            !(event.target as Element).closest(
+              'button, input, textarea, label, a, .tmt-block-question-discussion',
+            ) &&
             !window.getSelection()?.toString()
           )
             focusAnswer();
@@ -296,186 +314,231 @@ export function QuestionBlock({
                 <Pencil size={14} aria-hidden="true" />
               </Button>
             )}
+            {renderDiscussion && !expanded && (
+              <button
+                type="button"
+                className="tmt-block-question-fold"
+                aria-label={(folded ? 'Expand ' : 'Collapse ') + title}
+                aria-controls={id + '-body'}
+                aria-expanded={!folded}
+                onClick={() => setFolded(!folded)}
+              >
+                {folded ? (
+                  <ChevronDown size={16} aria-hidden="true" />
+                ) : (
+                  <ChevronUp size={16} aria-hidden="true" />
+                )}
+              </button>
+            )}
           </div>
           <h3 className="tmt-block-question-heading">{title}</h3>
-          {description ? (
-            <div className="tmt-block-question-description" id={`${id}-description`}>
-              {description}
+          {folded && (
+            <div className="tmt-block-question-summary">
+              {inPlaceAnswered
+                ? answer
+                : [...selected, ...(other || kind === 'short' ? [value] : [])]
+                    .filter(Boolean)
+                    .join(', ')}
             </div>
-          ) : (
-            onDescribe && (
-              <p className="tmt-block-question-description" data-missing="">
-                No description yet.
-                <Button type="button" variant="ghost" size="sm" onClick={onDescribe}>
-                  Add a description
-                </Button>
-              </p>
-            )
           )}
-          {kind !== 'short' && (
-            <fieldset className="tmt-ui-choices" data-layout="inline">
-              <legend className="tmt-ui-choices-legend">Choices</legend>
-              <div className="tmt-block-question-choices">
-                {choices.map((choice, index) => (
-                  <label className="tmt-ui-choice" key={`${choice}-${index}`}>
-                    <input
-                      type={kind === 'multiple' ? 'checkbox' : 'radio'}
-                      className={kind === 'multiple' ? 'tmt-ui-checkbox' : 'tmt-ui-radio'}
-                      aria-label={choice}
-                      aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
-                      name={id}
-                      disabled={inPlaceAnswered}
-                      checked={shownChoices.includes(choice)}
-                      onChange={(event) => choose(choice, event.target.checked)}
-                    />
-                    <span className="tmt-ui-choice-text">{choice}</span>
-                    {index < 9 && (
-                      <kbd className="tmt-ui-choice-hint" aria-hidden="true">
-                        {index + 1}
-                      </kbd>
-                    )}
-                  </label>
-                ))}
-                {otherAllowed && (
-                  <label className="tmt-ui-choice">
-                    <input
-                      type={kind === 'multiple' ? 'checkbox' : 'radio'}
-                      className={kind === 'multiple' ? 'tmt-ui-checkbox' : 'tmt-ui-radio'}
-                      ref={otherChoice}
-                      aria-label="Other…"
-                      aria-keyshortcuts={
-                        choices.length < 9 ? String(choices.length + 1) : undefined
-                      }
-                      name={id}
-                      disabled={inPlaceAnswered}
-                      checked={shownOther}
-                      onChange={(event) => {
-                        setOther(event.target.checked);
-                        if (kind === 'single') setSelected([]);
-                        if (!event.target.checked) {
-                          setOtherAttempted(false);
-                          setValue('');
+          <div id={id + '-body'} hidden={folded} className="tmt-block-question-body">
+            {description ? (
+              <div className="tmt-block-question-description" id={`${id}-description`}>
+                {description}
+              </div>
+            ) : (
+              onDescribe && (
+                <p className="tmt-block-question-description" data-missing="">
+                  No description yet.
+                  <Button type="button" variant="ghost" size="sm" onClick={onDescribe}>
+                    Add a description
+                  </Button>
+                </p>
+              )
+            )}
+            {kind !== 'short' && (
+              <fieldset className="tmt-ui-choices" data-layout="inline">
+                <legend className="tmt-ui-choices-legend">Choices</legend>
+                <div
+                  className="tmt-block-question-choices"
+                  data-discuss={choiceAction ? true : undefined}
+                >
+                  {choices.map((choice, index) => (
+                    <Fragment key={`${choice}-${index}`}>
+                      <label className="tmt-ui-choice">
+                        <input
+                          type={kind === 'multiple' ? 'checkbox' : 'radio'}
+                          className={kind === 'multiple' ? 'tmt-ui-checkbox' : 'tmt-ui-radio'}
+                          aria-label={choice}
+                          aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
+                          name={id}
+                          disabled={inPlaceAnswered}
+                          checked={shownChoices.includes(choice)}
+                          onChange={(event) => choose(choice, event.target.checked)}
+                        />
+                        <span className="tmt-ui-choice-text">{choice}</span>
+                        {index < 9 && (
+                          <kbd className="tmt-ui-choice-hint" aria-hidden="true">
+                            {index + 1}
+                          </kbd>
+                        )}
+                      </label>
+                      {choiceAction?.(choice)}
+                    </Fragment>
+                  ))}
+                  {otherAllowed && (
+                    <label className="tmt-ui-choice">
+                      <input
+                        type={kind === 'multiple' ? 'checkbox' : 'radio'}
+                        className={kind === 'multiple' ? 'tmt-ui-checkbox' : 'tmt-ui-radio'}
+                        ref={otherChoice}
+                        aria-label="Other…"
+                        aria-keyshortcuts={
+                          choices.length < 9 ? String(choices.length + 1) : undefined
                         }
-                      }}
-                    />
-                    <span className="tmt-ui-choice-text">Other…</span>
-                    {choices.length < 9 && (
-                      <kbd className="tmt-ui-choice-hint" aria-hidden="true">
-                        {choices.length + 1}
-                      </kbd>
-                    )}
-                  </label>
+                        name={id}
+                        disabled={inPlaceAnswered}
+                        checked={shownOther}
+                        onChange={(event) => {
+                          setOther(event.target.checked);
+                          if (kind === 'single') setSelected([]);
+                          if (!event.target.checked) {
+                            setOtherAttempted(false);
+                            setValue('');
+                          }
+                        }}
+                      />
+                      <span className="tmt-ui-choice-text">Other…</span>
+                      {choices.length < 9 && (
+                        <kbd className="tmt-ui-choice-hint" aria-hidden="true">
+                          {choices.length + 1}
+                        </kbd>
+                      )}
+                    </label>
+                  )}
+                </div>
+              </fieldset>
+            )}
+            {(kind === 'short' || shownOther) && (
+              <div className="tmt-block-question-input">
+                <Textarea
+                  ref={text}
+                  aria-label={kind === 'short' ? 'Your answer' : 'Other: your answer'}
+                  aria-describedby={`${id}-count`}
+                  aria-invalid={otherInvalid || undefined}
+                  className={otherNeedsText ? 'tmt-block-question-other-empty' : undefined}
+                  placeholder="Write your answer"
+                  disabled={inPlaceAnswered}
+                  value={shownValue}
+                  onChange={(event) => {
+                    setValue(Array.from(event.target.value).slice(0, otherMax).join(''));
+                    setOtherAttempted(false);
+                  }}
+                  onKeyDown={(event) => {
+                    // Enter sends from this one-line field; Shift+Enter is a new line, and an IME's
+                    // Enter only ends its composition (229 is Safari's composing key).
+                    if (
+                      event.key === 'Enter' &&
+                      !event.shiftKey &&
+                      !event.altKey &&
+                      !event.ctrlKey &&
+                      !event.metaKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    ) {
+                      event.preventDefault();
+                      send();
+                    }
+                  }}
+                  rows={1}
+                />
+                <span
+                  id={`${id}-count`}
+                  className={otherNeedsText ? 'tmt-block-question-other-hint' : undefined}
+                >
+                  {otherNeedsText
+                    ? 'Enter a response for Other.'
+                    : Array.from(value).length >= otherMax * 0.8
+                      ? `${Array.from(value).length} / ${otherMax}`
+                      : ''}
+                </span>
+              </div>
+            )}
+            {error && (
+              <div role="alert">
+                {error}
+                {onRetry && (
+                  <button type="button" onClick={onRetry}>
+                    Retry
+                  </button>
                 )}
               </div>
-            </fieldset>
-          )}
-          {(kind === 'short' || shownOther) && (
-            <div className="tmt-block-question-input">
-              <Textarea
-                ref={text}
-                aria-label={kind === 'short' ? 'Your answer' : 'Other: your answer'}
-                aria-describedby={`${id}-count`}
-                aria-invalid={otherInvalid || undefined}
-                className={otherNeedsText ? 'tmt-block-question-other-empty' : undefined}
-                placeholder="Write your answer"
-                disabled={inPlaceAnswered}
-                value={shownValue}
-                onChange={(event) => {
-                  setValue(Array.from(event.target.value).slice(0, otherMax).join(''));
-                  setOtherAttempted(false);
-                }}
-                onKeyDown={(event) => {
-                  // Enter sends from this one-line field; Shift+Enter is a new line, and an IME's
-                  // Enter only ends its composition (229 is Safari's composing key).
-                  if (
-                    event.key === 'Enter' &&
-                    !event.shiftKey &&
-                    !event.altKey &&
-                    !event.ctrlKey &&
-                    !event.metaKey &&
-                    !event.nativeEvent.isComposing &&
-                    event.keyCode !== 229
-                  ) {
-                    event.preventDefault();
-                    send();
-                  }
-                }}
-                rows={1}
-              />
-              <span
-                id={`${id}-count`}
-                className={otherNeedsText ? 'tmt-block-question-other-hint' : undefined}
-              >
-                {otherNeedsText
-                  ? 'Enter a response for Other.'
-                  : Array.from(value).length >= otherMax * 0.8
-                    ? `${Array.from(value).length} / ${otherMax}`
-                    : ''}
-              </span>
-            </div>
-          )}
-          {error && (
-            <div role="alert">
-              {error}
-              {onRetry && (
-                <button type="button" onClick={onRetry}>
-                  Retry
-                </button>
+            )}
+            {renderDiscussion && (
+              <div className="tmt-block-question-discussion">
+                {renderDiscussion(
+                  inPlaceAnswered
+                    ? undefined
+                    : (choice) => {
+                        if (choices.includes(choice) && !selected.includes(choice))
+                          choose(choice, true);
+                      },
+                )}
+              </div>
+            )}
+            <div className="tmt-block-question-actions">
+              {inPlaceAnswered ? (
+                <Button
+                  key="change"
+                  type="button"
+                  variant="secondary"
+                  className="tmt-block-question-change"
+                  onClick={openChange}
+                >
+                  Change answer
+                </Button>
+              ) : (
+                <Button
+                  key="send"
+                  type="button"
+                  disabled={!valid || busy || !onSend}
+                  aria-disabled={!valid || busy || !onSend}
+                  onClick={send}
+                >
+                  Send
+                </Button>
+              )}
+              {(inPlaceAnswered || expanded) && onFollowUp && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    if (inPlaceAnswered) openChange();
+                    onFollowUp();
+                  }}
+                >
+                  Follow up
+                </Button>
               )}
             </div>
-          )}
-          <div className="tmt-block-question-actions">
-            {inPlaceAnswered ? (
-              <Button
-                key="change"
-                type="button"
-                variant="secondary"
-                className="tmt-block-question-change"
-                onClick={openChange}
-              >
-                Change answer
-              </Button>
-            ) : (
-              <Button
-                key="send"
-                type="button"
-                disabled={!valid || busy || !onSend}
-                aria-disabled={!valid || busy || !onSend}
-                onClick={send}
-              >
-                Send
-              </Button>
-            )}
-            {(inPlaceAnswered || expanded) && onFollowUp && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  if (inPlaceAnswered) openChange();
-                  onFollowUp();
-                }}
-              >
-                Follow up
-              </Button>
+            {earlierRounds.length > 0 && (
+              <div className="tmt-block-question-rounds">
+                <BrowserDisclosure summary={`Earlier rounds (${earlierRounds.length})`}>
+                  <ol>
+                    {earlierRounds.map((earlier) => (
+                      <li key={earlier.round}>
+                        <span className="tmt-block-question-round">Round {earlier.round}</span>
+                        <span>{earlier.title}</span>
+                        <span className="tmt-block-question-round-answer">
+                          {earlier.answer ?? 'No answer'}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </BrowserDisclosure>
+              </div>
             )}
           </div>
-          {earlierRounds.length > 0 && (
-            <div className="tmt-block-question-rounds">
-              <BrowserDisclosure summary={`Earlier rounds (${earlierRounds.length})`}>
-                <ol>
-                  {earlierRounds.map((earlier) => (
-                    <li key={earlier.round}>
-                      <span className="tmt-block-question-round">Round {earlier.round}</span>
-                      <span>{earlier.title}</span>
-                      <span className="tmt-block-question-round-answer">
-                        {earlier.answer ?? 'No answer'}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </BrowserDisclosure>
-            </div>
-          )}
         </div>
       </section>
     </UiTheme>

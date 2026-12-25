@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -21,4 +21,32 @@ export const captureForReview = !process.env.CI || !!process.env.COLAB_CAPTURE_D
 /** Temporary review images only. Keep assertion inputs and attachments at the call site. */
 export async function reviewScreenshot(page: Page, name: string, options?: { fullPage: boolean }) {
   if (captureForReview) await page.screenshot({ path: capturePath(name), ...options });
+}
+
+export const loadingCaptures = process.env.COLAB_LOADING_CAPTURE_DIR || undefined;
+
+// Sample one full turn on the real CSS animation, without relying on wall-clock timing.
+export async function captureTurn(mark: Locator, name: string) {
+  if (!loadingCaptures) return;
+  const page = mark.page();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  try {
+    await mark.scrollIntoViewIfNeeded();
+    for (let step = 0; step < 24; step++) {
+      await mark.evaluate((node, index) => {
+        const animation = node
+          .getAnimations({ subtree: true })
+          .find((a) => a instanceof CSSAnimation && a.animationName === 'tmt-ui-busy');
+        if (!animation) throw new Error('Missing stepped loading animation');
+        animation.pause();
+        animation.currentTime =
+          ((index + 0.5) * Number(animation.effect!.getTiming().duration)) / 24;
+      }, step);
+      await mark.screenshot({
+        path: `${loadingCaptures}/${name}-${String(step).padStart(2, '0')}.png`,
+      });
+    }
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+  }
 }

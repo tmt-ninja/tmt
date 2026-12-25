@@ -10,7 +10,7 @@ import {
 import { pageAction, chatAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
-import { captureForReview, capturePath } from './captures.js';
+import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
 import { destination, id } from '../test/ask-fixtures.js';
 import { topmostAtViewerCorner } from '../test/layer-order.js';
@@ -4349,7 +4349,15 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   // The spinner, and its own still frame under reduced motion (this suite's default), never a dot.
   for (const reducedMotion of ['reduce', 'no-preference'] as const) {
     await page.emulateMedia({ reducedMotion });
-    await expect(agentMark.locator('.tmt-ui-busy-mark')).toBeVisible();
+    const working = agentMark.locator('.tmt-ui-busy-mark');
+    await expect(working).toBeVisible();
+    await expect(working).toHaveCSS('width', '13px');
+    await expect(working).toHaveCSS('height', '13px');
+    expect(
+      await working.evaluate(
+        (mark) => getComputedStyle(mark).maskImage.match(/linear-gradient/g)?.length,
+      ),
+    ).toBe(24);
     await expect(agentMark.locator('.tmt-ui-shell-open-dot')).toBeHidden();
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -4467,8 +4475,14 @@ test('the To-dos tab of a page without to-dos shows its empty state and still se
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
     test(`Tidy to-dos captures ${width} ${theme} (#7157)`, async ({ page }) => {
-      test.skip(!process.env.COLAB_TIDY_CAPTURES, 'Set COLAB_TIDY_CAPTURES for the visual review.');
-      const shot = (name: string) => capturePath(`7157-${name}-${width}-${theme}.png`);
+      test.skip(
+        !process.env.COLAB_TIDY_CAPTURES && !loadingCaptures,
+        'Set COLAB_TIDY_CAPTURES for the visual review.',
+      );
+      const shot = (name: string) => {
+        const file = `7157-${name}-${width}-${theme}.png`;
+        return loadingCaptures ? `${loadingCaptures}/${file}` : capturePath(file);
+      };
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
@@ -4511,6 +4525,7 @@ for (const width of [1440, 390])
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'no-preference' });
       await expect(mark.locator('.tmt-ui-busy-mark')).toBeVisible();
       await pill.screenshot({ path: shot('pill-working'), animations: 'allow' });
+      await captureTurn(mark.locator('.tmt-ui-busy-mark'), `pill-${width}-${theme}`);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       for (const [state, words] of [
         ['unknown', 'is in an unknown state'],
@@ -4523,7 +4538,8 @@ for (const width of [1440, 390])
       }
       await run(page, 'mount', { structured: true, creator: true });
       await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-      await tidy.click();
+      // The same tab remembers its open panel across mounts. Clicking again closes it.
+      await expect(tidy).toHaveAttribute('aria-expanded', 'true');
       await expect(panel.getByTestId('tidy-empty')).toBeVisible();
       await page.screenshot({ path: shot('panel-empty'), animations: 'disabled' });
     });

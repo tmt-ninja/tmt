@@ -2,7 +2,7 @@ import { askFixture as fixture, fixturePage, resetAskPage, runAsk as run } from 
 import { dismissOpen, pageAction, showResolvedOn } from '../test/page-actions.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { captureDirectory, captureForReview, capturePath } from './captures.js';
+import { captureDirectory, captureForReview, capturePath, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
 import {
   backToComments,
@@ -2533,6 +2533,21 @@ test('Chat working dots occupy the reply slot at each width', async ({ page }) =
       const bubble = await entry.locator('.tmt-chat-bubble').boundingBox();
       const placeholder = await agentPlaceholder(chat).locator('.tmt-chat-bubble').boundingBox();
       expect(placeholder!.y - (bubble!.y + bubble!.height)).toBeCloseTo(16, 0);
+      if (loadingCaptures) {
+        const previous = await page.evaluate(() =>
+          document.documentElement.getAttribute('data-theme'),
+        );
+        for (const theme of ['light', 'dark'] as const) {
+          await page.evaluate((value) => {
+            document.documentElement.dataset.theme = value;
+          }, theme);
+          await chat.screenshot({ path: `${loadingCaptures}/chat-dots-${width}-${theme}.png` });
+        }
+        await page.evaluate((value) => {
+          if (value === null) document.documentElement.removeAttribute('data-theme');
+          else document.documentElement.dataset.theme = value;
+        }, previous);
+      }
       const typing = await indicator.boundingBox();
       const own = await entry.boundingBox();
       await run(page, 'advanceChatOperation', 'replied');

@@ -3820,10 +3820,10 @@ frames.
 
 A mockup holds several screens (#7449) in `screens` instead of `markup`: one to eight
 `{markup, label?, preset?, width?, theme?}`, each with the rules of a one-markup block's same-named
-props. The props cap of 72 KiB covers them all. `layout` sets them out as an image block sets its images:
-`carousel` (the default) is a sideways strip, each screen most of its width; `grid` is tiles, two to a row
-while each keeps 280 px; `single` shows one at a time. A strip or one-at-a-time draws a screen's frame
-when it is first shown (most in view, or chosen with Previous or Next) and keeps it; tiles draw as they
+props. The props cap of 72 KiB covers them all. Omitted `layout`, `single` and existing
+`carousel` values show one full-width screen at a time. Previous and Next stop at the ends.
+A screen draws its frame when first shown and keeps it. The reader can expand a truncated label.
+The stored layout stays unchanged. With `grid`, tiles sit two to a row while each keeps 280 px and draw as they
 come near the viewport. The toolbar's size and theme change the screen shown; tiles keep their own
 settings and each tile opens full screen on itself. Full screen shows one screen at a time and moves
 between them with Previous, Next and the arrow keys.

@@ -32,6 +32,17 @@ test('drafts survive disclosure changes; one group Send and verified answers sur
   await activeCard(page).getByLabel('Change it', { exact: true }).focus();
   await activeCard(page).getByLabel('Change it', { exact: true }).press('Space');
   await expect(activeCard(page).getByLabel('Change it', { exact: true })).toBeChecked();
+  // Discussion and disclosure preserve both drafts and never trigger the group Send.
+  const first = group.locator('.question-group-row').first();
+  await first.getByRole('button', { name: 'Discuss Keep it' }).click();
+  await expect(first.getByRole('radio', { name: 'Change it' })).toBeChecked();
+  await first.getByRole('button', { name: /^Collapse / }).click();
+  await expect(first.locator('.question-card')).toBeHidden();
+  await expect(first.locator('.question-fold-summary')).toHaveText('Draft · Change it');
+  await first.getByRole('button', { name: /^Expand / }).click();
+  await expect(first.getByText('About “Keep it”', { exact: true })).toBeVisible();
+  await first.getByRole('button', { name: 'Hide discussion' }).click();
+  await expect(first.getByRole('radio', { name: 'Change it' })).toBeChecked();
   // Local drafts are not answers and do not clear the waiting count.
   await expect(group.locator('.question-waiting-heading')).toHaveCount(2);
   expect(await run(page, 'discussionProof')).toHaveLength(0);

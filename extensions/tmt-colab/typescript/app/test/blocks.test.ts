@@ -5,7 +5,7 @@ import pageVectors from '../../../contracts/vectors/blocks-page-v1.json';
 import { canonical } from '../src/closed.js';
 import { autolinks, richFromRuns, validateBlocks, validateRich, type Mark } from '../src/blocks.js';
 import { inlineMarkdown } from '../src/block-markdown.js';
-import { mockupScreens, mockupThemed } from '../src/block-parts.js';
+import { mockupLayout, mockupScreens, mockupThemed } from '../src/block-parts.js';
 import type { BlockRecord } from '../src/block-model.js';
 import { validateProjection, type FoldCommand } from '../src/fold-protocol.js';
 
@@ -424,6 +424,15 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
     }
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it('pages default mockups without rewriting legacy settings or explicit tiles', () => {
+  for (const layout of [undefined, 'carousel', 'grid', 'single', 'unknown']) {
+    const props = { layout };
+    const selected = mockupLayout({ props } as unknown as BlockRecord);
+    expect(selected).toBe(layout === 'grid' || layout === 'carousel' ? layout : 'single');
+    expect(props.layout).toBe(layout);
   }
 });
 

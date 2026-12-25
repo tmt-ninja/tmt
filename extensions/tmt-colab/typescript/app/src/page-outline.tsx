@@ -311,8 +311,9 @@ export function PageOutline({
         // The heading can also move inside a frame without changing the window's scroll position.
         // While the hold has it, a layout change that moved it is the hold's to undo, and it is
         // still the heading the person chose; the hold lets go first when the person scrolls.
+        const held = hold.current?.id === selection.id;
         const moved =
-          hold.current?.id !== selection.id &&
+          !held &&
           selection.settledAt !== undefined &&
           (Math.abs(scrollY - selection.settledAt) > 2 ||
             (top !== undefined && Math.abs(top - selection.headingTop) > 2));
@@ -324,8 +325,13 @@ export function PageOutline({
           setCurrent(index);
           return;
         }
-        window.clearTimeout(selection.timer);
-        jump.current = null;
+        // A shrinking block can clamp the window to the bottom before the resize observer
+        // puts the heading back. Show the last visible section at the bottom, but keep
+        // the chosen heading for the return scroll while its position is still held.
+        if (index < 0 || !held) {
+          window.clearTimeout(selection.timer);
+          jump.current = null;
+        }
       }
       const edge = viewportTop + (innerWidth <= 640 ? 64 : 24);
       let active = 0;

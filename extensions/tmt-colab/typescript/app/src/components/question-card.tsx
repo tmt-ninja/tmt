@@ -10,10 +10,11 @@ import {
   QUESTION_LONG_BYTES,
   type Question,
 } from '../questions.js';
+import { questionMention, useQuestionDiscussion } from './question-discussion.js';
 import { CommentExchange } from '../thread-panel.js';
 import type { PageAsk, AskBinding, AskRetryInput } from '../ask-panel.js';
 import type { ThreadBinding } from '../thread-store.js';
-import type { ThreadView } from '../thread-records.js';
+import type { QuoteSelector, ThreadView } from '../thread-records.js';
 import type { QuestionState } from '../question-registry.js';
 import { AnnotationInput, ArchivedDraft } from '../annotation-input.js';
 import type { CreatorTarget } from '../creator-default.js';
@@ -57,6 +58,7 @@ export function QuestionCard({
   retryInput,
   files,
   followUpRecipient,
+  selector,
 }: {
   question: Question;
   earlierAnswer?: QuestionState['earlierAnswer'];
@@ -84,6 +86,7 @@ export function QuestionCard({
   /** The answer's attachment draft, owned by the group like the text draft. Absent where this
    * binding cannot upload files. */
   files?: AttachmentDraft;
+  selector?: QuoteSelector;
   followUpRecipient?: CreatorTarget & { label?: string };
 }) {
   const heading = useId();
@@ -97,6 +100,22 @@ export function QuestionCard({
   const disabled = blocked || busy || recorded || !discussion;
   const attachable = !!files && !disabled;
   const compose = !answer || changing;
+  const { choiceAction, renderDiscussion } = useQuestionDiscussion({
+    anchor: selector,
+    thread,
+    recipient: followUpRecipient,
+    discussion: readOnly ? undefined : discussion,
+    ask,
+    asks,
+    title,
+    blocked: disabled,
+    connectionPresentation,
+  });
+  const adopt = (choice: string) => {
+    if (!question.choices.some((item) => item.label === choice)) return;
+    if (question.kind === 'single') onDraft({ choices: [choice], other: false });
+    else if (!choices.includes(choice)) onDraft({ choices: [...choices, choice] });
+  };
   // Change answer replaces the focused strip action; keep keyboard focus in the reopened card.
   useEffect(() => {
     if (!changing) return;
@@ -155,7 +174,11 @@ export function QuestionCard({
             <p className="question-kind">{text.questionKind(question.kind, question.other)}</p>
             {(question.kind === 'single' || question.kind === 'multiple') && (
               <BrowserChoiceGroup
-                layout={question.choices.some((choice) => choice.description) ? 'stack' : 'inline'}
+                layout={
+                  choiceAction || question.choices.some((choice) => choice.description)
+                    ? 'stack'
+                    : 'inline'
+                }
                 legend={text.questionInstruction(question.kind, question.other)}
               >
                 {question.choices.map((choice, index) => (
@@ -182,6 +205,7 @@ export function QuestionCard({
                           });
                       }}
                     />
+                    {choiceAction?.(choice.label)}
                   </span>
                 ))}
                 {question.other && (
@@ -321,6 +345,7 @@ export function QuestionCard({
             ))}
           </div>
         )}
+        {compose && renderDiscussion?.(adopt)}
         {answer && !changing && thread && discussion && !readOnly && (
           <AnnotationInput
             binding={ask}
@@ -330,23 +355,7 @@ export function QuestionCard({
             asks={asks}
             title={title}
             creationRecipient={followUpRecipient}
-            initialEdit={
-              followUpRecipient?.label
-                ? {
-                    value: `@${followUpRecipient.label} `,
-                    mentions: [
-                      {
-                        key: {
-                          agent: followUpRecipient.agentId,
-                          machine: followUpRecipient.machineId,
-                        },
-                        range: { start: 0, end: followUpRecipient.label.length + 1 },
-                      },
-                    ],
-                    edited: false,
-                  }
-                : undefined
-            }
+            initialEdit={questionMention(followUpRecipient)}
             blocked={blocked}
             connectionPresentation={connectionPresentation}
             cancel={() => {}}

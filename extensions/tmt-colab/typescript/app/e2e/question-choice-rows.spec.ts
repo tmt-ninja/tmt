@@ -142,11 +142,9 @@ for (const width of [1586, 390])
         });
     });
 
-// Choices with descriptions stack as rows, like the block-page question's choices
-// (`.tmt-block-question-choices`): the card radius and a small row gap, never full-width pills
-// that touch. Short inline choices stay pills (#6316). The rules win in either stylesheet order.
+// A separate discussion action beside the choice works with a short label or a description.
 for (const width of [1440, 390])
-  test(`stacked described choices are spaced card-radius rows; inline choices stay pills ${width}`, async ({
+  test(`short and described choices use spaced rows with separate discussion actions ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -191,13 +189,15 @@ for (const width of [1440, 390])
         Number.parseFloat(tokens.spaceS),
       );
 
-    const inline = await mount(page, { kind: 'single', choices: ['Keep it', 'Change it'] });
-    await expect(inline.locator('.tmt-ui-choices')).toHaveAttribute('data-layout', 'inline');
-    const pill = await inline
-      .locator('.tmt-ui-choices')
-      .evaluate((node) => getComputedStyle(node).getPropertyValue('--tmt-ui-radius-pill').trim());
-    for (const radius of await inline
-      .locator('.question-choice-chip')
-      .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).borderTopLeftRadius)))
-      expect(radius).toBe(pill);
+    const short = await mount(page, { kind: 'single', choices: ['Keep it', 'Change it'] });
+    await expect(short.locator('.tmt-ui-choices')).toHaveAttribute('data-layout', 'stack');
+    for (const chip of await short.locator('.question-choice-chip').all())
+      await expect(chip).toHaveCSS('border-top-left-radius', tokens.radius);
+    const pick = short.getByRole('radio', { name: 'Keep it' });
+    await pick.check();
+    await short.getByRole('button', { name: 'Discuss Change it' }).click();
+    await expect(pick).toBeChecked();
+    await expect(short.getByText('About “Change it”', { exact: true })).toBeVisible();
+    await short.getByRole('button', { name: 'Use in draft' }).click();
+    await expect(short.getByRole('radio', { name: 'Change it' })).toBeChecked();
   });
