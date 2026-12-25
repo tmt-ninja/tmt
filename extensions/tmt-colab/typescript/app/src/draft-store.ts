@@ -19,8 +19,20 @@ import {
 } from './thread-records.js';
 import { createContext } from 'react';
 
-/** Recovery metadata is stored with the draft text, never in its identifier. */
+/** Recovery metadata is stored with the draft text, not in its identifier; `pendingFiles` says why
+ * one thing is. */
 export type StoredDraft = ComposerEdit & { destination?: DiscussionRef | ThreadAnchor };
+
+/** The files of a send, as its words name them. */
+export const PENDING_FILES = ['photo', 'photos', 'file', 'files'] as const;
+export type PendingFiles = (typeof PENDING_FILES)[number];
+
+/** What a copy's send had not stored yet. It stands in the key because an older tab refuses a page's
+ * whole record for one field it does not know, and would lose every draft in it. */
+export function pendingFiles(key: string): PendingFiles | undefined {
+  const [, , files, more] = key.split(':');
+  return more === undefined ? undefined : PENDING_FILES.find((name) => name === files);
+}
 
 /** Recovery text is device-local and never authorizes another publication. */
 export interface PendingMessageStore {
@@ -28,7 +40,11 @@ export interface PendingMessageStore {
     kind: 'chat' | 'comment',
     edit: ComposerEdit,
     destination?: DiscussionRef | ThreadAnchor,
+    /** What still uploads: the message is not sent before that is stored. */
+    files?: PendingFiles,
   ): Promise<string | undefined>;
+  /** Its files are stored and its record is next: from here on it may have been sent. */
+  uploaded(key: string): Promise<string>;
   clear(key: string): Promise<void>;
   /** The send ended unrecorded: its copy is an unconfirmed message now. */
   settle(key: string): void;
@@ -61,8 +77,8 @@ export const PendingMessageContext = createContext<PendingMessageStore | undefin
 
 export function pendingMessageStore(store: DraftStore, page: string): PendingMessageStore {
   return {
-    async retain(kind, edit, destination) {
-      const key = `unconfirmed:${kind}:${crypto.randomUUID()}`;
+    async retain(kind, edit, destination, files) {
+      const key = `unconfirmed:${kind}:${files ? `${files}:` : ''}${crypto.randomUUID()}`;
       const draft = kind === 'comment' && destination ? { ...edit, destination } : edit;
       recording.add(key);
       touched();
@@ -71,6 +87,25 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
       recording.delete(key);
       touched();
       return undefined;
+    },
+    async uploaded(key) {
+      const files = pendingFiles(key);
+      const draft = files && (await store.load(page).catch(() => undefined))?.get(key);
+      if (!draft) return key;
+      const next = key.replace(`:${files}:`, ':');
+      recording.add(next);
+      const moved = new Map([
+        [key, null],
+        [next, draft],
+      ]);
+      if (!(await store.apply(page, moved).catch(() => false))) {
+        recording.delete(next);
+        return key;
+      }
+      recorded.add(key);
+      recording.delete(key);
+      touched();
+      return next;
     },
     async clear(key) {
       recording.delete(key);

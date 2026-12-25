@@ -71,6 +71,7 @@ export function mountComposer(options: { agents: string[]; pending?: 'refuse' | 
           });
           return 'unconfirmed:chat:fixture';
         },
+        uploaded: async (key) => key,
         async clear() {},
         settle() {},
         resume() {},

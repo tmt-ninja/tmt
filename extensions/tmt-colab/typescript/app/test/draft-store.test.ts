@@ -396,6 +396,28 @@ it('keeps interrupted message text encrypted until its own recovery entry is cle
   expect(await pending.retain('chat', edit('Must not send'))).toBeUndefined();
 });
 
+it('says which files a cut upload lost, and nothing of them once they are stored (#9337)', async () => {
+  const words = edit('Our photo', { edited: true });
+  const pending = pendingMessageStore(store(), 'page');
+  const listed = async () => unconfirmedDrafts((await store().load('page'))!, 'chat');
+  const cut = (await pending.retain('chat', words, undefined, 'photo'))!;
+  // This tab still uploads: nothing is said. A tab that comes later finds the copy.
+  expect(await listed()).toEqual([]);
+  pending.settle(cut);
+  expect(await listed()).toEqual([
+    { key: cut, text: 'Our photo', unconfirmed: true, files: 'photo' },
+  ]);
+  pending.resume(cut);
+  const next = await pending.uploaded(cut);
+  expect(next).not.toBe(cut);
+  pending.settle(next);
+  expect(await listed()).toEqual([{ key: next, text: 'Our photo', unconfirmed: true }]);
+  // Asked again, or for a message without files, it stays what it is.
+  expect(await pending.uploaded(next)).toBe(next);
+  await pending.clear(next);
+  expect((await store().load('page'))?.size).toBe(0);
+});
+
 it('refuses a new interrupted message instead of evicting earlier unconfirmed sends', async () => {
   const pending = pendingMessageStore(store(), 'page');
   const keys: string[] = [];

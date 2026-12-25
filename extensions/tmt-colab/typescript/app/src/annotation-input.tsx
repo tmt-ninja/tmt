@@ -19,7 +19,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useCreatorDefault } from './creator-default.js';
-import { AttachmentDraft } from './attachment-draft.js';
+import { AttachmentDraft, type PrepareResult } from './attachment-draft.js';
 import { AttachmentStaleError } from './attachment-service.js';
 import { AttachButton, PendingAttachments } from './attachment-tray.js';
 import { AgentsOffered, useAgentDirectory } from './agent-directory.js';
@@ -46,7 +46,7 @@ import { byteLength } from './closed.js';
 import { FAILED_MARK, text } from './strings.js';
 import { CommentSendFailures } from './comment-send-failures.js';
 import { NoticeLine } from './components/notice-line.js';
-import { rememberEchoMessage } from './message-attachments.js';
+import { filesNamed, rememberEchoMessage } from './message-attachments.js';
 import type { AskBinding, PageAsk } from './ask-panel.js';
 import type { ThreadBinding } from './thread-store.js';
 import { MessageEchoContext, messageEcho, type MessageEcho } from './message-echo.js';
@@ -477,6 +477,7 @@ export function AnnotationInput({
     let retained: string | undefined;
     let asking = false;
     let handedOver = false;
+    const leavingUpload = (event: BeforeUnloadEvent) => warnBeforeLeaving(event);
     // Gives up this send's fence once; a later send's fence is its own.
     const release = () => {
       if (!ownsSend) return;
@@ -518,6 +519,7 @@ export function AnnotationInput({
       setFailures([]);
       setBusy(true);
       const oversized = byteLength(captured.value) > COMMENT_BYTES;
+      const uploads = separate ? undefined : filesNamed(files.getSnapshot().chips);
       retained = fromUnsentRow ? unsentRef.current?.retained : undefined;
       if (retained) pendingMessages?.resume(retained);
       // Capture the echo once. A retry keeps its row's identity. Before retention, Chat only
@@ -552,6 +554,7 @@ export function AnnotationInput({
             chat ? 'chat' : 'comment',
             { ...current, edited: true },
             captured.thread ?? captured.anchor ?? undefined,
+            uploads,
           )
           .catch(() => undefined);
         if (!retained) {
@@ -577,6 +580,7 @@ export function AnnotationInput({
                 size,
                 preview: files.preview(id),
               })),
+          ...(uploads && { uploaded: files.uploaded }),
         };
         echoHost.show(echoed);
         awaitingRetention = undefined;
@@ -590,11 +594,22 @@ export function AnnotationInput({
         return;
       }
       stage = 'attachments';
-      const prepared = separate ? { ok: true as const, attach: undefined } : await files.prepare();
+      let prepared: PrepareResult = { ok: true, attach: undefined };
+      if (!separate) {
+        // Only this page holds the files until they are stored, so leaving asks first (#9337).
+        if (uploads) window.addEventListener('beforeunload', leavingUpload);
+        const watched = files.subscribe(() => {
+          if (!uploads || !echoed || echoed.uploaded === files.uploaded) return;
+          echoed = { ...echoed, uploaded: files.uploaded };
+          echoHost?.show(echoed);
+        });
+        prepared = await files.prepare().finally(watched);
+      }
       if (!prepared.ok) {
         fail('S10');
         return;
       }
+      if (uploads && retained) retained = await pendingMessages!.uploaded(retained);
       const attach = prepared.attach;
       stage = 'record';
       // A Work page's Chat turn said on a page under it names that page (#7314).
@@ -619,9 +634,10 @@ export function AnnotationInput({
       }
       onRecorded?.();
       stage = 'dispatch';
+      window.removeEventListener('beforeunload', leavingUpload);
       if (echoed) {
-        rememberEchoMessage(echoed.local, origin.message);
-        echoHost?.show((echoed = { ...echoed, message: origin.message }));
+        rememberEchoMessage(echoed.local, origin.message, uploads);
+        echoHost?.show((echoed = { ...echoed, uploaded: undefined, message: origin.message }));
       }
       if (!separate) files.committed();
       // Messages reach their agents in the order they were sent: this send's Asks start once the
@@ -711,6 +727,7 @@ export function AnnotationInput({
         setRecorded(origin.thread);
       }
     } finally {
+      window.removeEventListener('beforeunload', leavingUpload);
       // Unrecorded, its recovery copy is an unconfirmed message from now on (#7544).
       if (retained && !origin) pendingMessages?.settle(retained);
       // A refused second activation never releases the first send's busy fence.
@@ -722,6 +739,7 @@ export function AnnotationInput({
         // Not recorded: the echo becomes the failed row, which holds this exact draft.
         const failed: MessageEcho = {
           ...echoed,
+          uploaded: undefined,
           failure: {
             reference: failedReference ?? messageSendFailureReference(stage, undefined),
             retry: () => void send(current, { fromUnsentRow: true, separate }),

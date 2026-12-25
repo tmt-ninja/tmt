@@ -646,6 +646,18 @@ export const text = {
   messageNotSent: 'Not sent. Your draft is kept; try again.',
   /** A sent message's failed row; the row holds the draft. */
   messageUnsent: 'Not sent.',
+  uploadStored: {
+    photo: 'Photo saved',
+    photos: 'Photos saved',
+    file: 'File saved',
+    files: 'Files saved',
+  },
+  uploadPending: {
+    photo: 'Uploading photo…',
+    photos: 'Uploading photos…',
+    file: 'Uploading file…',
+    files: 'Uploading files…',
+  },
   messageUnsentFirst: 'Retry or edit the unsent message first.',
   messageNotSentBusy:
     'Not sent: another message is still sending. Your draft is kept. Wait, then try again.',
@@ -819,6 +831,12 @@ export const text = {
   draftsAndUnconfirmed: 'Saved drafts and unconfirmed messages',
   messageInterrupted:
     'This message may have been sent or may still be delivered. Look for it in the thread before sending again; another send could create a duplicate.',
+  uploadInterrupted: {
+    photo: 'Not sent. The photo was not saved: attach it again.',
+    photos: 'Not sent. The photos were not saved: attach them again.',
+    file: 'Not sent. The file was not saved: attach it again.',
+    files: 'Not sent. The files were not saved: attach them again.',
+  },
   messageInterruptedDismiss: 'Dismiss notice',
   messageInterruptedRestore: 'Put back in message',
   messageInterruptedCopy: 'Copy text',

@@ -21,6 +21,7 @@ function memory(refuse = false) {
     async clear(key) {
       held.delete(key);
     },
+    uploaded: async (key) => key,
     settle: (key) => void settled.push(key),
     resume() {},
   };

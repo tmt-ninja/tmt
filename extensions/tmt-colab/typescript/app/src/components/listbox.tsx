@@ -331,7 +331,9 @@ export function Listbox<Value extends string>({
         aria-disabled={option.href ? option.disabled : undefined}
         tabIndex={-1}
         onPointerMove={() => setActiveValue(option.value)}
-        onPointerDown={(event) => {
+        // Keeps the focus in the input. On `pointerdown` this would take the click from a finger's
+        // tap in WebKit (#9338).
+        onMouseDown={(event) => {
           if (!option.href || plainPageClick(event)) event.preventDefault();
         }}
         onClick={(event) => {

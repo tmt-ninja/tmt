@@ -2,6 +2,7 @@ import { visibleElement } from './visible-element.js';
 import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
 import { Download, ImageOff } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { PendingFiles } from './draft-store.js';
 import { RASTER_TYPES } from './attachment-file.js';
 import type { EchoAttachment } from './message-echo.js';
 import type { DiscussionRef } from './thread-records.js';
@@ -22,7 +23,20 @@ const waiting = new Set<() => void>();
 /** Which sent message an echo became, recorded when its write returns. */
 const echoOf = new Map<string, string>();
 const messageKey = (message: DiscussionRef) => JSON.stringify([message.writer, message.id]);
-export function rememberEchoMessage(local: string, message: DiscussionRef) {
+/** The messages that this tab sent with files. Each keeps saying that they are stored, on the line that
+ * said that they upload, so nothing moves when that is done (#9337). */
+const storedHere = new Map<string, PendingFiles>();
+export const filesStored = (message: DiscussionRef) => storedHere.get(messageKey(message));
+
+/** The files as a message's words name them. */
+export function filesNamed(files: readonly { mediaType: string }[]): PendingFiles | undefined {
+  if (!files.length) return undefined;
+  const photos = files.every((file) => RASTER_TYPES.some((type) => type === file.mediaType));
+  return files.length > 1 ? (photos ? 'photos' : 'files') : photos ? 'photo' : 'file';
+}
+
+export function rememberEchoMessage(local: string, message: DiscussionRef, files?: PendingFiles) {
+  if (files) storedHere.set(messageKey(message), files);
   echoOf.set(messageKey(message), local);
   setTimeout(() => echoOf.delete(messageKey(message)), 60_000);
 }
