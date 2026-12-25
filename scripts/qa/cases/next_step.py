@@ -19,7 +19,8 @@ def rm(state):
             w.check(('in the middle of a turn' in words) == (state == 'working'), 'it names a running turn only when there is one', words[:600])
             person.send(answer + '\r')
             if answer == 'n':
-                time.sleep(2)
+                person.send('echo free-$((40 + 2))\r')
+                w.check(reached('the shell', lambda: 'free-42' in person.text(), 10), 'a no ends the command, with no question left', person.text()[:900])
                 w.check(w.identity('worker') and running(w, first), 'a no changes nothing', person.text()[:900])
         w.check(reached('the delete', lambda: w.identity('worker') is None, 60), 'a yes deletes the member', person.text()[:900])
         w.check(reached('the end', lambda: not running(w, first), 5), 'and its agent has ended')
@@ -66,6 +67,7 @@ def renamed(w):
     w.members_of_qa = []
     view = board(w)
     renames(view, 'third')
+    until('the typed name in the form', lambda: 'Edit agent' in view.text() and 'third' in view.text())
     w.must('mv', 'worker', 'helper')
     shown = reached('both names', lambda: 'saved helper · yours third · Save keeps yours.' in ' '.join(view.text().split()), 15)
     w.check(shown, 'the form shows the saved name and the typed one', view.text()[:2500])

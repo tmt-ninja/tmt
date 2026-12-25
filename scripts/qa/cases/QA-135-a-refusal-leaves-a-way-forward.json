@@ -1,5 +1,5 @@
 {
-  "id": "QA-198",
+  "id": "QA-135",
   "title": "A refusal about a member leaves a way forward",
   "area": "commands",
   "severity": "high",
@@ -27,10 +27,10 @@
   "control": "The member is known and its agent runs before each step.",
   "proof": {
     "fails_on": [
-      "d5c1e7faef, one run of each variant"
+      "5.0.0-alpha.959 (2ab3b22587), one run of each variant"
     ],
     "passes_on": [
-      "7f760bfcf4, one run of each"
+      "the head of #9328, one run of each variant"
     ],
     "by": "tui-claude-24, macOS"
   },
