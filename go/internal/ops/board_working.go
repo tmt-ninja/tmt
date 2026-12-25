@@ -363,6 +363,7 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 					glyph = "+"
 				}
 			}
+			line.Spans = slices.Clone(line.Spans) // body keeps its rows for the next transcript
 			line.Spans[0] = tui.StyledSpan(glyph+head[1:], style)
 			if i == begin {
 				p.anchors[i] = "progress " + item.id

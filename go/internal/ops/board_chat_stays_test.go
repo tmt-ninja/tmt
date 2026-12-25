@@ -98,9 +98,13 @@ func (f *chatFilm) works(batch, draft string, tool *workingTool, notes ...string
 	f.app.showWorking(sceneMember, &view, len(notes) > 0)
 }
 
+func (f *chatFilm) canvas() *tui.Buffer {
+	return tui.EmptyBuffer(tui.NewRect(0, 0, f.size[0], f.size[1]))
+}
+
 // draw paints a frame and says by how many rows each known text moved.
 func (f *chatFilm) draw() []int {
-	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, f.size[0], f.size[1]))
+	buffer := f.canvas()
 	f.app.renderFrame(buffer)
 	f.screen = frameText(buffer)
 	rows, moved := map[string]int{}, []int{}

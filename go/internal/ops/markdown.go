@@ -87,6 +87,9 @@ type mdMapped struct {
 	mentions    [][]paintedLink
 	codeOrigins []mdCodeOrigin
 	fences      []mdRowFence
+	// drawn is the text as message rows, for each way to draw a message; the
+	// transcripts of one chat share it.
+	drawn map[drawnAs]*drawnBody
 }
 
 type mdCodeOrigin struct {

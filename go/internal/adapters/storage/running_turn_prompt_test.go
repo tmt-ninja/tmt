@@ -119,6 +119,21 @@ func (w *turnWorld) send(id core.RequestID, text string, hookFirst bool) {
 	}
 }
 
+// sendAs sends text, which the provider reports as prompt.
+func (w *turnWorld) sendAs(id core.RequestID, text, prompt string) {
+	w.Helper()
+	in := passthroughFixtureInput()
+	in.RequestID, in.AttemptID, in.Message = id, core.AttemptID("attempt-"+id), text
+	w.clock.ms += 1000
+	proof := claimPassthroughFixture(w.T, w.service, in)
+	w.clock.ms += 50
+	if err := w.service.SettleReleasedWake(w.Context(), core.ReleasedWakeSettlement{Proof: proof, Outcome: core.WakeSent}); err != nil {
+		w.Fatal(err)
+	}
+	w.clock.ms += 50
+	w.prompt(prompt)
+}
+
 func (w *turnWorld) prompt(text string) {
 	w.Helper()
 	b := currentDigestBinding(w.T, w.store)
