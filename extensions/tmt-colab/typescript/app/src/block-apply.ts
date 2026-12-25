@@ -11,7 +11,6 @@ import {
 } from './block-model.js';
 import { formatMarks, inlinedThrough, marksThrough } from './block-marks.js';
 import { posBetween } from './block-pos.js';
-import { BlockTree } from './block-tree.js';
 import { keepsProp } from './blocks.js';
 
 /** `entry` with `marks`, which a record leaves out when there are none (as the reader does). */
@@ -29,12 +28,7 @@ function marked({ marks: _was, ...entry }: BlockRecord, marks: BlockRecord['mark
  */
 export function applyOps(blocks: readonly BlockRecord[], ops: readonly BlockOp[]): BlockRecord[] {
   const map = new Map(blocks.map((entry) => [entry.id, entry]));
-  const siblingsOf = (parent: Parent) => new BlockTree(map.values()).children(parent);
-  const placeAfter = (siblings: readonly BlockRecord[], parent: Parent, after: string | null) => {
-    const at = after === null ? 0 : siblings.findIndex((b) => b.id === after) + 1;
-    if (after !== null && at === 0) throw new Error(`${after} is not in ${parent}`);
-    return { at, pos: posBetween(siblings[at - 1]?.pos, siblings[at]?.pos) };
-  };
+  const siblingsOf = (parent: string) => siblingsIn(map, parent);
   // The children that inserts in a row go between: a large paste reads and sorts the page once.
   let run: { parent: Parent; siblings: BlockRecord[] } | undefined;
   const held = (id: string) => {
@@ -47,8 +41,7 @@ export function applyOps(blocks: readonly BlockRecord[], ops: readonly BlockOp[]
     switch (op.op) {
       case 'insert': {
         if (map.has(op.id)) throw new Error(`${op.id} is already on the page`);
-        if (run?.parent !== op.parent)
-          run = { parent: op.parent, siblings: [...siblingsOf(op.parent)] };
+        if (run?.parent !== op.parent) run = { parent: op.parent, siblings: siblingsOf(op.parent) };
         const { at, pos } = placeAfter(run.siblings, op.parent, op.after);
         const entry: BlockRecord = {
           id: op.id,
@@ -120,6 +113,18 @@ export function applyOps(blocks: readonly BlockRecord[], ops: readonly BlockOp[]
   return [...map.values()];
 }
 
+/** All that has a place under `parent`, in order. A deleted block keeps its place there, as on the
+ * serve: what goes after it is drawn also when somebody deleted it meanwhile (#9376). */
+const siblingsIn = (map: ReadonlyMap<string, BlockRecord>, parent: string): BlockRecord[] =>
+  [...map.values()]
+    .filter((block) => block.parent === parent)
+    .sort((a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : a.id < b.id ? -1 : 1));
+function placeAfter(siblings: readonly BlockRecord[], parent: string, after: string | null) {
+  const at = after === null ? 0 : siblings.findIndex((b) => b.id === after) + 1;
+  if (after !== null && at === 0) throw new Error(`${after} is not in ${parent}`);
+  return { at, pos: posBetween(siblings[at - 1]?.pos, siblings[at]?.pos) };
+}
+
 /** A row op on `map`: a row lands after `after` among the table's rows (last when left out), and a
  * cell merges from its base as text does. */
 function tableOp(
@@ -142,21 +147,15 @@ function tableOp(
   switch (op.action) {
     case 'add-row': {
       if (map.has(op.row)) throw new Error(`${op.row} is already on the page`);
-      const rows = new BlockTree(map.values()).rows(op.id);
-      const at =
-        op.after === undefined
-          ? rows.length
-          : op.after === null
-            ? 0
-            : rows.findIndex((r) => r.id === op.after) + 1;
-      if (op.after && at === 0) throw new Error(`${op.after} is not a row of ${op.id}`);
+      const rows = siblingsIn(map, op.id);
+      const after = op.after === undefined ? (rows.at(-1)?.id ?? null) : op.after;
       const cells = { ...op.cells };
       for (const id of Object.keys(cells)) column(id);
       map.set(op.row, {
         id: op.row,
         type: ROW_TYPE,
         parent: op.id,
-        pos: posBetween(rows[at - 1]?.pos, rows[at]?.pos),
+        pos: placeAfter(rows, op.id, after).pos,
         props: {},
         cells,
         deleted: false,

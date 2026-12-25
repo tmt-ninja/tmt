@@ -89,6 +89,27 @@ function roundTrip(blocks: BlockRecord[], ops: BlockOp[]) {
   expect(ids(new BlockTree(back).flat())).toEqual(ids(before.flat()));
 }
 
+it('puts a block or a row after one that is deleted, where the serve puts it (#9376)', () => {
+  const gone = { deleted: true };
+  const page = [block('a', 'A'), block('b', 'B', PAGE_PARENT, gone), block('c', 'C')];
+  const line = { op: 'insert', id: 'new', type: 'paragraph', parent: PAGE_PARENT } as const;
+  expect(ids(new BlockTree(apply(page, [{ ...line, after: 'b', text: '' }])).flat())).toEqual([
+    'a',
+    'new',
+    'c',
+  ]);
+  const moved = apply(page, [{ op: 'move', id: 'a', parent: PAGE_PARENT, after: 'b' }]);
+  expect(moved.find(({ id }) => id === 'a')!.pos > 'B').toBe(true);
+  expect(() => apply(page, [{ ...line, after: 'x', text: '' }])).toThrow('is not in');
+  const table = [
+    block('t', 'A', PAGE_PARENT, { type: 'table', props: { columns: [{ id: 'k', name: 'K' }] } }),
+    block('r1', 'A', 't', { type: 'row', ...gone }),
+    block('r2', 'B', 't', { type: 'row' }),
+  ];
+  const added = apply(table, [{ op: 'table', id: 't', action: 'add-row', row: 'r', after: 'r1' }]);
+  expect(ids(new BlockTree(added).rows('t'))).toEqual(['r', 'r2']);
+});
+
 describe('block positions', () => {
   it('makes a key between any two, at either open end, and keeps order', () => {
     const first = posBetween();

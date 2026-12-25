@@ -445,6 +445,9 @@ export interface Editing {
   /** The latest of both, when the editor draws, from what it shows until now; absent where it merges
    * its keys itself (`from`). */
   draw?(seen?: { readonly text: string; readonly caret: number }): Shown | undefined;
+  /** What the text is now, for an editor that is only made now: `text` is from an earlier moment
+   * when the block left the page for a while (#9376). */
+  first(): { readonly text: string; readonly caret: number };
 }
 
 /** A batch the serve refused: what the status line says, and whether it may be sent again. It may
@@ -947,6 +950,7 @@ export function useBlockEditing(
         version: ++version.current,
         from,
         draw: drawOf(next),
+        first: () => ({ text: next.text, caret: caret.current }),
       });
     },
     [drawOf],
@@ -1280,6 +1284,7 @@ export function useBlockEditing(
         from: shown.from,
         follows,
         draw: drawOf(current),
+        first: () => ({ text: current.text, caret: caret.current }),
       };
       // An agent that writes elsewhere on the page leaves the editor alone (#9184).
       setEditing((now) =>

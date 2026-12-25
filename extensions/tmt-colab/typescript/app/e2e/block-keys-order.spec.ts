@@ -54,6 +54,34 @@ for (const width of [1440, 390]) {
       await expect.poll(() => drawn(page, 4)).toEqual([...lines.slice(0, 3), 'four!']);
     });
 
+    // #9376: the new line waits for its save, and its place is after a line that is gone.
+    test('a line typed after an Enter stays when somebody deletes the line above it', async ({
+      page,
+    }) => {
+      await open(page, width);
+      await page.evaluate(() => window.holdServe(true));
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('two');
+      await held(page, 1);
+      await page.evaluate(() => window.agentBatch([{ op: 'delete', id: 'p' }]));
+      await expect(page.locator('#structured-page-fixture [data-block-id="p"]')).toHaveCount(0);
+      await page.keyboard.type(' three');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('four');
+      const lines = () =>
+        page.locator('#structured-page-fixture [data-block-id]').filter({ hasText: /^(two|four)/ });
+      await expect(lines()).toHaveText(['two three', 'four']);
+      await page.evaluate(() => window.holdServe(false));
+      await page.evaluate(() => window.settleEdits());
+      await page.keyboard.type('!');
+      await expect(lines()).toHaveText(['two three', 'four!']);
+      await page.evaluate(() => window.settleEdits());
+      const stored = await page.evaluate(() =>
+        window.serveOrder().map((id) => window.serveText(id)),
+      );
+      expect(stored.filter((text) => text?.match(/^(two|four)/))).toEqual(['two three', 'four!']);
+    });
+
     test('Backspace right after Enter takes the line back', async ({ page }) => {
       await open(page, width);
       await page.evaluate(() => window.holdServe(true));
