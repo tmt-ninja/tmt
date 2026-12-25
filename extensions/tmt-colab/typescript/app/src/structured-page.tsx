@@ -1,3 +1,4 @@
+import { marksTyped } from './block-marks.js';
 import { usePageFact } from './page-facts.js';
 import { shallowSame, useSteady, useSteadyHandlers } from './steady.js';
 import { markBlockArrival } from './reply-block-references.js';
@@ -2943,8 +2944,12 @@ function Content({
       }
       text={editing.text}
       references={references}
-      // Marks drawn for the text the page holds; for other text they wait until it does.
-      marks={block.text === editing.text ? block.marks : undefined}
+      marks={
+        block.text === editing.text
+          ? block.marks
+          : marksTyped(block.text ?? '', editing.text, block.marks)
+      }
+      ahead={block.text !== editing.text}
       caret={editing.caret}
       version={editing.version}
       from={editing.from}

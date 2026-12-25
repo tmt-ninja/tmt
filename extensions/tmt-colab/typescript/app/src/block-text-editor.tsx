@@ -11,6 +11,7 @@ import {
   RootNode,
   $createParagraphNode,
   $createRangeSelection,
+  $createRangeSelectionFromDom,
   $createTextNode,
   $getRoot,
   $getSelection,
@@ -23,6 +24,7 @@ import {
   COMPOSITION_START_COMMAND,
   defineExtension,
   HISTORY_MERGE_TAG,
+  KEY_DOWN_COMMAND,
   mergeRegister,
   PASTE_COMMAND,
   SKIP_DOM_SELECTION_TAG,
@@ -36,6 +38,7 @@ import { BlockLinkPopover, type LinkTarget } from './block-link-popover.js';
 import { caretThrough, textRedraw } from './block-text-sync.js';
 import { BLOCK_TEXT_BYTES, type Mark } from './blocks.js';
 import { byteLength } from './closed.js';
+import { marksTyped } from './block-marks.js';
 
 /** The editor's update tag for text the page sent, so the change is not reported back as typing. */
 const PAGE_TAG = 'tmt-block-page-text';
@@ -219,6 +222,30 @@ const $leaveLink = () => {
   return false;
 };
 
+/** Gives Lexical the page's selection before it handles a key. It learns of a moved caret from
+ * `selectionchange`, which comes after the keys that waited in line with the one that moved it: it
+ * would act at the old place, and put the caret back there (#9293). */
+const $takeSelection = (editor: LexicalEditor) => {
+  const root = editor.getRootElement();
+  const drawn = root?.ownerDocument.getSelection();
+  if (!root || !drawn || !root.contains(drawn.anchorNode) || !root.contains(drawn.focusNode))
+    return false;
+  const taken = $createRangeSelectionFromDom(drawn, editor);
+  const known = $getSelection();
+  if (
+    !taken ||
+    ($isRangeSelection(known) && known.anchor.is(taken.anchor) && known.focus.is(taken.focus))
+  )
+    return false;
+  const node = taken.anchor.getNode();
+  if ($isTextNode(node)) {
+    taken.format = node.getFormat();
+    taken.setStyle(node.getStyle());
+  }
+  $setSelection(taken);
+  return false;
+};
+
 /** The text split where its marks change, each part with the marks on it. */
 function segments(text: string, marks: readonly Mark[] = []) {
   const chars = [...text];
@@ -316,6 +343,8 @@ export interface BlockTextEditorProps {
   /** The text's marks: the flag marks as Lexical formats, a link, colour or highlight as a style. A
    * change to them alone redraws the text and keeps the selection. */
   marks?: readonly Mark[];
+  /** `text` is ahead of the page's: what is drawn keeps its look until the page holds it (#9291). */
+  ahead?: boolean;
   /** Where the caret goes when `text` comes from the page, as a scalar offset. */
   caret: number;
   /** Moves with every text the page sends; the editor then shows `text` at `caret`. */
@@ -364,6 +393,7 @@ function Editor({
   label,
   text,
   marks,
+  ahead = false,
   caret,
   version,
   from,
@@ -465,6 +495,11 @@ function Editor({
   useLayoutEffect(
     () =>
       mergeRegister(
+        editor.registerCommand(
+          KEY_DOWN_COMMAND,
+          (_, at) => $takeSelection(at),
+          COMMAND_PRIORITY_CRITICAL,
+        ),
         editor.registerCommand(BEFORE_INPUT_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
         editor.registerCommand(COMPOSITION_START_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
         editor.registerCommand(PASTE_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
@@ -500,8 +535,8 @@ function Editor({
     editor.update(
       () =>
         late
-          ? $replace(shown, undefined, caretThrough(now, shown, at))
-          : $replace(shown, shown === text ? displayMarks : undefined, latest?.caret ?? caret),
+          ? $replace(shown, marksTyped(text, shown, displayMarks), caretThrough(now, shown, at))
+          : $replace(shown, marksTyped(text, shown, displayMarks), latest?.caret ?? caret),
       { tag: pageUpdateTags(editor, initial) },
     );
     // Only a new text from the page moves the caret; the caret alone never does.
@@ -510,7 +545,7 @@ function Editor({
   // New marks on the text the editor shows (a format key, another writer's) redraw it where the
   // selection is; marks for a text the editor no longer shows wait for that text.
   useLayoutEffect(() => {
-    if (editor.isComposing()) return;
+    if (ahead || editor.isComposing()) return;
     const [now, drawn] = editor.getEditorState().read(() => [$text(), $looks()]);
     if (now !== text || drawn === looksOf(text, displayMarks)) return;
     // The selection from the DOM: Lexical takes a caret move on the next `selectionchange`, so
@@ -527,7 +562,7 @@ function Editor({
       },
       { tag: pageUpdateTags(editor) },
     );
-  }, [editor, displayMarks, text]);
+  }, [editor, displayMarks, text, ahead]);
   useLayoutEffect(() => {
     const root = editor.getRootElement();
     if (!root) return;

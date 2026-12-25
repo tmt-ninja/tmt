@@ -3130,6 +3130,78 @@ test('what is typed, composed or pasted at the end of a link is plain, inside it
   expect(await page.evaluate(() => JSON.stringify(window.sent))).not.toMatch(/[\u200b\u00a0]/);
 });
 
+test('bold and links stay in sight while letters are typed ahead of their save (#9291)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  await editor.press('Home');
+  for (let i = 0; i < 4; i++) await editor.press('Shift+ArrowRight');
+  // Every state the paragraph is drawn in, from the format key on.
+  await page.evaluate(() => {
+    const root = document.querySelector('[data-block-id="p"]')!;
+    const states: string[] = ((window as unknown as { states: string[] }).states = []);
+    new MutationObserver(() => {
+      const bold = root.querySelector('strong')?.textContent ?? 'none';
+      const state = `${root.textContent}: ${bold}`;
+      if (states.at(-1) !== state) states.push(state);
+    }).observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  await page.evaluate(() => window.holdServe(true));
+  await editor.press('ControlOrMeta+b');
+  await expect(editor.locator('strong')).toHaveText('Ship');
+  // Typed while the bold is on its way; its answer comes before the letters go out.
+  await editor.press('End');
+  await editor.pressSequentially('xy', { delay: 20 });
+  await expect(editor).toHaveText('Ship the stack.xy');
+  await page.evaluate(() => window.holdServe(false));
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the stack.xy');
+  const states = await page.evaluate(() => (window as unknown as { states: string[] }).states);
+  const from = states.findIndex((state) => state.endsWith(': Ship'));
+  expect(from).toBeGreaterThanOrEqual(0);
+  expect(states.slice(from).filter((state) => !state.endsWith(': Ship'))).toEqual([]);
+});
+
+for (const [keys, left] of [
+  [['End', 'Backspace', 'Backspace'], 'Ship the stac'],
+  [['End', 'ArrowLeft', 'Backspace'], 'Ship the stac.'],
+  [['End', 'ArrowLeft', 'Delete'], 'Ship the stack'],
+] as const)
+  test(`${keys.join(', ')} that waited in line act where the caret is (#9293)`, async ({
+    page,
+  }) => {
+    const plan = await mountFixture(page);
+    const block = plan.locator('[data-block-id="p"]');
+    await block.click();
+    const editor = block.locator('[contenteditable="true"]');
+    await editor.press('Home');
+    const browser = await page.context().newCDPSession(page);
+    // The page is busy, so all the keys are there before the first of them is handled.
+    await page.evaluate(() => {
+      setTimeout(() => {
+        const start = performance.now();
+        while (performance.now() - start < 300);
+      });
+    });
+    const codes = { End: 35, ArrowLeft: 37, Backspace: 8, Delete: 46 };
+    await Promise.all(
+      keys.flatMap((key) =>
+        (['rawKeyDown', 'keyUp'] as const).map((type) =>
+          browser.send('Input.dispatchKeyEvent', {
+            type,
+            key,
+            code: key,
+            windowsVirtualKeyCode: codes[key],
+          }),
+        ),
+      ),
+    );
+    await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe(left);
+    await expect(plan.locator('[data-block-id="h"]')).toHaveText('Plan');
+  });
+
 test('⌘K adds, edits, removes and opens a link, refuses a script URL, and Escape returns to the text (#7218)', async ({
   page,
 }) => {
@@ -4227,8 +4299,6 @@ test('a paragraph with a line of its own splits and joins where the caret is (#9
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('four');
   for (let at = 0; at < 4; at++) await page.keyboard.press('ArrowLeft');
-  // The editor takes a caret move with the browser's next event for it, later than a key sent at once.
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
   await page.keyboard.press('Backspace');
   await expect.poll(() => stored(next)).toBe('four');
   expect(await stored('end')).toBe('one\ntwo');

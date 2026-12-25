@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { linkHref } from '@tmt/browser-ui/blocks';
 import { applyOps } from '../src/block-apply.js';
-import { formatMarks, marked, marksThrough, typedMarks } from '../src/block-marks.js';
+import { formatMarks, marked, marksThrough, marksTyped, typedMarks } from '../src/block-marks.js';
 import { type BlockOp, type BlockRecord, PAGE_PARENT } from '../src/block-model.js';
 import { inverseOps, joinBlock, splitBlock } from '../src/block-ops.js';
 import { posBetween } from '../src/block-pos.js';
@@ -94,6 +94,20 @@ describe('inline marks as the serve keeps them (#6005)', () => {
     expect(marks('see it', 'see is', [link(4, 6, url)])).toEqual([
       { from: 5, to: 6, mark: 'link', value: url },
     ]);
+  });
+
+  it('letters typed ahead of the page look as they will be stored (#9291)', () => {
+    const url = 'https://example.com/a';
+    const marks = [bold(0, 4), link(9, 14, url)];
+    expect(marksTyped('Ship the stack', 'ShXip the stack.', marks)).toEqual([
+      bold(0, 5),
+      link(10, 15, url),
+    ]);
+    expect(marksTyped('Ship the stack', 'Ship the staack', marks)).toEqual([
+      bold(0, 4),
+      link(9, 15, url),
+    ]);
+    expect(marksTyped('Ship the stack', 'Ship the stack', marks)).toBe(marks);
   });
 
   it('a text op and its format ops draw as the serve applies them', () => {
