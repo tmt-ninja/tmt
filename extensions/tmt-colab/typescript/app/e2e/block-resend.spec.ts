@@ -119,3 +119,38 @@ test('an outcome in doubt is not sent again and offers no Retry', async ({ page 
   expect(await attempted(page)).toEqual(['delete:p']);
   await expect(host.locator('[data-block-id="p"]')).toHaveCount(1);
 });
+
+// #9184: a change of the page leaves an editor alone that shows its text already, and no other.
+test('the editor follows a text that goes back and comes again, beside refused typing', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="p"]');
+  const text = block.locator('[contenteditable="true"]');
+  const agent = (find: string, replacement: string) =>
+    page.evaluate(([from, to]) => window.agentReplace('p', from!, to!), [find, replacement]);
+  await block.click();
+  await page.keyboard.press('End');
+  await page.evaluate(() => window.refuseBatch('missing', 1));
+  await page.keyboard.type(' Soon');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'That block no longer exists.' }),
+  ).toBeVisible();
+  // The refused typing stays, and the page's text is the one from before.
+  await expect(text).toHaveText('Ship the stack. Soon');
+  for (const [from, to] of [
+    ['stack', 'app'],
+    ['app', 'stack'],
+    ['stack', 'app'],
+  ] as const) {
+    await agent(from, to);
+    await expect(text).toHaveText(`Ship the ${to}. Soon`);
+  }
+  // The caret is still behind the typing, and what is typed next goes out with it.
+  await page.keyboard.type('!');
+  await expect(text).toHaveText('Ship the app. Soon!');
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the app. Soon!');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(text).not.toHaveText('Ship the app. Soon!');
+  await expect(text).toContainText('Ship the app.');
+});
