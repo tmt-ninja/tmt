@@ -367,6 +367,7 @@ test('#7104 undo and redo a slash toggle insert restores the original IDs', asyn
   await page.keyboard.press('ControlOrMeta+z');
   for (const id of ids) await expect(block(id)).toHaveCount(0);
   await expect(original).toBeVisible();
+  await page.evaluate(() => window.settleEdits());
   const beforeRedo = await page.evaluate(() => window.sent.length);
   await page.keyboard.press('ControlOrMeta+Shift+z');
   await expect(original).toHaveCount(0);
@@ -396,6 +397,7 @@ test('a slash quote turns the empty paragraph in place, and undo and redo keep i
   await page.keyboard.press('ControlOrMeta+z');
   await expect(block).toHaveAttribute('data-kind', 'text');
   await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('');
+  await page.evaluate(() => window.settleEdits());
   const beforeRedo = await page.evaluate(() => window.sent.length);
   await page.keyboard.press('ControlOrMeta+Shift+z');
   await expect(block).toHaveAttribute('data-kind', 'quote');
@@ -804,9 +806,7 @@ test("focus on a selected block's handle stays there while an agent edit redraws
   await expect(handle).toBeFocused();
 });
 
-test("a key typed after Enter, before the new block's editor takes focus, reaches the new block (#6229)", async ({
-  page,
-}) => {
+test('a key typed right after Enter reaches the new block (#6229)', async ({ page }) => {
   const host = await mountFixture(page);
   await host.locator('[data-block-id="p"]').click();
   const editor = host.locator('[data-block-id="p"] [contenteditable="true"]');
@@ -816,19 +816,10 @@ test("a key typed after Enter, before the new block's editor takes focus, reache
   await editor.pressSequentially(' X', { delay: 20 });
   await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(before + 1);
   await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
-  // Enter waits for the batch in flight before it splits.
-  await editor.press('Enter');
-  await page.evaluate(async () => {
-    const old = document.querySelector<HTMLElement>(
-      '#structured-page-fixture [data-block-id="p"] [contenteditable="true"]',
-    )!;
-    // The batch settles and the split opens the new block; the old editor still has focus and
-    // takes a key before the new one is drawn.
-    window.holdServe(false);
-    for (let i = 0; i < 60; i++) await Promise.resolve();
-    old.focus();
-    document.execCommand('insertText', false, 'Y');
-  });
+  // Enter opens the new block at once, and the next key has no time to wait.
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText('Y');
+  await page.evaluate(() => window.holdServe(false));
   const blocks = host.locator('[data-block-id]');
   await expect(blocks.nth(1)).toHaveText(/ X$/);
   await expect(blocks.nth(2)).toHaveText('Y');
@@ -2325,10 +2316,10 @@ test('Enters pressed while a save is on its way split where they were pressed (#
   await page.keyboard.type('wall');
   await page.keyboard.press('Enter');
   await page.keyboard.type('last');
-  // Backspace right behind an Enter that waits takes that Enter back.
+  // Backspace right behind an Enter takes that Enter back.
   await page.keyboard.press('Enter');
   await page.keyboard.press('Backspace');
-  // Longer than typing rests: what waits for the split is not sent before it.
+  // Longer than typing rests: nothing overtakes the save before it.
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.heldCommits())).toBe(1);
   await page.evaluate(() => window.holdServe(false));
@@ -2400,7 +2391,7 @@ test('Zhuyin composed while an Enter waits lands once, in the new line (#9280)',
   }
 });
 
-test('an Enter that waits does not wait for an editor that went away with its syllable (#9280)', async ({
+test('an editor that goes away with an open syllable holds no change up (#9280)', async ({
   page,
 }) => {
   const host = await mountFixture(page);
@@ -2422,7 +2413,7 @@ test('an Enter that waits does not wait for an editor that went away with its sy
   await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the stack. Now');
 });
 
-test('an Enter that waits still splits after the person went to another block (#9280)', async ({
+test('Enters behind a save stay when the person goes to another block (#9280)', async ({
   page,
 }) => {
   const host = await mountFixture(page);
@@ -2437,7 +2428,9 @@ test('an Enter that waits still splits after the person went to another block (#
   await page.keyboard.press('Enter');
   await page.keyboard.type('there');
   await host.locator('[data-block-id="h"]').click();
-  await expect(host.locator('[data-block-id="p"]')).toHaveText('Ship the stack. Nowthenthere');
+  // Each line is there at once, and stays when the save before it is answered.
+  await expect(blocks).toHaveCount(6);
+  await expect(host.locator('[data-block-id="p"]')).toHaveText('Ship the stack. Now');
   await page.evaluate(() => window.holdServe(false));
   await expect(blocks).toHaveCount(6);
   await expect(blocks.nth(1)).toHaveText('Ship the stack. Now');
@@ -2496,7 +2489,7 @@ test('the editor comes back to a text that is not all sent, and types on (#8368)
   await expect(block).toHaveText('Ship the stack. Now and then again');
 });
 
-test('Enter is refused at once while the page reconnects with a save on its way (#8368)', async ({
+test('Enter while the page reconnects is refused at once, and one before that keeps its line (#8368)', async ({
   page,
 }) => {
   const host = await mountFixture(page);
@@ -2506,24 +2499,32 @@ test('Enter is refused at once while the page reconnects with a save on its way 
   await page.evaluate(() => window.holdServe(true));
   await page.keyboard.type(' Now');
   await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
-  // Enter waits for that save when the connection drops.
+  // This Enter has made its line when the connection drops.
   await page.keyboard.press('Home');
   await page.keyboard.press('Enter');
+  const blocks = host.locator('[data-block-id]');
+  await expect(blocks).toHaveCount(5);
   await page.evaluate(() => window.reconnect(true));
+  // The page draws that it reconnects.
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => setTimeout(drawn))));
+  await page.keyboard.press('Enter');
   await expect(host.locator('[data-slot="block-toast"]')).toContainText('The page is reconnecting');
   await page.keyboard.press(textEnd);
   await page.keyboard.type(' then');
-  // The save lands and the page is back: nothing happens where Enter was.
+  // The save lands and the page is back: the first line follows, and nothing of the second.
   await page.evaluate(() => {
     window.holdServe(false);
     window.reconnect(false);
   });
   await page.keyboard.type(' on');
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('');
+  await expect(blocks).toHaveCount(5);
+  await expect(blocks.nth(1)).toHaveText('');
+  await expect(blocks.nth(2)).toHaveText('Ship the stack. Now then on');
+  const line = await blocks.nth(2).getAttribute('data-block-id');
   await expect
-    .poll(() => page.evaluate(() => window.serveText('p')))
+    .poll(() => page.evaluate((id) => window.serveText(id!), line))
     .toBe('Ship the stack. Now then on');
-  await expect(block).toHaveText('Ship the stack. Now then on');
-  await expect(host.locator('[data-block-id]')).toHaveCount(4);
 });
 
 test('Enter as the page comes back waits for the save on its way, and splits after it (#8594)', async ({

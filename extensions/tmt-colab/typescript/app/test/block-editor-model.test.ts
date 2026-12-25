@@ -330,14 +330,14 @@ describe('gestures to ops, and undo', () => {
   it('splits at the caret and joins back into the text block before it', () => {
     const blocks = [block('one', 'F', PAGE_PARENT, { text: 'Hello world' }), block('two', 'V')];
     const tree = new BlockTree(blocks);
-    const split = splitBlock(tree, 'one', [5], ['tail']);
+    const split = splitBlock(tree, 'one', 5, 'tail');
     expect(split).toEqual([
       { op: 'text', id: 'one', set: 'Hello', base: 'Hello world', overlap: 'both' },
       expect.objectContaining({ op: 'insert', id: 'tail', type: 'paragraph', text: ' world' }),
     ]);
     // The focused block's typing not sent yet goes in the same batch, from its base; offsets
     // count scalar values.
-    expect(splitBlock(tree, 'one', [2], ['cut'], { text: '😀a b', base: 'Hello world' })).toEqual([
+    expect(splitBlock(tree, 'one', 2, 'cut', { text: '😀a b', base: 'Hello world' })).toEqual([
       { op: 'text', id: 'one', set: '😀a', base: 'Hello world', overlap: 'both' },
       expect.objectContaining({ op: 'insert', id: 'cut', text: ' b' }),
     ]);
@@ -349,25 +349,9 @@ describe('gestures to ops, and undo', () => {
     expect(new BlockTree(apply(after, join)).get('one')?.text).toBe('Hello world');
     expect(new BlockTree(apply(after, join)).visible('tail')).toBe(false);
     // At the end of a block, Enter makes an empty block and changes no text.
-    expect(splitBlock(tree, 'one', [11], ['empty'])).toEqual([
+    expect(splitBlock(tree, 'one', 11, 'empty')).toEqual([
       expect.objectContaining({ op: 'insert', id: 'empty', text: '' }),
     ]);
-    // Two Enters that waited split together, also at one place (#9280).
-    const twice = splitBlock(tree, 'one', [5, 5, 8], ['a', 'b', 'c']);
-    expect(twice.map((op) => (op.op === 'insert' ? [op.after, op.text] : op.op))).toEqual([
-      'text',
-      ['one', ''],
-      ['a', ' wo'],
-      ['b', 'rld'],
-    ]);
-    expect(ids(new BlockTree(apply(blocks, twice)).children())).toEqual([
-      'one',
-      'a',
-      'b',
-      'c',
-      'two',
-    ]);
-    roundTrip(blocks, twice);
     // The joined block's unsent typing is what moves.
     expect(joinBlock(new BlockTree(after), 'tail', ' there')[0]).toEqual({
       op: 'text',
