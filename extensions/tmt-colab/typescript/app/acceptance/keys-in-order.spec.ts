@@ -30,6 +30,8 @@ function keysOf(page: Page) {
       await page.keyboard.press('ControlOrMeta+v');
       await rest();
     },
+    /** The person stops until all is saved, and types on without a click. */
+    pause: () => page.waitForTimeout(2_000),
     /** The steps of one syllable, and the character it becomes. */
     compose: async (...steps: string[]) => {
       const ime = await page.context().newCDPSession(page);
@@ -275,6 +277,30 @@ const cases: Case[] = [
       await type('- yz');
     },
     leaves: ['one', ['yzx', 0]],
+  },
+  {
+    name: 'a word, Enter, Backspace, letters, a pause, letters',
+    texts: ['one', 'two'],
+    go: async ({ press, type, pause }) => {
+      await pause();
+      await type(' w');
+      await press('Enter', 'Backspace');
+      await type(' yz');
+      await pause();
+      await type(' ab');
+    },
+    leaves: ['onex w yz ab', 'two'],
+  },
+  {
+    name: 'Enter inside a text, Backspace, letters, a pause, letters',
+    texts: ['onetwo'],
+    go: async ({ press, type, pause }) => {
+      await press(...Array<string>(4).fill('ArrowLeft'), 'Enter', 'Backspace');
+      await type(' yz');
+      await pause();
+      await type(' ab');
+    },
+    leaves: ['one yz abtwox'],
   },
 ];
 

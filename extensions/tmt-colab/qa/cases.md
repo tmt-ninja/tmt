@@ -1402,7 +1402,8 @@ IDs are never reused. A removed case leaves a gap.
      Backspace again, and type two letters.
   3. In the same way, in a new line each time: Enter, Tab, a letter, Shift+Tab, a letter; a word, Enter, a
      letter, Undo twice; a word, Undo, Redo, two letters; a word, bold on and off, a word; a paste of two
-     paragraphs, then a word; a word in one cell of a table, Tab, a word in the next.
+     paragraphs, then a word; a word in one cell of a table, Tab, a word in the next;
+     a word, Enter, Backspace, a word, a rest of two seconds, a word.
   4. Press Enter, take the network away at once, type a word, press Enter, and bring the network back.
   5. Repeat with 0 and 250 ms each way, on a page in the page store and on one that is not.
 - **Expected:** Each key does at once what it says to what is on the screen. No letter is lost, stands
@@ -1411,6 +1412,6 @@ IDs are never reused. A removed case leaves a gap.
 - **Reproduce:** On a version without the fix, at 150 ms: the second Backspace of step 2 and the Shift+Tab
   of step 3 do nothing, and Undo takes back another step than the last one.
 - **Verify:** 3 rounds out of 3 at each delay.
-- **Automated by:** "every key takes its turn" in `acceptance/keys-in-order.spec.ts` (21 orders of keys), and
+- **Automated by:** "every key takes its turn" in `acceptance/keys-in-order.spec.ts` (23 orders of keys), and
   `e2e/block-keys-order.spec.ts` (refusals, a reconnect and random keys).
 - **Origin:** #9308
