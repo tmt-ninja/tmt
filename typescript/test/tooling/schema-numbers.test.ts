@@ -1,8 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it } from 'vite-plus/test';
-import { checkSchemaNumbers, SCHEMA_STORES } from '../../scripts/schema-numbers.mjs';
+import {
+  checkSchemaNumbers,
+  gitIn,
+  SCHEMA_STORES,
+  storesWithNewMigrations,
+} from '../../scripts/schema-numbers.mjs';
 
 const { runPackedCommand } = await import(
   new URL('../../scripts/packed-command.mjs', import.meta.url).href
@@ -80,6 +86,10 @@ it('accepts the released steps and new ones after them', () => {
     ]),
   };
   expect(check(next)()[0]).toBe('Core: 8 migrations, the first 7 as in v5.0.0.');
+  expect(storesWithNewMigrations(read, released, commit(next))).toEqual(
+    SCHEMA_STORES.map(({ name }) => name)
+  );
+  expect(storesWithNewMigrations(read, released, commit(good))).toEqual([]);
 });
 
 it.each<[string, Files, string]>([
@@ -116,4 +126,9 @@ it.each<[string, Files, string]>([
     message = 'Migration 8 has 0 SQL files';
   }
   expect(check(files)).toThrow(message);
+});
+
+it('reads every real store at this commit', () => {
+  const real = gitIn(fileURLToPath(new URL('../../../', import.meta.url)));
+  expect(storesWithNewMigrations(real, 'HEAD', 'HEAD')).toEqual([]);
 });

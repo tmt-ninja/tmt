@@ -58,11 +58,11 @@ The lead confirms the look. Findings block the merge.
   dependencies and project relationship before editing. Mark each issue started
   when implementation begins. Beyond incidental edits, use a dedicated branch
   and worktree, preserving user work.
-- Bundle a whole feature or related fixes in one area into a PR. Do not default to
-  one PR per issue. Split only for review size or squad boundaries without a
-  mandate. The lead records the mapping. Include `Fixes #N` for every finished
-  issue and `Part of #N` otherwise. Each topic needs an owner, a done condition
-  and checks. Prevent overlapping edits; delegation grants no extra authority.
+- Bundle a whole feature or related fixes in one area into a PR. Split only for
+  review size or squad boundaries without a mandate. The lead records the mapping.
+  Include `Fixes #N` for every finished issue and `Part of #N` otherwise. Each
+  topic needs an owner, a done condition and checks. Prevent overlapping edits;
+  delegation grants no extra authority.
 - Keep decisions, progress, blockers, deferred work, links and evidence current.
   Follow [Project tracking](.agents/skills/tmt-dev/references/development.md#project-tracking)
   and never mark work done ahead of delivery.
@@ -77,9 +77,9 @@ The lead confirms the look. Findings block the merge.
   a CI, queue or long build from the main session. If neither mechanism works,
   use one long-interval monitor or the cheapest authorized subagent, reporting
   only the final state. While gated, prepare only the next step.
-- Merge only when authorized and required checks pass on the reviewed head.
-  Never bypass protection or lower checks. Publishing and destructive actions
-  need their own authorization.
+- Merge only when authorized and required checks pass on the reviewed head. Revert
+  first when a PR breaks main. Never bypass protection or lower checks. Publishing
+  and destructive actions need their own authorization.
 - After merge, verify the worktree is clean, committed and safely pushed or
   handed off, with its PR recorded. Use `scripts/dev-worktree-remove.sh`, then
   prune stale metadata. If it refuses, stop and ask. Never force removal or

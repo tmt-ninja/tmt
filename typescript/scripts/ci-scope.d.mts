@@ -69,8 +69,26 @@ export interface ComponentMap {
     readonly globs: readonly string[];
     readonly patterns: readonly RegExp[];
   }[];
+  /** Which whole test packages a light merge group runs (#9238). */
+  readonly queueRules: readonly {
+    readonly id: string;
+    readonly why: string;
+    readonly tests: readonly QueueTests[];
+    readonly globs: readonly string[];
+    readonly patterns: readonly RegExp[];
+  }[];
   readonly digest: string;
 }
+
+export type QueueTests = 'go' | 'release';
+export const MERGE_QUEUE_SETTING: string;
+export const QUEUE_JOB_NAMES: readonly string[];
+export function isLightQueue(text: string): boolean;
+export function mainQueueIsLight(git: (args: string[]) => string): boolean;
+export function selectQueueTests(
+  paths: readonly string[],
+  map?: ComponentMap
+): Map<QueueTests, { path: string; rule: string }>;
 
 export interface CiSelectionRow extends CiAreas {
   readonly path: string;

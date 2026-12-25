@@ -36,6 +36,7 @@ import { UNIT_CONSUMER_NAMES } from '../../scripts/unit-test-consumers.mjs';
 import {
   PROCESS_JOBS,
   MAIN_FULL_JOBS,
+  QUEUE_JOB_NAMES,
   GO_TEST_SHARDS,
   mainFullGatePasses,
   notifyMainFullFailure,
@@ -137,7 +138,10 @@ it('checks the frozen terminal frames in code quality independently of Rust', ()
   expect(parity).toContain(
     'pnpm --filter @tmt/colab-app --fail-if-no-match test test/terminal-frame.test.ts'
   );
-  expect(parity).not.toMatch(/^\s+if:/m);
+  // A light merge group runs the whole app suite, these frames included, in `queue-app`.
+  expect(parity.match(/^\s+if: .*$/gm)).toEqual([
+    "        if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}",
+  ]);
   expect(workflow).not.toContain('wasm-bindgen');
 });
 
@@ -449,6 +453,12 @@ describe('complete trusted-main verification', () => {
       return /^reused=(.*)$/m.exec(output.text())![1];
     }
     const tokens = (reused: string) => reused.split('|').filter(Boolean).sort();
+    // A light group ran less inside jobs that passed, so main reuses nothing from it.
+    for (const name of QUEUE_JOB_NAMES) {
+      expect(read(run, [...rows, row(name)])).toBe('');
+      expect(read(run, [...rows, { ...row(name), conclusion: 'skipped' }])).not.toBe('');
+    }
+    routes.length = 0;
     const reused = read();
     // Two reads at most: the exact-SHA merge-group run and its attempt's jobs.
     expect(routes.filter((route) => route.startsWith('actions/'))).toHaveLength(2);
@@ -683,9 +693,13 @@ describe('complete trusted-main verification', () => {
     expect(calls.map(({ route }) => route)).toEqual([
       'actions/runs/42/attempts/1/jobs?per_page=100&page=1',
       'issues/3054/comments?per_page=100&page=1',
+      'actions/workflows/ci.yml/runs?event=push&branch=main&status=success&per_page=20',
+      `commits?sha=${context.sha}&per_page=100`,
       'issues/3054/comments',
     ]);
-    const post = calls[2];
+    const post = calls[4];
+    // Unreadable history never stops the notice.
+    expect(post.body).toContain('since the last green full run could not be read');
     expect(post.method).toBe('POST');
     expect(post.body).toContain(`failed at ${context.sha}, attempt 1`);
     expect(post.body).toContain('[job 7](https://github.com/tmt-ninja/tmt/actions/runs/42/job/7)');
@@ -704,6 +718,40 @@ describe('complete trusted-main verification', () => {
     expect(writes).toBe(1);
   });
 
+  it('names the pull requests merged since the last green full run', () => {
+    const green = 'b'.repeat(40);
+    const commit = (sha: string, message: string) => ({ sha, commit: { message } });
+    const notice = (runs: unknown[]) => {
+      let body = '';
+      notifyMainFullFailure(context, (route, method, sent) => {
+        if (method === 'POST') {
+          body = sent!;
+          return { id: 99 };
+        }
+        if (route.startsWith('actions/runs/')) return { total_count: 1, jobs: [job(7, 'failure')] };
+        if (route.startsWith('actions/workflows/')) return { workflow_runs: runs };
+        if (route.startsWith('commits?'))
+          return [
+            commit(context.sha, 'fix(a): newest (#12)\n\nMentions (#99)'),
+            commit('c'.repeat(40), 'fix(b): older (#11)'),
+            commit(green, 'fix(c): green (#10)'),
+            commit('d'.repeat(40), 'fix(d): before (#9)'),
+          ];
+        return [];
+      });
+      return body;
+    };
+    const push = { event: 'push', head_branch: 'main', head_sha: green };
+    const found = notice([push]);
+    expect(found).toContain(`Last green full run: ${green}. Merged since, newest first: #12, #11.`);
+    expect(found).toContain('revert the pull request that broke main first');
+    expect(found).toContain('run only the failed tests');
+    const missing = notice([{ ...push, event: 'workflow_dispatch' }]);
+    expect(missing).toContain(
+      'No green full run in the last 4 commits. Merged since, newest first: #12, #11, #10, #9.'
+    );
+  });
+
   it('retries a timed-out jobs read inside the visibility budget but never retries a POST', () => {
     let reads = 0;
     let writes = 0;
@@ -712,7 +760,7 @@ describe('complete trusted-main verification', () => {
       notifyMainFullFailure(
         context,
         (route, method) => {
-          if (route.startsWith('actions/')) {
+          if (route.startsWith('actions/runs/')) {
             if (++reads === 1) throw timeout;
             return { total_count: 1, jobs: [job(1, 'failure')] };
           }
@@ -784,7 +832,7 @@ describe('complete trusted-main verification', () => {
       let writes = 0;
       const comments: { id: number; user: { login: string }; body: string }[] = [];
       const request = (route: string, method?: string, body?: string) => {
-        if (route.startsWith('actions/')) {
+        if (route.startsWith('actions/runs/')) {
           reads += 1;
           return { total_count: jobs.length, jobs };
         }
@@ -869,7 +917,7 @@ describe('complete trusted-main verification', () => {
         };
       return method === 'POST' ? { id: 99 } : [];
     });
-    expect(routes).toHaveLength(4);
+    expect(routes).toHaveLength(6);
     expect(routes[1]).toContain('page=2');
     for (const response of [
       { total_count: 2, jobs: [job(1, 'failure')] },
@@ -899,7 +947,16 @@ describe('complete trusted-main verification', () => {
     const ids = [...workflow.split('\njobs:\n')[1].matchAll(/^  ([a-z][a-z0-9-]+):\n/gm)].map(
       (match) => match[1]
     );
-    expect(ids.sort()).toEqual([...MAIN_FULL_JOBS, 'complete-main', 'notify-main-failure'].sort());
+    // The light queue's own jobs never run on main.
+    expect(ids.sort()).toEqual(
+      [
+        ...MAIN_FULL_JOBS,
+        'complete-main',
+        'notify-main-failure',
+        'queue-app',
+        'queue-guards',
+      ].sort()
+    );
     const complete = job('complete-main');
     const needs = complete.split('    needs:\n')[1].split('    if:')[0];
     expect([...needs.matchAll(/^      - (.+)$/gm)].map((match) => match[1]).sort()).toEqual(
@@ -1897,6 +1954,10 @@ describe('component map', () => {
       'unknown consumer'
     );
     expect(invalid((value) => (value.rules[1].id = value.rules[0].id))).toThrow('repeated');
+    expect(invalid((value) => (value.queueRules[0].tests = ['colab']))).toThrow('unknown tests');
+    expect(invalid((value) => (value.queueRules[1].id = value.queueRules[0].id))).toThrow(
+      'repeated'
+    );
     expect(invalid((value) => (value.rules[0].paths = []))).toThrow('non-empty list');
     expect(invalid((value) => delete value.rules[0].why)).toThrow('needs a reason');
     expect(invalid((value) => (value.components = {}))).toThrow('no components');
@@ -4042,7 +4103,7 @@ describe('CI diff and command integration', () => {
     expect(selectNativeScope([spec])).not.toBe('full');
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const quality = ci.split('\n  code-quality:\n')[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
-    expect(quality).not.toContain('native_scope');
+    expect(quality.split('    steps:\n')[0]).not.toContain('native_scope');
     const checks = quality
       .split('      - name: Run code quality checks\n')[1]
       .split('      - name:')[0];
@@ -4508,6 +4569,101 @@ describe('CI diff and command integration', () => {
         colab_acceptance: 'false',
       });
       expect(select(['merge-group', shared]).outputs).toEqual(full);
+
+      // The light queue (#9238), by the setting on main and never by the group's own copy.
+      const setting = (text: string, ref: string, parent: string) => {
+        const blob = runPackedCommand('git', ['hash-object', '-w', '--stdin'], {
+          cwd: root,
+          env,
+          input: text,
+        }).trim();
+        const github = runPackedCommand('git', ['mktree'], {
+          cwd: root,
+          env,
+          input: `100644 blob ${blob}\tmerge-queue.json\n`,
+        }).trim();
+        const tree = runPackedCommand('git', ['mktree'], {
+          cwd: root,
+          env,
+          input: `${git(['ls-tree', parent])}040000 tree ${github}\t.github\n`,
+        }).trim();
+        const identity = ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid'];
+        const commit = git([...identity, 'commit-tree', tree, '-p', parent, '-m', 'set']).trim();
+        git(['update-ref', ref, commit]);
+        return commit;
+      };
+      const onTop = (parent: string, file: string) => {
+        const index = path.join(root, 'light-index');
+        const at = (args: string[], input?: string) =>
+          runPackedCommand('git', args, {
+            cwd: root,
+            env: { ...env, GIT_INDEX_FILE: index },
+            input,
+          });
+        at(['read-tree', parent]);
+        const blob = at(['hash-object', '-w', '--stdin'], file).trim();
+        at(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`]);
+        const identity = ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid'];
+        return at([
+          ...identity,
+          'commit-tree',
+          at(['write-tree']).trim(),
+          '-p',
+          parent,
+          '-m',
+          file,
+        ]).trim();
+      };
+      const main = 'refs/remotes/origin/main';
+      const own = setting('{"light": true}', 'refs/heads/own', base);
+      expect(select(['merge-group', own]).outputs).toEqual(full);
+      for (const text of ['{"light": false}', '{"light": "true"}', '{', 'null']) {
+        const off = setting(text, main, base);
+        expect(select(['merge-group', onTop(off, 'unknown-input')]).outputs).toEqual(full);
+      }
+      const on = setting('{"light": true}', main, base);
+      const skipped = {
+        colab_chrome: 'false',
+        colab_container: 'false',
+        colab_power_cut: 'false',
+        browser_ui: 'false',
+        native_notices: 'false',
+        e2e_shard_1: '',
+        e2e_shard_2: '',
+        e2e_shard_3: '',
+      };
+      const quick = select(['merge-group', onTop(on, 'go/internal/ops/fixture.go')]);
+      expect(quick.outputs).toMatchObject({
+        ...skipped,
+        native_scope: 'queue',
+        go_tests: 'false',
+        scoped_unit_tests: 'false',
+      });
+      expect(quick.evidence).toContain('Light merge queue: quick checks. Main runs everything');
+      const store = onTop(on, 'go/internal/adapters/storage/migrations.go');
+      // The whole group counts, not only its last pull request.
+      const stores = select(['merge-group', onTop(store, 'go/internal/ops/fixture.go')]);
+      expect(stores.outputs).toMatchObject({
+        ...skipped,
+        native_scope: 'queue',
+        go_tests: 'true',
+        scoped_unit_tests: 'false',
+      });
+      expect(select(['merge-group', onTop(on, 'unknown-input')]).outputs).toMatchObject({
+        ...skipped,
+        native_scope: 'queue-release',
+        go_tests: 'true',
+        scoped_unit_tests: 'true',
+      });
+      expect(select(['merge-group', onTop(on, '.agents/x.md')]).outputs.native_scope).toBe('none');
+      // A pull request keeps its full checks, and a group without a readable diff the full queue.
+      expect(select([on, store]).outputs).toEqual(
+        select([base, onTop(base, 'go/internal/adapters/storage/migrations.go')]).outputs
+      );
+      expect(select(['merge-group', on]).outputs).toEqual(
+        select(['merge-group', '0'.repeat(40)]).outputs
+      );
+      git(['update-ref', main, base]);
       git(['update-ref', 'refs/remotes/origin/main', docs]);
       const empty = select(['merge-group', docs]);
       git(['update-ref', 'refs/remotes/origin/main', base]);
@@ -5115,7 +5271,9 @@ describe('required CI gate', () => {
     expect(tests).toContain('packages: tmux zsh');
     const checks = job('go-checks');
     const trial = checks.split('name: Trial build tests')[1]!.split('\n      - ')[0]!;
-    expect(trial).not.toContain('if:');
+    // Only a light merge group leaves these two to main.
+    const heavy = "!startsWith(needs.changes.outputs.native_scope, 'queue')";
+    expect(trial.match(/if: .*/g)).toEqual([`if: \${{ ${heavy} }}`]);
     expect(trial).toContain('-tags nativecompat,trial');
     expect(trial).toContain('./internal/home ./internal/adapters/install');
     expect(trial).toContain('./internal/cli ./internal/adapters/storage');
@@ -5136,7 +5294,9 @@ describe('required CI gate', () => {
     expect(warm).toContain('go build -tags nativecompat -o /dev/null ./cmd/tmt');
     expect(race.indexOf(warm)).toBeLessThan(race.indexOf('scripts/race-shards.py concurrent'));
     const smoke = checks.split('name: Standalone smoke')[1]!.split('\n      - ')[0]!;
-    expect(smoke).toContain(`if: ${beforeMerge}`);
+    expect(smoke).toContain(
+      `if: github.event_name == 'pull_request' || (github.event_name == 'merge_group' && ${heavy})`
+    );
     expect(smoke).toContain('TestDefaultRootIsolatedFlavorIgnoresLegacyRoots');
     expect(smoke).toContain('TestChildEnvPinsTheIsolatedRoot');
     expect(smoke).toContain('TestVersionWithoutInjectionIsTheFlavorDevVersion');
@@ -5353,8 +5513,16 @@ describe('required CI gate', () => {
       expect(consumer).toContain('if: always()');
       expect(gate).toContain(`name: unit-${group}-\${{ github.run_id }}`);
     }
+    expect(gate).toMatch(
+      /needs:\s+\[changes, unit-tooling, unit-release, go-checks, go-tests, go-race, queue-app, queue-guards\]/
+    );
+    // Outside a light merge group both of its jobs must be skipped, and inside it both must pass.
     expect(gate).toContain(
-      'needs: [changes, unit-tooling, unit-release, go-checks, go-tests, go-race]'
+      'run: node typescript/scripts/ci-scope.mjs gate "$LIGHT" "$APP_RESULT" "$GUARDS_RESULT"'
+    );
+    expect(gate).toContain("LIGHT: ${{ startsWith(needs.changes.outputs.native_scope, 'queue') }}");
+    expect(gate).toContain(
+      "Require exactly the selected successful consumers\n        if: needs.changes.outputs.native_scope != 'queue'"
     );
     expect(job('changes')).toContain(
       'go_tests: ${{ steps.mainfull.outputs.go_tests || steps.scope.outputs.go_tests || steps.queue.outputs.go_tests }}'
@@ -5393,6 +5561,13 @@ describe('required CI gate', () => {
     expect(passes('ops', 'false', 'skipped', 'skipped', 'skipped')).toBe(true);
     expect(passes('ops', 'true', 'skipped', 'success', 'success')).toBe(true);
     expect(passes('ops', '', 'skipped', 'skipped', 'skipped')).toBe(false);
+    for (const scope of ['queue', 'queue-release']) {
+      expect(passes(scope, 'false', 'success', 'skipped', 'skipped')).toBe(true);
+      expect(passes(scope, 'true', 'success', 'success', 'success')).toBe(true);
+      expect(passes(scope, 'false', 'skipped', 'skipped', 'skipped')).toBe(false);
+      expect(passes(scope, 'true', 'success', 'skipped', 'success')).toBe(false);
+      expect(passes(scope, 'true', 'success', 'success', 'skipped')).toBe(false);
+    }
     for (const result of ['skipped', 'failure', 'cancelled']) {
       expect(passes('ops', 'true', 'skipped', result, 'success')).toBe(false);
       expect(passes('ops', 'true', 'skipped', 'success', result)).toBe(false);
@@ -5845,7 +6020,14 @@ describe('required CI gate', () => {
         "if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')"
       );
     expect(job('unit-tests')).toContain(
-      "if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') }}"
+      "if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true' || startsWith(needs.changes.outputs.native_scope, 'queue')) }}"
+    );
+    for (const id of ['queue-app', 'queue-guards'])
+      expect(job(id)).toContain(
+        "if: needs.changes.outputs.verify == 'true' && startsWith(needs.changes.outputs.native_scope, 'queue')\n"
+      );
+    expect(job('queue-guards')).toContain(
+      'go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...'
     );
     expect(job('packed-native-install')).toContain(
       "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
@@ -6030,7 +6212,9 @@ describe('required CI gate', () => {
     const colabCheck = steps(job('code-quality')).find(
       (step) => step.name === 'Verify colab app on every pull request'
     );
-    expect(colabCheck?.scope ?? '').toBe('');
+    expect(colabCheck?.scope).toBe(
+      "${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}"
+    );
     expect(colabCheck?.body).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match check\n');
     expect(debugFixtures?.body).toContain(
       'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"'

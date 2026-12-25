@@ -156,6 +156,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # A light merge queue reads when the pull requests of the group were last green.
+      actions: read
       pull-requests: read
     steps:
       - name: Check out repository
@@ -165,6 +167,11 @@ jobs:
           fetch-depth: 0
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
+      - name: Refuse a queued pull request whose green run is too old
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node typescript/scripts/merge-queue.mjs fresh
       - name: Check the schema numbers of every store
         run: node typescript/scripts/schema-numbers.mjs
       - name: Check PR commit author and committer emails
@@ -275,15 +282,19 @@ jobs:
           pnpm --filter @tmt/colab-client --fail-if-no-match check
           pnpm --filter @tmt/colab-client --fail-if-no-match test
 
+      # A light merge group does the app's part in `queue-app`, beside this job.
       - name: Install locked colab app tools
+        if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app install --frozen-lockfile --ignore-scripts
       - name: Verify TypeScript terminal frames against the frozen Rust fixture
+        if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match test test/terminal-frame.test.ts
       - name: Verify colab app on every pull request
+        if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}
         working-directory: typescript
-        run: |
+        run: &colab-app-checks |
           pnpm --filter @tmt/colab-app --fail-if-no-match check
           pnpm --filter @tmt/colab-app --fail-if-no-match test
           pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles
@@ -994,7 +1005,7 @@ jobs:
   go-checks:
     name: Go checks
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|go-checks|')
+    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || startsWith(needs.changes.outputs.native_scope, 'queue')) && !contains(needs.changes.outputs.reused, '|go-checks|')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -1037,7 +1048,7 @@ jobs:
       - name: Compile the release upgrade adapter
         run: go test -mod=readonly -tags nativecompat,releaseproof -c -o /dev/null ./internal/adapters/release
       - name: Standalone smoke
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request' || (github.event_name == 'merge_group' && !startsWith(needs.changes.outputs.native_scope, 'queue'))
         shell: bash
         run: |
           # Exercise the isolated binary without the shipped version injection.
@@ -1048,6 +1059,7 @@ jobs:
             grep -q "^--- PASS: $name " "$RUNNER_TEMP/standalone.log"
           done
       - name: Trial build tests
+        if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}
         # The trial build's tag-only and flavor.Trial branches, which the vet
         # step above only compiles. cli is limited to its trial rows and the
         # shipped Herdr approval; a package whose trial rows only skip is not listed.
@@ -1062,6 +1074,54 @@ jobs:
           python3 -I scripts/race-shards-test.py
           node --test scripts/go-dist-plan.test.mjs
           node --test scripts/colab-parity-identities.test.mjs
+
+  # Only a light merge group (.github/merge-queue.json) runs these two; `Unit tests` requires them.
+  queue-app:
+    name: Light queue app build
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && startsWith(needs.changes.outputs.native_scope, 'queue')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - name: Install the app and the scripts that check it
+        working-directory: typescript
+        run: |
+          pnpm --filter tmt install --frozen-lockfile --ignore-scripts
+          pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Verify colab app
+        working-directory: typescript
+        run: *colab-app-checks
+
+  queue-guards:
+    name: Light queue guards
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && startsWith(needs.changes.outputs.native_scope, 'queue')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - *go-cache-restore
+      - uses: ./.github/actions/setup-tooling
+      - name: Install dependencies
+        working-directory: typescript
+        run: pnpm --filter tmt install --frozen-lockfile --ignore-scripts
+      - name: Check the repository layout and every shard inventory
+        working-directory: typescript
+        run: pnpm exec vp test run --config vitest.config.ts test/tooling/repository-layout.test.ts test/tooling/architecture.test.ts test/tooling/e2e-shards.test.ts test/tooling/e2e-selection.test.ts test/tooling/native-shards.test.ts test/tooling/colab-acceptance-shards.test.ts test/tooling/unit-test-consumers.test.ts test/tooling/go-toolchain-pin.test.ts test/tooling/cargo-workspace.test.ts test/tooling/github-repository.test.ts test/tooling/performance-contract.test.ts test/tooling/native-database-layout.test.ts test/tooling/native-application-schema.test.ts test/tooling/ci-gate-time.test.ts test/tooling/ci-macos-demand.test.ts test/tooling/merge-queue.test.ts test/tooling/schema-numbers.test.ts
+      - name: Test Ops, its board frames and the architecture
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...
 
   go-tests:
     name: Go tests (${{ matrix.flavour }}, ${{ matrix.shard }})
@@ -1264,8 +1324,9 @@ jobs:
 
   unit-tests:
     name: Unit tests
-    needs: [changes, unit-tooling, unit-release, go-checks, go-tests, go-race]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') }}
+    needs:
+      [changes, unit-tooling, unit-release, go-checks, go-tests, go-race, queue-app, queue-guards]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true' || startsWith(needs.changes.outputs.native_scope, 'queue')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1273,6 +1334,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-tooling
+      - name: Require the light queue's own jobs, and only in that queue
+        env:
+          LIGHT: ${{ startsWith(needs.changes.outputs.native_scope, 'queue') }}
+          APP_RESULT: ${{ needs.queue-app.result }}
+          GUARDS_RESULT: ${{ needs.queue-guards.result }}
+        run: node typescript/scripts/ci-scope.mjs gate "$LIGHT" "$APP_RESULT" "$GUARDS_RESULT"
       - name: Require the selected Go suites
         env:
           SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -1283,7 +1350,8 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           case "$SCOPE:$GO_SELECTED" in
-            full:true) checks=success; tests=success ;;
+            full:true|queue:true|queue-release:true) checks=success; tests=success ;;
+            queue:false|queue-release:false) checks=success; tests=skipped ;;
             ops:true) checks=skipped; tests=success ;;
             ops:false) checks=skipped; tests=skipped ;;
             tooling:false) checks=skipped; tests=skipped ;;
@@ -1292,6 +1360,7 @@ jobs:
           test "$GO_CHECKS" = "$checks" && test "$GO_TESTS" = "$tests" && test "$GO_RACE" = "$tests" || {
             echo "::error::Go checks $GO_CHECKS, Go tests $GO_TESTS, Go race $GO_RACE; expected $checks/$tests/$tests for scope $SCOPE on $EVENT"; exit 1; }
       - name: Require exactly the selected successful consumers
+        if: needs.changes.outputs.native_scope != 'queue'
         working-directory: typescript
         env:
           TOOLING_RESULT: ${{ needs.unit-tooling.result == 'skipped' && contains(needs.changes.outputs.reused, '|unit-tooling|') && 'success' || needs.unit-tooling.result }}

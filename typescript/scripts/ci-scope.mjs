@@ -31,6 +31,39 @@ const TOOLING_SCOPE = 'tooling';
 /** What a component-map rule may select. */
 const CONSUMERS = ['native', TOOLING_SCOPE];
 
+// The light merge queue (#9238). A merge group runs quick checks and, by `queueRules`, whole test
+// packages of the stores and of security parts; main then runs everything, without reuse.
+const QUEUE_SCOPE = 'queue';
+/** The light queue plus the retained tooling and release tests. */
+const QUEUE_RELEASE_SCOPE = 'queue-release';
+const QUEUE_SCOPES = [QUEUE_SCOPE, QUEUE_RELEASE_SCOPE];
+const QUEUE_TESTS = ['go', 'release'];
+/** Jobs that only a light merge group runs; ci.yml names them the same. */
+export const QUEUE_JOB_NAMES = ['Light queue guards', 'Light queue app build'];
+
+/** The one setting. `{"light": true}` alone means light; anything else is the full queue. */
+export const MERGE_QUEUE_SETTING = '.github/merge-queue.json';
+const ORIGIN_MAIN = 'refs/remotes/origin/main';
+export function isLightQueue(text) {
+  try {
+    return JSON.parse(text)?.light === true;
+  } catch {
+    return false;
+  }
+}
+const checkedOutQueueIsLight = (root) => {
+  const file = resolve(root, MERGE_QUEUE_SETTING);
+  return existsSync(file) && isLightQueue(readFileSync(file, 'utf8'));
+};
+/** Read from main and not from the group, so a pull request cannot make its own queue run light. */
+export function mainQueueIsLight(git) {
+  try {
+    return isLightQueue(git(['show', `${ORIGIN_MAIN}:${MERGE_QUEUE_SETTING}`]));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * `**` matches any path (newlines included: git paths may contain them), `*` and `?`
  * stay inside one directory; everything else is literal.
@@ -423,6 +456,22 @@ export function parseComponentMap(text, { historical = false } = {}) {
         throw new Error(`Invalid test-only references for ${declaration.root}.`);
     }
   }
+  const queueIds = new Set();
+  const queueRules = (map.queueRules ?? []).map((rule) => {
+    if (typeof rule.id !== 'string' || queueIds.has(rule.id))
+      throw new Error(`Queue rule id ${rule.id} is missing or repeated.`);
+    queueIds.add(rule.id);
+    if (!Array.isArray(rule.tests) || rule.tests.some((name) => !QUEUE_TESTS.includes(name)))
+      throw new Error(`Queue rule ${rule.id} names unknown tests.`);
+    const globs = nonEmptyStrings(rule.paths, `Queue rule ${rule.id} paths`);
+    return {
+      id: rule.id,
+      why: reason(rule.why, `Queue rule ${rule.id}`),
+      tests: rule.tests,
+      globs,
+      patterns: globs.map(globToRegExp),
+    };
+  });
   const ids = new Set();
   const rules = (map.rules ?? []).map((rule) => {
     if (typeof rule.id !== 'string' || ids.has(rule.id)) {
@@ -449,6 +498,7 @@ export function parseComponentMap(text, { historical = false } = {}) {
   return {
     components,
     rules,
+    queueRules,
     digest: createHash('sha256').update(text).digest('hex').slice(0, 12),
   };
 }
@@ -1820,13 +1870,27 @@ export function selectNativeScope(paths, map = componentMap()) {
 
 /** The tests a scoped component runs, for the workflow to pass on as word lists. */
 export function scopedChecks(scope, map = componentMap()) {
-  if (scope === TOOLING_SCOPE) return { nativeTests: [], e2eFiles: [], unitTests: true };
+  if (scope === TOOLING_SCOPE || QUEUE_SCOPES.includes(scope))
+    return { nativeTests: [], e2eFiles: [], unitTests: scope !== QUEUE_SCOPE };
   const checks = map.components.find(({ name }) => name === scope)?.scopedChecks;
   return {
     nativeTests: checks?.nativeTests ?? [],
     e2eFiles: checks?.e2eFiles ?? [],
     unitTests: checks?.unitTests ?? false,
   };
+}
+
+/** The whole test packages a light merge group runs, and the first path that selects each. */
+export function selectQueueTests(paths, map = componentMap()) {
+  const selected = new Map();
+  for (const path of paths) {
+    const rule = map.queueRules.find(({ patterns }) =>
+      patterns.some((pattern) => pattern.test(path))
+    );
+    for (const name of rule ? rule.tests : QUEUE_TESTS)
+      if (!selected.has(name)) selected.set(name, { path, rule: rule?.id ?? 'unknown path' });
+  }
+  return selected;
 }
 
 const EVIDENCE_ROWS = 100;
@@ -1879,6 +1943,7 @@ export function ciGatePasses(selected, results) {
 function isScoped(scope, map) {
   return (
     scope === TOOLING_SCOPE ||
+    QUEUE_SCOPES.includes(scope) ||
     map.components.some((component) => component.name === scope && component.scopedChecks)
   );
 }
@@ -2046,6 +2111,9 @@ function mergeGroupReuse(context, request) {
     `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`
   );
   if (!Array.isArray(jobs) || jobs.length !== total_count || total_count > 100) return '';
+  // A light group skips steps inside jobs that pass, so none of its results count for main.
+  if (jobs.some((job) => QUEUE_JOB_NAMES.includes(job.name) && job.conclusion !== 'skipped'))
+    return '';
   const passedJob = (name) => {
     const rows = jobs.filter((job) => job.name === name);
     return rows.length === 1 &&
@@ -2116,6 +2184,33 @@ export function mainFullGatePasses(context, needs) {
     return false;
   const shards = e2eShardFiles('full', []);
   return shards.every((files, index) => outputs[`e2e_shard_${index + 1}`] === files.join(' '));
+}
+
+const RED_MAIN_COMMITS = 100;
+
+/** The pull requests merged since the last green full run, newest first, for a red-main notice. */
+function mergedSinceGreen(sha, request) {
+  const { workflow_runs: runs } = request(
+    'actions/workflows/ci.yml/runs?event=push&branch=main&status=success&per_page=20'
+  );
+  const commits = request(`commits?sha=${sha}&per_page=${RED_MAIN_COMMITS}`);
+  if (!Array.isArray(runs) || !Array.isArray(commits) || commits[0]?.sha !== sha)
+    throw new Error('Incomplete main history.');
+  const green = new Set(
+    runs
+      .filter((run) => run.event === 'push' && run.head_branch === 'main')
+      .map((run) => run.head_sha)
+  );
+  const found = commits.findIndex((commit) => green.has(commit.sha));
+  const pulls = commits
+    .slice(0, found < 0 ? commits.length : found)
+    .flatMap((commit) => /\(#(\d+)\)$/.exec(commit.commit.message.split('\n', 1)[0])?.[1] ?? []);
+  return [
+    found < 0
+      ? `No green full run in the last ${commits.length} commits.`
+      : `Last green full run: ${commits[found].sha}.`,
+    `Merged since, newest first: ${pulls.map((number) => `#${number}`).join(', ') || 'none found'}.`,
+  ].join(' ');
 }
 
 /** Failure-only, main-reviewed notification; the port exposes no release or PR mutation. */
@@ -2221,7 +2316,15 @@ export function notifyMainFullFailure(context, request, { sleep } = {}) {
     );
     for (const name of names) lines.push(`- Gate dependency ${name}: ${needs[name].result}`);
   }
-  const body = `${marker}\nComplete main verification failed at ${context.sha}, attempt ${attempt}. Infra: fix forward before considering scoped enablement.\n\n[Run ${run}](${url})\n\n${lines.join('\n')}${failed.length > 50 ? `\n${failed.length - 50} more failed jobs in the run.` : ''}`;
+  let since;
+  try {
+    since = mergedSinceGreen(context.sha, request);
+  } catch {
+    since = 'The pull requests merged since the last green full run could not be read.';
+  }
+  const next =
+    'Rerun a known unstable test once. Else run only the failed tests on the commits in between, each time on the middle one, revert the pull request that broke main first, and repair it after.';
+  const body = `${marker}\nComplete main verification failed at ${context.sha}, attempt ${attempt}. ${next}\n\n${since}\n\n[Run ${run}](${url})\n\n${lines.join('\n')}${failed.length > 50 ? `\n${failed.length - 50} more failed jobs in the run.` : ''}`;
   // An uncertain POST is never repeated. A rerun reads the marker before writing.
   const created = request('issues/3054/comments', 'POST', body);
   if (!record(created) || !integer(created.id))
@@ -2252,7 +2355,8 @@ function expectedNativeResults(scope, map, macos = 'true') {
   const unitTests = checks.unitTests ? 'success' : 'skipped';
   return {
     nativeProcess: 'success',
-    unitTests,
+    // `Unit tests` also collects the light queue's own jobs, so that queue always runs it.
+    unitTests: QUEUE_SCOPES.includes(scope) ? 'success' : unitTests,
     e2eShard1: checks.e2eFiles.length > 0 ? 'success' : 'skipped',
     e2eShard2: 'skipped',
     e2eShard3: 'skipped',
@@ -2369,7 +2473,7 @@ export function fetchSelectionHistory(args, { cwd }) {
   }
   const git = (...command) => runPackedCommand('git', command, { cwd });
   const shallow = () => git('rev-parse', '--is-shallow-repository').trim() !== 'false';
-  const main = 'refs/remotes/origin/main';
+  const main = ORIGIN_MAIN;
   // SIGTERM lets git remove its lock files, so that a repeated run can continue.
   const fetched = spawnSync(
     'git',
@@ -2395,7 +2499,7 @@ export function fetchSelectionHistory(args, { cwd }) {
   const [base, head] = queue ? [main, commits[0]] : commits;
   const mergeBases = git('merge-base', '--all', base, head).trim().split('\n');
   for (const rev of new Set([...mergeBases, base, head])) {
-    for (const file of [CI_WORKFLOW, PNPM_LOCKFILE]) {
+    for (const file of [CI_WORKFLOW, PNPM_LOCKFILE, MERGE_QUEUE_SETTING]) {
       // The trees are local, so an empty listing means the commit has no such file.
       if (git('ls-tree', rev, '--', file) !== '') git('show', `${rev}:${file}`);
     }
@@ -2451,7 +2555,7 @@ export function runCiScope(
       ((route, method = 'GET', body) => {
         if (!env.GH_TOKEN)
           throw new Error('Main verification API needs the workflow token environment.');
-        if (++requests > 12) throw new Error('Main verification API request budget exceeded.');
+        if (++requests > 14) throw new Error('Main verification API request budget exceeded.');
         const args = ['api', `repos/${env.GITHUB_REPOSITORY}/${route}`, '--method', method];
         if (body !== undefined) args.push('-f', `body=${body}`);
         const output = runPackedCommand('gh', args, { cwd, env, timeoutMs: 10_000 });
@@ -2468,7 +2572,8 @@ export function runCiScope(
       stdout.write('admitted=true\nverify=true\nmacos=true\n');
       let reused = '';
       try {
-        reused = mergeGroupReuse(context, api);
+        // Behind a light queue main is the full verification: it runs everything itself.
+        if (!checkedOutQueueIsLight(cwd)) reused = mergeGroupReuse(context, api);
       } catch {
         stderr.write('Merge-group evidence unavailable. Running complete main verification.\n');
       }
@@ -2561,7 +2666,7 @@ export function runCiScope(
         }
         // HEADGREEN may set the event base to a preceding, still-pending queue commit.
         // Anchor at fetched main so a later prose-only tip retains earlier native work.
-        base = runPackedCommand('git', ['merge-base', '--all', 'refs/remotes/origin/main', head], {
+        base = runPackedCommand('git', ['merge-base', '--all', ORIGIN_MAIN, head], {
           cwd,
           env: process.env,
         }).trim();
@@ -2578,6 +2683,18 @@ export function runCiScope(
     }
   }
   selection ??= { paths: [], areas: selectCiAreas([]), nativeScope: selectNativeScope([]) };
+  // An empty or unreadable diff keeps the full queue. A group without native work stays `none`.
+  const light =
+    queue &&
+    !fallback &&
+    mainQueueIsLight((command) => runPackedCommand('git', command, { cwd, env: process.env }));
+  const queueTests =
+    light && selection.nativeScope !== 'none' ? selectQueueTests(selection.paths) : new Map();
+  if (light && selection.nativeScope !== 'none')
+    selection = {
+      ...selection,
+      nativeScope: queueTests.has('release') ? QUEUE_RELEASE_SCOPE : QUEUE_SCOPE,
+    };
   if (full) selection.areas = { native: true };
   // Only pull requests run colab-browser.yml; merge groups, seeds and full runs select none of it.
   const pullRequest = !queue && !seed && !full;
@@ -2655,19 +2772,21 @@ export function runCiScope(
       ));
   const remoteRuntimeProof = runtimeProofProduct('remote');
   const colabRuntimeProof = runtimeProofProduct('colab');
-  const nativeNotices = !seed && (full || selectNativeNotices(selection.paths));
+  const nativeNotices = !seed && !light && (full || selectNativeNotices(selection.paths));
   const wireContracts =
     !seed && (full || Boolean(fallback) || selectWireContracts(selection.paths));
   const browserUi =
     !seed &&
+    !light &&
     (full ||
       selectBrowserUi(selection.paths, () => ciWorkflowAffectsBrowserUi(base, head, range, cwd)));
-  const colabChrome = mainFull || (!seed && !full && selectColabChrome(selection.paths));
+  const colabChrome = mainFull || (!seed && !full && !light && selectColabChrome(selection.paths));
   const colabPowerCut =
-    mainFull || (!seed && !full && (Boolean(fallback) || selectColabPowerCut(selection.paths)));
+    mainFull ||
+    (!seed && !full && !light && (Boolean(fallback) || selectColabPowerCut(selection.paths)));
   const colabContainer =
     mainFull ||
-    (!seed && !full && (Boolean(fallback) || selectColabContainer(selection.paths, cwd)));
+    (!seed && !full && !light && (Boolean(fallback) || selectColabContainer(selection.paths, cwd)));
   const evidence =
     (full || seed || fallback
       ? `### CI selection\n\n${fallback ?? (mainFull ? 'Complete trusted-main verification.' : full ? 'Weekly/manual retained-product verification.' : 'Main cache seed.')}\n`
@@ -2693,12 +2812,19 @@ export function runCiScope(
     `\nColab power-cut recovery (store, page, page owner, script or Go module inputs; required through Native package matrix): ${colabPowerCut}.\n` +
     `\nColab container recovery (image, app or Go build inputs; required through Native package matrix): ${colabContainer}.\n` +
     `\nBrowser UI gallery audits selection (leaf, tokens or closed build inputs; required through Native package matrix): ${browserUi}.\n` +
-    `\nNative dependency notices selection: ${nativeNotices}.\n`;
+    `\nNative dependency notices selection: ${nativeNotices}.\n` +
+    (light
+      ? `\nLight merge queue: quick checks${[...queueTests]
+          .map(([name, { path, rule }]) => `, all ${name} tests (${rule}: \`${path}\`)`)
+          .join('')}. Main runs everything after the merge.\n`
+      : '');
   stderr.write(evidence);
   if (summaryFile) appendFileSync(summaryFile, evidence);
   const { areas, nativeScope } = selection;
   // Ops and TUI Go paths keep the narrow native inventory but still need both Go test modes.
-  const goTests = nativeScope === 'full' || selection.paths.some((p) => p.startsWith('go/'));
+  const goTests = light
+    ? queueTests.has('go')
+    : nativeScope === 'full' || selection.paths.some((p) => p.startsWith('go/'));
   const checks = scopedChecks(nativeScope);
   const e2eShards = e2eShardFiles(nativeScope, checks.e2eFiles);
   const dockerE2e =

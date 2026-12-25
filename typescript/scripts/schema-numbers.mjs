@@ -158,6 +158,13 @@ export function checkSchemaNumbers(git, rev = 'HEAD') {
   });
 }
 
+/** The stores that have a migration at `to` which `from` does not have. */
+export function storesWithNewMigrations(git, from, to) {
+  return SCHEMA_STORES.filter(
+    (store) => steps(store, git, to).length > steps(store, git, from).length
+  ).map((store) => store.name);
+}
+
 export const gitIn = (cwd) => (args) => runPackedCommand('git', args, { cwd });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
