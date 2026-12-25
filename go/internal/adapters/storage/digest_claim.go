@@ -238,7 +238,9 @@ func reserveDigestEntries(r records, c core.DigestChecklist, opportunity core.Di
 	_, err := r.exec(`INSERT INTO capture_entries(identity_id,batch_id,kind,request_id,source,delivery,checklist_id,created_ms)
 		SELECT ?1,CASE WHEN ?2='turn_boundary' THEN (SELECT id FROM capture_batches WHERE identity_id=?1 AND closed_ms IS NULL) END,
 			'input',request_id,source,'pending',?3,?4 FROM focus_items WHERE checklist_id=?3
-		AND EXISTS(SELECT 1 FROM bindings WHERE identity_id=?1) ORDER BY sequence ON CONFLICT DO NOTHING`,
+		AND EXISTS(SELECT 1 FROM bindings WHERE identity_id=?1) ORDER BY sequence
+		ON CONFLICT(identity_id,request_id,source) WHERE kind='input'
+		DO UPDATE SET batch_id=excluded.batch_id,checklist_id=excluded.checklist_id WHERE delivery='pending'`,
 		c.IdentityID, opportunity, c.ID, c.CreatedAtMs)
 	return err
 }
@@ -373,7 +375,12 @@ func settleDigestRows(r records, c *digestChecklistRow, outcome core.DigestState
 	}
 	switch outcome {
 	case core.DigestStateDefinitelyUnsent:
-		if _, err := r.exec("DELETE FROM capture_entries WHERE checklist_id=? AND delivery='pending'", c.ID); err != nil {
+		// A message keeps the place where it was sent. A result or a timeout
+		// has no such place: the next checklist writes its entry again.
+		if _, err := r.exec("DELETE FROM capture_entries WHERE checklist_id=? AND delivery='pending' AND source<>'incoming'", c.ID); err != nil {
+			return err
+		}
+		if _, err := r.exec("UPDATE capture_entries SET checklist_id=NULL,batch_id=NULL WHERE checklist_id=? AND delivery='pending'", c.ID); err != nil {
 			return err
 		}
 		if _, err := r.exec("UPDATE focus_items SET checklist_id=NULL WHERE checklist_id=?", c.ID); err != nil {

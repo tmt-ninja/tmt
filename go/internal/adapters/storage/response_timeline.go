@@ -23,6 +23,9 @@ type ResponseTimelineQuery struct {
 	Limit          uint64
 	BeforeSequence *uint64
 	NowMs          uint64
+	// IncludeWaiting adds the messages that no turn has taken yet, and tells
+	// for each message when it was sent and what became of it.
+	IncludeWaiting bool
 }
 
 type ResponseTimelinePage struct {
@@ -44,8 +47,16 @@ type ResponseTimelineEntry struct {
 	Retained                  bool
 	Sender                    *ResponseTimelineSender
 	Body                      *ResponseTimelineBody
+	Message                   *ResponseTimelineMessage
 	Acknowledgements          []ResponseTimelineAck
 	AcknowledgementsTruncated bool
+}
+
+// ResponseTimelineMessage is read with IncludeWaiting for a retained message.
+type ResponseTimelineMessage struct {
+	SentAtMs  uint64
+	State     core.DeliveryView
+	KeepReply string
 }
 
 type ResponseTimelineSender struct {
@@ -80,10 +91,19 @@ func (s *Storage) ReadResponseTimeline(ctx context.Context, q ResponseTimelineQu
 	err := s.transact(ctx, true, func(r records) error {
 		rows, err := scanRows(r, `SELECT e.sequence,e.batch_id,e.kind,e.request_id,e.source,e.delivery,e.response_sequence,e.failure
 			FROM capture_entries e JOIN identities i ON i.id=e.identity_id AND i.retired_at_ms IS NULL
-			WHERE e.identity_id=? AND e.delivery!='pending' AND e.sequence<? AND e.created_ms>?
-			ORDER BY e.sequence DESC LIMIT ?`, scanResponseTimelineKey, q.IdentityID, upper, cutoff, q.Limit+1)
+			WHERE e.identity_id=?1 AND e.sequence<?2 AND e.created_ms>?3
+				AND (e.delivery!='pending' OR ?5 AND e.source='incoming' AND EXISTS(SELECT 1 FROM request_attempts a
+					WHERE a.request_id=e.request_id AND a.retention_expires_at_ms>?6))
+			ORDER BY e.sequence DESC LIMIT ?4`, scanResponseTimelineKey, q.IdentityID, upper, cutoff, q.Limit+1,
+			q.IncludeWaiting, q.NowMs)
 		if err != nil {
 			return err
+		}
+		delivery := deliveryProjector{r: r, now: q.NowMs}
+		if q.IncludeWaiting {
+			if delivery.calendar, err = readDigestCalendar(r.one(digestCalendarSelection)); err != nil {
+				return err
+			}
 		}
 		if uint64(len(rows)) > q.Limit {
 			rows = rows[:q.Limit]
@@ -94,6 +114,11 @@ func (s *Storage) ReadResponseTimeline(ctx context.Context, q ResponseTimelineQu
 			entry, response, err := hydrateTimelineEntry(r, q, row)
 			if err != nil {
 				return err
+			}
+			if q.IncludeWaiting && entry.Kind == "input" && row.source == "incoming" {
+				if entry.Message, err = readTimelineMessage(&delivery, *entry.RequestID); err != nil {
+					return err
+				}
 			}
 			page.Entries = append(page.Entries, entry)
 			if response != nil {
@@ -191,6 +216,20 @@ func readTimelineInput(r records, id core.RequestID, source string, now uint64) 
 	}
 	body, err := timelineBody(text, original)
 	return &sender, body, err
+}
+
+func readTimelineMessage(d *deliveryProjector, id core.RequestID) (*ResponseTimelineMessage, error) {
+	attempt, err := d.r.Requests().FindByID(id)
+	if err != nil || attempt == nil || d.now >= attempt.RetentionExpiresAtMs {
+		return nil, err
+	}
+	message := ResponseTimelineMessage{SentAtMs: attempt.PreparedAtMs}
+	if message.State, err = d.project(*attempt); err != nil {
+		return nil, err
+	}
+	err = d.r.one("SELECT "+keepReplyStateSQL("?2", "(?2-?3)")+" FROM request_attempts a"+historyResponseJoinSQL+
+		" WHERE a.request_id=?1", id, d.now, core.ResponseAcceptanceWindowMs).Scan(&message.KeepReply)
+	return &message, err
 }
 
 func readTimelineReply(r records, id core.RequestID, now uint64) (*ResponseTimelineBody, error) {

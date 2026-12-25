@@ -151,6 +151,7 @@ export const AFTER_SCHEMA_8 = [
   { version: 116, name: 'remember a start whose identity text was not delivered' },
   { version: 117, name: 'keep the start options of a member' },
   { version: 118, name: 'record the program that a check run started' },
+  { version: 119, name: 'give each waiting message its place in the conversation' },
 ];
 
 export const EXPECTED_GO_SCHEMA_VERSION = 8 + AFTER_SCHEMA_8.length;

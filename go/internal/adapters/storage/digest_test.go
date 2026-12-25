@@ -347,7 +347,7 @@ func TestDigestReceivingSummaryFreezeAndWakeAdmission(t *testing.T) {
 		t.Fatalf("full idle recovery touched summary: %t %v", changed, err)
 	}
 	var count int
-	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM capture_entries").Scan(&count); err != nil || count != 0 {
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM capture_entries WHERE delivery<>'pending' OR checklist_id IS NOT NULL OR batch_id IS NOT NULL").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("summary reserved full capture: %d %v", count, err)
 	}
 	settle := core.DigestSettlement{IdentityID: q.IdentityID, ChecklistID: q.ChecklistID, AttemptToken: q.AttemptToken,

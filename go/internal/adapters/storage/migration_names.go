@@ -120,6 +120,7 @@ var migrationNames = [...]string{
 	"remember a start whose identity text was not delivered",
 	"keep the start options of a member",
 	"record the program that a check run started",
+	"give each waiting message its place in the conversation",
 }
 
 const SchemaVersion = len(migrationNames)

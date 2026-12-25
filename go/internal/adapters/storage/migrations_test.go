@@ -97,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "118"},
+		{"SELECT COUNT(*) FROM _migrations", "119"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -116,6 +116,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 116", "remember a start whose identity text was not delivered"},
 		{"SELECT name FROM _migrations WHERE version = 117", "keep the start options of a member"},
 		{"SELECT name FROM _migrations WHERE version = 118", "record the program that a check run started"},
+		{"SELECT name FROM _migrations WHERE version = 119", "give each waiting message its place in the conversation"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -666,7 +667,7 @@ func TestHookFlusherRequiresCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 118, found 117") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 119, found 118") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}

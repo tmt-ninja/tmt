@@ -223,6 +223,11 @@ func freezeReplyAcknowledgement(r records, request core.RequestID) error {
 
 // A reply joins the recipient's captured incoming request, when one exists.
 func recordCaptureReply(r records, id core.IdentityID, request core.RequestID, now uint64) error {
+	// Who answers a message has it, also when no turn was seen to take it.
+	if _, err := r.exec(`UPDATE capture_entries SET delivery='delivered' WHERE identity_id=? AND request_id=?
+		AND kind='input' AND source='incoming' AND delivery<>'delivered'`, id, request); err != nil {
+		return err
+	}
 	if _, err := r.exec(`INSERT INTO capture_entries(identity_id,batch_id,kind,request_id,created_ms)
 		VALUES(?1,(SELECT batch_id FROM capture_entries
 			WHERE identity_id=?1 AND kind='input' AND request_id=?2 AND source='incoming'),
