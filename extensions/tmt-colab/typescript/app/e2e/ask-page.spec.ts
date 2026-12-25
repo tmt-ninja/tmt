@@ -4538,7 +4538,8 @@ for (const width of [1440, 390])
       }
       await run(page, 'mount', { structured: true, creator: true });
       await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-      await tidy.click();
+      // The same tab remembers its open panel across mounts. Clicking again closes it.
+      await expect(tidy).toHaveAttribute('aria-expanded', 'true');
       await expect(panel.getByTestId('tidy-empty')).toBeVisible();
       await page.screenshot({ path: shot('panel-empty'), animations: 'disabled' });
     });
