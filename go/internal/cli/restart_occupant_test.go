@@ -87,6 +87,43 @@ func TestRestartReportsAKnownFailureEvenAfterTheOldAgentEnds(t *testing.T) {
 	}
 }
 
+// A listing reads the record first and looks for its worker later.
+func TestAWorkerThatFinishedSinceTheReadIsNoInterruption(t *testing.T) {
+	store, err := storage.Open(t.Context(), storagetest.Seed(t, filepath.Join(t.TempDir(), "state")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	identity := core.Identity{ID: "60000000-0000-4000-8000-000000000010", Name: "worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
+	operation := core.MemberOperation{ID: "d092a9fe-c775-455d-9217-135450d5061a", Kind: core.MemberRestart, State: core.OperationStarting,
+		Driver: core.DriverClaude, From: core.DriverClaude, RequestedAtMs: 1789000000000, SinceMs: 1789000000000,
+		Worker: &core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: "ps-v1:Sat Jan 01 00:00:00 2000"}}
+	read := operation
+	record := func(insert bool) {
+		t.Helper()
+		if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+			if insert {
+				if err := tx.Identities().Insert(identity, 1000); err != nil {
+					return err
+				}
+			}
+			return writeOperation(tx, identity.ID, &operation)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(true)
+	view := restartView{identity: identity, operation: &read}
+	if got := settledOperation(t.Context(), store, view); got.State != core.OperationFailed || got.Reason != "The restart was interrupted." {
+		t.Fatalf("a worker that left its work: %+v", got)
+	}
+	operation.State = core.OperationDone
+	record(false)
+	if got := settledOperation(t.Context(), store, view); got.State != core.OperationDone || got.Reason != "" {
+		t.Fatalf("a worker that finished: %+v", got)
+	}
+}
+
 func TestRestartRequestDoesNotClaimCompletion(t *testing.T) {
 	for _, state := range []core.MemberOperationState{core.OperationQueued, core.OperationWaiting} {
 		report := restartReport{Identity: stopIdentity{Name: "Test Worker"}, Operation: &memberOperationDocument{State: state}}
