@@ -111,7 +111,7 @@ import type { Theme } from './theme.js';
 import { Button, Input } from '@tmt/browser-ui/ui';
 import { BLOCK_CELL_BYTES, richType } from './blocks.js';
 import { drawnText } from './block-caret.js';
-import { BlockTextEditor, type TextRange } from './block-text-editor.js';
+import { BlockTextEditor, type BlockTextEditorProps, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
 import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
@@ -270,7 +270,8 @@ export interface StructuredPageProps {
     caret: number;
     version: number;
     from?: string;
-    draw?(): { readonly text: string; readonly caret: number } | undefined;
+    follows?: boolean;
+    draw?: BlockTextEditorProps['draw'];
   };
   /** The person focused a text block. */
   /** A click starts editing a text block, with the caret at `at` (a scalar offset) when the click
@@ -2733,6 +2734,7 @@ function Table({
                   caret={editing.caret}
                   version={editing.version}
                   from={editing.from}
+                  follows={editing.follows}
                   draw={editing.draw}
                   onTyped={(text, caret) => onTyped?.(row.id, text, caret)}
                   onKey={(event, text, at, range) => onCellKey?.(event, text, at, range) ?? false}
@@ -2955,6 +2957,7 @@ function Content({
       caret={editing.caret}
       version={editing.version}
       from={editing.from}
+      follows={editing.follows}
       draw={editing.draw}
       placeholder={placeholder}
       onTyped={(value, caret) => onTyped?.(block.id, value, caret)}

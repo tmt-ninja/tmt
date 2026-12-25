@@ -10,6 +10,7 @@ const lineEnd = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
 /** The platform's key to the end of the text, past every line: a click puts the caret where it
  * lands, so a test that types at the end goes there first. */
 const textEnd = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
+const textStart = process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home';
 
 async function mountFixture(page: import('@playwright/test').Page, content = 'plan') {
   await page.goto(fixturePage);
@@ -4303,6 +4304,85 @@ test('a paragraph with a line of its own splits and joins where the caret is (#9
   await expect.poll(() => stored(next)).toBe('four');
   expect(await stored('end')).toBe('one\ntwo');
   expect(await page.evaluate(() => window.serveOrder().length)).toBe(order.length + 1);
+});
+
+test('the caret stays where it was moved to while another person writes there (#9285)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'keys');
+  const end = host.locator('[data-block-id="end"]');
+  await end.getByText('The last words').click();
+  const editor = end.locator('[contenteditable="true"]');
+  const stored = () => page.evaluate(() => window.serveText('end'));
+  const others = async (find: string, replacement: string) => {
+    await page.evaluate(
+      ([find, by]) => window.agentReplace('end', find!, by!),
+      [find, replacement],
+    );
+    await expect(editor).toHaveText(new RegExp(replacement));
+  };
+  await page.keyboard.press(textEnd);
+  await page.keyboard.type('123');
+  await expect.poll(stored).toBe('The last words123');
+  await page.evaluate(() => window.settleEdits());
+  // By the arrows.
+  for (let at = 0; at < 6; at++) await page.keyboard.press('ArrowLeft');
+  await others('The', 'These');
+  await page.keyboard.type('X');
+  await expect.poll(stored).toBe('These last woXrds123');
+  await page.evaluate(() => window.settleEdits());
+  // By a click.
+  await editor.click({ position: { x: 1, y: 8 } });
+  await others('123', '45');
+  await page.keyboard.type('Y');
+  await expect.poll(stored).toBe('YThese last woXrds45');
+  await page.evaluate(() => window.settleEdits());
+  // By the keys for the text's end and start.
+  await page.keyboard.press(textEnd);
+  await others('last', 'final');
+  await page.keyboard.type('Z');
+  await expect.poll(stored).toBe('YThese final woXrds45Z');
+  await page.evaluate(() => window.settleEdits());
+  await page.keyboard.press(textStart);
+  await others('45', '6');
+  // And a syllable composed there.
+  const ime = await page.context().newCDPSession(page);
+  await ime.send('Input.imeSetComposition', { text: 'ㄓㄨ', selectionStart: 2, selectionEnd: 2 });
+  await ime.send('Input.insertText', { text: '注' });
+  await expect.poll(stored).toBe('注YThese final woXrds6Z');
+});
+
+test('the caret in a table cell stays where it was moved to while others write there (#9285)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'keys');
+  const cell = host.locator('[data-cell-row="row2"][data-cell-column="a"]');
+  await cell.click();
+  const editor = host.locator('[data-block-id="table"] [contenteditable="true"]');
+  await expect(editor).toHaveText('three');
+  const stored = () => page.evaluate(() => window.serveRows('table')[1]!.cells!.a);
+  await page.keyboard.press(textEnd);
+  await page.keyboard.type('1');
+  await expect.poll(stored).toBe('three1');
+  await page.evaluate(() => window.settleEdits());
+  for (let at = 0; at < 4; at++) await page.keyboard.press('ArrowLeft');
+  await page.evaluate(() =>
+    window.agentBatch([
+      {
+        op: 'table',
+        id: 'table',
+        action: 'set-cell',
+        row: 'row2',
+        column: 'a',
+        text: 'So three1',
+        base: 'three1',
+        overlap: 'both',
+      },
+    ]),
+  );
+  await expect(editor).toHaveText('So three1');
+  await page.keyboard.type('X');
+  await expect.poll(stored).toBe('So thXree1');
 });
 
 /** Paragraphs after the page's last block, so it is as long as a long page is. */
