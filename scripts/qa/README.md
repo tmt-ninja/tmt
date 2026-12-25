@@ -74,6 +74,8 @@ build is known, `--fault` lets the fake agent make a mistake that the case has t
 
 QA-112, QA-192 and the `comes-back` variants of QA-109 run the public installer, so their scripts refuse
 every computer except a hosted runner. Start them with the workflow `qa-first-start.yml`.
+QA-116 `live` and `away` and QA-185 `usage` run `tmt setup`, which writes settings of a provider, so
+they refuse in the same way.
 
 Cases for a fresh cloud machine, where a real agent has only the words of a new user, are in
 [cloud/](cloud/README.md). `qa.py` never runs them.
