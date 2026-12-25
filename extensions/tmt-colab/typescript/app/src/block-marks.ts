@@ -105,7 +105,8 @@ export function marked(
  * The `format` ops that give typed characters the marks of the text they were typed into, as the
  * editor draws them (Lexical types into the text node at the caret): an insertion takes the marks
  * of the character before it (the first one at the start), a replacement those of the first
- * character it replaced. An insertion at `plainAt` (in `before`), where a typed Markdown
+ * character it replaced. A link grows only from inside: at its start or end the insertion is plain
+ * (#9262). An insertion at `plainAt` (in `before`), where a typed Markdown
  * conversion closed a construct (#7218), takes none. Offsets are in `after`, the text the op beside
  * them sets.
  */
@@ -125,9 +126,12 @@ export function typedMarks(
     const from = hunk.from + shift;
     shift += added - (hunk.to - hunk.from);
     if (!added || (hunk.from === hunk.to && hunk.from === plainAt)) continue;
-    const source = chars[hunk.to > hunk.from ? hunk.from : Math.max(0, hunk.from - 1)] ?? {};
+    const inserted = hunk.from === hunk.to;
+    const source = chars[inserted ? Math.max(0, hunk.from - 1) : hunk.from] ?? {};
+    const inLink = !inserted || (hunk.from > 0 && chars[hunk.from]?.link === source.link);
     for (const [mark, value] of Object.entries(source) as [TextMark, unknown][])
-      ops.push({ op: 'text', id, format: { from, to: from + added, mark, value } });
+      if (mark !== 'link' || inLink)
+        ops.push({ op: 'text', id, format: { from, to: from + added, mark, value } });
   }
   return ops;
 }

@@ -16,11 +16,18 @@ import {
   $getSelection,
   $isElementNode,
   $isRangeSelection,
+  $isTextNode,
   $setSelection,
+  BEFORE_INPUT_COMMAND,
+  COMMAND_PRIORITY_CRITICAL,
+  COMPOSITION_START_COMMAND,
   defineExtension,
   HISTORY_MERGE_TAG,
+  mergeRegister,
+  PASTE_COMMAND,
   SKIP_DOM_SELECTION_TAG,
   type LexicalEditor,
+  type LexicalNode,
   type TextNode,
 } from 'lexical';
 import { linkHref } from '@tmt/browser-ui/blocks';
@@ -185,6 +192,32 @@ const styleOf = (on: readonly Mark[]): string =>
             : [],
     )
     .join('; ');
+
+const $linked = (node: LexicalNode | null) =>
+  $isTextNode(node) && node.getStyle().includes(LINK_STYLE);
+/** What is typed at the start or end of a link is not part of it (#9262), as `typedMarks` keeps
+ * it: the caret there drops the link's look before Lexical gives it to the new text. */
+const $leaveLink = () => {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
+  const node = selection.anchor.getNode();
+  if (!$isTextNode(node) || !$linked(node)) return false;
+  const { offset } = selection.anchor;
+  const beside =
+    offset === 0
+      ? node.getPreviousSibling()
+      : offset === node.getTextContentSize()
+        ? node.getNextSibling()
+        : node;
+  if (!$linked(beside))
+    selection.setStyle(
+      node
+        .getStyle()
+        .replace(LINK_STYLE, '')
+        .replace(/^; |; $|(?<=; ); /, ''),
+    );
+  return false;
+};
 
 /** The text split where its marks change, each part with the marks on it. */
 function segments(text: string, marks: readonly Mark[] = []) {
@@ -426,6 +459,15 @@ function Editor({
           });
           revealTypedLine(editor.getRootElement());
         },
+      ),
+    [editor],
+  );
+  useLayoutEffect(
+    () =>
+      mergeRegister(
+        editor.registerCommand(BEFORE_INPUT_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
+        editor.registerCommand(COMPOSITION_START_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
+        editor.registerCommand(PASTE_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
       ),
     [editor],
   );
