@@ -286,11 +286,13 @@ draw(
       ? { kind: 'ended' }
       : start === 'signed-out'
         ? { kind: 'signed-out' }
-        : start === 'no-address'
-          ? { kind: 'no-address' }
-          : start === 'failed'
-            ? { kind: 'failed', retry: () => draw(ready()) }
-            : ready(),
+        : start === 'daily'
+          ? { kind: 'daily' }
+          : start === 'no-address'
+            ? { kind: 'no-address' }
+            : start === 'failed'
+              ? { kind: 'failed', retry: () => draw(ready()) }
+              : ready(),
 );
 const guestPage = {
   blocks: BLOCKS,

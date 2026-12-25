@@ -732,9 +732,11 @@ for (const look of LOOKS) {
     await expect(page.getByRole('link', { name: 'Sign in again' })).toBeVisible();
     expect(await fits(page)).toBe(true);
     await reviewScreenshot(page, `guest-sign-in-${name}.png`);
-    for (const state of ['opening', 'ended', 'signed-out', 'no-address', 'failed']) {
+    for (const state of ['opening', 'ended', 'signed-out', 'daily', 'no-address', 'failed']) {
       await guest(page, `state=${state}`, look);
       await expect(page.locator('.notice-card')).toBeVisible();
+      // Only an address that could not be opened is a failure.
+      await expect(page.getByText('failed', { exact: true })).toHaveCount(+(state === 'failed'));
       await reviewScreenshot(page, `guest-${state}-${name}.png`);
     }
   });
