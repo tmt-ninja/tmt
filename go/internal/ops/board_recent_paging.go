@@ -24,6 +24,8 @@ type answerRead struct {
 	before  *recentCursor
 	held    *recentPage
 	rebuild bool
+	// messages asks for the messages that wait, too.
+	messages bool
 }
 
 func cursorsEqual(a, b *recentCursor) bool {
@@ -180,16 +182,37 @@ func (r answerRead) acquireTimeline(call apiCall) *recentPage {
 		}
 		before = r.before.timeline
 	}
+	var held *timelinePage
+	if r.held != nil {
+		held = r.held.timeline
+	}
+	// An older Core refuses the question for messages that wait. Its answer
+	// without them stands until the chat is opened again; a Core that once
+	// told them has only failed this time.
+	messages := r.messages && (held == nil || held.messages)
 	read := func(before *string) *timelinePage {
 		input := Obj("identityId", r.key.agent, "limit", Num(recentMaxItems))
 		if before != nil {
 			input.Set("before", *before)
 		}
-		value := call("responses.timeline", input)
+		var value any
+		if messages {
+			asked := input.Clone()
+			asked.Set("includeWaiting", true)
+			if value = call("responses.timeline", asked); value == nil && held == nil && before == nil {
+				messages = false
+			}
+		}
+		if !messages {
+			value = call("responses.timeline", input)
+		}
 		if value == nil {
 			return nil
 		}
 		page := parseTimeline(r.key.agent, value)
+		if page != nil {
+			page.messages = messages
+		}
 		if page == nil || before != nil && page.nextBefore != nil && *page.nextBefore == *before || len(page.entries) == 0 && page.nextBefore != nil {
 			return nil
 		}
@@ -209,12 +232,8 @@ func (r answerRead) acquireTimeline(call apiCall) *recentPage {
 		}
 		return timelineObservation(joined)
 	}
-	var held *timelinePage
-	if r.held != nil {
-		held = r.held.timeline
-	}
 	cursors := map[string]bool{}
-	for range 20 {
+	for turn := range 20 {
 		if !r.rebuild && held != nil && len(held.entries) > 0 {
 			last := held.entries[len(held.entries)-1].id
 			if slices.ContainsFunc(page.entries, func(entry timelineEntry) bool { return entry.id == last }) {
@@ -226,6 +245,13 @@ func (r answerRead) acquireTimeline(call apiCall) *recentPage {
 					if from = slices.IndexFunc(held.entries, func(old timelineEntry) bool { return old.id == entry.id }); from >= 0 {
 						break
 					}
+				}
+				if from > 0 && turn < 19 && page.nextBefore != nil && slices.ContainsFunc(held.entries[:from], timelineEntry.waits) {
+					// What waited further up can have gone on since.
+					if page = older(read, page, cursors); page == nil {
+						return nil
+					}
+					continue
 				}
 				result := cloneTimeline(held)
 				result.entries = append(result.entries[:from:from], page.entries...)
@@ -249,21 +275,28 @@ func (r answerRead) acquireTimeline(call apiCall) *recentPage {
 		if held == nil || len(page.entries) >= len(held.entries) || page.nextBefore == nil {
 			return timelineObservation(page)
 		}
-		cursor := *page.nextBefore
-		if cursors[cursor] {
-			return nil
-		}
-		cursors[cursor] = true
-		older := read(&cursor)
-		if older == nil {
-			return nil
-		}
-		if page = joinTimeline(older, page); page == nil {
+		if page = older(read, page, cursors); page == nil {
 			return nil
 		}
 	}
 	return nil
 }
+
+// older puts the page before this one in front of it.
+func older(read func(*string) *timelinePage, page *timelinePage, cursors map[string]bool) *timelinePage {
+	cursor := *page.nextBefore
+	if cursors[cursor] {
+		return nil
+	}
+	cursors[cursor] = true
+	before := read(&cursor)
+	if before == nil {
+		return nil
+	}
+	return joinTimeline(before, page)
+}
+
+func (e timelineEntry) waits() bool { return e.kind == timelineInputKind && e.input.waits }
 
 func cloneTimeline(page *timelinePage) *timelinePage {
 	clone := *page

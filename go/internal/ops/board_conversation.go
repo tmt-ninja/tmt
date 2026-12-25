@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -35,13 +36,13 @@ type convState struct {
 	screen      tui.Rect
 	sequence    uint64
 	pendingSend *sendTicket
-	// sendNowPending is the request a send-now runs for; sendNowHit the
+	// sendNowPending says that a send-now runs; sendNowHit is the
 	// chip painted this frame.
-	sendNowPending *string
+	sendNowPending bool
 	sendNowHit     *sendNowHit
 	// sendNowBetween is the request whose chip goes between the chat and the
 	// composer.
-	sendNowBetween *string
+	sendNowBetween []string
 	// jumpHit is the Jump to latest button painted this frame; pane the
 	// conversation pane's bounds.
 	jumpHit     *tui.Rect
@@ -174,6 +175,14 @@ type transcriptContext struct {
 	droppedAge        *string
 	// activity is the selected conversation's checklist events.
 	activity *notesPresentation
+	zone     *time.Location
+}
+
+func (c transcriptContext) zoneOr() *time.Location {
+	if c.zone == nil {
+		return time.UTC
+	}
+	return c.zone
 }
 
 func (c transcriptContext) equal(other transcriptContext) bool {
@@ -656,7 +665,7 @@ func (a *boardApp) exchangeHeight(width uint16, target OpsTarget) uint16 {
 	if waiting {
 		height++
 	}
-	if session.sendNowRequest() != nil {
+	if len(session.sendNowRequests()) > 0 {
 		height++
 	}
 	return uint16(min(height, int(^uint16(0))))
@@ -700,10 +709,10 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0 || session.changedView(a, int(area.Width)) {
 		session.prepare(a, int(area.Width))
 	}
-	sendNow := session.sendNowRequest()
+	sendNow := session.sendNowRequests()
 	lines := session.rendered.mapped.lines
 	chipRows := uint16(0)
-	if sendNow != nil && area.Height >= 3 {
+	if len(sendNow) > 0 && area.Height >= 3 {
 		if len(lines) < int(area.Height) {
 			chipRows = 1
 		} else {
@@ -797,7 +806,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		if !ok {
 			name = "unknown agent"
 		}
-		a.paintSendNowChip(buffer, tui.NewRect(area.X, area.Bottom()-1, area.Width, 1), *sendNow, name)
+		a.paintSendNowChip(buffer, tui.NewRect(area.X, area.Bottom()-1, area.Width, 1), sendNow, name)
 	}
 	a.conversation.responseArea = &body
 }
@@ -870,13 +879,13 @@ const sendNowKeyHint = "Ctrl-S"
 
 // sendNowHit is the painted Send now chip a click or its key acts on.
 type sendNowHit struct {
-	area    tui.Rect
-	request string
-	to      string
+	area     tui.Rect
+	requests []string
+	to       string
 }
 
-// pressSendNow consumes the painted request once, even if a second key
-// arrives before the board repaints.
+// pressSendNow sends the painted requests once, even if a second key arrives
+// before the board repaints: the oldest first, up to the first that cannot go.
 func (a *boardApp) pressSendNow() {
 	hit := a.conversation.sendNowHit
 	if hit == nil || a.view == nil || a.view.me == nil {
@@ -884,18 +893,35 @@ func (a *boardApp) pressSendNow() {
 	}
 	me := *a.view.me
 	a.conversation.sendNowHit = nil
-	a.conversation.sendNowPending = &hit.request
+	a.conversation.sendNowPending = true
 	a.submit("Sending now…", func(core *Core) func(*boardApp) {
-		message, detail, err := sendNow(core, me, hit.request, hit.to)
-		return func(a *boardApp) {
-			if pending := a.conversation.sendNowPending; pending != nil && *pending == hit.request {
-				a.conversation.sendNowPending = nil
-			}
+		var details []any
+		message, left := "", len(hit.requests)
+		for _, request := range hit.requests {
+			said, detail, err := sendNow(core, me, request, hit.to)
 			if err != nil {
-				a.say(err.Message)
-				return
+				message = err.Message
+				break
 			}
-			a.observeSent(hit.request, detail)
+			message, details = said, append(details, detail)
+			if state := messageState(detail); state.waits() || state != nil && state.state == feedbackNotSent {
+				break
+			}
+			left--
+		}
+		switch sent := len(hit.requests) - left; {
+		case len(hit.requests) == 1:
+		case left == 0:
+			message = "Sent " + itoa(sent) + " messages now to " + hit.to + "."
+		default:
+			message = "Sent " + itoa(sent) + " of " + itoa(len(hit.requests)) + ", the rest still waits. " + message
+		}
+		return func(a *boardApp) {
+			a.conversation.sendNowPending = false
+			for index, detail := range details {
+				a.observeSent(hit.requests[index], detail)
+			}
+			a.rowDetails.sentStale = true
 			a.say(message)
 		}
 	})
@@ -903,10 +929,13 @@ func (a *boardApp) pressSendNow() {
 
 // paintSendNowChip paints the chip right-aligned, keeping its key hint
 // readable on the left (conversation.rs send_now_chip).
-func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, request, name string) {
-	busy := a.conversation.sendNowPending != nil && *a.conversation.sendNowPending == request
+func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, requests []string, name string) {
+	busy := a.conversation.sendNowPending
 	name = sanitize(name)
 	labels := []string{"Send now · " + name, "Send now"}
+	if n := itoa(len(requests)); len(requests) > 1 {
+		labels = []string{"Send " + n + " waiting · " + name, "Send " + n + " waiting", "Send " + n}
+	}
 	if busy {
 		labels = []string{"Sending now…"}
 	}
@@ -922,7 +951,7 @@ func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, request
 		if painted := row.Paint(buffer, footer, []tui.Button{tui.SecondaryButton(label).WithEnabled(!busy)})[0]; painted != nil {
 			taken = painted.Width + 1
 			if !busy && active {
-				a.conversation.sendNowHit = &sendNowHit{area: *painted, request: request, to: name}
+				a.conversation.sendNowHit = &sendNowHit{area: *painted, requests: requests, to: name}
 			}
 		}
 		break

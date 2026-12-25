@@ -207,13 +207,21 @@ func (s *convSession) splitAppendedUpdates(old, next *timelinePage) {
 	if old == nil || next == nil || len(old.entries) == 0 || s.rendered == nil || len(s.rendered.liveNotes) == 0 {
 		return
 	}
-	last := old.entries[len(old.entries)-1].id
-	idx := slices.IndexFunc(next.entries, func(e timelineEntry) bool { return e.id == last })
+	// What follows the last entry that was no waiting message. One that waited
+	// can be the next that a turn takes.
+	last := len(old.entries) - 1
+	for last >= 0 && old.entries[last].waits() {
+		last--
+	}
+	if last < 0 {
+		return
+	}
+	idx := slices.IndexFunc(next.entries, func(e timelineEntry) bool { return e.id == old.entries[last].id })
 	if idx < 0 {
 		return
 	}
 	appended := next.entries[idx+1:]
-	for len(appended) > 0 && s.leavesOutInput(appended[0]) {
+	for len(appended) > 0 && (appended[0].waits() || s.leavesOutInput(appended[0])) {
 		appended = appended[1:]
 	}
 	if len(appended) == 0 {
@@ -617,7 +625,11 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 	case isQuiet:
 		glyph = cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "~")
 		text = "quiet for " + strconv.FormatUint(quiet/60_000, 10) + "m · " + strings.TrimPrefix(text, "working · ")
-	case seen && glance.phase == "compacting" || !own || sent.state == feedbackAnswered:
+	case seen && glance.phase == "compacting":
+	case session.earlierWork() != nil:
+		// The turn has a message that others follow: say which.
+		text = "on your message of " + a.clock.timeIn(*session.earlierWork(), now, a.zone()) + " · " + strings.TrimPrefix(text, "working · ")
+	case !own || sent.state == feedbackAnswered:
 	case sent.state == feedbackWorking || turn != nil && *turn+1500 >= sent.atMS:
 		text = "on your message · " + strings.TrimPrefix(text, "working · ")
 	case sent.state == feedbackDelivered:
@@ -629,6 +641,25 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 		text += ", step " + strconv.FormatUint(working.steps, 10)
 	}
 	return glyph + " " + text
+}
+
+// earlierWork is when the viewer sent the message that the turn works on, if
+// the chat has something newer than that turn's messages.
+func (s *convSession) earlierWork() *uint64 {
+	if s == nil || s.context.viewer == nil || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+		return nil
+	}
+	entries := s.paneOutput.page.timeline.entries
+	open := s.paneOutput.page.timeline.openTurn()
+	if open < 0 || entries[open].input.sender.identity == nil || *entries[open].input.sender.identity != *s.context.viewer {
+		return nil
+	}
+	for _, entry := range entries[open+1:] {
+		if entry.batch == nil || !sameOptional(entry.batch, entries[open].batch) {
+			return s.inputTime(entries[open].input)
+		}
+	}
+	return nil
 }
 
 type newestSend struct {

@@ -1066,6 +1066,7 @@ expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`
 | `reached_the_agent`         | `delivered`   | delivered                                                                                            |
 | `agent_working`             | `working`     | the agent has started on it                                                                          |
 | `no_sign_of_it`             | `unconfirmed` | typed, but the agent shows no sign of it: look at its terminal, and send it again if it is not there |
+| `no_answer_recorded`        | `unconfirmed` | no answer was recorded for it                                                                        |
 | `command_sent`              | `delivered`   | sent, a command of the agent's own                                                                   |
 | `handed_over`               | `unconfirmed` | handed to the agent, delivery unconfirmed, do not resend                                             |
 | `unreachable`               | `not_sent`    | queued, the agent could not be reached                                                               |
@@ -1081,7 +1082,8 @@ expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`
 A passthrough still `pending` for an agent that reports each prompt it takes (Claude) says only
 what is known. Another turn of the agent never makes it `working`. Once the agent has been idle
 for 60 seconds since the text was typed, it reads `no_sign_of_it`, or `command_sent` when the text
-starts with a command such as `/compact` (a path is not one). Nothing is sent again, and a prompt
+starts with a command such as `/compact` (a path is not one). A day after it was typed it reads
+`no_answer_recorded`: nobody should send it again then. Nothing is sent again, and a prompt
 event that still comes corrects the state. For such an agent these replace `no_turn_started`.
 
 A delivered message has reason `session_not_bound` when its current binding records

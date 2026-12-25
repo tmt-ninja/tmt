@@ -83,8 +83,12 @@ func (a *boardApp) conversationRead() *conversationPlan {
 	}
 	finals := a.finalsRead() != nil
 	sent := finals || a.sentRead() != nil
-	pane := a.paneOutputPlan()
 	held := a.heldConversationTimeline(keyOf(&key.sender, key.agent))
+	if held != nil && held.timeline.messages && a.rowDetails.sentStale && !a.awaitsSendReceipt(sentKey(*key)) {
+		// The stream itself tells what became of the messages.
+		a.conversation.sessions[keyOf(&key.sender, key.agent)].paneFresh = false
+	}
+	pane := a.paneOutputPlan()
 	var timeline *timelinePage
 	if held != nil {
 		timeline = held.timeline
@@ -178,8 +182,12 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 				projection.bodies = append(projection.bodies, projectedBody{key: key, body: entry.body.text})
 			}
 		}
-		if p.sent {
-			// The stream holds only delivered prompts; a queued one is still read.
+		switch {
+		case timeline.messages:
+			projection.sent, projection.sentRan = timeline.sentBy(p.key.sender), p.sent || p.pane != nil
+		case p.sent:
+			// An older Core's stream holds only delivered prompts; a queued one
+			// is still read.
 			projection.sent, projection.sentErr = sends.readWith(core, texts, func(request string) bool {
 				return slices.ContainsFunc(timeline.entries, func(entry timelineEntry) bool {
 					return entry.kind == timelineInputKind && entry.input.request == request

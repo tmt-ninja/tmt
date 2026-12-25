@@ -107,6 +107,7 @@ func TestTypedTextNeedsASignFromAnIdleAgent(t *testing.T) {
 	}{
 		{name: "at the limit", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs, state: "delivered", reason: "reached_the_agent"},
 		{name: "past the limit", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs + 1, state: "unconfirmed", reason: "no_sign_of_it"},
+		{name: "a day later", phase: DigestPhaseIdle, since: 5_000, now: typed + RetentionDayMs + 1, state: "unconfirmed", reason: "no_answer_recorded"},
 		{name: "a command", phase: DigestPhaseIdle, since: 5_000, now: typed + DeliverySignWindowMs + 1, command: true, state: "delivered", reason: "command_sent"},
 		{name: "idle only now", phase: DigestPhaseIdle, since: 60_000, now: typed + DeliverySignWindowMs + 1, state: "delivered", reason: "reached_the_agent"},
 		{name: "still at work", phase: DigestPhaseWorking, since: 11_000, now: 5_000_000, state: "delivered", reason: "reached_the_agent"},

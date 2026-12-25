@@ -194,6 +194,8 @@ func (a *boardApp) openMemberLink(hit linkHit) {
 		a.openURLLink(hit)
 	case linkWork:
 		a.openWorkLink(target.value, hit.area)
+	case linkAnswer:
+		a.openAnswer(target.value)
 	case linkTerminalSend:
 		a.terminalSendAction(target.value, terminalSendAction(target.actionID))
 	case linkTalkRun:

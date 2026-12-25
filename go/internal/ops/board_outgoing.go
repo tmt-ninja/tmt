@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -243,33 +244,37 @@ func (s *convSession) restoredSends() []restoredSend {
 	return sends
 }
 
-// sendNowRequest is the newest own message, when Core says it can go now.
-func (s *convSession) sendNowRequest() *string {
+// sendNowRequests are the own messages that wait and that Core says can go
+// now, oldest first.
+func (s *convSession) sendNowRequests() []string {
 	if slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending) {
 		return nil
 	}
-	for index := len(s.outgoing) - 1; index >= 0; index-- {
-		outcome := s.outgoing[index].outcome
-		if outcome == nil || outcome.accepted == nil {
+	type waiting struct {
+		request string
+		atMS    uint64
+	}
+	var found []waiting
+	for _, send := range s.sent {
+		if send.canSendNow {
+			found = append(found, waiting{send.request, send.atMS})
+		}
+	}
+	for _, entry := range s.outgoing {
+		if entry.outcome == nil || entry.outcome.accepted == nil || !entry.outcome.accepted.canSendNow {
 			continue
 		}
-		if !slices.ContainsFunc(s.sent, func(send restoredSend) bool { return send.request == outcome.accepted.request }) {
-			if outcome.accepted.canSendNow {
-				return &outcome.accepted.request
-			}
-			return nil
+		request := entry.outcome.accepted.request
+		if !slices.ContainsFunc(s.sent, func(send restoredSend) bool { return send.request == request }) {
+			found = append(found, waiting{request, entry.startedMS})
 		}
 	}
-	var newest *restoredSend
-	for index := range s.sent {
-		if newest == nil || s.sent[index].atMS >= newest.atMS {
-			newest = &s.sent[index]
-		}
+	slices.SortStableFunc(found, func(a, b waiting) int { return cmp.Compare(a.atMS, b.atMS) })
+	requests := make([]string, len(found))
+	for index, send := range found {
+		requests[index] = send.request
 	}
-	if newest == nil || !newest.canSendNow {
-		return nil
-	}
-	return &newest.request
+	return requests
 }
 
 // localFinals are the finals that answer this session's own sends.
@@ -574,9 +579,11 @@ func (a *boardApp) observeSent(request string, detail any) {
 		return
 	}
 	for _, held := range a.rowDetails.agentSent {
-		for _, send := range held.sends {
+		for index, send := range held.sends {
 			if Equal(send.Get("requestId"), request) {
-				send.Set("messageState", state)
+				// A read under way holds the same page: replace, never change.
+				held.sends[index] = send.Clone()
+				held.sends[index].Set("messageState", state)
 			}
 		}
 	}

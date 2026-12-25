@@ -126,30 +126,27 @@ thread. Those windows are
 bounded and shared, so the painted conversation (`pane_output_enabled`, Replies pane visible)
 also reads its agent's own newest eight once per activation (`SelectedRead::Finals`,
 `requests.list` with `originatorId`, `recipientId`, `view:"results"`); a core that refuses
-that form leaves the windows as the only source. Once the finals are in, the same
-conversation reads the user's own sends to that agent on activation and after
-an acquired workspace refresh
-(`SelectedRead::Sent`): one `requests.list` of the agent's recipient history filtered to this
-sender (newest 20 of core's newest-50 page), then `requests.show` for at most five full prompts that
-their preview cuts, the timeline does not hold and the worker has not read yet, newest first; the worker caches texts (and gone prompts) by request ID, so
-a later read of the same agent fetches the next unseen ones and a settled selection costs one list.
-A cut preview whose prompt is not read yet ends in `…`; only a prompt core no longer retains is
-marked truncated with `tmt x show <request>`. They are
-`Detail.sent`; the legacy renderer places them among acquired exchanges by their
-public clocks, while a committed timeline owns its own order; a live session entry
-with the same request ID replaces its restored copy, so sends survive an Ops restart and are not
-capped by the session's own list. The same page gives the messages of other senders that still
-wait for delivery (`waitsForDelivery`): Talk lists the newest 20 from their previews, counts the
-older ones, and offers no Send now; the filter treats them like delivered ones. The same read carries Core's
+that form leaves the windows as the only source. The user's own sends to that agent and what became
+of them come from the committed stream, read with `includeWaiting` (`timelinePage.sentBy`): every
+message is there from the moment it was sent, whoever sent it, page by page like the rest. A state
+that is stale reads the stream again, back to the oldest message that waits.
+Only for a Core that refuses `includeWaiting` does the board keep the list beside the stream
+(`sentKey.readWith`): one `requests.list` of the agent's recipient history, the newest 20 own sends
+and the messages of others that still wait (`waitsForDelivery`), with at most five full prompts a read.
+They are `Detail.sent`; a live session entry
+with the same request ID replaces its restored copy, so sends survive an Ops restart. They carry Core's
 [message state](../../../../contracts/request-response-v1.md#message-state) and passthrough
 capture by exact sender/recipient/request ID. Delivery labels keep `reason.text`
 verbatim, beside a mark from Core's state and its supplied countdown; capture and
-local activity never override that line. A `not_sent` request that can still go waits (`○`);
+local activity never override that line, except that an answered message says `answered` and when.
+In the stream each own message has one row for it from the start, cut to the width; only a text that
+tells the person what to do may take more (`statusRow`). A `not_sent` request that can still go waits (`○`);
 only one that cannot failed (`✕`). The ordered send worker also observes the
 accepted request once through `requests.show`. Missing state keeps the legacy
-local label. The same `messageState.canSendNow` of the newest own message drives the Send now
-chip below the last message, or at the right end of the row above the composer when the chat fills its pane, with `Ctrl-S` (an authored binding wins outside the
-editor): one `tmt send-now` per press as the person, the chip disabled until Core answers, and
+local label. While `messageState.canSendNow` holds for an own message, the Send now
+chip is below the last message, or at the right end of the row above the composer when the chat fills its pane, with `Ctrl-S` (an authored binding wins outside the
+editor). With more than one it says `Send N waiting`: one `tmt send-now` each as the person, oldest first, up to the first that
+cannot go. Nothing is sent without that press. The chip is disabled until Core answers, and
 the notice is Core's sentence or the re-read state label, never local wording.
 That one `requests.show` answer also updates the message above it (`observeSent`), and a
 conversation read already under way is dropped as older. A held reply ends its message's
@@ -178,8 +175,10 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
 - The filter works on the rows that the board holds and waits for no read. Drawn text of hidden
   messages is kept. While it leaves room in the pane, the board reads older pages one at a time and
   says "Reading older messages…" in the last empty row.
-- Core lists a message once the agent has it, at the place it took on its way, so it can come in
-  before entries that the board holds. From the first entry that both hold, the page of Core counts.
+- A message stands where it was sent, also when a turn takes it after later ones. Its answer comes at
+  the end, when it is written. If something stands between the two, the title of the answer names the
+  message (`answersLate`: the quote yields first, then the time), the state row of the message goes to
+  the answer, and the line at the end says on which message the turn works (`earlierWork`).
 - What the board knows from before the loaded page waits for the older page that has its place.
   Messages that still wait for delivery and open questions stay in view. An older page never moves the
   text in view, except after Home, which goes on to the top of that page.

@@ -299,7 +299,7 @@ func TestBoardSendNowConsumesPaintedRequestOnce(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	a.view.me = ptr("Owner")
 	footer := tui.NewRect(0, 0, 80, 1)
-	paint := func() { a.paintSendNowChip(tui.EmptyBuffer(footer), footer, "req-1", "worker") }
+	paint := func() { a.paintSendNowChip(tui.EmptyBuffer(footer), footer, []string{"req-1"}, "worker") }
 	paint()
 	if a.conversation.sendNowHit == nil {
 		t.Fatal("Send now not painted")
@@ -315,7 +315,7 @@ func TestBoardSendNowConsumesPaintedRequestOnce(t *testing.T) {
 printf '%s\n' '{"error":{"code":"REFUSED","message":"Rejected by Core"}}'
 exit 1`)
 	runJobs(t, a, core)
-	if a.conversation.sendNowPending != nil || a.notice == nil || a.notice.text != "Rejected by Core" {
+	if a.conversation.sendNowPending || a.notice == nil || a.notice.text != "Rejected by Core" {
 		t.Fatal("missing Core refusal", a.notice)
 	}
 	paint()

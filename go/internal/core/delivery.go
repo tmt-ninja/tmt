@@ -207,6 +207,9 @@ func (f DeliveryFacts) typedState(now uint64) DeliveryView {
 		return deliveryState("delivered", "reached_the_agent", "delivered")
 	case f.Typed.Command:
 		return deliveryState("delivered", "command_sent", "sent, a command of the agent's own")
+	case elapsedDeliveryMs(now, f.Typed.AtMs) > RetentionDayMs:
+		// Its answer can be there, unmatched: nobody should send it again now.
+		return deliveryState("unconfirmed", "no_answer_recorded", "no answer was recorded for it")
 	default:
 		return deliveryState("unconfirmed", "no_sign_of_it", "typed, but the agent shows no sign of it: look at its terminal, and send it again if it is not there")
 	}
