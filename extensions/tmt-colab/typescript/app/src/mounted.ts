@@ -798,12 +798,56 @@ export async function mountedTransport(
         // the same revision for it: the token covers its epoch, cuts and page head.
         const reused = lastList?.bound === bound ? lastList.boot : undefined;
         const listed = reused?.pages.find((page) => page.pageId === id)?.revision;
+        const open = (boot: Bootstrap) => {
+          const page = boot.pages.find((page) => page.pageId === id);
+          if (!page) throw new Error('Page unavailable');
+          return new Live(
+            mount,
+            boot,
+            bound.registration,
+            { ...page },
+            pageSignal,
+            bound.remote,
+            {
+              ...owner,
+              async refreshSharing(registration) {
+                const session = current;
+                requireValue(registration === session.registration);
+                const fresh = await read(session);
+                pageSignal.throwIfAborted();
+                requireValue(current === session);
+                const descriptor = fresh.pages.find((candidate) => candidate.pageId === id);
+                if (!descriptor) throw new Error('Page unavailable');
+                if (descriptor.epoch !== page.epoch) throw new Error('STALE_EPOCH');
+                return descriptor.sharing;
+              },
+            },
+            before instanceof Live ? before : undefined,
+            kept,
+          );
+        };
+        const confirm = () => {
+          pageSignal.throwIfAborted();
+          if (bound !== current) throw new Error('Remote session replaced');
+        };
         let boot;
+        // A page this window kept connects while its list is read again. It is handed over only when
+        // the new list gives it the same key and the same sharing; else it opens anew (#9038).
+        let live: Live | undefined;
         if (reused && listed !== undefined && listed === pageListFeed.revision(id)) boot = reused;
-        else
+        else {
+          const list = read();
+          list.catch(() => {});
+          if (reused?.pages.some((page) => page.pageId === id) && kept.has(id)) {
+            await kept.left(id, pageSignal);
+            confirm();
+            live = open(reused);
+          }
           try {
-            boot = await read();
+            boot = await list;
           } catch (error) {
+            live?.close();
+            live = undefined;
             if (!endedSession(error)) throw error;
             // One same-device refresh per page attempt; PageReopener owns all retry timing.
             await owner.reconnect(bound.registration, pageSignal);
@@ -811,40 +855,27 @@ export async function mountedTransport(
             bound = current;
             boot = await read();
           }
-        // What was typed here just before the page was left is stored first.
-        await kept.left(id, pageSignal);
-        pageSignal.throwIfAborted();
-        if (bound !== current) throw new Error('Remote session replaced');
-        const page = boot.pages.find((page) => page.pageId === id);
-        if (!page) throw new Error('Page unavailable');
-        const live = new Live(
-          mount,
-          boot,
-          bound.registration,
-          { ...page },
-          pageSignal,
-          bound.remote,
-          {
-            ...owner,
-            async refreshSharing(registration) {
-              const session = current;
-              requireValue(registration === session.registration);
-              const fresh = await read(session);
-              pageSignal.throwIfAborted();
-              requireValue(current === session);
-              const descriptor = fresh.pages.find((candidate) => candidate.pageId === id);
-              if (!descriptor) throw new Error('Page unavailable');
-              if (descriptor.epoch !== page.epoch) throw new Error('STALE_EPOCH');
-              return descriptor.sharing;
-            },
-          },
-          before instanceof Live ? before : undefined,
-          kept,
-        );
+          const page = boot.pages.find((page) => page.pageId === id);
+          if (live && page?.epoch === live.page.epoch && page.sharing === live.page.sharing) {
+            for (const key of Object.keys(live.page))
+              if (!(key in page)) Reflect.deleteProperty(live.page, key);
+            Object.assign(live.page, page);
+          } else {
+            live?.close();
+            live = undefined;
+          }
+        }
         try {
+          // What was typed here just before the page was left is stored first.
+          if (!live) await kept.left(id, pageSignal);
+          confirm();
+          if (!live) {
+            kept.only(boot.pages);
+            live = open(boot);
+          }
           return await live.snapshot();
         } catch (error) {
-          live.close();
+          live?.close();
           throw error;
         }
       },

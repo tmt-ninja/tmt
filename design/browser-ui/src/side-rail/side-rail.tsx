@@ -106,9 +106,11 @@ export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSi
   const [bar, setBar] = useState(false);
   useLayoutEffect(() => {
     if (!node) return;
-    const read = () => setBar(getComputedStyle(node).flexDirection === 'row');
-    read();
-    const observer = new ResizeObserver(read);
+    // The observer's first answer comes with the page's own layout: asking for the style here would
+    // make the browser work the whole page out once more (#9038).
+    const observer = new ResizeObserver(() =>
+      setBar(getComputedStyle(node).flexDirection === 'row'),
+    );
     observer.observe(node);
     return () => observer.disconnect();
   }, [node]);
