@@ -505,6 +505,11 @@ the page or the mounted tab (`MountedNotice`) with `SessionLimitBody` (`session-
 eviction card): close another page, the limit, the one `tmt remote settings sessions-per-device <limit+1>`
 command, the settings link and `Reload`, which opens the page once a session frees. A capacity reason
 without its verified refusal stays a generic ended page.
+Remote refuses a device whose clock is over a minute off without a reason. After a boot open refused so,
+`clock-difference.ts` compares this device's clock with the `Date` that Colab's server puts on every answer (its
+entry file needs no session; Remote's own answers carry none). Over the limit, `MountedNotice` tells the difference
+and which way it goes, and the runtime opens again by itself once the clock is set. Within it, or when no time could
+be read, the refusal keeps its own words and its one retry after a minute.
 Ready-page transport failures retain bounded same-session catchup. Superseded callbacks,
 readiness, publications and diagnosis cannot alter the current attempt. Recovery
 never re-sends an Ask or generates a new mutation. Pending own-stream envelopes

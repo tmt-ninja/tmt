@@ -2,13 +2,21 @@ import { mountUrl } from './bootstrap.js';
 import { buildWatch } from './app-build.js';
 import { createAppRouter } from './router.js';
 import { mountedTransport, sharedMountedTransport, type SharedSession } from './mounted.js';
+import { clockDifference, clockRefused, watchClock } from './clock-difference.js';
 import { DeviceKeyError } from './keyring.js';
 import { ReopenFailedError } from './registration.js';
 import { SessionLimitError } from './session-limit-error.js';
 
 export type MountedSnapshot =
   | { state: 'loading' }
-  | { state: 'failed'; limit?: SessionLimitError; keys?: DeviceKeyError; retrying?: boolean }
+  | {
+      state: 'failed';
+      limit?: SessionLimitError;
+      keys?: DeviceKeyError;
+      retrying?: boolean;
+      /** How far this device's clock is ahead of the machine's, when that is why it was refused. */
+      clock?: number;
+    }
   | { state: 'ready'; router: ReturnType<typeof createAppRouter> };
 
 /**
@@ -23,6 +31,7 @@ export function startMounted(options: { session?: SharedSession } = {}) {
   let mounted: Awaited<ReturnType<typeof mountedTransport>> | null = null;
   let closed = false;
   let retry: number | undefined;
+  let stopClock: (() => void) | undefined;
   const publish = (next: MountedSnapshot) => {
     if (closed) return;
     snapshot = next;
@@ -32,6 +41,7 @@ export function startMounted(options: { session?: SharedSession } = {}) {
     if (closed) return;
     closed = true;
     window.clearTimeout(retry);
+    stopClock?.();
     controller.abort();
     mounted?.close();
     if (snapshot.state === 'ready') snapshot.router.history.destroy();
@@ -43,9 +53,26 @@ export function startMounted(options: { session?: SharedSession } = {}) {
   };
   window.addEventListener('pagehide', close);
   window.addEventListener('pageshow', restore);
+  /** Tells of the clock, and opens once it is set right. */
+  function tellClock(mount: URL, clock: number) {
+    publish({ state: 'failed', clock });
+    stopClock?.();
+    stopClock = watchClock(async () => {
+      const now = await clockDifference(mount, controller.signal);
+      if (closed || now === undefined) return false;
+      if (clockRefused(now)) publish({ state: 'failed', clock: now });
+      else {
+        stopClock?.();
+        publish({ state: 'loading' });
+        void open();
+      }
+      return true;
+    });
+  }
   async function open() {
+    let mount: URL;
     try {
-      mountUrl();
+      mount = mountUrl();
     } catch {
       return publish({ state: 'failed' });
     }
@@ -61,13 +88,17 @@ export function startMounted(options: { session?: SharedSession } = {}) {
       });
     } catch (error) {
       if (closed) return;
-      // Remote leaves a spent device budget indistinguishable from other unsigned refusals.
-      // Give the entire window time to expire, once, before registration has even started.
-      if (
-        retry === undefined &&
-        error instanceof ReopenFailedError &&
-        error.reason === 'unconfirmed'
-      ) {
+      // Remote refuses a wrong clock and a spent device budget alike, without a reason. The clock
+      // can be checked from here.
+      const unconfirmed = error instanceof ReopenFailedError && error.reason === 'unconfirmed';
+      if (unconfirmed) {
+        const clock = await clockDifference(mount, controller.signal);
+        if (closed) return;
+        if (clockRefused(clock)) return tellClock(mount, clock);
+      }
+      // For a spent budget, give the entire window time to expire, once, before registration has
+      // even started.
+      if (retry === undefined && unconfirmed) {
         retry = window.setTimeout(() => {
           publish({ state: 'loading' });
           void open();

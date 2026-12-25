@@ -51,6 +51,17 @@ const waitingOnPr = 'Waiting on a PR';
 /** tokens.json's one mark for 'failed or blocked' (#7278, #7304). */
 export const FAILED_MARK = '✕';
 
+/** A length of time in the largest unit that keeps at least two of it, or one minute's seconds. */
+function timeSpan(ms: number): string {
+  const units = [
+    ['day', 86_400_000],
+    ['hour', 3_600_000],
+    ['minute', 60_000],
+  ] as const;
+  const [name, size] = units.find(([, unit]) => ms >= 2 * unit) ?? ['second', 1_000];
+  return `${Math.round(ms / size)} ${name}s`;
+}
+
 export const text = {
   /** A shared page at its owner's; the rest is in `share-strings.ts`. */
   share: {
@@ -1434,6 +1445,10 @@ export const text = {
   registrationFailed: 'Could not open this paired space. Reload to retry.',
   registrationRetry:
     'Could not open this paired space. This device may have made too many requests. Keep this tab open. Colab will try again in one minute.',
+  clockTitle: 'Check the clock',
+  /** `ahead` is how far this device's clock is ahead of the machine's, in milliseconds. */
+  clockBody: (ahead: number) =>
+    `This device’s clock is ${timeSpan(Math.abs(ahead))} ${ahead < 0 ? 'behind' : 'ahead of'} the clock of the machine that runs Remote. They may differ by one minute at most. Set the time to automatic on both, and this page opens on its own.`,
   deviceKeysLost:
     'This browser did not keep the key of this device, so it can no longer open your pages. Your pages are safe.',
   deviceKeysRemove: 'On the machine that runs Remote, first remove this device:',
