@@ -145,7 +145,22 @@ test('a finger, and a click without a pointer, reach the comment of any block', 
     const touch = await page.context().newCDPSession(page);
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     const tap = async (at: ReturnType<typeof block>) => {
-      const box = (await at.boundingBox())!;
+      // A new window size moves the page for a moment: a tap waits until its target stands still.
+      const box = await at.evaluate(async (node) => {
+        const place = () => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return { x, y, width, height };
+        };
+        const frame = () => new Promise((done) => requestAnimationFrame(done));
+        let last = place();
+        for (let still = 0; still < 5;) {
+          await frame();
+          const now = place();
+          still = JSON.stringify(now) === JSON.stringify(last) ? still + 1 : 0;
+          last = now;
+        }
+        return last;
+      });
       const point = { x: box.x + Math.min(30, box.width / 2), y: box.y + box.height / 2 };
       await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
       await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
