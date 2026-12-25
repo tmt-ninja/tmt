@@ -1975,20 +1975,6 @@ test('a message that arrived is not unconfirmed too after a reload, and an equal
     await expect(chatAction(page)).toHaveAccessibleName('Chat');
     expect(await seen(page)).toEqual([]);
 
-    // The same words again, and this time they never leave the browser: two messages, one arrived.
-    await (await inputFor(panel)).fill(said);
-    lose = 'append';
-    await panel.getByRole('button', send).click();
-    await reload();
-    await expect(chatAction(page)).toHaveAccessibleName('Chat · 1 unconfirmed', {
-      timeout: 15_000,
-    });
-    await openChat(page);
-    await expect(entries).toHaveCount(1, { timeout: 30_000 });
-    await expect(panel.getByTestId('saved-draft')).toHaveCount(1);
-    await panel.getByRole('button', { name: text.messageInterruptedDismiss, exact: true }).click();
-    await expect(chatAction(page)).toHaveAccessibleName('Chat');
-
     const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
     await mode.click();
     await page.frameLocator('iframe').locator('#quote').click();
@@ -2003,6 +1989,26 @@ test('a message that arrived is not unconfirmed too after a reload, and an equal
     });
     await expect(page.getByText(text.messageInterrupted)).toHaveCount(0);
     expect(await seen(page)).toEqual([]);
+
+    // The same words again, and this time they never leave the browser: two messages, one arrived.
+    await openChat(page);
+    await (await inputFor(panel)).fill(said);
+    lose = 'append';
+    await panel.getByRole('button', send).click();
+    await reload();
+    await expect(chatAction(page)).toHaveAccessibleName('Chat · 1 unconfirmed', {
+      timeout: 15_000,
+    });
+    await openChat(page);
+    await expect(entries).toHaveCount(1, { timeout: 30_000 });
+    await expect(panel.getByTestId('saved-draft')).toHaveCount(1);
+
+    // The next message takes it along: it arrives under its own ID, and its notice goes by itself.
+    await (await inputFor(panel)).fill('The next message');
+    await panel.getByRole('button', send).click();
+    await expect(entries).toHaveCount(2, { timeout: 30_000 });
+    await expect(panel.getByTestId('saved-draft')).toHaveCount(0);
+    await expect(chatAction(page)).toHaveAccessibleName('Chat');
   });
 });
 
