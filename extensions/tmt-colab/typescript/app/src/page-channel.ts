@@ -8,7 +8,8 @@ import {
   text as bytesOf,
 } from '@tmt/colab-client';
 import type { BlockOp } from './block-model.js';
-import { BLOCK_DOCUMENT_BYTES, type BlockEntry, type RichText } from './blocks.js';
+import { BLOCK_DOCUMENT_BYTES } from './block-page-size.js';
+import { type BlockEntry, type RichText } from './blocks.js';
 import {
   admitPage,
   applyChange,

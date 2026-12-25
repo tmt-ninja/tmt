@@ -209,7 +209,7 @@ for (const [kb, count] of [
           await expect(
             page.getByText(
               blocks
-                ? /the page is full\. A page holds 4 MB/
+                ? /the page is full\. A page holds 4 MiB/
                 : /Nothing was pasted\. It makes 2,000 blocks and the page has room for \d+\./,
             ),
           ).toBeVisible({ timeout: 30_000 });

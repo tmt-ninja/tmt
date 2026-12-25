@@ -1,3 +1,4 @@
+import { BLOCK_DOCUMENT_BYTES } from './block-page-size.js';
 import { topicDigits, validTopicCode } from './topics.js';
 /** The closed shape of a structured page's `blocks` value (#6004): a map from block id to block,
  * each with its type, place in the tree, props under the type's schema, and text with inline marks.
@@ -47,7 +48,6 @@ export const BLOCK_CELL_BYTES = 4 * 1024;
 export const BLOCK_ROW_CELLS = 64;
 export const BLOCK_TABLE_ROWS = 512;
 export const BLOCK_TABLE_COLUMNS = 32;
-export const BLOCK_DOCUMENT_BYTES = 4 * 1024 * 1024;
 const MAX_TIME = Number.MAX_SAFE_INTEGER;
 
 /** Every mark, in the order that breaks a tie between two ranges that start and end together. The

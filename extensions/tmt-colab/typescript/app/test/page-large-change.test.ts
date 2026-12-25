@@ -1,6 +1,7 @@
 import { binary, concat, decodeText, text as bytes } from '@tmt/colab-client';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import type { BlockOp } from '../src/block-model.js';
+import { BLOCK_DOCUMENT_BYTES } from '../src/block-page-size.js';
 import type { AppliedOp, PageContent } from '../src/page-change.js';
 import { blocksOverFrame } from '../src/connection.js';
 import { PageChannel, type PageLine } from '../src/page-channel.js';
@@ -259,4 +260,16 @@ it('says before a paste what the page has room for', () => {
   expect(channel.tooLarge(paste(5_000_000, 200))).toMatchObject({ most: MOST });
   // What takes blocks away always goes out.
   expect(channel.tooLarge([{ op: 'delete', id: ID } as BlockOp])).toBeUndefined();
+});
+
+it('names the limit of a page of blocks as an agent reads it, in one unit (#9237)', () => {
+  expect(text.blockEdit.pageFull).toContain('A page holds 4 MiB,');
+  expect(
+    text.blockEdit.pasteTooBig({
+      size: 5 * 1024 * 1024,
+      most: BLOCK_DOCUMENT_BYTES,
+      page: true,
+      store: true,
+    }),
+  ).toContain('It takes 5 MiB and the page has room for 4 MiB.');
 });

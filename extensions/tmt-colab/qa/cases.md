@@ -38,6 +38,23 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The window opens at once and takes the text. When the status settles, the window
   stays open and keeps what was typed.
 
+### QA-077 Send a comment to two agents
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Select a passage, choose Annotate, name two agents and press Enter. Watch the window.
+  2. At once, reply in the discussion that opens, naming one of the agents.
+  3. Repeat step 1 with one of the agents stopped just before Enter.
+  4. Repeat step 1 with the network off.
+  5. Repeat step 1 and at once load the page again; stay when the browser asks. Do the same in Chat.
+- **Expected:** In step 1 the window closes as soon as the comment is stored, and the discussion
+  shows the delivery to each agent. The agents get the comment before the reply. In step 3 an agent
+  that was not reached stands at the comment with "Ask again". In step 4 the text stays in the
+  window with the reason and Retry. In step 5 the browser asks while an agent is still to be asked,
+  and after staying both agents get the comment.
+- **Automated by:** `e2e/annotation-pending.spec.ts` (#9222).
+
 ### QA-003 See an image from Chat on a second device
 
 - **Kind:** functional

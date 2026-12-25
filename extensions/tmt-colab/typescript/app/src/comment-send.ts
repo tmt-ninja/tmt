@@ -16,6 +16,9 @@ export type MessageSendFailure = {
 
 export const ThreadSendFailureContext = createContext<{
   entries: readonly MessageSendFailure[];
+  /** The last send of each discussion, until its agents were asked: a reply waits for the comment
+   * before it, whichever composer sent that. */
+  readonly asking: Map<string, Promise<void>>;
   record(failure: MessageSendFailure): void;
   retry(failure: MessageSendFailure): AskAgainRetry;
   settle(failure: MessageSendFailure, outcome: { adopted?: boolean }): void;

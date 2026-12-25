@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 var errPatch = fmt.Errorf("%w: Use one page patch form: --find and --replace, --lines with --range-sha256 and --file, or --diff PATH.", errInputInvalid)
@@ -52,7 +53,21 @@ func rangeBytes(source, lines string) (int, int, error) {
 	}
 	return 0, 0, errPatch
 }
+
+// readSource reads the source of an HTML page, or a small input.
 func readSource(stdin io.Reader, file string) (string, error) {
+	const most = 2 << 20
+	return readInput(stdin, file, most, func(read int) error {
+		return fmt.Errorf("%w: source contains at least %d bytes (2 MiB). A page allows at most %d bytes (2 MiB). Nothing was written.", colabstore.ErrCapacity, read, most)
+	})
+}
+
+// readBlockInput reads what goes to a page of blocks, which holds more than an HTML page.
+func readBlockInput(stdin io.Reader, file string) (string, error) {
+	return readInput(stdin, file, colabschema.BlockBatchBytes, func(int) error { return colabschema.ErrBatchBytes })
+}
+
+func readInput(stdin io.Reader, file string, most int, over func(read int) error) (string, error) {
 	if file == "" {
 		return "", errPatch
 	}
@@ -65,12 +80,12 @@ func readSource(stdin io.Reader, file string) (string, error) {
 		defer f.Close()
 		source = f
 	}
-	data, err := io.ReadAll(io.LimitReader(source, (2<<20)+1))
+	data, err := io.ReadAll(io.LimitReader(source, int64(most)+1))
 	if err != nil {
 		return "", err
 	}
-	if len(data) > 2<<20 {
-		return "", fmt.Errorf("%w: source contains at least %d bytes (2 MiB). A page allows at most 2097152 bytes (2 MiB). Nothing was written.", colabstore.ErrCapacity, len(data))
+	if len(data) > most {
+		return "", over(len(data))
 	}
 	if !utf8.Valid(data) {
 		return "", says(colabstore.ErrInvalid, "The input is not UTF-8 text. Save it as UTF-8, then run the command again. Nothing was changed.")

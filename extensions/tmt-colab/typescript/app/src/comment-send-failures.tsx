@@ -1,4 +1,10 @@
-import { useContext, useRef, useState, type ReactNode } from 'react';
+import {
+  useContext,
+  useState,
+  useSyncExternalStore,
+  type ContextType,
+  type ReactNode,
+} from 'react';
 import { AgentChip } from './components/agent-chip.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { AskAgainAction, type AskAgainRetry } from './ask-again.js';
@@ -17,46 +23,80 @@ function requestKey(failure: MessageSendFailure) {
   ]);
 }
 
-/** The open page owns failed thread deliveries while its composers come and go. */
-export function ThreadSendFailureProvider({ children }: { children: ReactNode }) {
-  const [failures, setFailures] = useState<ReadonlyMap<string, MessageSendFailure>>(new Map());
-  const pending = useRef(new Set<string>());
-  const [, updatePending] = useState(0);
+type SendFailures = NonNullable<ContextType<typeof ThreadSendFailureContext>>;
+
+/** The failed deliveries of one page's comments, and the sends whose agents are still asked. */
+export class SendFailureStore {
+  #failures: ReadonlyMap<string, MessageSendFailure> = new Map();
+  #pending = new Set<string>();
+  #asking = new Map<string, Promise<void>>();
+  #listeners = new Set<() => void>();
+  #value = this.#read();
+  readonly subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+  readonly value = () => this.#value;
+  #changed(failures = this.#failures) {
+    this.#failures = failures;
+    this.#value = this.#read();
+    for (const listener of this.#listeners) listener();
+  }
+  #read(): SendFailures {
+    return {
+      entries: [...this.#failures.values()],
+      asking: this.#asking,
+      record: (failure) => this.#changed(new Map(this.#failures).set(requestKey(failure), failure)),
+      retry: (failure) => {
+        const key = requestKey(failure);
+        return {
+          pending: this.#pending.has(key),
+          begin: () => {
+            if (this.#pending.has(key)) return false;
+            this.#pending.add(key);
+            this.#changed();
+            return true;
+          },
+          end: () => {
+            if (this.#pending.delete(key)) this.#changed();
+          },
+        };
+      },
+      settle: (failure, { adopted }) => {
+        const key = requestKey(failure);
+        if (adopted === false || this.#failures.get(key) !== failure) return;
+        const next = new Map(this.#failures);
+        if (adopted === true) next.delete(key);
+        else next.set(key, { ...failure, uncertain: true });
+        this.#changed(next);
+      },
+    };
+  }
+}
+
+const stores = new WeakMap<object, Map<string, SendFailureStore>>();
+/** One store for each page of an open Colab, in memory: an agent that could not be asked because
+ * the reader went to another page is at the comment when they come back (#9222). */
+export function pageSendFailures(colab: object, page: string): SendFailureStore {
+  const pages = stores.get(colab) ?? new Map<string, SendFailureStore>();
+  stores.set(colab, pages);
+  const store = pages.get(page) ?? new SendFailureStore();
+  pages.set(page, store);
+  return store;
+}
+
+/** Failed deliveries outlive the composers that sent them, and with `store` the open page too. */
+export function ThreadSendFailureProvider({
+  store,
+  children,
+}: {
+  store?: SendFailureStore;
+  children: ReactNode;
+}) {
+  const [own] = useState(() => new SendFailureStore());
+  const { subscribe, value } = store ?? own;
   return (
-    <ThreadSendFailureContext
-      value={{
-        entries: [...failures.values()],
-        record(failure) {
-          setFailures((previous) => new Map(previous).set(requestKey(failure), failure));
-        },
-        retry(failure) {
-          const key = requestKey(failure);
-          return {
-            pending: pending.current.has(key),
-            begin() {
-              if (pending.current.has(key)) return false;
-              pending.current.add(key);
-              updatePending((version) => version + 1);
-              return true;
-            },
-            end() {
-              if (pending.current.delete(key)) updatePending((version) => version + 1);
-            },
-          };
-        },
-        settle(failure, { adopted }) {
-          if (adopted === false) return;
-          const key = requestKey(failure);
-          setFailures((previous) => {
-            if (previous.get(key) !== failure) return previous;
-            const next = new Map(previous);
-            if (adopted === true) next.delete(key);
-            else next.set(key, { ...failure, uncertain: true });
-            return next;
-          });
-        },
-      }}
-    >
+    <ThreadSendFailureContext value={useSyncExternalStore(subscribe, value)}>
       {children}
     </ThreadSendFailureContext>
   );

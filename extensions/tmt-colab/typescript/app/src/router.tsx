@@ -52,7 +52,7 @@ import {
   ReplyPageReferenceContext,
   useCrossPageTopics,
 } from './reply-block-references.js';
-import { ThreadSendFailureProvider } from './comment-send-failures.js';
+import { pageSendFailures, ThreadSendFailureProvider } from './comment-send-failures.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
 import { PagePinNotice, PageProjects, type PageProjectState } from './page-projects.js';
@@ -5318,6 +5318,10 @@ function OpenPage({
                             archived={archived}
                             creationRecipient={creatorTarget(view)}
                             key={`chat:${snapshot.id}`}
+                            failures={pageSendFailures(
+                              transport,
+                              (onWorkChat && teamChat?.pageId) || snapshot.id,
+                            )}
                             composerKey={draftsReady ? 'ready' : 'loading'}
                             initialEdit={drafts.current.get(CHAT_DRAFT)}
                             activation={
@@ -5747,7 +5751,10 @@ function OpenPage({
                 >
                   <ReplyPageReferenceContext value={replyPageScope}>
                     <ReplyBlockReferenceContext value={replyBlockScope}>
-                      <ThreadSendFailureProvider key={snapshot.id}>
+                      <ThreadSendFailureProvider
+                        key={snapshot.id}
+                        store={pageSendFailures(transport, snapshot.id)}
+                      >
                         <OutsideLinkContext value={requestOutsideLink}>
                           {content}
                         </OutsideLinkContext>

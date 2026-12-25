@@ -78,6 +78,38 @@ func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 	}
 }
 
+// A batch holds as much as a page of blocks, which is more than an HTML page (#9237).
+func TestBatchLargerThanAnHTMLPage(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	c := command{root: t.TempDir(), exe: exe, core: "/nonexistent/tmt", out: &out, json: true}
+	run := func(input string, args ...string) object {
+		t.Helper()
+		out.Reset()
+		c.stdin = strings.NewReader(input)
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatal(err)
+		}
+		var v object
+		if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	id := run("", "page", "create", "--title", "Large", "--no-open")["pageId"].(string)
+	var ops []string
+	for range 50 {
+		ops = append(ops, `{"op":"insert","type":"paragraph","text":"`+strings.Repeat("a", 45<<10)+`"}`)
+	}
+	run("["+strings.Join(ops, ",")+"]", "block", "batch", id, "--file", "-")
+	if rows := run("", "block", "ls", id)["blocks"].([]any); len(rows) != len(ops) {
+		t.Fatalf("the page has %d of %d blocks", len(rows), len(ops))
+	}
+}
+
 func TestOfflineBlockTypes(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	read := func(args ...string) string {

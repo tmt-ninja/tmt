@@ -471,8 +471,8 @@ export function AnnotationInput({
     let awaitingRetention: string | undefined;
     let failedReference: MessageSendReference | undefined;
     let retained: string | undefined;
-    let finishDispatch = () => {};
     let asking = false;
+    let handedOver = false;
     // Gives up this send's fence once; a later send's fence is its own.
     const release = () => {
       if (!ownsSend) return;
@@ -621,53 +621,83 @@ export function AnnotationInput({
       }
       if (!separate) files.committed();
       // Messages reach their agents in the order they were sent: this send's Asks start once the
-      // previous send from this composer has finished asking.
-      const previous = dispatched.current;
-      dispatched.current = new Promise<void>((resolve) => (finishDispatch = resolve));
+      // previous send from this composer, or into this discussion, has finished asking.
+      const discussionKey = `${origin.thread.writer}:${origin.thread.id}`;
+      const previous = Promise.all([dispatched.current, threadFailures?.asking.get(discussionKey)]);
+      const recordedOrigin = origin;
+      // Runs to its end whatever becomes of this composer: each agent is asked, and one that could
+      // not be is recorded where the discussion shows it (#9222).
+      const ask = async () => {
+        // The browser asks before it leaves: the agents still in line would never be asked.
+        const leaving = (event: BeforeUnloadEvent) => warnBeforeLeaving(event);
+        if (captured.destinations.length) window.addEventListener('beforeunload', leaving);
+        try {
+          await previous;
+          const deliveries: MessageEcho['deliveries'][number][] = [];
+          const failures = await sendCommentAsks(
+            binding,
+            recordedOrigin,
+            captured.destinations,
+            {
+              quote,
+              comment: captured.value,
+              title: captured.title,
+              url: captured.url,
+              conversation: captured.conversation,
+            },
+            undefined,
+            (operationId, outcome, { machine, agent }) => {
+              if (
+                outcome.adopted === true &&
+                outcome.state !== 'preview' &&
+                outcome.state !== 'preparing'
+              )
+                deliveries.push({
+                  operationId,
+                  state: outcome.state,
+                  recipient: { machine, agent },
+                });
+              if (echoed) {
+                echoed = { ...echoed, deliveries: [...deliveries] };
+                echoHost?.show(echoed);
+              }
+            },
+          );
+          if (echoed) echoed = { ...echoed, deliveries };
+          failures.forEach(recordFailure);
+        } finally {
+          window.removeEventListener('beforeunload', leaving);
+        }
+      };
+      const asked = ask();
+      const own = asked.catch(() => {});
+      dispatched.current = own;
+      threadFailures?.asking.set(discussionKey, own);
+      void own.then(() => {
+        if (threadFailures?.asking.get(discussionKey) === own)
+          threadFailures.asking.delete(discussionKey);
+      });
       asking = true;
       setDeliveringCount(++delivering.current);
       if (chat && echoed) {
         // Recorded and shown: its recipients' delivery settles on that row, so Chat takes the next
-        // message now instead of waiting for every agent to be reached (#7489). A thread's or an
-        // annotation's composer keeps its send until the Asks are done, as before.
+        // message now instead of waiting for every agent to be reached (#7489). A thread's composer
+        // keeps its send until the Asks are done.
         setError(undefined);
         release();
       }
-      await previous;
-      const deliveries: MessageEcho['deliveries'][number][] = [];
-      const failures = await sendCommentAsks(
-        binding,
-        origin,
-        captured.destinations,
-        {
-          quote,
-          comment: captured.value,
-          title: captured.title,
-          url: captured.url,
-          conversation: captured.conversation,
-        },
-        undefined,
-        (operationId, outcome, { machine, agent }) => {
-          if (
-            outcome.adopted === true &&
-            outcome.state !== 'preview' &&
-            outcome.state !== 'preparing'
-          )
-            deliveries.push({ operationId, state: outcome.state, recipient: { machine, agent } });
-          if (echoed) {
-            echoed = { ...echoed, deliveries: [...deliveries] };
-            echoHost?.show(echoed);
-          }
-        },
-      );
-      if (echoed) echoed = { ...echoed, deliveries };
-      failures.forEach(recordFailure);
+      const next = () =>
+        sameComposerContent(current, latestEdit.current) ? undefined : latestEdit.current;
+      if (!chat && !captured.thread && threadFailures) {
+        // Stored: the new discussion takes over from this window and shows each agent's delivery,
+        // also one that fails, while the Asks go on here (#9222).
+        handedOver = true;
+        committed(origin.thread, next());
+      }
+      await asked;
       if (!separate && !echoed && sameComposerContent(current, latestEdit.current)) clearDraft();
       if (!(chat && echoed)) setError(undefined);
-      committed(
-        origin.thread,
-        sameComposerContent(current, latestEdit.current) ? undefined : latestEdit.current,
-      );
+      if (!handedOver) committed(origin.thread, next());
     } catch (failure) {
       if (!origin && failure instanceof AttachmentStaleError) {
         files.stale(failure.attachmentIds);
@@ -684,7 +714,6 @@ export function AnnotationInput({
       if (retained && !origin) pendingMessages?.settle(retained);
       // A refused second activation never releases the first send's busy fence.
       release();
-      finishDispatch();
       if (asking) setDeliveringCount(--delivering.current);
       if (awaitingRetention) echoHost?.remove(awaitingRetention);
       if (echoed && origin) echoHost?.show({ ...echoed, sending: false });
