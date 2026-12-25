@@ -14,6 +14,7 @@ import { blockKeyAction, insertGroups, nextBlockMenuItem } from '@tmt/browser-ui
 import {
   type BlockOp,
   type BlockRecord,
+  type Parent,
   isBlockType,
   PAGE_PARENT,
   TEXT_TYPES,
@@ -45,7 +46,9 @@ import {
 import {
   type BlockSelection,
   extendSelection,
+  besides,
   extendTo,
+  neighbour,
   selectBlock,
   selectedIds,
   settleSelection,
@@ -536,6 +539,17 @@ export function focusWaiting(page: Element | null) {
   if (!editor.contains(getSelection()?.anchorNode ?? null)) getSelection()?.collapse(editor, 0);
 }
 
+/** The insert of an empty paragraph that is only drawn yet. */
+type EmptyLine = Extract<BlockOp, { op: 'insert' }>;
+const emptyLine = (parent: Parent, after: string): EmptyLine => ({
+  op: 'insert',
+  id: crypto.randomUUID(),
+  type: 'paragraph',
+  parent,
+  after,
+  text: '',
+});
+
 /** An empty editor, out of sight, that has the focus while several blocks are selected (#9186). A
  * browser gives a key to the input method before the page hears of it, so an editor made at the key
  * would miss the first one. */
@@ -706,7 +720,7 @@ export function useBlockEditing(
   );
   /** The page as drawn: the serve's blocks with this tab's batches on their way applied. A batch
    * the serve would refuse is left out. */
-  const tree = useMemo(() => {
+  const laid = useMemo(() => {
     let drawn: readonly BlockRecord[] = records;
     for (const batch of drawing)
       try {
@@ -716,6 +730,25 @@ export function useBlockEditing(
       }
     return drawing.length ? new BlockTree(drawn) : pageTree;
   }, [records, drawing, pageTree]);
+  const laidRef = useRef(laid);
+  laidRef.current = laid;
+  /** An empty line that is only drawn, so the keys have a place where somebody deleted the line with
+   * the caret, and below a new divider (#9191). Its first letter stores it (`storeLine`); without
+   * one it goes when the caret does. */
+  const [line, setLine] = useState<EmptyLine>();
+  const lineRef = useRef(line);
+  const drawLine = useCallback((next: EmptyLine | undefined) => {
+    lineRef.current = next;
+    setLine(next);
+  }, []);
+  const tree = useMemo(() => {
+    if (!line) return laid;
+    try {
+      return new BlockTree(applyOps([...laid.records()], [line]));
+    } catch {
+      return laid; // its place is gone for good
+    }
+  }, [laid, line]);
   const treeRef = useRef(tree);
   treeRef.current = tree;
   // A batch the page's view shows now is the page's own: it is no longer drawn on top (#6249).
@@ -770,12 +803,20 @@ export function useBlockEditing(
   /** ⌘Z and ⌘⇧Z while typing, which is defined after the keys that reach it. */
   const replayRef = useRef<(direction: 'undo' | 'redo', tree?: BlockTree) => void>(() => {});
   const [selection, setSelection] = useState<BlockSelection>();
+  /** Counts blocks deleted elsewhere while selected here, or open with nothing unsent; each shows the toast. */
+  const [closedByDelete, setClosedByDelete] = useState(0);
   // A selected block the page no longer draws leaves the selection, in the drawing that takes it
   // away: later, it would undo a selection that a quick next key made (⌘X ⌘V ⌘Z ⌘Z).
   const [settledTree, setSettledTree] = useState(tree);
   if (settledTree !== tree) {
     setSettledTree(tree);
-    setSelection(settleSelection(tree, selection));
+    const next = settleSelection(tree, selection);
+    const gone = selection && !next && pageTree.get(selection.focus);
+    // Somebody else deleted it, since what this tab takes away has moved the selection already: the
+    // neighbour is selected, as after one's own delete (#9191).
+    const near = gone && !pageTree.visible(gone.id) && besides(settledTree, selection, tree);
+    setSelection(near ? selectBlock(drawnAs(tree, near)) : next);
+    if (near) setClosedByDelete((count) => count + 1);
   }
   /** The next block to come from typing over selected ones, and its composition (`WaitingEditor`). */
   const [standIn, setStandIn] = useState<string>(() => crypto.randomUUID());
@@ -963,6 +1004,48 @@ export function useBlockEditing(
     [open],
   );
 
+  /** The caret goes to an empty line after `after`, drawn or deleted, which is only stored with its
+   * first letter (#9191). */
+  const openLine = useCallback(
+    (parent: Parent, after: string) => {
+      const next = emptyLine(parent, after);
+      drawLine(next);
+      arriving.current = next.id;
+      open(edit(next.id, ''), 0);
+      setSelection(undefined);
+    },
+    [drawLine, edit, open],
+  );
+  /** `storeLine`, which is defined after the sends that need it. */
+  const storeRef = useRef<(text: string, at: number) => void>(() => {});
+  /** The empty line goes without a trace. */
+  const dropLine = useCallback(() => {
+    const id = lineRef.current?.id;
+    if (id === undefined) return;
+    drawLine(undefined);
+    if (arriving.current === id) arriving.current = undefined;
+    if (sync.current?.id !== id) return;
+    sync.current = undefined;
+    setEditing(undefined);
+  }, [drawLine]);
+  useLayoutEffect(() => {
+    if (!line) return;
+    if (editing?.id !== line.id) return dropLine();
+    // A press draws nothing until it is let go, or the page would move away under the pointer.
+    const away = (event: Event) => {
+      const at = event.target;
+      if (at instanceof Element && at.closest(`[data-block-id="${line.id}"]`)) return;
+      if (event.type === 'focusin' && document.body.matches(':active')) return;
+      setTimeout(() => lineRef.current?.id === line.id && dropLine());
+    };
+    document.addEventListener('click', away, true);
+    document.addEventListener('focusin', away, true);
+    return () => {
+      document.removeEventListener('click', away, true);
+      document.removeEventListener('focusin', away, true);
+    };
+  }, [line, editing?.id, dropLine]);
+
   /** What a text that is left still has to send, drawn on the page until it goes out. */
   const drawRest = useCallback((current: BlockTextSync, ops?: BlockOp[]) => {
     const key = leaving.current.get(current);
@@ -1023,6 +1106,8 @@ export function useBlockEditing(
       // clears exactly that draft. A block this tab deletes takes its draft with it. A paste of
       // several blocks lands whole or not at all, so its first part alone is no draft: what was
       // typed before stays the draft until then (#9122).
+      const drawn = lineRef.current?.id;
+      if (drawn && ops.some((op) => Object.values(op).includes(drawn))) storeRef.current('', 0);
       const captured = recovery
         ? sentTexts(ops).map((text) =>
             pastedBlocks ? recovery.kept(text.id, text.cell) : sending(recovery, text),
@@ -1321,21 +1406,21 @@ export function useBlockEditing(
   const latestDrafts = useRef(drafts);
   latestDrafts.current = drafts;
   const savingDrafts = useRef(new Set<string>());
-  /** Counts blocks deleted elsewhere while open here with nothing unsent; each shows the toast. */
-  const [closedByDelete, setClosedByDelete] = useState(0);
+  /** A cell whose table somebody deleted, with letters that still go out to it. */
+  const orphan = useRef<BlockTextSync | undefined>(undefined);
   const [previousPage, setPreviousPage] = useState(pageTree);
   if (previousPage !== pageTree) {
     setPreviousPage(pageTree);
     const current = sync.current;
-    const previous = current && previousPage.get(current.id);
+    // A cell goes with its table.
+    const previous = current && previousPage.get(current.cell?.table ?? current.id);
     if (
       current &&
       previous &&
       !restoringEditor &&
       previousPage.visible(previous.id) &&
       !pageTree.visible(previous.id) &&
-      !current.cell &&
-      editing?.id === previous.id &&
+      editing?.id === current.id &&
       document.activeElement
         ?.closest('[contenteditable=true]')
         ?.closest<HTMLElement>('[data-block-id]')?.dataset.blockId === previous.id
@@ -1343,7 +1428,7 @@ export function useBlockEditing(
       sync.current = undefined;
       setEditing(undefined);
       clearTimeout(timer.current);
-      if (current.changed) {
+      if (current.changed && !current.cell) {
         // Preserve the keyed editor in this render, before React can detach it and its selection.
         const parent = tree.visible(previous.parent) ? previous.parent : PAGE_PARENT;
         const draft = {
@@ -1352,15 +1437,24 @@ export function useBlockEditing(
         };
         setDrafts(new Map(drafts).set(previous.id, draft));
       } else {
-        void recovery?.forget(current.id, current.cell);
+        if (current.changed) orphan.current = current;
+        else void recovery?.forget(current.id, current.cell);
         // Only an editor the person typed in becomes a draft (#6725): one they only opened leaves
-        // with its block, and the status line says why.
+        // with its block, and the status line says why. The keys go on in an empty line in its
+        // place, or in the place of the card that took it along (#9191). An empty page has its own.
+        let gone = previous;
+        while (gone.parent !== PAGE_PARENT && !pageTree.visible(gone.parent))
+          gone = previousPage.get(gone.parent)!;
+        if (pageTree.children().length) openLine(previousPage.parentOf(gone.id)!, gone.id);
         setClosedByDelete((count) => count + 1);
       }
     }
   }
   useEffect(() => {
     if (closedByDelete) noticeRef.current(strings.blockDelete.remote);
+    const cell = orphan.current;
+    orphan.current = undefined;
+    if (cell) restRef.current(cell);
   }, [closedByDelete]);
   const drawTree = useMemo(
     () => tree.withDrafts([...drafts.values()].map((draft) => draft.block)),
@@ -1512,12 +1606,51 @@ export function useBlockEditing(
     },
     [edit, tree, open, returning, leave],
   );
+  /** The caret goes below a new divider: to the next line when that is empty, else to an empty line
+   * there (#9191). `before` is the page without the divider, which takes the place after `after`. */
+  const goBelow = useCallback(
+    (before: BlockTree, divider: string, after: string | undefined) => {
+      const parent = (after === undefined ? undefined : before.parentOf(after)) ?? PAGE_PARENT;
+      const siblings = before.children(parent);
+      const next = siblings[siblings.findIndex(({ id }) => id === after) + 1];
+      setSelection(undefined);
+      if (next?.type === 'paragraph' && next.text === '')
+        open(returning(next.id) ?? edit(next.id, ''), 0);
+      else openLine(parent, divider);
+    },
+    [edit, open, openLine, returning],
+  );
+  /** The empty line becomes a block of the page: with its first letters, which are one step with it
+   * for Undo, or as it is for a key that needs the block (Enter, a paste, its menu). */
+  const storeLine = useCallback(
+    (text: string, at: number) => {
+      const op = lineRef.current;
+      if (!op) return;
+      drawLine(undefined);
+      const ops = [{ ...op, text }];
+      const { id, type, parent } = op;
+      const block = { id, type, parent, pos: '', props: {}, text, deleted: false };
+      history.current.replaced(laidRef.current, ops, block);
+      // The letter came from a key, so the next one goes on with the same run.
+      freshRun.current = false;
+      lastKeyAt.current = Date.now();
+      if (text) open(edit(id, text), at);
+      arriving.current = id;
+      void out(undefined, ops).then((sent) => {
+        if (!sent && arriving.current === id) arriving.current = undefined;
+      });
+    },
+    [drawLine, edit, open, out],
+  );
+  storeRef.current = storeLine;
   const typed = useCallback(
     (id: string, text: string, at: number) => {
+      const stored = !!text && lineRef.current?.id === id;
+      if (stored) storeLine(text, at);
       const current = sync.current;
       if (current?.id !== id) return;
       current.typed(text);
-      recovery?.remember(id, current.cell, current.base, text);
+      if (!stored) recovery?.remember(id, current.cell, current.base, text);
       caret.current = at;
       const now = Date.now();
       if (now - lastKeyAt.current >= RUN_PAUSE_MS) freshRun.current = true;
@@ -1549,7 +1682,7 @@ export function useBlockEditing(
         ),
       );
     },
-    [flush, recovery],
+    [flush, recovery, storeLine],
   );
 
   /** The person focused a table cell: its text is edited as a block's is, and goes out as
@@ -2104,8 +2237,10 @@ export function useBlockEditing(
         const typing = typedOps(current, false);
         sync.current = undefined;
         setEditing(undefined);
-        setSelection(selectBlock(divider));
-        if (!(await out(undefined, [...typing, ...replace])) && !sync.current) {
+        goBelow(treeRef.current, divider, current.id);
+        const below = lineRef.current;
+        const landed = await out(undefined, [...typing, ...replace]);
+        if (!landed && (!sync.current || (below && lineRef.current === below))) {
           open(current, marker.length);
           setSelection(undefined);
         }
@@ -2121,7 +2256,7 @@ export function useBlockEditing(
       history.current.record(new BlockTree([before]), [current.operation(text, literal), retype]);
       await turnFocused(current, retype, text, { lead: marker });
     },
-    [flush, open, out, turnFocused, typedOps, mayChange],
+    [flush, open, out, turnFocused, typedOps, mayChange, goBelow],
   );
   /** A URL pasted over a selected range links the range. */
   const pasteUrl = useCallback(
@@ -2370,6 +2505,7 @@ export function useBlockEditing(
           arriving.current = focus;
           open(edit(focus, ''), 0);
         } else if (type === 'question') setAuthoring(newId);
+        else if (type === 'divider') goBelow(treeRef.current, newId, insert.after);
         if (!(await out(undefined, ops)) && arriving.current === focus)
           arriving.current = undefined;
         return;
@@ -2419,10 +2555,11 @@ export function useBlockEditing(
         sync.current = undefined;
         setEditing(undefined);
         if (question) setAuthoring(newId);
+        else if (type === 'divider') goBelow(treeRef.current, newId, current.id);
       }
       if (!(await out(undefined, ops)) && arriving.current === focus) arriving.current = undefined;
     },
-    [edit, open, out, flush, turnFocused, mayChange],
+    [edit, open, out, flush, turnFocused, mayChange, goBelow],
   );
 
   /** A notice in the status line, in place of a delete's. */
@@ -2638,6 +2775,19 @@ export function useBlockEditing(
       }
       const collapsed = range.from === range.to;
       if (current?.id !== id) return false;
+      if (lineRef.current?.id === id && !text) {
+        const before = event.key === 'Backspace' && joinTarget(treeRef.current, id);
+        if (event.key === 'Enter') storeLine('', 0);
+        else if (before) {
+          focus(before.id);
+          return true;
+        } else if (event.key === 'Backspace' || event.key === 'Escape') {
+          const ids = treeRef.current.flat().map((one) => one.id);
+          const next = neighbour(ids, ids.indexOf(id), ids.indexOf(id), () => true, true);
+          if (next) selectInstead(selectBlock(drawnAs(treeRef.current, next)));
+          return true;
+        }
+      }
       if (allKey(event) && range.from === 0 && range.to === [...text].length) {
         current.typed(text);
         selectAll(event.currentTarget);
@@ -2800,6 +2950,9 @@ export function useBlockEditing(
     },
     [
       selectAll,
+      selectInstead,
+      focus,
+      storeLine,
       split,
       join,
       pick,
@@ -2897,6 +3050,7 @@ export function useBlockEditing(
       }
       const restored = ops.filter((op) => op.op === 'restore').map((op) => op.id);
       if (restored.length && sync.current?.id !== restored[0]) {
+        dropLine();
         // The editor of a paragraph this step takes away goes with it.
         if (ops.some((op) => op.op === 'delete' && op.id === sync.current?.id)) {
           sync.current = undefined;
@@ -2969,7 +3123,7 @@ export function useBlockEditing(
         }
       });
     },
-    [edit, out, over, open, questionRefused, drawRest],
+    [edit, out, over, open, questionRefused, drawRest, dropLine],
   );
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);
@@ -3112,10 +3266,8 @@ export function useBlockEditing(
       const stays = (id: string) => !ops.some((op) => before.within(id, op.id));
       const last = Math.max(...chosen.map((id) => ids.indexOf(id)));
       const first = Math.min(...chosen.map((id) => ids.indexOf(id)));
-      const below = ids.slice(last + 1).find(stays);
-      const above = ids.slice(0, first).reverse().find(stays);
       // What was cut pastes after the selected block, so back where it was.
-      const next = cut ? (above ?? below) : (below ?? above);
+      const next = neighbour(ids, first, last, stays, !!cut);
       setSelection(next ? selectBlock(drawnAs(before, next)) : undefined);
       clearTimeout(toastTimer.current);
       setToast((now) => ({ count: ops.length, kept: cut?.kept, id: (now?.id ?? 0) + 1 }));
@@ -3325,10 +3477,11 @@ export function useBlockEditing(
   );
   const openBlockMenu = useCallback(
     (id: string) => {
+      if (lineRef.current?.id === id) storeLine('', 0);
       selectForKeyboard(id);
       setBlockMenu({ id, active: BLOCK_MENU_ACTIONS[0] });
     },
-    [selectForKeyboard],
+    [selectForKeyboard, storeLine],
   );
 
   /** Insert a paragraph and move the one editor to it while the batch settles. */

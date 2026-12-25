@@ -521,6 +521,15 @@ test('remote deletion preserves typing until the person keeps or discards the dr
     ).toBeVisible();
     await expect(block).toHaveCount(0);
     await expect(notice).toHaveCount(0);
+    // The keys go on in a line in its place, stored with its first letter (#9191).
+    await page.keyboard.type('Ask the press');
+    const line = page.locator('[data-block-id]').filter({ hasText: 'Ask the press' });
+    await expect(line).toHaveCount(1);
+    await expect(line.locator('[contenteditable=true]')).toBeFocused();
+    await until(
+      () => cli('block', 'ls', created.pageId).includes('Ask the press'),
+      'the line is stored',
+    );
   });
 });
 
