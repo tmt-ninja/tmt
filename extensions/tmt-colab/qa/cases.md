@@ -999,10 +999,13 @@ IDs are never reused. A removed case leaves a gap.
   5. Select two blocks (Esc, then Shift+↓), go to the small page and come back.
   6. Do steps 2 to 5 on a phone.
   7. Close the tab of a page that was scrolled down, and open that page from the list.
+  8. Press two tabs of long pages in turn, about twice a second, ten times. Give one a comment and
+     a done to-do first.
 - **Expected:** Each page is at the exact place it was left and does not move afterwards. The same
   thread is open, the same blocks are selected, and the letter lands inside the word. On a phone the
   keyboard does not come up by itself. The page opened from the list starts at its top, with nothing
-  selected.
+  selected. In step 8 one page takes the other's place whole: no empty screen and no ring in between,
+  and the comment count, status and to-do numbers are there from the first moment.
 
 ## Page store and backup
 

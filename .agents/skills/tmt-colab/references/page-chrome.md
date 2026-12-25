@@ -584,7 +584,8 @@ no inline question, review or reading layer, and no thread highlights. The Comme
 Chat window show one quiet `Loading comments…` status instead of a list or composer. The document
 frame does not move when verification arrives; the layers and the count then appear. `ThreadStore`
 reports unavailable until verified, so no write can start from a pending view. `e2e/progressive-open.spec.ts`
-holds the verification back through the fixture's `discussionPending` option.
+holds the verification back through the fixture's `discussionPending` option. A page this window left
+comes back with the discussion it had verified then (`KeptPage.shown`), and nothing is pending.
 
 `use-reply-notifications.ts` owns page-local Chat/Thread/Answer presentation over admitted
 Ask finals and discussion comments; `reply-notifications.ts` reuses authenticated

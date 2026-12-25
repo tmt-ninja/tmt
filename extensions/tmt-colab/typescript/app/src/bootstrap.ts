@@ -279,6 +279,9 @@ export interface PageInfo extends RetentionInfo {
   pinned?: true;
   /** Display-only page kind (contract: Page kinds): present only on a design-system page (#5866). */
   kind?: 'design-system';
+  /** Display-only (contract: Live page list): a page of blocks says so, so that its head can stand in
+   * its place before the page is read. No serve sends it yet. */
+  pageType?: 'blocks';
   /** The page's revision token, the one `page read` returns (contract: Live page list). */
   revision?: string;
   /** Display-only and unsigned; absent until the owner has derived it for the page's current state. */
@@ -611,6 +614,7 @@ export async function discover(
         : []),
       ...(page !== null && typeof page === 'object' && 'pinned' in page ? ['pinned'] : []),
       ...(page !== null && typeof page === 'object' && 'kind' in page ? ['kind'] : []),
+      ...(page !== null && typeof page === 'object' && 'pageType' in page ? ['pageType'] : []),
       ...(page !== null && typeof page === 'object' && 'summary' in page ? ['summary'] : []),
       ...(page !== null && typeof page === 'object' && 'state' in page ? ['state'] : []),
       ...(page !== null && typeof page === 'object' && 'stateError' in page ? ['stateError'] : []),
@@ -647,6 +651,7 @@ export async function discover(
       );
     if ('pinned' in page) requireValue(page.pinned === true && page.archived === false);
     if ('kind' in page) requireValue(page.kind === 'design-system');
+    if ('pageType' in page) requireValue(page.pageType === 'blocks');
     if ('summary' in page) activity(page.summary);
     if ('state' in page)
       requireValue(

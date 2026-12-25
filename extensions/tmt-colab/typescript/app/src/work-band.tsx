@@ -276,6 +276,7 @@ export function MobileWorkTitle({
   onIcon,
   meta,
   headRow,
+  opening = false,
   children,
 }: {
   title: string;
@@ -283,6 +284,8 @@ export function MobileWorkTitle({
   onSize(height: number): void;
   /** The title row is the route's head row: in the shell, the pill's row at rest (#7305). */
   headRow?: boolean;
+  /** The page is still on its way: the icon's place is held, so the title stands where it will. */
+  opening?: boolean;
   /** The owner renames the page here (#6709). */
   rename?: TitleRename;
   notice?: ReactNode;
@@ -297,7 +300,7 @@ export function MobileWorkTitle({
   // A binding can withdraw metadata before the archive or disconnect is announced.
   // Remember only the editable row's size, never its controls or their authority.
   const [editableHeight, setEditableHeight] = useState(0);
-  const reserved = !onIcon && editableHeight > 0;
+  const reserved = !onIcon && (opening || editableHeight > 0);
   // Before the first paint: the page below opens at its place, not after the band measures.
   useLayoutEffect(() => {
     const node = element.current;
@@ -320,7 +323,7 @@ export function MobileWorkTitle({
       className="page-mobile-title"
       ref={element}
       data-editable={onIcon ? '' : undefined}
-      style={reserved ? { minBlockSize: editableHeight } : undefined}
+      style={reserved && editableHeight ? { minBlockSize: editableHeight } : undefined}
     >
       <div
         className="page-title-row"

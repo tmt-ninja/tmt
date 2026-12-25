@@ -8,13 +8,13 @@ import { capturePath } from './captures.js';
  */
 const START = new Date('2026-10-09T00:00:00Z');
 
-async function mount(page: Page) {
+async function mount(page: Page, listedType?: 'blocks') {
   await page.clock.install({ time: START });
   await page.goto('/');
-  await page.evaluate(async () => {
+  await page.evaluate(async (listedType) => {
     const path = '/test/page-reentry-browser.tsx';
-    (await import(/* @vite-ignore */ path)).mount();
-  });
+    (await import(/* @vite-ignore */ path)).mount(undefined, listedType);
+  }, listedType);
   await expect(app(page).getByRole('link', { name: 'Alpha plan' })).toBeVisible();
 }
 const app = (page: Page) => page.locator('#reentry-fixture');
@@ -49,6 +49,18 @@ async function openAlpha(page: Page) {
   await app(page).getByRole('link', { name: 'Alpha plan' }).click();
   await expect.poll(() => page.evaluate(() => window.pageOpens.length)).toBe(1);
 }
+/** Runs the clock until the frame has given way: at most the 300 ms React holds a waiting screen,
+ * counted from its drawing just after the clock stood still, so one step more. */
+async function gone(page: Page) {
+  for (let ran = 0; ran <= 300 && (await frame(page).count()); ran += 50) {
+    // What was released reaches the screen without the clock.
+    await expect(frame(page))
+      .toHaveCount(0, { timeout: 200 })
+      .catch(() => {});
+    await page.clock.runFor(50);
+  }
+  await expect(frame(page)).toHaveCount(0);
+}
 const body = (page: Page) =>
   page.frameLocator('#reentry-fixture iframe').getByText('Body of Alpha plan.');
 
@@ -62,7 +74,9 @@ test('a fast open shows no frame', async ({ page }) => {
   expect(await frameSeen(page)).toBe(false);
 });
 
-test('a held open shows the frame by 400 ms and keeps it for at least 200 ms', async ({ page }) => {
+test('a held open shows the frame by 400 ms and gives way as soon as the page is here', async ({
+  page,
+}) => {
   await mount(page);
   await openAlpha(page);
   await page.clock.runFor(390);
@@ -93,12 +107,10 @@ test('a held open shows the frame by 400 ms and keeps it for at least 200 ms', a
   );
   expect(animations).toBe(0);
 
-  // The load ends 40 ms after the frame appeared; the frame stays until 200 ms have passed.
+  // The load ends just after the frame appeared: no minimum holds the page back (#9038). React
+  // itself shows what replaces a waiting screen at most 300 ms after that screen came.
   await release(page);
-  await page.clock.runFor(100);
-  await expect(frame(page)).toBeVisible();
-  await expect(app(page).locator('iframe')).toHaveCount(0);
-  await page.clock.runFor(200);
+  await gone(page);
   await expect(body(page)).toBeVisible();
   await expect(frame(page)).toHaveCount(0);
 });
@@ -128,7 +140,7 @@ test('a real open failure replaces the spinner with the existing error state', a
     window.failPages = 'Page unavailable · The open failed.';
   });
   await release(page);
-  await page.clock.runFor(400);
+  await gone(page);
   await expect(spinner(page)).toHaveCount(0);
   await expect(frame(page)).toHaveCount(0);
   await expect(app(page).getByText('Page unavailable · The open failed.')).toBeVisible();
@@ -198,7 +210,7 @@ test('going back to the list while the open is held works without an error', asy
 
 for (const scheme of ['light', 'dark'] as const) {
   for (const width of [1440, 390]) {
-    test(`the spinner is centred under the header at ${width} px in ${scheme}`, async ({
+    test(`the ring is centred where the page's text comes at ${width} px in ${scheme}`, async ({
       page,
     }) => {
       await page.emulateMedia({ colorScheme: scheme });
@@ -206,7 +218,7 @@ for (const scheme of ['light', 'dark'] as const) {
         document.documentElement.dataset.theme = theme;
       }, scheme);
       await page.setViewportSize({ width, height: 900 });
-      await mount(page);
+      await mount(page, 'blocks');
       await openAlpha(page);
       await page.clock.runFor(450);
       await expect(spinner(page)).toBeVisible();
@@ -215,19 +227,16 @@ for (const scheme of ['light', 'dark'] as const) {
       );
       expect(overflow).toBeLessThanOrEqual(0);
 
-      // The header is intact, and the spinner is the middle of the area below it: the area a loaded
-      // page gets, from the header to the bottom of the window.
-      const title = await barTitle(page, 'Alpha plan').boundingBox();
+      // The page's own head is there, and the ring is in the middle of its column below it.
+      const title = await frame(page).locator('.page-mobile-title h1').boundingBox();
       const area = await frame(page).locator('.page-opening').boundingBox();
       const mark = await spinner(page).boundingBox();
       expect(title!.y + title!.height).toBeLessThanOrEqual(area!.y + 0.5);
-      expect(area!.y + area!.height).toBeCloseTo(900, 0);
+      expect(area!.y + area!.height).toBeLessThanOrEqual(900);
       expect(mark!.width).toBeCloseTo(24, 0);
       expect(mark!.height).toBeCloseTo(24, 0);
-      // The page's column is the shell's main column, beside the rail and module menu.
-      const column = (await page.locator('.tmt-ui-shell-main').boundingBox())!;
-      expect(mark!.x + mark!.width / 2).toBeCloseTo(column.x + column.width / 2, 0);
-      expect(mark!.y + mark!.height / 2).toBeCloseTo(area!.y + area!.height / 2, 0);
+      expect(mark!.x + mark!.width / 2).toBeCloseTo(area!.x + area!.width / 2, 0);
+      expect(Math.abs(mark!.y + mark!.height / 2 - (area!.y + area!.height / 2))).toBeLessThan(12);
 
       // The secondary colour, with no words beside it.
       const [color, secondary] = await spinner(page).evaluate((mark) => {
@@ -244,3 +253,16 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('a page the list says nothing of opens with the ring alone, in the middle', async ({
+  page,
+}) => {
+  await mount(page);
+  await openAlpha(page);
+  await page.clock.runFor(450);
+  const mark = (await spinner(page).boundingBox())!;
+  await expect(frame(page).locator('.page-mobile-title')).toHaveCount(0);
+  await expect(frame(page).locator('.page-outline')).toHaveCount(0);
+  const area = (await frame(page).locator('.workspace').boundingBox())!;
+  expect(mark.x + mark.width / 2).toBeCloseTo(area.x + area.width / 2, 0);
+});

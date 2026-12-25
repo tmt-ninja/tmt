@@ -37,16 +37,19 @@ const ID = {
 };
 let root: Root | undefined;
 
-export async function mount(draft?: {
-  mode:
-    | 'readable'
-    | 'unreadable'
-    | 'empty'
-    | 'missing-key-recovery'
-    | 'owner-ended'
-    | 'owner-read-replaced';
-  value: string;
-}) {
+export async function mount(
+  draft?: {
+    mode:
+      | 'readable'
+      | 'unreadable'
+      | 'empty'
+      | 'missing-key-recovery'
+      | 'owner-ended'
+      | 'owner-read-replaced';
+    value: string;
+  },
+  listedType?: 'blocks',
+) {
   document.getElementById('root')!.style.display = 'none';
   let host = document.getElementById('reentry-fixture');
   if (!host) {
@@ -139,6 +142,17 @@ export async function mount(draft?: {
   });
   const router = createAppRouter({
     ...base,
+    // The list may say that Alpha is a page of blocks (#9038).
+    async spaceHome(signal) {
+      const home = await base.spaceHome(signal);
+      if (!listedType) return home;
+      return {
+        ...home,
+        pages: home.pages.map((page) =>
+          page.id === ID.alpha ? { ...page, pageType: listedType } : page,
+        ),
+      };
+    },
     blockDrafts: drafts && {
       ...drafts,
       load: async (page) => {

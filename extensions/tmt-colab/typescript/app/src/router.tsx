@@ -1148,7 +1148,7 @@ const allPages = createRoute({
 });
 /**
  * Timings of opening a page, for whoever profiles it: local performance entries only, no report.
- * The frame appears after `pendingMs` and stays `pendingMinMs`; a fast open never shows it.
+ * The frame appears after `SLOW_OPEN_MS`, or `KEPT_OPEN_MS` for a page the window still holds.
  */
 const openMarks = { start: 'colab:page-open', frame: 'colab:page-frame', page: 'colab:page-shown' };
 function markOpen(name: string, from?: string) {
@@ -1156,13 +1156,15 @@ function markOpen(name: string, from?: string) {
   if (from) performance.measure(`${name} (from ${from})`, from, name);
 }
 /**
- * What the reader sees while a page loads: the real header with the title the list already held (the
- * space home loaded; else the neutral word) and one spinner centred in the page area. It mounts no
- * renderer, frame or page action and fetches nothing. The open has no deadline: the spinner stays
- * while the open progresses and gives way only to the router's error state when it really fails.
+ * What the reader sees while a slow page loads: the real header with the title the list already held
+ * (the space home loaded; else the neutral word), the page's own head and one ring where its text
+ * comes. It mounts no renderer, frame or page action and fetches nothing. The open has no deadline:
+ * the ring stays while the open progresses and gives way only to the router's error state when it
+ * really fails.
  */
 /** Set while the opening frame is drawn: the shell then names the page being opened (#5911). */
 const OpeningFrame = createContext<(shown: boolean) => void>(() => {});
+const nothing = () => {};
 function PageFrame() {
   const { transport, space } = root.useRouteContext();
   const opening = useContext(OpeningFrame);
@@ -1173,30 +1175,67 @@ function PageFrame() {
   const pageId = useParams({ strict: false }).pageId;
   // The list the space home last loaded, which the quick switcher also shows at once.
   const listed = new SwitcherSourceStore(transport, space).initial();
-  const title =
-    listed.state === 'ready' ? listed.pages.find((row) => row.id === pageId)?.title : undefined;
+  const row =
+    listed.state === 'ready' ? listed.pages.find((page) => page.id === pageId) : undefined;
+  const title = row?.title || text.loading;
+  const blocks = row?.pageType === 'blocks';
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
+  // The outline's place decides the column, so it is held here as on the page itself.
+  const workspace = useRef<HTMLDivElement>(null);
+  const wide = useMedia('(min-width: 901px)');
+  const [pinFits, setPinFits] = useState(false);
+  useLayoutEffect(
+    () => setPinFits(pinnedOutlineFits(workspace.current!.clientWidth, 'structured-shell')),
+    [wide],
+  );
   return (
-    // The opening frame has no head row: it keeps the bar's offset until the page draws (#7305).
-    <div data-page-frame="" aria-busy="true" data-shell-head-none>
+    <div data-page-frame="" aria-busy="true">
       <ColabHeader
         page
         pageRoute
         remoteMenu={false}
-        title={title || text.loading}
+        title={title}
         remote={{ deviceName: transport.backendName }}
         pillAgent="reading"
       />
-      <div className="page-opening">
-        <span role="status" aria-label={text.openingPage} className="page-opening-mark">
-          <BusyMark />
-        </span>
+      {/* The page's own head, where it stays (#9038): its text comes under it and moves nothing. Only
+          a page of blocks has a place known before its content; of any other page the ring stands
+          alone, and the head comes with the page. */}
+      <div className="workspace" ref={workspace}>
+        {blocks && (
+          <MobileWorkTitle
+            title={title}
+            workNumber={row.workNumber}
+            onSize={nothing}
+            headRow
+            opening
+          />
+        )}
+        <div className="canvas canvas-structured">
+          <div className={blocks ? 'structured-layout' : undefined}>
+            {blocks && (
+              <PageOutline
+                headings={[]}
+                locate={() => undefined}
+                collapsedRail={wide}
+                inlinePinFits={pinFits}
+              />
+            )}
+            <div
+              className={blocks ? 'structured-page-stage page-opening' : 'page-opening'}
+              data-shell-content-column={blocks || undefined}
+            >
+              <span role="status" aria-label={text.openingPage} className="page-opening-mark">
+                <BusyMark className="tmt-ui-busy-steps" />
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
       <OpeningTools />
     </div>
   );
 }
-const nothing = () => {};
 /** The rail and the panels of a page on its way, in their places and without its content: a switch of
  * pages moves and empties nothing around the page (#8815). The choice of a panel is the window's, so
  * it works while the page loads, and the page then opens as the reader left it. */
@@ -1308,6 +1347,12 @@ function openedPage(snapshot: PageSnapshot, signal: AbortSignal): OpenedPage {
   signal.addEventListener('abort', () => delete opened.snapshot, { once: true });
   return opened;
 }
+/** How long the page on screen stands in for one whose content has not arrived. */
+const SLOW_OPEN_MS = 400;
+/** The same for a page this window holds. Only its connection is missing, which comes in a moment, so
+ * nothing is hidden for it (#9038). When nothing answers it does not come, and nobody may go on
+ * reading and typing in the page before under this one's name. */
+const KEPT_OPEN_MS = 2000;
 const page = createRoute({
   getParentRoute: () => root,
   path: '/pages/$pageId',
@@ -1316,17 +1361,22 @@ const page = createRoute({
     ...openSearch(search),
   }),
   beforeLoad: () => markOpen(openMarks.start),
-  loader: async ({ context, params, abortController: { signal } }) => {
+  loader: async ({ context, params, route, abortController: { signal } }) => {
+    // The router's wait is a clock, which also runs while the computer draws.
+    route.update({
+      pendingMs: context.transport.keeps?.(params.pageId) ? KEPT_OPEN_MS : SLOW_OPEN_MS,
+    });
     const snapshot = await context.transport.page(params.pageId, signal);
     context.rememberPage?.(snapshot);
     return openedPage(snapshot, signal);
   },
-  // The router keeps the old screen until the load resolves; a slow one gets this frame instead.
-  // Its tab says at once that it loads (document-tabs.tsx), so most pages come straight after the one
-  // on screen, without a frame that flashes between the two and holds them up.
+  // The router keeps the old screen until the load resolves, and its tab says at once that it loads
+  // (document-tabs.tsx). Only a page whose content is still not here gets this frame instead, and
+  // the page takes its place as soon as it is.
   pendingComponent: PageFrame,
-  pendingMs: 400,
-  pendingMinMs: 200,
+  pendingMs: SLOW_OPEN_MS,
+  // Said, as the router otherwise holds the frame for half a second.
+  pendingMinMs: 0,
   onEnter: () => markOpen(openMarks.page, openMarks.start),
   // A loaded page owns a live connection that closes when the reader leaves it. The router must not
   // keep the match, or entering the page again shows that closed snapshot as Live while it reloads.
@@ -1829,6 +1879,9 @@ const snapshotView = (snapshot: PageSnapshot): PageView => ({
   own: snapshot.own,
   asks: snapshot.asks,
   threads: snapshot.threads,
+  threadPresentations: snapshot.threadPresentations,
+  editLocks: snapshot.editLocks,
+  workFacts: snapshot.workFacts,
 });
 function OpenPage({
   transport,

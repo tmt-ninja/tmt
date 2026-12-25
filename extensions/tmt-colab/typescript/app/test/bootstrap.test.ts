@@ -88,6 +88,18 @@ it('accepts the design-system page kind and nothing else as a kind (#5866)', asy
     await expect(discover(mount), String(kind)).rejects.toThrow();
   }
 });
+it('accepts that a listed page is of blocks, and nothing else as its type (#9038)', async () => {
+  vi.stubGlobal('navigator', {
+    locks: { request: async (_key: string, run: () => unknown) => run() },
+  });
+  const pages = [{ ...metadata, pageType: 'blocks' }];
+  await response(pages);
+  expect((await discover(mount)).pages).toEqual(pages);
+  for (const pageType of ['shell', 'html', null, '']) {
+    await response([{ ...metadata, pageType }]);
+    await expect(discover(mount), String(pageType)).rejects.toThrow();
+  }
+});
 it('a caller whose document is another module’s neither reads nor rewrites its location', async () => {
   vi.stubGlobal('navigator', {
     locks: { request: async (_key: string, run: () => unknown) => run() },

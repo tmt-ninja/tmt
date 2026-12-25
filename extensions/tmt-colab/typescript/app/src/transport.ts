@@ -77,8 +77,8 @@ export interface PageSummary extends Partial<RetentionInfo> {
   readonly pinned?: boolean;
   /** The owner's display-only summary (comment count, pending-item count, the creator); absent until derived. */
   readonly summary?: PageActivity;
-  /** `shell` for a shell page; absent on an ordinary page and where the list does not say (the
-   * owner list does not carry it yet, so only fixtures fill it). */
+  /** `shell` for a shell page, `blocks` for a page of blocks; absent where the list does not say. The
+   * app admits only `blocks` from the owner list, and no serve sends it yet (#9038). */
   readonly pageType?: Projection['pageType'];
 }
 export interface PageSnapshot extends PageSummary {
@@ -87,6 +87,7 @@ export interface PageSnapshot extends PageSummary {
   readonly attachments?: Projection['attachments'];
   readonly historyReclaimedAtMs?: number;
   readonly todoNumbers?: PageView['todoNumbers'];
+  readonly workFacts?: PageView['workFacts'];
   readonly owner?: Projection['owner'];
   readonly priority?: Projection['priority'];
   readonly next?: Projection['next'];
@@ -321,6 +322,8 @@ export interface PageTransport {
   readTitle?(id: string, budget: TitleReadBudget, signal: AbortSignal): Promise<string | undefined>;
   /** `before` is the binding that this one takes the place of, where the same page is opened again. */
   page(id: string, signal?: AbortSignal, before?: PageBinding): Promise<PageSnapshot>;
+  /** Whether this window still holds the page, so that opening it only draws. */
+  keeps?(id: string): boolean;
   /** The owner's live page list (contract: Live page list): `changed` hears every page's content
    * revision, once known and again whenever the list moves, over one held read per tab and no page
    * connection. A content revision moves only when the page's own content does, not on another

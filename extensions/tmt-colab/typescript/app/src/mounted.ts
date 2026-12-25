@@ -297,6 +297,7 @@ export async function mountedTransport(
                 workNumber: page.workNumber,
                 shortLength: page.shortLength,
                 ...(page.pinned ? { pinned: true } : {}),
+                ...(page.pageType ? { pageType: page.pageType } : {}),
                 summary: page.summary,
                 state: page.state,
                 stateError: page.stateError,
@@ -777,6 +778,7 @@ export async function mountedTransport(
         );
         return request;
       },
+      keeps: (id) => kept.has(id),
       async page(id, signal, before) {
         const pageSignal = scopedSignal(signal);
         let bound = current;
