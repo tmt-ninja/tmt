@@ -27,7 +27,7 @@ same folder does not start, nor does one that cannot write there, and each says 
   [a change](colab-v1.md#a-change) says. When the disk is full or read-only, the write is refused with `SHARE_DISK`, also in `page-refused` and `commented`. The page can still be read. Until there is room again nobody can join to write: the join is answered with a `page-refused` that has only this code, and the connection ends. The page's files can be refused with `SHARE_DISK` as well. A file is written and synced, and so is its folder, before the page that shows it.
 - **After a stop or a kill** everything confirmed is there, and an ended address stays ended.
 - **A start from a backup or a copy** brings everything back as it was then. An address that was ended later is open again. The start says how
-  many addresses are open.
+  many addresses are open. The list of a shared page shows each address that the service holds open, also one that is no longer known at home; it can be ended, but not copied. While the service does not answer, the list says that it may not be whole.
 - **Backup:** `tmt colab backup TO --service DIR`, also while the service runs, or a copy of the whole `DIR` while it is stopped.
   Both hold keys, addresses and files. The first is checked as [a backup](colab-v1.md#backups-8101) is.
 - The space is marked, so that an older release and `tmt colab serve` refuse it.

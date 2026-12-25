@@ -259,13 +259,16 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 		if err != nil {
 			return nil, err
 		}
+		// An address whose making was cut off may never have opened.
 		open, err := w.Addresses(ctx, p)
+		if err != nil {
+			open = p.Addresses
+		}
+		if p.State != shares.Shared {
+			open = nil
+		}
 		shown := []object{}
-		for _, a := range p.Addresses {
-			// An address whose making was cut off may never have opened.
-			if p.State != shares.Shared || err == nil && !slices.Contains(open, a.ID) {
-				continue
-			}
+		for _, a := range open {
 			row := object{"id": a.ID, "right": "view", "client": a.Kind}
 			if a.Edit {
 				row["right"] = "edit"
@@ -446,7 +449,13 @@ func (s *Server) endAddress(ctx context.Context, id, address string) error {
 		return err
 	}
 	if _, err = p.Address(address); err != nil {
-		return err
+		open, unread := w.Addresses(ctx, p)
+		if unread != nil {
+			return unread
+		}
+		if !slices.ContainsFunc(open, func(a shares.Address) bool { return a.ID == address }) {
+			return err
+		}
 	}
 	if err = w.End(ctx, address); err != nil {
 		return err
