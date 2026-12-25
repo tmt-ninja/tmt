@@ -165,6 +165,8 @@ jobs:
           fetch-depth: 0
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
+      - name: Check the schema numbers of every store
+        run: node typescript/scripts/schema-numbers.mjs
       - name: Check PR commit author and committer emails
         if: github.event_name == 'pull_request'
         run: node typescript/scripts/pr-commit-email-check.mjs
