@@ -103,7 +103,7 @@ func (a *boardApp) applyAnswerRead(read answerRead, observation paneObservation)
 	}
 	session.stale = session.stale || changed
 	session.paneFresh = true
-	if read.before == nil && !failed {
+	if read.before == nil && !failed && !read.newest {
 		if session.far.owed = !read.far; read.far {
 			session.far.atMS = nowMS()
 		}

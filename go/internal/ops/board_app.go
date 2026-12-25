@@ -90,6 +90,7 @@ type boardApp struct {
 	skills        skillsState
 	// working is the agents' working state from working.read (#8040).
 	working workingReads
+	watch   chatWatch
 	look    Look
 	// typed is the run of typing that the list's shortcuts leave alone.
 	typed typedRun
