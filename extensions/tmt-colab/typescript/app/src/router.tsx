@@ -285,7 +285,12 @@ import {
   listedDrafts,
   unconfirmedDrafts,
 } from './saved-drafts.js';
-import { PendingMessageContext, pendingMessageStore, sendCopies } from './draft-store.js';
+import {
+  PendingMessageContext,
+  pendingMessageStore,
+  persistable,
+  sendCopies,
+} from './draft-store.js';
 import type { ComposerRecovery } from './components/message-composer-edit.js';
 import { isChatThread, threadNumbers } from './thread-records.js';
 import { PageSizeSection, usePageSize } from './page-size.js';
@@ -2380,6 +2385,8 @@ function OpenPage({
     popover,
     drafts,
     draftsReady,
+    adopted,
+    draftsReturn,
     draftsUnsaved,
     keepDraft,
     annotationDraft,
@@ -2413,6 +2420,7 @@ function OpenPage({
       commentsOpen: panel === 'comments',
       activeDiscussion: panel === 'comments' && !listing ? (activeThread ?? undefined) : undefined,
     },
+    chatBusy,
   });
   useEffect(() => {
     if (!archived) return;
@@ -5379,7 +5387,7 @@ function OpenPage({
                               transport,
                               (onWorkChat && teamChat?.pageId) || snapshot.id,
                             )}
-                            composerKey={draftsReady ? 'ready' : 'loading'}
+                            composerKey={`${draftsReady ? 'ready' : 'loading'}:${adopted.chat}`}
                             initialEdit={drafts.current.get(CHAT_DRAFT)}
                             activation={
                               panel === 'chat' &&
@@ -5590,7 +5598,7 @@ function OpenPage({
                                   blockPage={blockPage}
                                   numbers={numbers}
                                   key={`discussion:${snapshot.id}`}
-                                  composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}`}
+                                  composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}:${adopted.comments}`}
                                   threads={(view.threads ?? []).filter(
                                     (thread) => !isChatThread(thread),
                                   )}
@@ -5746,9 +5754,19 @@ function OpenPage({
     snapshot.id,
     loaded.binding?.discussion?.deviceId ?? '',
   ]);
-  // Nothing of the page stays beside the notice, on any width (#8762).
+  // Nothing of the page stays beside the notice, on any width (#8762). An unsent message comes back
+  // with the owner's next pairing, as typed blocks do (#8014), so the notice says so.
   if (accessError)
-    return <AccessEndedNotice error={accessError} ownerKept={ownerKept} draftCopy={draftCopy} />;
+    return (
+      <AccessEndedNotice
+        error={accessError}
+        ownerKept={
+          ownerKept ||
+          (!draftsUnsaved && draftsReturn.current && [...drafts.current.values()].some(persistable))
+        }
+        draftCopy={draftCopy}
+      />
+    );
   return (
     <CreatorDefaultProvider key={creatorScope} scope={creatorScope}>
       <ReplyNotificationContext

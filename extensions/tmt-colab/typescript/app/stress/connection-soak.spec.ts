@@ -22,8 +22,10 @@ import {
   pairedMachine,
   revokeMachine,
   composeChat,
+  composerText,
   createPage,
   freePort,
+  openChat,
   openPage,
   run,
   sendChat,
@@ -450,21 +452,35 @@ test('connection soak: explicit revoke ends access and cannot dispatch a retaine
     await readSendReceive(s, 'revoke positive control');
     const panel = s.page.getByTestId('chat-panel');
     const input = await annotationInput(panel);
-    await input.fill('@soak-agent Do not dispatch after revoke.');
-    const before = world.coreCalls().filter((call) => call.operation === 'dispatch.create').length;
+    const draft = '@soak-agent Do not dispatch after revoke.';
+    await input.fill(draft);
+    const dispatches = () =>
+      world.coreCalls().filter((call) => call.operation === 'dispatch.create');
+    const before = dispatches().length;
     revokeMachine(world, s.browser);
-    await expect(
-      s.page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]'),
-    ).toContainText(text.failurePairingRemoved, { timeout: 90_000 });
-    await expect(
-      panel.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
-    ).toBeDisabled();
-    await expect(input).toHaveAttribute('contenteditable', 'false');
-    await input.press('Enter');
+    // One notice stands in the page's place (#9160): no box is left that could send, and it says that
+    // the words are kept.
+    const main = s.page.locator('.tmt-ui-shell-main');
+    await expect(main).toContainText(text.failurePairingRemoved, { timeout: 90_000 });
+    await expect(main).toContainText(text.blockDraftsKeptForOwner);
+    await expect(s.page.getByRole('combobox', { name: 'Message' })).toHaveCount(0);
+    await s.page.keyboard.press('Enter');
     expect(s.agent.received()).toHaveLength(1);
-    expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
-      before,
-    );
+    expect(dispatches()).toHaveLength(before);
     expect(s.navigations).toEqual([]);
+
+    // Pairing again is another device: the draft is back in its box, once, and still not sent.
+    const again = await pairBrowser(world, 'soak-owner', { talk: true, reuse: s.browser });
+    expect(again.clientId).not.toBe(s.browser.clientId);
+    const page = await openPage(s.door, again, s.created);
+    const kept = page
+      .getByTestId('chat-panel')
+      .getByRole('combobox', { name: 'Message', exact: true });
+    await openChat(page);
+    await expect.poll(() => composerText(kept), { timeout: 30_000 }).toBe(draft);
+    await page.reload();
+    await expect.poll(() => composerText(kept), { timeout: 30_000 }).toBe(draft);
+    expect(s.agent.received()).toHaveLength(1);
+    expect(dispatches()).toHaveLength(before);
   });
 });

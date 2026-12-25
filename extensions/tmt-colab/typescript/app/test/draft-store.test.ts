@@ -24,6 +24,7 @@ let unavailable = false;
 let refuseOwnerWrite = false;
 let beforeOwnerWrite: (() => void) | undefined;
 vi.mock('../src/storage.js', () => ({
+  deleteRecord: async (key: string) => void stored.delete(key),
   record: async (key: string, ...values: unknown[]) => {
     storageAccesses.push(key);
     if (unavailable) throw new Error('Storage unavailable');
@@ -74,6 +75,132 @@ const store = (space = 'space', device = 'device') => new LocalDraftStore(space,
 const edit = (value: string, extra: Partial<ComposerEdit> = {}): ComposerEdit => ({
   value,
   ...extra,
+});
+
+const proven = () => {};
+const none = () => false;
+/** An earlier pairing of this browser and a new one, both the owner's, on one page. */
+const paired = async (
+  kept: Record<string, ComposerEdit>,
+  now: Record<string, ComposerEdit> = {},
+) => {
+  const old = store('space', 'old');
+  await old.adopt('page', proven, none); // proven to be the owner's while it was paired
+  await old.apply('page', new Map(Object.entries(kept)));
+  const next = store('space', 'new');
+  if (Object.keys(now).length) await next.apply('page', new Map(Object.entries(now)));
+  return next;
+};
+const values = (drafts?: ReadonlyMap<string, ComposerEdit>) =>
+  Object.fromEntries([...(drafts ?? [])].map(([target, { value }]) => [target, value]));
+
+it('moves the unsent messages of an earlier pairing to the new one, once (#8014)', async () => {
+  const next = await paired({ chat: edit('Hello'), 'w:1': edit('A reply') });
+  expect(values(await next.adopt('page', proven, none))).toEqual({
+    chat: 'Hello',
+    'w:1': 'A reply',
+  });
+  expect(values(await next.load('page'))).toEqual({ chat: 'Hello', 'w:1': 'A reply' });
+  expect(stored.has('drafts:space:old:page')).toBe(false);
+  await next.apply('page', new Map([['chat', null]]));
+  expect((await next.adopt('page', proven, none)).size).toBe(0);
+  expect(values(await next.load('page'))).toEqual({ 'w:1': 'A reply' });
+});
+
+it('leaves an earlier message where it is while newer words have its place (#8014)', async () => {
+  const next = await paired({ chat: edit('Old'), 'w:1': edit('Old reply') }, { chat: edit('New') });
+  const adopted = await next.adopt('page', proven, (target) => target === 'w:1');
+  expect(adopted.size).toBe(0);
+  expect(values(await next.load('page'))).toEqual({ chat: 'New' });
+  expect(values(await store('space', 'old').load('page'))).toEqual({
+    chat: 'Old',
+    'w:1': 'Old reply',
+  });
+});
+
+it('adopts nothing without the proven owner, from another space or from another page (#8014)', async () => {
+  const next = await paired({ chat: edit('Hello') });
+  await expect(
+    next.adopt(
+      'page',
+      () => {
+        throw new Error('ended');
+      },
+      none,
+    ),
+  ).rejects.toThrow('ended');
+  expect((await next.adopt('other', proven, none)).size).toBe(0);
+  expect((await store('elsewhere', 'new').adopt('page', proven, none)).size).toBe(0);
+  expect(values(await store('space', 'old').load('page'))).toEqual({ chat: 'Hello' });
+});
+
+it('keeps the text when the move stops after the copy, and when the owner is no longer proven (#8014)', async () => {
+  const next = await paired({ chat: edit('Hello') });
+  let ended = false;
+  const check = () => {
+    if (ended) throw new Error('ended');
+  };
+  // The first look at `taken` is before the copy, the second one after it.
+  let looks = 0;
+  await expect(next.adopt('page', check, () => ((ended = ++looks > 1), false))).rejects.toThrow();
+  expect(values(await next.load('page'))).toEqual({ chat: 'Hello' });
+  expect(values(await store('space', 'old').load('page'))).toEqual({ chat: 'Hello' });
+  expect(values(await next.adopt('page', proven, none))).toEqual({ chat: 'Hello' });
+  expect(stored.has('drafts:space:old:page')).toBe(false);
+});
+
+it("never pushes out this pairing's own drafts for earlier ones (#8014)", async () => {
+  const many = (name: string, count: number) =>
+    Object.fromEntries(Array.from({ length: count }, (_, n) => [`${name}:${n}`, edit(name)]));
+  const next = await paired(many('old', 5), many('own', DRAFTS_PER_PAGE - 2));
+  const adopted = await next.adopt('page', proven, none);
+  expect([...adopted.keys()].sort()).toEqual(['old:3', 'old:4']);
+  expect((await next.load('page'))!.size).toBe(DRAFTS_PER_PAGE);
+  expect([...(await store('space', 'old').load('page'))!.keys()]).toEqual([
+    'old:0',
+    'old:1',
+    'old:2',
+  ]);
+});
+
+it('never offers what a pairing left that was not proven to be the owner (#8014)', async () => {
+  const visitor = store('space', 'visitor');
+  await visitor.apply('page', new Map([['chat', edit('Not yours')]]));
+  const next = await paired({ 'w:1': edit('Mine') });
+  expect(values(await next.adopt('page', proven, none))).toEqual({ 'w:1': 'Mine' });
+  expect(values(await next.load('page'))).toEqual({ 'w:1': 'Mine' });
+  expect(values(await visitor.load('page'))).toEqual({ chat: 'Not yours' });
+});
+
+it('brings a mention back as it was, never as another agent (#8014)', async () => {
+  const mentions = [{ key: { machine: 'm1', agent: 'a1' }, range: { start: 0, end: 4 } }];
+  const next = await paired({ chat: edit('@Ann hello', { mentions, edited: true }) });
+  await next.adopt('page', proven, none);
+  expect((await next.load('page'))!.get('chat')).toEqual({
+    value: '@Ann hello',
+    mentions,
+    edited: true,
+  });
+});
+
+it('looks for nothing in a pairing that is not the proven owner (#8014)', async () => {
+  const session = new DraftSession(await paired({ chat: edit('Hello') }), 'page', () => {});
+  storageAccesses.length = 0;
+  expect(await session.adopt(() => undefined, none)).toBeUndefined();
+  expect(storageAccesses).toEqual([]);
+  // A connection that is replaced halfway proves nothing any more.
+  await expect(session.adopt(() => ({}), none)).rejects.toThrow('admission ended');
+  expect(await session.load()).toEqual(new Map());
+  const owner = {};
+  expect(values(await session.adopt(() => owner, none))).toEqual({ chat: 'Hello' });
+});
+
+it('passes over an earlier record that cannot be opened and takes the next one (#8014)', async () => {
+  await store('space', 'lost').adopt('page', proven, none);
+  const next = await paired({ chat: edit('Hello') });
+  stored.set('drafts:space:lost:page', { nonce: 'x', bytes: 'y' });
+  expect(values(await next.adopt('page', proven, none))).toEqual({ chat: 'Hello' });
+  expect(stored.has('drafts:space:lost:page')).toBe(true);
 });
 
 const block = (value = 'Kept typing', target = 'target'): BlockDraft => ({

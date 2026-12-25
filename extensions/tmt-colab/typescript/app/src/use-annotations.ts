@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { ComposerEdit } from './components/message-composer-edit.js';
 import { DraftSession, persistable, type StoredDraft } from './draft-store.js';
+import { CHAT_DRAFT } from './saved-drafts.js';
 import { usePageEnvironment } from './page-environment.js';
 import type { mountRenderer } from './renderer.js';
 import type { SelectionRect, UnsentHighlight } from './renderer.js';
@@ -51,6 +52,7 @@ export function useAnnotations({
   structuredStage,
   htmlVersion,
   panels,
+  chatBusy,
 }: {
   snapshot: PageSnapshot;
   transport: PageTransport;
@@ -60,6 +62,7 @@ export function useAnnotations({
   structuredStage: RefObject<HTMLDivElement | null>;
   htmlVersion: number;
   panels: AnnotationPanels;
+  chatBusy: RefObject<boolean>;
 }) {
   const environment = usePageEnvironment();
   // The renderer's thread handler outlives a render, so it reads the environment and the panels
@@ -96,6 +99,10 @@ export function useAnnotations({
   const [draftsReady, setDraftsReady] = useState(!transport.drafts);
   const [draftsUnsaved, setDraftsUnsaved] = useState(false);
   const [, setDraftKeys] = useState(0);
+  // How often an earlier pairing's words came in for the Chat box and for the other boxes.
+  const [adopted, setAdopted] = useState({ chat: 0, comments: 0 });
+  // Whether this pairing is marked as the owner's: only then its drafts come back to the next one.
+  const draftsReturn = useRef(false);
   function keepDraft(key: string, edit: ComposerEdit | null) {
     const had = drafts.current.has(key);
     if (edit) drafts.current.set(key, edit);
@@ -160,6 +167,36 @@ export function useAnnotations({
       void current.close();
     };
   }, [snapshot.id, transport.drafts]);
+  // A new pairing is a new device. Once it is proven to be the owner's, what an earlier pairing of
+  // this browser kept unsent on this page comes back to its box (#8014), as typed blocks do (#6796).
+  const owner = snapshot.binding?.blockDrafts;
+  const ownerSession = owner?.ownerDraftSession?.();
+  useEffect(() => {
+    const current = session.current;
+    if (!draftsReady || !ownerSession || !current) return;
+    const taken = (key: string) => {
+      const typedNow = drafts.current.get(key);
+      return (!!typedNow && persistable(typedNow)) || (key === CHAT_DRAFT && chatBusy.current);
+    };
+    void current
+      .adopt(() => owner?.ownerDraftSession?.(), taken)
+      .then((found) => {
+        if (found) draftsReturn.current = true;
+        // Also under a next connection the words found belong to this page.
+        if (session.current !== current || !found?.size) return;
+        for (const [key, edit] of found) if (!taken(key)) drafts.current.set(key, edit);
+        const chat = found.has(CHAT_DRAFT);
+        // The box is drawn anew with the words, and keeps the cursor if it had it.
+        const box = '[data-testid="chat-panel"] [role="combobox"]';
+        if (chat && document.activeElement?.closest(box))
+          requestAnimationFrame(() => document.querySelector<HTMLElement>(box)?.focus());
+        setAdopted((was) => ({
+          chat: was.chat + Number(chat),
+          comments: was.comments + Number(found.size > Number(chat)),
+        }));
+      })
+      .catch(() => {}); // Kept where it was; the next open of the page looks again.
+  }, [draftsReady, owner, ownerSession, chatBusy]);
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
   const annotate = useCallback(
@@ -408,6 +445,8 @@ export function useAnnotations({
     popover,
     drafts,
     draftsReady,
+    adopted,
+    draftsReturn,
     draftsUnsaved,
     keepDraft,
     annotationDraft,
