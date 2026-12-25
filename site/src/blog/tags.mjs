@@ -6,6 +6,7 @@ export const postTags = [
   "colab",
   "design",
   "engineering",
+  "eval",
   "shugyo",
   "usage",
   "workflow",

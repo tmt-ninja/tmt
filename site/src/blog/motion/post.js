@@ -31,3 +31,25 @@ for (const [host, own] of cast) {
   );
   entry.observe(actor.picture);
 }
+
+// Data drawings: wait below the fold, play once in view, play again on a click.
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+  for (const svg of document.querySelectorAll("article svg:has(.mv)")) {
+    svg.classList.add("wait");
+    const play = () => {
+      svg.classList.remove("wait", "go");
+      svg.getBoundingClientRect();
+      svg.classList.add("go");
+    };
+    const seen = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) {
+          seen.disconnect();
+          play();
+        }
+      },
+      { threshold: 0.3 },
+    );
+    seen.observe(svg);
+    svg.addEventListener("click", play);
+  }

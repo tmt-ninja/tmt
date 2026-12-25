@@ -1,0 +1,11 @@
+{
+  "decision": "approved",
+  "method": "owner-instruction",
+  "approvedBy": "Ben Hsieh",
+  "instruction": "自我審查完以後就發出去了 (direct chat with tmt-mkt-lead, 2026-12-25, about both evaluation stories: publish them once the self-review is finished)",
+  "pageId": "9680c2f5-cbca-47cf-a4cf-95dee3638234",
+  "pageRevision": "v1:39e10cde5b8a1675b1b79f22dcc1913753909491728d45a934a7524c881b8304",
+  "sourceSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "approvedAt": "2026-12-25T06:30:00.000Z",
+  "artifactSha256": "76714160ecb7e9a659987ffe1a4150cbf110c93b3922c7565735b184a193fcae"
+}

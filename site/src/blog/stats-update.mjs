@@ -12,10 +12,12 @@ import { validateStats } from "./stats.mjs";
 // The measured period starts with the oldest local session logs; both plans bill on the 27th.
 export const since = "2026-09-27";
 // Monthly charges on the billing day, from the date each plan mix took effect: Claude $200 with
-// Codex Pro $200, then Codex Pro Lite $100 from the 27 November charge.
+// Codex Pro $200, Codex Pro Lite $100 from the 27 November charge, Codex Pro $200 again from the
+// 27 December charge. The price of the upgrade on 14 December is not in here.
 export const billing = [
   { from: "2026-09-27", usd: 400 },
   { from: "2026-11-27", usd: 300 },
+  { from: "2026-12-27", usd: 400 },
 ];
 export const monthlyUsd = billing.at(-1).usd;
 // Two timestamps further apart than this end an active interval.
@@ -208,7 +210,7 @@ export function snapshot({ asOf, paidUsd, loopSeconds, agentSeconds, mergedPrs, 
       { id: "prs", value: grouped(mergedPrs), label: "pull requests merged" },
       { id: "code", value: millions(linesAdded), label: "lines of hand-written code added" },
     ],
-    note: `${longDate(since)} to ${longDate(asOf)} ${year}, from our agent session logs and git history. Subscriptions: one Claude plan at $200 a month and one Codex plan at $200 a month, $100 from 27 November; $${grouped(paidUsd)} paid in total. Loop hours count time with at least one agent active; agent-hours add up every agent. Lockfiles, generated files, fixtures and docs are not counted as code.`,
+    note: `${longDate(since)} to ${longDate(asOf)} ${year}, from our agent session logs and git history. Subscriptions: one Claude plan at $200 a month and one Codex plan at $200 a month, $100 from 27 November to 13 December; $${grouped(paidUsd)} paid in monthly charges, without the upgrade of 14 December. Loop hours count time with at least one agent active; agent-hours add up every agent. Lockfiles, generated files, fixtures and docs are not counted as code.`,
   });
 }
 
