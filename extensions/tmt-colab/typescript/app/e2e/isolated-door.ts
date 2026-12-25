@@ -178,7 +178,9 @@ export function startIsolatedDoor() {
         const next = async () => JSON.parse((await lines.next()).value as string);
         const offer = await next();
         await page.goto(offer.link as string);
-        await page.locator('#name').fill(name, { timeout: 10000 });
+        // Pair is enabled once the page keeps what is typed (#9146).
+        await page.locator('form#pair button:enabled').waitFor({ timeout: 10000 });
+        await page.locator('#name').fill(name);
         await page.click('button[type="submit"]');
         await page.locator('#words').waitFor();
         await next(); // the candidate whose words the page shows
