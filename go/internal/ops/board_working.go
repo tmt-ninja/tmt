@@ -589,6 +589,7 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 		}
 	}
 	now, working := nowMS(), &workingView{}
+	a.readSilentSends(now, session, id)
 	if session != nil && session.working != nil && session.working.available {
 		working = session.working
 	}
@@ -633,6 +634,45 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 type newestSend struct {
 	atMS  uint64
 	state feedbackState
+	// plain: Core says no more than that the agent has it.
+	plain bool
+}
+
+// The first moment at which Core can say more about a text that an idle agent
+// has not answered: its minute, and a little for the time of the delivery.
+const (
+	silentStepMS  = 60 * 1000
+	silentSlackMS = 2 * 1000
+)
+
+// silentRead is the last read that readSilentSends asked for.
+type silentRead struct{ since, step uint64 }
+
+// readSilentSends asks for the delivery states again while an idle agent stays
+// silent: they change with the time alone, and no change in Core tells of it.
+func (a *boardApp) readSilentSends(now uint64, s *convSession, id string) {
+	snapshot := a.snapshot()
+	if s == nil || snapshot == nil {
+		return
+	}
+	member := snapshot.Roster.Members[id]
+	if member == nil || member.Activity.Phase != PhaseIdle || member.Activity.SinceMS == nil {
+		return
+	}
+	var since uint64
+	for _, send := range s.sent {
+		if send.messageState != nil && send.messageState.state == feedbackDelivered {
+			since = max(since, send.atMS, *member.Activity.SinceMS)
+		}
+	}
+	if since == 0 || now < since || now-since > unseenLimitMS {
+		return
+	}
+	step := (now - since + silentStepMS - silentSlackMS) / silentStepMS
+	a.clock.changesAt(since + silentSlackMS + step*silentStepMS)
+	if asked := (silentRead{since, step}); step > 1 && s.silent != asked {
+		s.silent, a.rowDetails.sentStale = asked, true
+	}
 }
 
 // newestSend is the person's last message in this conversation and where it is.
@@ -644,12 +684,13 @@ func (s *convSession) newestSend() (newestSend, bool) {
 	}
 	for _, send := range s.sent {
 		if send.messageState != nil && (!found || send.atMS >= newest.atMS) {
-			newest, found = newestSend{send.atMS, send.messageState.state}, true
+			newest, found = newestSend{send.atMS, send.messageState.state, send.messageState.text == "delivered"}, true
 		}
 	}
 	for _, entry := range s.outgoing {
 		if !found || entry.startedMS >= newest.atMS || slices.ContainsFunc(s.sent, func(send restoredSend) bool { return entry.requestIs(send.request) && send.atMS == newest.atMS }) {
-			newest, found = newestSend{entry.startedMS, entry.status().state}, true
+			status := entry.status()
+			newest, found = newestSend{entry.startedMS, status.state, status.text == "delivered"}, true
 		}
 	}
 	return newest, found
@@ -662,7 +703,7 @@ const unseenLimitMS = 10 * 60 * 1000
 // unseenSend is how long the delivered last message has waited for a turn.
 func (s *convSession) unseenSend(now uint64, snapshot *OpsWorkspaceSnapshot, id string) (uint64, bool) {
 	sent, ok := s.newestSend()
-	if !ok || sent.state != feedbackDelivered || sent.atMS > now || now-sent.atMS > unseenLimitMS || snapshot == nil {
+	if !ok || sent.state != feedbackDelivered || !sent.plain || sent.atMS > now || now-sent.atMS > unseenLimitMS || snapshot == nil {
 		return 0, false
 	}
 	member := snapshot.Roster.Members[id]

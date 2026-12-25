@@ -121,7 +121,7 @@ func (p *deliveryProjector) readInboxDelivery(row scanner, item *core.InboxItem)
 			return err
 		}
 	}
-	if facts.Answer == core.DeliveryNoAnswer {
+	if facts.Answer == core.DeliveryNoAnswer || facts.Answer == core.DeliveryNoTurnStarted {
 		if !wake.state.Valid() {
 			return requestState()
 		}

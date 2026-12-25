@@ -10,7 +10,8 @@
 //	$HOME/hooks.jsonl       what TMT answered to each hook; a provider reads it as context
 //
 // Lines it understands: /exit, /quit, /crash, /half-clear, "/busy SECONDS" and
-// "sh:COMMAND". Ctrl-Z suspends it and Ctrl-C ends it. $HOME/suspend holds
+// "sh:COMMAND". A line with [[lost]] reaches no turn, as behind a dialog of the provider, and one with
+// [[report]] is followed by the prompt Claude gives itself when a background command ends. Ctrl-Z suspends it and Ctrl-C ends it. $HOME/suspend holds
 // "itself" or "group" to stop the process or its group; without it, see suspend.
 // The file $HOME/slowend says how long it needs to end, for example 2s;
 // with "hold" it ends when $HOME/letend exists, or after 30 s.
@@ -261,6 +262,10 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 			say("%s %v", strings.ReplaceAll(string(out), "\n", "\r\n"), err)
 			continue
 		}
+		if strings.Contains(text, "[[lost]]") {
+			say("Unknown command: /something")
+			continue
+		}
 		a.turn++
 		id := fmt.Sprintf("turn-%d", a.turn)
 		if a.fault == "loses" && a.turn%3 == 0 {
@@ -275,6 +280,11 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 			n, _ := strconv.Atoi(seconds)
 			say("BUSY %d", n)
 			time.Sleep(time.Duration(n) * time.Second)
+		}
+		if strings.Contains(text, "[[report]]") {
+			time.Sleep(500 * time.Millisecond)
+			a.hook("UserPromptSubmit", map[string]any{"turn_id": id, "prompt": "<task-notification>\n<status>completed</status>\n</task-notification>"})
+			time.Sleep(500 * time.Millisecond)
 		}
 		say("GOT[%.300s]", strings.ReplaceAll(text, "\n", "|"))
 		a.hook("Stop", map[string]any{"turn_id": id, "stop_hook_active": false, "last_assistant_message": "ok"})

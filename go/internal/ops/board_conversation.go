@@ -223,6 +223,7 @@ type convSession struct {
 	pendingReplies map[string]bool
 	paneOutput     paneObservation
 	paneFresh      bool
+	silent         silentRead
 	olderDemand    bool
 	// filling: the filter left room in the pane, so older messages are read.
 	filling bool
