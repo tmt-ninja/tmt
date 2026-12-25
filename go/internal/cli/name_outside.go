@@ -92,13 +92,12 @@ func (app application) nameOutsideMembers(ctx context.Context, root home.Root, r
 	}
 	if session, refused := callerSessionCoordinates(app.caller.lookup); session != nil || refused != "" {
 		worded.Message = "TMT cannot take in the agent that already runs here: this terminal belongs to no member. Nothing changed."
-		switch {
-		case resumable || session == nil:
-		case session.harness == core.DriverClaude:
-			next = "Continue its conversation as " + name + " with: " + flavor.Binary + " run -- " + word +
-				" claude --resume " + core.CommandWord(session.session.Session)
-		default:
-			next = startCommand(word, string(session.harness))
+		if !resumable {
+			program := "claude"
+			if session != nil {
+				program = string(session.harness)
+			}
+			next = "Start a new conversation in a terminal of its own with: " + flavor.Binary + " run -- " + word + " " + program
 		}
 		next = "Leave the agent first. " + next
 	}

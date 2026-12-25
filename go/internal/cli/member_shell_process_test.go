@@ -352,6 +352,24 @@ func TestNameOutsideAMembersTerminalOffersRun(t *testing.T) {
 	}
 }
 
+// An agent that a person started there cannot be taken in. The words name that
+// agent, and say that the command begins a new conversation.
+func TestAnAgentStartedByHandOutsideMembersIsToldTheWay(t *testing.T) {
+	app := application{caller: callerSelector{lookup: func(key string) (string, bool) {
+		if key == "CODEX_THREAD_ID" {
+			return "019c0000-0000-7000-8000-000000000001", true
+		}
+		return "", false
+	}}}
+	var stdout, stderr bytes.Buffer
+	code := app.run(t.Context(), []string{"this", "scout"}, &stdout, &stderr)
+	said := stderr.String()
+	if code != 3 || !strings.Contains(said, "TMT cannot take in the agent") ||
+		!strings.Contains(said, "Start a new conversation in a terminal of its own with: "+flavor.Binary+" run -- scout codex") {
+		t.Fatalf("exit %d, %q", code, said)
+	}
+}
+
 // A process of another terminal, with worker's variables, is not in worker's
 // terminal, also while worker's shell runs.
 func TestAnotherTerminalIsNotTheMember(t *testing.T) {

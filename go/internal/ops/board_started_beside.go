@@ -72,7 +72,11 @@ func settleStartedBeside(core *Core, id string) string {
 	}
 	name := singleLine(member.name)
 	if len(beside) > 1 {
-		return name + " is in no squad: the terminal's owner is in " + strconv.Itoa(len(beside)) +
+		besideName := "the member beside it"
+		if known, _, err := coreIdentity(core, owner); err == nil {
+			besideName = singleLine(known.name)
+		}
+		return name + " is in no squad: " + besideName + " is in " + strconv.Itoa(len(beside)) +
 			". Choose one: tmt ops squad add " + ShellWord(name) + " --squad <name>"
 	}
 	squad := beside[0]

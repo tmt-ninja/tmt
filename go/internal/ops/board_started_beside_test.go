@@ -64,7 +64,7 @@ func TestAStartedMemberStaysWhereItIsUnlessOneSquadIsMeant(t *testing.T) {
 	}{
 		"in a squad":      {[]*Object{besideRoom("room", "qa", besideOwner), besideRoom("other", "ops", besideMember)}, ""},
 		"owner in none":   {[]*Object{besideRoom("room", "qa")}, ""},
-		"owner in two":    {[]*Object{besideRoom("room", "qa", besideOwner), besideRoom("other", "ops", besideOwner)}, "tmt ops squad add " + besideMember + " --squad <name>"},
+		"owner in two":    {[]*Object{besideRoom("room", "qa", besideOwner), besideRoom("other", "ops", besideOwner)}, " is in no squad: " + besideOwner + " is in 2. Choose one: tmt ops squad add " + besideMember + " --squad <name>"},
 		"already in both": {[]*Object{besideRoom("room", "qa", besideOwner, besideMember)}, ""},
 	} {
 		f := besideFixture(t, c.rooms...)
