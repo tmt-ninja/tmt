@@ -20,3 +20,13 @@ it('keeps command bytes literal and one host feedback announcement without embed
   expect(html).toContain('class="tmt-ui-command-feedback"');
   expect(html).not.toContain('onclick');
 });
+
+it('keeps a word with dashes whole and leaves the command text as it is', () => {
+  const command = 'tmt remote members invite Phone --role owner --confirm';
+  const html = renderToStaticMarkup(<BrowserCommand text={command} />);
+  const code = /<code>(.*)<\/code>/.exec(html)![1]!;
+  expect(code.replace(/<[^>]+>/g, '')).toBe(command);
+  expect(
+    [...code.matchAll(/<span style="display:inline-block[^>]*>([^<]*)</g)].map((m) => m[1]),
+  ).toEqual(['--role', '--confirm']);
+});

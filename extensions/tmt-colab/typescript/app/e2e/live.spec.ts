@@ -1509,16 +1509,17 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   terminalReplacement = true;
   oldSessionEnded = true;
   f.stopSync();
-  await expect(page.getByRole('heading', { name: 'Preview stopped', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Access ended', exact: true })).toBeVisible();
   await expect(page.locator('.tmt-ui-notice')).toHaveAttribute('data-tone', 'blocked');
-  // The body and code label are readable; the original diagnostic stays in the title.
+  // The notice stands alone, on this machine as on another (#8762).
+  await expect(page.locator('iframe')).toHaveCount(0);
+  await expect(page.locator('.colab-document-tabs, .tmt-side-rail')).toHaveCount(0);
+  await expect(page.locator('.tmt-ui-shell-open-dot')).toBeHidden();
+  await expect(page).toHaveTitle('Work');
+  await expect(page.locator('body')).not.toContainText('Still editable anchored draft.');
+  // The sentence says it once; no code repeats it.
   await expect(page.locator('.tmt-ui-notice')).toContainText(copy.failurePairingRemoved);
-  await expect(page.locator('[data-failure-reference]')).toHaveText('Pairing removed');
-  await expect(page.locator('[data-failure-reference]')).toHaveAttribute(
-    'title',
-    'REMOTE_DEVICE_REVOKED',
-  );
-  await expect(page.locator('.failure-reference')).toContainText(copy.failureCodeLabel);
+  await expect(page.locator('[data-failure-reference]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(0);
   // The one action fits the reason: pairing again, with its command.
   await expect(page.locator('.tmt-ui-notice')).toContainText(copy.pairAgain);
@@ -1537,7 +1538,7 @@ async function draftRecoveryWire(context: BrowserContext, holdDirectory = false)
   const agent = '00000000-0000-4000-8000-000000000006';
   let down = false,
     ended = false,
-    terminal = false,
+    terminal = '',
     capped = false,
     opens = 0,
     sends = 0;
@@ -1553,7 +1554,7 @@ async function draftRecoveryWire(context: BrowserContext, holdDirectory = false)
       contentType: 'text/javascript',
       body: `export class RefusalError extends Error {constructor(code,retryAfterMs,limit,settingsUrl){super(code);this.name='RefusalError';this.code=code;this.limit=limit;this.settingsUrl=settingsUrl;}}
 export class ReopenSessionError extends Error {constructor(reason,detail,cause){super(reason);this.name='ReopenSessionError';this.reason=reason;this.cause=cause;}}
-export async function reopenSession(previous,options){const response=await fetch('/test-draft-reopen',{method:'POST'});if(response.status===429){const body=await response.json();const refusal=new RefusalError('REMOTE_SESSION_LIMIT',undefined,body.limit,body.settingsUrl);throw options&&options.retry==='bounded'?new ReopenSessionError('capacity','admission-refused',refusal):refusal}if(!response.ok)throw new RefusalError('REMOTE_DEVICE_REVOKED');await window.fixtureKeys;return {sessionId:'fixture-session',serverTimeMs:Date.now(),grantRevision:'1',expiresAtMs:null}}
+export async function reopenSession(previous,options){const response=await fetch('/test-draft-reopen',{method:'POST'});if(response.status===429){const body=await response.json();const refusal=new RefusalError('REMOTE_SESSION_LIMIT',undefined,body.limit,body.settingsUrl);throw options&&options.retry==='bounded'?new ReopenSessionError('capacity','admission-refused',refusal):refusal}if(!response.ok)throw new RefusalError((await response.json()).code);await window.fixtureKeys;return {sessionId:'fixture-session',serverTimeMs:Date.now(),grantRevision:'1',expiresAtMs:null}}
 export async function certifyKey(purpose,bytes){return {publicKey:btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,''),issuedAtMs:Date.now(),signature:'${c.encodeBinary(new Uint8Array(64))}'}}
 export function transportUrl(_session,url){return String(url);}
 export function operations(){return {
@@ -1572,7 +1573,7 @@ result:async()=>({state:'replied',requestId:'req_00000000-0000-4000-8000-0000000
         status: 429,
         json: { limit: 2, settingsUrl: 'https://127.0.0.1:9000/settings' },
       });
-    if (terminal) return route.fulfill({ status: 403, json: {} });
+    if (terminal) return route.fulfill({ status: 403, json: { code: terminal } });
     if (down) return route.abort('connectionrefused');
     ended = false;
     f.resumeSync();
@@ -1619,8 +1620,9 @@ result:async()=>({state:'replied',requestId:'req_00000000-0000-4000-8000-0000000
     get sends() {
       return sends;
     },
-    end() {
-      terminal = true;
+    /** A fresh open is refused for good with this code. */
+    end(code = 'REMOTE_DEVICE_REVOKED') {
+      terminal = code;
       ended = true;
       f.stopSync();
     },
@@ -1881,20 +1883,20 @@ for (const surface of ['Chat', 'annotation'] as const) {
     const input = container.getByRole('combobox', { name: 'Message', exact: true });
     const draft = 'Keep this draft. @Draft agent';
     await input.fill(draft);
-    f.end();
+    f.end('REMOTE_SCOPE_DENIED');
     const said = container.getByTestId('annotation-compose').getByRole('status');
     // Comments says it once, in the panel's notice above the window (#8650); Chat in its composer.
     const status = surface === 'Chat' ? said : commentsRegion(page).locator('.panel-notice');
     if (surface === 'annotation') await expect(said).toHaveCount(0);
-    await expect(status).toContainText(copy.failurePairingRemoved);
+    await expect(status).toContainText(copy.failureAccessEnded);
     await expect(
-      (surface === 'Chat' ? container : commentsRegion(page)).getByText(
-        copy.failurePairingRemoved,
-        { exact: true },
-      ),
+      (surface === 'Chat' ? container : commentsRegion(page)).getByText(copy.failureAccessEnded, {
+        exact: true,
+      }),
     ).toHaveCount(1);
-    await expect(status).toContainText(copy.pairAgain);
-    await expect(status).toContainText(copy.pairCommand);
+    const reload = status.getByRole('button', { name: copy.reload, exact: true });
+    await expect(reload).toBeVisible();
+    await expect(status).not.toContainText(copy.pairCommand);
     await expect(status).not.toContainText(copy.messageAgentsUnavailable);
     await expect(status).not.toContainText(copy.sendOnHold);
     await expect(
@@ -1906,7 +1908,6 @@ for (const surface of ['Chat', 'annotation'] as const) {
     expect(f.entries).toHaveLength(1);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      const command = status.locator('.tmt-ui-command');
       if (surface === 'Chat') {
         const scroll = container.locator('.conversation-composer');
         await scroll.evaluate((node) => {
@@ -1914,14 +1915,14 @@ for (const surface of ['Chat', 'annotation'] as const) {
         });
         await expect
           .poll(async () => {
-            const action = (await command.boundingBox())!,
+            const action = (await reload.boundingBox())!,
               area = (await scroll.boundingBox())!;
             return action.y >= area.y && action.y + action.height <= area.y + area.height + 1;
           })
           .toBe(true);
       } else {
-        // Nothing to scroll: the command and the way back are in sight, clear of the kept draft.
-        await expectUncovered(command);
+        // Nothing to scroll: both ways on are in sight, clear of the kept draft.
+        await expectUncovered(reload);
         const back = status.getByRole('link', { name: copy.retry, exact: true });
         await expectUncovered(back);
         await expectUncovered(input);
@@ -1939,10 +1940,51 @@ for (const surface of ['Chat', 'annotation'] as const) {
       await (await pageAction(page, 'Source')).click();
       const source = page.locator('.tmt-ui-drawer[data-panel=source]');
       const notice = source.locator('.drawer-recovery');
-      await expect(notice).toContainText(copy.failurePairingRemoved);
-      await expect(notice).toContainText(copy.pairCommand);
-      await expect(source.getByText(copy.failurePairingRemoved, { exact: true })).toHaveCount(1);
+      await expect(notice).toContainText(copy.failureAccessEnded);
+      await expect(notice.getByRole('button', { name: copy.reload, exact: true })).toBeVisible();
+      await expect(source.getByText(copy.failureAccessEnded, { exact: true })).toHaveCount(1);
     }
+  });
+
+  test(`a pairing that ended takes the page and the ${surface} composer away at once`, async ({
+    page,
+    context,
+  }) => {
+    const f = await draftRecoveryWire(context);
+    await page.goto(mount);
+    await backToList(page);
+    await showAllPages(page);
+    await page.locator(`[data-page-id="${v.page}"] a`).click();
+    const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
+    await expect(heading).toBeVisible();
+    if (surface === 'Chat') await (await pageAction(page, 'Chat')).click();
+    else {
+      await heading.evaluate((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const selection = getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      await page.getByTestId('selection-ask').click();
+    }
+    const container =
+      surface === 'Chat'
+        ? page.getByTestId('chat-panel')
+        : page.getByRole('dialog', { name: 'Annotate selection' });
+    const input = container.getByRole('combobox', { name: 'Message', exact: true });
+    const draft = 'Keep this draft. @Draft agent';
+    await input.fill(draft);
+    f.end();
+    const notice = page.getByRole('alert');
+    await expect(notice).toContainText(copy.failurePairingRemoved);
+    await expect(notice).toContainText(copy.pairCommand);
+    // The notice stands alone: no page, no panel, no tab and nothing that was typed (#8762).
+    await expect(container).toHaveCount(0);
+    await expect(page.locator('iframe, .tmt-side-rail, .colab-document-tabs')).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText('Keep this draft.');
+    await expect(page).toHaveTitle('Work');
+    expect(f.sends).toBe(0);
   });
 }
 

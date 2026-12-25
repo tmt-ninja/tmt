@@ -1,3 +1,4 @@
+import { deviceNameSuggestion } from './device-name.js';
 import { pairingGuidance } from './remote-state.js';
 import { readDevice, writeDevice } from './browser-store.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
@@ -11,6 +12,7 @@ import {
   boundedAdmission,
   ReopenSessionError,
   type ReopenSessionOptions,
+  pairingRecovery,
 } from './session-reopen.js';
 export { ReopenSessionError } from './session-reopen.js';
 export type {
@@ -118,14 +120,6 @@ async function existingPairing(signal: AbortSignal): Promise<Stored | undefined>
     throw error;
   }
 }
-function pairingRecovery(error: unknown): string {
-  if (error instanceof ReopenSessionError && error.detail === 'pairing-unavailable')
-    return 'Your saved pairing could not be read. Check browser storage and try again.';
-  if (error instanceof ReopenSessionError && error.reason === 'capacity')
-    return "This browser has reached your machine's connection limit. Close another tab, or change the limit on your machine. Your pairing is unchanged.";
-  return "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.";
-}
-
 /** The door's answer for the calling page: this run and the page's own mount. */
 interface Door {
   machineId: string;
@@ -273,12 +267,14 @@ async function reopenOnce(previous?: Session, signal?: AbortSignal): Promise<Ses
       if (error instanceof RefusalError) {
         if (error.code === 'REMOTE_SESSION_LIMIT')
           throw new ReopenSessionError('capacity', 'admission-refused', error);
-        if (error.code === 'REMOTE_DEVICE_REVOKED' || error.code === 'REMOTE_GRANT_EXPIRED')
+        if (error.code === 'REMOTE_DEVICE_REVOKED' || error.code === 'REMOTE_GRANT_EXPIRED') {
+          tellOtherTabs(record.paired.clientId, error.code);
           throw new ReopenSessionError(
             error.code === 'REMOTE_DEVICE_REVOKED' ? 'revoked' : 'expired',
             'admission-refused',
             error,
           );
+        }
       }
       throw new ReopenSessionError('transient', 'unverifiable-response');
     }
@@ -292,6 +288,13 @@ async function reopenOnce(previous?: Session, signal?: AbortSignal): Promise<Ses
     }
     throw new RefusalError('REMOTE_SESSION_ENDED');
   }
+}
+/** Every tab of one pairing follows its end; Colab's open tabs listen (`access-end.ts`). */
+function tellOtherTabs(client: string, code: string): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const tabs = new BroadcastChannel(`tmt-access-${client}`);
+  tabs.postMessage(code);
+  tabs.close();
 }
 function sameIdentity(record: Stored, pinned: Paired, publicKey: Uint8Array): boolean {
   const pin = record.paired.machinePublicKey;
@@ -722,6 +725,42 @@ function showState(
 /** Called by the fragment-erasing bootstrap after the page DOM is ready. */
 let pairingAttempt: AbortController | undefined;
 const manualPairingText = new WeakMap<HTMLElement, string>();
+/** The way on from a paired network page (#8762). Only an entry that lists Colab for this browser
+ * has one: every other address there answers nothing a person can read. */
+async function networkWayIn(
+  address: string,
+  status: HTMLElement,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const url = new URL(address);
+  url.pathname = `${url.pathname.replace(/\/$/, '')}/x/-/shell`;
+  try {
+    const response = await fetch(url, { cache: 'no-store', redirect: 'error', signal });
+    if (!response.ok) return false;
+    const answer = (await response.json()) as { modules?: { extension?: unknown }[] };
+    if (!answer.modules?.some((module) => module.extension === 'colab')) return false;
+  } catch {
+    // The pairing stands without this link; the invitation's page then ends as before.
+    return false;
+  }
+  if (signal.aborted) return true;
+  const entry = element('entry-link');
+  const link = entry.querySelector<HTMLAnchorElement>('a')!;
+  link.href = '/colab/';
+  // The one thing to do here, so it is the page's main button.
+  link.className = 'tmt-ui-action';
+  link.dataset.variant = 'primary';
+  link.style.textDecoration = 'none';
+  const label = document.createElement('span');
+  label.className = 'tmt-ui-action-label';
+  label.textContent = 'Open Work';
+  link.replaceChildren(label);
+  entry.hidden = false;
+  if (document.activeElement === status || document.activeElement === element('comparison'))
+    link.focus({ preventScroll: true });
+  return true;
+}
+
 export async function pairingPage(link: string): Promise<void> {
   pairingAttempt?.abort();
   const lifetime = new AbortController();
@@ -752,7 +791,8 @@ export async function pairingPage(link: string): Promise<void> {
   button.disabled = true;
   form.hidden = true;
   try {
-    if (await existingPairing(lifetime.signal)) {
+    const existing = await existingPairing(lifetime.signal);
+    if (existing) {
       active(lifetime.signal);
       if (network) {
         showState(
@@ -760,6 +800,7 @@ export async function pairingPage(link: string): Promise<void> {
           'paired',
           'This browser is already paired and signed in, so the invitation was not used. To use it for another person, open it in another browser profile.',
         );
+        await networkWayIn(existing.paired.address, status, lifetime.signal);
         return;
       }
       showState(status, 'paired', 'This browser is already paired.');
@@ -784,6 +825,10 @@ export async function pairingPage(link: string): Promise<void> {
   }
   // Enrollment may prepare a name while the manual offer loads.
   // The action stays disabled until the offer and its submit listener are ready.
+  if (network) {
+    const name = element('name') as HTMLInputElement;
+    if (name.value === name.defaultValue) name.value = deviceNameSuggestion(navigator.userAgent);
+  }
   form.hidden = false;
   let parsed: ReturnType<typeof parseLink>;
   try {
@@ -968,7 +1013,7 @@ async function ceremony(
     status,
     'waiting',
     secret
-      ? 'If the owner requested confirmation, compare these words with them.'
+      ? 'Compare these four words with the ones on the computer that sent the invitation. Confirm there only if they match.'
       : 'Waiting for confirmation in your terminal. Compare these words and confirm only if they match.',
   );
   const result = await pair({
@@ -999,8 +1044,14 @@ async function ceremony(
     throw new ReopenSessionError('unconfirmed', 'admission-unconfirmed');
   }
   signal.throwIfAborted();
-  showState(status, 'paired', 'This browser is paired. You can close this page.');
-  if (descriptor.binding === 'network-https') return;
+  const done = 'This browser is paired. You can close this page.';
+  if (descriptor.binding === 'network-https') {
+    showState(status, 'paired', 'This browser is paired.');
+    const way = await networkWayIn(result.address, status, signal);
+    if (!way && !signal.aborted) showState(status, 'paired', done);
+    return;
+  }
+  showState(status, 'paired', done);
   element('entry-link').hidden = false;
   if (document.activeElement === comparison || document.activeElement === status)
     element('entry-link').querySelector<HTMLAnchorElement>('a')!.focus({ preventScroll: true });

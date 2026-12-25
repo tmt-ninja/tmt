@@ -297,134 +297,133 @@ test('a device revoked while its page is open ends with the access card and Pair
   });
 });
 
-// A modal drawer makes the page-level card inert, so an ended connection also speaks inside the
-// open drawer: its composer owns the same sentence and one action (#2573).
-test('a device revoked while its Chat drawer is open shows the ended notice in the drawer', async ({
-  browserName,
-}, testInfo) => {
-  expect(browserName).toBe('chromium');
-  test.setTimeout(240_000);
-  await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
-    const browser = await pairBrowser(world, 'revoked-drawer');
-    const created = createPage(world, 'Revoked with Chat open', '<h1 id="h">Revoked</h1>');
-    const page = await openPage(door, browser, created);
-    await expect(page.locator('.status.live .status-label')).toHaveText('Live');
-    await openChat(page);
-    const drawer = page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]');
-    await expect(drawer).toBeVisible();
-    await expect(drawer.locator('.drawer-recovery')).toHaveCount(0);
-
-    revokeMachine(world, browser);
-
-    const notice = drawer.getByTestId('annotation-compose').getByRole('status');
-    await expect(drawer.locator('.drawer-recovery')).toHaveCount(0);
-    await expect(notice).toContainText(text.failurePairingRemoved, { timeout: 90_000 });
-    await expect(notice).toContainText('Pair again');
-    await expect(notice).toContainText('tmt remote pair');
-    await expect(
-      drawer.getByText(text.failurePairingRemoved, {
-        exact: true,
-      }),
-    ).toHaveCount(1);
-    await expect(notice.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(0);
-    // Nothing can be published from an ended page: the composer is not editable and Send is off.
-    await expect(
-      drawer.getByRole('combobox', { name: 'Message', exact: true }),
-    ).not.toHaveAttribute('contenteditable', 'true');
-    await expect(
-      drawer.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
-    ).toBeDisabled();
-    for (const [width, theme] of [
-      [1440, 'light'],
-      [390, 'dark'],
-    ] as const) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      await expect(notice).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`ended-drawer-${theme}-${width}.png`) });
-    }
-  });
-});
-
-// #8650: a reply is open and scrolled to when its page ends. Comments says why and offers the way
-// back once, in sight without scrolling and clear of the thread, and keeps the draft. On a phone the
-// panel covers the page's own card, so this notice is the only one a person can see.
-for (const cause of ['page deleted', 'device revoked'] as const)
-  test(`a reply open when its connection ends keeps its draft under one reason in sight: ${cause}`, async ({
+// #8762: a removed device keeps nothing of the page in sight, also what was open beside it and
+// what was typed there.
+for (const surface of ['Chat', 'a reply'] as const)
+  test(`a device revoked while ${surface} is open is left with the notice alone`, async ({
     browserName,
   }, testInfo) => {
     expect(browserName).toBe('chromium');
     test.setTimeout(240_000);
     await withWorld(async (world) => {
       const door = await startDoor(world, await freePort());
-      const browser = await pairBrowser(world, 'ended-reply');
-      const created = createPage(world, 'Ended reply', '<p id="quote">Quoted passage.</p>');
+      const browser = await pairBrowser(world, 'revoked-panel');
+      const created = createPage(world, 'Revoked beside a panel', '<p id="quote">Quoted.</p>');
       const page = await openPage(door, browser, created);
       await expectLive(page);
-      await selectInRenderer(page, '#quote');
-      await page.getByTestId('selection-ask').click();
-      const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
-      // Long enough to scroll, so the reply is written at the end of the thread.
-      const lines = Array.from({ length: 40 }, (_, n) => `Line ${n + 1}`);
-      await (await annotationInput(dialog)).fill(lines.join('\n'));
-      await dialog.getByRole('button', { name: 'Comment', exact: true }).click();
-      const thread = discussionThread(page);
-      await expect(thread).toContainText('Line 40');
-      await (await annotationInput(thread)).fill('Reply not sent yet');
-      const region = commentsRegion(page).locator('.discussion-region');
-      await expect.poll(() => region.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
-      const place = async () => ({
-        read: (await thread.locator('.comment-body').boundingBox())!.y,
-        reply: (await thread.getByRole('combobox', { name: 'Message' }).boundingBox())!.y,
-      });
-      const before = await place();
+      let typed: Locator;
+      if (surface === 'Chat') {
+        await openChat(page);
+        typed = page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]');
+      } else {
+        await selectInRenderer(page, '#quote');
+        await page.getByTestId('selection-ask').click();
+        const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
+        await (await annotationInput(dialog)).fill('A comment that was sent');
+        await dialog.getByRole('button', { name: 'Comment', exact: true }).click();
+        typed = discussionThread(page);
+        await expect(typed).toContainText('A comment that was sent');
+      }
+      await (await annotationInput(typed)).fill('Not sent yet');
 
-      const deleted = cause === 'page deleted';
-      if (deleted) run(world, world.binaries.colab, ['delete', created.pageId, '--yes']);
-      else revokeMachine(world, browser);
+      revokeMachine(world, browser);
 
-      const panel = commentsRegion(page);
-      const notice = panel.locator('.panel-notice');
-      const reason = deleted ? text.failurePageGone : text.failurePairingRemoved;
-      await expect(notice).toContainText(reason, { timeout: 90_000 });
-      const input = panel.getByRole('combobox', { name: 'Message', exact: true });
-      await expect(input).not.toHaveAttribute('contenteditable', 'true');
-      const after = await place();
-      expect(Math.abs(after.read - before.read), 'what is read stays').toBeLessThanOrEqual(1);
-      expect(Math.abs(after.reply - before.reply), 'the reply stays').toBeLessThanOrEqual(1);
-      await expect(panel.getByTestId('annotation-compose').getByRole('status')).toHaveCount(0);
-      const once = [
-        panel.getByText(reason, { exact: true }),
-        panel.getByRole('link', { name: text.retry, exact: true }),
-        ...(deleted ? [] : [panel.locator('.tmt-ui-command')]),
-      ];
-      const back = panel.getByRole('button', { name: 'Back to comments', exact: true });
-      // 480 is a phone with its keyboard open.
-      for (const [width, height] of [
-        [1440, 900],
-        [390, 844],
-        [390, 480],
+      const notice = page.locator('.tmt-ui-notice');
+      await expect(notice).toContainText(text.failurePairingRemoved, { timeout: 90_000 });
+      await expect(notice).toHaveCount(1);
+      await expect(notice).toContainText('Pair again');
+      await expect(notice).toContainText('tmt remote pair');
+      await expect(notice.getByRole('button', { name: text.reload, exact: true })).toBeVisible();
+      await expect(page.locator('iframe, .tmt-side-panel, .tmt-side-rail')).toHaveCount(0);
+      await expect(page.locator('[data-document-tab]')).toHaveCount(0);
+      await expect(page.locator('body')).not.toContainText(/Revoked beside|was sent|Not sent yet/);
+      expect(await page.title()).not.toContain('Revoked beside');
+      for (const [width, theme] of [
+        [1440, 'light'],
+        [390, 'dark'],
       ] as const) {
-        await page.setViewportSize({ width, height });
-        for (const part of once) {
-          await expect(part, `${width}x${height}`).toHaveCount(1);
-          await expect.poll(() => inSight(part), `${width}x${height}`).toBe(true);
-        }
-        await expect.poll(() => inSight(back), `${width}x${height} header`).toBe(true);
-        await expect.poll(() => inSight(input), `${width}x${height} draft`).toBe(true);
-        expect(await composerText(input)).toBe('Reply not sent yet');
-        for (const theme of ['light', 'dark'] as const) {
-          await page.evaluate((theme) => {
-            document.documentElement.dataset.theme = theme;
-          }, theme);
-          await page.screenshot({
-            animations: 'disabled',
-            path: testInfo.outputPath(`ended-reply-${width}x${height}-${theme}.png`),
-          });
-        }
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        await expect(notice).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`revoked-${theme}-${width}.png`) });
       }
     });
   });
+
+// #8650: a reply is open and scrolled to when its page ends. Comments says why and offers the way
+// back once, in sight without scrolling and clear of the thread, and keeps the draft. On a phone the
+// panel covers the page's own card, so this notice is the only one a person can see.
+test('a reply open when its page is deleted keeps its draft under one reason in sight', async ({
+  browserName,
+}, testInfo) => {
+  expect(browserName).toBe('chromium');
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'ended-reply');
+    const created = createPage(world, 'Ended reply', '<p id="quote">Quoted passage.</p>');
+    const page = await openPage(door, browser, created);
+    await expectLive(page);
+    await selectInRenderer(page, '#quote');
+    await page.getByTestId('selection-ask').click();
+    const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
+    // Long enough to scroll, so the reply is written at the end of the thread.
+    const lines = Array.from({ length: 40 }, (_, n) => `Line ${n + 1}`);
+    await (await annotationInput(dialog)).fill(lines.join('\n'));
+    await dialog.getByRole('button', { name: 'Comment', exact: true }).click();
+    const thread = discussionThread(page);
+    await expect(thread).toContainText('Line 40');
+    await (await annotationInput(thread)).fill('Reply not sent yet');
+    const region = commentsRegion(page).locator('.discussion-region');
+    await expect.poll(() => region.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    const place = async () => ({
+      read: (await thread.locator('.comment-body').boundingBox())!.y,
+      reply: (await thread.getByRole('combobox', { name: 'Message' }).boundingBox())!.y,
+    });
+    const before = await place();
+
+    run(world, world.binaries.colab, ['delete', created.pageId, '--yes']);
+
+    const panel = commentsRegion(page);
+    const notice = panel.locator('.panel-notice');
+    const reason = text.failurePageGone;
+    await expect(notice).toContainText(reason, { timeout: 90_000 });
+    const input = panel.getByRole('combobox', { name: 'Message', exact: true });
+    await expect(input).not.toHaveAttribute('contenteditable', 'true');
+    const after = await place();
+    expect(Math.abs(after.read - before.read), 'what is read stays').toBeLessThanOrEqual(1);
+    expect(Math.abs(after.reply - before.reply), 'the reply stays').toBeLessThanOrEqual(1);
+    await expect(panel.getByTestId('annotation-compose').getByRole('status')).toHaveCount(0);
+    const once = [
+      panel.getByText(reason, { exact: true }),
+      panel.getByRole('link', { name: text.retry, exact: true }),
+    ];
+    const back = panel.getByRole('button', { name: 'Back to comments', exact: true });
+    // 480 is a phone with its keyboard open.
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 844],
+      [390, 480],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      for (const part of once) {
+        await expect(part, `${width}x${height}`).toHaveCount(1);
+        await expect.poll(() => inSight(part), `${width}x${height}`).toBe(true);
+      }
+      await expect.poll(() => inSight(back), `${width}x${height} header`).toBe(true);
+      await expect.poll(() => inSight(input), `${width}x${height} draft`).toBe(true);
+      expect(await composerText(input)).toBe('Reply not sent yet');
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        await page.screenshot({
+          animations: 'disabled',
+          path: testInfo.outputPath(`ended-reply-${width}x${height}-${theme}.png`),
+        });
+      }
+    }
+  });
+});

@@ -1,3 +1,4 @@
+import { writeCommand } from '@tmt/browser-ui/static';
 import { entryMount, publicEntry } from './entry.js';
 import { sessionLimit } from './session-limit-error.js';
 import { recoverSession } from './session-recovery.js';
@@ -38,7 +39,7 @@ async function start() {
         command.className = 'tmt-ui-command';
         const code = document.createElement('code');
         code.className = 'tmt-ui-command-text';
-        code.textContent = 'tmt remote pair';
+        writeCommand(code, text.pairCommand);
         command.append(code);
         guidance.append(command);
       }
@@ -145,7 +146,26 @@ async function start() {
           clearTimeout(timer);
           reject(new Error('App unavailable'));
         };
-        document.head.append(...styles, script);
+        // The app starts once its styles apply: it is never drawn without them (#8762).
+        const styled = styles.map(
+          (style) =>
+            new Promise<void>((loaded, failed) => {
+              style.onload = () => loaded();
+              style.onerror = () => failed(new Error('App unavailable'));
+            }),
+        );
+        // The app's code is fetched beside them, so the wait costs no download.
+        const early = document.createElement('link');
+        early.rel = 'modulepreload';
+        early.href = script.src;
+        document.head.append(...styles, early);
+        Promise.all(styled).then(
+          () => document.head.append(script),
+          (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
       });
       return;
     } catch (error) {

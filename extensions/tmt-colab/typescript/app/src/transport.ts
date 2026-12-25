@@ -294,6 +294,11 @@ export interface PageTransport {
   readonly drafts?: DraftStore;
   readonly blockDrafts?: import('./block-drafts.js').BlockDraftStore;
   readonly management?: ManagementPort;
+  /** This browser is on another machine than the space (#8762): it reads, edits and comments.
+   * Management, agents and their windows stay with the machine's own browser. */
+  readonly elsewhere?: boolean;
+  /** Tells once that this browser may not open the space any more. */
+  readonly access?: import('./access-end.js').AccessEnd;
   /** The space's page list. A `signal` that aborts ends the read: a reader that leaves cancels it. */
   spaceHome(signal?: AbortSignal): Promise<SpaceHome>;
   /** The pages an ID prefix or a work number names, deleted ones included: for a selector that

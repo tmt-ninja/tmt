@@ -1,3 +1,5 @@
+import { watchMachine } from './machine-watch.js';
+import { AccessEnd, pairingEnded, shareAccessEnd } from './access-end.js';
 import { readReadingDetails, readWorkActivity, readWorkFacts } from './reading-details.js';
 import { RemotePresence } from './remote-presence.js';
 import { createRemoteClient, sessionAgentList, type RemoteClient } from './ask-remote.js';
@@ -199,6 +201,13 @@ export async function mountedTransport(
   lifetime.signal.addEventListener('abort', () => pageListFeed.close(), { once: true });
   const kept = new KeptPages();
   lifetime.signal.addEventListener('abort', () => kept.close(), { once: true });
+  const access = new AccessEnd();
+  shareAccessEnd(access, registration.deviceId, lifetime.signal);
+  // The pages of the other tabs go with the access, and so does the tab's session.
+  access.subscribe(() => {
+    kept.close();
+    shared?.forget(current.registration.remoteSession);
+  });
   const remotePresence = new RemotePresence(() => {
     const session = current.registration.remoteSession;
     const readManagement = pairedSdk.management;
@@ -400,7 +409,16 @@ export async function mountedTransport(
     },
   };
   clearRecovery(mount);
+  /** Who wants to know that a machine elsewhere gave no answer. */
+  const losses = new Set<() => void>();
   const owner = {
+    elsewhere: !local,
+    onLost: local
+      ? undefined
+      : (lost) => {
+          losses.add(lost);
+          return () => void losses.delete(lost);
+        },
     async rememberTitle(page, title, registration) {
       if (registration !== current.registration || lifetime.signal.aborted) return;
       try {
@@ -446,12 +464,41 @@ export async function mountedTransport(
         remotePresence.invalidate();
         managementClient = new ManagementClient(mount, next, locate);
         return current;
-      }).finally(() => {
-        replacement = undefined;
-      });
+      })
+        .catch((error: unknown) => {
+          if (!lifetime.signal.aborted && !readmitSignal.aborted && pairingEnded(error))
+            access.end(error);
+          throw error;
+        })
+        .finally(() => {
+          replacement = undefined;
+        });
       return replacement;
     },
   } satisfies LiveSessionOwner;
+  if (!local) {
+    const stop = watchMachine(
+      async (signal) => {
+        const response = await fetch(new URL('../-/shell', mount), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          redirect: 'error',
+          signal,
+        });
+        // Without a session the entry answers nothing. Opening one again tells whether this device
+        // was removed, also on a list that reads nothing by itself.
+        if (response.status === 404 && !access.error())
+          await owner.reconnect(current.registration).catch((error: unknown) => {
+            if (!pairingEnded(error)) throw error;
+          });
+      },
+      () => losses.forEach((lost) => lost()),
+      // style.css: only the bare frame stays in sight.
+      (covered) =>
+        globalThis.document?.documentElement.toggleAttribute('data-machine-asked', covered),
+    );
+    lifetime.signal.addEventListener('abort', stop, { once: true });
+  }
   return {
     space: bootstrap.space,
     pages: bootstrap.pages,
@@ -469,7 +516,9 @@ export async function mountedTransport(
       get orderAgents() {
         return current.remote ?? undefined;
       },
-      management,
+      elsewhere: !local,
+      access,
+      management: local ? management : undefined,
       lookupDesignLibrary(request) {
         return owned(async () => {
           const response = await fetch(new URL('api/design-libraries/lookup', mount), {
@@ -617,11 +666,11 @@ export async function mountedTransport(
           );
         });
       },
-      workActivity(owners, signal) {
-        return owned(() =>
-          readWorkActivity(mount, owners, AbortSignal.any([signal, lifetime.signal])),
-        );
-      },
+      // Both name agents or look up pull requests: only this machine's browser is answered.
+      workActivity: local
+        ? (owners, signal) =>
+            owned(() => readWorkActivity(mount, owners, AbortSignal.any([signal, lifetime.signal])))
+        : undefined,
       namedPages(selector, signal) {
         return owned(() =>
           namedPages(
@@ -631,11 +680,12 @@ export async function mountedTransport(
           ),
         );
       },
-      workFacts(pageId, signal, options) {
-        return owned(() =>
-          readWorkFacts(mount, pageId, AbortSignal.any([signal, lifetime.signal]), options),
-        );
-      },
+      workFacts: local
+        ? (pageId, signal, options) =>
+            owned(() =>
+              readWorkFacts(mount, pageId, AbortSignal.any([signal, lifetime.signal]), options),
+            )
+        : undefined,
       readingDetails(id, signal) {
         // A new shell opening joins the previous aborted request before starting its read.
         const request = detailReads.then(() =>

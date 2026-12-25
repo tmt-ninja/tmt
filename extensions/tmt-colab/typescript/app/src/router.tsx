@@ -258,8 +258,10 @@ import {
   type BrowserSideRailItem,
 } from '@tmt/browser-ui/side-rail';
 import { AgentStatusPanel } from './agent-status-panel.js';
-import { AgentPresentation, useAgentPresentation } from './agent-directory.js';
+import { AgentPresentation, AgentsOffered, useAgentPresentation } from './agent-directory.js';
 import { ChatPanel } from './chat-panel.js';
+import { accessEnd, pairingEnded } from './access-end.js';
+import { useAccessEnd } from './use-access-end.js';
 import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
@@ -628,6 +630,36 @@ function EndedBody({
   );
 }
 
+/** All that is left once this browser may not open the space any more: why, and what helps. */
+function AccessEndedNotice({
+  error,
+  ownerKept,
+  draftCopy,
+}: {
+  error: Error;
+  ownerKept?: boolean;
+  draftCopy?: EndedDraftSource;
+}) {
+  return (
+    <NoticeCard
+      view
+      state="blocked"
+      eyebrow={text.product}
+      title={text.accessEnded}
+      actions={
+        <BrowserAction
+          type="button"
+          variant="text"
+          label={text.reload}
+          onActivate={() => location.reload()}
+        />
+      }
+    >
+      <EndedBody error={error} action="pair" compact ownerKept={ownerKept} draftCopy={draftCopy} />
+    </NoticeCard>
+  );
+}
+
 /** A quote short enough to name in one line: whitespace collapsed, at most 40 characters. */
 function quoteExcerpt(quote: string) {
   const characters = [...quote.replace(/\s+/g, ' ').trim()];
@@ -928,7 +960,13 @@ const root = createRootRouteWithContext<AppContext>()({
     const hostSlot = useContext(ShellHostSlot);
     const failedPage =
       opening && hostSlot ? pathname.slice('/pages/'.length).split('/')[0] : undefined;
-    const documents = useFailedPageTabs(failedPage);
+    const { transport } = router.options.context as AppContext;
+    const ended = useAccessEnd(transport);
+    const accessError = ended ?? (pairingEnded(error) ? error : undefined);
+    useLayoutEffect(() => {
+      if (accessError) accessEnd(transport).end(accessError);
+    }, [accessError, transport]);
+    const documents = useFailedPageTabs(accessError ? undefined : failedPage);
     // Inside the TMT web app the error view keeps the host's header slot, like every other view (#4373).
     const inHost = (view: ReactNode) =>
       hostSlot ? (
@@ -942,7 +980,7 @@ const root = createRootRouteWithContext<AppContext>()({
                 allowed={failedPage !== undefined}
                 shortcut={false}
               >
-                <DocumentStrip />
+                {!accessError && <DocumentStrip />}
               </PageSearch>
               {view}
             </SharedTopBar>
@@ -950,6 +988,12 @@ const root = createRootRouteWithContext<AppContext>()({
         </HostedShell>
       ) : (
         view
+      );
+    if (accessError)
+      return inHost(
+        <main>
+          <AccessEndedNotice error={accessError} />
+        </main>,
       );
     return inHost(
       <ShellNotices>
@@ -1471,6 +1515,16 @@ function Shell() {
   const hostSlot = useContext(ShellHostSlot);
   const ownShell = hostSlot === null;
   const sharedSearch = ownShell || hostSlot.topBarReady();
+  const ended = useAccessEnd(transport);
+  // An open page draws the notice itself: it may still offer what was typed there.
+  if (ended && !isPage)
+    return (
+      <ColabShell transport={transport} space={space} ended>
+        <main>
+          <AccessEndedNotice error={ended} />
+        </main>
+      </ColabShell>
+    );
   // Design owns its docs navigation and header rather than the Colab page/list chrome.
   if (pathname === '/design' || pathname.startsWith('/design/')) return <Outlet />;
   return (
@@ -1481,7 +1535,7 @@ function Shell() {
         allowed={ownShell || isPage || isWork}
         shortcut={!sharedSearch}
       >
-        <ColabShell transport={transport} space={space}>
+        <ColabShell transport={transport} space={space} ended={ended !== undefined}>
           {/* The list names its own scope; a page draws its own header. */}
           {!isPage && !isWork && (
             <AppHeader
@@ -1501,7 +1555,9 @@ function Shell() {
           <main className={isPage ? 'page-main' : undefined}>
             <OpeningFrame.Provider value={setOpening}>
               <LastPageTools.Provider value={lastPageTools}>
-                <Outlet />
+                <AgentsOffered.Provider value={!transport.elsewhere}>
+                  <Outlet />
+                </AgentsOffered.Provider>
               </LastPageTools.Provider>
             </OpeningFrame.Provider>
           </main>
@@ -2074,6 +2130,13 @@ function OpenPage({
   const endedError = connection.phase === 'ended' ? connection.error : null;
   const endedPresentation = endedError ? terminalFailure(endedError) : undefined;
   const recoveryRequired = connection.phase === 'reconnecting';
+  // The shell's dot must not say that all is well meanwhile (#8762).
+  const shellSlot = useContext(ShellHostSlot);
+  useLayoutEffect(() => {
+    if (!recoveryRequired) return;
+    shellSlot?.machineWaiting?.(true);
+    return () => shellSlot?.machineWaiting?.(false);
+  }, [recoveryRequired, shellSlot]);
   const connectionPresentation = composerConnection(connection);
   // An ended page speaks once in Comments: the notice above the scroller has the reason and its
   // action, so no composer repeats them (#8650).
@@ -2082,6 +2145,11 @@ function OpenPage({
       ? { ...connectionPresentation, body: null }
       : connectionPresentation;
   const endedAction = connection.phase === 'ended' ? connection.action : 'none';
+  const ended = useAccessEnd(transport);
+  const accessError = ended ?? (pairingEnded(endedError) ? endedError : undefined);
+  useLayoutEffect(() => {
+    if (accessError) accessEnd(transport).end(accessError);
+  }, [accessError, transport]);
   const agents = useAgentPresentation(
     snapshot.binding?.ask,
     snapshot.id,
@@ -2151,8 +2219,14 @@ function OpenPage({
   const ownerKept = !!ownerDraftStore?.knownOwnerDrafts?.(snapshot.id);
   const keptKnown = ownerKept || !draftStore || sameDrafts;
   const keptDrafts = endedAction !== 'pair' && (ownerKept || (sameDrafts && draftsHeld.kept));
+  // On another machine the kept text waits in the store for the next sign-in.
   const draftCopy =
-    endedError && endedAction === 'pair' && transport.blockDrafts && sameDrafts && draftsHeld.kept
+    !transport.elsewhere &&
+    endedError &&
+    endedAction === 'pair' &&
+    transport.blockDrafts &&
+    sameDrafts &&
+    draftsHeld.kept
       ? ({
           store: transport.blockDrafts,
           page: snapshot.id,
@@ -3897,7 +3971,9 @@ function OpenPage({
   const workControls = !design;
   const labelPort = pageHead && !archived && !liveError ? transport.management : undefined;
   const barStatus =
-    !design && showsComputedStatus(archived || liveError ? undefined : snapshot.binding);
+    !design &&
+    !transport.elsewhere &&
+    showsComputedStatus(archived || liveError ? undefined : snapshot.binding);
   // Without a status chip to open, the bar offers the sub-pages alone (#6652): a chip up to the
   // phone width, then the page menu's Sub-pages (N), which opens them as a sheet.
   const viewerSubpages = workControls && !barStatus && hierarchy.hasSubpages;
@@ -4087,10 +4163,19 @@ function OpenPage({
           // Not live: on a phone the bar says so in the title's place (#6795).
           phoneTitle={
             recoveryRequired && !archived ? (
-              <>
-                <span data-mark>◐</span>
-                {blockPage ? text.reconnectingKept : text.reconnecting}
-              </>
+              transport.elsewhere ? (
+                // Beside the machine's name there is room for one line of the short words (#8762).
+                <span
+                  style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {text.reconnecting}
+                </span>
+              ) : (
+                <>
+                  <span data-mark>◐</span>
+                  {blockPage ? text.reconnectingKept : text.reconnecting}
+                </>
+              )
             ) : undefined
           }
           remote={{ deviceName: transport.backendName }}
@@ -4846,10 +4931,12 @@ function OpenPage({
               access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
               canExport={!!snapshot.binding && !liveError && !archived}
               canManage={!!transport.management}
+              elsewhere={transport.elsewhere}
               canFiles={!!snapshot.binding?.files}
               canProjects={!!transport.management}
               canArchive={!!transport.management && !archived && !liveError}
               canMove={
+                !transport.elsewhere &&
                 !!snapshot.binding?.work &&
                 !!snapshot.binding.canWork?.() &&
                 !archived &&
@@ -4858,12 +4945,13 @@ function OpenPage({
               canAddSubpage={
                 !design &&
                 !hierarchy.hasSubpages &&
+                !transport.elsewhere &&
                 !!snapshot.binding?.work &&
                 !!snapshot.binding.canWork?.() &&
                 !archived &&
                 !liveError
               }
-              canSetTeam={canRename && view.pageType !== 'shell'}
+              canSetTeam={!transport.elsewhere && canRename && view.pageType !== 'shell'}
               canSetPageState={
                 !design &&
                 !!snapshot.binding?.canWork?.() &&
@@ -4882,6 +4970,7 @@ function OpenPage({
               creatorLabel={creatorName(view)}
               showSource={view.pageType !== 'blocks'}
               onConvert={
+                !transport.elsewhere &&
                 snapshot.binding?.canMetadata?.() &&
                 state === 'ready' &&
                 !archived &&
@@ -4892,6 +4981,7 @@ function OpenPage({
                   : undefined
               }
               onRevert={
+                !transport.elsewhere &&
                 snapshot.binding?.canMetadata?.() &&
                 state === 'ready' &&
                 !archived &&
@@ -5595,6 +5685,9 @@ function OpenPage({
     snapshot.id,
     loaded.binding?.discussion?.deviceId ?? '',
   ]);
+  // Nothing of the page stays beside the notice, on any width (#8762).
+  if (accessError)
+    return <AccessEndedNotice error={accessError} ownerKept={ownerKept} draftCopy={draftCopy} />;
   return (
     <CreatorDefaultProvider key={creatorScope} scope={creatorScope}>
       <ReplyNotificationContext

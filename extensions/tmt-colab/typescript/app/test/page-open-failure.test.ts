@@ -6,7 +6,7 @@ import { mount, ID } from './page-reentry-browser.js';
 
 vi.mock('../src/design-system.js', () => ({}));
 
-async function failOpen(message: string) {
+async function openFailing(message: string) {
   setupPage();
   await act(async () => {
     const dispose = await mount();
@@ -20,6 +20,10 @@ async function failOpen(message: string) {
   window.failPages = message;
   await act(async () => alpha.click());
   expect(window.pageOpens).toEqual([ID.alpha]);
+  return app;
+}
+async function failOpen(message: string) {
+  const app = await openFailing(message);
   const back = Array.from(app.querySelectorAll('a[href]')).find(
     (a) => a.textContent === 'Return to space',
   );
@@ -50,7 +54,6 @@ for (const message of [
 }
 for (const [message, sentence, label] of [
   ['Access ended', 'Your access to this page ended.', 'Access denied'],
-  ['REMOTE_DEVICE_REVOKED', "This browser's pairing was removed.", 'Pairing removed'],
   ['Page unavailable', 'This page is unavailable.', 'Page unavailable'],
 ] as const) {
   test(`${message} names the refusal and offers no retry`, async () => {
@@ -64,6 +67,21 @@ for (const [message, sentence, label] of [
     expect(retry).toBeUndefined();
   });
 }
+test('a browser that is not paired any more keeps only the notice and how to pair again', async () => {
+  const app = await openFailing('REMOTE_DEVICE_REVOKED');
+  const alert = app.querySelector('[role=alert]')!;
+  expect(alert.textContent).toContain('failed');
+  expect(alert.textContent).toContain("This browser's pairing was removed.");
+  expect(alert.textContent).toContain('tmt remote pair');
+  expect(alert.querySelector('h2')?.textContent).toBe('Access ended');
+  // The sentence says it once; no code repeats it.
+  expect(alert.querySelector('[data-failure-reference]')).toBeNull();
+  expect(app.textContent).not.toContain('Alpha plan');
+  // Every other view of the space shows the same notice, so only a new document helps.
+  expect([...app.querySelectorAll('button')].map((b) => b.textContent)).toContain('Reload');
+  expect([...alert.querySelectorAll('a')]).toEqual([]);
+  expect(document.title).toBe('Work');
+});
 test('a page over the read limit offers export instead of retry', async () => {
   const { card, title, retry } = await failOpen('CAPACITY');
   expect(card?.textContent).toContain('This page is too large to open here.');

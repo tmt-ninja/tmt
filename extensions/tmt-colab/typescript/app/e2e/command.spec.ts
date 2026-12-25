@@ -156,9 +156,9 @@ for (const [failure, sentence, pairingRequired, label] of [
   ['uncertain', text.reconnectFailed, false, null],
   ['denied', text.failureAccessEnded, false, 'Access denied'],
   ['mismatch', text.failureAccessEnded, false, 'Reconnect mismatch'],
-  ['missing', text.failureUnpaired, true, 'Not paired'],
-  ['revoked', text.failurePairingRemoved, true, 'Pairing removed'],
-  ['expired', text.failurePairingExpired, true, 'Pairing expired'],
+  ['missing', text.failureUnpaired, true, null],
+  ['revoked', text.failurePairingRemoved, true, null],
+  ['expired', text.failurePairingExpired, true, null],
 ] as const) {
   test(`recovery ${failure} ${pairingRequired ? 'offers pairing for verified loss' : 'does not require pairing'}`, async ({
     page,
@@ -174,8 +174,16 @@ for (const [failure, sentence, pairingRequired, label] of [
     const refused = ['denied', 'mismatch', 'missing', 'revoked', 'expired'].includes(failure);
     await expect(card).toHaveAttribute('data-tone', refused ? 'blocked' : 'muted');
     await expect(card).toContainText(refused ? 'failed' : text.notConnected);
-    await expect(card.getByRole('link', { name: text.retry, exact: true })).toBeVisible();
+    // Without a pairing no other view of the space opens: only a new document helps (#8762).
+    await expect(card.getByRole('link', { name: text.retry, exact: true })).toHaveCount(
+      pairingRequired ? 0 : 1,
+    );
+    if (pairingRequired) {
+      await expect(card.getByRole('button', { name: text.reload, exact: true })).toBeVisible();
+      await expect(page.locator('#chrome-fixture')).not.toContainText('Release notes');
+    }
     if (label) await expect(card.locator('[data-failure-reference]')).toHaveText(label);
+    if (pairingRequired) await expect(card.locator('[data-failure-reference]')).toHaveCount(0);
     if (!pairingRequired) {
       await expect(card).not.toContainText(text.pairCommand);
       await expect(card).not.toContainText(text.pairAgain);
@@ -183,6 +191,7 @@ for (const [failure, sentence, pairingRequired, label] of [
         await expect(card.getByRole('button', { name: text.reload, exact: true })).toBeVisible();
     } else {
       await expect(card).toContainText(text.pairAgain);
+      await expect(card.getByRole('heading', { name: text.accessEnded })).toBeVisible();
       await expect(card.locator('.tmt-ui-command-text')).toHaveText(text.pairCommand);
     }
     const directory = process.env.TMT_COMMAND_CAPTURE_DIR;

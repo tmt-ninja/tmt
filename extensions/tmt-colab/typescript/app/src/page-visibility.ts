@@ -11,6 +11,9 @@ export function pageHidden(): boolean {
   return suspended || (typeof document !== 'undefined' && document.visibilityState === 'hidden');
 }
 
+/** Another route of the shell is in sight, so what the document shows is not Colab's. */
+export const pageSuspended = (): boolean => suspended;
+
 /** The shell suspended or resumed Colab: visibility listeners hear it as a visibility change. */
 export function setSuspended(next: boolean): void {
   if (suspended === next) return;

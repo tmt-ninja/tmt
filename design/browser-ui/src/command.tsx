@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { browserUiClasses as c } from './static.js';
+import { browserUiClasses as c, commandWords, commandWordStyle } from './static.js';
 
 export interface BrowserCommandProps {
   text: string;
@@ -12,7 +12,17 @@ export function BrowserCommand({ text, action, feedback }: BrowserCommandProps) 
   return (
     <div className={c.command}>
       <pre className={c.commandText}>
-        <code>{text}</code>
+        <code>
+          {commandWords(text).map((part, index) =>
+            part.whole ? (
+              <span key={index} style={commandWordStyle}>
+                {part.text}
+              </span>
+            ) : (
+              part.text
+            ),
+          )}
+        </code>
       </pre>
       {action}
       {feedback && (

@@ -14,6 +14,7 @@ import {
 class Node {
   children: Node[] = [];
   dataset: Record<string, string> = {};
+  style: Record<string, string> = {};
   attributes = new Map<string, string>();
   listeners = new Map<string, ((event: unknown) => void)[]>();
   className = '';

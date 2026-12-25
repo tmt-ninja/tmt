@@ -3448,3 +3448,18 @@ p.question-history,
     );
   }
 }
+
+/* A view that comes back on another machine shows only its bare frame until the machine answered
+   (machine-watch.ts). Nothing moves, and focus and scroll stay where they were. */
+html[data-machine-asked]
+  :is(
+    body > :not(.tmt-ui-shell),
+    .tmt-ui-shell > :not(.tmt-ui-shell-content, .tmt-ui-shell-open),
+    .tmt-ui-shell-content > :not(.tmt-ui-shell-bar),
+    .tmt-ui-shell-bar > :not(.tmt-ui-topbar),
+    .tmt-ui-topbar :is(.tmt-ui-topbar-lead, .tmt-ui-topbar-title, .tmt-ui-topbar-controls),
+    .tmt-ui-shell-pill-identity
+  ) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

@@ -28,6 +28,14 @@ import {
 } from './module-entry.js';
 import { remoteApp } from './remote-app.js';
 import { REMOTE_PATHS, remoteItem } from './remote-routes.js';
+import { ReopenSessionError } from './session-reopen.js';
+import {
+  connectionNotice,
+  drawPairingNotice,
+  endedPairing,
+  pairingNotice,
+  type PairingNotice,
+} from './pairing-notice.js';
 import { homePage, hostRemote, remoteShell, setRouteTitle } from './remote-shell.js';
 import { tmtSettingsPage } from './tmt-settings-page.js';
 import { applyStoredTheme } from '@tmt/browser-ui/theme';
@@ -308,6 +316,20 @@ export function retryWhileVisible(attempt: () => Promise<boolean>, signal: Abort
 
 type Select = (answer: ShellAnswer | undefined) => ModuleLoad | undefined;
 
+/**
+ * Load a module's entry. Safari that was closed and opened again asks for the files of the last
+ * visit before the page has its session, and hands the page that refusal as the first answer
+ * (#8762). A document keeps a failed import for its address, so the one new try has another
+ * fragment, which the machine never sees.
+ */
+async function importEntry(entry: string): Promise<unknown> {
+  try {
+    return await import(/* @vite-ignore */ entry);
+  } catch {
+    return import(/* @vite-ignore */ `${entry}#again`);
+  }
+}
+
 /** Entries whose import failed in this document. Chromium keeps a failed module import for its
  * URL, so the same document never loads one again; only a new document can (#6810). */
 const failedEntries = new Set<string>();
@@ -346,12 +368,22 @@ async function answers(entry: string): Promise<boolean> {
 /** The answer read now, never a remembered one: a door that restarted is reopened first. */
 async function describedNow(select: Select) {
   let answer = await started?.redescribe();
-  if (!answer && (await reopened())) answer = await started?.redescribe();
+  if (!answer && (await reopened())) answer = await redescribedAfterReopen();
   return { answer, load: select(answer) };
 }
 
 /** The card for a route that cannot load its module, and whether it waits for the module. */
-function card(title: string, answer: ShellAnswer | undefined, load: ModuleLoad | undefined) {
+function card(
+  title: string,
+  answer: ShellAnswer | undefined,
+  load: ModuleLoad | undefined,
+): {
+  retry: boolean;
+  text: string;
+  link: { href: string; label: string } | undefined;
+  status: string | undefined;
+  pairing?: PairingNotice;
+} {
   const link = load?.link ? { href: load.link, label: `Open ${title}` } : undefined;
   if (load?.entry)
     // An older Colab has no module to load here; its own mounted app is still the way in.
@@ -367,6 +399,15 @@ function card(title: string, answer: ShellAnswer | undefined, load: ModuleLoad |
   if (load)
     // Described, but not loadable from here: the module's own link is the way in.
     return { retry: false, text: `${title} could not be opened here.`, link, status: undefined };
+  // Another machine's entry describes no module to a browser that it does not know enough, whether
+  // or not one runs there, so nothing is said about what runs.
+  if (answer && location.protocol === 'https:')
+    return {
+      retry: true,
+      text: `${title} is not available to this browser. On the machine, check that it runs and that you confirmed this browser.`,
+      status: 'Trying again…',
+      link: undefined,
+    };
   if (answer)
     return {
       retry: true,
@@ -377,12 +418,34 @@ function card(title: string, answer: ShellAnswer | undefined, load: ModuleLoad |
       status: `Waiting for ${title} to start. Trying again…`,
       link: undefined,
     };
+  const failed = connectionNotice(refusal);
+  if (failed)
+    return {
+      retry: true,
+      text: failed.sentence,
+      link: undefined,
+      status: undefined,
+      pairing: failed,
+    };
+  const pairing = pairingNotice(title, endedPairing(refusal), location.protocol === 'https:');
+  if (pairing)
+    return { retry: false, text: pairing.sentence, link: undefined, status: undefined, pairing };
   return {
     retry: false,
     text: `Pair this browser with Remote to open ${title}. On the machine that runs Remote, run tmt remote pair.`,
     link: { href: '/remote/', label: 'Pair this browser' },
     status: undefined,
   };
+}
+
+/** Draw a card. The notice names the module itself, so the bar beside the pill does not again. */
+function show(slot: ShellSlot, title: string, view: ReturnType<typeof card>): void {
+  if (!view.pairing) return message(slot, title, view.text, view.link, view.status);
+  const place = document.createElement('div');
+  place.dataset.shellHeadNone = '';
+  place.append(drawPairingNotice(title, view.pairing));
+  slot.main.replaceChildren(place);
+  setRouteTitle(slot, '', [], title);
 }
 
 /**
@@ -414,7 +477,7 @@ function waitingCard(
       const paint = (view: ReturnType<typeof card>) => {
         if (painted === view.text) return;
         painted = view.text;
-        message(slot, title, view.text, view.link, view.status);
+        show(slot, title, view);
         waitingTitle = slot.topBarReady() ? slot.setTopBar().title.querySelector('h1') : null;
       };
       paint(shown);
@@ -422,7 +485,12 @@ function waitingCard(
         const { answer, load } = await describedNow(select);
         if (stop.signal.aborted) return true;
         const view = card(title, answer, load);
+        if (view.retry && !load) {
+          paint(view);
+          return false;
+        }
         if (!view.retry) {
+          if (!answer) slot.accessEnded?.();
           paint(view);
           return true;
         }
@@ -462,7 +530,7 @@ function waitingCard(
         }
         let module: ShellRouteModule;
         try {
-          module = (await import(/* @vite-ignore */ entry)) as ShellRouteModule;
+          module = (await importEntry(entry)) as ShellRouteModule;
           loadedEntries.add(entry);
         } catch {
           failedEntries.add(entry);
@@ -516,11 +584,11 @@ function colabRouteLoad(
     let answer = await settled();
     // A paired browser whose door restarted has no session yet: reopen it (an unpaired browser
     // fails on its local record, before any request) and read the shell again.
-    if (!answer && (await reopened())) answer = await started?.redescribe();
+    if (!answer && (await reopened())) answer = await redescribedAfterReopen();
     const load = select(answer);
     if (load?.entry)
       try {
-        const module = (await import(/* @vite-ignore */ load.entry)) as ShellRouteModule;
+        const module = (await importEntry(load.entry)) as ShellRouteModule;
         loadedEntries.add(load.entry);
         markReload(undefined);
         return module;
@@ -531,7 +599,13 @@ function colabRouteLoad(
     const shown = card(title, answer, load);
     return shown.retry
       ? waitingCard(title, select, shown)
-      : { mount: (slot) => message(slot, title, shown.text, shown.link) };
+      : {
+          mount(slot) {
+            // Not paired: an earlier visit's machine name and green dot go too (#8762).
+            if (!answer) slot.accessEnded?.();
+            return show(slot, title, shown);
+          },
+        };
   };
 }
 
@@ -621,13 +695,28 @@ function declaredRoutes(answer: ShellAnswer | undefined): ShellRoute[] {
   );
 }
 
+/** Why the last try to reopen this browser's session failed. */
+let refusal: unknown;
+/** An answer that does not come is a failure to say, not a stuck page. */
+const REOPEN_ANSWER_MS = 15_000;
+
+/** The shell's answer for the session just opened; without one the connection failed again. */
+async function redescribedAfterReopen(): Promise<ShellAnswer | undefined> {
+  const answer = await started?.redescribe();
+  if (!answer) refusal = new ReopenSessionError('unconfirmed', 'unverifiable-response');
+  return answer;
+}
+
 /** Whether this browser's pairing reopened a door session. */
 async function reopened(): Promise<boolean> {
   try {
     const { reopenSession } = await import('./browser.js');
-    await reopenSession();
+    // With a signal the SDK names the reason of a failure.
+    await reopenSession(undefined, { signal: AbortSignal.timeout(REOPEN_ANSWER_MS) });
+    refusal = undefined;
     return true;
-  } catch {
+  } catch (error) {
+    refusal = error;
     return false;
   }
 }
@@ -705,7 +794,7 @@ export function shellApp(): ShellHost | undefined {
   root.append(status);
   search = new RootSearch({
     session: { open: rootSession, forget: (previous) => forgetSession(previous as Session) },
-    load: (entry) => import(/* @vite-ignore */ entry) as Promise<SearchModule>,
+    load: (entry) => importEntry(entry) as Promise<SearchModule>,
     container: () => document.body.appendChild(document.createElement('div')),
     failed: (message) => {
       status.textContent = message;

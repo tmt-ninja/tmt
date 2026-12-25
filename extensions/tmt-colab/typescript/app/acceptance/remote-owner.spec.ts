@@ -72,9 +72,12 @@ async function enroll(
       )
       .toBe('confirmed');
   }
+  // Only a browser that was confirmed here has a way on to Work.
   await expect(page.locator('#status')).toHaveText(
-    'This browser is paired. You can close this page.',
+    confirm ? 'This browser is paired.' : 'This browser is paired. You can close this page.',
   );
+  if (confirm) await expect(page.getByRole('link', { name: 'Open Work' })).toBeVisible();
+  else await expect(page.locator('#entry-link')).toBeHidden();
   await page.close();
   return { context, memberId: invite.memberId };
 }

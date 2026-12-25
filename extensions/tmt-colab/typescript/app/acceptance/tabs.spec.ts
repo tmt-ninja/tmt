@@ -169,10 +169,10 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
     revokeMachine(world, browser);
     for (const tab of [a, b, c]) {
       await tab.reload();
-      await expect(tab.getByRole('link', { name: 'Pair this browser', exact: true })).toBeVisible();
-      await expect(
-        tab.getByRole('link', { name: 'Pair this browser', exact: true }),
-      ).toHaveAttribute('href', '/remote/');
+      await expect(tab.getByRole('heading', { name: 'Access ended', exact: true })).toBeVisible();
+      await expect(tab.locator('.tmt-ui-notice .tmt-ui-command-text')).toHaveText(
+        'tmt remote pair',
+      );
       await expect(tab.locator('iframe')).toHaveCount(0);
     }
   });

@@ -8,6 +8,7 @@ import {
   MAX_MENU_ROWS,
   mountShell,
   moduleMount,
+  rememberedShellAnswer,
   shellAddress,
   shellCount,
   shellRail,
@@ -601,6 +602,17 @@ it('draws a remembered menu geometry only when every part of it is well formed (
     expect(rememberedMenu(stored, 'colab')).toBeUndefined();
 });
 
+it('offers a browser on another machine only what its entry serves', () => {
+  const away = 'https://desk.tail-example.ts.net';
+  const rail = shellRail(answer, { origin: away, href: `${away}/colab/` });
+  expect(rail.elsewhere).toBe(true);
+  expect(rail.bottom).toEqual([]);
+  const ids = rail.main.map((item) => item.id);
+  expect(ids).toEqual(expect.arrayContaining(['colab', 'design']));
+  for (const id of ['home', 'remote', 'digest']) expect(ids).not.toContain(id);
+  expect(shellRail(answer, { origin, href: `${origin}/` }).elsewhere).toBeUndefined();
+});
+
 it('passes machineName from the shell answer onto the rail model for the pill menu header', () => {
   expect(
     shellRail({ ...answer, machineName: 'ben-macbook' }, { origin, href: `${origin}/` })
@@ -671,4 +683,63 @@ it('publishes physical shell and pill geometry while it resizes and clears it on
   expect(observer.disconnect).toHaveBeenCalledOnce();
   for (const property of [barHeight, topBarHeight, pillTop, pillEnd])
     expect(root.style.getPropertyValue(property)).toBe('');
+});
+
+it('shows on another machine that the pairing waits, and gives the machine name less room', () => {
+  const root = document.createElement('div');
+  root.innerHTML = '<div class="tmt-ui-shell-content"><div class="tmt-ui-shell-bar"></div></div>';
+  document.body.append(root);
+  const away = { origin: 'https://desk.tail-example.ts.net', href: '/colab/' };
+  const rail = shellRail({ ...answer, machineName: 'desk' }, away);
+  const shell = mountShell(root, { rail });
+  const open = root.querySelector<HTMLElement>('.tmt-ui-shell-open')!;
+  const dot = open.querySelector<HTMLElement>('.tmt-ui-shell-open-dot')!;
+  const name = open.querySelector<HTMLElement>('.tmt-ui-shell-brand-machine')!;
+  expect([dot.style.background, name.style.maxWidth]).toEqual(['', '8ch']);
+  shell.update({ rail: { ...rail, waiting: true } });
+  expect(dot.style.background).toBe('var(--tmt-ui-color-waiting)');
+  expect(open.getAttribute('aria-description')).toBe('Paired, reconnecting');
+  expect(name.style.maxWidth).not.toBe('8ch');
+  shell.update({ rail });
+  expect([dot.style.background, name.style.maxWidth]).toEqual(['', '8ch']);
+  const own = shellRail({ ...answer, machineName: 'desk' }, { origin, href: `${origin}/` });
+  shell.update({ rail: { ...own, waiting: true } });
+  expect(dot.style.background).toBe('');
+  shell.dispose();
+  root.remove();
+});
+
+it('keeps the room of the machine name, not the name, until another machine answers', () => {
+  const root = document.createElement('div');
+  root.innerHTML = '<div class="tmt-ui-shell-content"><div class="tmt-ui-shell-bar"></div></div>';
+  document.body.append(root);
+  const measured = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(0, 0, 44, 12));
+  const away = { origin: 'https://desk.tail-example.ts.net', href: '/colab/' };
+  const named = shellRail({ ...answer, machineName: 'desk' }, away);
+  mountShell(root, { rail: named }).dispose();
+  measured.mockRestore();
+  // A new document knows no answer yet.
+  root.innerHTML = '<div class="tmt-ui-shell-content"><div class="tmt-ui-shell-bar"></div></div>';
+  const neutral = shellRail(undefined, away);
+  const shell = mountShell(root, { rail: neutral });
+  const name = root.querySelector<HTMLElement>('.tmt-ui-shell-brand-machine')!;
+  expect([name.hidden, name.style.width, name.textContent]).toEqual([false, '44px', '']);
+  shell.update({ rail: named });
+  expect([name.style.width, name.textContent]).toEqual(['', '· desk']);
+  shell.update({ rail: { ...neutral, ended: true } });
+  expect(name.hidden).toBe(true);
+  shell.dispose();
+  root.remove();
+  sessionStorage.clear();
+});
+
+it('remembers the last answer on its own machine only', () => {
+  sessionStorage.setItem('tmt-shell-answer-v1', JSON.stringify(answer));
+  expect(rememberedShellAnswer()).toEqual(answer);
+  vi.stubGlobal('location', { ...location, protocol: 'https:' });
+  expect(rememberedShellAnswer()).toBeUndefined();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
 });

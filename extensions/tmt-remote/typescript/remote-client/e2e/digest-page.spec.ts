@@ -206,7 +206,8 @@ test('provider usage renders native records independently of prices and allowanc
 
 const assets = new URL('../../../assets/', import.meta.url);
 // Intercepted pages need the same trustworthy WebCrypto context as the real loopback door.
-const origin = 'https://digest.test';
+// Digest is served on its own machine only, so the origin is loopback: a secure context over HTTP.
+const origin = 'http://digest.localhost';
 let harness = '';
 let page_html = '';
 let css = '';

@@ -109,6 +109,11 @@ export interface LiveSession {
   remote: RemoteClient | null;
 }
 export interface LiveSessionOwner {
+  /** This browser is on another machine than the space (#8762). */
+  readonly elsewhere?: boolean;
+  /** For a browser that can lose the machine without notice: runs `lost` each time it gave no
+   * answer. Returns the end of it. */
+  onLost?(lost: () => void): () => void;
   refreshSharing?(registration: Registration): Promise<PageInfo['sharing']>;
   rememberTitle?(page: string, title: string, registration: Registration): Promise<void>;
   recover?(): Promise<boolean>;
@@ -190,6 +195,7 @@ export class Live implements PageBinding {
   #current: Promise<Connection>;
   #writer: Writer;
   #closed = false;
+  #unwatch: (() => void) | undefined;
   #retainedFold: RetainedFold | null = null;
   #discardFold() {
     this.#retainedFold?.fold.close();
@@ -248,6 +254,9 @@ export class Live implements PageBinding {
     this.texts = (before?.texts ?? left?.texts ?? new PageChannel()).hold();
     left?.texts.close();
     this.#diagnostics = !!(sessionOwner && registration.remoteSession && registration.issuer);
+    this.#unwatch = sessionOwner?.onLost?.(() => {
+      if (this.#connection?.active) this.#connection.close(new Error(SYNC_DISCONNECTED));
+    });
     if (sessionOwner && registration.remoteSession && registration.issuer) {
       this.blockDrafts = ownerBlockDraftStore(bootstrap.space, registration.deviceId, () => {
         const connection = this.#connection;
@@ -641,6 +650,8 @@ export class Live implements PageBinding {
   }
   #refreshWorkFacts() {
     if (this.#closed || this.#error || !this.canWork() || pageHidden()) return;
+    // The network entry refuses this read: only the machine's own browser asks for it (#8762).
+    if (this.sessionOwner?.elsewhere) return;
     if (this.#workFactsRequest) {
       this.#workFactsDirty = true;
       return;
@@ -1944,6 +1955,7 @@ export class Live implements PageBinding {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    this.#unwatch?.();
     // What was typed or sent just before is still on its way: the connection stays for its answer,
     // out of sight, and a return waits for it.
     const last = this.kept && !this.#error && this.#connection?.busy ? this.#connection : undefined;

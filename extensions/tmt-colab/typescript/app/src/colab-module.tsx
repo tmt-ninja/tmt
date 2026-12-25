@@ -29,6 +29,7 @@ import {
 } from './search-entry.js';
 import { createSearchSession, type SearchSessionOptions } from './search-session.js';
 import { mountedTransport, sharedMountedTransport, type SharedSession } from './mounted.js';
+import { linkSheet, type ModuleSheet } from './module-sheet.js';
 
 /** The paired mount the composed shell names for Colab, or null for the local preview. */
 function pairedMount(slot: ShellSlot): URL | null {
@@ -39,7 +40,12 @@ function pairedMount(slot: ShellSlot): URL | null {
 }
 
 /** The stylesheet this module linked, and which of its users need it on now. */
-let shared: { link: HTMLLinkElement; owners: Map<object, boolean> } | undefined;
+let shared: { sheet: ModuleSheet; owners: Map<object, boolean> } | undefined;
+
+/** The sheet is on while one of its users needs it. */
+function switchSheet({ link }: ModuleSheet, owners: Map<object, boolean>) {
+  if (link.sheet) link.sheet.disabled = ![...owners.values()].includes(true);
+}
 
 /**
  * Link the built module's stylesheet, beside it under the mount (the dev server injects styles).
@@ -50,31 +56,29 @@ let shared: { link: HTMLLinkElement; owners: Map<object, boolean> } | undefined;
  *
  * The parsed sheet is switched off, not the link: a disabled link drops its sheet and loads it
  * again when enabled, so a return would paint a frame without Colab's styles (#7317).
+ * `ready` settles once the sheet applies: the route draws nothing before it (#8762).
  */
-function stylesheet(): { remove(): void; pause(paused: boolean): void } {
-  const none = { remove() {}, pause() {} };
+function stylesheet(): { ready: Promise<void>; remove(): void; pause(paused: boolean): void } {
+  const none = { ready: Promise.resolve(), remove() {}, pause() {} };
   if (import.meta.env.DEV) return none;
   const href = new URL('./colab-module.css', import.meta.url).href;
   if (!shared && document.querySelector(`link[href="${href}"]`)) return none;
-  shared ??= {
-    link: document.head.appendChild(
-      Object.assign(document.createElement('link'), { rel: 'stylesheet', href }),
-    ),
-    owners: new Map(),
-  };
+  if (!shared) {
+    const owners = new Map<object, boolean>();
+    const sheet: ModuleSheet = linkSheet(href, () => switchSheet(sheet, owners));
+    shared = { sheet, owners };
+  }
   const owner = {};
   const held = shared;
-  const apply = () => {
-    if (held.link.sheet) held.link.sheet.disabled = ![...held.owners.values()].includes(true);
-  };
-  if (!held.owners.size) held.link.addEventListener('load', apply);
+  const apply = () => switchSheet(held.sheet, held.owners);
   held.owners.set(owner, true);
   apply();
   return {
+    ready: held.sheet.ready,
     remove() {
       if (!held.owners.delete(owner)) return;
       if (held.owners.size) return apply();
-      held.link.remove();
+      held.sheet.remove();
       if (shared === held) shared = undefined;
     },
     pause(paused) {
@@ -172,6 +176,16 @@ export async function mount(slot: ShellSlot): Promise<ShellMounted | (() => void
       })
     : null;
   const preview = paired ? null : createAppRouter(previewTransport);
+  // The session opens meanwhile. A page without its styles is never drawn: when they cannot be had
+  // the shell says that Work could not start (#8762).
+  try {
+    await style.ready;
+  } catch (error) {
+    runtime?.close();
+    preview?.history.destroy();
+    style.remove();
+    throw error;
+  }
   // Colab renders over a slot that forwards to the host's latest one. Suspended, the tree stays
   // mounted in its hidden, inert area, so its renderer frames, page bindings and state stay; it
   // is treated as a hidden document (`page-visibility.ts`), so its polling and observation pause.
@@ -197,6 +211,8 @@ export async function mount(slot: ShellSlot): Promise<ShellMounted | (() => void
     described: (listener) => latest.described(listener),
     session: (signal) => latest.session(signal),
     forgetSession: (previous) => latest.forgetSession(previous),
+    accessEnded: () => latest.accessEnded?.(),
+    machineWaiting: (waiting) => latest.machineWaiting?.(waiting),
   });
   // A new forwarding slot on resume is what makes the tree adopt the shell's new top bar and give
   // it its menu again; nothing else in the tree changes.

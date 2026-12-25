@@ -38,7 +38,11 @@ function where(excerpt: string, line: number): string {
   return excerpt === '' ? `at line ${line}` : `near \u201c${excerpt}\u201d (line ${line})`;
 }
 
-const pairCommand = 'tmt remote pair';
+/** On another machine the owner invites the browser there; `tmt remote pair` pairs only this machine's (#8762). */
+const pairCommand =
+  globalThis.location?.protocol === 'https:'
+    ? 'tmt remote members invite Phone --role owner --confirm'
+    : 'tmt remote pair';
 const frameLimit =
   'A page’s scripts can open another address inside the page’s own frame, which can pass along what the page can read. Work cannot fully prevent that.';
 
@@ -631,6 +635,7 @@ export const text = {
    * is, and how to send (m11, #7089). */
   messageSendTo: 'Send to',
   messageEnterSend: '· Enter to send',
+  messageOnlyEnterSend: 'Enter to send',
   messageNoAgentEnterSend: ', no agent is asked · Enter to send',
   messageUnknown: (name: string) => `No agent named @${name}.`,
   messageUnknownComment: 'This posts as a comment.',
@@ -983,6 +988,7 @@ export const text = {
   askRecheck: 'Check again',
   chatEmpty: 'No messages yet',
   chatEmptyHint: 'Press @ to ask an agent, or write a comment below.',
+  chatEmptyHintComment: 'Write a comment below.',
   chatToday: 'Today',
   chatRetry: 'Retry',
   askWaiting: 'Waiting for {agent}',
@@ -2281,6 +2287,8 @@ export const text = {
   openTooLargeAfter: ' and open the copy as a new page.',
   openTooLargeLabel: 'Page too large',
   blocked: 'Preview stopped',
+  /** The title of the notice that stands alone once the pairing ended (#8762). */
+  accessEnded: 'Access ended',
   /** Colab crashed inside the TMT web app: the rest of the app keeps working. */
   crashTitle: 'Work stopped',
   crashBody: 'Work hit an error and stopped. The rest of TMT is unaffected.',

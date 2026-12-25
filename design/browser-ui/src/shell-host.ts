@@ -1,4 +1,5 @@
 import {
+  forgetShellAnswer,
   loadShellAnswer,
   mountShell,
   rememberedShellAnswer,
@@ -54,6 +55,11 @@ export interface ShellSlot {
   /** Forget `previous` (an ended or evicted session) if it is still the current one; a later
    * caller can never drop a newer session. Suspended modules are released first. */
   forgetSession(previous: unknown): void;
+  /** This browser may not open the machine any more. The shell forgets the answer it read and what
+   * its modules kept, and names no machine and no pairing until it reads an answer again. */
+  accessEnded?(): void;
+  /** The machine does not answer the open page now, or answers again. */
+  machineWaiting?(waiting: boolean): void;
 }
 
 /** What a mounted module gives back. `release` ends everything it started (sockets, timers,
@@ -365,6 +371,9 @@ export function startShellHost(
   let select: ((id: string, href: string) => boolean) | undefined;
   let asked = false;
   let settled = false;
+  let ended = false;
+  /** The mount whose page waits for the machine; another one starts without that. */
+  let waitingMount: number | undefined;
   const listeners: ((answer: ShellAnswer | undefined) => void)[] = [];
   let generation = 0;
   let disposed = false;
@@ -386,7 +395,8 @@ export function startShellHost(
       const route = routes.find((candidate) => candidate.rail === item.id);
       if (route && route !== current?.route) item.href = lastLocation.get(route.id) ?? item.href;
     }
-    return { rail, menu };
+    const waiting = waitingMount !== undefined && waitingMount === current?.generation;
+    return { rail: { ...rail, ended, waiting }, menu };
   };
   root.dataset.hostedTopbar = '';
   const controls: ShellControls = mountShell(
@@ -421,6 +431,7 @@ export function startShellHost(
       const read = address === undefined ? undefined : await loadShellAnswer(address);
       if (read) {
         answer = read;
+        ended = false;
         paint();
       }
       settled = true;
@@ -475,6 +486,22 @@ export function startShellHost(
       options.sessions
         ? options.sessions.open(signal)
         : Promise.reject(new Error('This shell has no Remote session')),
+    machineWaiting(waiting) {
+      if (current?.generation !== mine) return;
+      waitingMount = waiting ? mine : undefined;
+      paint();
+    },
+    accessEnded() {
+      if (current?.generation !== mine) return;
+      answer = undefined;
+      ended = true;
+      menu = undefined;
+      select = undefined;
+      forgetShellAnswer();
+      forgetMenuShapes();
+      releaseKept();
+      paint();
+    },
     forgetSession(previous) {
       if (!options.sessions) return;
       releaseKept();
