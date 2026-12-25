@@ -5063,6 +5063,11 @@ group stacks its waiting questions in one card with one Send; separate placement
 Send scopes. Recipient chips appear above Send, with the existing attachment action beside it.
 An answered question folds to a 32px strip showing its state, title, one-line answer and chevron.
 Expanding it in place shows the answer once as “Your answer”, with its existing message actions and Ask status/retry, alongside the conversation, Change answer, Follow up and Dismiss. The underlying comment retains its full content.
+An answer reads as answered once it is stored and every agent that it names was asked. Until then
+the browser asks before the page goes. A page opened later compares the names on the device's own
+stored answer with its Ask records: an agent without one is shown as `Not delivered` with one
+Ask again, and an Ask without a known outcome as `Delivery unconfirmed`. The page waits for other
+tabs of the browser that still send the answer, and never sends it by itself.
 Follow up writes through the ordinary question conversation. Dismiss removes the element through
 the existing browser page-edit path and marks its registration handled through the existing metadata
 path. The edit remains in page history. Undo restores the element and reopens a question that was

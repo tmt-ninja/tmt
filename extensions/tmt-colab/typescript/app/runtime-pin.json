@@ -53,10 +53,10 @@
     },
     {
       "name": "blocks",
-      "path": "assets/colab-runtime-blocks-29b94b36a56e05ec.js",
-      "sha256": "29b94b36a56e05ec716d371128ded52dfe64f611ca841a261b069a7790d2dfad",
-      "length": 82447,
-      "gzip": 24971
+      "path": "assets/colab-runtime-blocks-868f4fbd5fe91acd.js",
+      "sha256": "868f4fbd5fe91acdc70f0f57f32ca3179afdcf0e636dc15372a69c4d64d5182c",
+      "length": 82536,
+      "gzip": 24999
     },
     {
       "name": "rich-input",
@@ -80,7 +80,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "ad861b1875869ada969c4f6e00ebbc5b70ab0d65f0fe408088abf300bd4632a1",
+    "sha256": "fa51ad73c7fdd5ffd0c527fbbdc351103bd1de98f77d0ac174af2d2605701d7d",
     "length": 120823
   }
 }

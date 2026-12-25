@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import type { ThreadView } from '../src/thread-records.js';
 import { destination, id } from '../test/ask-fixtures.js';
-import { expectAnswered } from './question-line.js';
+import { expectAnswered, expectSending } from './question-line.js';
 import { chooseTheme } from '../test/shell-menu.js';
 
 async function mount(page: Page, group = {}, options = {}) {
@@ -91,12 +91,13 @@ test('a lone question folds to its answered line, without Send, while its public
   await recorded(page, 1);
   // The card folds at Send, the answer standing on its line while the Ask is held.
   const line = group.locator('.question-line');
-  await expectAnswered(line, 'Keep it');
+  await expectSending(line, 'Keep it');
   await expect(line).toHaveAttribute('aria-expanded', 'false');
   await expect(send).toHaveCount(0);
   expect((await run(page, 'proof')).sends).toHaveLength(0);
   await run(page, 'resumePrepare');
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+  await expectAnswered(line, 'Keep it');
   await expect(send).toHaveCount(0);
   await line.click();
   await expect(
@@ -772,8 +773,10 @@ for (const [width, theme] of [
     for (const line of await lines.all())
       await expect(line).toHaveAttribute('data-state', 'undelivered');
     expect((await run(page, 'proof')).sends).toHaveLength(0);
-    await group.scrollIntoViewIfNeeded();
-    await group.screenshot({
+    // Each question's lines and the notices stand in one card.
+    const shown = group.locator('.question-compact-block').first();
+    await failures.first().scrollIntoViewIfNeeded();
+    await shown.screenshot({
       path: capturePath(`9353-group-not-delivered-${width}-${theme}.png`),
     });
     for (const left of [1, 0]) {
