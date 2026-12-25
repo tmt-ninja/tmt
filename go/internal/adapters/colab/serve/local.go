@@ -27,6 +27,14 @@ func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) err
 	return readLocal(ctx, root, exe, "", read)
 }
 
+type decodeTime struct{}
+
+// WithDecodeTime gives each decode of a local read under ctx this long. It is
+// for a test whose decoder does more than decode.
+func WithDecodeTime(ctx context.Context, limit time.Duration) context.Context {
+	return context.WithValue(ctx, decodeTime{}, limit)
+}
+
 // readLocal names the page that the caller is about to write, if any.
 func readLocal(ctx context.Context, root, exe, about string, read func(*page.Owner) error) error {
 	key, err := colabstore.ReadKeyring(root)
@@ -37,6 +45,11 @@ func readLocal(ctx context.Context, root, exe, about string, read func(*page.Own
 	dec, err := colabdecoder.NewOwner(exe)
 	if err != nil {
 		return err
+	}
+	if limit, ok := ctx.Value(decodeTime{}).(time.Duration); ok {
+		if err = dec.SetDeadline(limit); err != nil {
+			return err
+		}
 	}
 	db, err := colabstore.Read(ctx, root)
 	if err != nil {
