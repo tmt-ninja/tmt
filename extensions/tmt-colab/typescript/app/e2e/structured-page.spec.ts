@@ -5449,7 +5449,12 @@ test('a stage height the markup declares is reserved on a first view, and the dr
 
 const SCREENS = [
   { markup: '<main><h1>Desktop</h1></main>', label: 'Desktop', preset: '1440' },
-  { markup: '<main><h1>Dark desktop</h1></main>', label: 'Dark', preset: '1440', theme: 'dark' },
+  {
+    markup: '<main style="color:var(--tmt-ui-color-text)"><h1>Dark desktop</h1></main>',
+    label: 'Dark',
+    preset: '1440',
+    theme: 'dark',
+  },
   { markup: '<main><h1>Phone</h1></main>', label: 'Phone', preset: '390' },
 ];
 
@@ -5786,6 +5791,45 @@ for (const width of [1440, 390])
       ).toBeVisible();
       await expect(view.getByText('2 / 3', { exact: true })).toBeVisible();
       await shot('full', view);
+      if (width === 390) {
+        const well = view.locator('.tmt-block-mockup-well');
+        const stages = view.locator('[data-screen="1"] .tmt-block-mockup-stage');
+        // A centered oversized stage can start outside the scrollable area. Check both
+        // ends against the actual scrollport, including both rows in the stacked view.
+        const checkEdges = async (count: number, fixed: boolean) => {
+          await expect(stages).toHaveCount(count);
+          await settled(view);
+          const edges = await well.evaluate((node) => {
+            const left = node.getBoundingClientRect().left + node.clientLeft;
+            const right = left + node.clientWidth;
+            const visible = [...node.querySelectorAll('[data-screen="1"] .tmt-block-mockup-stage')];
+            const start = visible.map((stage) => stage.getBoundingClientRect());
+            node.scrollLeft = node.scrollWidth;
+            const end = visible.map((stage) => stage.getBoundingClientRect().right - right);
+            node.scrollLeft = 0;
+            return start.map((box, i) => ({
+              left: box.left - left,
+              right: end[i]!,
+              width: box.width,
+              available: node.clientWidth,
+            }));
+          });
+          expect(edges).toHaveLength(count);
+          for (const edge of edges) {
+            if (fixed) expect(edge.width).toBe(1440);
+            else expect(edge.width).toBeLessThanOrEqual(edge.available);
+            expect(edge.left).toBeGreaterThanOrEqual(0);
+            expect(edge.right).toBeLessThanOrEqual(1);
+          }
+        };
+        await checkEdges(1, true);
+        await view.getByRole('button', { name: 'Both', exact: true }).click();
+        await checkEdges(2, true);
+        await shot('full-both', view);
+        await view.getByRole('button', { name: 'Auto', exact: true }).click();
+        await checkEdges(2, false);
+        await shot('full-auto-both', view);
+      }
       await page.keyboard.press('Escape');
       await expect(view).toHaveCount(0);
     });
