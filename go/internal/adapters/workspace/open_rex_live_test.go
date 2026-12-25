@@ -342,9 +342,9 @@ func TestWorkspaceOpensInRexInShellsWithSlowStartFiles(t *testing.T) {
 		userHome := filepath.Join(r.root, "home")
 		script := `if [[ -o interactive ]]; then
   n=$(( 16#${REX_BLOCK[-2,-1]} )); d=(2 3 3 6); d=$d[$(( n % 4 + 1 ))]; ask=$(( n / 4 % 2 ))
-  sleep $d
+  typeset -F 2 SECONDS; sleep $d; asked=$SECONDS
   if (( ask )); then printf '\e[6n'; IFS= read -rs -t 2 -d R answer; fi
-  print -r -- "$REX_BLOCK $d $ask" >> "$HOME/started-shells"
+  print -r -- "$REX_BLOCK $d $ask $asked $SECONDS ${#answer}" >> "$HOME/started-shells"
 fi
 `
 		if err := os.WriteFile(filepath.Join(userHome, ".zshrc"), []byte(script), 0600); err != nil {
@@ -373,6 +373,7 @@ fi
 			seen++
 			// Nobody can tell the first read of a slower shell from a person's text.
 			kind := kinds[rexBlock(was)]
+			t.Logf("start files %q: own pane %t", kind, was == pane.Native)
 			if own := kind[0] != '6'; pane.Status != "started" || (was == pane.Native) != own {
 				t.Errorf("seconds and question %q: own pane %t, %s, %s", kind, was == pane.Native, pane.Status, pane.Message)
 			}
