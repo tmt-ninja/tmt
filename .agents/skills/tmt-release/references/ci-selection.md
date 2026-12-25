@@ -314,12 +314,13 @@ full queue. The queue reads main's copy, never the group's. Pull requests keep t
 
 A light merge group runs Code quality, `Go checks` without its tests, `Light queue app build` and
 `Light queue guards` (repository layout, inventories, architecture, Ops and its board frames). The
-required context names stay the same: `Unit tests` requires the two extra jobs. Everything else moves to
+required context names stay the same: `Unit tests` requires the extra jobs. Everything else moves to
 main, which then reuses nothing from merge groups.
 
 `queueRules` in the component map adds whole suites, chosen from every path of the group: all
 Go tests with race for stores and security parts, and also the tooling and release tests for the
-installer and signatures. The first matching rule counts, and a path without a rule selects both.
+installer and signatures. A change in `adapters/workspace` runs that whole package in `Light queue
+workspace tests`. The first matching rule counts, and a path without a rule selects everything.
 A diff that cannot be read runs the full queue.
 
 `merge-queue.mjs fresh` refuses a pull request whose newest green CI run is older than two days, or

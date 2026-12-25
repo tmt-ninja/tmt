@@ -45,6 +45,7 @@ jobs:
       native: ${{ steps.mainfull.outputs.native || steps.scope.outputs.native || steps.queue.outputs.native || steps.seed.outputs.native }}
       native_scope: ${{ steps.mainfull.outputs.native_scope || steps.scope.outputs.native_scope || steps.queue.outputs.native_scope || steps.seed.outputs.native_scope }}
       go_tests: ${{ steps.mainfull.outputs.go_tests || steps.scope.outputs.go_tests || steps.queue.outputs.go_tests }}
+      queue_workspace: ${{ steps.queue.outputs.queue_workspace || 'false' }}
       colab_tag: ${{ steps.released-colab.outputs.tag }}
       colab_manifest_sha256: ${{ steps.released-colab.outputs.manifest_sha256 }}
       native_notices: ${{ steps.mainfull.outputs.native_notices || steps.scope.outputs.native_notices || steps.queue.outputs.native_notices || steps.seed.outputs.native_notices }}
@@ -1075,7 +1076,7 @@ jobs:
           node --test scripts/go-dist-plan.test.mjs
           node --test scripts/colab-parity-identities.test.mjs
 
-  # Only a light merge group (.github/merge-queue.json) runs these two; `Unit tests` requires them.
+  # Only a light merge group (.github/merge-queue.json) runs these three; `Unit tests` requires them.
   queue-app:
     name: Light queue app build
     needs: changes
@@ -1122,6 +1123,41 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest ./internal/ops/... ./internal/tui/... ./internal/tuicomponents/...
+
+  queue-workspace:
+    name: Light queue workspace tests
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.queue_workspace == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - *go-cache-restore
+      - name: Install tmux
+        uses: ./.github/actions/apt-install/cached
+        with:
+          family: shell
+          packages: tmux zsh
+      - name: Test the whole workspace package
+        # Like `Go tests`: the budget tests of go.yml's list run alone, after all others.
+        run: |
+          set -euo pipefail
+          budget=$(sed -nE "s/^  WORKSPACE_BUDGET_TESTS: '(.*)'$/\1/p" ../.github/workflows/go.yml)
+          test -n "$budget"
+          export GOFLAGS="-trimpath -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)"
+          for part in -skip -run; do
+            env -u TMUX -u TMUX_PANE go test -tags nativecompat -p 1 -count=1 -timeout 10m "$part" "$budget" ./internal/adapters/workspace
+          done
 
   go-tests:
     name: Go tests (${{ matrix.flavour }}, ${{ matrix.shard }})
@@ -1325,7 +1361,15 @@ jobs:
   unit-tests:
     name: Unit tests
     needs:
-      [changes, unit-tooling, unit-release, go-checks, go-tests, go-race, queue-app, queue-guards]
+      - changes
+      - unit-tooling
+      - unit-release
+      - go-checks
+      - go-tests
+      - go-race
+      - queue-app
+      - queue-guards
+      - queue-workspace
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true' || startsWith(needs.changes.outputs.native_scope, 'queue')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1339,7 +1383,11 @@ jobs:
           LIGHT: ${{ startsWith(needs.changes.outputs.native_scope, 'queue') }}
           APP_RESULT: ${{ needs.queue-app.result }}
           GUARDS_RESULT: ${{ needs.queue-guards.result }}
-        run: node typescript/scripts/ci-scope.mjs gate "$LIGHT" "$APP_RESULT" "$GUARDS_RESULT"
+          WORKSPACE: ${{ needs.changes.outputs.queue_workspace }}
+          WORKSPACE_RESULT: ${{ needs.queue-workspace.result }}
+        run: |
+          node typescript/scripts/ci-scope.mjs gate "$LIGHT" "$APP_RESULT" "$GUARDS_RESULT"
+          node typescript/scripts/ci-scope.mjs gate "$WORKSPACE" "$WORKSPACE_RESULT"
       - name: Require the selected Go suites
         env:
           SCOPE: ${{ needs.changes.outputs.native_scope }}

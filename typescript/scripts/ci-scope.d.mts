@@ -80,7 +80,7 @@ export interface ComponentMap {
   readonly digest: string;
 }
 
-export type QueueTests = 'go' | 'release';
+export type QueueTests = 'go' | 'release' | 'workspace';
 export const MERGE_QUEUE_SETTING: string;
 export const QUEUE_JOB_NAMES: readonly string[];
 export function isLightQueue(text: string): boolean;

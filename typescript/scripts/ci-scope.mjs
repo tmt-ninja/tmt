@@ -37,9 +37,13 @@ const QUEUE_SCOPE = 'queue';
 /** The light queue plus the retained tooling and release tests. */
 const QUEUE_RELEASE_SCOPE = 'queue-release';
 const QUEUE_SCOPES = [QUEUE_SCOPE, QUEUE_RELEASE_SCOPE];
-const QUEUE_TESTS = ['go', 'release'];
+const QUEUE_TESTS = ['go', 'release', 'workspace'];
 /** Jobs that only a light merge group runs; ci.yml names them the same. */
-export const QUEUE_JOB_NAMES = ['Light queue guards', 'Light queue app build'];
+export const QUEUE_JOB_NAMES = [
+  'Light queue guards',
+  'Light queue app build',
+  'Light queue workspace tests',
+];
 
 /** The one setting. `{"light": true}` alone means light; anything else is the full queue. */
 export const MERGE_QUEUE_SETTING = '.github/merge-queue.json';
@@ -1890,6 +1894,8 @@ export function selectQueueTests(paths, map = componentMap()) {
     for (const name of rule ? rule.tests : QUEUE_TESTS)
       if (!selected.has(name)) selected.set(name, { path, rule: rule?.id ?? 'unknown path' });
   }
+  // All Go tests contain the workspace package.
+  if (selected.has('go')) selected.delete('workspace');
   return selected;
 }
 
@@ -2848,6 +2854,7 @@ export function runCiScope(
       `remote_runtime_proof=${remoteRuntimeProof}\ncolab_runtime_proof=${colabRuntimeProof}\n` +
       `native_scope=${nativeScope}\n` +
       `go_tests=${goTests}\n` +
+      `queue_workspace=${queueTests.has('workspace')}\n` +
       `scoped_native_tests=${checks.nativeTests.join(' ')}\n` +
       `scoped_unit_tests=${checks.unitTests}\n` +
       `docker_e2e=${dockerE2e}\n` +

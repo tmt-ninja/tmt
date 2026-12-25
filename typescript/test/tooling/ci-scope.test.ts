@@ -955,6 +955,7 @@ describe('complete trusted-main verification', () => {
         'notify-main-failure',
         'queue-app',
         'queue-guards',
+        'queue-workspace',
       ].sort()
     );
     const complete = job('complete-main');
@@ -3719,6 +3720,7 @@ describe('CI diff and command integration', () => {
         browser_ui: 'false',
         native_scope: 'ops',
         go_tests: 'false',
+        queue_workspace: 'false',
         wire_contracts: 'false',
         native_notices: 'false',
         remote_runtime_proof: 'false',
@@ -4637,10 +4639,36 @@ describe('CI diff and command integration', () => {
         ...skipped,
         native_scope: 'queue',
         go_tests: 'false',
+        queue_workspace: 'false',
         scoped_unit_tests: 'false',
       });
       expect(quick.evidence).toContain('Light merge queue: quick checks. Main runs everything');
       const store = onTop(on, 'go/internal/adapters/storage/migrations.go');
+      const team = onTop(on, 'go/internal/adapters/workspace/snapshot_version_test.go');
+      const saved = select(['merge-group', onTop(team, 'go/internal/ops/fixture.go')]);
+      expect(saved.outputs).toMatchObject({
+        ...skipped,
+        native_scope: 'queue',
+        go_tests: 'false',
+        queue_workspace: 'true',
+        scoped_unit_tests: 'false',
+      });
+      expect(saved.evidence).toContain('all workspace tests (queue-workspace: `');
+      // All Go tests contain the workspace package, so it does not run twice.
+      expect(
+        select(['merge-group', onTop(team, 'go/internal/adapters/storage/migrations.go')]).outputs
+      ).toMatchObject({ go_tests: 'true', queue_workspace: 'false' });
+      // The full queue and a pull request never select the light queue's own job.
+      expect(select([on, team]).outputs.queue_workspace).toBe('false');
+      const files = 'go/internal/adapters/storage';
+      for (const [file, go] of [
+        ['colabstore/list.go', 'false'],
+        ['colabstore/work_numbers.go', 'true'],
+        ['colabstore/a_new_file.go', 'true'],
+        ['digesthistory/usage.go', 'false'],
+        ['digesthistory/schema.sql', 'true'],
+      ])
+        expect(select(['merge-group', onTop(on, `${files}/${file}`)]).outputs.go_tests).toBe(go);
       // The whole group counts, not only its last pull request.
       const stores = select(['merge-group', onTop(store, 'go/internal/ops/fixture.go')]);
       expect(stores.outputs).toMatchObject({
@@ -5363,7 +5391,7 @@ describe('required CI gate', () => {
 
   it('keeps trimpath across workflows and native version overrides', () => {
     for (const [name, overrides] of [
-      ['ci', 2],
+      ['ci', 3],
       ['go', 1],
       ['remote-pairing', 0],
     ] as const) {
@@ -5513,12 +5541,29 @@ describe('required CI gate', () => {
       expect(consumer).toContain('if: always()');
       expect(gate).toContain(`name: unit-${group}-\${{ github.run_id }}`);
     }
-    expect(gate).toMatch(
-      /needs:\s+\[changes, unit-tooling, unit-release, go-checks, go-tests, go-race, queue-app, queue-guards\]/
-    );
-    // Outside a light merge group both of its jobs must be skipped, and inside it both must pass.
-    expect(gate).toContain(
-      'run: node typescript/scripts/ci-scope.mjs gate "$LIGHT" "$APP_RESULT" "$GUARDS_RESULT"'
+    expect(
+      gate
+        .split('    if: ')[0]
+        .match(/^ +- (.+)$/gm)
+        ?.map((line) => line.trim().slice(2))
+    ).toEqual([
+      'changes',
+      'unit-tooling',
+      'unit-release',
+      'go-checks',
+      'go-tests',
+      'go-race',
+      'queue-app',
+      'queue-guards',
+      'queue-workspace',
+    ]);
+    // Outside a light merge group its own jobs must be skipped, and inside it the selected must pass.
+    expect(gate).toContain('ci-scope.mjs gate "$LIGHT" "$APP_RESULT" "$GUARDS_RESULT"\n');
+    expect(gate).toContain('ci-scope.mjs gate "$WORKSPACE" "$WORKSPACE_RESULT"\n');
+    expect(gate).toContain('WORKSPACE: ${{ needs.changes.outputs.queue_workspace }}');
+    expect(gate).toContain('WORKSPACE_RESULT: ${{ needs.queue-workspace.result }}');
+    expect(job('changes')).toContain(
+      "queue_workspace: ${{ steps.queue.outputs.queue_workspace || 'false' }}"
     );
     expect(gate).toContain("LIGHT: ${{ startsWith(needs.changes.outputs.native_scope, 'queue') }}");
     expect(gate).toContain(
@@ -6022,6 +6067,14 @@ describe('required CI gate', () => {
     expect(job('unit-tests')).toContain(
       "if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true' || startsWith(needs.changes.outputs.native_scope, 'queue')) }}"
     );
+    const workspace = job('queue-workspace');
+    expect(workspace).toContain(
+      "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.queue_workspace == 'true'\n"
+    );
+    // The two parts are complements of one list, so together they are the whole package.
+    expect(workspace).toContain('for part in -skip -run; do');
+    expect(workspace).toContain('"$part" "$budget" ./internal/adapters/workspace\n');
+    expect(workspace).toContain('packages: tmux zsh');
     for (const id of ['queue-app', 'queue-guards'])
       expect(job(id)).toContain(
         "if: needs.changes.outputs.verify == 'true' && startsWith(needs.changes.outputs.native_scope, 'queue')\n"

@@ -135,13 +135,14 @@ it('selects whole test packages by the component map, and everything for an unkn
     'go/internal/adapters/storage/remotestore/migrations.go',
     'go/internal/ops/state.go',
     'go/internal/adapters/colab/serve/backup.go',
-    'go/internal/adapters/workspace/anything.go',
     'go/internal/adapters/remote/pairing/pairing.go',
     'go/internal/adapters/colab/shares/share.go',
     'go/internal/cli/approve.go',
   ])
     expect(names(path), path).toEqual(['go']);
   expect(names('go/internal/adapters/install/a.go')).toEqual(['go', 'release']);
+  for (const file of ['restore.go', 'snapshot_version_test.go'])
+    expect(names(`go/internal/adapters/workspace/${file}`), file).toEqual(['workspace']);
   expect(names('go/internal/tui/a.go', 'go/internal/adapters/storage/migrations_test.go')).toEqual(
     []
   );

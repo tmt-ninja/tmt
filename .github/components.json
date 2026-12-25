@@ -463,10 +463,34 @@
   ],
   "queueRules": [
     {
+      "id": "queue-workspace",
+      "tests": ["workspace"],
+      "why": "Saves and restores a team. Its whole package runs, with the tests that read files of an older release, also when only a test changed.",
+      "paths": ["go/internal/adapters/workspace/**"]
+    },
+    {
       "id": "queue-test-files",
       "tests": [],
       "why": "Test code changes neither stored data nor a right. The pull request ran it, and main runs it again.",
       "paths": ["go/**_test.go", "go/**/testdata/**", "go/test/**"]
+    },
+    {
+      "id": "queue-store-readers",
+      "tests": [],
+      "why": "Lists, titles, counts and reports of two stores. Every other file there, also a new one, stays in queue-stores.",
+      "paths": [
+        "go/internal/adapters/storage/colabstore/catalog.go",
+        "go/internal/adapters/storage/colabstore/cursor.go",
+        "go/internal/adapters/storage/colabstore/disk.go",
+        "go/internal/adapters/storage/colabstore/list.go",
+        "go/internal/adapters/storage/colabstore/page_names.go",
+        "go/internal/adapters/storage/digesthistory/decisions.go",
+        "go/internal/adapters/storage/digesthistory/report_reads.go",
+        "go/internal/adapters/storage/digesthistory/rule_counts.go",
+        "go/internal/adapters/storage/digesthistory/savings.go",
+        "go/internal/adapters/storage/digesthistory/settlement.go",
+        "go/internal/adapters/storage/digesthistory/usage.go"
+      ]
     },
     {
       "id": "queue-stores",
@@ -503,8 +527,7 @@
         "go/internal/adapters/colab/serve/rekey*.go",
         "go/internal/adapters/colab/serve/idle_clean.go",
         "go/internal/colabcmd/backup.go",
-        "go/internal/ops/state.go",
-        "go/internal/adapters/workspace/**"
+        "go/internal/ops/state.go"
       ]
     },
     {
@@ -631,6 +654,7 @@
         "go/scripts/**",
         "go/*.md",
         "go/VERSION",
+        ".gitignore",
         "*.md",
         ".agents/**",
         ".claude/**",
