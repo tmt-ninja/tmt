@@ -22,6 +22,15 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
+func waitShellInFront(t *testing.T, pid uint64) {
+	t.Helper()
+	for end := time.Now().Add(2 * time.Second); !errors.Is(runtime.RefuseShell(t.Context(), pid), runtime.ErrShellInFront); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the shell did not come to the front")
+		}
+	}
+}
+
 func TestDeliverMemberChecksChannelAndDoesNotSubmitAfterCancel(t *testing.T) {
 	for _, mode := range []string{"submitted", "guarded", "canceled after paste", "shell", "shell after paste"} {
 		t.Run(mode, func(t *testing.T) {
@@ -79,7 +88,8 @@ func TestDeliverMemberChecksChannelAndDoesNotSubmitAfterCancel(t *testing.T) {
 				if mode == "shell after paste" {
 					want, before = ports.DeliveryUncertain, 2*time.Second
 				} else {
-					waitMemberOutput(t, client, "$")
+					// Its prompt can come before this client, so no output shows it.
+					waitShellInFront(t, binding.PanePID)
 				}
 				got, err := DeliverMember(t.Context(), root, id, binding, "echo literal-$((1))", before, false)
 				if got != want || !errors.Is(err, runtime.ErrShellInFront) {

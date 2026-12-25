@@ -18,8 +18,9 @@ import (
 // leaves its shell, which would run what follows.
 func TestMemberKeysStopOnceAShellIsInFront(t *testing.T) {
 	address := jobFixture(t, ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c",
-		`stty raw -echo; printf ready; head -c 3 >/dev/null; printf 'took the key'; stty sane; exec /bin/sh -i`}}, 90*time.Second)
+		`read -r go; stty raw -echo; printf ready; head -c 3 >/dev/null; printf 'took the key'; stty sane; exec /bin/sh -i`}}, 90*time.Second)
 	root, client, identity, binding := publishPrivateJobBinding(t, address)
+	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("go\r")})
 	waitMemberOutput(t, client, "ready")
 	typing, err := openMemberInput(t.Context(), root, identity, binding, false)
 	if err != nil {
@@ -31,12 +32,10 @@ func TestMemberKeysStopOnceAShellIsInFront(t *testing.T) {
 	looks := 0
 	err = typeMemberKeys(t.Context(), typing, keys, func() error {
 		looks++
-		err := runtime.RefuseShell(t.Context(), binding.PanePID)
-		// The first key ends the program: the second look comes once it has.
-		for end := time.Now().Add(2 * time.Second); looks > 1 && !errors.Is(err, runtime.ErrShellInFront) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-			err = runtime.RefuseShell(t.Context(), binding.PanePID)
+		if looks > 1 { // The first key ends the program: this look comes once it has.
+			waitShellInFront(t, binding.PanePID)
 		}
-		return err
+		return runtime.RefuseShell(t.Context(), binding.PanePID)
 	})
 	if err == nil || errors.Is(err, runtime.ErrShellInFront) || !strings.Contains(err.Error(), "only 1 of 3 keys") || looks != 2 {
 		t.Fatalf("after %d looks: %v; want an uncertain result after the first key", looks, err)
