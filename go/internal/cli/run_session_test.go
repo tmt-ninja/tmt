@@ -14,7 +14,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-func TestRunSessionFromScript(t *testing.T) {
+func sessionRunWorld(t *testing.T) *restartWorld {
+	t.Helper()
 	bin := t.TempDir()
 	exe := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, t.Context(), exe, "../../cmd/tmt")
@@ -27,6 +28,34 @@ func TestRunSessionFromScript(t *testing.T) {
 	}
 	w := restartWorldOn(t, dir, exe, bin, server)
 	w.env = invoke.OverlayEnv(w.env, []string{"TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(server.Socket))})
+	return w
+}
+
+func TestRunSessionResumeForwardsMissingOptionsAnswer(t *testing.T) {
+	w := sessionRunWorld(t)
+	person := w.begin("worker", "claude", "--append-system-prompt private")
+	w.quit("worker", person)
+	w.backAtShell(person)
+	w.say(person, w.tmt+" run --host tmux --session resumed --resume worker")
+	w.shows(person, "Start it like this? [y/n]")
+	w.shows(person, "--append-system-prompt")
+	w.say(person, "y")
+	w.shows(person, "worker started in tmux")
+	pane := strings.TrimSpace(w.server.Run("list-panes", "-t", "=resumed:", "-F", "#{pane_id}"))
+	w.runsIn("worker", pane, 2)
+	// Agreement can also be remembered. Check the actual pane command so
+	// that a saved answer alone cannot make this test pass.
+	command := w.server.Run("display-message", "-p", "-t", pane, "#{pane_start_command}")
+	if !strings.Contains(command, "--accept-missing-options") {
+		t.Fatalf("resume did not forward the answer: %s", command)
+	}
+	w.gave(2, "claude", "--resume")
+	w.gaveNone(2, "--append-system-prompt", "--accept-missing-options")
+}
+
+func TestRunSessionFromScript(t *testing.T) {
+	w := sessionRunWorld(t)
+	server, dir := w.server, w.dir
 	panes := func() string {
 		return server.Run("list-panes", "-a", "-F", "#{session_name} #{window_name} #{pane_id}")
 	}
