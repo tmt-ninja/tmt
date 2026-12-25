@@ -293,7 +293,7 @@ func (app application) anotherMembersTerminal(ctx context.Context, root home.Roo
 	if err == nil && member.Shell {
 		return true, nil
 	}
-	command := ptyLaunchArguments(inv, resume, name)
+	command := memberLaunchArguments(inv, resume, name, "pty")
 	for i := range command {
 		command[i] = core.CommandWord(command[i])
 	}
