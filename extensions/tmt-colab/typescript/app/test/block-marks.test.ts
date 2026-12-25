@@ -126,7 +126,7 @@ describe('inline marks as the serve keeps them (#6005)', () => {
 
   it('Enter carries the rest marks to the new block; Backspace carries them back', () => {
     const tree = new BlockTree([record('p', 'a0', 'hello world', [bold(3, 8)])]);
-    const split = splitBlock(tree, 'p', [5], ['n']);
+    const split = splitBlock(tree, 'p', 5, 'n');
     expect(split.filter((op) => op.op === 'text' && 'format' in op)).toEqual([
       { op: 'text', id: 'n', format: { from: 0, to: 3, mark: 'bold', value: true } },
     ]);

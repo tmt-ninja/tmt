@@ -208,6 +208,8 @@ export class BlockHistory {
       run.set = set;
       Object.assign(top, runEntry(run));
       this.#redo.length = 0;
+      // Letters that were typed and deleted again are no step: ⌘Z would seem to do nothing.
+      if (set === run.base && !run.start) this.#undo.pop();
       return;
     }
     const next: Run = { id, ...(cell && { cell }), before, base, set, open: true };

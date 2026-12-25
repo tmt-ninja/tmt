@@ -220,15 +220,14 @@ export interface Typed {
   base: string;
 }
 
-/** Enter inside a text block at the scalar offsets `cuts`, in order: the text before the first stays,
- * and what follows each starts a new block of the same type (a list item makes a list item), with
- * the ID at the same place in `ids`. The kept text goes as a whole-text op from `typed`'s base, so
- * typing not sent yet lands in the same batch. */
+/** Enter inside a text block at scalar offset `at`: the text before the caret stays, the rest starts
+ * a new block of the same type right after it (a list item makes a list item). The kept text goes
+ * as a whole-text op from `typed`'s base, so typing not sent yet lands in the same batch. */
 export function splitBlock(
   tree: BlockTree,
   id: string,
-  cuts: readonly number[],
-  ids: readonly string[],
+  at: number,
+  newId: string,
   typed?: Typed,
 ): BlockOp[] {
   const block = tree.get(id);
@@ -240,10 +239,9 @@ export function splitBlock(
     block.text === undefined
   )
     throw new Error('Only a text block splits.');
-  const { type } = block;
   const { text, base } = typed ?? { text: block.text, base: block.text };
   const scalars = [...text];
-  const head = scalars.slice(0, cuts[0]).join('');
+  const head = scalars.slice(0, at).join('');
   // The marks as the person sees them: the page's, carried through the typing not sent yet.
   const marks = marksThrough(block.text, text, block.marks);
   const baseMarks = marksThrough(block.text, base, block.marks);
@@ -254,19 +252,8 @@ export function splitBlock(
           { op: 'text' as const, id, set: head, base, overlap: 'both' as const },
           ...typedMarks(id, base, head, baseMarks),
         ]),
-    ...cuts.flatMap((from, n): BlockOp[] => {
-      const to = cuts[n + 1] ?? scalars.length;
-      const made = insertBlock(tree, {
-        id: ids[n]!,
-        type,
-        after: id,
-        text: scalars.slice(from, to).join(''),
-      });
-      return [
-        n ? ({ ...made, after: ids[n - 1]! } as BlockOp) : made,
-        ...markOps(ids[n]!, marks, from, to, -from),
-      ];
-    }),
+    insertBlock(tree, { id: newId, type: block.type, after: id, text: scalars.slice(at).join('') }),
+    ...markOps(newId, marks, at, scalars.length, -at),
   ];
 }
 

@@ -122,6 +122,8 @@ class Tab {
   caret = 0;
   late = false;
   queue: Promise<unknown> = Promise.resolve();
+  /** The next change of this tab is refused. */
+  refuse = false;
   views = 0;
   constructor(readonly owner: Owner) {}
   connect() {
@@ -199,7 +201,13 @@ class Tab {
     this.caret = at + [...put].length;
   }
   send(ops: readonly BlockOp[], sync?: BlockTextSync) {
-    const sent = this.queue.then(() => this.channel.change(ops));
+    const sent = this.queue.then(() => {
+      if (this.refuse) {
+        this.refuse = false;
+        throw new SaveRefused('REFUSED', '');
+      }
+      return this.channel.change(ops.map(BlockTextSync.turn));
+    });
     const settled = sent.then(
       () => true,
       (error: unknown) => {
@@ -209,7 +217,8 @@ class Tab {
     );
     this.queue = settled;
     void settled.then((applied) => {
-      if (sync && this.sync === sync) this.show(sync.settled(applied, this.caret));
+      const shown = sync?.settled(applied, this.caret);
+      if (shown && this.sync === sync) this.show(shown);
     });
     return settled;
   }
@@ -641,7 +650,7 @@ describe('a page of the page store in a tab', () => {
           typed.push(put);
           tab.type(next([...tab.drawn].length + 1), 0, put);
         } else if (what < 10) tab.flush();
-        else if (what === 10 && !tab.sync!.sending) {
+        else if (what === 10) {
           // A split, a paste or an undo: the page's own code changes the text, in a batch that
           // does not go out as typing.
           const sync = tab.sync!;
@@ -649,16 +658,16 @@ describe('a page of the page store in a tab', () => {
           typed.push(put);
           const from = [...sync.text];
           const at = next(from.length + 1);
-          const base = sync.base;
+          // What is typed and not sent yet goes first.
+          tab.flush();
           sync.put([...from.slice(0, at), put, ...from.slice(at)].join(''));
           tab.show({ text: sync.text, caret: at + 1, dropped: false, from: '' });
-          sync.flush();
-          const ops = [sync.operation(sync.text, base)];
-          if (next(2)) {
-            pasted.push(crypto.randomUUID());
-            ops.push(insert(pasted.at(-1)!), bold(pasted.at(-1)!, 0, 4));
-          }
-          void tab.send(ops, sync);
+          const ops = [sync.flush()!];
+          const id = next(2) ? crypto.randomUUID() : undefined;
+          if (id) ops.push(insert(id), bold(id, 0, 4));
+          void tab.send(ops, sync).then((stored) => {
+            if (id && stored) pasted.push(id);
+          });
         } else if (what < 12) tab.draw();
         else if (what < 18) tab.step(next(2) === 0);
         else if (what === 18 && next(4) === 0) {
@@ -666,7 +675,8 @@ describe('a page of the page store in a tab', () => {
           // that it no longer has the changes they missed: they get the page whole (#8592).
           for (const one of tabs) if (one.connected) one.drop();
           if (next(2)) owner.log = [];
-        } else if (what === 18 && tab.connected) tab[next(2) ? 'drop' : 'reopen']();
+        } else if (what === 18 && next(2)) tab.refuse = true;
+        else if (what === 18 && tab.connected) tab[next(2) ? 'drop' : 'reopen']();
         else if (!tab.connected) tab.connect();
         if (next(3) === 0) await turn();
       }
