@@ -331,7 +331,16 @@ func (a *agent) run(args []string) error {
 	}
 	if a.is("login") {
 		fmt.Println("Select login method:")
-		_, _ = os.Stdin.Read(make([]byte, 1))
+		answered := make(chan struct{})
+		go func() {
+			_, _ = os.Stdin.Read(make([]byte, 1))
+			close(answered)
+		}()
+		select {
+		case <-answered:
+		case <-terminated.Done():
+			return nil // No session began, so no hook tells of its end.
+		}
 	}
 	if err := a.remember(); err != nil {
 		return err

@@ -253,6 +253,16 @@ func (w *restartWorld) until(what string, ready func() bool) {
 	}
 }
 
+// atSignIn waits for the member's agent to ask for its sign-in. It logs its
+// start before it looks whether it has to.
+func (w *restartWorld) atSignIn(name, pane string, starts int) {
+	w.t.Helper()
+	w.until(name+" at the sign-in", func() bool {
+		return len(w.starts()) == starts && strings.Contains(w.server.Run("capture-pane", "-p", "-t", pane), "Select login method:") &&
+			w.member(name).Pane == pane
+	})
+}
+
 func (w *restartWorld) mode(name string, on bool) {
 	w.t.Helper()
 	path := filepath.Join(w.dir, "mode", name)
@@ -305,6 +315,37 @@ func (w *restartWorld) restart(name string, options ...string) listedMember {
 	w.t.Helper()
 	w.run(0, append(append([]string{"restart"}, options...), "--", name)...)
 	return w.settled(name, "done", "failed")
+}
+
+// A driver that exits at launch can fail before the command returns or
+// afterwards. In either case the caller checks the final operation too.
+func (w *restartWorld) requestFailedLaunch(name, driver string, options ...string) {
+	w.t.Helper()
+	args := append(append([]string{"restart"}, options...), "--", name)
+	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.tmt, Args: args, Env: w.env, Dir: w.dir, Timeout: 20 * time.Second, MaxOut: 1 << 20})
+	requested := res.ExitCode == 0 && strings.Contains(string(res.Stdout), "Restart requested for "+name+"; follow it with: "+flavor.Binary+" ls -- "+name)
+	failed := res.ExitCode == 1 && strings.Contains(string(res.Stderr), "Restart of "+name+" failed. "+driver+" ended before it was ready")
+	if err != nil || !requested && !failed || strings.Contains(string(res.Stdout)+string(res.Stderr), "✓") {
+		w.t.Fatalf("%q exit %d (%v): %s%s", args, res.ExitCode, err, res.Stdout, res.Stderr)
+	}
+}
+
+// forget removes a conversation of Claude from the world's own folder.
+func (w *restartWorld) forget(session string) {
+	w.t.Helper()
+	if err := os.Remove(filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// turn has the member take one message and end its turn.
+func (w *restartWorld) turn(name, pane string) {
+	w.t.Helper()
+	w.say(pane, "hello")
+	w.until(name+" to end a turn", func() bool {
+		return slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool { return r.Pane == pane && r.Kind == "stop" }) &&
+			w.member(name).Session.Activity.State == "idle"
+	})
 }
 
 func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
@@ -540,11 +581,220 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("again %v, failure %+v, %d changes, ended %+v", again, failure, changes, w.ended())
 		}
 	})
+	// A new pane has its own environment, so the conversation of an ended member
+	// is looked for there, and the reason names a step that works.
+	run("a missing conversation needs an explicit fresh start", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		w.forget(session)
+		w.detached("restart", "worker")
+		member := w.settled("worker", "failed", "done")
+		if member.Operation.State != "failed" || !strings.Contains(member.Operation.Reason, "claude no longer has its conversation") || len(w.starts()) != 1 {
+			t.Fatalf("operation %+v, starts %+v\n%s", member.Operation, w.starts(), w.screens())
+		}
+		w.run(0, "restart", "--new", "--", "worker")
+		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.Resume.Session == "" || member.Resume.Session == session || len(w.starts()) != 2 {
+			t.Fatalf("fresh start %+v, launches %+v", member, w.starts())
+		}
+	})
+	// Claude saves nothing before the first turn: there is nothing to continue,
+	// and nothing to lose.
+	run("an agent before its first turn starts a new conversation", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		w.forget(session)
+		if text := w.run(0, "restart", "--effort", "high", "--", "worker"); !strings.Contains(text, "with a new conversation") {
+			t.Errorf("restart said %q", text)
+		}
+		member, starts := w.settled("worker", "done", "failed"), w.starts()
+		if member.Operation.State != "done" || member.Pane != pane || member.Resume.Session == session || len(starts) != 2 ||
+			starts[1].Resumed || starts[1].Prompt != "" || starts[1].Effort != "high" || slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool { return r.Kind == "prompt" }) {
+			t.Fatalf("member %+v operation %+v, log %+v", member, member.Operation, w.records())
+		}
+	})
+	run("a lost conversation is not left behind unasked", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		w.turn("worker", pane)
+		w.forget(session)
+		status, text := w.detached("restart", "--effort", "high", "--", "worker")
+		if member := w.member("worker"); status != 1 || !strings.Contains(text, "claude has no saved conversation of worker to continue. Nothing was stopped") ||
+			member.Operation != nil || member.RunningDriver != "claude" || len(w.ended()) != 0 {
+			t.Fatalf("restart %d: %s, member %+v, log %+v", status, text, member, w.records())
+		}
+		next := w.named(text)
+		if next != "restart --effort high --new -- worker" {
+			t.Fatalf("next step %q", next)
+		}
+		w.run(0, strings.Fields(next)...)
+		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.Pane != pane || member.Resume.Session == session {
+			t.Fatalf("fresh start %+v, operation %+v", member, member.Operation)
+		}
+	})
+	// The command knows another folder than the agent, whose own one counts.
+	run("a conversation in the agent's own folder is continued from anywhere", func(t *testing.T, w *restartWorld) {
+		pane := w.shell()
+		w.say(pane, "export CLAUDE_CONFIG_DIR="+filepath.Join(w.dir, "own"))
+		w.say(pane, w.tmt+" run --save worker claude")
+		w.until("worker idle", func() bool { return w.member("worker").Session.Activity.State == "idle" })
+		w.turn("worker", pane)
+		session := w.starts()[0].Session
+		if _, err := os.Stat(filepath.Join(w.dir, "own", "projects", "fake", session+".jsonl")); err != nil {
+			t.Fatal(err)
+		}
+		member, starts := w.restart("worker"), w.starts()
+		if member.Operation.State != "done" || member.Pane != pane || member.Resume.Session != session || len(starts) != 2 || !starts[1].Resumed {
+			t.Fatalf("member %+v operation %+v, starts %+v", member, member.Operation, starts)
+		}
+	})
+	// QA-164: an agent at its sign-in has told of no conversation and answers nothing.
+	for _, tool := range []string{"claude", "codex"} {
+		run(tool+" at its sign-in is replaced without a handoff", func(t *testing.T, w *restartWorld) {
+			pane := w.shell()
+			w.mode(tool+"-login", true)
+			w.say(pane, w.tmt+" run --save worker "+tool)
+			w.atSignIn("worker", pane, 1)
+			w.mode(tool+"-login", false)
+			if text := w.run(0, "restart", "--", "worker"); !strings.Contains(text, "with a new conversation") {
+				t.Errorf("restart said %q", text)
+			}
+			member := w.settled("worker", "done", "failed", "needs_you")
+			if starts := w.starts(); member.Operation.State != "done" || member.Pane != pane || len(starts) != 2 || starts[1].Prompt != "" {
+				t.Fatalf("operation %+v, starts %+v\n%s", member.Operation, starts, w.screens())
+			}
+		})
+	}
+	// The old agent has nothing to add, but what the member has goes on.
+	run("a sign-in after a switch still starts from what the member has", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("codex-login", true)
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		w.say(pane, w.tmt+" resume --driver codex worker")
+		w.atSignIn("worker", pane, 2)
+		w.mode("codex-login", false)
+		member := w.restart("worker")
+		if starts := w.starts(); member.Operation.State != "done" || member.Pane != pane || member.RunningDriver != "codex" ||
+			len(starts) != 3 || !strings.Contains(starts[2].Prompt, "Continue identity worker") {
+			t.Fatalf("operation %+v, starts %+v\n%s", member.Operation, starts, w.screens())
+		}
+	})
+	run("a sign-in of a member with notes starts from them", func(t *testing.T, w *restartWorld) {
+		pane := w.shell()
+		w.mode("claude-login", true)
+		w.say(pane, w.tmt+" run --save worker claude")
+		w.atSignIn("worker", pane, 1)
+		notes := strings.TrimSpace(w.run(0, "notes", "path", "--identity", "worker"))
+		if err := os.MkdirAll(filepath.Dir(notes), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(notes, []byte("next: the board"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w.mode("claude-login", false)
+		member := w.restart("worker")
+		if starts := w.starts(); member.Operation.State != "done" || len(starts) != 2 || !strings.Contains(starts[1].Prompt, "Continue identity worker") {
+			t.Fatalf("operation %+v, starts %+v\n%s", member.Operation, starts, w.screens())
+		}
+	})
+	run("a sign-in that finishes just before the stop keeps its agent", func(t *testing.T, w *restartWorld) {
+		pane := w.shell()
+		w.mode("claude-login", true)
+		w.say(pane, w.tmt+" run --save worker claude")
+		w.atSignIn("worker", pane, 1)
+		w.beforeStop(`UPDATE identity_session_preferences SET remembered_harness = 'claude', runtime_mode = 'default',
+			provider_session_id = 'ed3e0815-19b0-468f-897d-c4217150d2df'`)
+		var agent core.ProcessIncarnation
+		if err := w.database().QueryRowContext(w.ctx, "SELECT runtime_pid, runtime_start_identity FROM bindings").Scan(&agent.PID, &agent.StartIdentity); err != nil {
+			t.Fatal(err)
+		}
+		status, text := w.detached("restart", "worker")
+		if member := w.settled("worker", "done", "failed"); status != 1 || !strings.Contains(text, "nothing was stopped") ||
+			member.Operation.State != "failed" || !processAlive(w.ctx, &agent) || len(w.starts()) != 1 {
+			t.Fatalf("restart %d: %s, member %+v, operation %+v", status, text, member, member.Operation)
+		}
+		// Its cleanup types into the agent, which reads once at the sign-in.
+		w.mode("claude-login", false)
+	})
+	run("a first turn that begins just before the stop keeps its agent", func(t *testing.T, w *restartWorld) {
+		w.start("worker", "claude")
+		w.forget(w.starts()[0].Session)
+		w.beforeStop(`UPDATE identity_session_preferences SET driver_state = json_set(driver_state, '$.activity.state', 'working')`)
+		status, text := w.detached("restart", "worker")
+		if member := w.settled("worker", "done", "failed"); status != 1 || !strings.Contains(text, "worker has begun its first turn since this restart was asked for. Nothing was stopped") ||
+			member.Operation.State != "failed" || member.RunningDriver != "claude" || len(w.ended()) != 0 || len(w.starts()) != 1 {
+			t.Fatalf("restart %d: %s, member %+v, operation %+v", status, text, member, member.Operation)
+		}
+		// Its conversation has begun, so the next step does not leave it.
+		if next := w.named(text); next != "restart -- worker" {
+			t.Errorf("next step %q", next)
+		}
+	})
+	for _, asked := range []string{"", "--new"} {
+		run(strings.TrimSpace("a first turn before a restart when idle ends first "+asked), func(t *testing.T, w *restartWorld) {
+			w.start("one", "claude")
+			pane := w.start("two", "claude")
+			session := w.starts()[1].Session
+			file := filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")
+			w.forget(session)
+			w.mode("claude-slow", true)
+			w.run(0, "restart", "--driver", "codex", "--", "one")
+			w.settled("one", "handoff")
+			w.run(0, strings.Fields("restart --when-idle "+asked+" -- two")...)
+			w.settled("two", "queued")
+			w.mode("claude-work", true)
+			w.say(pane, "work")
+			w.until("two working", func() bool { return w.member("two").Session.Activity.State == "working" })
+			// Claude writes its file in the first turn.
+			if err := os.WriteFile(file, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			w.mode("claude-slow", false)
+			w.settled("one", "done")
+			if member := w.settled("two", "waiting", "done", "failed"); member.Operation.State != "waiting" || len(w.starts()) != 3 {
+				t.Fatalf("operation %+v, starts %+v", member.Operation, w.starts())
+			}
+			w.mode("claude-work", false)
+			member, starts := w.settled("two", "done", "failed"), w.starts()
+			last := starts[len(starts)-1]
+			if member.Operation.State != "done" || member.Pane != pane || len(starts) != 4 || last.Resumed == (asked != "") ||
+				(last.Session == session) == (asked != "") || strings.Contains(last.Prompt, "Continue identity two") != (asked != "") {
+				t.Fatalf("operation %+v, starts %+v", member.Operation, starts)
+			}
+		})
+	}
+	run("a first turn just before the stop has a restart when idle wait", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		w.forget(session)
+		w.beforeStop(`UPDATE identity_session_preferences SET driver_state = json_set(driver_state, '$.activity.state', 'working')`)
+		w.run(0, "restart", "--when-idle", "--", "worker")
+		if member := w.settled("worker", "waiting", "done", "failed"); member.Operation.State != "waiting" || len(w.ended()) != 0 {
+			t.Fatalf("operation %+v", member.Operation)
+		}
+		database := w.database()
+		for _, change := range []string{"DROP TRIGGER before_stop_INSERT", "DROP TRIGGER before_stop_UPDATE"} {
+			if _, err := database.ExecContext(w.ctx, change); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		w.turn("worker", pane)
+		member, starts := w.settled("worker", "done", "failed"), w.starts()
+		if member.Operation.State != "done" || len(starts) != 2 || !starts[1].Resumed || starts[1].Session != session {
+			t.Fatalf("operation %+v, starts %+v", member.Operation, starts)
+		}
+	})
 	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
 		claude := w.starts()[0].Session
 		w.mode("codex-die", true)
-		member := w.restart("worker", "--driver", "codex")
+		w.requestFailedLaunch("worker", "codex", "--driver", "codex")
+		member := w.settled("worker", "failed")
 		if member.Operation.State != "failed" || !strings.HasPrefix(member.Operation.Reason, "codex ended before it was ready (exit status 1).") {
 			t.Fatalf("operation %+v", member.Operation)
 		}
@@ -613,9 +863,10 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		w.start("three", "codex")
 		w.mode("claude-die", true)
 		replaced := w.replacedAtOnce()
-		for _, name := range []string{"one", "two", "three"} {
-			w.run(0, "restart", "--effort", "high", "--", name)
+		for _, name := range []string{"one", "two"} {
+			w.requestFailedLaunch(name, "claude", "--effort", "high")
 		}
+		w.run(0, "restart", "--effort", "high", "--", "three")
 		for name, want := range map[string]string{"one": "failed", "two": "failed", "three": "done"} {
 			if member := w.settled(name, "done", "failed"); member.Operation.State != want {
 				t.Errorf("%s: %+v", name, member.Operation)

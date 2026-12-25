@@ -724,8 +724,9 @@ time of the yes. An agent, a script and `--json` are refused, with `TERMINAL_BUS
 a silent supervisor, `TERMINAL_SILENT`, and with the command for the person; no option
 says yes for them. When it cannot be read what runs there, everybody gets
 `TERMINAL_UNREADABLE` and nothing ends. A suspended agent gets TERM, then goes on, and
-gets TERM once more when it still runs after 1 s. A restart that fails within about 2 s
-answers `RESTART_FAILED` with the reason; later progress is the member's `operation`.
+gets TERM once more when it still runs after 1 s. The
+[restart command](identity-status-v1.md#member-operation) answers a failure that it sees
+before it returns; later progress is the member's `operation`.
 
 ### Relaunch after the terminal is gone
 

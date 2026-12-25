@@ -135,10 +135,13 @@ session starts, so a failed start keeps it for `resume`. `--new` cannot be
 combined with `--retry`, `--move`, `--show` or `--forget*`. With `--driver` it starts that
 driver's new session even when one is remembered.
 
-To restart a member where it is, from anywhere, run `tmt restart <name>`. It returns at
-once; `tmt ls --json` shows the progress as `operation`. The same tool continues its
-conversation: TMT stops the old agent with one TERM and its launcher starts the next one
-in the same pane, folder and environment. `--model` and `--effort` change the setting and
+To restart a member where it is, from anywhere, run `tmt restart <name>`. It returns
+within a few seconds; "Restart requested" is no success yet, and `tmt ls --json` shows
+the progress as `operation`. A conversation that the tool no longer has refuses before anything
+stops and names `--new`; ask the user before you use it. An agent that had no turn yet
+gets a new conversation, and the answer says so. The same
+tool continues its conversation: TMT stops the old agent with one TERM and its launcher
+starts the next one in the same pane, folder and environment. `--model` and `--effort` change the setting and
 keep it for later resumes. `--driver codex` changes the tool: it continues that tool's own
 remembered conversation, else starts from the notes, after one handoff request to the old
 agent. `--new` starts a new conversation from the notes, and combines with `--driver`.

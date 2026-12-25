@@ -194,8 +194,16 @@ every stop, handoff and launch makes its own checks.
 
 `tmt restart <identity> [--driver <driver>] [--model <model>] [--effort <effort>] [--new]
 [--when-idle] [--json]` records a restart and answers `{"identity": {"id", "name"},
-"operation"}`, the operation as recorded, once the old agent has gone or after about 2 s. A
-restart that fails within that time answers `RESTART_FAILED` with the reason. What
+"operation"}`, the operation as recorded. What is known to fail refuses before anything is
+recorded or stopped: a conversation that its provider does not have, or whose file TMT may
+not read (`RESUME_UNAVAILABLE`, `error.reason` `session_missing` or `session_unreadable`),
+and an agent without a conversation that TMT's launcher cannot prove (`RESTART_FAILED`).
+For a missing one it offers `restart --new`. A new conversation starts by itself only when
+[the old agent surely had no turn](driver-protocol-v1.md#restart-in-place), and the answer
+then says `with a new conversation`. The command then looks until the old agent has gone, for about 2 s at most. When the
+restart has failed by then, it exits 1 with `RESTART_FAILED` and the reason, also when the
+old agent has gone. Otherwise it says `Restart requested`, not that the restart worked: the
+rest is the member's `operation`, which `tmt ls -- <identity>` shows. What
 runs in a built-in terminal's shell is [asked about first](extension-api.md#reset-a-terminal). With `--when-idle` a member is never replaced
 inside a turn: one that starts a turn while it is `queued` goes back to `waiting`. `--cancel` removes one that is `waiting`; any other
 state refuses with `OPERATION_NOT_WAITING`. A second restart of a member that is already

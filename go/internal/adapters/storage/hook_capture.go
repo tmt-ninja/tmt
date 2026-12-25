@@ -35,6 +35,17 @@ func writeHookReceipt(r records, receipt core.HookCaptureReceipt) error {
 	return err
 }
 
+// MayHaveEndedTurn reads the receipt that every captured turn end leaves in the
+// transaction that records the agent idle.
+func (r bindingRows) MayHaveEndedTurn(id core.IdentityID, sinceMs, nowMs uint64) (bool, error) {
+	if nowMs >= sinceMs+hookRetentionMs {
+		return true, nil // Its receipt may have been pruned.
+	}
+	var ended bool
+	err := r.one("SELECT EXISTS(SELECT 1 FROM hook_capture_receipts WHERE committed_ms>=? AND identity_id=?)", sinceMs, id).Scan(&ended)
+	return ended, err
+}
+
 // RecordUnpublishedCapture matches native CapturePublication::record_failure.
 // A receipt consumes the failed event even if its failure entry cannot be
 // attributed. An existing receipt wins inside the same writer.

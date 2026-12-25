@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -42,9 +43,7 @@ func TestATerminalThatCannotBeReadIsNotFree(t *testing.T) {
 	}
 }
 
-// A new agent that fails at once is the operation's to tell; the command fails
-// only for an old agent that stays.
-func TestOnlyAnOldAgentThatStaysRefusesARestart(t *testing.T) {
+func TestRestartReportsAKnownFailureEvenAfterTheOldAgentEnds(t *testing.T) {
 	store, err := storage.Open(t.Context(), storagetest.Seed(t, filepath.Join(t.TempDir(), "state")))
 	if err != nil {
 		t.Fatal(err)
@@ -72,10 +71,131 @@ func TestOnlyAnOldAgentThatStaysRefusesARestart(t *testing.T) {
 		name string
 		old  *core.ProcessIncarnation
 		want string
-	}{{"stays", stays, "It failed."}, {"gone", gone, ""}, {"none", nil, ""}} {
+	}{{"stays", stays, "It failed."}, {"gone", gone, "It failed."}, {"none", nil, "It failed."}} {
 		operation.Runtime = tc.old
-		if got := app.refusedRestart(t.Context(), id, operation); got != tc.want {
+		got := ""
+		if failed := app.refusedRestart(t.Context(), id, operation); failed != nil {
+			got = failed.Reason
+		}
+		if got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
+	operation.ID = "another"
+	if got := app.refusedRestart(t.Context(), id, operation); got != nil {
+		t.Fatalf("borrowed another restart's failure: %+v", got)
+	}
+}
+
+// A listing reads the record first and looks for its worker later.
+func TestAWorkerThatFinishedSinceTheReadIsNoInterruption(t *testing.T) {
+	store, err := storage.Open(t.Context(), storagetest.Seed(t, filepath.Join(t.TempDir(), "state")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	identity := core.Identity{ID: "60000000-0000-4000-8000-000000000010", Name: "worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
+	operation := core.MemberOperation{ID: "d092a9fe-c775-455d-9217-135450d5061a", Kind: core.MemberRestart, State: core.OperationStarting,
+		Driver: core.DriverClaude, From: core.DriverClaude, RequestedAtMs: 1789000000000, SinceMs: 1789000000000,
+		Worker: &core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: "ps-v1:Sat Jan 01 00:00:00 2000"}}
+	read := operation
+	record := func(insert bool) {
+		t.Helper()
+		if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+			if insert {
+				if err := tx.Identities().Insert(identity, 1000); err != nil {
+					return err
+				}
+			}
+			return writeOperation(tx, identity.ID, &operation)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(true)
+	view := restartView{identity: identity, operation: &read}
+	if got := settledOperation(t.Context(), store, view); got.State != core.OperationFailed || got.Reason != "The restart was interrupted." {
+		t.Fatalf("a worker that left its work: %+v", got)
+	}
+	operation.State = core.OperationDone
+	record(false)
+	if got := settledOperation(t.Context(), store, view); got.State != core.OperationDone || got.Reason != "" {
+		t.Fatalf("a worker that finished: %+v", got)
+	}
+}
+
+func TestRestartRequestDoesNotClaimCompletion(t *testing.T) {
+	for _, state := range []core.MemberOperationState{core.OperationQueued, core.OperationWaiting} {
+		report := restartReport{Identity: stopIdentity{Name: "Test Worker"}, Operation: &memberOperationDocument{State: state}}
+		var out strings.Builder
+		if err := report.Human(&out); err != nil {
+			t.Fatal(err)
+		}
+		line := out.String()
+		if !strings.HasPrefix(line, "Restart requested for Test Worker") || !strings.Contains(line, "follow it with: "+flavor.Binary+" ls -- 'Test Worker'") ||
+			strings.Contains(line, "--cancel") != (state == core.OperationWaiting) {
+			t.Fatal(line)
+		}
+	}
+}
+
+func TestRestartRefusesAnUnverifiedFirstLaunch(t *testing.T) {
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	observer := runtime.Observer{Process: process.Runner{}}
+	b := &core.Binding{IdentityID: "60000000-0000-4000-8000-000000000010", Server: core.ServerEvidence{Host: "pty"}}
+	b.Session.Runtime = proofProgram(t, observer)
+	b.Session.LaunchOwner = proofProcess(t, observer, os.Getpid())
+	view := restartView{identity: core.Identity{ID: b.IdentityID, Name: "worker"}, binding: b}
+	op := core.MemberOperation{Kind: core.MemberRestart, Runtime: b.Session.Runtime, Fresh: true}
+	app := application{store: store}
+	// A live launcher and child alone do not prove the binding.
+	f := app.checkRestartSource(t.Context(), root, view, &op)
+	if f == nil || f.Code != "RESTART_FAILED" || !strings.Contains(f.Suggestion, flavor.Binary+" restart --new -- worker") {
+		t.Fatalf("unverified program: %+v", f)
+	}
+	op.Runtime = b.Session.LaunchOwner
+	if f := app.checkRestartSource(t.Context(), root, view, &op); f == nil || f.Code != "IDENTITY_CONFLICT" {
+		t.Fatalf("different program: %+v", f)
+	}
+}
+
+func TestRestartChecksAnEndedConversationBeforeQueueing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "projects", "test"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app := systemApplication()
+	app.caller.lookup = func(key string) (string, bool) { return dir, key == "CLAUDE_CONFIG_DIR" }
+	id := core.Identity{Name: "Test Worker"}
+	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
+	// Its terminal is gone, so this command's own folder decides.
+	view := restartView{identity: id, binding: &core.Binding{Server: core.ServerEvidence{Host: "pty", PID: uint64(os.Getpid()), StartTime: "ps-v1:Sat Jan 01 00:00:00 2000"}}, resume: core.ResumeSnapshot{Identity: id, Selected: &core.ResumeSession{Driver: core.DriverClaude, ProviderSession: session}}}
+	op := core.MemberOperation{Kind: core.MemberRestart, From: core.DriverClaude, Driver: core.DriverClaude}
+	check := func(missing bool) {
+		t.Helper()
+		f := app.checkRestartSource(t.Context(), home.Root{Dir: dir}, view, &op)
+		if !missing {
+			if f != nil {
+				t.Fatal(f)
+			}
+		} else if f == nil || f.Status != 1 || f.Reason != "session_missing" || !strings.Contains(f.Suggestion, flavor.Binary+" restart --new -- 'Test Worker'") {
+			t.Fatalf("missing conversation: %+v", f)
+		}
+	}
+	check(true)
+	op.Fresh = true
+	check(false)
+	op.Fresh = false
+	view.resume.ReplayPreset = &core.ResumeLaunchPreset{Executable: "/test/wrapper"}
+	check(false)
+	view.resume.ReplayPreset = nil
+	if err := os.WriteFile(filepath.Join(dir, "projects", "test", session+".jsonl"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }

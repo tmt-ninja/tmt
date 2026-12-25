@@ -1043,7 +1043,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if withSupport {
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
 		}
-		row.operation = settledOperation(ctx, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
+		row.operation = settledOperation(ctx, b.store, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
 			display: entry.display, operation: entry.operation})
 		rows = append(rows, row)
 	}

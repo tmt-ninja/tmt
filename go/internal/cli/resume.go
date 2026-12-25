@@ -790,13 +790,9 @@ func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnap
 	if retry || session == nil {
 		return nil
 	}
-	if preset := snapshot.ReplayPreset; preset != nil && filepath.Base(preset.Executable) != string(session.Driver) {
-		// A wrapper can keep its transcript outside the provider's usual tree.
-		return nil
-	}
 	name, driver := snapshot.Identity.Name, session.Driver
 	var failure *output.Failure
-	switch runtime.ProbeSessionPresence(ctx, driver, session.ProviderSession, lookup) {
+	switch selectedSessionPresence(ctx, snapshot, lookup) {
 	case runtime.SessionMissing:
 		where := ""
 		if variable := runtime.SessionRootVariable(driver); variable != "" && snapshot.Profile() == "" {
@@ -813,6 +809,16 @@ func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnap
 		failure.Reason = "session_unreadable"
 	}
 	return failure
+}
+
+// selectedSessionPresence is whether the provider still has the selected session.
+func selectedSessionPresence(ctx context.Context, snapshot *core.ResumeSnapshot, lookup func(string) (string, bool)) runtime.SessionPresence {
+	session := snapshot.Selected
+	if preset := snapshot.ReplayPreset; preset != nil && filepath.Base(preset.Executable) != string(session.Driver) {
+		// A wrapper can keep its transcript outside the provider's usual tree.
+		return runtime.SessionUnknown
+	}
+	return runtime.ProbeSessionPresence(ctx, session.Driver, session.ProviderSession, lookup)
 }
 
 // prepareExactResume resumes the selected session. Native run.rs applies

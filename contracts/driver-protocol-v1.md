@@ -955,8 +955,23 @@ member's own terminal, a host with a launch template opens a pane, and any other
 fails with the command to run. An agent that the TERM did not end within the stop's 10 seconds
 has 20 more: when it ends in them the restart goes on, else it fails and names the command
 that brings the member back later. Model or effort given to a restart is kept in the
-session's launch preset; `tmt resume --model` stays one-off. A restart skips
-the transcript check, because a conversation without a turn has no transcript yet.
+session's launch preset; `tmt resume --model` stays one-off. A restart that
+continues a conversation makes the transcript check before it is recorded and again before
+the stop, so a conversation that cannot be continued refuses while the old agent still
+runs; the start itself then skips the check. The check uses the provider folder of the place
+where the next agent starts: the running agent's own environment, or that of the built-in
+terminal when the agent has ended. An ended member that gets a new pane is checked by the
+resume in that pane. When TMT cannot read the environment, a missing file proves nothing and
+the restart goes on.
+
+A running agent that has told of no conversation, as at a sign-in, is replaced by a new
+conversation and not asked for a handoff. So is a Claude agent whose conversation has no file because
+it surely had no turn: its record is still the one of its start, and no turn end was
+captured since. Either one that begins a turn before the stop is kept, and the restart fails. With
+`--when-idle` the restart goes back to `waiting` and continues that conversation when the
+turn has ended, unless `--new` was asked for.
+The new agent still gets the fallback handoff text when the member has notes, open requests
+or a conversation of another tool. A member with none of these starts without a message.
 
 #### `usage`
 

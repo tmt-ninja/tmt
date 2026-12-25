@@ -34,6 +34,9 @@ type BindingRepo interface {
 
 	// ReadResume captures saved coordinates for the exact active UUID.
 	ReadResume(core.IdentityID) (*core.ResumeSnapshot, error)
+	// MayHaveEndedTurn reports whether an agent of the identity ended a turn
+	// from sinceMs on, or did so too long ago for Core to have kept it.
+	MayHaveEndedTurn(id core.IdentityID, sinceMs, nowMs uint64) (bool, error)
 	// ReadBoundResumeBySession returns the sole current bound session in this read snapshot.
 	ReadBoundResumeBySession(driver core.DriverName, session string) (*core.ResumeSnapshot, error)
 	// ReadResumeDriver projects the explicit driver choice without selecting it.
