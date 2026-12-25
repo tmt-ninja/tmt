@@ -133,8 +133,11 @@ for (const width of [1586, 390])
             });
           await card.getByRole('button', { name: /^Send answer/ }).click();
           await expect(card.locator('.question-line')).toHaveAttribute('aria-expanded', 'false');
+          // The card folds at Send; the answer is stored after its copy on the device is.
+          await expect
+            .poll(async () => (await run(page, 'discussionProof')).length, 'the stored answer')
+            .toBe(1);
           const threads = await run(page, 'discussionProof');
-          expect(threads).toHaveLength(1);
           expect(threads[0].comments[0].body).toBe(
             `Answer to “Which heading should we use?”: ${kind === 'single' ? 'Change it' : 'Keep it; Change it'}\nPage: Live shared page\n@Agent 1`,
           );
