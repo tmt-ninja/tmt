@@ -212,11 +212,16 @@ type convSession struct {
 	rendered      *renderedTranscript
 	// stale: content changed after rendered was built; pointer events keep
 	// the last painted frame until the next prepare (#4344).
-	stale    bool
-	follow   bool
-	seen     map[string]bool
-	viewport transcriptViewport
-	change   convChange
+	stale  bool
+	follow bool
+	// unfiltered is the place from before the filter was last pressed, until
+	// the reader moves; carried is the place from before a reload, until the
+	// message is here.
+	unfiltered *chatPlace
+	carried    *carriedPlace
+	seen       map[string]bool
+	viewport   transcriptViewport
+	change     convChange
 	// outgoing are this session's sends; beforeSend the question before the
 	// first, tail a question that arrived after them.
 	outgoing       []*outgoingEntry
@@ -258,6 +263,7 @@ func sameReplySource(old, new convReply) bool {
 // left the bottom (#5920).
 func (s *convSession) setFollow(follow bool) {
 	s.follow = follow
+	s.unfiltered, s.carried = nil, nil // the reader went somewhere else
 	if follow {
 		s.seen, s.keptAnchor = nil, nil
 	} else if s.seen == nil && s.rendered != nil {
@@ -512,8 +518,8 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	a.clock.changesAt(transcript.deadline)
 	transcript.indexWindow(s.seen)
 	transcript.width, transcript.look, transcript.glyphs, transcript.identities, transcript.work = width, look, glyphs, inventory, work
-	if filtered {
-		s.viewport.nearest(transcript)
+	if filtered && !s.follow {
+		s.viewport.throughFilter(transcript, &s.unfiltered)
 	}
 	if !s.follow || !s.unanswered() {
 		s.viewport.keepPlace(s.rendered, transcript)
@@ -716,6 +722,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	if body.IsEmpty() {
 		return
 	}
+	session.seekCarried(a)
 	if session.follow {
 		a.scrolls[PaneReplies] = len(lines)
 	} else if switched || session.viewport.rendered != session.rendered {

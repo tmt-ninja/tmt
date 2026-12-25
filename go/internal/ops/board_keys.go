@@ -635,6 +635,9 @@ func (a *boardApp) workspaceAction(name string) {
 	case "Last":
 		a.workspaceSelect(len(a.rows()) - 1)
 	case "PageUp", "PageDown":
+		if a.pageChat(name == "PageUp") {
+			return
+		}
 		step := a.pageLines(PaneRows)
 		if name == "PageUp" {
 			step = -step

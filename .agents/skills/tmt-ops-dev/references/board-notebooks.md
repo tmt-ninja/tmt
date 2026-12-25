@@ -183,6 +183,12 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
 - What the board knows from before the loaded page waits for the older page that has its place.
   Messages that still wait for delivery and open questions stay in view. An older page never moves the
   text in view, except after Home, which goes on to the top of that page.
+- The place of a reader is a message and the rows from it (`board_chat_place.go`). It holds through the
+  filter, on and off, and over a reload, which reads older pages up to a limit to find it.
+- Names in a header keep their letters; the time gives way first. A state line that only explains drops
+  its reason when it does not fit; one that can name a next step wraps. No row starts with a closing
+  mark. A lone CR in a message breaks the drawn row,
+  while the stored text keeps its bytes.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
 conversation stream and canonical response bodies together. `conversation::committed`

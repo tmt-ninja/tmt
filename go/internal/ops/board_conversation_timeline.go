@@ -109,6 +109,15 @@ func (p *convPaint) caption(text string) {
 	}
 }
 
+// state is what became of a message; in a narrow chat without the reason when
+// that only explains.
+func (p *convPaint) state(feedback deliveryFeedback) {
+	line := tui.StyledLine(feedbackLabel(feedback, p.glyphs), p.look.role(clistyle.RoleMuted))
+	for _, row := range stateRows(line, feedback.explains, max(p.width-bodyIndent, 1)) {
+		p.line(exchangeBody(row, p.look), nil, "")
+	}
+}
+
 func (p *convPaint) notice(text string) {
 	for _, line := range wrapStyled(tui.StyledLine(text, p.look.role(clistyle.RoleMuted)), max(p.width-1, 1)) {
 		line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
@@ -225,9 +234,9 @@ func (p *convPaint) fenceStrip(fence mdFence, rows int, reference string) {
 	}
 }
 
-// body paints a message with the shared gutter; it returns its rows.
 // body is a message body from source; author, when known, is whom a quote
-// of its rows credits.
+// of its rows credits. A pasted message keeps the CR that its terminal sent
+// for a line break, and is drawn and copied with its lines.
 func (p *convPaint) body(text string, muted bool, author string, source noteSource) (int, int) {
 	// Cache only the current transcript. Geometry, links, authors and copy
 	// offsets are rebuilt per occurrence, even for duplicate message bodies.
@@ -235,7 +244,7 @@ func (p *convPaint) body(text string, muted bool, author string, source noteSour
 	if mapped == nil {
 		mapped = p.previous[text]
 		if mapped == nil {
-			body := renderConversation(text, max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
+			body := renderConversation(lineBreaks(text), max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
 			mapped = &body
 		}
 		if p.bodiesByText == nil {
@@ -244,7 +253,7 @@ func (p *convPaint) body(text string, muted bool, author string, source noteSour
 		p.bodiesByText[text] = mapped
 	}
 	message := len(p.copy.messages)
-	p.copy.messages = append(p.copy.messages, sanitize(text))
+	p.copy.messages = append(p.copy.messages, sanitize(lineBreaks(text)))
 	codes := mapped.codeOrigins
 	start := len(p.lines)
 	base := p.nextLink
@@ -634,7 +643,8 @@ func (s *convSession) timelineStatus(paint *convPaint, entry *outgoingEntry) {
 		return
 	}
 	start := len(paint.lines)
-	for _, line := range wrapStyled(feedbackContent(entry.status(), paint.look, paint.glyphs), max(paint.width-bodyIndent, 1)) {
+	status := entry.status()
+	for _, line := range stateRows(feedbackContent(status, paint.look, paint.glyphs), status.explains, max(paint.width-bodyIndent, 1)) {
 		paint.line(feedbackLineIndent(line), nil, "")
 	}
 	if len(paint.lines) == start {
@@ -854,7 +864,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				if at := slices.IndexFunc(s.sent, func(send restoredSend) bool { return send.request == last }); at >= 0 {
 					if label := s.sent[at].messageState; label != nil {
-						paint.caption(feedbackLabel(*label, paint.glyphs))
+						paint.state(*label)
 					}
 					if capture := s.sent[at].capture; capture != nil && capture.state == captureNoAnswer {
 						paint.caption("No turn output was captured for this message.")
@@ -1448,9 +1458,9 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 			paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
 		}
 		if send.messageState != nil {
-			paint.caption(feedbackLabel(*send.messageState, paint.glyphs))
+			paint.state(*send.messageState)
 		} else if send.capture != nil {
-			paint.caption(feedbackLabel(send.capture.deliveryFallback(), paint.glyphs))
+			paint.state(send.capture.deliveryFallback())
 		}
 		if send.capture != nil && send.capture.state == captureNoAnswer {
 			paint.caption("No turn output was captured for this message.")
@@ -1482,7 +1492,7 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 		if message.truncated {
 			paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
 		}
-		paint.caption(feedbackLabel(*message.messageState, paint.glyphs))
+		paint.state(*message.messageState)
 	case legacyLocal:
 		s.timelineLocal(paint, event.local)
 	case legacyTerminalSend:

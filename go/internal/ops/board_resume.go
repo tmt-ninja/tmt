@@ -38,6 +38,10 @@ type boardResume struct {
 	// terminalSettings are the terminal's modes from before the board.
 	terminalSettings string
 	typing           *carriedTyping
+	// chats are the places in the chats that the person read further up;
+	// onlyUs is the filter, which decides the rows around them.
+	chats  []savedPlace
+	onlyUs bool
 }
 
 func resumePath(directory string, pid int) string {
@@ -67,7 +71,8 @@ func (r *boardResume) write(directory string, pid int, nowMS uint64) error {
 	document := Obj("version", uint64(resumeVersion), "pid", uint64(pid), "writtenAtMs", nowMS, "tab", r.tab, "view", r.layer,
 		"controls", controls, "shell", shell, "squadsExpanded", stringsJSON(r.squadsExpanded), "poolExpanded", r.poolExpanded,
 		"scope", stringsJSON(r.visibility.Scope), "revealHidden", r.visibility.RevealHidden, "selected", selected,
-		"focus", uint64(r.focus), "follow", r.follow, "scrolls", scrolls, "expanded", []any{}, "search", r.search, "drafts", draftsJSON(r.drafts), "terminalSettings", r.terminalSettings, "typing", typing)
+		"focus", uint64(r.focus), "follow", r.follow, "scrolls", scrolls, "expanded", []any{}, "search", r.search, "drafts", draftsJSON(r.drafts), "terminalSettings", r.terminalSettings, "typing", typing,
+		"onlyUs", r.onlyUs, "chatPlaces", placesJSON(r.chats))
 	raw := []byte(Encode(document))
 	if len(raw) > resumeMaxBytes {
 		return errors.New("The board's state is too large to carry.")
@@ -203,6 +208,12 @@ func decodeResume(document any, pid int, nowMS uint64) *boardResume {
 		return nil
 	}
 	resume.terminalSettings, _ = Str(object.Get("terminalSettings"))
+	resume.onlyUs, _ = Bool(object.Get("onlyUs"))
+	if object.Has("chatPlaces") {
+		if resume.chats, ok = decodePlaces(object.Get("chatPlaces")); !ok {
+			return nil
+		}
+	}
 	if value := object.Get("typing"); value != nil {
 		in := carriedFields{value: value}
 		resume.typing = &carriedTyping{framed: in.flag("framed"), terminal: in.text("terminal")}
@@ -276,7 +287,7 @@ func (a *boardApp) resume(ratios map[string]uint16, ratioOrder []string, layer s
 	return &boardResume{tab: boardAllTab, layer: layer, controls: a.controlsNow(ratios, ratioOrder), shell: a.tab,
 		squadsExpanded: expanded, poolExpanded: a.workspace.PoolExpanded,
 		visibility: OpsVisibility{Scope: append([]string(nil), a.workspace.Visibility.Scope...), RevealHidden: a.workspace.Visibility.RevealHidden},
-		selected:   selected, focus: a.focus, follow: a.follow, scrolls: a.scrollList(), drafts: a.composer.drafts, typing: typing}
+		selected:   selected, focus: a.focus, follow: a.follow, scrolls: a.scrollList(), drafts: a.composer.drafts, typing: typing, chats: a.conversation.places(), onlyUs: a.onlyUs}
 }
 
 // restorePending puts a carried state back once the home view exists.
@@ -300,6 +311,8 @@ func (a *boardApp) restorePending() {
 		a.scrolls[each.pane] = each.offset
 	}
 	a.follow = r.follow
+	a.onlyUs = r.onlyUs
+	a.conversation.restorePlaces(r.chats)
 	if len(r.drafts) > 0 {
 		a.composer.drafts = r.drafts
 	}

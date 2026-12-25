@@ -194,6 +194,9 @@ func (a *boardApp) talkKey(key tui.KeyEvent) {
 		return
 	case key.Code.Kind == tui.KeyTab:
 		return
+	case (key.Code.Kind == tui.KeyPageUp || key.Code.Kind == tui.KeyPageDown) && input.draftKey != nil:
+		a.pageChat(key.Code.Kind == tui.KeyPageUp)
+		return
 	case key.Code.Kind == tui.KeyEnter && (key.Modifiers.Contains(tui.KeyModShift) || key.Modifiers.Contains(tui.KeyModAlt)),
 		control && key.Code.Kind == tui.KeyChar && (key.Code.Char == 'j' || key.Code.Char == 'n'):
 		input.text.Insert("\n", messageLimit)
