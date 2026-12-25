@@ -15,6 +15,11 @@
 // "itself" or "group" to stop the process or its group; without it, see suspend.
 // The file $HOME/slowend says how long it needs to end, for example 2s;
 // with "hold" it ends when $HOME/letend exists, or after 30 s.
+// The file $HOME/steps says how many steps each turn of Claude has; its transcript tells them.
+// Esc ends such a turn as Claude does: a line in the transcript, and no Stop hook.
+// With the file $HOME/quiet it ends a turn without words when the text has the word in that file.
+// With the file $HOME/pastemarks it reports a pasted text of several lines as Claude Code does 2.1.358:
+// between marks of its own. The record in turns.jsonl stays as it was pasted.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
 
@@ -31,6 +36,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -41,6 +47,7 @@ type agent struct {
 	name, home, session, transcript, cwd, fault string
 	provider                                    bool
 	turn                                        int
+	escape                                      atomic.Bool
 }
 
 // Claude names the folder of a project by its path, with a dash for all but letters and digits.
@@ -188,6 +195,10 @@ func main() {
 		n, err := os.Stdin.Read(buffer)
 		if n > 0 {
 			input.Write(buffer[:n])
+			if n == 1 && buffer[0] == 0x1b && !paste {
+				a.escape.Store(true)
+				continue
+			}
 		}
 		if err != nil {
 			leave(0)
@@ -275,7 +286,7 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 			a.record("turns.jsonl", map[string]any{"at": time.Now().UnixMilli(), "session": a.session, "pid": os.Getpid(), "text": text})
 		}
 		a.record("turns.jsonl", map[string]any{"at": time.Now().UnixMilli(), "session": a.session, "pid": os.Getpid(), "text": text})
-		a.hook("UserPromptSubmit", map[string]any{"turn_id": id, "prompt": text})
+		a.hook("UserPromptSubmit", map[string]any{"turn_id": id, "prompt": a.reported(text)})
 		if seconds, ok := strings.CutPrefix(text, "/busy "); ok {
 			n, _ := strconv.Atoi(seconds)
 			say("BUSY %d", n)
@@ -286,9 +297,61 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 			a.hook("UserPromptSubmit", map[string]any{"turn_id": id, "prompt": "<task-notification>\n<status>completed</status>\n</task-notification>"})
 			time.Sleep(500 * time.Millisecond)
 		}
+		if !a.steps(text) {
+			say("Interrupted")
+			continue
+		}
 		say("GOT[%.300s]", strings.ReplaceAll(text, "\n", "|"))
-		a.hook("Stop", map[string]any{"turn_id": id, "stop_hook_active": false, "last_assistant_message": "ok"})
+		a.hook("Stop", map[string]any{"turn_id": id, "stop_hook_active": false, "last_assistant_message": a.lastWords(text)})
 	}
+}
+
+// steps writes what a working Claude writes to its transcript: the prompt, then words and a tool for each step.
+func (a *agent) steps(prompt string) bool {
+	text, _ := os.ReadFile(filepath.Join(a.home, "steps"))
+	count, _ := strconv.Atoi(strings.TrimSpace(string(text)))
+	if a.name != "claude" || count == 0 {
+		return true
+	}
+	a.escape.Store(false)
+	write := func(kind string, content any) {
+		row, _ := json.Marshal(map[string]any{"type": kind, "sessionId": a.session, "uuid": fmt.Sprintf("%s-%d", a.session, time.Now().UnixNano()),
+			"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": kind, "content": content}})
+		if f, err := os.OpenFile(a.transcript, os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			f.Write(append(row, '\n'))
+			f.Close()
+		}
+	}
+	write("user", prompt)
+	for n := 1; n <= count; n++ {
+		tool := fmt.Sprintf("tool-%d-%d", a.turn, n)
+		time.Sleep(700 * time.Millisecond)
+		write("assistant", []any{map[string]any{"type": "text", "text": fmt.Sprintf("Step %d of the work", n)}})
+		write("assistant", []any{map[string]any{"type": "tool_use", "id": tool, "name": "Bash", "input": map[string]any{"command": "ls"}}})
+		time.Sleep(700 * time.Millisecond)
+		write("user", []any{map[string]any{"type": "tool_result", "tool_use_id": tool, "content": "ok"}})
+		if a.escape.Load() {
+			write("user", []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}})
+			return false
+		}
+	}
+	return true
+}
+
+// lastWords is what the agent says at the end of a turn: "ok", and nothing for a text that has a word of $HOME/quiet.
+func (a *agent) lastWords(text string) string {
+	if word, err := os.ReadFile(filepath.Join(a.home, "quiet")); err == nil && strings.Contains(text, strings.TrimSpace(string(word))) {
+		return ""
+	}
+	return "ok"
+}
+
+// reported is the prompt as the provider tells it to its hooks.
+func (a *agent) reported(text string) string {
+	if _, err := os.Stat(filepath.Join(a.home, "pastemarks")); err != nil || a.name != "claude" || !strings.ContainsAny(text, "\r\n") {
+		return text
+	}
+	return fmt.Sprintf("\n\n<pasted_content id=\"%04x\">\n%s\n</pasted_content id=\"%04x\">\n", a.turn, text, a.turn)
 }
 
 func flood(file string) {
