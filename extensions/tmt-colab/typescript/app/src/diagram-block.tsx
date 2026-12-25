@@ -281,14 +281,11 @@ function DiagramDrawing({ svg, label, hint }: { svg: string; label: string; hint
     if (!mounted) return;
     const { drawing } = mounted;
     const natural = drawing.viewBox.baseVal?.width || drawing.getBBox().width;
-    const measure = () => {
-      const fits = natural * FIT_SCALE <= node.clientWidth;
-      drawing.style.width = fits ? '100%' : `${natural}px`;
-      drawing.style.maxWidth = `${natural}px`;
-      setWide(!fits);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
+    const least = natural * FIT_SCALE;
+    // Its column's width while that is enough, else its own. CSS decides, so the height is right at
+    // once: to read the column's width here would lay out the page once more for each diagram (#9038).
+    drawing.style.width = `max(min(100%, ${natural}px), min(${natural}px, (${least}px - 100%) * 9999))`;
+    const observer = new ResizeObserver(([entry]) => setWide(entry!.contentRect.width < least));
     observer.observe(node);
     return () => {
       observer.disconnect();
