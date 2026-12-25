@@ -49,6 +49,8 @@ type Workspace struct {
 	Next   string `json:"next,omitempty"`
 	// Closed is a hosted service that a person shut down.
 	Closed bool `json:"closed,omitempty"`
+	// Access is what a hosted service is closed with.
+	Access *Access `json:"access,omitempty"`
 }
 
 // Workspaces is the list, with the one that a share goes to when none is named.

@@ -9,6 +9,7 @@ import {
   pasteAfter,
   Service,
   shown,
+  SignIn,
   typeAtEnd,
   visitor,
   whole,
@@ -340,6 +341,49 @@ test('an ended link closes the page at once, and the other one goes on', async (
   await typeAtEnd(sam, INTRO, ' On.');
   await sam.reload();
   await expect(block(sam, INTRO)).toContainText('Start. On.');
+});
+
+test('a page behind a sign-in works whole, and keeps its text when the sign-in ends', async ({
+  browser,
+}) => {
+  const signIn = new SignIn();
+  await signIn.open(service);
+  try {
+    const { edit } = await service.publish();
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(`${signIn.base}/signed-in`);
+    await page.goto(edit.url.replace(service.base, signIn.base));
+    await typeAtEnd(page, INTRO, ' Mine.');
+    await addFiles(page, 'point.png');
+    await expect.poll(() => draws(page, 'point.png'), { timeout: 10_000 }).toBe(true);
+    // A frame has an origin of its own. The page opens it, and it asks for nothing itself.
+    const frame = (id: string) => block(page, id).frameLocator('iframe');
+    await expect(frame(HTML).locator('#found')).toContainText('done own=');
+    await expect(frame(PLAIN).locator('#plain')).toHaveText('Plain.');
+    expect(signIn.refused).toEqual([]);
+
+    signIn.end();
+    const notice = page.getByRole('alert').filter({ hasText: 'Your sign-in has ended' });
+    await expect(notice).toBeVisible();
+    await expect(page.getByText('This link has ended')).toHaveCount(0);
+    await expect(block(page, INTRO)).toContainText('Start. Mine.');
+    await expect(frame(PLAIN).locator('#plain')).toHaveText('Plain.');
+    await typeAtEnd(page, INTRO, ' Unsent.');
+    const [beside] = await Promise.all([
+      context.waitForEvent('page'),
+      notice.getByRole('link', { name: 'Sign in again' }).click(),
+    ]);
+    await expect(beside.locator('body')).toContainText('You are signed in');
+    await beside.close();
+    await page.bringToFront();
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await expect(notice).toHaveCount(0);
+    const kim = await visitor(browser, edit.url);
+    await expect(block(kim, INTRO)).toContainText('Start. Mine. Unsent.', { timeout: 10_000 });
+  } finally {
+    signIn.close();
+  }
 });
 
 test('the secret is in no request, and code on the page cannot read it', async ({ browser }) => {

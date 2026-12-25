@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/term"
+
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -50,6 +52,8 @@ type command struct {
 	ask func(question string) (bool, error)
 	// reads puts a question whose answer is a word, under the same rule.
 	reads func(question string) (string, error)
+	// hidden is reads for a secret: nothing of the answer is shown.
+	hidden func(question string) (string, error)
 	// person tells whether a person runs the command; nil asks Core.
 	person func() bool
 }
@@ -73,7 +77,7 @@ func terminalReads(json bool, stdin io.Reader, stderr io.Writer) func(string) (s
 		if err := process.WriteQuestion(in, errs, question); err != nil {
 			return "", err
 		}
-		line, err := bufio.NewReader(io.LimitReader(in, 64)).ReadString('\n')
+		line, err := bufio.NewReader(io.LimitReader(in, 512)).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", err
 		}
@@ -122,6 +126,14 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			answer, err := c.reads(question)
 			answer = strings.ToLower(answer)
 			return answer == "y" || answer == "yes", err
+		}
+		c.hidden = func(question string) (string, error) {
+			if _, err := io.WriteString(stderr, question); err != nil {
+				return "", err
+			}
+			raw, err := term.ReadPassword(int(stdin.(*os.File).Fd()))
+			_, _ = io.WriteString(stderr, "\n")
+			return strings.TrimSpace(string(raw)), err
 		}
 	}
 	if err := c.execute(args); err != nil {

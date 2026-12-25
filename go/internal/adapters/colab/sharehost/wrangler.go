@@ -98,8 +98,8 @@ func last(text string) string {
 }
 
 // Check builds the bundle as a deployment would, and sends nothing.
-func (w Wrangler) Check(ctx context.Context, dir string, s Site, key string) (upload string, err error) {
-	done, err := s.configure(dir, key)
+func (w Wrangler) Check(ctx context.Context, dir string, s Site, secrets map[string]string) (upload string, err error) {
+	done, err := s.configure(dir, secrets)
 	if err != nil {
 		return "", err
 	}
@@ -129,14 +129,14 @@ func (w Wrangler) Free(ctx context.Context, dir string, s Site) error {
 	return err
 }
 
-// Deploy puts the Worker there. Without a key it keeps the one that is there.
-func (w Wrangler) Deploy(ctx context.Context, dir string, s Site, key string) error {
-	done, err := s.configure(dir, key)
+// Deploy puts the Worker there. Cloudflare keeps the secrets that it does not name.
+func (w Wrangler) Deploy(ctx context.Context, dir string, s Site, secrets map[string]string) error {
+	done, err := s.configure(dir, secrets)
 	if err != nil {
 		return err
 	}
 	args := []string{"deploy", "--config", configFile}
-	if key != "" {
+	if len(secrets) > 0 {
 		args = append(args, "--secrets-file", secretFile)
 	}
 	out, err := w.Run(ctx, dir, args...)
@@ -155,7 +155,7 @@ func address(out string) string { return deployed.FindString(out) }
 
 // Delete takes the Worker away, with every page in it.
 func (w Wrangler) Delete(ctx context.Context, dir string, s Site) error {
-	done, err := s.configure(dir, "")
+	done, err := s.configure(dir, nil)
 	if err != nil {
 		return err
 	}

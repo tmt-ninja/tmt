@@ -33,7 +33,7 @@ var unconfirmed = map[string]string{
 const unreachable = notFinished + "Start the service, look at tmt colab share ls PAGE, then run the command again. " + keepLocal
 
 // unreachableHosted says the same of a service at Cloudflare, which nobody starts.
-const unreachableHosted = notFinished + "A service that has used up its day at Cloudflare answers again after midnight UTC. Look at tmt colab share ls PAGE, then run the command again. " + keepLocal
+const unreachableHosted = notFinished + "A service that has used up its day at Cloudflare answers again after midnight UTC. One that no longer lets this computer in needs a new service token: tmt colab share hosted access WORKSPACE. Look at tmt colab share ls PAGE, then run the command again. " + keepLocal
 
 const notFinished = "This was not finished. The page and its text stay where they are. "
 

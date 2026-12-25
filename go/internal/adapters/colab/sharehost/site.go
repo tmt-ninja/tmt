@@ -36,7 +36,50 @@ type Site struct {
 	Closed bool
 	// Now resets the pages that are open, so that none goes on with what ran before.
 	Now bool
+	// Team and Audience name the Access application that stands before it. The
+	// Worker answers nobody without them.
+	Team, Audience string
+	// Door is the empty Worker that stands there first. It has no page, and no
+	// place to keep one.
+	Door bool
 }
+
+// Entrants are who may enter. Cloudflare keeps them as secrets of the Worker: a
+// person's address stands in no configuration.
+type Entrants struct{ Person, Owner, Agent string }
+
+// Secrets are what a deployment changes, by name. What it does not name stays.
+func Secrets(key string, who *Entrants) map[string]string {
+	secrets := map[string]string{}
+	if key != "" {
+		hash := sha256.Sum256([]byte(key))
+		secrets["OWNER_SHA256"] = hex.EncodeToString(hash[:])
+	}
+	if who != nil {
+		secrets["ACCESS_PERSON"], secrets["ACCESS_OWNER"], secrets["ACCESS_AGENT"] = who.Person, who.Owner, who.Agent
+	}
+	return secrets
+}
+
+var (
+	teamHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$`)
+	audience = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	client   = regexp.MustCompile(`^[a-f0-9]{32}\.access$`)
+	person   = regexp.MustCompile(`^[^\s@]+@[^\s@]+$`)
+)
+
+// Team reads the team's name or address, as Cloudflare shows it.
+func Team(text string) (string, bool) {
+	host := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(text), "https://"), "/")
+	if !strings.Contains(host, ".") {
+		host += ".cloudflareaccess.com"
+	}
+	return host, teamHost.MatchString(host)
+}
+
+func Audience(text string) bool { return audience.MatchString(text) }
+func Client(text string) bool   { return client.MatchString(text) }
+func Person(text string) bool   { return person.MatchString(text) }
 
 var workersDev = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$`)
 
@@ -64,7 +107,7 @@ func (s Site) config() object {
 	if s.Now {
 		update = "immediate"
 	}
-	return object{
+	site := object{
 		"name":               s.Worker(),
 		"main":               workerFiles + "/worker.mjs",
 		"compatibility_date": "2026-12-01",
@@ -80,7 +123,7 @@ func (s Site) config() object {
 		},
 		"tail_consumers":           []string{},
 		"streaming_tail_consumers": []string{},
-		"vars":                     object{"HOST": s.Host, "CLOSED": closed},
+		"vars":                     object{"HOST": s.Host, "CLOSED": closed, "ACCESS_TEAM": s.Team, "ACCESS_AUD": s.Audience},
 		"assets":                   object{"directory": appFiles, "binding": "ASSETS", "run_worker_first": true, "html_handling": "none"},
 		"durable_objects": object{
 			"bindings":             []object{{"name": "PAGE", "class_name": "Page"}, {"name": "INDEX", "class_name": "Index"}},
@@ -89,6 +132,13 @@ func (s Site) config() object {
 		"migrations": []object{{"tag": "v1", "new_sqlite_classes": []string{"Page", "Index"}}},
 		"ratelimits": []object{{"name": "GATE", "namespace_id": "8980", "simple": object{"limit": 300, "period": 60}}},
 	}
+	if s.Door {
+		site["main"] = workerFiles + "/door.mjs"
+		for _, name := range []string{"assets", "durable_objects", "migrations", "ratelimits"} {
+			delete(site, name)
+		}
+	}
+	return site
 }
 
 // Bundle puts the built Worker and the browser app into dir, in place of what is
@@ -106,7 +156,7 @@ func Bundle(dir string, worker fs.FS, app map[string][]byte) error {
 	if err := copyWorker(filepath.Join(next, workerFiles), worker, &left); err != nil {
 		return err
 	}
-	for _, name := range []string{"worker.mjs", "page.wasm", "wasm_exec.js"} {
+	for _, name := range []string{"worker.mjs", "door.mjs", "access.mjs", "page.wasm", "wasm_exec.js"} {
 		if info, err := os.Stat(filepath.Join(next, workerFiles, name)); err != nil || !info.Mode().IsRegular() {
 			return errors.Join(ErrWorker, err)
 		}
@@ -162,9 +212,9 @@ func copyWorker(to string, from fs.FS, left *int64) error {
 	})
 }
 
-// configure writes what Wrangler reads. With a key it writes the hash too, which
-// is all that Cloudflare gets of it, and done takes that away again.
-func (s Site) configure(dir, key string) (done func() error, err error) {
+// configure writes what Wrangler reads. The secrets have a file of their own,
+// which done takes away again.
+func (s Site) configure(dir string, secrets map[string]string) (done func() error, err error) {
 	raw, err := json.MarshalIndent(s.config(), "", "  ")
 	if err != nil {
 		return nil, err
@@ -179,11 +229,10 @@ func (s Site) configure(dir, key string) (done func() error, err error) {
 		}
 		return nil
 	}
-	if key == "" {
+	if len(secrets) == 0 {
 		return done, done()
 	}
-	hash := sha256.Sum256([]byte(key))
-	raw, err = json.Marshal(object{"OWNER_SHA256": hex.EncodeToString(hash[:])})
+	raw, err = json.Marshal(secrets)
 	if err != nil {
 		return nil, err
 	}
