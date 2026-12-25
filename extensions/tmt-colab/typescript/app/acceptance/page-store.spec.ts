@@ -265,6 +265,57 @@ test('Enter moves the rest of a paragraph once while another person types in it'
   );
 });
 
+// Somebody else's change reaches a caret that only moved since the last letter (#9285).
+test('the caret stays where it was moved to while an agent writes in the same text', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['page', 'create', '--title', 'Caret', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      const { blockIds } = json([
+        'block',
+        'insert',
+        pageId,
+        '--type',
+        'paragraph',
+        '--text',
+        'The last words',
+      ]) as { blockIds: string[] };
+      const id = blockIds[0]!;
+      const stored = () =>
+        (json(['block', 'get', pageId, id]) as { block: { base: string } }).block.base;
+      const { context } = await pairBrowser(world, 'caret');
+      const page = await context.newPage();
+      await page.goto(new URL(path, `${door.address}/`).href);
+      const block = page.locator(`[data-block-id="${id}"]`);
+      await block.getByText('The last words').click();
+      const agent = async (find: string, replace: string, shown: string) => {
+        json(['block', 'text', pageId, id, '--find', find, '--replace', replace]);
+        await expect(block.locator('[contenteditable="true"]')).toHaveText(shown);
+      };
+      await page.keyboard.press(textEnd);
+      await page.keyboard.type('123');
+      await expect.poll(stored).toBe('The last words123');
+      for (let left = 6; left > 0; left--) await page.keyboard.press('ArrowLeft');
+      await agent('The', 'These', 'These last words123');
+      await page.keyboard.type('X');
+      await expect.poll(stored).toBe('These last woXrds123');
+      await block.locator('[contenteditable="true"]').click({ position: { x: 1, y: 8 } });
+      await agent('123', '45', 'These last woXrds45');
+      await page.keyboard.type('Y');
+      await expect.poll(stored).toBe('YThese last woXrds45');
+    },
+    undefined,
+    { pageStore: true },
+  );
+});
+
 test('each Enter splits where it was pressed over a slow line, 50 to 400 ms each way', async () => {
   await withWorld(
     async (world) => {

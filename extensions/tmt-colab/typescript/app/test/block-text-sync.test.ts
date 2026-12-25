@@ -2,6 +2,8 @@ import { textMerge } from '@tmt/colab-client';
 import { describe, expect, it } from 'vite-plus/test';
 import vectors from '../../../contracts/vectors/block-text-merge-v1.json';
 import { BlockTextSync, caretThrough, textRedraw } from '../src/block-text-sync.js';
+import { typedChange } from '../src/page-change.js';
+import type { OrderedTexts, TextWatcher } from '../src/page-channel.js';
 
 describe('the editor uses the one text merge', () => {
   it('runs the shared vectors through the merge it imports', () => {
@@ -15,6 +17,48 @@ describe('the editor uses the one text merge', () => {
         textMerge.merge(vector.base, vector.remote, vector.local, 'both'),
         vector.name,
       ).toEqual({ text: vector.merged, dropped: vector.dropped });
+  });
+});
+
+describe('the caret the person sees goes on when others write (#9285)', () => {
+  const open = (text: string) => {
+    const page = { text, watcher: undefined as TextWatcher | undefined };
+    const texts: OrderedTexts = {
+      text: () => page.text,
+      watch: (_id, watcher) => void (page.watcher = watcher),
+      watches: (watcher) => page.watcher === watcher,
+    };
+    const sync = new BlockTextSync('p', text, undefined, texts);
+    const others = (next: string) => {
+      page.watcher!.moved(typedChange(page.text, next), true);
+      page.text = next;
+    };
+    return { sync, others };
+  };
+  it('from where it stands, not from the last letter', () => {
+    const { sync, others } = open('The last words');
+    others('These last words');
+    // The page's own note is at the end, where the last letter was typed.
+    const told = sync.remote('These last words', 14);
+    expect(sync.draw(told.caret, { text: 'The last words', caret: 6 })).toMatchObject({
+      text: 'These last words',
+      caret: 8,
+    });
+    // It moved again between the page's word of a change and the drawing of it.
+    others('All these last words');
+    const again = sync.remote('All these last words', 16);
+    expect(sync.draw(again.caret, { text: 'These last words', caret: 6 })?.caret).toBe(10);
+  });
+  it("but the page's own text places it", () => {
+    const { sync, others } = open('**a*');
+    sync.put('a');
+    others('b **a*');
+    const { caret } = sync.remote('b **a*', 1);
+    const placed = sync.draw(caret, { text: '**a*', caret: 0 })!;
+    expect(placed.caret).toBe([...placed.text].length);
+    // And only that once.
+    others('c b a');
+    expect(sync.draw(caret, { text: placed.text, caret: 0 })?.caret).not.toBe(caret);
   });
 });
 

@@ -381,6 +381,21 @@ IDs are never reused. A removed case leaves a gap.
   "that waited in line act where the caret is" in `structured-page.spec.ts`.
 - **Origin:** #9291, #9293
 
+### QA-086 Move the caret while an agent writes in the same text
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Type at the end of a paragraph and rest until it is stored. Go into the middle with the arrow
+     keys. Let an agent or a second browser change words before the caret. Type a letter.
+  2. Repeat with a click, with Home and End, and with a letter composed in Zhuyin.
+  3. Repeat in a table cell and in a code block.
+- **Expected:** The caret stays between the same letters while the other change arrives, and the next
+  letter lands there.
+- **Reproduce:** On `main` 8625bf5264 the letter landed where the last one had been typed (#9285).
+- **Automated by:** `e2e/structured-page.spec.ts` for the keys, a click, Zhuyin and a table cell;
+  `acceptance/page-store.spec.ts` for a page whose changes arrive in order
+
 ### QA-076 Read a page's status while an agent changes it
 
 - **Kind:** visual

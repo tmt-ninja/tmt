@@ -352,8 +352,13 @@ export interface BlockTextEditorProps {
   /** The text the editor showed when `text` was made; keys taken since merge onto `text`. Absent
    * when the editor opens on `text`. */
   from?: string;
-  /** The latest text and caret, asked for when the editor draws; `text` may be a little older. */
-  draw?(): { readonly text: string; readonly caret: number } | undefined;
+  /** `text` is not of this person's making: the caret goes on from where it stands, not to `caret`. */
+  follows?: boolean;
+  /** The latest text and caret, asked for when the editor draws, with what it shows until now;
+   * `text` may be a little older. */
+  draw?(
+    seen?: Readonly<{ text: string; caret: number }>,
+  ): Readonly<{ text: string; caret: number }> | undefined;
   /** The person typed: the editor's text and caret now. */
   textFits?(value: string): boolean;
   maxBytes?: number;
@@ -397,6 +402,7 @@ function Editor({
   caret,
   version,
   from,
+  follows,
   draw,
   onTyped,
   textFits,
@@ -521,11 +527,14 @@ function Editor({
   useLayoutEffect(() => {
     waits.current = !!draw && editor.isComposing();
     if (waits.current) return;
-    const [now, at] = editor.getEditorState().read(() => [$text(), $caret()]);
+    const [now, kept] = editor.getEditorState().read(() => [$text(), $caret()]);
+    // From the page while the focus is here, as with new marks below.
+    const root = editor.getRootElement();
+    const at = root?.contains(root.ownerDocument.activeElement) ? domRange(root, now).at : kept;
     // Initial text and the explicit focus on mount share the same Lexical update.
     const initial = shownTexts.current.editor !== editor;
     const seen = initial ? new Set<string>() : shownTexts.current.texts;
-    const latest = draw?.();
+    const latest = draw?.(initial ? undefined : { text: now, caret: at });
     const { late, shown, texts } = latest
       ? { late: false, shown: latest.text, texts: new Set([latest.text]) }
       : textRedraw(seen, now, from, text);
@@ -536,7 +545,11 @@ function Editor({
       () =>
         late
           ? $replace(shown, marksTyped(text, shown, displayMarks), caretThrough(now, shown, at))
-          : $replace(shown, marksTyped(text, shown, displayMarks), latest?.caret ?? caret),
+          : $replace(
+              shown,
+              marksTyped(text, shown, displayMarks),
+              latest?.caret ?? (follows && now === from ? caretThrough(now, shown, at) : caret),
+            ),
       { tag: pageUpdateTags(editor, initial) },
     );
     // Only a new text from the page moves the caret; the caret alone never does.

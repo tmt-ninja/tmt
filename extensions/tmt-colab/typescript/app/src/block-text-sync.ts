@@ -84,6 +84,8 @@ export class BlockTextSync {
   #shown: string;
   #moves: { change: Delta; after: boolean }[] = [];
   #told = 0;
+  /** The page's own code put a text the editor did not draw yet, and with it the caret. */
+  #placed = false;
   /** The page took the op or refused it, and its sender did not hear yet. */
   #answered = false;
   /** The page's latest text while an op is in flight, with the order of the view it came from. */
@@ -220,10 +222,17 @@ export class BlockTextSync {
   }
 
   /** The editor draws now. It gets the latest text, so nothing typed while a redraw was on its way
-   * has to be found again; none while whole texts are merged (`textRedraw`). */
-  draw(caret: number): Shown | undefined {
+   * has to be found again; none while whole texts are merged (`textRedraw`). `seen` is what the
+   * person sees in the editor until now: its caret is the one that goes on (#9285), unless the
+   * page's own code places it. `caret` is the page's, noted with the last text. */
+  draw(caret: number, seen?: { readonly text: string; readonly caret: number }): Shown | undefined {
     if (!this.ordered) return undefined;
+    if (seen && !this.#placed && seen.text === this.#shown) {
+      this.#told = 0;
+      caret = seen.caret;
+    }
     const now = this.#now(caret);
+    this.#placed = false;
     this.#breaks = this.#moved(this.#breaks);
     this.#shown = this.#local;
     this.#moves = [];
@@ -310,6 +319,7 @@ export class BlockTextSync {
     const change = typedChange(this.#local, text);
     if (!change.length) return;
     this.#changed = true;
+    this.#placed = true;
     this.#move(change, false);
     this.#told = this.#moves.length;
     this.#typing = compose(this.#typing, change);
