@@ -1051,7 +1051,7 @@ func writeRestoreReport(homeRoot home.Root, name string, value any) (string, err
 }
 
 // LimitRestoreReport returns the bytes a restore report is written as: the
-// document itself within the limit, and native's truncated form over it. A
+// document itself within the limit, and a shorter form over it. A
 // command prints the document it wrote, so it asks for the same bytes.
 func LimitRestoreReport(data []byte) ([]byte, error) {
 	if len(data) <= maxDocumentBytes {
@@ -1060,14 +1060,35 @@ func LimitRestoreReport(data []byte) ([]byte, error) {
 	return truncateRestoreReport(data)
 }
 
-// truncateRestoreReport is native write_report's step for a document over
-// the limit (tmt-cli workspace_restore_command.rs :37-45): an object loses
-// windows, panes, revival and members, in that order, and has truncated
-// set; what is left is written whatever its size. The object is
-// serde_json's map under preserve_order, so each removal is a swap_remove
-// (the last member takes the removed one's place) and truncated is set
-// where it is or added last. A document that is not an object is written
-// as it is.
+// namedRow is what a report over the limit still says of one saved pane or
+// member. The recorded pane and the identity are what a reader finds it by.
+type namedRow struct {
+	Recorded   string  `json:"recorded,omitempty"`
+	IdentityID string  `json:"identityId,omitempty"`
+	Name       *string `json:"name"`
+	Status     string  `json:"status"`
+	Reason     string  `json:"reason,omitempty"`
+	Message    string  `json:"message"`
+	Retry      *string `json:"retry,omitempty"`
+	Session    string  `json:"session,omitempty"`
+}
+
+// namedRows shortens a list whose rows have names, false for any other list.
+func namedRows(list []byte) ([]byte, bool) {
+	var rows []namedRow
+	if json.Unmarshal(list, &rows) != nil || rows == nil || slices.ContainsFunc(rows, func(row namedRow) bool { return row.Name == nil }) {
+		return nil, false
+	}
+	short, err := json.Marshal(rows)
+	return short, err == nil
+}
+
+// truncateRestoreReport shortens an object over the limit. Its windows, panes,
+// revival and members keep who each row is, what happened and why, so nobody
+// goes unnamed; a list without names goes. The order is native's: a removed
+// member's place is taken by the last one, and truncated is set where it is or
+// added last. What is left is written whatever its size, and a document that
+// is not an object as it is.
 func truncateRestoreReport(data []byte) ([]byte, error) {
 	decoder := jsontext.NewDecoder(bytes.NewReader(data))
 	if decoder.PeekKind() != '{' {
@@ -1100,6 +1121,10 @@ func truncateRestoreReport(data []byte) ([]byte, error) {
 	}
 	for _, name := range []string{`"windows"`, `"panes"`, `"revival"`, `"members"`} {
 		if i := find(name); i >= 0 {
+			if short, named := namedRows(members[i].value); named {
+				members[i].value = short
+				continue
+			}
 			members[i] = members[len(members)-1]
 			members = members[:len(members)-1]
 		}

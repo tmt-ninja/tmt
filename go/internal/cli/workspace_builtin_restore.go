@@ -184,27 +184,19 @@ type builtinRestoreDocument struct {
 // settle writes the report file and fixes what is printed, as native does
 // (builtin.rs :456-457 and write_report, workspace_restore_command.rs
 // :30-48). The file is the document before `report` is assigned. What is
-// printed is the document as it was written, so without `members` and with
+// printed is the document as it was written, so with short `members` and
 // `truncated` when it was over the limit, ending with `report` (null when
 // the file could not be written).
 func (r *builtinRestoreReport) settle(write func(document any) (string, error)) {
-	data, err := restoreJSON(builtinRestoreDocument{Version: r.Version, Host: r.Host, Name: r.Name, Generation: r.Generation,
+	data, err := limitedRestoreJSON(builtinRestoreDocument{Version: r.Version, Host: r.Host, Name: r.Name, Generation: r.Generation,
 		Digest: r.Digest, Fresh: r.Fresh, Status: r.Status, Members: r.Members, Failures: r.Failures, NotOpened: r.NotOpened, Stopped: r.Stopped})
-	if err == nil {
-		data, err = workspace.LimitRestoreReport(data)
-	}
 	if err != nil {
 		return
 	}
-	member := []byte("null")
-	if path, writeErr := write(json.RawMessage(data)); writeErr == nil {
+	if path, writeErr := write(data); writeErr == nil {
 		r.Report = &path
-		if quoted, quoteErr := restoreJSON(path); quoteErr == nil {
-			member = quoted
-		}
 	}
-	printed := append([]byte(nil), data[:len(data)-1]...)
-	r.document = append(append(append(printed, `,"report":`...), member...), '}')
+	r.document = withReportPath(data, r.Report)
 }
 
 func (app application) observeWorkspaceRestoreBinding(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (bool, error) {

@@ -431,7 +431,8 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
 The document is `{version, host, from: {host, socket?}, name, generation, digest, status, panes, failures,
 report}`. Each pane has `recorded`, `native`, `name`, `session`, `status` and `message`. `status` is
 `started` ([seen running](#restore-authority) in its new pane), `unconfirmed` (not seen [in time](#time-and-interruption)),
-`relaunched`, `opened`, `skipped`, `needs_you` or `failed`. A failed or unconfirmed pane, one that needs the person, or one not attempted because the host
+`relaunched`, `opened`, `skipped`, `needs_you` or `failed`. A pane whose command is not started, because it is not
+an extension's or its folder is missing, opens as a plain shell and is `needs_you` with the reason. A failed or unconfirmed pane, one that needs the person, or one not attempted because the host
 stopped answering or a person stopped the restore, makes the result `partial` with exit 1. The same document replaces
 `restore-last-<host>.json`. An open never changes which generation is protected.
 
@@ -490,7 +491,10 @@ case; a session's `action` is `created`, `merged`, `completed`, `skip_existing`,
 existing parent and is reported; a pane that would start an agent there waits as
 `needs_you` with the exact retry, and the rest of the workspace restores. Every run
 replaces `restore-last.json` in the TMT data directory (mode 0600), and every failure
-message names its path. Ordinary
+message names its path. A restore report of any host over 1 MiB is written with `truncated: true` and without the
+`windows` and `panes` that are only numbers. Each saved pane or member in it keeps its recorded pane or `identityId`, `name`,
+`status`, reason and retry, so nobody goes unnamed; its new pane, start times and output `tail` are left out. `--json` of a
+tmux or built-in restore prints the same document. Ordinary
 panes preserve the user's shell; full restore uses ordinary resume or generic
 external dispatch only in invocation-created panes. Missing, renamed, stale or
 sessionless identities need the user. Snapshot names never resurrect another

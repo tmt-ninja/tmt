@@ -363,7 +363,8 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 					steps: StartSteps{PaneOpenedAtMs: stepTime(time.Now()), CommandSentAtMs: asked}})
 				pane.Status, pane.Message = "unconfirmed", "still starting (not confirmed yet; look in its pane)"
 			case row.saved.Command != nil:
-				pane.Status, pane.Message = "relaunched", "relaunch started"
+				// The row already says "relaunched", or why its command was held
+				// back and only a shell opened.
 			default:
 				pane.Status, pane.Message = "opened", "opened"
 			}
