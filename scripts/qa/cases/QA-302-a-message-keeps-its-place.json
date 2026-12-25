@@ -27,8 +27,12 @@
   ],
   "control": "The newest message is in the chat before the search starts.",
   "proof": {
-    "fails_on": [],
-    "passes_on": [],
+    "fails_on": [
+      "a build of the main branch with #9384 and without this change, all four variants on macOS"
+    ],
+    "passes_on": [
+      "the change of #9365, one stream and one order, all four variants 10 times on macOS"
+    ],
     "by": "tui-claude-25"
   },
   "needs": {
