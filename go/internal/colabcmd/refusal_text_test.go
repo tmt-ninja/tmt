@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // A code that is returned as a bare error has a sentence, so no command prints
@@ -161,6 +162,12 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	refuse("COLAB_ERROR", "with one of: types, ls", "block", "set", id, block)
 	refuse("COLAB_ERROR", "/no/such/file could not be read: no such file", "block", "batch", id, "--file", "/no/such/file")
 	refuse("COLAB_INPUT_INVALID", "Usage: tmt colab block text PAGE BLOCK", "block", "text", id, block)
+	// A page of blocks names its own limit, not that of an HTML page (#9237).
+	most := filepath.Join(t.TempDir(), "over")
+	if err := os.WriteFile(most, bytes.Repeat([]byte(" "), colabschema.BlockBatchBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refuse("COLAB_CAPACITY", "larger than 4 MiB, which is all that a page holds", "block", "batch", id, "--file", most)
 	refuse("COLAB_INPUT_INVALID", "1 day or more, or forever", "retention", id, "0")
 	refuse("COLAB_LINK_REFUSED", "its own sub-page", "subpage", "attach", id, id)
 	refuse("COLAB_PROJECT_NOT_FOUND", "tmt colab project ls", "project", "set", "Nope", "--prefix", "NP")

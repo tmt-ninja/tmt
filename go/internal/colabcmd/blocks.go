@@ -121,7 +121,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		if len(args) != 2 || args[0] != "--file" {
 			return nil, colabstore.ErrInvalid
 		}
-		raw, err := readSource(c.stdin, args[1])
+		raw, err := readBlockInput(c.stdin, args[1])
 		if err != nil {
 			return nil, err
 		}
@@ -284,7 +284,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			if _, ok := op[k]; ok {
 				return nil, colabstore.ErrInvalid
 			}
-			v, err := readSource(c.stdin, value)
+			v, err := readBlockInput(c.stdin, value)
 			if err != nil {
 				return nil, err
 			}

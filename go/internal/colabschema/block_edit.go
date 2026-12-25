@@ -516,7 +516,12 @@ func tooManyOps(n int) error {
 	return &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("it has %d operations and the limit is %d; send them in several batches", n, BlockBatchOps)}
 }
 
-var errBlockLimit = &BlockRefused{Code: "COLAB_CAPACITY", Reason: "the page's blocks would be over a limit: 4 MiB in all, with what was deleted in the last seven days, where each mark on a text counts for more than its text, or 512 rows in a table; remove formatting or split the page"}
+// ErrBatchBytes refuses a batch that no page of blocks could hold.
+var ErrBatchBytes error = &BlockRefused{Code: "COLAB_CAPACITY", Reason: "it is larger than " + pageHolds + ", which is all that a page holds; send less text, or put a part of it on another page"}
+
+var pageHolds = fmt.Sprintf("%d MiB", blockDocumentBytes>>20)
+
+var errBlockLimit = &BlockRefused{Code: "COLAB_CAPACITY", Reason: "the page's blocks would be over a limit: " + pageHolds + " in all, with what was deleted in the last seven days, where each mark on a text counts for more than its text, or 512 rows in a table; remove formatting or split the page"}
 
 // changeBlocks applies a batch of block operations. Each changed block is
 // checked in its place; the limits of the whole page are the caller's. work is
@@ -530,7 +535,7 @@ func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockRec
 		return nil, tooManyOps(len(ops))
 	}
 	if !projectionWithinBytes(body, BlockBatchBytes) {
-		return nil, &BlockRefused{Code: "COLAB_CAPACITY", Reason: "it is larger than 4 MiB, which is all that a page holds; send less text, or put a part of it on another page"}
+		return nil, ErrBatchBytes
 	}
 	if receipt != nil {
 		*receipt = BlockReceipt{Ops: []map[string]string{}, Dropped: []map[string]any{}}
