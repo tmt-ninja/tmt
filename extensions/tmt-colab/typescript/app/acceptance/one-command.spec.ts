@@ -15,6 +15,38 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
 
+test('Colab help lists one form per command and shows how to edit HTML', async () => {
+  await withWorld(async (world) => {
+    world.linkExtensions();
+    const cli = (...args: string[]) => run(world, world.binaries.tmt, ['colab', ...args]);
+    const page = cli('page', '--help');
+    const commands = [...page.matchAll(/^(?:Usage: | +)tmt colab page (\S+)/gm)].map((m) => m[1]);
+    expect(commands).toEqual(expect.arrayContaining(['read', 'patch', 'write', 'create', 'check']));
+    expect(new Set(commands).size).toBe(commands.length);
+    expect(page).not.toContain('colab serve');
+    expect(cli('page', 'write', '-h')).toContain('Use tmt colab page patch');
+    expect(cli('page', 'create', '--help')).toContain('--html');
+    expect(cli('page', 'check', '--help')).toContain('check FILE [--page PAGE]');
+    const read = cli('page', 'read', '--help');
+    const patch = cli('page', 'patch', '--help');
+    expect(read).toContain('--grep TEXT');
+    expect(read).toContain("Example: tmt colab page read PAGE --grep '09:00'");
+    expect(patch).toContain('--range-sha256 HASH');
+    expect(patch).toContain("Example: tmt colab page patch PAGE --find '09:00' --replace '10:00'");
+    for (const flags of [[], ['--help']]) {
+      expect(() => cli('page', 'export', ...flags)).toThrow(
+        /Unknown page command "export".*one of: .*read, patch.*tmt colab export PAGE/,
+      );
+    }
+    expect(cli('block', '--help')).toContain('block retype PAGE');
+    expect(cli('question', '--help')).toContain('question reask PAGE');
+    expect(cli('threads', '--help')).toContain('threads resolve PAGE THREAD');
+    expect(cli('design', '--help')).toContain('design library propose SYSTEM');
+    expect(cli('share', 'link', '--help')).toContain('share link remove PAGE LINK');
+    expect(() => cli('block', 'set', '--help')).toThrow(/Unknown block command "set".*retype/);
+  });
+});
+
 // #2839: the receipt-bound driver represents a second version; the frozen production binaries
 // own the real Remote restart, paired browser, page write and rendering.
 test('an installed Colab upgrade restarts its owned door on the same link and admits the new CLI', async () => {

@@ -102,22 +102,13 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return 0
 	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		if len(args) >= 2 && args[0] == "page" && (args[1] == "lock" || args[1] == "unlock") {
-			fmt.Fprintln(stdout, "Usage: tmt colab page lock PAGE (--find TEXT | --whole) [--json]\n       tmt colab page unlock PAGE [LOCK] [--stale] [--json]\nAn agent patch respects active and unknown locks. A successful patch releases the agent’s lock. A failed patch keeps an explicit lock.")
-			return 0
+		asked := slices.DeleteFunc(withoutJSON(args), func(arg string) bool { return arg == "--help" || arg == "-h" })
+		text, ok := helpText(asked)
+		if !ok {
+			fmt.Fprintln(stderr, text)
+			return 1
 		}
-		if len(args) == 2 && args[0] == "block" {
-			commands := strings.TrimPrefix(usageText(args[:1]), "Use tmt colab block with one of: ")
-			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND> PAGE\n\nCommands: %s Run tmt colab block <COMMAND> --help for its form.\n\nAn agent locks the blocks it changes: tmt colab block lock PAGE BLOCK... [--as NAME]. The change releases the lock; block unlock PAGE [--as NAME] gives it up. For an insert, lock the block it goes after.\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", commands, strings.Join(blockTypeNames(), ", "))
-			return 0
-		}
-		if asked := slices.DeleteFunc(withoutJSON(args), func(arg string) bool { return arg == "--help" || arg == "-h" }); len(asked) > 0 && asked[0] != "serve" {
-			if _, words := usageOf(asked); words > 0 {
-				fmt.Fprintln(stdout, usageText(asked))
-				return 0
-			}
-		}
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, ls, page, show, threads, work, project, subpage, summary, dashboard, block, question, resource, attachment, pin, unpin, archive, unarchive, delete, retention, share, design, template, export, storage, backup\n\nRun tmt colab <COMMAND> --help for its form.\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		fmt.Fprintln(stdout, text)
 		return 0
 	}
 	if app != nil {

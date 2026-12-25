@@ -1,6 +1,7 @@
 package colabcmd
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,10 +24,12 @@ page ls [--project NAME] [--state todo|in-progress|done] [--expiring] [--archive
 page show PAGE [--json]
 page create --title TITLE [--project NAME] [--open] [--json]
 page create --html --reason TEXT --title TITLE [--layout column|full|canvas] [--file FILE | --template NAME] [--creator NAME] [--project NAME] [--strict] [--open] [--json]
-page read PAGE [--lines FIRST:LAST | --grep TEXT [--context LINES]] [--out FILE] [--json]
-page patch PAGE --find TEXT --replace TEXT [--json]
-page patch PAGE --lines FIRST:LAST --range-sha256 HASH --file FILE [--json]
-page patch PAGE --diff FILE [--json]
+page read PAGE [--legacy] [--lines FIRST:LAST | --grep TEXT [--context LINES]] [--out FILE] [--json]
+page patch PAGE --find TEXT --replace TEXT [--expected-revision TOKEN] [--strict] [--json]
+page patch PAGE --find-file FILE --replace-file FILE [--expected-revision TOKEN] [--strict] [--json]
+page patch PAGE --lines FIRST:LAST --range-sha256 HASH --file FILE [--expected-revision TOKEN] [--strict] [--json]
+page patch PAGE --diff FILE [--expected-revision TOKEN] [--strict] [--json]
+page write PAGE --file FILE [--expected-revision TOKEN] [--strict] [--json]
 page check FILE [--page PAGE] [--json]
 page lock PAGE (--find TEXT | --whole) [--json]
 page unlock PAGE [LOCK] [--stale] [--json]
@@ -187,6 +190,77 @@ func elsewhere(args []string) string {
 	return " Or use tmt colab " + lines[0]
 }
 
+// helpText uses the same forms as refusals. A group shows one form per
+// command. A command shows every form, including alternatives for HTML.
+func helpText(args []string) (string, bool) {
+	if len(args) == 0 {
+		names := commandNames(usages, 0)
+		return "Usage: tmt colab <COMMAND>\n\nCommands: " + strings.Join(names, ", ") + "\n\nRun tmt colab <COMMAND> --help for its form.\n\n" + usageText([]string{"serve"}), true
+	}
+	lines, words := usageOf(args)
+	if words == 0 {
+		return fmt.Sprintf("Unknown Colab command %q. %s", args[0], usageText(args)), false
+	}
+	name := strings.Join(commandWords(lines[0])[:words], " ")
+	if len(args) > words && !hasForm(lines, words) {
+		return unknownCommand(args, words), false
+	}
+	var forms []string
+	seen := make(map[string]bool)
+	group := false
+	for _, line := range lines {
+		command := strings.Join(commandWords(line), " ")
+		if seen[command] {
+			continue
+		}
+		seen[command] = true
+		group = group || command != name
+		if command == "page write" {
+			line = command + " — " + writeHelp
+		}
+		forms = append(forms, "tmt colab "+line)
+	}
+	if group {
+		text := "Usage: " + strings.Join(forms, "\n       ") + "\n\nRun tmt colab " + name + " <COMMAND> --help for all forms."
+		if name == "block" {
+			text += fmt.Sprintf("\n\nAn agent locks the blocks it changes: tmt colab block lock PAGE BLOCK... [--as NAME]. The change releases the lock; block unlock PAGE [--as NAME] gives it up. For an insert, lock the block it goes after.\n\nTypes: %s. Run tmt colab block types for props and insert examples.", strings.Join(blockTypeNames(), ", "))
+		}
+		return text, true
+	}
+	text := usageText(args)
+	switch name {
+	case "page read":
+		text += "\nExample: tmt colab page read PAGE --grep '09:00' --context 2"
+	case "page patch":
+		text += "\nExample: tmt colab page patch PAGE --find '09:00' --replace '10:00'"
+	case "page write":
+		text += "\n" + writeHelp
+	case "page lock", "page unlock":
+		text += "\nAn agent patch respects active and unknown locks. A successful patch releases the agent’s lock. A failed patch keeps an explicit lock."
+	}
+	return text, true
+}
+
+const writeHelp = "This command refuses existing pages. Use tmt colab page patch instead."
+
+func commandNames(lines []string, at int) []string {
+	var names []string
+	for _, line := range lines {
+		if name := commandWords(line)[at]; !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func hasForm(lines []string, words int) bool {
+	return slices.ContainsFunc(lines, func(line string) bool { return len(commandWords(line)) == words })
+}
+
+func unknownCommand(args []string, words int) string {
+	return fmt.Sprintf("Unknown %s command %q. %s", strings.Join(args[:words], " "), args[words], usageText(args))
+}
+
 // usageText is the next step for a command that was not understood: its own
 // lines, or the names that go after the words that were.
 func usageText(args []string) string {
@@ -194,14 +268,8 @@ func usageText(args []string) string {
 	if words == 0 {
 		return "Run tmt colab --help to see the commands."
 	}
-	complete := slices.ContainsFunc(lines, func(line string) bool { return len(commandWords(line)) == words })
-	if !complete {
-		var names []string
-		for _, line := range lines {
-			if name := commandWords(line)[words]; !slices.Contains(names, name) {
-				names = append(names, name)
-			}
-		}
+	if !hasForm(lines, words) {
+		names := commandNames(lines, words)
 		return "Use tmt colab " + strings.Join(commandWords(lines[0])[:words], " ") + " with one of: " + strings.Join(names, ", ") + "." + elsewhere(args[words:])
 	}
 	for i, line := range lines {
