@@ -441,8 +441,8 @@ there and always as wide (#9242): the green pairing dot, or a small spinner in t
 while the route's agent works (its still frame under reduced motion). Every other state shows the
 pairing dot. No word shows; the mark's title and the pill's name say `<name> is working`,
 `is idle`, `is in an unknown state` or `is offline`. While a route does not know its agent yet it
-says `reading`: the mark stays as the route before left it and changes once, when the answer is
-there. A route without an agent omits it. On another device a machine that does not answer shows
+says `reading` (natively `awaitPillAgent?.()`): the mark stays as the route before left it and changes
+once, when the answer is there. A route without an agent omits it. On another device a machine that does not answer shows
 its waiting dot, never the spinner.
 Global Search is the menu's field, above Home (#7026); the dialog it opens returns focus to the
 pill. The left group is the pill, then the route-owned title. The route supplies its one page `h1` here, without

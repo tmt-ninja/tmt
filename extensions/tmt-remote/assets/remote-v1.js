@@ -1254,13 +1254,19 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 			if (base === null) navigation.removeAttribute("aria-label");
 			else navigation.setAttribute("aria-label", [base, agentPhrase].filter(Boolean).join(" · "));
 		};
-		const setPillAgent = (agent) => {
-			if (header.parentNode !== bar) return;
-			const known = agent === "reading" ? void 0 : agent;
-			if (agent !== "reading") agentWorking = known?.state === "working";
-			agentPhrase = known && `${known.name} ${pillAgentPhrases[known.state]}`;
+		const showAgent = (agent) => {
+			agentPhrase = agent && `${agent.name} ${pillAgentPhrases[agent.state]}`;
 			onAgent?.(agentWorking, agentPhrase);
 			relabel();
+		};
+		const awaitPillAgent = () => {
+			if (header.parentNode === bar) showAgent();
+		};
+		const setPillAgent = (agent) => {
+			if (header.parentNode !== bar) return;
+			if (agent === "reading") return awaitPillAgent();
+			agentWorking = agent?.state === "working";
+			showAgent(agent);
 		};
 		const setPillTitle = (identity) => {
 			if (header.parentNode !== bar) return;
@@ -1345,6 +1351,7 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 				status: statusSlot,
 				setPillTitle,
 				setPillAgent,
+				awaitPillAgent,
 				setSurface(surface) {
 					if (header.parentNode !== bar) return;
 					if (surface === "flat") bar.setAttribute("data-flat-topbar", surface);
