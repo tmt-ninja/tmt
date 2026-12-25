@@ -497,6 +497,8 @@ function PageFloatingActions({
   );
 }
 
+/** The same empty list at every drawing: a new one would draw each message of a Chat again. */
+const NONE: readonly never[] = [];
 const managementChanged = 'Management changed. Reopen the page to load its latest state.';
 
 /** A terminal refusal as a sentence; its raw code stays as a small reference. */
@@ -5428,8 +5430,8 @@ function OpenPage({
                               ) : undefined
                             }
                             observationUnavailable={view.askUnavailable}
-                            threads={onWorkChat ? onWorkChat.threads : (view.threads ?? [])}
-                            asks={onWorkChat ? onWorkChat.asks : (view.asks ?? [])}
+                            threads={onWorkChat ? onWorkChat.threads : (view.threads ?? NONE)}
+                            asks={onWorkChat ? onWorkChat.asks : (view.asks ?? NONE)}
                             binding={
                               liveError?.message === managementChanged
                                 ? undefined
