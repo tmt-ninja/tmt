@@ -3,7 +3,7 @@
   "title": "We deleted our agents’ instructions",
   "date": "2026-12-25",
   "language": "en",
-  "summary": "We replaced 102 KB of skill pages with 28 KB, starting from an empty page. Over 49 kinds of task the short pages passed 98.5% of the checks, the long ones 97.4%. How we tested it, what broke, and what about 4,600 runs cost.",
+  "summary": "We replaced 102 KB of skill pages with 28 KB, starting from an empty page. Over 49 kinds of task the short pages passed 98.5% of the checks, the long ones 97.4%. How we tested it, what broke, and what a task costs now.",
   "tags": ["eval", "usage"],
   "keyNumber": {
     "value": "−73%",
