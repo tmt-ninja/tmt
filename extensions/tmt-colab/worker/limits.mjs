@@ -8,6 +8,8 @@ const cap = { requests: 30000, read: 3000000, write: 60000 };
 // Only indexed pages have a protected share. Batches already issued
 // to a page count toward its share, even when it goes to sleep.
 const share = { requests: 512, read: 50000, write: 1536 };
+// What publishing a page of any size may take, in whole batches.
+const publication = { ...share, write: 5 * batch.write };
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export function daily() {
   return Response.json(
@@ -152,7 +154,7 @@ export class Index {
       if (!response.ok) return Response.json({ code: 'UNAVAILABLE' }, { status: 503, headers });
       pages.push(await response.json());
     }
-    const full = !this.fits('', share);
+    const full = !this.fits('', publication);
     const publishing = this.env.CLOSED === 'true' ? 'closed' : full ? 'daily' : 'open';
     return Response.json(
       {

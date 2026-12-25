@@ -68,9 +68,10 @@ slots. A crash during spending can forfeit that batch.
 ### When the daily limit is reached
 
 The workspace stops accepting new publications when it cannot reserve enough
-for another page. An existing page can still use its allocation. When it needs
-more and none is available, HTTP requests receive 429 `SHARE_DAILY_LIMIT` and
-`Retry-After`. A socket refused for the same reason closes with code 1013.
+for another page of any size: 2,560 writes. An existing page can still use its
+allocation. When it needs more and none is available, HTTP requests receive 429
+`SHARE_DAILY_LIMIT` and `Retry-After`. A socket refused for the same reason
+closes with code 1013.
 
 The service keeps confirmed edits, comments and files. An open tab shows the
 last page it received and holds unsent text in memory. Leave the tab open until
