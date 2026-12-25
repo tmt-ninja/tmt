@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 func (w *cliProcessWorld) liveIdentities() []map[string]any {
@@ -68,7 +70,8 @@ func TestIdentityRetentionProcess(t *testing.T) {
 			t.Fatalf("conflict %+v %q", conflict, conflict.Stderr)
 		}
 		requireJSONEqual(t, "conflict", w.documentOf(conflict, nil), map[string]any{"error": map[string]any{
-			"code": "PANE_ALREADY_BOUND", "message": "Pane is already bound to another name."}})
+			"code": "PANE_ALREADY_BOUND", "message": "Pane is already bound to another name.",
+			"suggestion": "Use its own name here: " + flavor.Binary + " this -- Occupied"}})
 		rows := w.liveIdentities()
 		if len(rows) != 2 || rows[0]["name"] != "Occupied" || rows[1]["name"] != "Retained" ||
 			!identityIDShape.MatchString(rows[1]["id"].(string)) || !reflect.DeepEqual(rows[0], initial[0]) {

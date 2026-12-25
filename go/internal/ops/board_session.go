@@ -24,6 +24,7 @@ type BoardSession struct {
 	refresh *time.Duration
 	// reading: a reload is out; another is not asked for until it lands.
 	reading bool
+	opening opening
 	// view is the layer's view hint and writer; nil without a cache directory.
 	view *viewSession
 	// layer is the admitted view layer a reload carries; restart is the
@@ -287,8 +288,7 @@ func (b *BoardSession) draw(width, height uint16, hover bool) *tui.Buffer {
 	buffer := b.app.pulse.beginPaint(tui.NewRect(0, 0, width, height))
 	b.app.nowMS = nowMS()
 	if b.app.view == nil {
-		tab := b.app.tab
-		paintOpening(buffer, b.app.look, &tab)
+		b.drawOpening(buffer, time.Now())
 		return b.app.pulse.publish(buffer)
 	}
 	if !hover && b.app.standalone.tick(time.Now()) {
@@ -342,7 +342,7 @@ func (b *BoardSession) TakesText() bool {
 // Input takes one terminal event. Moving before the view hint applied
 // drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {
-	if b.app.keepCarried(event) {
+	if b.openingInput(event) || b.app.keepCarried(event) {
 		return
 	}
 	if event.Kind == tui.EventFocusLost || event.Kind == tui.EventFocusGained {
@@ -475,7 +475,16 @@ func (b *BoardSession) Apply(event BoardEvent) bool {
 	return !event.unchanged || repaint
 }
 
-func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
+func (b *BoardSession) Refresh() *time.Duration {
+	if b.refresh == nil && b.app.view == nil {
+		// Without a first view there is nothing that a person could refresh.
+		return ptr(defaultRefresh)
+	}
+	if b.refresh != nil && b.app.framesHeldMember() {
+		return ptr(min(*b.refresh, heldRefresh))
+	}
+	return b.refresh
+}
 
 // Reload is the next read of the shown view for the read lane; false
 // while one is out.

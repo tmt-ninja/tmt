@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 // boundProjection is the bind document for name on pane.
@@ -139,7 +141,8 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 			}
 			requireHuman("Bound temporary identity 'Lifecycle' on pane "+pane, false, "this", "Lifecycle")
 			beforeList, beforeMarker := listedIdentities(t, caller), w.paneMarker(server, pane)
-			conflict := map[string]any{"error": map[string]any{"code": "PANE_ALREADY_BOUND", "message": "Pane is already bound to another name."}}
+			conflict := map[string]any{"error": map[string]any{"code": "PANE_ALREADY_BOUND", "message": "Pane is already bound to another name.",
+				"suggestion": "Rename it with: " + flavor.Binary + " mv -- Lifecycle Conflict"}}
 			for _, command := range []string{"name", "this"} {
 				result := caller.run(command, "Conflict", "--json")
 				if result.ExitCode != 5 || len(result.Stderr) != 0 {

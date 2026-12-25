@@ -35,6 +35,30 @@ func TestARefusedTmuxViewKeepsTheCommandReadable(t *testing.T) {
 	}
 }
 
+// A restart from another terminal shows in the open frame soon, not at the next
+// ordinary read.
+func TestAFrameThatNamesTheRestartLooksForItOften(t *testing.T) {
+	every := 5 * time.Second
+	b := &BoardSession{app: &boardApp{view: &boardView{}}, refresh: &every}
+	b.app.terminal.openFrame("member")
+	for _, test := range []struct {
+		term memberTerm
+		want time.Duration
+	}{
+		{memberTerm{tmux: true}, every},
+		{memberTerm{tmux: true, suspended: true}, every},
+		{memberTerm{tmux: true, suspended: true, held: true}, heldRefresh},
+	} {
+		b.app.terminal.located("member", located{kind: locatedStream, term: test.term}, 0)
+		if got := b.Refresh(); got == nil || *got != test.want {
+			t.Errorf("%+v: read again every %v, want %v", test.term, got, test.want)
+		}
+	}
+	if b.refresh = nil; b.Refresh() != nil {
+		t.Error("a board that never refreshes does")
+	}
+}
+
 // Keys from before the question, and from just after it, were meant for the
 // member. They never make its pane the active one for everybody.
 func TestOnlyAKeyForTheQuestionAnswersIt(t *testing.T) {

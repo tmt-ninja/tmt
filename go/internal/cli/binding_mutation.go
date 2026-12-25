@@ -572,7 +572,11 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			if existing.identity != nil && occupant.identity.ID == existing.identity.ID {
 				return b.reuseBinding(ctx, occupant, selected, key, false)
 			}
-			return bindingEntry{}, bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
+			failure := bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
+			if selected.renameAuto {
+				failure.Suggestion = namedPaneAdvice(occupant.identity.Name, selected.name.DisplayName(), existing.identity != nil)
+			}
+			return bindingEntry{}, failure
 		}
 		if state == core.BindingMarkerMismatch && (existing.identity == nil || existing.identity.ID != occupant.identity.ID) {
 			return bindingEntry{}, contestedPaneTaken(*occupant.identity, *occupant.binding)
@@ -1548,6 +1552,16 @@ func (b bindingCLI) reuseBinding(ctx context.Context, observed bindingEntry, sel
 		_, _ = b.host.PublishBinding(ctx, *observed.binding, *identity)
 	}
 	return bindingEntry{identity: identity, binding: observed.binding}, nil
+}
+
+// namedPaneAdvice is the command for a person or an agent that names its own
+// pane, which is owner's: a rename, or owner's name when another member has
+// the wanted one.
+func namedPaneAdvice(owner, wanted core.Name, taken bool) string {
+	if taken {
+		return "Use its own name here: " + flavor.Binary + " this -- " + core.CommandWord(string(owner))
+	}
+	return "Rename it with: " + flavor.Binary + " mv -- " + core.CommandWord(string(owner)) + " " + core.CommandWord(string(wanted))
 }
 
 func bindingNameTaken(name core.Name) *output.Failure {

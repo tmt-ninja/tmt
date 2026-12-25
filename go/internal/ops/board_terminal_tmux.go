@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"time"
+
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
@@ -20,6 +22,16 @@ func (a *boardApp) tmuxMember(identity string) (located, bool) {
 	activity := a.activityOf(identity)
 	return located{kind: locatedStream, address: streamAddress{focus: identity},
 		term: memberTerm{tmux: true, suspended: activity.Phase == PhasePaused, held: activity.HoldsTerminal}}, true
+}
+
+// heldRefresh is how often a frame that says "restart it" looks whether the
+// restart, which may come from another terminal, has brought the agent back.
+const heldRefresh = time.Second
+
+// framesHeldMember: the open frame shows a tmux member that a signal paused.
+func (a *boardApp) framesHeldMember() bool {
+	term, _ := a.framedTerm()
+	return term.tmux && term.suspended && term.held
 }
 
 // activityOf is the activity that Core last listed for identity.
