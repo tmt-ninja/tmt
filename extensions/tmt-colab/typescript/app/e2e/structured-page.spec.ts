@@ -2399,6 +2399,28 @@ test('Zhuyin composed while an Enter waits lands once, in the new line (#9280)',
   }
 });
 
+test('an Enter that waits does not wait for an editor that went away with its syllable (#9280)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  await host.locator('[data-block-id="p"]').click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => {
+    window.holdServe(true);
+    window.addEventListener('compositionend', (event) => event.stopImmediatePropagation(), true);
+  });
+  await page.keyboard.type(' Now');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.keyboard.press('Enter');
+  const ime = await page.context().newCDPSession(page);
+  await ime.send('Input.imeSetComposition', { text: 'ㄓㄨ', selectionStart: 2, selectionEnd: 2 });
+  await page.evaluate(() => window.holdServe(false));
+  await page.waitForTimeout(300);
+  await host.locator('[data-block-id="h"]').click();
+  await expect(host.locator('[data-block-id]')).toHaveCount(5);
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the stack. Now');
+});
+
 test('an Enter that waits still splits after the person went to another block (#9280)', async ({
   page,
 }) => {

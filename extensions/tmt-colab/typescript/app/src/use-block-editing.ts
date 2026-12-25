@@ -1816,24 +1816,28 @@ export function useBlockEditing(
   );
   /** The syllable an input method has open, which ends in the editor it began in. */
   const composition = useRef<{ target: Node; done: ReturnType<typeof signal> }>(undefined);
+  const composed = useCallback(() => {
+    const open = composition.current;
+    composition.current = undefined;
+    // After the editor's own handling of the same event.
+    if (open) setTimeout(open.done.resolve);
+  }, []);
+  // An editor that goes away takes its syllable with it, and may not say so.
   useEffect(() => {
-    const ended = () => {
-      const open = composition.current;
-      composition.current = undefined;
-      // After the editor's own handling of the same event.
-      if (open) setTimeout(open.done.resolve);
-    };
+    if (composition.current?.target.isConnected === false) composed();
+  });
+  useEffect(() => {
     const started = (event: Event) => {
-      ended();
+      composed();
       composition.current = { target: event.target as Node, done: signal() };
     };
     document.addEventListener('compositionstart', started, true);
-    document.addEventListener('compositionend', ended, true);
+    document.addEventListener('compositionend', composed, true);
     return () => {
       document.removeEventListener('compositionstart', started, true);
-      document.removeEventListener('compositionend', ended, true);
+      document.removeEventListener('compositionend', composed, true);
     };
-  }, []);
+  }, [composed]);
   /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. It waits
    * for the op on its way, and keeps its place in the text meanwhile: Enters pressed in one such
    * wait split together, each where it was pressed, also when the person is in another block by
@@ -1846,8 +1850,7 @@ export function useBlockEditing(
       do {
         refused = !(await ready());
         // Its symbols would stay in the new block beside the character they become.
-        if (sync.current === current && composition.current?.target.isConnected)
-          await composition.current.done.promise;
+        if (sync.current === current && composition.current) await composition.current.done.promise;
       } while (!refused && current.sending);
       const cuts = current.takeBreaks();
       const here = sync.current === current;
