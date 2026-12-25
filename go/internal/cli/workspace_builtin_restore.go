@@ -31,6 +31,7 @@ type builtinRestoreReport struct {
 	Failures   []string                      `json:"failures"`
 	NotOpened  int                           `json:"notOpened,omitempty"`
 	Stopped    bool                          `json:"stopped,omitempty"`
+	Earlier    *string                       `json:"earlierConversations,omitempty"`
 	Report     *string                       `json:"report"`
 	// document is what is printed once settle has run.
 	document json.RawMessage
@@ -84,6 +85,9 @@ func (r builtinRestoreReport) Human(w io.Writer) error {
 	if r.Report != nil && r.Status == "partial" {
 		fmt.Fprintf(&text, "  Full report: %s\n", *r.Report)
 	}
+	if r.Earlier != nil {
+		fmt.Fprintf(&text, "  The commands for the earlier conversations: %s\n", *r.Earlier)
+	}
 	if r.Stopped && r.named == nil {
 		text.WriteString(restoreStoppedText)
 	}
@@ -133,7 +137,11 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 // another host's snapshot that hold no member: this host has no plain panes.
 func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root, choice workspace.BuiltinRestoreChoice, inv invocation, notOpened int, stderr io.Writer) output.Report {
 	fresh := inv.has("fresh")
-	choice.Held = app.heldStarts(ctx, root, inv, choice.Members(), stderr)
+	if app.held == nil {
+		app.held = app.heldStarts(ctx, root, inv, choice.Members(), stderr)
+		app.earlier = app.tellFresh(ctx, root, inv, choice.Members(), stderr)
+	}
+	choice.Held = app.held
 	ctx, end, failure := beginRestore(ctx, root)
 	if failure != nil {
 		return failure
@@ -146,7 +154,7 @@ func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root,
 	choice.Confirm(ctx, root, rows)
 	stopped := ctx.Err() != nil
 	report := builtinRestoreReport{Version: 1, Host: "pty", Name: entry.Name, Generation: entry.Generation,
-		Digest: entry.Digest, Fresh: fresh, Status: "completed", Members: rows, Failures: []string{}, NotOpened: notOpened, told: choice.Progress != nil, Stopped: stopped}
+		Digest: entry.Digest, Fresh: fresh, Status: "completed", Members: rows, Failures: []string{}, NotOpened: notOpened, told: choice.Progress != nil, Stopped: stopped, Earlier: app.earlier}
 	if stopped {
 		report.Status = "partial"
 	}
@@ -179,6 +187,7 @@ type builtinRestoreDocument struct {
 	Failures   []string                      `json:"failures"`
 	NotOpened  int                           `json:"notOpened,omitempty"`
 	Stopped    bool                          `json:"stopped,omitempty"`
+	Earlier    *string                       `json:"earlierConversations,omitempty"`
 }
 
 // settle writes the report file and fixes what is printed, as native does
@@ -189,7 +198,7 @@ type builtinRestoreDocument struct {
 // the file could not be written).
 func (r *builtinRestoreReport) settle(write func(document any) (string, error)) {
 	data, err := limitedRestoreJSON(builtinRestoreDocument{Version: r.Version, Host: r.Host, Name: r.Name, Generation: r.Generation,
-		Digest: r.Digest, Fresh: r.Fresh, Status: r.Status, Members: r.Members, Failures: r.Failures, NotOpened: r.NotOpened, Stopped: r.Stopped})
+		Digest: r.Digest, Fresh: r.Fresh, Status: r.Status, Members: r.Members, Failures: r.Failures, NotOpened: r.NotOpened, Stopped: r.Stopped, Earlier: r.Earlier})
 	if err != nil {
 		return
 	}

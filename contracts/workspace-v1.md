@@ -340,7 +340,12 @@ ended on a terminal the built-in host kept is `skipped` (`ended`, "ended, not re
 through ordinary `tmt resume --host pty -- <name>` as a child process in its recorded folder (the
 caller's folder when none was recorded), so binding, preset and channel admission keep their one
 owner; `--fresh` passes `--new` instead and also starts members with a stale or no remembered
-conversation. Each start has 20 seconds; all of them together have [no limit](#time-and-interruption). Members not
+conversation. Before anybody starts, `--fresh` says how many members begin a new conversation. TMT
+remembers only a member's newest conversation, so it also gives each member's exact command for the one before,
+with its folder and start options: up to eight members on the screen, and always in the private
+`<global_dir>/restore-earlier-conversations.json` (the newest 500, newest first), which `--json` names as
+`earlierConversations`. A member without a known earlier conversation is named without a command.
+Each start has 20 seconds; all of them together have [no limit](#time-and-interruption). Members not
 reached because a person stopped the restore are reported, so a rerun finishes the rest and skips what is now live.
 
 Each member reports `status` and `reason`: `started` (`resume_requested`, `fresh`), `skipped`

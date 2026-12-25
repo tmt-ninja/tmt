@@ -58,6 +58,8 @@ type Source struct {
 // SourceMember is a member that a snapshot can start.
 type SourceMember struct {
 	ID, Name string
+	// Folder is where it was saved, nil when that is not known.
+	Folder *string
 	// Unverified says that TMT saved the member from its record alone.
 	Unverified bool
 	// Unnamed says that an older release saved its pane without a name, and
@@ -76,7 +78,7 @@ func (s Source) Members() []SourceMember {
 			slices.ContainsFunc(members, func(member SourceMember) bool { return member.ID == identity.ID }) {
 			continue
 		}
-		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Unverified: identity.Unverified != nil,
+		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Folder: &pane.Cwd, Unverified: identity.Unverified != nil,
 			Unnamed: identity.Unverified != nil && *identity.Unverified == paneUnnamed, Ended: identity.Ended})
 	}
 	return members

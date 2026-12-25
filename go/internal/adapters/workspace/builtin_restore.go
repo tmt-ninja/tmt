@@ -43,7 +43,7 @@ func (choice BuiltinRestoreChoice) Selection() (SnapshotEntry, *Generation) {
 func (choice BuiltinRestoreChoice) Members() []SourceMember {
 	var members []SourceMember
 	for _, member := range choice.document.snapshot.Members {
-		members = append(members, SourceMember{ID: member.Identity.ID, Name: member.Identity.Name})
+		members = append(members, SourceMember{ID: member.Identity.ID, Name: member.Identity.Name, Folder: member.Cwd})
 	}
 	return members
 }
@@ -55,7 +55,7 @@ func (choice BuiltinRestoreChoice) Restore(ctx context.Context, root home.Root, 
 ) []BuiltinRestoreRow {
 	return choice.restoreBuiltin(ctx, fresh, func(ctx context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
 		checked, err := checkBuiltinRestoreMember(ctx, root, member, observeOtherHost)
-		startable := checked.Action == "resumable" || fresh && (checked.Action == "no_remembered_session" || checked.Action == "stale_requires_retry")
+		startable := checked.Action == "resumable" || fresh && startsAnew(checked.Action)
 		if err == nil && startable && choice.Held[checked.IdentityID] {
 			checked.Action = "start_options"
 		}
@@ -120,6 +120,19 @@ func (choice BuiltinRestoreChoice) AcceptBuiltinRestoreChoice(root home.Root, ro
 
 func WriteBuiltinRestoreReport(root home.Root, value any) (string, error) {
 	return writeRestoreReport(root, "restore-last-pty.json", value)
+}
+
+func startsAnew(action string) bool {
+	return action == "resumable" || action == "no_remembered_session" || action == "stale_requires_retry"
+}
+
+// StartsAnew reports whether a restore with new conversations would start the
+// member now, by the check that the restore itself makes at its turn.
+func (m SourceMember) StartsAnew(ctx context.Context, root home.Root,
+	observeOtherHost func(context.Context, core.Identity, core.Binding) (bool, error),
+) bool {
+	checked, err := checkBuiltinRestoreMember(ctx, root, BuiltinMember{Cwd: m.Folder, Identity: SnapshotIdentity{ID: m.ID, Name: m.Name}}, observeOtherHost)
+	return err == nil && startsAnew(checked.Action)
 }
 
 // checkBuiltinRestoreMember reads only the current record for the saved UUID.

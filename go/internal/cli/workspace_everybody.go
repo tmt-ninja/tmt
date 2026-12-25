@@ -745,6 +745,7 @@ func (app application) restoreEverybody(ctx context.Context, root home.Root, inv
 	}
 	// One question for all parts.
 	app.held = app.heldStarts(ctx, root, inv, members, stderr)
+	app.earlier = app.tellFresh(ctx, root, inv, members, stderr)
 	report := everybodyReport{parts: found.parts, found: found}
 	whole := context.WithoutCancel(ctx)
 	// One lock over all hosts: between two of them another restore could begin.
