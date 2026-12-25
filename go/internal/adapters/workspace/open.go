@@ -268,23 +268,28 @@ func (s Source) Plan(ctx context.Context, root home.Root, running MemberRunning)
 	return plan, nil
 }
 
-// ownPane reports, from the records as they are now, that this pane is still the
-// last place of the saved member and of nobody else, and that its agent runs
-// nowhere.
+// ownPane reports, from the records as they are now, that nobody else has this
+// pane, that it is still the last place of the saved member or that they went to
+// another host since, and that their agent runs nowhere.
 func (s Source) ownPane(ctx context.Context, root home.Root, saved SnapshotPane, running MemberRunning) bool {
 	server := s.Document.Snapshot.Server
-	rows, err := storage.ReadWorkspaceSocket(ctx, root, server.Socket)
+	rows, err := storage.ReadWorkspaceBound(ctx, root)
 	if err != nil || saved.Identity == nil || running == nil {
 		return false
 	}
 	own := false
 	for _, row := range rows {
 		binding := row.Binding
-		if binding == nil || binding.Server.Host != server.Host || binding.PaneID != saved.Native {
+		sameHost := binding.Server.Host == server.Host
+		here := sameHost && binding.Server.Socket == server.Socket && binding.PaneID == saved.Native
+		if string(row.Identity.ID) != saved.Identity.ID {
+			if here {
+				return false
+			}
 			continue
 		}
-		if own || string(row.Identity.ID) != saved.Identity.ID || string(binding.ID) != saved.Identity.Binding ||
-			binding.Server.PID != server.Process.PID || binding.Server.StartTime != server.Process.StartIdentity {
+		sameRun := binding.Server.PID == server.Process.PID && binding.Server.StartTime == server.Process.StartIdentity
+		if string(binding.ID) != saved.Identity.Binding || sameHost && !(here && sameRun) {
 			return false
 		}
 		live, err := running(ctx, row.Identity, *binding)

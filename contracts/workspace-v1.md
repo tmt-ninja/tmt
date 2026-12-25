@@ -284,7 +284,8 @@ Rex gives a pane the same ID after a restart, with a new shell in it. A restore 
 a member in that pane, when all of this holds right before the text goes in:
 
 1. The snapshot names the pane for this member.
-2. The member's last binding names the same pane of the same server run as the snapshot.
+2. The member's last binding names the same pane of the same server run as the snapshot, or it is on another host. So a member
+   who was brought back in tmux or on the built-in host returns to the old pane. A member who has another pane or server of this host does not.
 3. No other member's binding names it.
 4. The member runs nowhere.
 5. A plain shell is in front and shows its prompt, and nobody has typed since it began.
@@ -431,7 +432,7 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
 - <a id="members-who-moved"></a>**No pane is opened empty or twice.** The saved pane of a member who opens elsewhere, or was taken out, gets no tab. When
   everybody opens in tmux, a member of another host goes back to the pane that the snapshot of that tmux server still has for them,
   in its split, with the conversation and folder saved last. This needs a server that is not the saved one and on which nothing
-  was restored yet; otherwise the member gets a tab. A plain pane that several snapshots hold opens once: a capture records the
+  was restored yet; otherwise the member gets a tab. In Rex each member returns to [their own pane](#a-members-own-pane) under the conditions there. A plain pane that several snapshots hold opens once: a capture records the
   saved pane that a tab was opened for (`standsFor`), from the record of the opened panes above.
 - **On the built-in host** only members start, one at a time, as in its own restore; `notOpened`
   counts the plain shells and commands left out.

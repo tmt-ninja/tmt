@@ -94,7 +94,6 @@ func TestOnlyTheLastPlaceOfAMemberIsUsedAgain(t *testing.T) {
 		"another member":                func(_ *Snapshot, pane *SnapshotPane) { pane.Identity.ID = "another" },
 		"another pane":                  func(_ *Snapshot, pane *SnapshotPane) { pane.Native = "b" },
 		"another run of the server":     func(saved *Snapshot, _ *SnapshotPane) { saved.Server.Process.PID++ },
-		"another host":                  func(saved *Snapshot, _ *SnapshotPane) { saved.Server.Host = "herdr" },
 	} {
 		source, pane := world.source, world.pane()
 		change(&source.Document.Snapshot, &pane)
@@ -102,6 +101,29 @@ func TestOnlyTheLastPlaceOfAMemberIsUsedAgain(t *testing.T) {
 			t.Fatalf("%s: the pane is used", name)
 		}
 	}
+	// Whoever went to another host may come back, but not beside a living agent
+	// there, or from another pane or server of this one.
+	saved := world.pane()
+	for _, moved := range []struct {
+		name, set string
+		check     MemberRunning
+		want      bool
+	}{
+		{"back from tmux", "transport='tmux',socket_path='/tmp/t',pane_id='%1',server_pid=9", nobody, true},
+		{"back from the built-in host", "transport='pty',socket_path='/s/pty/1.sock',pane_id='pty_1'", nobody, true},
+		{"its agent runs there", "", running, false},
+		{"nobody knows", "", unknown, false},
+		{"another pane of this host", "transport='rex',socket_path='" + driverSocket + "',pane_id='b'", nobody, false},
+		{"another server of this host", "transport='rex',socket_path='/other',pane_id='a'", nobody, false},
+	} {
+		if moved.set != "" {
+			world.exec("UPDATE bindings SET " + moved.set + " WHERE identity_id='" + placeAnn + "'")
+		}
+		if got := world.source.ownPane(t.Context(), world.root, saved, moved.check); got != moved.want {
+			t.Fatalf("%s: the pane is used: %t", moved.name, got)
+		}
+	}
+	world.exec("UPDATE bindings SET transport='tmux',socket_path='/tmp/t',pane_id='%1' WHERE identity_id='" + placeAnn + "'")
 	world.bind(placeBob, "bob", "b-bob", "second", core.ServerEvidence{Host: "rex", Socket: driverSocket, PID: 71, StartTime: "later"})
 	if world.source.ownPane(t.Context(), world.root, world.pane(), nobody) {
 		t.Fatal("a pane that two members name is used")
@@ -143,6 +165,18 @@ func (w *placeWorld) bind(id, name, binding, serverID string, server core.Server
 		pane_id,pane_pid,bound_at,last_verified_at) VALUES (?,?,?,?,?,?,?,'a',789,'1000','1000')`,
 		binding, id, server.Host, server.Socket, serverID, server.PID, server.StartTime)
 	if err := errors.Join(identity, bound, db.Close()); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *placeWorld) exec(statement string) {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", w.root.Database)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	_, err = db.ExecContext(w.t.Context(), statement)
+	if err := errors.Join(err, db.Close()); err != nil {
 		w.t.Fatal(err)
 	}
 }
