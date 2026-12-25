@@ -123,8 +123,8 @@ func TestAKeyDoesNotReachADialogThatAReadHasJustOpened(t *testing.T) {
 			t.Errorf("itself %v: Esc reached a dialog that was not painted", itself)
 		}
 		b.Draw(120, 30)
-		if b.Input(esc); (b.app.terminalKeys == nil) == itself {
-			t.Errorf("itself %v: Esc just after the first frame: open %v", itself, b.app.terminalKeys != nil)
+		if b.Input(esc); b.app.terminalKeys != nil {
+			t.Errorf("itself %v: Esc does not leave the dialog that is painted", itself)
 		}
 	}
 	b := open(true)

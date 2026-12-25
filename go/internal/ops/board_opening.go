@@ -45,7 +45,7 @@ func (b *BoardSession) drawOpening(buffer *tui.Buffer, now time.Time) {
 // lateDialog is a dialog that a finished read opened, not a key or a click.
 type lateDialog struct {
 	open bool
-	// itself: nobody asked for it, so it takes a moment to be noticed.
+	// itself: nobody asked for it, so for a moment a q still means the board.
 	itself bool
 	// seen is when a frame first showed it.
 	seen time.Time
@@ -73,8 +73,8 @@ func (a *boardApp) lateDrawn(now time.Time) {
 	}
 }
 
-// tooNew: nobody can have read the dialog that a read opened yet. A key now was
-// meant for what stood there before.
+// tooNew: the dialog that a read opened is not painted yet, or nobody can have
+// noticed it.
 func (a *boardApp) tooNew(now time.Time) bool {
 	late := &a.late
 	if late.open && (!a.modalOpen() || !late.seen.IsZero() && (!late.itself || now.Sub(late.seen) >= typingGap)) {
@@ -84,7 +84,8 @@ func (a *boardApp) tooNew(now time.Time) bool {
 }
 
 // openingInput takes the input that the opening frame answers. Nothing reaches
-// a dialog that is not on the screen yet, or that has only just come up by itself.
+// a dialog that is not on the screen yet. One that has just come up by itself
+// takes every key but a q, which was meant for the board.
 func (b *BoardSession) openingInput(event tui.Event) bool {
 	a := b.app
 	if a.view != nil && !a.tooNew(time.Now()) {
@@ -106,7 +107,7 @@ func (b *BoardSession) openingInput(event tui.Event) bool {
 			return true
 		}
 	}
-	return a.pendingTyping == nil && a.modalOpen() &&
+	return a.pendingTyping == nil && a.modalOpen() && (a.view == nil || a.late.seen.IsZero()) &&
 		(event.Kind == tui.EventKey || event.Kind == tui.EventPaste || event.Kind == tui.EventMouse && event.Mouse.Kind != tui.MouseMoved)
 }
 
