@@ -290,7 +290,7 @@ a member in that pane, when all of this holds right before the text goes in:
 5. A plain shell is in front and shows its prompt, and nobody has typed since it began.
 
 Whatever is not proved counts as not true, and the member then starts in a new tab; the result says which of the two it was.
-Nothing is typed into a pane in doubt. Plain panes that are there already are not opened a second time.
+Nothing is typed into a pane in doubt. That this very shell is still in front is checked again directly before the text and before its Enter. Plain panes that are there already are not opened a second time.
 
 A shell shows its prompt once the terminal reads single keys; while its start files run, it does not. Right after a
 restart the restore therefore waits once until the shells are 4 seconds old. "Nobody has typed" is read from the access time of the terminal. A shell reads its terminal by itself

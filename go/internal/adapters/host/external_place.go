@@ -45,13 +45,15 @@ func (r ExternalLayoutReader) RunInUnusedShell(ctx context.Context, socket, serv
 	if !ready(ctx) || !sys.TerminalUnused(ctx, shell.PID) {
 		return ports.DeliveryNotStarted, ErrPaneInUse
 	}
+	// This command is meant for the shell. So the check before the text and before
+	// its Enter is the reverse of a message's: this very shell has to be in front.
 	return r.driver.inputStaged(ctx, socket, pane, command, inPlaceSubmitDelay, func() error {
 		observed, err := (runtime.Observer{Process: r.driver.runner}).Observe(ctx, shell.PID)
-		if err != nil || !observed.Incarnation.Same(shell) {
+		if err != nil || !observed.Incarnation.Same(shell) || !errors.Is(runtime.RefuseShell(ctx, uint64(shell.PID)), runtime.ErrShellInFront) {
 			return ErrPaneInUse
 		}
 		return nil
-	})
+	}, nil)
 }
 
 // inPlaceSubmitDelay lets a shell take the pasted line before its Enter.
