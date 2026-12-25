@@ -272,6 +272,8 @@ Other Core writes can also invalidate a cursor.
   binding stays until the pane is lost or a person ends it; `nextStep`, run in that
   pane, settles it. Meanwhile nothing is typed there, and a talk by name waits in the
   member's inbox.
+  Only `ls --json` has `marked` (`pane`, `nextStep`), when a saved member has no pane in TMT, but one
+  pane of a known tmux server still carries its exact mark; `nextStep` binds it there again.
 - `board.config` reads the current `config show --json` fields `paths.global`,
   `resolved.theme`, `resolved.user.name`, `sources.user.name` and `themeError`
   (null or an object with `key` and `message`). Ops owns its separate settings.

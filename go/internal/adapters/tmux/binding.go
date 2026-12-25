@@ -126,6 +126,38 @@ func (c Client) SnapshotPane(ctx context.Context, pane ports.PaneRef) (core.Endp
 	return probe, nil
 }
 
+// MarkedMembers finds the panes of a running server whose mark names a member and
+// is exact for this pane and server. A member marked in two panes is left out:
+// neither pane is proved. It changes nothing and starts no server.
+func (c Client) MarkedMembers(ctx context.Context, socket string) (map[core.IdentityID]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.several())
+	defer cancel()
+	text, err := c.run(ctx, socket, evidenceMaxBytes, nil, "list-panes", "-a", "-F", bindingFormat)
+	if err != nil {
+		return nil, err
+	}
+	found, twice := make(map[core.IdentityID]string), make(map[core.IdentityID]bool)
+	for line := range strings.Lines(text) {
+		row, valid := decodeRow(strings.TrimSuffix(line, "\n"), 7)
+		if !valid {
+			continue
+		}
+		server, pane, valid := parseBindingRow(row, socket)
+		if !valid || pane.Marker == nil || pane.Marker.ServerID != server.ID || pane.Marker.PanePID != pane.PID {
+			continue
+		}
+		id := pane.Marker.IdentityID
+		if earlier, known := found[id]; known && earlier != pane.ID {
+			twice[id] = true
+		}
+		found[id] = pane.ID
+	}
+	for id := range twice {
+		delete(found, id)
+	}
+	return found, nil
+}
+
 // ProbeBindings observes one saved server's selected pane IDs without writing
 // metadata. A live result is a complete inventory only for those IDs.
 func (c Client) ProbeBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string) (core.EndpointProbe, error) {
