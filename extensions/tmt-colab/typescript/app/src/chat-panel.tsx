@@ -1,4 +1,4 @@
-import { ThreadSendFailureProvider } from './comment-send-failures.js';
+import { ThreadSendFailureProvider, type SendFailureStore } from './comment-send-failures.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react';
@@ -46,9 +46,15 @@ const chatMayFocus = () => {
   const held = document.activeElement;
   return !held || held === document.body || !!held.closest('.tmt-side-panel');
 };
-export function ChatPanel(props: Parameters<typeof ChatContents>[0]) {
+export function ChatPanel({
+  failures,
+  ...props
+}: Parameters<typeof ChatContents>[0] & {
+  /** The failed deliveries of the page this Chat belongs to; without it they end with the panel. */
+  failures?: SendFailureStore;
+}) {
   return (
-    <ThreadSendFailureProvider>
+    <ThreadSendFailureProvider store={failures}>
       <ChatContents {...props} />
     </ThreadSendFailureProvider>
   );
