@@ -13,6 +13,7 @@ import {
   visitor,
   whole,
 } from './service.js';
+import { slowLine, typedLines, typeLines } from '../acceptance/harness/slow-line.js';
 
 const [INTRO, SECOND, HTML] = [randomUUID(), randomUUID(), randomUUID()];
 /** Code on the page that looks for the address in every place a frame can name. */
@@ -68,13 +69,14 @@ class Published extends Service {
     await this.owner('POST', `pages/${this.page}`, form);
     return { edit, view };
   }
-  /** The text of each block, as whoever shares takes it home. */
+  /** The text of each block in the page's order, as whoever shares takes it home. */
   async texts(): Promise<string[]> {
     const { blocks } = (await this.owner('GET', `pages/${this.page}`)) as {
-      blocks: Record<string, { deleted?: number; text?: { s: string } }>;
+      blocks: Record<string, { deleted?: number; pos: string; text?: { s: string } }>;
     };
     return Object.values(blocks)
       .filter(({ deleted }) => deleted === undefined)
+      .sort((a, b) => (a.pos < b.pos ? -1 : 1))
       .map(({ text }) => text?.s ?? '');
   }
 }
@@ -358,3 +360,19 @@ test('the secret is in no request, and code on the page cannot read it', async (
   expect(sent.length).toBeGreaterThan(2);
   expect(sent.join(' ')).not.toContain(secret);
 });
+
+for (const ms of [50, 100, 150, 400])
+  test(`each Enter splits where it was pressed, ${ms} ms each way`, async ({ browser }) => {
+    const { edit } = await service.publish();
+    const page = await (await browser.newContext()).newPage();
+    await slowLine(page, /.*/, ms);
+    await page.goto(edit.url);
+    await page.locator(`[data-block-id="${INTRO}"]`).click();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+    await typeLines(page);
+    const [first, ...rest] = typedLines;
+    await expect
+      .poll(() => service.texts(), { timeout: 15_000 })
+      .toEqual([`Start.${first}`, ...rest, 'More.', '']);
+    await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText('zeta');
+  });

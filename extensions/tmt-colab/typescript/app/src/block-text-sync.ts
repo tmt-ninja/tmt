@@ -94,6 +94,10 @@ export class BlockTextSync {
   /** Its editor closed or went to another block, and what is typed here still goes out. It does not
    * follow the page any more: another text may. */
   left = false;
+  /** Where Enters that still wait for the op on its way split the text, in the order of the text
+   * the editor shows (#9280). While there is one, nothing more goes out from here: the split takes
+   * all that is typed. */
+  #breaks: number[] = [];
 
   constructor(
     readonly id: string,
@@ -220,6 +224,7 @@ export class BlockTextSync {
   draw(caret: number): Shown | undefined {
     if (!this.ordered) return undefined;
     const now = this.#now(caret);
+    this.#breaks = this.#moved(this.#breaks);
     this.#shown = this.#local;
     this.#moves = [];
     this.#told = 0;
@@ -243,9 +248,45 @@ export class BlockTextSync {
     return this.#inflight !== undefined || this.#answered;
   }
 
-  /** The person typed: the editor now shows `text`. */
-  typed(text: string): void {
+  /** An Enter at `at` waits here for the op on its way. */
+  break(at: number): void {
+    this.#breaks = [...this.#breaks, at].sort((a, b) => a - b);
+  }
+  /** Backspace at `at` takes back the Enter that waits there; whether there was one. */
+  unbreak(at: number): boolean {
+    const found = this.#breaks.lastIndexOf(at);
+    if (found >= 0) this.#breaks.splice(found, 1);
+    return found >= 0;
+  }
+  get breaking(): boolean {
+    return this.#breaks.length > 0;
+  }
+  /** The waiting Enters' places in `text`, which wait no more. */
+  takeBreaks(): number[] {
+    const breaks = this.#moved(this.#breaks);
+    this.#breaks = [];
+    return breaks;
+  }
+  #moved(places: readonly number[]): number[] {
+    return places.map((at) =>
+      this.#moves.reduce((now, { change, after }) => place(change, now, after), at),
+    );
+  }
+  /** What is typed at a waiting Enter comes after it. The caret says where the typing was: the
+   * texts alone do not, when a letter is typed next to the same one. */
+  #typeOver(from: string, to: string, caret?: number) {
+    if (!this.#breaks.length || from === to) return;
+    const by = [...to].length - [...from].length;
+    this.#breaks = this.#breaks.map((at) => {
+      if (caret === undefined) return caretThrough(from, to, at);
+      return at > caret - by ? at + by : Math.min(at, caret);
+    });
+  }
+
+  /** The person typed: the editor now shows `text`, with the caret at `caret`. */
+  typed(text: string, caret?: number): void {
     const local = this.#local;
+    this.#typeOver(this.ordered ? this.#shown : local, text, caret);
     if (this.ordered) {
       let typed = typedChange(this.#shown, text);
       const change = typed;
@@ -336,8 +377,10 @@ export class BlockTextSync {
       this.#held = { text: remote, seq };
       return { text: from, caret, dropped: false, from };
     }
+    const breaks = this.#breaks;
     const shown = this.#merge(this.#base, remote, caret);
     if (this.#order()) {
+      this.#breaks = breaks;
       this.#shown = shown.from;
       this.#moves = [{ change: typedChange(shown.from, shown.text), after: false }];
       this.#told = 1;
@@ -384,6 +427,7 @@ export class BlockTextSync {
         ? { text: remote, dropped: [] }
         : textMerge.merge(from, remote, this.#local, 'both');
     const moved = caretThrough(this.#local, merged.text, caret);
+    this.#breaks = this.#breaks.map((at) => caretThrough(this.#local, merged.text, at));
     this.#base = remote;
     this.#local = merged.text;
     return { text: merged.text, caret: moved, dropped: merged.dropped.length > 0, from: shown };
