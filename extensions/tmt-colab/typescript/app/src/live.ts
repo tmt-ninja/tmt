@@ -1664,6 +1664,8 @@ export class Live implements PageBinding {
     attachments?: attachment.DocumentChange,
   ): Promise<BlocksOutcome> {
     if (this.#closed || this.#error) throw new Error('Page editing unavailable');
+    await this.texts.joined();
+    if (this.#closed || this.#error) throw new Error('Page editing unavailable');
     if (this.texts.page && (!attachments || attachment.emptyDocumentChange(attachments))) {
       await this.texts.change(ops);
       if (this.canWork()) this.#retryTodoNumbers();

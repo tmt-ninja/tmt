@@ -292,6 +292,11 @@ export class PageChannel implements OrderedTexts {
   async online(): Promise<void> {
     if (this.waits) await new Promise<void>((resolve) => this.#waiters.push(resolve));
   }
+  /** Until the serve told whether the page is in the page store. A change that went the signed way
+   * meanwhile would be hidden by the page as it came with that answer, which is from before it. */
+  async joined(): Promise<void> {
+    if (this.#joining) await new Promise<void>((resolve) => this.#waiters.push(resolve));
+  }
   #waiters: (() => void)[] = [];
   #online() {
     for (const resolve of this.#waiters.splice(0)) resolve();
