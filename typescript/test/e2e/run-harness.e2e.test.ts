@@ -579,8 +579,9 @@ exec /opt/tmt-tests/claude "$@"
         expect(recorded[2].env).toEqual({ pct: '40', mini: '' });
         const unbound = await fixture.runCli(['resume'], { pane: empty });
         expect(unbound.code).toBe(1);
-        expect(unbound.stderr).toContain('No identity is bound');
-        expect(unbound.stderr).toContain('Preset');
+        expect(unbound.stderr).toContain(
+          'This terminal belongs to no member. Add the name of one: Preset'
+        );
         const shown = await fixture.runCli(['resume', '--show', 'Preset']);
         expect(shown.code).toBe(0);
         expect(JSON.parse(shown.stdout)).toMatchObject({

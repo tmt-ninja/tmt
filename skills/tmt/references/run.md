@@ -9,7 +9,10 @@ The rules of the skill entry (`tmt learn --skill`) still apply.
 temporary name such as `claude-12ab34cd56ef`, with one naming hint and no prompt.
 Inside the agent, `tmt this <name>` (or `name`) renames only a verified auto-named
 identity, preserving its UUID, binding, session and any opted-in channel. In a built-in
-terminal it renames the terminal's own member, also a saved one, when nobody has the name.
+terminal it renames the terminal's own member, also a saved one, when nobody has the name;
+typed by an agent that a person started by hand in that member's shell, it also takes the
+agent in. In a terminal of no member, such as an extra terminal, `tmt this <name>` of a stopped
+member asks the person once and resumes it; otherwise it names the command that starts one.
 Naming does not save: use `tmt this --save <name>` or `tmt run --save <agent>`.
 Normal exit keeps the binding; temporary retirement still follows unbind or
 conclusive pane loss. A failed spawn retires only the new temporary auto-name.
@@ -106,9 +109,13 @@ opened under it), oldest first, with what runs in each and its reference
 `tmt terminal read <tmt/terminal/id>` prints that terminal's current screen as
 text, without scrollback. Both only read; they never type into or resize a
 terminal. For a member's own screen, use `tmt check <name>`.
+`tmt run <name> <agent>` or `tmt resume <name>` typed in an extra terminal, or in the shell
+of another member's ended agent, starts the member in a terminal of its own and shows it there.
+From an extra terminal the board then puts it in the owner's squad, once for each start: only a
+member of no squad, and only when the owner is in exactly one.
 
 `tmt resume` uses this pane's verified bound identity; an unbound pane refuses and
-lists saved names. `tmt resume <name>` (alias `tmt run --resume <name>`) resumes the exact
+lists saved names other than the person's. `tmt resume <name>` (alias `tmt run --resume <name>`) resumes the exact
 hook-recorded session in the current verified host, or a new built-in terminal outside one. It replays the associated executable,
 last observed model and launch effort. `--model` and `--effort` before the name
 explicitly override those values; present allowed environment keys override stored

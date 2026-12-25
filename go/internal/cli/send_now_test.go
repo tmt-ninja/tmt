@@ -294,7 +294,7 @@ func TestSendNowReportsNativeOutput(t *testing.T) {
 	}
 	for _, fixture := range []struct{ code, message, suggestion string }{
 		{"MEMBER_PAUSED", "Could not send now. The member is paused.", "On the board, open the member's terminal and choose Resume. Then retry '" + flavor.Binary + " send-now " + string(request) + "'."},
-		{"MEMBER_ENDED", "Could not send now. The member's agent has ended.", "On the board, open the member's terminal. If a shell is running, exit it first. Choose Resume. Then retry '" + flavor.Binary + " send-now " + string(request) + "'."},
+		{"MEMBER_ENDED", "Could not send now. The member's agent has ended.", "Start it again with " + flavor.Binary + " resume -- <name>, or with Resume on the board. Then retry '" + flavor.Binary + " send-now " + string(request) + "'."},
 		{"SEND_NOW_UNREACHABLE", "Could not send now: the agent could not be reached", "Nothing was typed; retry '" + flavor.Binary + " send-now " + string(request) + "' after it continues."},
 		{"DELIVERY_UNCERTAIN", "It may have been sent. Delivery is not confirmed, so do not send it again.", "Inspect with '" + flavor.Binary + " result " + string(request) + "'."},
 	} {

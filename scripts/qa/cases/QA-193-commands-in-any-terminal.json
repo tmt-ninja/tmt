@@ -1,0 +1,92 @@
+{
+  "id": "QA-193",
+  "title": "A command in any terminal on the board starts or continues an agent",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9082
+  ],
+  "start": [
+    "A squad with one member in the built-in terminal. A person opened a terminal on the board: an extra one, a saved one, or the shell after an ended agent."
+  ],
+  "steps": [
+    "Type `tmt run NEW claude`.",
+    "Type `tmt this STOPPED`, and answer y.",
+    "Start an agent with `claude`, let it run `tmt this NEW`, and follow what it says.",
+    "Take the new member out of the squad while two boards are open."
+  ],
+  "expect": [
+    "The agent runs and shows in this terminal. A message and what is typed next reach it once.",
+    "In an extra terminal it joins the squad of the terminal's owner, and the last line of the board says so.",
+    "`tmt this STOPPED` asks once and continues the old conversation.",
+    "For an agent started by hand it says why TMT cannot take it in, and names the command that starts a new conversation.",
+    "A member that was taken out stays out."
+  ],
+  "symptom": [
+    "\"No identity is bound to this pane\", and no step that helps.",
+    "The new member runs, but is in no squad."
+  ],
+  "control": "`tmt whoami` there says that the terminal belongs to no member.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.953 for all but run-saved, which passes, and stays-out, which it cannot test"
+    ],
+    "passes_on": [
+      "the build of #9082"
+    ],
+    "by": "tui-claude-21, 1 run of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "terminal_commands.py",
+  "variants": [
+    {
+      "name": "run-extra",
+      "runs": 3,
+      "what": "`tmt run fresh claude` in an extra terminal of a member"
+    },
+    {
+      "name": "run-saved",
+      "runs": 3,
+      "what": "the same in a saved terminal"
+    },
+    {
+      "name": "run-after",
+      "runs": 3,
+      "what": "the same in the shell after a member's agent ended"
+    },
+    {
+      "name": "this-extra",
+      "runs": 3,
+      "what": "`tmt this other` for a stopped member, in an extra terminal"
+    },
+    {
+      "name": "this-saved",
+      "runs": 3,
+      "what": "the same in a saved terminal"
+    },
+    {
+      "name": "by-hand",
+      "runs": 3,
+      "what": "an agent started with `claude` runs `tmt this fresh`; then the named command"
+    },
+    {
+      "name": "stays-out",
+      "runs": 3,
+      "what": "a new member is taken out of the squad, with two boards open"
+    }
+  ],
+  "automated_by": "TestAStartInAnExtraTerminalNamesItsOwner, TestThisContinuesAStoppedMemberOnceAPersonAgrees and the StartedBeside tests cover single steps. Not covered here: a real Claude or Codex"
+}

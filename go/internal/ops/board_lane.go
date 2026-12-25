@@ -79,6 +79,7 @@ func (a *boardApp) submit(progress string, work func(core *Core) func(a *boardAp
 func (a *boardApp) TakeJobs() []LaneJob {
 	a.offerTerminals()
 	a.offerOfflineResume()
+	a.offerStartedBeside()
 	a.offerWorkRead()
 	a.offerSkillsRead()
 	a.offerLocalUnread()

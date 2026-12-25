@@ -407,7 +407,7 @@ func TestResumeNamedPresetAndForgetWithoutAHost(t *testing.T) {
 	run(3, "", "error: Identity 'Missing' was not found\n", "resume", "--forget-launch", "Missing")
 
 	app.caller = callerSelector{}
-	const unbound = "error: No identity is bound to this pane. Specify a saved identity: Worker\n"
+	const unbound = "error: This terminal belongs to no member. Add the name of one: Worker\n"
 	run(1, "", unbound, "resume", "--forget")
 	run(1, "", unbound, "resume", "--forget-launch")
 

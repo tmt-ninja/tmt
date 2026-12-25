@@ -477,10 +477,12 @@ func sendNowClosed() *output.Failure {
 }
 
 // Both talk and send-now get these refusals from the built-in terminal.
-const (
-	pausedStep = "On the board, open the member's terminal and choose Resume."
-	endedStep  = "On the board, open the member's terminal. If a shell is running, exit it first. Choose Resume."
-)
+const pausedStep = "On the board, open the member's terminal and choose Resume."
+
+// endedStep needs no exit from a shell there: a resume takes the terminal back.
+func endedStep(name string) string {
+	return "Start it again with " + flavor.Binary + " resume -- " + name + ", or with Resume on the board."
+}
 
 func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 	message := ""
@@ -494,7 +496,7 @@ func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 	case "MEMBER_PAUSED", "MEMBER_ENDED":
 		reason, step := "The member is paused.", pausedStep
 		if code == "MEMBER_ENDED" {
-			reason, step = "The member's agent has ended.", endedStep
+			reason, step = "The member's agent has ended.", endedStep("<name>")
 		}
 		failure := bindingFailure(code, "Could not send now. "+reason, 1)
 		failure.Suggestion = fmt.Sprintf("%s Then retry '"+flavor.Binary+" send-now %s'.", step, id)

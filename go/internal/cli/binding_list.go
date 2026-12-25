@@ -167,6 +167,7 @@ type bindingPresence struct {
 	runningDriver *core.DriverName
 	driverSupport string
 	person        bool
+	beside        *core.StartedBeside
 	// starting says that a launch lives in the pane whose agent is not recorded
 	// yet. It may run already, so nobody should start the member again.
 	starting  bool
@@ -427,13 +428,16 @@ type bindingListDocument struct {
 	Starting bool `json:"starting,omitzero"`
 	// Person marks the person's own identity; absent for every other row.
 	Person bool `json:"person,omitzero"`
+	// StartedBeside is a start in another member's extra terminal that no board
+	// has decided about.
+	StartedBeside *core.StartedBeside `json:"startedBeside,omitempty"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation, Conflict: p.conflict, Person: p.person, Starting: p.starting,
+		Operation: p.operation, Conflict: p.conflict, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -781,6 +785,23 @@ type listedBinding struct {
 	operation *core.MemberOperation
 	starting  *core.ProcessIncarnation
 	person    bool
+	beside    *core.StartedBeside
+}
+
+func readStartedBeside(tx ports.StoreTx) (map[core.IdentityID]*core.StartedBeside, error) {
+	started, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: core.StartedBesideKey}})
+	if err != nil {
+		return nil, err
+	}
+	beside := make(map[core.IdentityID]*core.StartedBeside, len(started))
+	for _, identity := range started {
+		metadata, err := tx.Identities().ReadMetadata(identity.ID)
+		if err != nil {
+			return nil, err
+		}
+		beside[identity.ID] = core.ReadStartedBeside(metadata[core.StartedBesideKey])
+	}
+	return beside, nil
 }
 
 type listMode uint8
@@ -925,6 +946,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		}
 		// One query names the person for every row; a target lookup reports no mark.
 		people := map[core.IdentityID]bool{}
+		beside := map[core.IdentityID]*core.StartedBeside{}
 		if mode != listTargetOnly {
 			mark := "true"
 			marked, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: core.UserMark, Value: &mark}})
@@ -933,6 +955,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			}
 			for _, identity := range marked {
 				people[identity.ID] = true
+			}
+			if beside, err = readStartedBeside(tx); err != nil {
+				return err
 			}
 		}
 		// Re-read after probing. Keep the original membership and compare
@@ -976,7 +1001,8 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if err != nil {
 				return rememberedDisplayFailure()
 			}
-			listed := listedBinding{reconciledBinding: row, display: display, person: people[row.entry.identity.ID]}
+			listed := listedBinding{reconciledBinding: row, display: display, person: people[row.entry.identity.ID],
+				beside: beside[row.entry.identity.ID]}
 			if operation, ok := operations[row.entry.identity.ID]; ok {
 				listed.operation = &operation
 			}
@@ -1025,7 +1051,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			row.binding.Server.Socket != b.here.Pane.Server || row.binding.Server.PID != b.here.Server.PID) {
 			continue
 		}
-		row.person = entry.person
+		row.person, row.beside = entry.person, entry.beside
 		row = b.withRuntimeDisplay(ctx, row, entry.display)
 		row.starting = b.launcherLives(ctx, entry.starting)
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)

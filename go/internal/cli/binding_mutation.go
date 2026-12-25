@@ -135,6 +135,21 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 			// Native name on the built-in host: the caller's member pane
 			// binds through its supervisor's publication.
 			if owner := b.renamedHere(ctx, name); owner != "" {
+				if b.agentInKeptShell() {
+					// The agent comes in under the member's own name first: a
+					// refusal then leaves everything as it was.
+					if _, failure := b.takeIn(ctx, owner, selection); failure != nil {
+						return failure
+					}
+					if failure, failed := b.rename(ctx, string(owner), rawName, enabled).(*output.Failure); failed && failure != nil {
+						return failure
+					}
+					entry, err := b.findEntry(ctx, string(owner))
+					if err != nil || entry.identity == nil || entry.binding == nil {
+						return bindingUnverified()
+					}
+					return builtInNamed(entry)
+				}
 				renamed := b.rename(ctx, string(owner), rawName, enabled)
 				if failure, failed := renamed.(*output.Failure); failed && failure != nil || !selection.save {
 					return renamed
@@ -145,15 +160,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 			if failure != nil {
 				return failure
 			}
-			// Native name_bound_agent asks every non-tmux host to name the
-			// agent; the built-in host has no agent names (not_linked).
-			// The completion then inserts session after agentName, and its
-			// warning after session (eb41d40f64, binding_command.rs:953-971).
-			report := bindingSuccess(entry)
-			report.badge = nil
-			report.complete = builtInNameDocument(entry)
-			report.document = report.complete(bindCompletion{})
-			return report
+			return builtInNamed(entry)
 		}
 		if selection.renameAuto && b.externalCaller != nil {
 			entry, failure := b.bindExternalCaller(ctx, b.root, b.externalCaller, selection)
@@ -181,6 +188,42 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		report.badge.enabled = &enabled
 		return report
 	})
+}
+
+// agentInKeptShell: the caller is an agent that a person started by hand in the
+// shell of a kept terminal, and its provider names the conversation.
+func (b bindingCLI) agentInKeptShell() bool {
+	if !b.ptyCaller.Shell {
+		return false
+	}
+	session, _ := callerSessionCoordinates(b.lookup)
+	return session != nil
+}
+
+// takeIn binds the caller's own terminal to its member under its own name.
+func (b bindingCLI) takeIn(ctx context.Context, owner core.IdentityID, selection bindingSelection) (bindingEntry, *output.Failure) {
+	current, err := b.findEntry(ctx, string(owner))
+	if err != nil || current.identity == nil {
+		return bindingEntry{}, bindingUnverified()
+	}
+	selection.name, err = core.ValidateExistingName(string(current.identity.Name))
+	if err != nil {
+		return bindingEntry{}, bindingUnverified()
+	}
+	return b.bindPTY(ctx, b.root, *b.ptyCaller, selection)
+}
+
+// builtInNamed reports a bind on the built-in host.
+func builtInNamed(entry bindingEntry) output.Report {
+	// Native name_bound_agent asks every non-tmux host to name the
+	// agent; the built-in host has no agent names (not_linked).
+	// The completion then inserts session after agentName, and its
+	// warning after session (eb41d40f64, binding_command.rs:953-971).
+	report := bindingSuccess(entry)
+	report.badge = nil
+	report.complete = builtInNameDocument(entry)
+	report.document = report.complete(bindCompletion{})
+	return report
 }
 
 // renamedHere is the member that a new name in its own built-in terminal

@@ -58,12 +58,14 @@ type boardApp struct {
 	keyTable   bindingProjection
 	paintKeys  Bindings
 
-	view      *boardView
-	loading   bool // a switch is pending: shown != current
-	tab       OpsTab
-	workspace OpsWorkspace
-	resize    paneResize
-	focus     int
+	view *boardView
+	// besideSeen is the view whose started members were already looked at.
+	besideSeen *boardView
+	loading    bool // a switch is pending: shown != current
+	tab        OpsTab
+	workspace  OpsWorkspace
+	resize     paneResize
+	focus      int
 	// Overlay, menu and search owners; the frame only asks whether each is
 	// present until its surface is ported.
 	modal, searching                     bool

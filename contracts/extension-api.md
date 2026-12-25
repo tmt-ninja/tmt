@@ -895,6 +895,15 @@ not the member. Nothing about it is stored: its supervisor is the one record of 
 owner, so it is not restored after a host restart, and any later process finds it
 again with `terminal.list`.
 
+A `tmt run` or `tmt resume` typed there starts its member in a built-in terminal of its own,
+and marks the start: the member's row in `tmt ls --json` and `board.members` carries
+`startedBeside: {ownerId, atMs}` until an extension settles it. The mark is the identity metadata
+entry `member.started-beside`, the compact JSON of that object. An extension that follows from
+it (Ops puts the member in the owner's squad) first removes the entry with
+`identity.meta.apply`, expecting the exact value it read, and acts only when that applied: one
+start counts once, however many boards are open. The mark describes a start; it is no proof
+and grants nothing.
+
 - `terminal.open` `{identityId}` answers `{identityId, terminalId, socket, pane,
 directory}` once the new supervisor names its owner. `terminalId` and `pane` are
   `term_` and 32 lowercase hex digits. The binding check is `terminal.stream`'s fresh

@@ -935,7 +935,7 @@ func hostTalkRefusal(report *talkReport, identity core.Identity, binding core.Bi
 		retry = pausedStep + " "
 	case "MEMBER_ENDED":
 		failure = report.failure(code, name+"'s agent has ended. The request is queued.", 1)
-		retry = endedStep + " "
+		retry = endedStep(core.CommandWord(name)) + " "
 	case "DELIVERY_AWAITING_APPROVAL":
 		failure = report.failure(code, name+" is waiting on its user; nothing was sent.", 1)
 	case "RECIPIENT_NOT_AGENT":

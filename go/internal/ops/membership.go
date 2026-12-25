@@ -633,6 +633,9 @@ func RemoveMember(core *Core, squad *Squad, name string) (Outcome, *SquadError) 
 	if err != nil {
 		return Outcome{}, err
 	}
+	// A start that no board has decided about must not bring it back.
+	_, _ = core.API("identity.meta.apply", Obj("identityId", member.id, "changes", []any{
+		Obj("key", startedBesideKey, "expect", "any", "then", "remove")}))
 	paused, _, leaveErr, err := withDeparturePause(core, squad.RoomID, member.id, func() (any, *SquadError) {
 		if stepDown != nil {
 			if _, _, err := stepDown.apply(core); err != nil {
