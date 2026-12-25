@@ -1192,6 +1192,39 @@ it('correlates object replies without blocking the inbound executor and keeps ba
   }
 });
 
+it('keeps seven object requests out at once and sends the others in the order they were asked (#9339)', async () => {
+  const { connection, socket, failed } = await open();
+  const requests = () => sent(socket).filter((frame) => frame.type === 'object');
+  const answer = (index: number) =>
+    socket.receive({
+      ...scope,
+      type: 'object-result',
+      requestId: requests()[index]!.requestId,
+      result: { error: { code: 'unavailable' } },
+    });
+  const epochs = Array.from({ length: 12 }, (_, index) => String(index + 1));
+  const asked = epochs.map(async (epoch) => {
+    for await (const _ of connection.attachmentObjects.historySource().frames(epoch, Infinity));
+  });
+  const settled = Promise.allSettled(asked);
+  await vi.waitFor(() => expect(requests()).toHaveLength(7), { timeout: 4_000 });
+  // The first ones ask to end their history when refused; those wait behind all twelve.
+  for (let index = 0; index < 12; index++) {
+    await vi.waitFor(() => expect(requests().length).toBeGreaterThan(index), { timeout: 4_000 });
+    answer(index);
+  }
+  await vi.waitFor(() => expect(requests().length).toBeGreaterThanOrEqual(12), { timeout: 4_000 });
+  expect(
+    requests()
+      .slice(0, 12)
+      .map((frame) => (frame.request as { epoch: string }).epoch),
+  ).toEqual(epochs);
+  expect(failed).not.toHaveBeenCalled();
+  // A close ends the ones that wait too.
+  connection.close();
+  await settled;
+});
+
 it('object method confusion ends the peer and outstanding requests cannot move to a successor', async () => {
   const first = await open();
   const result = first.connection.attachmentObjects.config(performance.now() + 15_000);

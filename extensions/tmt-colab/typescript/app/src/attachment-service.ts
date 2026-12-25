@@ -7,7 +7,7 @@ import {
   requireValue,
   text,
 } from '@tmt/colab-client';
-import { FrozenAttachmentUpload, ATTACHMENT_CHUNK_BYTES } from './attachment-channel.js';
+import { FrozenAttachmentUpload, ATTACHMENT_CHUNK_BYTES, inTurn } from './attachment-channel.js';
 import type { AttachmentObjectOutcome, UsageDetails } from './attachment-channel.js';
 import {
   AdmittedAttachmentRead,
@@ -47,6 +47,8 @@ export type RefusalReason =
   | 'invalid'
   | 'conflict'
   | 'capacity'
+  /** Not the storage: this page's connection holds as many unfinished uploads as it may (#9348). */
+  | 'unfinished'
   | 'too-large';
 /** `refused` never took effect. `unknown` may have: only status of the same original
  * decides. `gone` is a status answer that the original is no longer stored. */
@@ -301,7 +303,9 @@ export class AttachmentService implements AttachmentBinding {
     const base = await currentBase(descriptor, await c.attachmentSnapshot());
     return FrozenAttachmentUpload.capture(descriptor, base, crypto.randomUUID(), raw);
   }
-  /** Begin (or ask status of) the one original, send the missing parts in order, commit.
+  /** Begin (or ask status of) the one original, send the missing parts in order, commit. The serve
+   * takes the parts in the order they were sent and stores none after a gap, so the ones that follow
+   * a refused or lost part change nothing.
    * A throw or `unknown` once the first request left is possibly effected. */
   async #drive(
     stored: StoredAttachment,
@@ -359,12 +363,29 @@ export class AttachmentService implements AttachmentBinding {
       throw new AttachmentUploadError({ kind: 'gone' });
     }
     if (state.result === 'pending') {
-      for (let index = state.nextIndex as number; index < total; index++) {
-        progress(index, total);
-        const part = await answer(channel.part(original, index, this.#bound()));
-        requireValue(part.result === 'progress' && part.nextIndex === index + 1);
+      const next = state.nextIndex as number;
+      progress(next, total);
+      try {
+        await inTurn(
+          next,
+          total,
+          (index) => channel.part(original, index, this.#bound()),
+          async (outcome, index) => {
+            const part = await answer(outcome);
+            // More are stored already when a part that an earlier connection sent came in after
+            // `status`.
+            const reached = part.nextIndex as number;
+            requireValue(part.result === 'progress' && reached > index && reached <= total);
+            if (index + 1 < total) progress(index + 1, total);
+          },
+        );
+        state = await answer(channel.commit(original, this.#bound()));
+      } catch (error) {
+        // A refused upload is over, and the serve holds a few unfinished ones per page: let it go.
+        if (error instanceof AttachmentUploadError && error.failure.kind === 'refused')
+          void this.discard(original);
+        throw error;
       }
-      state = await answer(channel.commit(original, this.#bound()));
     }
     // A receipt is data about the committed bytes, never a publication permit.
     if (
@@ -479,7 +500,9 @@ export class AttachmentService implements AttachmentBinding {
 }
 
 function refusal(outcome: Extract<AttachmentObjectOutcome, { error: unknown }>): RefusalReason {
-  const code = outcome.error.code;
+  const { code, limit } = outcome.error;
+  if (code === 'capacity' && (limit === undefined || limit === 'active-intents'))
+    return 'unfinished';
   return code === 'denied' ||
     code === 'unavailable' ||
     code === 'no-object-channel' ||

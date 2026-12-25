@@ -197,6 +197,10 @@ interface SaveRequest {
   reject(error: Error): void;
 }
 
+/** The serve takes eight object requests of one page at once. It gives a place back just after its
+ * answer left, so the page asks for one less. */
+const OBJECT_REQUESTS = 7;
+
 export class Connection {
   get ownerOnlyContent(): boolean {
     return (
@@ -241,6 +245,9 @@ export class Connection {
       timer: ReturnType<typeof setTimeout> | undefined;
     }
   >();
+  #objectPlaces = 0;
+  /** Object requests that wait for a place, in the order they were asked. */
+  #objectWaits: (() => void)[] = [];
   readonly ready: Promise<Projection>;
   #socket: WebSocket;
   #frames: Frames;
@@ -485,12 +492,23 @@ export class Connection {
     progress?: MintProgress,
   ): Promise<AttachmentObjectOutcome> {
     await this.ready;
-    requireValue(
-      !this.#stopped &&
-        !Number.isNaN(deadline) &&
-        performance.now() < deadline &&
-        this.#objectReplies.size < 8,
-    );
+    if (this.#objectPlaces < OBJECT_REQUESTS) this.#objectPlaces++;
+    else await new Promise<void>((go) => this.#objectWaits.push(go));
+    try {
+      return await this.#sendObject(request, deadline, progress);
+    } finally {
+      // A place goes straight to the one that waits longest: an upload's parts keep their order.
+      const next = this.#objectWaits.shift();
+      if (next) next();
+      else this.#objectPlaces--;
+    }
+  }
+  #sendObject(
+    request: AttachmentObjectRequest,
+    deadline: number,
+    progress?: MintProgress,
+  ): Promise<AttachmentObjectOutcome> {
+    requireValue(!this.#stopped && !Number.isNaN(deadline) && performance.now() < deadline);
     const mint =
       request.method === 'httpreadbatch' && progress
         ? { size: request.selectors.length, next: 0, progress }

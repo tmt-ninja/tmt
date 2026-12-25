@@ -1,6 +1,6 @@
 import { pageAction } from '../test/page-actions.js';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -651,6 +651,82 @@ for (const [when, cutAt] of [
       await expect(chips).toHaveCount(0);
     });
   });
+
+test('a file past the unfinished uploads of one connection is refused alone, and the page stays connected (#9348)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const author = await pairBrowser(world, 'files-author');
+    const created = createPage(world, 'Page files', '<h1>Page files</h1>');
+    let opened = 0;
+    let closed = 0;
+    let full = false;
+    const refusals: unknown[] = [];
+    await author.context.routeWebSocket(/\/sync/, (tab) => {
+      const server = tab.connectToServer();
+      opened++;
+      const ours = new Set<string>();
+      let ack: string | Buffer | undefined;
+      tab.onMessage((message) => {
+        const frame = JSON.parse(String(message));
+        if (frame.type === 'ack') ack = message;
+        // Eight uploads that were begun and given up stand before the page's own first one.
+        if (!full && frame.type === 'object' && frame.request.method === 'begin') {
+          full = true;
+          for (let n = 0; n < 8; n++) {
+            const requestId = randomUUID();
+            ours.add(requestId);
+            const request = { ...frame.request, transferId: randomUUID() };
+            server.send(JSON.stringify({ ...frame, requestId, request }));
+          }
+          // The serve takes eight requests at once, so the page's own waits for their answers.
+          held = message;
+          return;
+        }
+        server.send(message);
+      });
+      let held: string | Buffer | undefined;
+      server.onMessage((message) => {
+        const frame = JSON.parse(String(message));
+        if (frame.type !== 'object-result' || !ours.delete(frame.requestId)) {
+          if (frame.result?.error?.code === 'capacity') refusals.push(frame.result);
+          tab.send(message);
+          return;
+        }
+        // Each frame waits for its receipt before a ninth leaves.
+        if (ack) server.send(ack);
+        if (!ours.size && held) server.send(held);
+      });
+      server.onClose((code, reason) => {
+        closed++;
+        void tab.close({ code, reason });
+      });
+      tab.onClose((code, reason) => {
+        closed++;
+        void server.close({ code, reason });
+      });
+    });
+    const page = await openPage(door, author, created);
+    await expect(
+      page.frameLocator('iframe').getByRole('heading', { name: 'Page files', exact: true }),
+    ).toBeVisible();
+    const panel = await openFiles(page);
+    const picked = { name: 'ninth.txt', mimeType: 'text/plain', buffer: bytes(40 * 1024, 1) };
+    await panel.getByLabel(text.filesChoose, { exact: true }).setInputFiles([picked]);
+    const [before, ended] = [opened, closed];
+    await panel.getByRole('button', { name: text.filesAdd, exact: true }).click();
+    const chip = panel.getByTestId('attachment-chip');
+    await expect(chip).toHaveAttribute('data-state', 'refused', { timeout: 30_000 });
+    await expect(chip).toContainText(text.attachRefused.unfinished);
+    expect(refusals).toEqual([{ error: { code: 'capacity', limit: 'active-intents' } }]);
+    expect([opened, closed]).toEqual([before, ended]);
+    // A new connection has room again.
+    await page.reload();
+    const again = await openFiles(page);
+    await again.getByLabel(text.filesChoose, { exact: true }).setInputFiles([picked]);
+    await again.getByRole('button', { name: text.filesAdd, exact: true }).click();
+    await expect(again.getByTestId('file-row')).toHaveCount(1, { timeout: 30_000 });
+  });
+});
 
 test('files added to the page reach another device and a read-only link byte-identically, and removal follows', async () => {
   await withWorld(async (world) => {

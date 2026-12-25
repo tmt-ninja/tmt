@@ -49,7 +49,11 @@ After sync hello, an `object` frame carries the current sync scope, a generated
 `discard`, `verify`, `read`, `history`, `historynext` or `historycancel`. Responses
 are correlated `object-result` frames in that same scope, containing only `ok` or
 `error`. Eight outstanding requests are allowed per peer; queue failure is a bare
-unavailable response and never a retry. One peer's object requests run in their own
+unavailable response and never a retry. The app asks for at most seven at once and lets a further one
+wait for its turn. Up to five of them are the parts of one upload, or the ranges read back of one
+object, in their order (#9339): one first, one more after each answer within 1.5 s, and one alone again
+after an answer that took longer than 5 s. A peer with eight unfinished uploads answers a further one
+`capacity` with the limit `active-intents`. One peer's object requests run in their own
 order, beside its document frames: neither waits for the other, and an object frame may
 arrive between the chunks of a save or append. Appends, chunks, saves, edits and
 `savestatus` keep their wire order. A `hello` or `subscribe` orders both: earlier object
@@ -193,7 +197,8 @@ leaves the text and the other chips as they are. `refused` outcomes (including a
 backend limit) never took effect and are retried only by an explicit action. A thrown
 request or an `unknown` answer once the first request has left makes the chip
 `unconfirmed`: Send is blocked until the user asks status of that same frozen original
-(a pending transfer continues, never replays) or removes it. A status answer of
+(a pending transfer continues, never replays) or removes it. Retry of a failed message is that
+question for each of its files, and the second try of a refused one. A status answer of
 `expired`, `discarded` or `notObserved` attaches it again from the local bytes;
 `unavailable` and `unknown` say nothing about the original and leave it unconfirmed. Removing, or leaving the
 composer unsent, releases stored originals best effort; the bytes are not kept in saved

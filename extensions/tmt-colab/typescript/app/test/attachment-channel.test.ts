@@ -40,6 +40,14 @@ describe('capacity accounting projection', () => {
       'Storage is full. Usage details are unavailable.\nEXACT HINT',
     );
   });
+  it('takes a capacity refusal of an earlier serve that names no limit (#9339)', () => {
+    expect(objectOutcome({ error: { code: 'capacity' } }, 'begin')).toEqual({
+      error: { code: 'capacity' },
+    });
+    expect(() =>
+      objectOutcome({ error: { code: 'denied', limit: 'requests' } }, 'begin'),
+    ).toThrow();
+  });
   it('refuses malformed counts and accounting outside a capacity refusal', () => {
     for (const chargedBytes of [-1, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])
       expect(() =>
@@ -183,6 +191,48 @@ it('rejects method/result confusion, extra authority and noncanonical object rep
       'status',
     ),
   ).toHaveProperty('ok');
+});
+
+it('reads the ranges of one object several at once and puts each in its place (#9339)', async () => {
+  const value = corpus.cases.find((c) => c.name === `${corpus.channelPolicies[0].name}-asset`)!;
+  const raw = Uint8Array.from({ length: 12 * 32768 + 5 }, (_, at) => (at * 31 + (at >> 15)) & 255);
+  const descriptor = {
+    ...attachment.attachmentDescriptor(strictJson(text(value.input), 2048)),
+    payloadBytes: String(raw.length),
+    payloadSha256: Buffer.from(await digest(raw)).toString('hex'),
+  };
+  const read = (lost?: number) => {
+    let out = 0;
+    let most = 0;
+    let asked = 0;
+    const channel = new AttachmentObjectChannel(async (request) => {
+      if (request.method !== 'verify') throw new Error(request.method);
+      const { offset, count } = request;
+      asked++;
+      most = Math.max(most, ++out);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      out--;
+      if (offset === lost) return { error: { code: 'unavailable' } };
+      const bytes = encodeBinary(raw.slice(offset, offset + count));
+      return { ok: { result: 'read', offset, totalBytes: raw.length, bytes } };
+    });
+    const original = {
+      descriptor,
+      transferId: 't',
+      base: 'b',
+    } as unknown as FrozenAttachmentUpload;
+    const key = Uint8Array.from(Buffer.from(descriptor.objectId, 'hex'));
+    const bytes = import('../src/attachments.js')
+      .then(({ attachmentNamespace }) => attachmentNamespace(descriptor.space, descriptor.page))
+      .then((namespace) => channel.verifier(original).readCommitted(namespace, key, Infinity));
+    return { bytes, most: () => most, asked: () => asked };
+  };
+  const whole = read();
+  expect(await whole.bytes).toEqual(raw);
+  expect(whole.most()).toBe(5);
+  const cut = read(2 * 32768);
+  await expect(cut.bytes).rejects.toThrow();
+  expect(cut.asked()).toBeLessThan(13);
 });
 
 it('status preserves the original and unknown never retries; committed reads check every range and digest', async () => {
