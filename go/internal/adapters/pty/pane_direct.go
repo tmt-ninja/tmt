@@ -66,7 +66,7 @@ func ObservePane(ctx context.Context, root home.Root, paneID string) (PaneEviden
 // DeliverPane is native host/pty.rs input for an explicit pane: paste on one
 // connection, drop it, wait, then Enter on a fresh connection. A failure
 // before the paste is sent is unsent; any later failure is uncertain.
-func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text string, beforeSubmit time.Duration) (ports.DeliveryOutcome, error) {
+func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text string, beforeSubmit time.Duration, asWritten bool) (ports.DeliveryOutcome, error) {
 	if len(text) > ptyprotocol.MaxPayload {
 		return ports.DeliveryNotStarted, errors.New("the message exceeds the paste byte bound")
 	}
@@ -74,7 +74,16 @@ func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text st
 	if !filepath.IsAbs(root.Dir) || !validMember(pane.PaneID) || path != pane.Socket {
 		return ports.DeliveryNotStarted, ErrTerminalUnverified
 	}
+	refuse := func() error {
+		if asWritten {
+			return nil
+		}
+		return runtime.RefuseShell(ctx, pane.Pane.PID)
+	}
 	if text != "" {
+		if err := refuse(); err != nil {
+			return ports.DeliveryNotStarted, err
+		}
 		if outcome, err := paneInput(ctx, path, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)}); err != nil {
 			if outcome == ports.DeliveryUncertain {
 				err = delivery.AtStage(delivery.StagePaste, err)
@@ -84,6 +93,9 @@ func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text st
 	}
 	// Native host/pty.rs input: the pause and Enter fail in Submit.
 	if err := delivery.WaitBeforeSubmit(ctx, beforeSubmit); err != nil {
+		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
+	}
+	if err := refuse(); err != nil {
 		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 	}
 	if _, err := paneInput(ctx, path, ptyprotocol.Control{Tag: ptyprotocol.ControlEnter}); err != nil {

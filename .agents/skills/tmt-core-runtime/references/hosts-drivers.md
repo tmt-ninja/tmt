@@ -770,3 +770,7 @@ and socket mutations prove generation and launch ownership before replacing enro
 `tmt channel inspect|recover` publishes driver reports without owning record logic.
 `delivery::guarded_paste` and `delivery::pane_channel_evidence` are the only paste
 gates; absence of a record under a stored binding alone never permits paste.
+Every path that types into a terminal calls `runtime.RefuseShell` last before the text and
+before its Enter, with the terminal's first process ([rule](../../../../contracts/request-response-v1.md)).
+A new path or host does the same. Only text for a terminal that a person named skips it
+(`DeliveryInput.AsWritten`).

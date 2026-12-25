@@ -119,6 +119,8 @@ type DeliveryInput struct {
 	// key (native pasteEnterDelayMs). Zero submits at once. Cancellation during
 	// the wait is DeliveryUncertain: the text may already be in the terminal.
 	BeforeSubmit time.Duration
+	// AsWritten: a person named this terminal and may mean the shell there.
+	AsWritten bool
 }
 
 // KeyStep is one host input step: literal text or a named key, then a pause.

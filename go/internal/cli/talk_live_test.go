@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
@@ -659,6 +661,7 @@ func TestTalkReportsTransportSocketDenialBeforeInput(t *testing.T) {
 	}
 	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: use the provider's escalation to inspect the retained request. No message was sent; inspect before retrying."
 	pane := ports.PaneRef{Server: socket, PaneID: "%1"}
+	program := strconv.Itoa(clitest.PaneProgram(t))
 	for _, tc := range []struct {
 		name, deniedPath          string
 		named, paste, cleanupOnly bool
@@ -681,6 +684,8 @@ func TestTalkReportsTransportSocketDenialBeforeInput(t *testing.T) {
 					op := spec.Args[3]
 					operations = append(operations, op)
 					switch op {
+					case "display-message": // The pane's process, before the typing.
+						return ports.Bounded{Stdout: []byte(program)}, nil
 					case "set-buffer":
 						if tc.cleanupOnly {
 							return ports.Bounded{}, process.ErrChildCleanupUnconfirmed

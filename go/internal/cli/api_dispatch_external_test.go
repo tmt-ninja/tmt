@@ -40,7 +40,7 @@ func TestExternalDispatchDriverOperations(t *testing.T) {
 	defer cancel()
 	goCLI := filepath.Join(t.TempDir(), "tmt")
 	buildPrivateFixture(t, ctx, goCLI, "../../cmd/tmt")
-	probe, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, os.Getpid())
+	probe, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, clitest.PaneProgram(t))
 	if err != nil || probe.State != runtime.Alive || !probe.Incarnation.Valid() {
 		t.Fatalf("observe private fixture process: %+v, %v", probe, err)
 	}

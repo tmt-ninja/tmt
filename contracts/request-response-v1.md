@@ -523,7 +523,7 @@ request is created and nothing is pasted. If the binding becomes a plain program
 after preparation stored the request, `talk` returns the same code with that
 request's ID: nothing is pasted, its wake settles as unavailable and the request
 stays queued until an agent binds there. A person's own passthrough text is not a
-request and is typed as written. Digest checklists, reply and result notices for
+request and is typed as written there. Digest checklists, reply and result notices for
 that recipient are held, never pasted or dropped, until an agent binds there.
 A built-in member stopped by job control (`paused`, [extension API](extension-api.md#resume-a-paused-member))
 refuses delivery: `talk` returns `MEMBER_PAUSED` (exit 1) with the request's ID and a
@@ -536,6 +536,28 @@ presence stays active.
 Offline recipients with a recorded endpoint produce an
 immediate `queued` result with `offline:true`, without waiting or pasting into a
 shell. Rebinding or coming online never triggers automatic re-wake.
+
+**A shell in front.** A shell would run a message as commands. So Core looks at what has the
+keyboard of the terminal directly before it types a text and again before its Enter, on every host
+and for everything that it types: messages, Send now, Digest checklists, notices, a person's
+passthrough text and the keys that answer a form. If that is a shell at its prompt, nothing is
+typed. `talk` and `send-now` return `MEMBER_ENDED` when Core knows that the agent has ended, else
+`RECIPIENT_NOT_AGENT` (exit 1); the message names the shell, and the suggestion the next step. A
+stored message stays in the inbox; passthrough text is not kept. A shell that appears between the
+text and its Enter is `DELIVERY_UNCERTAIN`, without the Enter. The keys of a form answer are looked at
+one by one: after the first one a shell stops the rest, and the answer is uncertain. If Core cannot see what is in front,
+nothing is typed either (`DELIVERY_PREPARATION_FAILED`).
+
+- **What counts.** The terminal's foreground process group decides, read from the operating system.
+  A shell that an agent uses for a tool, and one that runs a script or `-c`, is no shell in front.
+  Any other program gets the message, as Core cannot know every agent.
+- **Not seen.** A shell on another computer or behind another terminal program: `ssh`, a container,
+  `sudo` with its own terminal, a nested terminal multiplexer.
+- **What a person means.** Passthrough text goes into a shell only in a pane without a member, or
+  in a member started as a plain program.
+- **The gap.** Between the look and the input the agent can still end. That is one call to the host.
+- **Binding a shell** stays allowed, as many start the agent afterwards. `tmt this` and `tmt add`
+  then say that messages wait until an agent runs.
 
 While somebody scrolls in a tmux pane (copy mode, or another mode of tmux), tmux keeps
 the Enter for itself, so Core types nothing there and never ends the mode. The message
@@ -719,7 +741,8 @@ it needs no wake line because the text itself is the delivery. A reply is refuse
 request history and `requests.show` list it with `mode: "passthrough"`. Digest never holds
 it (a person's messages are never held) and every delivery guard still applies: an agent
 that is waiting on its user refuses with `DELIVERY_AWAITING_APPROVAL`, a scrolled tmux pane
-with `PANE_IN_MODE`, and nothing is typed.
+with `PANE_IN_MODE`, a shell where its agent was with `MEMBER_ENDED` or `RECIPIENT_NOT_AGENT`,
+and nothing is typed.
 
 The typed text is also the person's answer. When Core settles the delivery as sent (the
 same step that marks the wake `sent`), it stores the original text, before the `!`

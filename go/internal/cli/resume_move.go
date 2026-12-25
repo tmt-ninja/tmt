@@ -466,7 +466,7 @@ func beyondShells(ctx context.Context, old core.Binding) (other string, err erro
 	ctx, cancel := context.WithTimeout(ctx, tmux.RequiredCallerTimeout)
 	defer cancel()
 	return untilNothing(ctx, settleLaunchLimit, func() (string, error) {
-		return observer.OtherInTerminal(ctx, int(old.PanePID), bindingShell)
+		return observer.OtherInTerminal(ctx, int(old.PanePID), core.ShellCommand)
 	})
 }
 

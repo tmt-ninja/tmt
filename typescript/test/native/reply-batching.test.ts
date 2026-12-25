@@ -1,10 +1,10 @@
 import { writeExecutable } from '../support/executable-fixture.mjs';
 import Database from 'better-sqlite3';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { parseWholeStdout, runCli, withSandbox, type Sandbox } from '../support/cli-process.js';
 import { seedResponse, type SeededResponse } from './response-fixture.js';
 
@@ -50,6 +50,39 @@ function pendingKeyEvidence(sandbox: Sandbox) {
         .filter((evidence) => evidence.pending && evidence.activity > 0).length
     : 0;
 }
+const terminals: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const end of terminals.splice(0)) await end();
+});
+// The program of the fixture's pane. It runs in front on a terminal of its own,
+// where TMT looks before it types; `script` opens that terminal.
+async function paneProgram(sandbox: Sandbox) {
+  const file = path.join(sandbox.root, 'pane-pid');
+  const program = `echo $$ > '${file}.new'; mv '${file}.new' '${file}'; exec sleep 120`;
+  const args =
+    process.platform === 'darwin'
+      ? ['-q', '/dev/null', '/bin/sh', '-c', program]
+      : ['-q', '-c', program, '/dev/null'];
+  const child = spawn('script', args, {
+    stdio: 'ignore',
+    env: { ...process.env, SHELL: '/bin/sh' },
+  });
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  terminals.push(() => {
+    child.kill('SIGKILL');
+    return closed;
+  });
+  await waitFor(() => fs.existsSync(file), 'pane program');
+  const pid = Number(fs.readFileSync(file, 'utf8'));
+  await waitFor(
+    () =>
+      execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' })
+        .trim()
+        .endsWith('sleep'),
+    'pane program in front'
+  );
+  return pid;
+}
 async function fixture(sandbox: Sandbox, window: number, coldHost = false) {
   const created = await runCli(sandbox, ['identity', 'create', 'sender', '--json']);
   expect(created.status).toBe(0);
@@ -58,11 +91,13 @@ async function fixture(sandbox: Sandbox, window: number, coldHost = false) {
   const server = '95400000-0000-4000-8000-000000000002';
   const socket = path.join(sandbox.root, 'mock.sock');
   const now = new Date().toISOString();
+  const pane = await paneProgram(sandbox);
+  fs.writeFileSync(path.join(sandbox.root, 'pane'), String(pane));
   const db = new Database(sandbox.database);
   try {
     db.prepare(
-      "INSERT INTO bindings (id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,pane_pid,bound_at,last_verified_at) VALUES (?,?,'tmux','%1',?,?,1234,'start',5678,?,?)"
-    ).run(binding, identity, server, socket, now, now);
+      "INSERT INTO bindings (id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,pane_pid,bound_at,last_verified_at) VALUES (?,?,'tmux','%1',?,?,1234,'start',?,?,?)"
+    ).run(binding, identity, server, socket, pane, now, now);
   } finally {
     db.close();
   }
@@ -81,7 +116,7 @@ async function fixture(sandbox: Sandbox, window: number, coldHost = false) {
       identityId: identity,
       bindingId: binding,
       serverId: server,
-      panePid: 5678,
+      panePid: pane,
     },
   };
   // This executable only supplies protocol evidence. The real CLI owns queue,
@@ -95,7 +130,7 @@ async function fixture(sandbox: Sandbox, window: number, coldHost = false) {
     'test:0.0',
     sandbox.cwd,
     'bash',
-    '5678',
+    String(pane),
     '1',
     'test',
     '0',
@@ -143,7 +178,7 @@ async function fixture(sandbox: Sandbox, window: number, coldHost = false) {
     }
     return item;
   };
-  return { seed };
+  return { seed, pane };
 }
 async function reply(sandbox: Sandbox, item: SeededResponse) {
   const result = await runCli(sandbox, [
@@ -630,7 +665,7 @@ describe('native reply notice process scheduling', () => {
               serverPid: 1234,
               serverStartTime: 'start',
               paneId: '%1',
-              panePid: incarnation === 'same' ? 5678 : 5679,
+              panePid: incarnation === 'same' ? f.pane : f.pane + 1,
             },
             claude: null,
           })

@@ -673,7 +673,7 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	}
 	stop()
 	if !handled {
-		input := ports.DeliveryInput{Text: frame, BeforeSubmit: plan.pasteDelay}
+		input := ports.DeliveryInput{Text: frame, BeforeSubmit: plan.pasteDelay, AsWritten: plan.asWritten(target.Binding)}
 		if target.Binding != nil {
 			// Every channel route above answered Unsupported (or had none):
 			// native's baseline host input follows (host/driver.rs :295-319).
@@ -722,6 +722,9 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	}
 	if delivered != ports.DeliveryNotStarted {
 		return delivered, nil
+	}
+	if errors.Is(err, runtime.ErrShellInFront) {
+		return delivered, shellTalkRefusal(ctx, report, target.Binding)
 	}
 	if errors.Is(err, tmux.ErrPaneInMode) {
 		return delivered, scrolledTalkRefusal(report)
@@ -868,13 +871,16 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 	if !handled {
 		text := delivery.PaneInputText(frame)
 		if binding.Server.Host == "pty" {
-			delivered, err = pty.DeliverMember(sendCtx, plan.root, target.Identity, binding, text, plan.pasteDelay)
+			delivered, err = pty.DeliverMember(sendCtx, plan.root, target.Identity, binding, text, plan.pasteDelay, plan.asWritten(&binding))
 		} else {
-			delivered, err = sendNowExternalInput(sendCtx, plan.root, runner, target.Identity, binding, text, plan.pasteDelay)
+			delivered, err = sendNowExternalInput(sendCtx, plan.root, runner, target.Identity, binding, text, plan.pasteDelay, plan.asWritten(&binding))
 		}
 	}
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
+	}
+	if errors.Is(err, runtime.ErrShellInFront) && delivered == ports.DeliveryNotStarted {
+		return delivered, shellTalkRefusal(ctx, report, target.Binding)
 	}
 	if !handled && err != nil && delivered != ports.DeliveryDelivered &&
 		!errors.Is(err, host.ErrExternalAwaitingApproval) && !errors.Is(err, delivery.ErrChannelEvidence) {
@@ -907,6 +913,27 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 func scrolledTalkRefusal(report *talkReport) *output.Failure {
 	failure := report.failure("PANE_IN_MODE", "Somebody is scrolling in the tmux pane of "+report.Target+", so nothing was typed.", 1)
 	failure.Suggestion = "Send it again after they leave copy mode (q). " + report.inspection()
+	return failure
+}
+
+// asWritten: a person's own text may go to a shell only where they mean one, in a
+// pane that they name or in a member that they started as a plain program. Where
+// an agent was, they still talk to the agent.
+func (p talkPlan) asWritten(binding *core.Binding) bool {
+	return p.passthrough && (binding == nil || binding.Session.PlainProgram != nil)
+}
+
+// shellTalkRefusal is for a terminal where a shell would run the message.
+func shellTalkRefusal(ctx context.Context, report *talkReport, binding *core.Binding) *output.Failure {
+	code, reason, step := behindShell(ctx, report.Target, binding)
+	failure := report.failure(code, reason+". Nothing was typed.", 1)
+	switch {
+	case report.Mode == "passthrough":
+		step += " This message is not kept; without --passthrough it waits in the inbox."
+	case report.Identity != nil:
+		step += " The message waits in its inbox."
+	}
+	failure.Suggestion = step + " " + report.inspection()
 	return failure
 }
 
@@ -965,12 +992,15 @@ func (app application) sendExternalPaneFrame(ctx context.Context, plan talkPlan,
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
 	defer stop()
 	delivered, err := host.InputExternalPane(sendCtx, plan.root, process.Runner{}, target.Unbound.Server, target.Pane.PaneID,
-		delivery.PaneInputText(frame), plan.pasteDelay)
+		target.Unbound.Process.PID, delivery.PaneInputText(frame), plan.pasteDelay, plan.asWritten(nil))
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
 	if delivered == ports.DeliveryDelivered {
 		return delivered, nil
+	}
+	if errors.Is(err, runtime.ErrShellInFront) && delivered == ports.DeliveryNotStarted {
+		return delivered, shellTalkRefusal(ctx, report, nil)
 	}
 	return delivered, paneRouteFailure(report, delivered, err)
 }
@@ -988,12 +1018,15 @@ func (app application) sendPTYPaneFrame(ctx context.Context, plan talkPlan, targ
 		Supervisor: core.ProcessIncarnation{PID: fence.Server.PID, StartIdentity: fence.Server.StartTime}, Pane: fence.Process}
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
 	defer stop()
-	delivered, err := pty.DeliverPane(sendCtx, plan.root, evidence, delivery.PaneInputText(frame), plan.pasteDelay)
+	delivered, err := pty.DeliverPane(sendCtx, plan.root, evidence, delivery.PaneInputText(frame), plan.pasteDelay, plan.asWritten(nil))
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
 	if delivered == ports.DeliveryDelivered {
 		return delivered, nil
+	}
+	if errors.Is(err, runtime.ErrShellInFront) && delivered == ports.DeliveryNotStarted {
+		return delivered, shellTalkRefusal(ctx, report, nil)
 	}
 	return delivered, paneRouteFailure(report, delivered, err)
 }

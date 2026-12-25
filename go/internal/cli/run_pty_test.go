@@ -935,7 +935,7 @@ printf '%s\n' "$?" > "$work/nested.status.tmp" && /bin/mv "$work/nested.status.t
 	if evidence.Pane.PID != uint64(launcherPID) || !launcher.Valid() || !child.Valid() {
 		t.Fatalf("unverified fixture launcher or child: %+v, %+v, pane=%+v", launcher, child, evidence.Pane)
 	}
-	if outcome, err := pty.DeliverPane(ctx, root, evidence, "quit", 0); err != nil || outcome != ports.DeliveryDelivered {
+	if outcome, err := pty.DeliverPane(ctx, root, evidence, "quit", 0, false); err != nil || outcome != ports.DeliveryDelivered {
 		t.Fatalf("finish private PTY child: %v, %v", outcome, err)
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
@@ -948,7 +948,7 @@ printf '%s\n' "$?" > "$work/nested.status.tmp" && /bin/mv "$work/nested.status.t
 // terminal of its own, and leaves this one alone (#9080).
 func checkNestedPTYRunOpensItsOwnTerminal(t *testing.T, ctx context.Context, root home.Root, world string, before pty.PaneEvidence) {
 	t.Helper()
-	if outcome, err := pty.DeliverPane(ctx, root, before, "bind", 0); err != nil || outcome != ports.DeliveryDelivered {
+	if outcome, err := pty.DeliverPane(ctx, root, before, "bind", 0, false); err != nil || outcome != ports.DeliveryDelivered {
 		t.Fatalf("invoke private occupied PTY run: %v, %v", outcome, err)
 	}
 	statusPath := filepath.Join(world, "nested.status")
@@ -1254,7 +1254,7 @@ done
 				t.Fatalf("unexpected marker before %s: %+v", scenario, before.Marker)
 			}
 			dbBefore := ptyContextDatabaseFiles(t, root.Database)
-			if outcome, err := pty.DeliverPane(ctx, root, before, scenario, 0); err != nil || outcome != ports.DeliveryDelivered {
+			if outcome, err := pty.DeliverPane(ctx, root, before, scenario, 0, false); err != nil || outcome != ports.DeliveryDelivered {
 				t.Fatalf("trigger %s: %v, %v", scenario, outcome, err)
 			}
 			waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -2005,7 +2005,7 @@ func verifyKeptPTYRelaunch(t *testing.T, ctx context.Context, root home.Root, st
 	// The fake replies and exits only after reading a blank line beyond the
 	// frame footer. The fixture's trailing newline leaves that last blank line
 	// to the submit step, so exit cannot invalidate the between-step recheck.
-	if outcome, err := pty.DeliverMember(ctx, root, *old.identity, *old.binding, frame+"\n", 0); err != nil || outcome != ports.DeliveryDelivered {
+	if outcome, err := pty.DeliverMember(ctx, root, *old.identity, *old.binding, frame+"\n", 0, false); err != nil || outcome != ports.DeliveryDelivered {
 		t.Fatalf("fixture request outcome = %v, err = %v", outcome, err)
 	}
 	waitForPrivateFake(t, ctx, func() (bool, error) {

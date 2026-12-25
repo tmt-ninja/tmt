@@ -54,7 +54,7 @@ func TestDeliverStopsAfterUncertainPasteOrSubmit(t *testing.T) {
 				return ports.Bounded{}, nil
 			})}
 			outcome, err := c.Deliver(t.Context(), pane, ports.DeliveryInput{
-				Text: "hello!\x1b[201~", Submit: []ports.KeyStep{{Key: "Enter"}, {Key: "Enter"}},
+				AsWritten: true, Text: "hello!\x1b[201~", Submit: []ports.KeyStep{{Key: "Enter"}, {Key: "Enter"}},
 			})
 			if outcome != tc.want || errors.Is(err, unavailable) == (tc.want == ports.DeliveryDelivered) || !slices.Equal(ops, tc.ops) {
 				t.Fatalf("Deliver = %v, %v, operations %v", outcome, err, ops)
@@ -86,7 +86,7 @@ func TestDeliverPreSubmitDelay(t *testing.T) {
 			}
 			return ports.Bounded{}, nil
 		})}
-		outcome, err := client.Deliver(ctx, pane, ports.DeliveryInput{Text: "hello", BeforeSubmit: delay})
+		outcome, err := client.Deliver(ctx, pane, ports.DeliveryInput{AsWritten: true, Text: "hello", BeforeSubmit: delay})
 		cancel()
 		if cancelAfterPaste {
 			if outcome != ports.DeliveryUncertain || !errors.Is(err, context.Canceled) ||
@@ -126,7 +126,7 @@ func TestPrivateSocketCancelBeforeSubmitDoesNotReplay(t *testing.T) {
 		return got, err
 	})}
 	go func() {
-		outcome, sendErr = client.Deliver(ctx, pane, ports.DeliveryInput{Text: "do not submit", BeforeSubmit: time.Hour})
+		outcome, sendErr = client.Deliver(ctx, pane, ports.DeliveryInput{AsWritten: true, Text: "do not submit", BeforeSubmit: time.Hour})
 		close(done)
 	}()
 	select {
@@ -358,7 +358,7 @@ func TestDeliverUsesNativeEnterAndFencesOtherKeys(t *testing.T) {
 		}
 		return ports.Bounded{}, nil
 	})}
-	outcome, err := c.Deliver(t.Context(), pane, ports.DeliveryInput{Text: "literal text", Submit: []ports.KeyStep{
+	outcome, err := c.Deliver(t.Context(), pane, ports.DeliveryInput{AsWritten: true, Text: "literal text", Submit: []ports.KeyStep{
 		{Key: "Enter"}, {Key: "C-m"}, {Literal: "-text"},
 	}})
 	want := [][]string{

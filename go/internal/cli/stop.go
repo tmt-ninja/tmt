@@ -248,7 +248,7 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 			"This %s process may also serve others, so TMT does not stop it for %s.", saved.Driver, identity.Name))
 	}
 
-	if fence.launched && binding.Session.PlainProgram != nil && bindingShell(*binding.Session.PlainProgram) {
+	if fence.launched && binding.Session.PlainProgram != nil && core.ShellCommand(*binding.Session.PlainProgram) {
 		tree, err := observer.ProgramTree(ctx, expected)
 		if failure := fence.mayEnd(identity.Name, runtime.JobNames(tree), runtime.SeenPrograms(tree), err); failure != nil {
 			return failure
@@ -653,7 +653,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 				if !verifiedstop.Foreground(tty, expected.PID) || ctx.Err() != nil {
 					return false, foregroundChanged()
 				}
-				if err := client.SendQuitKey(ctx, pane, key); errors.Is(err, tmux.ErrPaneInMode) {
+				if err := client.SendQuitKey(ctx, pane, key); tmux.NotTyped(err) {
 					scrolled = true
 				} else if err != nil {
 					return false, bindingFailure("PROCESS_ERROR", err.Error(), 1)

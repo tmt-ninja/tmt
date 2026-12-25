@@ -41,7 +41,8 @@ describe('transport adapter probe: delivery stages and capture', { concurrent: f
         expect(result).toMatchObject({
           code: 0,
           stderr: '',
-          json: { sent: true, commandCount: fallback ? 4 : 3 },
+          // One command asks for the pane's process, to see what is in front there.
+          json: { sent: true, commandCount: fallback ? 5 : 4 },
         });
         await fixture.waitForEvent(
           (event) =>
@@ -153,7 +154,10 @@ describe('transport adapter probe: delivery stages and capture', { concurrent: f
         '%999999',
         'must-not-arrive',
       ]);
-      expect(missing).toMatchObject({ code: 1, json: { error: { code: 'DELIVERY_UNCERTAIN' } } });
+      expect(missing).toMatchObject({
+        code: 1,
+        json: { error: { code: 'DELIVERY_PREPARATION_FAILED' } },
+      });
       expect(inputLines(fixture, fixture.panePid)).not.toContain('must-not-arrive');
       expect(fixture.tmux(['list-buffers', '-F', '#{buffer_name}']).trim()).toBe('');
       const captureMissing = await fixture.runJsonCli([

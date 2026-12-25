@@ -220,9 +220,9 @@ func (app application) deliverAPIWakeChecked(ctx context.Context, root home.Root
 		outcome, handled, err = app.sendNowChannel(ctx, root, runner, target, text, nil)
 		if !handled {
 			if binding.Server.Host == "pty" {
-				outcome, err = pty.DeliverMember(ctx, root, *recipient, *binding, delivery.PaneInputText(text), delay)
+				outcome, err = pty.DeliverMember(ctx, root, *recipient, *binding, delivery.PaneInputText(text), delay, false)
 			} else {
-				outcome, err = sendNowExternalInput(ctx, root, runner, *recipient, *binding, delivery.PaneInputText(text), delay)
+				outcome, err = sendNowExternalInput(ctx, root, runner, *recipient, *binding, delivery.PaneInputText(text), delay, false)
 			}
 		}
 	}

@@ -15,7 +15,7 @@ const formKeyGap = 50 * time.Millisecond
 
 // SendFormKeys sends the provider's versioned key plan once to an exact pane.
 // The caller must mark the answer sent before using this transport.
-// ErrPaneInMode means that no key was typed.
+// ErrPaneInMode and runtime.ErrShellInFront mean that no key was typed.
 func (c Client) SendFormKeys(ctx context.Context, pane ports.PaneRef, keys []ports.KeyStep) error {
 	commands := make([][]string, len(keys))
 	for i, key := range keys {
@@ -24,14 +24,18 @@ func (c Client) SendFormKeys(ctx context.Context, pane ports.PaneRef, keys []por
 			return err
 		}
 	}
+	typist, err := c.typist(ctx, pane, false)
+	if err != nil {
+		return err
+	}
 	for i, command := range commands {
 		if i > 0 {
 			if err := waitForSubmit(ctx, formKeyGap); err != nil {
 				return err
 			}
 		}
-		if err := c.typeInto(ctx, pane, command...); i > 0 && errors.Is(err, ErrPaneInMode) {
-			return fmt.Errorf("only %d of %d keys were typed: the pane went into a tmux mode", i, len(keys))
+		if err := typist.typeInto(ctx, command...); i > 0 && NotTyped(err) {
+			return fmt.Errorf("only %d of %d keys were typed: %v", i, len(keys), err)
 		} else if err != nil {
 			return err
 		}
@@ -49,7 +53,11 @@ func (c Client) SendQuitKey(ctx context.Context, pane ports.PaneRef, key ports.K
 		return err
 	}
 	if key.Key != "Escape" {
-		return c.typeInto(ctx, pane, command...)
+		typist, err := c.typist(ctx, pane, false)
+		if err != nil {
+			return err
+		}
+		return typist.typeInto(ctx, command...)
 	}
 	_, err = c.run(ctx, pane.Server, sendMaxBytes, nil, command...)
 	return err

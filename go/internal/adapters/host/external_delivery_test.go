@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -36,6 +37,8 @@ func TestExternalDeliveryFencesPromptAndPasteAndNeverReplays(t *testing.T) {
 		{"unknown reply", true, driverprotocol.ErrorFailed, ports.DeliveryUncertain, []string{"snapshot", "prompt"}, nil},
 		{"staged paste and enter", false, "", ports.DeliveryDelivered, []string{"snapshot", "paste", "snapshot", "enter"}, nil},
 		{"canceled after paste", false, "", ports.DeliveryUncertain, []string{"snapshot", "paste"}, context.Canceled},
+		{"nothing seen in front of a prompt", true, "", ports.DeliveryNotStarted, []string{"snapshot"}, runtime.ErrFrontUnknown},
+		{"nothing seen in front of a paste", false, "", ports.DeliveryNotStarted, []string{"snapshot"}, runtime.ErrFrontUnknown},
 		{"guarded prompt", true, "", ports.DeliveryNotStarted, []string{"snapshot"}, delivery.ErrChannelEvidence},
 		{"guarded paste", false, "", ports.DeliveryNotStarted, []string{"snapshot"}, delivery.ErrChannelEvidence},
 	} {
@@ -117,17 +120,59 @@ func TestExternalDeliveryFencesPromptAndPasteAndNeverReplays(t *testing.T) {
 				}
 				return fixtureHostAnswer(t, struct{}{}), nil
 			})
+			// The fixture's pane process does not exist, so nothing is seen in front.
+			asWritten := !errors.Is(tc.failure, runtime.ErrFrontUnknown)
 			var got ports.DeliveryOutcome
 			var err error
 			if tc.prompt {
-				got, err = PromptExternal(ctx, root, runner, identity, binding, "literal payload")
+				got, err = PromptExternal(ctx, root, runner, identity, binding, "literal payload", asWritten)
 			} else {
-				got, err = DeliverExternal(ctx, root, runner, identity, binding, "literal payload", time.Millisecond)
+				got, err = DeliverExternal(ctx, root, runner, identity, binding, "literal payload", time.Millisecond, asWritten)
 			}
 			if got != tc.want || !slices.Equal(calls, tc.calls) || tc.failure != nil && !errors.Is(err, tc.failure) ||
 				tc.want == ports.DeliveryDelivered && err != nil {
 				t.Fatalf("delivery = %v, calls %v, %v", got, calls, err)
 			}
 		})
+	}
+}
+
+// Before the text and again before its Enter, a refusal stops the input there.
+func TestStagedInputStopsWhereAShellIsInFront(t *testing.T) {
+	for _, tc := range []struct {
+		refusedAt int
+		want      ports.DeliveryOutcome
+		inputs    []bool // The Enter of each input that the driver got.
+	}{
+		{1, ports.DeliveryNotStarted, nil},
+		{2, ports.DeliveryUncertain, []bool{false}},
+		{3, ports.DeliveryDelivered, []bool{false, true}},
+	} {
+		root, entry := fixtureDriverApproval(t)
+		var inputs []bool
+		runner := externalRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			if fixtureCheckDriverCall(t, spec, entry) == "input" {
+				var req driverprotocol.Request[driverprotocol.InputRequest]
+				if err := json.Unmarshal(spec.Stdin, &req); err != nil {
+					t.Fatal(err)
+				}
+				inputs = append(inputs, req.Body.Enter)
+			}
+			return fixtureHostAnswer(t, struct{}{}), nil
+		})
+		driver, _, err := externalDriverFor(t.Context(), root, runner, fixtureFocusServer().Host)
+		if err != nil || driver == nil {
+			t.Fatal(err)
+		}
+		looks := 0
+		got, err := driver.inputStaged(t.Context(), discoverySocket, "fixture_1", "literal payload", 0, func() error {
+			if looks++; looks == tc.refusedAt {
+				return runtime.ErrShellInFront
+			}
+			return nil
+		}, nil)
+		if got != tc.want || !slices.Equal(inputs, tc.inputs) || errors.Is(err, runtime.ErrShellInFront) != (tc.refusedAt < 3) {
+			t.Fatalf("refused at %d: %v, inputs %v, %v", tc.refusedAt, got, inputs, err)
+		}
 	}
 }

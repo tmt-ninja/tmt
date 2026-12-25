@@ -1446,12 +1446,12 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 			if err != nil || !current.Running || current.Supervisor != member.Supervisor || current.Pane != member.Program {
 				t.Fatalf("private unmarked endpoint = %+v: %v", current, err)
 			}
-			if outcome, err := pty.DeliverPane(ctx, root, current, stage, 0); err != nil || outcome != ports.DeliveryDelivered {
+			if outcome, err := pty.DeliverPane(ctx, root, current, stage, 0, false); err != nil || outcome != ports.DeliveryDelivered {
 				t.Fatalf("unmarked private stage %s = %v: %v", stage, outcome, err)
 			}
 			return
 		}
-		if outcome, err := pty.DeliverMember(ctx, root, identity, binding, stage, 0); err != nil || outcome != ports.DeliveryDelivered {
+		if outcome, err := pty.DeliverMember(ctx, root, identity, binding, stage, 0, false); err != nil || outcome != ports.DeliveryDelivered {
 			t.Fatalf("deliver fake Agy stage %s = %v: %v", stage, outcome, err)
 		}
 	}
@@ -2279,7 +2279,7 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 	}
 	send := func(stage string) {
 		t.Helper()
-		got, err := pty.DeliverMember(ctx, root, *entry.identity, *binding, stage, 0)
+		got, err := pty.DeliverMember(ctx, root, *entry.identity, *binding, stage, 0, false)
 		if err != nil || got != ports.DeliveryDelivered {
 			t.Fatalf("send Agy fixture stage %q = %v: %v", stage, got, err)
 		}
@@ -2440,7 +2440,7 @@ func cleanupManagedAgyPTYLauncher(t *testing.T, root home.Root, pane string, sup
 		readyPID = int(evidence.Pane.PID)
 		program := runtime.Incarnation{PID: readyPID, Start: evidence.Pane.StartIdentity}
 		quit, cancelQuit := context.WithTimeout(ctx, 2*time.Second)
-		_, _ = pty.DeliverPane(quit, root, evidence, "quit", 0)
+		_, _ = pty.DeliverPane(quit, root, evidence, "quit", 0, false)
 		gone := waitManagedAgyPTYLauncher(quit, observer, program)
 		cancelQuit()
 		if gone {
