@@ -61,6 +61,11 @@
       "what": "tmt rm by a person in the middle of a turn"
     },
     {
+      "name": "rm-temporary",
+      "runs": 3,
+      "what": "the same for a member that was not saved, whose pane closes with its agent while others list members"
+    },
+    {
       "name": "name-taken",
       "runs": 3,
       "what": "Edit with the name of another member"

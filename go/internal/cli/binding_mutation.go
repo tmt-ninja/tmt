@@ -1718,12 +1718,16 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		}
 		return failure
 	}
+	// A temporary member that lost its pane with the stop may be retired already.
+	// What is left of it goes as in every remove.
+	retired, stopped := false, false
 	if binding != nil && b.ask != nil && b.stop != nil && b.agentRuns(ctx, *binding) {
-		var stopped bool
+		var after bindingEntry
 		var refusal *output.Failure
-		if binding, stopped, agent, refusal = b.askToStop(ctx, identity, *binding); refusal != nil {
+		if after, stopped, agent, refusal = b.askToStop(ctx, bindingEntry{identity: &identity, binding: binding}); refusal != nil {
 			return refuse(refusal)
 		}
+		binding, retired = after.binding, after.identity == nil
 		confirmed = confirmed || stopped
 	}
 	var active bool
@@ -1747,8 +1751,13 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 	}
 	var left []string
 	if agent == nil {
-		if err := b.retireIdentity(ctx, identity, binding, active); err != nil {
-			return bindingRejected(err)
+		if !retired {
+			if err := b.retireIdentity(ctx, identity, binding, active); err != nil {
+				now, readErr := b.findEntry(ctx, string(identity.ID))
+				if !stopped || readErr != nil || now.identity != nil {
+					return bindingRejected(err)
+				}
+			}
 		}
 		left = pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
 	} else {

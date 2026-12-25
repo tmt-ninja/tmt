@@ -36,7 +36,7 @@ func editChanged(err *SquadError) bool {
 // renameRefused: Core or the squad store did not take the new name.
 func renameRefused(err *SquadError) bool {
 	switch err.Code {
-	case "NAME_ALREADY_ACTIVE", "INVALID_NAME", "SQUAD_ALREADY_EXISTS":
+	case "NAME_ALREADY_ACTIVE", "INVALID_NAME", "SQUAD_ALREADY_EXISTS", "ROOM_NAME_TAKEN":
 		return true
 	}
 	return editChanged(err)

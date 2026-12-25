@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -315,6 +316,99 @@ func TestRemoveAsksToStop(t *testing.T) {
 	}
 	if entry, err := cli.findEntry(ctx, "Worker"); err != nil || entry.identity != nil {
 		t.Fatalf("the member is still there: %+v, %v", entry, err)
+	}
+}
+
+// A temporary member whose pane closes with the stop is retired by whoever lists
+// members first. The person's yes still deletes it, and what is left goes too.
+func TestRemoveRetired(t *testing.T) { // A short name: a socket's path has little room.
+	for _, moment := range []string{"after the stop", "during the stop", "before the remove"} {
+		removeRetired(t, moment)
+	}
+}
+
+func removeRetired(t *testing.T, moment string) {
+	ctx := t.Context()
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	root, store := bindingCommandWorld(t)
+	cli := newBindingCLI(store, func(k string) (string, bool) {
+		v, ok := map[string]string{"TMUX": server.Socket + "," + pid + ",0", "TMUX_PANE": pane}[k]
+		return v, ok
+	})
+	cli.root = root
+	add, failure := parse([]string{"add", pane, "Worker"})
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if report := cli.run(ctx, add); report.ExitStatus() != 0 {
+		t.Fatal(report.JSON())
+	}
+	entry, err := cli.findEntry(ctx, "Worker")
+	if err != nil || entry.identity.Lifetime != core.LifetimeTemporary {
+		t.Fatalf("%+v, %v", entry, err)
+	}
+	self := proofProcess(t, runtime.Observer{Process: process.Runner{}}, os.Getpid())
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: *entry.binding, Owner: *self,
+			Runtime: *self, PlainProgram: new("sleep"), Outcome: ports.PlainRunning, ObservedAtMs: cli.now()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	serveExtraTerminal(t, root, entry.identity.ID, "term_3100477f93aa4621ba06dc93221d0248")
+	waits, done := waitForStore(ctx, root, "Worker")
+	defer done()
+	asked := 0
+	cli.ask = func(string) personAnswer { asked++; return saidYes }
+	ended := false
+	var meanwhile func()
+	cli.process = func(ctx context.Context, pid int) (runtime.Observation, error) {
+		if ended {
+			if meanwhile != nil {
+				meanwhile()
+				meanwhile = nil
+			}
+			return runtime.Observation{State: runtime.Gone}, nil
+		}
+		return runtime.Observer{Process: process.Runner{}}.Observe(ctx, pid)
+	}
+	retire := func(ctx context.Context, b bindingCLI, identity core.Identity) {
+		if err := store.Write(ctx, func(tx ports.StoreTx) error {
+			current, err := currentListEntry(tx, identity.ID)
+			if err != nil {
+				return err
+			}
+			_, err = reconcileBindingEntry(tx, current, core.BindingEndpointLost, b.now())
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	cli.stop = func(ctx context.Context, b bindingCLI, identity core.Identity, binding core.Binding) *output.Failure {
+		ended = true
+		switch moment {
+		case "before the remove":
+			// The remove looks at the agent, and somebody lists members meanwhile.
+			meanwhile = func() { retire(ctx, b, identity) }
+			return nil
+		case "during the stop":
+			retire(ctx, b, identity)
+			return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended; it may have already stopped.", 1)
+		}
+		retire(ctx, b, identity)
+		return nil
+	}
+	report := cli.remove(ctx, "Worker", false)
+	if document := bindingTestJSON(t, report); report.ExitStatus() != 0 || document["removed"] != true || asked != 1 {
+		t.Fatalf("%s: rm after %d questions: %v", moment, asked, document)
+	}
+	if left := pty.ListAuxiliary(ctx, root, []core.IdentityID{entry.identity.ID})[entry.identity.ID]; len(left) != 0 {
+		t.Fatalf("%s: its extra terminal goes on: %v", moment, left)
+	}
+	if storage.StillWanted(waits) {
+		t.Fatalf("%s: a start that waits for it is not called off", moment)
 	}
 }
 

@@ -258,48 +258,57 @@ const removalKeeps = "Its role and preamble go; its notes and messages stay."
 // agentRuns reports whether the recorded agent is proven to run. One that is
 // paused or cannot be read is checkRemovable's to refuse.
 func (b bindingCLI) agentRuns(ctx context.Context, binding core.Binding) bool {
+	return b.agentState(ctx, binding) == runtime.Alive
+}
+
+func (b bindingCLI) agentState(ctx context.Context, binding core.Binding) runtime.State {
 	recorded := binding.Session.Runtime
 	if b.process == nil || recorded == nil || recorded.PID == 0 || recorded.PID > math.MaxInt32 {
-		return false
+		return runtime.Unknown
 	}
 	pid := int(recorded.PID)
 	observed, err := b.process(ctx, pid)
-	return err == nil && observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity}) == runtime.Alive
+	if err != nil {
+		return runtime.Unknown
+	}
+	return observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity})
 }
 
 // askToStop asks a person once whether an agent that runs may be stopped and its
-// member deleted. The answer is the binding after that stop. Without a person
-// nothing is asked, and the binding is answered as it was: the remove then
-// refuses as ever. When the stop fails, the person can still delete anyway;
+// member deleted. The answer is the entry after that stop, without an identity if
+// somebody retired the member by then. Without a person nothing is asked, and the
+// entry is answered as it was: the remove then refuses as ever. When the stop fails, the person can still delete anyway;
 // agent is what then may go on.
-func (b bindingCLI) askToStop(ctx context.Context, identity core.Identity, binding core.Binding) (after *core.Binding, stopped bool, agent *api.IdentityAgent, refusal *output.Failure) {
+func (b bindingCLI) askToStop(ctx context.Context, entry bindingEntry) (after bindingEntry, stopped bool, agent *api.IdentityAgent, refusal *output.Failure) {
+	identity, binding := *entry.identity, *entry.binding
 	turn := ""
 	if view, err := readRestartView(ctx, b.store, identity.ID); err == nil && view != nil && view.working() {
 		turn = " It is in the middle of a turn."
 	}
 	switch b.ask(fmt.Sprintf("%s's agent is still running.%s Stop it and delete %s? %s", identity.Name, turn, identity.Name, removalKeeps)) {
 	case notAsked:
-		return &binding, false, nil, nil
+		return entry, false, nil, nil
 	case saidNo:
-		return nil, false, nil, bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s still runs. Nothing was stopped or removed.", identity.Name), 5)
+		return entry, false, nil, bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s still runs. Nothing was stopped or removed.", identity.Name), 5)
 	}
-	if failure := b.stop(ctx, b, identity, binding); failure != nil {
+	failure := b.stop(ctx, b, identity, binding)
+	after, err := b.findEntry(ctx, string(identity.ID))
+	if err == nil && after.identity == nil && b.agentState(ctx, binding) == runtime.Gone {
+		return after, true, nil, nil // A stop that lost its member on the way did its work.
+	}
+	if failure != nil {
 		if failure.Code == "IDENTITY_CONFLICT" {
 			failure.Message += " Nothing was removed."
-			return nil, false, nil, failure
+			return entry, false, nil, failure
 		}
 		agent, refusal = b.askAnyway(ctx, identity, binding, bindingFailure("AGENT_RUNNING",
 			fmt.Sprintf("%s %s is not deleted.", failure.Message, identity.Name), 5))
-		return &binding, false, agent, refusal
+		return entry, false, agent, refusal
 	}
-	entry, err := b.findEntry(ctx, string(identity.ID))
 	if err != nil {
-		return nil, true, nil, bindingRejected(err)
+		return entry, true, nil, bindingRejected(err)
 	}
-	if entry.identity == nil {
-		return nil, true, nil, identityMissing(string(identity.Name))
-	}
-	return entry.binding, true, nil, nil
+	return after, true, nil, nil
 }
 
 // askToRemove asks a person once instead of asking for --force, which a script

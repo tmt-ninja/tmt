@@ -139,6 +139,13 @@ esac`, "DIR", w.dir))
 	}
 }
 
+// Somebody takes a squad's new name at the same moment: nothing was applied.
+func TestATakenSquadNameKeepsTheForm(t *testing.T) {
+	if !renameRefused(newError("ROOM_NAME_TAKEN", "taken")) {
+		t.Fatal("the form would close")
+	}
+}
+
 // #9100, 53 and 54: the member goes on while the form is open.
 func TestEditTakesWhatChangedMeanwhile(t *testing.T) {
 	t.Run("the board shows it first", func(t *testing.T) {

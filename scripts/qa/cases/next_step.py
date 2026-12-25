@@ -27,6 +27,25 @@ def rm(state):
     return case
 
 
+def temporary(w):
+    """`tmt rm` of a member that was not saved, whose pane closes with its agent, while others list members."""
+    pane = w.pane('tmt run worker claude')
+    first = until('the agent', lambda: next(iter(w.agents()), None))
+    until('the member', lambda: (w.identity('worker') or {}).get('pane') == pane)
+    person = Terminal(w, '/bin/sh')
+    person.send('tmt rm worker\r')
+    if not w.check(reached('the question', lambda: 'Stop it and delete worker?' in ' '.join(person.text().split()), 10), 'it asks', person.text()[:900]):
+        return
+    person.send('y\r')
+
+    def ended():
+        w.tmt('ls')
+        return 'Removed identity' in person.text() or 'error' in person.text()
+    reached('the answer', ended, 60)
+    w.check('Removed identity' in person.text(), 'a yes says that it is deleted', person.text()[:900])
+    w.check(w.identity('worker') is None and not running(w, first), 'the member and its agent are gone')
+
+
 def renames(view, name):
     view.send('e', 2)
     view.send('\x15' + '\x7f' * 12, .3)
@@ -92,5 +111,5 @@ def shell(w):
     w.check(reached('the agent', lambda: any(a for a in w.agents()), 20), 'that step starts the agent', w.screen(pane))
 
 
-main({'rm-idle': rm('idle'), 'rm-working': rm('working'), 'name-taken': taken, 'edit-ends': ends,
+main({'rm-idle': rm('idle'), 'rm-working': rm('working'), 'rm-temporary': temporary, 'name-taken': taken, 'edit-ends': ends,
       'edit-renamed': renamed, 'shell-tmux': shell}, __doc__)
