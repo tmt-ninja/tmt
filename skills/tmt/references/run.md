@@ -84,7 +84,10 @@ Closing this terminal leaves it running; `tmt ls`, `talk`, `reply`, `check`,
 `check` reads only the current screen, with no scrollback. Use
 `--host tmux|herdr|rex|pty` before the name to choose; an unavailable explicit host
 refuses and never falls back. `tmt attach <name-or-UUID>` enters a built-in
-member's terminal; plain `tmt focus <name-or-UUID>` does the same. It requires a
+member's terminal; plain `tmt focus <name-or-UUID>` does the same. Outside tmux, both also
+show a tmux member. `attach` only looks: other clients keep their window, pane and size, and it
+asks once before another pane of a split window becomes the active one for everybody. `focus` goes there, as
+`tmux attach` does. Inside another tmux server they name the command that works. It requires a
 terminal and refuses JSON. Attachment first paints the current screen (no
 scrollback), then follows live output. Ctrl-\
 detaches and leaves the member running; Ctrl-C goes to the program. `attach -d`
@@ -170,6 +173,10 @@ command says so. `resume`, `mv`, `rm` and `stop` also take the saved identity UU
 alive, suspended or unobservable, and removes nothing: run `tmt stop <name>` first. When the host cannot be observed, the message says
 so instead. A hand-bound pane with no recorded agent removes as before. `--force` only
 confirms removing a saved identity and never overrides this check.
+
+`tmt ls` shows an agent that was suspended with Ctrl-Z as `paused`. In a built-in terminal
+`tmt resume <name>` lets it go on. In any other pane its shell has the terminal: go there and
+type `fg`. TMT sends that pane no signal and types nothing.
 
 To switch the agent behind the same identity, run
 `tmt resume <name> --driver claude --model claude-sonnet-5-5` (or `--driver codex`).

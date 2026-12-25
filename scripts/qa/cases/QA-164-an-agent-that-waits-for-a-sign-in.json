@@ -4,21 +4,26 @@
   "area": "host",
   "severity": "high",
   "origin": [
-    9084
+    9084,
+    9099
   ],
   "start": [
-    "A new member in the built-in terminal whose agent asks for a sign-in, so it has no conversation yet."
+    "A new member in the built-in terminal whose agent asks for a sign-in, so it has no conversation yet.",
+    "The same, or at the question to trust the folder, with the member on the board; also in tmux."
   ],
   "steps": [
     "`tmt stop NAME`.",
     "`tmt rm NAME --force`.",
-    "Or sign in elsewhere, then `tmt restart NAME`."
+    "Or sign in elsewhere, then `tmt restart NAME`.",
+    "Or look at its row on the board and press z."
   ],
   "expect": [
-    "Each command ends the program that TMT started itself, and does what it says."
+    "Each command ends the program that TMT started itself, and does what it says.",
+    "The row says `sign-in` or `trust`, and z opens the terminal at the question."
   ],
   "symptom": [
-    "`tmt stop` cannot prove the process, `tmt rm` says to stop it first."
+    "`tmt stop` cannot prove the process, `tmt rm` says to stop it first.",
+    "The row says `unknown`."
   ],
   "control": "An agent with a conversation is stopped by the same commands; QA-144 deletes one.",
   "proof": {
@@ -68,6 +73,38 @@
       "what": "`tmt restart` after the sign-in",
       "open": [
         9084
+      ]
+    },
+    {
+      "name": "signin-open",
+      "runs": 3,
+      "what": "the row and z at a sign-in",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "signin-open-tmux",
+      "runs": 3,
+      "what": "the same in tmux",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "trust-open",
+      "runs": 3,
+      "what": "the row and z at the trust question",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "trust-open-tmux",
+      "runs": 3,
+      "what": "the same in tmux",
+      "open": [
+        9099
       ]
     }
   ],

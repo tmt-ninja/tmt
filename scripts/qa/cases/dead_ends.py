@@ -3,7 +3,7 @@ person reads what happened, and the step that is offered works. The steps are tu
 import os, re, signal, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from member_states import dialog, member_in, new_shell, reached, running, session, shows
-from world import NotTested, main, until
+from world import Board, NotTested, Terminal, main, until
 
 
 def row(view, name='worker'):
@@ -72,7 +72,59 @@ def sign_in(action):
     return case
 
 
+def first_question(word, host='pty'):
+    """The board says what the agent asks before its first conversation, and `z` goes there."""
+    def case(w):
+        with open(w.home + '/signin', 'w') as file:
+            file.write(word)
+        if host == 'pty':
+            w.must('run', '--host', 'pty', '--save', 'worker', 'claude')
+        else:
+            w.type(w.pane(), 'tmt run --save worker claude')
+        until('the agent at its question', lambda: [pid for pid, line in w.programs().items() if line.startswith(w.bin + '/claude')])
+        w.squad('qa', 'worker')
+        view = Board(w, 'worker')
+        w.check(reached('the row', lambda: '◆ ' + word in row(view), 20), f'the row says "{word}"', row(view)[:120])
+        view.send('z', 3)
+        asked = 'Do you trust' if word == 'trust' else 'Select login method'
+        w.check(shows(view, asked, 5), 'and z opens the terminal at the question', view.text()[:1200])
+    return case
+
+
 # QA-165 ---------------------------------------------------------------------------------------
+
+def split_window(by):
+    """The member's pane is not the active one of its window, and somebody else looks at that window."""
+    def case(w):
+        view, first = member_in(w, 'idle', 'tmux')
+        pane = w.identity('worker')['pane']
+        w.tmux('split-window', '-t', pane, 'cat')
+        socket = w.tmux('display-message', '-p', '#{socket_path}')
+        Terminal(w, 'tmux', '-u', '-S', socket, 'attach-session', '-t', '=team', rows=30, cols=100)
+        look = lambda what: w.tmux('list-clients', '-f', '#{==:#{session_name},team}', '-F', what)
+        until('the other client', lambda: look('#{client_width}') == '100')
+        w.tmux('select-window', '-t', pane)
+        seen = lambda: look('#{window_id} #{pane_id} #{client_width} #{window_width}x#{window_height}')
+        before = seen()
+        view.send('z')
+        w.check(shows(view, 'Show it', 15), 'the board asks before it changes the active pane', view.text()[:1200])
+        w.check(seen() == before, 'and nothing has changed for the other client', f'{before} / {seen()}')
+        view.send('no answer', 1)
+        w.check(seen() == before, 'typing is no answer', seen())
+        if by == 'mouse':
+            view.clicked(view.find('Show it')[0] + 1, view.find('Show it')[1])
+        else:
+            view.send('\r')
+        w.check(shows(view, 'READY claude', 10), 'after the yes the terminal opens', view.text()[:1200])
+        window, active, *size = seen().split()
+        w.check(active == pane and [window, *size] == [before.split()[0], *before.split()[2:]], 'the pane is the active one; window and size stay', f'{before} / {seen()}')
+        view.send('typed after z\r')
+        w.check(w.took(first['session'], 'typed after z'), 'and what is typed arrives once')
+        os.kill(view.pid, signal.SIGKILL)
+        w.check(reached('the end of the view', lambda: w.tmux('list-sessions', '-F', '#{session_name}') == 'team', 10), 'a board that crashes leaves no session behind', w.tmux('list-sessions'))
+        w.check(running(w, first), 'and the agent works on')
+    return case
+
 
 def tmux_from_outside(w):
     """`z` on a member in tmux while the board is in an ordinary terminal."""
@@ -175,7 +227,9 @@ def rename(who, host='pty', command='tmt name third'):
 if __name__ == '__main__':
     main({'reset-idle': reset('idle'), 'reset-shell': reset('shell'), 'reset-silent': reset('silent'),
           'signin-stop': sign_in('stop'), 'signin-delete': sign_in('delete'), 'signin-restart': sign_in('restart'),
-          'z-on-tmux': tmux_from_outside, 'gone-open': terminal_gone('open'), 'gone-restart': terminal_gone('restart'),
+          'signin-open': first_question('sign-in'), 'signin-open-tmux': first_question('sign-in', 'tmux'),
+          'trust-open': first_question('trust'), 'trust-open-tmux': first_question('trust', 'tmux'),
+          'z-on-tmux': tmux_from_outside, 'z-in-split-keys': split_window('keys'), 'z-in-split-mouse': split_window('mouse'), 'gone-open': terminal_gone('open'), 'gone-restart': terminal_gone('restart'),
           'restart-idle': restart_says('idle'), 'restart-shell': restart_says('shell'), 'restart-silent': restart_says('silent'), 'restart-forgotten': restart_says('forgotten'),
           'restart-paused': restart_says('paused'), 'restart-paused-tmux': restart_says('paused', 'tmux'),
           'rename-agent': rename('agent'), 'rename-shell': rename('shell'), 'rename-tmux': rename('agent', 'tmux'), 'rename-mv': rename('agent', 'pty', 'tmt mv worker third')}, __doc__)

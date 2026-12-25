@@ -18,6 +18,8 @@ const (
 	MarkShell
 	// MarkKeepReply keeps the reply to this message.
 	MarkKeepReply
+	// MarkPaused is an agent that job control suspended, as Ctrl-Z does.
+	MarkPaused
 )
 
 // Native tmt-cli-style mark.rs: symbol, its one-character ASCII form, meaning and token.
@@ -36,6 +38,7 @@ var marks = [...]struct {
 	MarkReview:    {"◐", "%", "in review, waiting on someone else", TokenDim},
 	MarkShell:     {"▪", "$", "a plain program, not an agent", TokenDim},
 	MarkKeepReply: {"⚑", "&", "keep the reply to this message", TokenAccent},
+	MarkPaused:    {"■", "=", "paused by Ctrl-Z, until it goes on", TokenWarn},
 }
 
 func (mark Mark) Symbol() string {

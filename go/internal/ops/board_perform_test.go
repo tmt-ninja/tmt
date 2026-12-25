@@ -31,9 +31,22 @@ esac`)
 func TestJumpRefusesAMemberOnAnotherHost(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.driver = "herdr"
+	app.selectedRow().Set("pane", Obj("location", Obj("host", "rex")))
 	app.perform(mustParseAction("jump"))
-	if len(app.TakeJobs()) != 0 || app.notice == nil || app.notice.text != "binding host unavailable" {
+	if len(app.TakeJobs()) != 0 || app.isFramed() || app.notice == nil || app.notice.text != "binding host unavailable" {
 		t.Fatalf("notice %+v", app.notice)
+	}
+}
+
+// A tmux member opens in the board's own frame from every other host (#9099).
+func TestJumpOpensATmuxMemberFromOutsideTmux(t *testing.T) {
+	for _, driver := range []string{"herdr", "hosted"} {
+		app := sceneBoard(t, boardLooks()[0].look)
+		app.driver = driver
+		app.perform(mustParseAction("jump"))
+		if id, framed := app.terminal.framedIdentity(); !framed || id != sceneMember || app.notice != nil {
+			t.Fatalf("%s: frame %q %v notice %+v", driver, id, framed, app.notice)
+		}
 	}
 }
 

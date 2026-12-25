@@ -35,6 +35,8 @@ func (m MemberActivity) label(stale bool, nowMS uint64) activityLabel {
 		state, since = "ended", activity.LastMS
 	case activity.Phase == PhaseShell:
 		state = "shell"
+	case activity.Phase == PhasePaused:
+		state = "paused"
 	}
 	label := activityLabel{state: state, idleOver: m.IdleOver && state == "idle"}
 	if since != nil && *since <= nowMS {
@@ -123,6 +125,10 @@ func memberMark(state *string) (clistyle.Mark, bool) {
 		return clistyle.MarkOffline, true
 	case "shell":
 		return clistyle.MarkShell, true
+	case "paused":
+		return clistyle.MarkPaused, true
+	case "sign-in", "trust":
+		return clistyle.MarkDecision, true
 	}
 	return 0, false
 }

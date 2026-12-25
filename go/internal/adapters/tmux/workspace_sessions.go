@@ -24,7 +24,11 @@ func (c Client) WorkspaceSessionNames(ctx context.Context, socket string) ([]str
 	if err != nil {
 		return nil, err
 	}
-	return parseWorkspaceSessionNames(output)
+	names, err := parseWorkspaceSessionNames(output)
+	if err != nil {
+		return nil, err
+	}
+	return sessionsOnly(ctx, c, socket, names, func(name *string) (*string, string) { return name, "" })
 }
 
 func parseWorkspaceSessionNames(output string) ([]string, error) {

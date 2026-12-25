@@ -355,7 +355,7 @@ tmux, Herdr or Rex hosts it. `run`/`resume` default to this host outside a verif
 `--host tmux|herdr|rex|pty` selects explicitly and never silently falls back. `HostKind`
 keeps the existing `External` shape for the reserved `pty` grammar. `Host::for_server`
 reaches its in-process `host::pty` driver; no executable approval is involved.
-`tmt attach` and plain `focus` reach a built-in member; terminal views discover its
+`tmt attach` and plain `focus` reach a built-in member, and from outside tmux a tmux one; terminal views discover its
 stream through the public `terminal.stream` API rather than deriving socket paths.
 An implicit caller with a built-in locator and no tmux locator is that member for every
 caller-scoped command (talk, x, inbox as well as name, whoami and unbind), never an
@@ -363,6 +363,12 @@ anonymous sender. Digest's idle flush, idle claim and wake step prove and send t
 a non-tmux member's own host, as named `check` does. Reply notices (immediate and
 batched, using the supervisor's real-key idle time for typing-quiet checks) deliver to a
 built-in member through `pty` and `sendNowChannel` without requiring tmux.
+
+A tmux member outside tmux opens in a view: a session of its own beside the member's, in the same session group.
+Pane and binding scans prefer any other session of the pane. `view_sessions.go` owns the rule for the session scans
+(workspace save, restore and names): a view counts only when no other session holds its windows, then exactly one
+does, under the name of the closed session, and a restore knows it by its windows. The end
+of a view never ends a member; the last session of the windows stays and becomes that session again.
 
 - **One process per member, no daemon.** `tmt __pty-serve DIRECTORY ID COLS ROWS PROGRAM...`
   (hidden; `go/internal/adapters/pty`) leaves its session, takes the member's lock,

@@ -314,6 +314,8 @@ func TestWorkspaceNavigationHostedAndPlain(t *testing.T) {
 	a.driver = "hosted"
 	a.rightTab = RightMeasure
 	target := *a.workspace.Selected
+	// The board can show no terminal of this host.
+	a.selectedRow().Set("pane", Obj("location", Obj("host", "herdr")))
 	a.key(plainKey(tui.CharKey('z')))
 	if a.rightTab != RightTalk || a.focused() != PaneReplies || *a.workspace.Selected != target || len(a.jobs) != 0 {
 		t.Fatalf("jump did not focus Talk: %v %v %v", a.rightTab, a.focus, a.notice)

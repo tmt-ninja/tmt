@@ -12,6 +12,7 @@ type restoreLiveSession struct {
 	name        string
 	marker      string
 	freshWindow *uint64
+	viewed      []string // the windows of a session that a view kept alive
 }
 
 type restoreLink struct {
@@ -59,13 +60,18 @@ func restoredFrom(server SnapshotServer, id string) string {
 
 // openSession finds the live session that already is the saved one: the same
 // session of the same server, one an earlier restore opened from it, or one a
-// restore opened under its name from another snapshot of the same workspace.
+// restore opened under its name from another snapshot of the same workspace. A
+// session that a view kept alive has another id, but still the saved windows.
 func openSession(snapshot Snapshot, session SnapshotSession, live []restoreLiveSession, sameServer bool) bool {
 	marker := restoredFrom(snapshot.Server, session.ID)
 	return slices.ContainsFunc(live, func(row restoreLiveSession) bool {
-		return row.marker == marker || sameServer && row.id == session.ID ||
+		return row.marker == marker || sameServer && holdsAny(row.viewed, session.Windows) || sameServer && row.id == session.ID ||
 			row.name == session.Name && row.marker != "" && !strings.HasPrefix(row.marker, restoreUnfinished)
 	})
+}
+
+func holdsAny(windows []string, links []SnapshotLink) bool {
+	return slices.ContainsFunc(links, func(link SnapshotLink) bool { return slices.Contains(windows, link.Window) })
 }
 
 // planRestoreSessions allocates names and links after geometry admission. Only

@@ -49,14 +49,14 @@ func (c Client) Panes(ctx context.Context, server string) ([]ports.PaneEvidence,
 			Pane: ports.PaneRef{Server: server, PaneID: values[1]}, Session: values[2], Window: values[3],
 			PaneIndex: paneIndex, Command: values[4], PID: int(pid), CurrentDir: values[6], Active: values[7] == "1",
 		}
-		attached := strings.TrimLeft(values[8], "0") != ""
+		attached := strings.TrimLeft(values[8], "0") != "" && !isView(pane.Session)
 		if previous, found := byID[pane.Pane.PaneID]; found {
 			if panes[previous.index].PID != pane.PID {
 				return nil, errors.New("conflicting tmux pane evidence for a linked window")
 			}
-			if attached && !previous.attached {
+			if attached && !previous.attached || isView(panes[previous.index].Session) {
 				panes[previous.index] = pane
-				byID[pane.Pane.PaneID] = linkedPane{index: previous.index, attached: true}
+				byID[pane.Pane.PaneID] = linkedPane{index: previous.index, attached: attached}
 			}
 			continue
 		}

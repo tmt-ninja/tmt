@@ -74,6 +74,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			return fail(bindingFailure("IDENTITY_REQUIRED", "Specify the saved identity to resume in a built-in member.", 1))
 		}
 		if member == nil {
+			if status, handled := app.resumeSuspended(ctx, root, inv, stdout, stderr); handled {
+				return status
+			}
 			return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 		}
 	}
@@ -92,6 +95,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		if inv.has(option) && !validResumeSetting(inv.options[option]) {
 			return fail(bindingFailure("RESUME_SETTINGS_INVALID", "Model and effort must be bounded, non-option tokens.", 1))
 		}
+	}
+	if status, handled := app.resumeSuspended(ctx, root, inv, stdout, stderr); handled {
+		return status
 	}
 	// Native resume_command.rs execute: a named resume goes straight to
 	// run_observed, which starts the built-in host for a caller in no host

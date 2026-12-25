@@ -78,7 +78,17 @@ func (c Client) WorkspaceTopology(ctx context.Context, socket string) (Workspace
 	if err != nil {
 		return WorkspaceTopology{}, err
 	}
-	return parseWorkspaceTopology(text, socket)
+	topology, err := parseWorkspaceTopology(text, socket)
+	if err != nil {
+		return WorkspaceTopology{}, err
+	}
+	topology.Rows, err = sessionsOnly(ctx, c, socket, topology.Rows, func(row *WorkspaceTopologyRow) (*string, string) {
+		return &row.SessionName, row.WindowID
+	})
+	if err != nil {
+		return WorkspaceTopology{}, err
+	}
+	return topology, nil
 }
 
 // WorkspacePaneTTY reads the terminal of one explicit pane.

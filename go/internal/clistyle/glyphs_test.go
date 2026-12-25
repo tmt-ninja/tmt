@@ -34,8 +34,8 @@ func TestFirstSetLocaleDecidesAndOnlyUTF8KeepsUnicode(t *testing.T) {
 // Native mark.rs::every_mark_has_its_own_symbol and
 // every_mark_has_its_own_single_ascii_character.
 func TestEveryMarkHasItsOwnSymbolAndASCIICharacter(t *testing.T) {
-	wantSymbols := []string{"●", "○", "◌", "↻", "✓", "✕", "!", "◆", "◐", "▪", "⚑"}
-	wantASCII := []string{"*", "o", ".", "@", "+", "x", "!", "#", "%", "$", "&"}
+	wantSymbols := []string{"●", "○", "◌", "↻", "✓", "✕", "!", "◆", "◐", "▪", "⚑", "■"}
+	wantASCII := []string{"*", "o", ".", "@", "+", "x", "!", "#", "%", "$", "&", "="}
 	if len(marks) != len(wantSymbols) {
 		t.Fatalf("%d marks", len(marks))
 	}

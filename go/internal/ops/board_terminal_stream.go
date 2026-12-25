@@ -41,7 +41,7 @@ func locateMember(core *Core, identity string) located {
 	} else if signal, ok := I64(Path(row, "ended", "signal")); ok {
 		term.ended = ptr(fmt.Sprintf("signal %d", signal))
 	}
-	return located{kind: locatedStream, address: streamAddress{socket, pane}, term: term}
+	return located{kind: locatedStream, address: streamAddress{socket: socket, pane: pane}, term: term}
 }
 
 func (a *boardApp) memberStreamJob() (LaneJob, bool) {
@@ -52,8 +52,12 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 	}
 	t.locating = true
 	exits := t.exits
+	inTmux, ok := a.tmuxMember(id)
 	return LaneJob{work: func(core *Core) func(*boardApp) {
-		result := locateMember(core, id)
+		result := inTmux
+		if !ok {
+			result = locateMember(core, id)
+		}
 		return func(a *boardApp) {
 			a.terminal.locating = false
 			if current, ok := a.terminal.framedIdentity(); !ok || current != id {
@@ -96,7 +100,10 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 // input order and moves the view; the run package owns the socket and feeds
 // the screen. The board only ever gets immutable frames of it.
 type TerminalLink struct {
-	Socket    string
+	Socket string
+	// Focus is a tmux member that a client of the board's own shows; Socket is
+	// then empty.
+	Focus     string
 	epoch     uint64
 	writes    chan ptyprotocol.ClientMessage
 	retrySize bool
@@ -118,7 +125,9 @@ func (b *BoardSession) SyncTerminal() *TerminalLink {
 					history = lines
 				}
 			}
-			return &TerminalLink{Socket: address.socket, epoch: epoch, history: history, writes: make(chan ptyprotocol.ClientMessage, 256)}
+			link := NewTerminalLink(history)
+			link.Socket, link.Focus, link.epoch = address.socket, address.focus, epoch
+			return link
 		}
 	}
 	if t.open != nil {
@@ -255,7 +264,7 @@ func (a *boardApp) sendTerminalBytes(data []byte) {
 			t.dismissed = false
 			t.setNotice(id, ptr(noticeNotSent))
 			return
-		case framedEnded, framedStarting:
+		case framedEnded, framedStarting, framedAsks:
 			t.setNotice(id, ptr(noticeNotSent))
 			return
 		}
@@ -269,4 +278,9 @@ func (a *boardApp) sendTerminalBytes(data []byte) {
 	if t.restart != nil && t.restart.failed != "" {
 		t.restart = nil
 	}
+}
+
+// NewTerminalLink is a link with room for its writes and history kept lines.
+func NewTerminalLink(history int) *TerminalLink {
+	return &TerminalLink{history: history, writes: make(chan ptyprotocol.ClientMessage, 256)}
 }

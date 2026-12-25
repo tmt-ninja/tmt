@@ -237,7 +237,7 @@ guards still apply.
 `tmt send-now <request-id>` sends one held request now (its originator or a
 person only); it promotes urgency, keeps orchestration's mode-aware admission,
 and never types a delivered request twice.
-`tmt focus` switches host panes, or attaches to a built-in-host terminal.
+`tmt focus` switches host panes, or attaches to a built-in terminal or, outside tmux, to a tmux one.
 
 For a lead doing a review or other work that benefits from fewer interruptions,
 use the agreed Digest cadence: for example, `5m` for short batches or `20m` for

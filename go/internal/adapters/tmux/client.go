@@ -95,6 +95,17 @@ func (c Client) runPaneRead(ctx context.Context, socket string, limit int, args 
 	return c.runCommand(ctx, limit, nil, []string{"-u"}, args)
 }
 
+// clientEnvironment is this process's without the tmux it may run in.
+func clientEnvironment() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "TMUX=") && !strings.HasPrefix(entry, "TMUX_PANE=") {
+			env = append(env, entry)
+		}
+	}
+	return env
+}
+
 func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix, args []string) (string, error) {
 	return c.runCommandWithin(ctx, c.command(), limit, input, prefix, args)
 }
@@ -108,12 +119,7 @@ func (c Client) runCommandWithin(ctx context.Context, timeout time.Duration, lim
 	if err := ctx.Err(); err != nil {
 		return "", &commandFailure{err}
 	}
-	var env []string
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "TMUX=") && !strings.HasPrefix(entry, "TMUX_PANE=") {
-			env = append(env, entry)
-		}
-	}
+	env := clientEnvironment()
 	command := append(prefix, args...)
 	if err := invoke.CheckTmuxTestSocket(command, env); err != nil {
 		return "", err

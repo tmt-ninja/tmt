@@ -216,7 +216,7 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 	t.Run("session list", func(t *testing.T) {
 		live := func(session int, index string) string {
 			return row(self, "22", fmt.Sprintf("$%d", session), fmt.Sprintf("s%d", session), fmt.Sprintf("@%d", session), index,
-				fmt.Sprintf("%%%d", session), self, "", "", "", "")
+				fmt.Sprintf("%%%d", session), self, "", "", "", "", "")
 		}
 		host, tmux, err := begin(t)
 		if err != nil {
@@ -230,7 +230,7 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		// session with a bad index stop the restore before any planning.
 		bad := func(session int, pane int, agent, marker string) string {
 			return row(self, "22", fmt.Sprintf("$%d", session), fmt.Sprintf("s%d", session), fmt.Sprintf("@%d", session), "first",
-				fmt.Sprintf("%%%d", pane), self, agent, "", marker, "")
+				fmt.Sprintf("%%%d", pane), self, agent, "", marker, "", "")
 		}
 		for name, rows := range map[string]string{
 			"restored":  bad(1, 1, "", "7/$1"),

@@ -22,6 +22,8 @@ const (
 	framedPaused
 	framedEnded
 	framedStarting
+	// framedAsks: the member shows after the person's yes.
+	framedAsks
 )
 
 type framedState struct {
@@ -62,7 +64,9 @@ func (a *boardApp) framedState() framedState {
 	}
 	state := framedState{member: true, gone: term.gone}
 	starting, failed := a.frameRestarting(identity)
-	switch {
+	switch view := a.terminalView(); {
+	case view != nil && view.condition.kind == conditionAsks:
+		state.kind = framedAsks
 	case term.paused:
 		state.kind = framedPaused
 	case term.ended == nil && term.shell && starting:
@@ -111,6 +115,9 @@ type endedChoice struct {
 
 func (s framedState) choices() []endedChoice {
 	back := endedChoice{tui.KeyCode{Kind: tui.KeyEsc}, [2]string{"Esc", "Board"}, frameHit{kind: hitBack}}
+	if s.kind == framedAsks {
+		return []endedChoice{{tui.KeyCode{Kind: tui.KeyEnter}, [2]string{"⏎", "Show it"}, frameHit{kind: hitActivate}}, back}
+	}
 	if s.kind != framedEnded || !s.member {
 		return []endedChoice{back}
 	}
@@ -127,7 +134,7 @@ func (s framedState) choices() []endedChoice {
 // noProgram: the framed terminal has no program that takes input.
 func (a *boardApp) noProgram() bool {
 	kind := a.framedState().kind
-	return a.isFramed() && (kind == framedEnded || kind == framedStarting)
+	return a.isFramed() && (kind == framedEnded || kind == framedStarting || kind == framedAsks)
 }
 
 // choosesNow: the key answers what the frame offers. It does not belong to
@@ -409,7 +416,14 @@ func (a *boardApp) paintEnded(buffer *tui.Buffer, area tui.Rect, state framedSta
 		has += " (" + state.how + ")"
 	}
 	text, role := clistyle.MarkOffline.Symbol()+" "+has+".", clistyle.RoleText
+	elsewhere := ""
 	switch {
+	case state.kind == framedAsks:
+		text, elsewhere = a.activateWords(name)
+		if refused {
+			text = "Not sent. " + text
+		}
+		text, role = glyph.pick("◆", "*")+" "+text, clistyle.RoleWaiting
 	case state.kind == framedStarting && refused:
 		text, role = glyph.pick("◆", "*")+" Not sent: "+name+" is still starting.", clistyle.RoleWaiting
 	case state.kind == framedStarting:
@@ -422,7 +436,7 @@ func (a *boardApp) paintEnded(buffer *tui.Buffer, area tui.Rect, state framedSta
 	band := look.role(clistyle.RoleTrack)
 	a.terminal.showEnd()
 	lines := []string{fit(text, int(satSub16(area.Width, 1)))}
-	if role == clistyle.RoleBlocked {
+	if role == clistyle.RoleBlocked || state.kind == framedAsks {
 		lines = reasonRows(text, int(satSub16(area.Width, 2)), int(area.Height)-1)
 	}
 	height := uint16(len(lines)) + 1
@@ -449,5 +463,9 @@ func (a *boardApp) paintEnded(buffer *tui.Buffer, area tui.Rect, state framedSta
 			tui.StyledSpan(" "+choice.label[1], look.role(clistyle.RoleText).Patch(band))}})
 		a.terminal.addHit(hit, choice.hit)
 		x += width + 3
+	}
+	if elsewhere != "" && x < area.Right() {
+		tui.PaintLeft(buffer, tui.NewRect(x, rows.Bottom()-1, area.Right()-x, 1),
+			tui.StyledLine(fit(elsewhere, int(area.Right()-x)), look.role(clistyle.RoleMuted).Patch(band)))
 	}
 }

@@ -255,7 +255,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, tty *boardTTY, str
 	clock := startBoardClock(core, board.ClockConfig(), gate)
 	reader := core.BoardReader()
 	actions, reads, runs := StartLane(core), StartReadLane(reader), StartLane(core)
-	status := session(board, tty, signals, actions, reads, runs, trace, gate)
+	status := session(core, board, tty, signals, actions, reads, runs, trace, gate)
 	started = time.Now()
 	actions.Close()
 	reads.Close()
@@ -273,7 +273,7 @@ func terminalSession(core *ops.Core, launch *ops.BoardLaunch, tty *boardTTY, str
 	return board, status, problem
 }
 
-func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace, gate *clockGate) int {
+func session(core *ops.Core, board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, actions, reads, runs *Lane, trace *ops.BoardTrace, gate *clockGate) int {
 	in, out, keyboard := tty.in, tty.out, &tty.keyboard
 	shift, links := ops.BoardTerminalFeatures()
 	output := boardOutput{hyperlinks: links}
@@ -300,7 +300,7 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		}
 	}
 	reload()
-	var terminal terminalWorker
+	terminal := terminalWorker{executable: core.Executable()}
 	defer terminal.stop()
 	var loop *boardLoop
 	write := func(frame *tui.Buffer) error {

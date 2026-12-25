@@ -298,7 +298,11 @@ func (b bindingCLI) observeListedRuntime(ctx context.Context, row bindingPresenc
 	if err != nil {
 		return runtime.Unknown
 	}
-	state := observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity})
+	expected := runtime.Incarnation{PID: pid, Start: recorded.StartIdentity}
+	if observed.State == runtime.Suspended && expected.Valid() && observed.Incarnation.Same(expected) {
+		return runtime.Suspended
+	}
+	state := observed.Match(expected)
 	if state != runtime.Alive || binding.Session.RuntimeState == "running" {
 		return state
 	}
@@ -324,8 +328,11 @@ func waitingForProviderEvent(row bindingPresence) bool {
 
 func projectBindingRuntime(row bindingPresence, display *core.RuntimeDisplay, state runtime.State) bindingPresence {
 	row.session.Activity = bindingActivityDocument{State: "unknown", Providers: map[string]any{}}
-	if state == runtime.Gone {
+	switch state {
+	case runtime.Gone:
 		row.session.Activity.State = "ended"
+	case runtime.Suspended:
+		row.session.Activity.State = "paused"
 	}
 	row.resume = bindingResumeJSON(display)
 	if row.session.StartRefusal != nil {
@@ -1291,13 +1298,18 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		table.AddNote("starting, agent not recorded yet", cells...)
 	case p.resume != nil && p.resume.StaleAtMs != nil:
 		table.AddAction("stale", cells...)
-	case p.resume != nil && mark != clistyle.MarkRunning:
+	case p.resume != nil && mark != clistyle.MarkRunning || mark == clistyle.MarkPaused:
 		name := string(p.identity.Name)
 		word := core.CommandWord(name)
 		if strings.HasPrefix(name, "-") {
 			word = "-- " + word
 		}
-		table.AddAction(clistyle.MarkResumable.Glyph(clistyle.CurrentGlyphs())+" "+flavor.Binary+" resume "+word, cells...)
+		action := clistyle.MarkResumable.Glyph(clistyle.CurrentGlyphs()) + " " + flavor.Binary + " resume " + word
+		if mark == clistyle.MarkPaused && p.binding != nil && p.binding.Server.Host != "pty" {
+			// Its shell has the terminal, so only the person can let it go on.
+			action = flavor.Binary + " focus " + word + ", then fg"
+		}
+		table.AddAction(action, cells...)
 	case mark == clistyle.MarkIdle:
 		table.AddAction("shell", cells...)
 	case mark == clistyle.MarkRunning && p.driverSupport == "basic":
@@ -1363,6 +1375,9 @@ func rememberedDisplayFailure() *output.Failure {
 func (p bindingPresence) mark() clistyle.Mark {
 	if p.pane == nil {
 		return clistyle.MarkOffline
+	}
+	if p.session.Activity.State == "paused" {
+		return clistyle.MarkPaused
 	}
 	if p.starting || (p.binding != nil && p.binding.Session.RuntimeState == "running") || !bindingShell(p.pane.Command) {
 		return clistyle.MarkRunning

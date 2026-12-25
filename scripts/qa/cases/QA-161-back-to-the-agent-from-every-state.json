@@ -16,7 +16,7 @@
   ],
   "expect": [
     "The same conversation works again, once, and gets messages.",
-    "No command and no second terminal is needed, and the board stays open."
+    "No command and no second terminal is needed, and the board stays open. An agent paused in tmux needs the word fg in its own terminal, which the bar names: a shell has that terminal, and TMT types nothing there."
   ],
   "symptom": [
     "Every button and key leads back to the same screen."
@@ -122,7 +122,7 @@
     {
       "name": "paused-tmux-mouse",
       "runs": 3,
-      "what": "the agent is suspended, tmux, mouse alone",
+      "what": "the agent is suspended, tmux: the mouse opens its terminal, fg is typed there",
       "open": [
         9084
       ]
@@ -130,7 +130,7 @@
     {
       "name": "paused-tmux-keys",
       "runs": 3,
-      "what": "the agent is suspended, tmux, keyboard alone",
+      "what": "the agent is suspended, tmux: z, then fg, as the bar says",
       "open": [
         9084
       ]

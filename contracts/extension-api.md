@@ -548,7 +548,9 @@ storage, logs, notices or Digest. Closing the session discards it, and the chang
 It returns `identityId`, `answerable`, `phase` (empty, `working`, `compacting`
 or `menu`), optional `status`, optional `mark` and optional `menu`. While an agent works,
 `mark` is an opaque value that changes when the screen shows new output; its timers and
-footer do not change it. A menu contains `id`,
+footer do not change it. `asks` is `sign-in` or `trust` while no conversation is recorded and the
+screen asks the person to sign in or to trust the folder; it is absent when it asks neither or
+cannot be told. A menu contains `id`,
 `state`, `title`, optional `tabs`, `body`, `options` and `hint`. Each option has
 a label and optional description, cursor, check state or text-input flag.
 For scoped permissions, `scope` is `picker` for scope selection, `decision`
@@ -645,11 +647,13 @@ member stopped by job control: its supervisor sends `SIGCONT` to the member's pr
 group and to the terminal's foreground group when that differs. It answers
 `{identityId, resumed: true}`, also for a member that was not paused; `paused` clears
 once the supervisor observes the member continue. Core first checks the binding as
-`terminal.stream` does (`NAME_NOT_FOUND`, `TERMINAL_STREAM_UNAVAILABLE`), and a member on
-another host is `TERMINAL_RESUME_UNSUPPORTED`. Core asks the supervisor's capabilities
+`terminal.stream` does (`NAME_NOT_FOUND`, `TERMINAL_STREAM_UNAVAILABLE`). Core asks the supervisor's capabilities
 before sending anything: a supervisor started by an older tmt cannot resume and is
 `TERMINAL_RESUME_UNSUPPORTED` with the advice to restart the member. A supervisor that
 cannot be reached or does not confirm is `API_UNAVAILABLE`; the member may still be paused.
+
+A member on another host is `TERMINAL_RESUME_UNSUPPORTED`. There a shell owns the terminal, so only
+`fg` typed by the person in that pane lets the agent go on; Core sends no signal and types nothing.
 
 ### Relaunch on a kept terminal
 
@@ -2827,7 +2831,8 @@ The public `ls --json` identity rows expose `session.activity`:
 `{"state":"unknown","sinceMs":null,"lastActivityMs":null,"providers":{}}`.
 Working/idle are the last admitted main-turn start/end from TMT's synchronous
 provider hooks, written by `tmt setup` or composed by a `tmt run` launch, while core
-process evidence can establish ended. `waiting` records Claude's exact
+process evidence can establish ended and `paused`: the recorded agent process is
+suspended by job control (Ctrl-Z, `SIGSTOP`), on any host. `waiting` records Claude's exact
 `Notification` with `notification_type: "permission_prompt"`, observed through the
 same consented hooks. Claude may delay that notification (normally about six
 seconds); TMT does not infer a prompt from pane text. Claude's form hooks also set

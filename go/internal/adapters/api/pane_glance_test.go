@@ -129,3 +129,21 @@ func TestGlanceMarkFollowsNewOutputAndNotTimers(t *testing.T) {
 		t.Fatal("a menu is not work")
 	}
 }
+
+func TestGlanceStartKnowsTheProvidersFirstQuestions(t *testing.T) {
+	for screen, want := range map[string]string{
+		" Do you trust the files in this folder?\n\n /work\n\n ❯ 1. Yes, proceed\n   2. No, exit\n":                 "trust",
+		" Quick safety check: Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n":  "trust",
+		"> You are in /work\n\n  Do you trust the contents of this\n  directory? Working with untrusted contents\n": "trust",
+		" Select login method:\n\n ❯ 1. Claude account with subscription\n":                                         "sign-in",
+		"  Welcome to Codex\n\n› 1. Sign in with ChatGPT\n  2. Provide your own API key\n":                          "sign-in",
+		"› Ask Codex to do anything\n\n  ? for shortcuts\n":                                                         "",
+		" Do you trust the files in this folder?\n Select login method:\n":                                          "",
+		"READY claude\n": "",
+		"⏺ The login page needs a sign-in button and a trust badge.\n": "",
+	} {
+		if got := glanceStart(screen); got != want {
+			t.Errorf("%q = %q", screen, got)
+		}
+	}
+}
