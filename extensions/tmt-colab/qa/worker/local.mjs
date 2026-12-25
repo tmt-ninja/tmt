@@ -244,7 +244,9 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
         ? new Response(${JSON.stringify(certs)}) : new Response(null, { status: 404 });
     } };`
   );
-  const tokens = Object.fromEntries(['person', 'owner', 'agent'].map((who) => [who, token(who, 86400)]));
+  const tokens = Object.fromEntries(
+    ['person', 'owner', 'agent'].map((who) => [who, token(who, 86400)])
+  );
   const text = { ...signIn, TOKENS: JSON.stringify(tokens) };
   writeFileSync(
     join(dir, 'local.capnp'),
@@ -259,7 +261,9 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
  durableObjectNamespaces=[(className="Page",uniqueKey="local-page",enableSql=true),(className="Index",uniqueKey="local-index",enableSql=true)],
  durableObjectStorage=(localDisk="disk"),bindings=[
  (name="ASSETS",service="assets"),(name="PAGE",durableObjectNamespace="Page"),(name="INDEX",durableObjectNamespace="Index"),
- ${Object.entries(text).map(([name, value]) => `(name="${name}",text=${JSON.stringify(value)})`).join(",")},
+ ${Object.entries(text)
+   .map(([name, value]) => `(name="${name}",text=${JSON.stringify(value)})`)
+   .join(',')},
  (name="FULL",text="${full}"),(name="HOST",text="${host}"),(name="OWNER_SHA256",text="${sha(owner)}"),(name="CLOSED",text="${closed}")]);
  `
   );

@@ -1,9 +1,11 @@
 package sharehost
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,17 +19,20 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, false)) }
 
-func TestOnlyAWorkersHostIsTaken(t *testing.T) {
+func TestOnlyANameBelowADomainIsTaken(t *testing.T) {
 	for text, want := range map[string]string{
-		"pages.example.workers.dev":          "pages.example.workers.dev",
-		"https://Pages.example.workers.dev/": "pages.example.workers.dev",
-		"http://pages.example.workers.dev":   "",
-		"example.workers.dev":                "",
-		"a.b.c.workers.dev":                  "",
-		"pages.example.workers.dev/x":        "",
-		"pages.example.workers.dev:443":      "",
-		"-pages.example.workers.dev":         "",
-		"pages.example.com":                  "",
+		"pages.example.com":          "pages.example.com",
+		"https://Pages.example.com/": "pages.example.com",
+		"a.b.example.co.uk":          "a.b.example.co.uk",
+		"http://pages.example.com":   "",
+		"example.com":                "",
+		"pages.example.com/x":        "",
+		"pages.example.com:443":      "",
+		"-pages.example.com":         "",
+		"*.example.com":              "",
+		"192.168.1.10":               "",
+		"pages.example.workers.dev":  "",
+		"pages.example.pages.dev":    "",
 	} {
 		if host, err := Host(text); host != want || (err == nil) != (want != "") {
 			t.Errorf("%s: %q %v", text, host, err)
@@ -56,7 +61,7 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			t.Errorf("%s would be uploaded: %v", name, err)
 		}
 	}
-	for _, s := range []Site{{Host: "pages.example.workers.dev"}, {Host: "pages.example.workers.dev", Closed: true, Now: true}} {
+	for _, s := range []Site{{Host: "pages.example.com"}, {Host: "pages.example.com", Closed: true, Now: true}} {
 		done, err := s.configure(dir, Secrets("the-key", &Entrants{Person: "person@example.com", Owner: "o", Agent: "a"}))
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +97,7 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 				t.Errorf("%s are not off", name)
 			}
 		}
-		if c.Name != "pages" || c.WorkersDev == nil || !*c.WorkersDev || !c.Assets.First || strings.Contains(string(raw), "the-key") || strings.Contains(string(raw), "person@example.com") {
+		if c.Name != "tmt-pages-example-com" || c.WorkersDev == nil || *c.WorkersDev || !c.Assets.First || strings.Contains(string(raw), "the-key") || strings.Contains(string(raw), "person@example.com") {
 			t.Errorf("the configuration: %s", raw)
 		}
 		// Nothing is asked for that is not here: another way in, or a place that
@@ -102,7 +107,7 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := slices.Sorted(maps.Keys(whole)); !slices.Equal(got, []string{"assets", "compatibility_date", "durable_objects", "logpush", "main", "migrations", "name", "observability", "preview_urls",
-			"ratelimits", "send_metrics", "streaming_tail_consumers", "tail_consumers", "upload_source_maps", "vars", "workers_dev"}) {
+			"ratelimits", "routes", "send_metrics", "streaming_tail_consumers", "tail_consumers", "upload_source_maps", "vars", "workers_dev"}) {
 			t.Errorf("the configuration has other parts: %v", got)
 		}
 		for _, name := range []string{"tail_consumers", "streaming_tail_consumers"} {
@@ -114,6 +119,9 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			if list, ok := whole["observability"].(map[string]any)[name].(map[string]any)["destinations"].([]any); !ok || len(list) > 0 {
 				t.Errorf("%s go somewhere: %s", name, raw)
 			}
+		}
+		if at, _ := json.Marshal(whole["routes"]); string(at) != `[{"custom_domain":true,"pattern":"pages.example.com","previews_enabled":false}]` {
+			t.Errorf("the addresses: %s", at)
 		}
 		if bound, _ := json.Marshal(whole["durable_objects"].(map[string]any)["bindings"]); string(bound) != `[{"class_name":"Page","name":"PAGE"},{"class_name":"Index","name":"INDEX"}]` {
 			t.Errorf("the bindings: %s", bound) // no script_name: no other Worker's, and none for others
@@ -134,7 +142,7 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 	}
 	// The empty Worker has no page, no file and no place to keep one, and nothing
 	// else about it differs.
-	service := Site{Host: "pages.example.workers.dev", Team: "team.cloudflareaccess.com", Audience: "tag"}
+	service := Site{Host: "pages.example.com", Team: "team.cloudflareaccess.com", Audience: "tag"}
 	door := service
 	door.Door = true
 	want := service.config()
@@ -148,5 +156,43 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 	delete(worker, "page.wasm")
 	if err := Bundle(dir, worker, nil); !errors.Is(err, ErrWorker) || !Bundled(dir) {
 		t.Errorf("an incomplete Worker: %v", err)
+	}
+}
+
+func TestANameIsTakenOnlyWhenNothingHasIt(t *testing.T) {
+	missing := &net.DNSError{IsNotFound: true}
+	broken := errors.New("no network")
+	for name, c := range map[string]struct {
+		server string
+		known  bool
+		err    error
+		want   error
+	}{
+		"free":            {"a.ns.cloudflare.com.", false, nil, nil},
+		"in use":          {"a.ns.cloudflare.com.", true, nil, ErrInUse},
+		"not known":       {"a.ns.cloudflare.com.", false, broken, broken},
+		"another company": {"ns.example.net.", false, nil, ErrZone},
+		"no such domain":  {"", false, nil, ErrZone},
+	} {
+		asked := []string{}
+		names := Names{func(_ context.Context, domain string) ([]string, error) {
+			asked = append(asked, domain)
+			if domain != "example.com" || c.server == "" {
+				return nil, missing
+			}
+			return []string{c.server}, nil
+		}, func(_ context.Context, server, host string) (bool, error) {
+			if server != c.server || host != "pages.team.example.com" {
+				t.Errorf("%s asked for %s", server, host)
+			}
+			return c.known, c.err
+		}}
+		if err := names.Unused(t.Context(), "pages.team.example.com"); !errors.Is(err, c.want) || c.want == nil && err != nil || !slices.Equal(asked, []string{"team.example.com", "example.com"}) {
+			t.Errorf("%s: %v %v", name, err, asked)
+		}
+	}
+	names := Names{Servers: func(context.Context, string) ([]string, error) { return nil, broken }}
+	if err := names.Unused(t.Context(), "pages.example.com"); !errors.Is(err, broken) {
+		t.Error(err)
 	}
 }

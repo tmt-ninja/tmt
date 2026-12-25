@@ -38,6 +38,7 @@ type standIn struct {
 	vars    struct{ TEAM, AUD string }
 	who     sharehost.Entrants
 	fenced  error
+	name    error // why the host cannot be taken
 	enters  error
 }
 
@@ -116,6 +117,7 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 	t.Cleanup(func() { cloudflare = before })
 	cloudflare = hosting{
 		func() (sharehost.Wrangler, error) { return sharehost.Wrangler{Run: s.run}, nil },
+		func(context.Context, string) error { return s.name },
 		func(_ context.Context, w shares.Workspace) error {
 			sum := sha256.Sum256([]byte(w.Key))
 			switch {
@@ -180,7 +182,7 @@ func workspaceNow(t *testing.T, c *command) shares.Workspace {
 	return w
 }
 
-const trialHost = "pages.example.workers.dev"
+const trialHost = "pages.example.com"
 
 var (
 	macToken    = strings.Repeat("1", 32) + ".access"
@@ -409,9 +411,18 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 		}
 	}
 	refuse("--host is missing", "deploy", "trial")
-	refuse("NAME.SUBDOMAIN.workers.dev", "deploy", "trial", "--host", "example.com")
+	for _, host := range []string{"example.com", "pages.example.workers.dev"} {
+		refuse("a new name below a domain", "deploy", "trial", "--host", host)
+	}
+	for cause, want := range map[error]string{sharehost.ErrInUse: "in use already", sharehost.ErrZone: "not at Cloudflare", errors.New("no network"): "could not be ruled out"} {
+		s.name = cause
+		refuse(want, "deploy", "trial", "--host", trialHost)
+	}
+	if s.name = nil; s.exists {
+		t.Fatal("something was put at a name that is in use")
+	}
 	s.exists = true
-	refuse("has a Worker of this name already", "deploy", "trial", "--host", trialHost)
+	refuse("has a Worker for this host already", "deploy", "trial", "--host", trialHost)
 	s.exists, s.signed = false, false
 	refuse(sharehost.Login, "deploy", "trial", "--host", trialHost)
 	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 {
@@ -420,7 +431,7 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	s.signed = true
 	made(t, c, run)
 	c.reads = func(string) (string, error) { return "trial", nil }
-	refuse("its pages stay there", "deploy", "trial", "--host", "other.example.workers.dev")
+	refuse("its pages stay there", "deploy", "trial", "--host", "other.example.com")
 	installed := cloudflare.wrangler
 	for name, set := range map[string]func(bool){
 		"a change that does not spread": func(on bool) { s.stale = on },
@@ -434,7 +445,7 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	} {
 		set(true)
 		text, err := run("close", "trial")
-		if err == nil || !strings.HasPrefix(text, "Not confirmed: guests may still reach") || !strings.Contains(text, "choose pages, then Settings, then Delete") {
+		if err == nil || !strings.HasPrefix(text, "Not confirmed: guests may still reach") || !strings.Contains(text, "choose tmt-pages-example-com, then Settings, then Delete") {
 			t.Errorf("%s: %v: %s", name, err, text)
 		}
 		set(false)

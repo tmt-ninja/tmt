@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	ErrHost   = errors.New("a hosted share service is at NAME.SUBDOMAIN.workers.dev")
+	ErrHost   = errors.New("a hosted share service has a name of its own below a domain")
 	ErrWorker = errors.New("the folder does not hold a built share Worker")
 )
 
@@ -81,19 +81,23 @@ func Audience(text string) bool { return audience.MatchString(text) }
 func Client(text string) bool   { return client.MatchString(text) }
 func Person(text string) bool   { return person.MatchString(text) }
 
-var workersDev = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$`)
+var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.){2,}[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// Host reads the host that a person gives, also as an address.
+// Host reads the host that a person gives, also as an address. It is a name below
+// a domain of theirs: never the domain itself, and none of Cloudflare's.
 func Host(text string) (string, error) {
 	host := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(text), "https://"), "/")
-	if !workersDev.MatchString(host) {
+	if !hostName.MatchString(host) || len(host) > 253 || strings.HasSuffix(host, ".workers.dev") || strings.HasSuffix(host, ".pages.dev") {
 		return "", ErrHost
 	}
 	return host, nil
 }
 
 // Worker is the name of the Worker at Cloudflare.
-func (s Site) Worker() string { name, _, _ := strings.Cut(s.Host, "."); return name }
+func (s Site) Worker() string {
+	name := "tmt-" + strings.ReplaceAll(s.Host, ".", "-")
+	return strings.TrimRight(name[:min(len(name), 63)], "-")
+}
 
 type object = map[string]any
 
@@ -111,7 +115,8 @@ func (s Site) config() object {
 		"name":               s.Worker(),
 		"main":               workerFiles + "/worker.mjs",
 		"compatibility_date": "2026-12-01",
-		"workers_dev":        true,
+		"workers_dev":        false,
+		"routes":             []object{{"pattern": s.Host, "custom_domain": true, "previews_enabled": false}},
 		"preview_urls":       false,
 		"send_metrics":       false,
 		"upload_source_maps": false,
