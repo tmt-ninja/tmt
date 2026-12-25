@@ -204,18 +204,16 @@ the same checks. Each call checks the address again, and `GuestMay` holds in eac
 
 ## Memory
 
-The service holds a page in memory while somebody has it open, and gives it back about 5 minutes after the last use; the cleaning of an idle
-page can open it once more. What it holds of one page has a bound: its text (4 MiB), its last changes (4 MiB) and its comments. Copies of
-decoded pages are shared by all pages: at most 64 of them, made from 32 MiB, and 8 pages that are being edited, made from 8 MiB. All open pages
-together have no bound of their own.
+The service holds a page in memory while somebody has it open, and gives it back about 5 minutes after the last use. What it holds of one page has a
+bound: its text (4 MiB), its last changes (4 MiB) and its comments. All open pages together have no bound of their own.
 
 Measured on a Mac. "In use" is what is left after a forced collection, and "highest" is the Go heap at its largest, which the process gives back to the
 system only slowly:
 
 | Pages                                                                           | In use  | Highest |
 | ------------------------------------------------------------------------------- | ------- | ------- |
-| One, growing to 0.7 MB in 532 edits, 2 tabs                                     | 55 MiB  | 134 MiB |
-| One of 4 MB with 1,000 comments and 8 tabs, after 500 edits                     | 81 MiB  | 346 MiB |
-| One of 0.5 MB, its whole text replaced 230 times                                | 69 MiB  | 180 MiB |
-| 20 of 4 MB, one after another within 3 minutes; each more page adds about 6 MiB | 212 MiB | 604 MiB |
-| The same 20, 7 minutes after the last tab closed                                | 65 MiB  |         |
+| One, growing to 0.7 MB in 532 edits, 2 tabs                                     | 3 MiB   | 7 MiB   |
+| One of 4 MB with 2,000 comments and 8 tabs, after 500 edits                     | 9 MiB   | 54 MiB  |
+| One of 0.5 MB, its whole text replaced 230 times                                | 9 MiB   | 41 MiB  |
+| 20 of 4 MB, one after another within 3 minutes; each more page adds about 6 MiB | 119 MiB | 282 MiB |
+| The same 20, 7 minutes after the last tab closed                                | 2 MiB   |         |
