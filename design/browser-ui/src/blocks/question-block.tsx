@@ -37,7 +37,7 @@ export interface QuestionBlockProps {
   /** The given answer is on its way: no write of it is confirmed yet, or its agent is not asked. */
   sending?: boolean;
   /** The given answer is stored, but its agent was not told, or may not have been. */
-  undelivered?: boolean;
+  undelivered?: boolean | 'unconfirmed';
   error?: string;
   onSend?(answer: { choices: string[]; other?: string; text?: string }): void;
   onRetry?(): void;
@@ -149,10 +149,11 @@ export function QuestionBlock({
   }, [other]);
   // A write confirmed at once goes straight to Answered, so the words never flicker.
   const sendingShown = useBusyMark(sending);
+  const missed = undelivered === 'unconfirmed' ? 'Delivery unconfirmed' : 'Not delivered';
   const status = sending
     ? { mark: '◆', words: sendingShown ? 'Not sent yet' : 'Waiting for your answer' }
     : undelivered
-      ? { mark: '◆', words: 'Not delivered' }
+      ? { mark: '◆', words: missed }
       : { mark: '✓', words: 'Answered' };
   if (state === 'dismissed')
     return (
@@ -176,7 +177,7 @@ export function QuestionBlock({
         <span aria-hidden="true">{status.mark}</span>
         <span>{title}</span>
         <span>
-          {sending ? `Not sent yet: ${answer}` : undelivered ? `Not delivered: ${answer}` : answer}
+          {sending ? `Not sent yet: ${answer}` : undelivered ? `${missed}: ${answer}` : answer}
         </span>
       </button>
     );

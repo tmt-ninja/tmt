@@ -1578,3 +1578,36 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "a line typed after an Enter stays when somebody deletes the line above it" in
   `e2e/block-keys-order.spec.ts`. The random keys are run by hand.
 - **Origin:** #9376
+
+### QA-402 Load the page again right after sending in Chat
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page and its Chat. Write "@a @b" with two agents and a few words, and press Enter.
+  2. Load the page again 0 to 20 ms after Enter. A person cannot do this by hand: use a script.
+  3. Open Chat again and look for the words. Repeat 12 times, also with words typed until Enter.
+- **Expected:** The words stand in Chat, in the message box or under "Unconfirmed messages" after each
+  reload. Words that stand in Chat are never in the box too.
+- **Reproduce:** On a version without the fix, the words are nowhere in about a quarter to most of the tries.
+- **Verify:** 12 tries out of 12.
+- **Automated by:** "a page that goes at any moment after Enter keeps the words once, or has sent them" in
+  `e2e/draft-retention.spec.ts`.
+- **Origin:** #9394
+
+### QA-403 Ask again when nobody knows whether the agent has it
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Answer a question that an agent asked, and leave the page about 120 ms after Send. Accept the
+     browser's warning.
+  2. Open the page again. When the answer says "Delivery unconfirmed", press "Ask again".
+  3. Repeat where the agent had received the answer the first time, and with a Chat message and a comment.
+- **Expected:** Nothing is sent before the press. After it the agent has the message exactly once, whether or
+  not it had arrived before, and the line says what became of it. It stays so after a reload.
+- **Reproduce:** On a version without the fix, "Delivery unconfirmed" has no "Ask again".
+- **Verify:** 10 rounds out of 10 for each of the two.
+- **Automated by:** "an answer whose delivery nobody could confirm is asked again once" in
+  `acceptance/discussion.spec.ts`.
+- **Origin:** #9404

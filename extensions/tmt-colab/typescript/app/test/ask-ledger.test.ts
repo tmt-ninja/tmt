@@ -278,6 +278,51 @@ it('a lost effect response stays uncertain through absent recovery and abandon n
   expect((await controller.recover(frozen.view.operationId)).state).toBe('abandoned');
   expect(remote.sends).toHaveLength(1);
 });
+it('an unconfirmed ask goes out again under its own ID, and the ledger says what came back (#9404)', async () => {
+  const { controller, remote } = await setup();
+  await controller.destinations();
+  const again = async (mode: RemoteDouble['mode']) => {
+    remote.mode = 'throw';
+    const frozen = controller.prepare(destination());
+    expect((await controller.send(frozen)).state).toBe('uncertain');
+    remote.mode = mode;
+    return frozen.view.operationId;
+  };
+  for (const mode of ['accepted', 'held'] as const) {
+    remote.sends = [];
+    const operationId = await again(mode);
+    expect((await controller.resend(operationId)).state).toBe(mode);
+    expect(remote.sends).toHaveLength(2);
+    expect(remote.sends[1]).toEqual(remote.sends[0]);
+    // Confirmed: nothing more goes out.
+    expect((await controller.resend(operationId)).state).toBe(mode);
+    expect(remote.sends).toHaveLength(2);
+  }
+  // Remote's own refusal does not prove that the first try never arrived.
+  const refused = await again('refused');
+  await expect(controller.resend(refused)).rejects.toMatchObject({ code: 'REMOTE_SCOPE_DENIED' });
+  expect((await controller.recover(refused)).state).toBe('uncertain');
+  const lost = await again('throw');
+  await expect(controller.resend(lost)).rejects.toThrow();
+  expect((await controller.recover(lost)).state).toBe('uncertain');
+});
+it('an unconfirmed ask older than seven days or of another machine is not sent again (#9404)', async () => {
+  const { controller, remote } = await setup();
+  await controller.destinations();
+  remote.mode = 'throw';
+  const frozen = controller.prepare(destination());
+  await controller.send(frozen);
+  remote.mode = 'accepted';
+  const context = await remote.context();
+  remote.context = async () => ({ ...context, machineId: id(77) });
+  await expect(controller.resend(frozen.view.operationId)).rejects.toThrow();
+  remote.context = async () => context;
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 7 * 86_400_000 + 1000);
+  await expect(controller.resend(frozen.view.operationId)).rejects.toThrow();
+  now.mockRestore();
+  expect(remote.sends).toHaveLength(1);
+  expect((await controller.resend(frozen.view.operationId)).state).toBe('accepted');
+});
 it('a record another tab of the device already wrote with a different value ends the recovery pass without a write or a failure; the next pass records it', async () => {
   // The device's leader refused the write: the own stream keeps the first value (#3083).
   let refuse = true;

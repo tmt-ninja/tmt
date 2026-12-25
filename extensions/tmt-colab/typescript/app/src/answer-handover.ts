@@ -8,7 +8,7 @@ import { deleteRecord, record, recordKeys } from './storage.js';
  * Whether the agents that an answer goes to were asked about it (#9353). The comment is stored
  * first and each agent is asked after it, so a page that closes between the two leaves an answer
  * nobody was told of. Before the Send this device notes the answer and its agents; an agent leaves
- * the note once it was asked. A page opened later believes only a note that is left: an answer
+ * the note once its Ask is known to have arrived. A page opened later believes only a note that is left: an answer
  * without one, such as any from before the notes, is never called undelivered.
  */
 export interface HandoverNote {

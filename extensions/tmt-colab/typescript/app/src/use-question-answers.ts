@@ -229,9 +229,12 @@ export function useQuestionAnswers({
       ),
   );
   /** What an explicit retry came to: adopted, not sent after all, or unknown (never sent again). */
-  const settleFailure = (failure: MessageSendFailure, outcome: { adopted?: boolean }) => {
+  const settleFailure = (
+    failure: MessageSendFailure,
+    outcome: { adopted?: boolean; state?: string },
+  ) => {
     if (outcome.adopted === false) return;
-    if (outcome.adopted === true)
+    if (outcome.adopted === true && outcome.state !== 'uncertain')
       for (const { question, answer } of rows)
         if (answer && askedMessageIds(failure.input).includes(answer.messageId))
           keepNote(question.id, {
@@ -408,7 +411,10 @@ export function useQuestionAnswers({
       /** On its way: not stored yet, or its agents are not asked yet. */
       unsent,
       /** Stored, and an agent that it names was not told or may not have been. */
-      undelivered,
+      undelivered:
+        undelivered && !reported && open.every(({ state }) => state === 'unconfirmed')
+          ? ('unconfirmed' as const)
+          : undelivered,
       open: lost ? open : [],
     };
   });
@@ -553,7 +559,10 @@ export function useQuestionAnswers({
         void keepNote(question, {
           body: answers.find((answer) => answer.question.id === question)!.body,
           agents: agents.filter((agent) =>
-            result.failures.some(({ recipient }) => recipientId(recipient) === recipientId(agent)),
+            [
+              ...result.failures.map(({ recipient }) => recipient),
+              ...(result.unconfirmed ?? []),
+            ].some((recipient) => recipientId(recipient) === recipientId(agent)),
           ),
         });
       for (const outcome of recorded) copies.confirmed(copyStore.current, outcome.question);
@@ -632,7 +641,11 @@ export function useQuestionAnswers({
   const left = (state: Handover) => {
     const found = new Map<
       string,
-      { agent: HandoverNote['agents'][number]; answers: ReturnType<typeof storedAnswer>[] }
+      {
+        agent: HandoverNote['agents'][number];
+        record?: PageAsk;
+        answers: ReturnType<typeof storedAnswer>[];
+      }
     >();
     for (const { question, thread, answer, open } of rows) {
       if (!scopeMembers.some((member) => member.id === question.id)) continue;
@@ -646,18 +659,19 @@ export function useQuestionAnswers({
         )
           continue;
         const key = record?.operationId ?? recipientId(agent);
-        const entry = found.get(key) ?? { agent, answers: [] };
+        const entry = found.get(key) ?? { agent, record, answers: [] };
         entry.answers.push(storedAnswer(question.id, thread!, answer!));
         found.set(key, entry);
       }
     }
-    return [...found.values()].map(({ agent, answers }): MessageSendFailure => ({
+    return [...found.values()].map(({ agent, record, answers }): MessageSendFailure => ({
       agent: agent.agentName,
       message: answers[0].context.message.id,
       uncertain: state === 'unconfirmed',
       stage: state === 'missing' ? 'prepare' : undefined,
       recipient: { machine: agent.machine, agent: agent.agent },
       input: askInput(answers),
+      record,
     }));
   };
   const undelivered = [...failed, ...left('missing'), ...left('unconfirmed')];

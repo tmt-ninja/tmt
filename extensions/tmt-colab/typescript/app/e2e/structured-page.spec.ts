@@ -6619,6 +6619,58 @@ for (const [width, theme] of [
     expect(await page.evaluate(() => window.answers())).toHaveLength(1);
   });
 
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`an answer whose delivery nobody could confirm asks again as the same Ask (#9404) ${width} ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(fixturePage);
+    const body = 'Answer to “先做哪個區塊？”: 圖片\nPage: 區塊編輯器\n@tmt-gui-lead';
+    await page.evaluate(
+      async ([id, body, machine]) => {
+        const path = '/src/storage.ts';
+        await (
+          await import(path)
+        ).record(`answer-ask:device-1:${'1'.repeat(32)}:${id}`, {
+          body,
+          agents: [
+            { machine, agent: '50000000-0000-4000-8000-000000000003', agentName: 'tmt-gui-lead' },
+          ],
+        });
+        const fixture = '/test/structured-page-browser.tsx';
+        (await import(fixture)).mount('spec', {
+          failAsks: 0,
+          questionAnswered: '圖片',
+          answeredTo: 'tmt-gui-lead',
+          askUnconfirmed: true,
+        });
+      },
+      [answeredQuestion, body, destination().machine],
+    );
+    const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+    const failure = question.getByTestId('recipient-failure');
+    await expect(failure).toContainText('tmt-gui-lead · Delivery unconfirmed', { timeout: 15_000 });
+    await expect(question.locator('.tmt-block-question-answered')).toContainText(
+      'Delivery unconfirmed: 圖片',
+    );
+    expect(await page.evaluate(() => window.asked)).toEqual([]);
+    await question.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    await question.screenshot({ path: capturePath(`9404-block-${width}-${theme}.png`) });
+    await failure.getByRole('button', { name: 'Ask again', exact: true }).click();
+    await expect(failure).toHaveCount(0);
+    await expect(question.locator('.tmt-block-question-answered')).toContainText('✓');
+    expect(await page.evaluate(() => window.asked)).toEqual([
+      { agent: 'tmt-gui-lead', comment: 'unconfirmed-ask-1' },
+    ]);
+  });
+
 test('an answer from before stays answered, though no record of its Ask is there (#9353)', async ({
   page,
 }) => {

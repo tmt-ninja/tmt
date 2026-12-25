@@ -602,7 +602,8 @@ test('uncertain delivery keeps the answer and never resends automatically', asyn
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
   await run(page, 'questionAsk', 'uncertain');
   await expect(card.getByTestId('ask-state')).toHaveAttribute('data-state', 'uncertain');
-  await expect(card.getByRole('button', { name: 'Ask again', exact: true })).toHaveCount(0);
+  // Offered, of the same operation (#9404), and never done by itself.
+  await expect(card.getByRole('button', { name: 'Ask again', exact: true })).toHaveCount(1);
   await card.getByRole('button', { name: 'Check again', exact: true }).click();
   expect((await run(page, 'proof')).sends).toHaveLength(1);
   expect((await run(page, 'discussionProof'))[0].comments).toHaveLength(1);

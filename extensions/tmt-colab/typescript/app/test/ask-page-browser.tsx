@@ -891,6 +891,9 @@ export async function mount(
       actions.push(`recheck:${operationId}`);
       if (readRefusal) throw new ReadRefusedError(readRefusal);
     },
+    async resend(operationId) {
+      actions.push(`resend:${operationId}`);
+    },
     async sendNow(operationId) {
       actions.push(`sendNow:${operationId}`);
       await trackingGate;

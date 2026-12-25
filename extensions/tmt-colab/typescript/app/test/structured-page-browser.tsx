@@ -13,7 +13,7 @@ import {
 } from '../src/block-model.js';
 import type { WorkBundleSource } from '@tmt/browser-ui/blocks';
 import type { Mark } from '../src/blocks.js';
-import type { AskBinding } from '../src/ask-panel.js';
+import type { AskBinding, PageAsk } from '../src/ask-panel.js';
 import { AgentPresentation } from '../src/agent-directory.js';
 import type { ThreadBinding } from '../src/thread-store.js';
 import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
@@ -763,6 +763,8 @@ export function mount(
     failAsks?: number;
     /** With `questionAnswered`: the agent that the stored answer names, as an earlier page left it. */
     answeredTo?: string;
+    /** With `answeredTo`: the page closed before it knew whether that Ask arrived (#9404). */
+    askUnconfirmed?: boolean;
     /** With `failAsks`: asking waits until `window.releaseAsks()` is called (#9353). */
     holdAsks?: boolean;
     copyBlockLink?: boolean;
@@ -1097,7 +1099,31 @@ export function mount(
         window.releaseAsks = resolve;
       })
     : undefined;
+  let asks = options.askUnconfirmed
+    ? [
+        {
+          operationId: 'unconfirmed-ask-1',
+          thread: 'answered-thread-1',
+          messageIds: ['answered-msg-1'],
+          writer: 'device-1',
+          agent: '50000000-0000-4000-8000-000000000003',
+          agentName: 'tmt-gui-lead',
+          machine: destination().machine,
+          deviceName: 'You',
+          issuedAt: Date.now(),
+          message: '',
+          state: 'uncertain',
+          canTrack: true,
+        } as PageAsk,
+      ]
+    : [];
+  let asksChanged = () => {};
   const ask = {
+    async resend(operationId: string) {
+      window.asked.push({ agent: 'tmt-gui-lead', comment: operationId });
+      asks = asks.map((item) => ({ ...item, state: 'accepted' as const, requestId: 'req_1' }));
+      asksChanged();
+    },
     destinations: async () => [
       {
         ...destination(),
@@ -1473,6 +1499,10 @@ export function mount(
       return () => void blockedListeners.delete(setBlocked);
     }, []);
     const [pageThreads, setPageThreads] = useState(threads);
+    const [pageAsks, setPageAsks] = useState(asks);
+    useEffect(() => {
+      asksChanged = () => setPageAsks(asks);
+    }, []);
     const [pendingDiscussion, setPendingDiscussion] = useState(discussionPendingState);
     useEffect(() => {
       discussionPendingListeners.add(setPendingDiscussion);
@@ -1600,6 +1630,7 @@ export function mount(
                     threads: pendingDiscussion ? undefined : pageThreads,
                     discussionPending: pendingDiscussion,
                     discussion,
+                    asks: pageAsks,
                     ...(options.failAsks !== undefined && { ask }),
                     blocked: false,
                     ...(options.recipients && { metadata: ownerBinding }),

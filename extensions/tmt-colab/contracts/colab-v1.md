@@ -2858,8 +2858,14 @@ Remote governs hold approval and rechecks its own grant at release. Local v1
 does not supply a Colab page-policy hook at later approval. Browser observation
 never dispatches or approves. Timeout, interrupted output or reopened
 `dispatching` becomes uncertain. Recovery uses only `operation.show` with the
-original ID; absence remains uncertain and permits no same-ID retry or replacement
-operation. Explicit abandon records `MAY_HAVE_BEEN_DELIVERED`; it neither
+original ID; absence remains uncertain and permits no replacement operation. The person
+may ask again for an uncertain operation (#9404): "Ask again" sends the stored signed bytes under
+the original ID, and never by itself. The machine's journal takes one ID with one payload once
+and asks Core for its receipt before it sends, so the recipient gets the message once, whether or
+not the first try arrived. It is offered for 7 days after the Ask was signed, to the asking device,
+for the same machine. Accepted, held and refused answers are recorded as for a Send; a refusal of
+Remote itself (`REMOTE_*`) can come before the journal is read, so it is shown and the operation
+stays uncertain. Explicit abandon records `MAY_HAVE_BEEN_DELIVERED`; it neither
 proves absence nor cancels recipient work.
 
 ### Own-stream Ask records
@@ -5546,7 +5552,8 @@ A signed refusal is eligible only in the asking device's own stream, with state
 Every own Ask on the same thread/message/recipient must remain provably unsent;
 accepted, held, dispatching, uncertain, failed, expired, cancelled, abandoned or
 unknown-refusal records block another operation. Re-check/Abandon remain the existing
-recovery choices for uncertainty, never permission to Ask again.
+recovery choices for uncertainty, beside asking again under the same operation ID (#9404); they never
+permit a new operation.
 Preparation uses `retryOf` absent for ordinary Send, null for a trusted local failure,
 or the old operation UUID for a signed refusal. The fresh signed intent keeps the
 same thread, sole message ID and machine/agent UUIDs, with a new operation ID. A
@@ -6053,7 +6060,7 @@ the interrupted write is settled there by the same rule, once, before its sender
 A write whose connection is replaced, at any step and whatever that step failed with, finishes on
 the replacement the same way, once. A refused append is not such a write, though a refusal also
 closes a link session's connection: its sender is told, and nothing is sent again. A send that outlives its Ask binding asks through the one that replaced it, and again only when
-the first one adopted nothing; an uncertain Ask is never sent again.
+the first one adopted nothing; an uncertain Ask is never sent again by itself.
 
 `append.seq` is positive canonical decimal text. `streamId` equals the principal
 and signed author. `envelopeHash` is canonical base64url hash32. `envelope` is either
