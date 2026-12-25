@@ -479,6 +479,9 @@ func TestOnlyWhoDeletedABlockAtALinkBringsItBack(t *testing.T) {
 	again.send(edit("restore"))
 	again.changed()
 	second.changed()
+	for !bytes.Contains(bytes.Join(heard, nil), []byte("Why?")) { // comments come beside the changes, in no order with them
+		second.next("threads", &object{})
+	}
 	owner := s.owner("GET", "pages/"+id(sharedPageID), nil, 200)
 	log.SetOutput(os.Stderr) // nothing writes to logged any more
 	for _, raw := range append(heard, owner, logged.Bytes()) {
@@ -486,8 +489,64 @@ func TestOnlyWhoDeletedABlockAtALinkBringsItBack(t *testing.T) {
 			t.Fatalf("a visitor's secret is in %s", raw)
 		}
 	}
-	if len(heard) < 4 || !bytes.Contains(bytes.Join(heard, nil), []byte("Why?")) {
+	if len(heard) < 4 {
 		t.Fatalf("the other visitor heard only %q", heard)
+	}
+}
+
+// A comment is stored while a tab still waits for its page, or for the comments
+// as they were before (#9330).
+func TestACommentDuringAJoinReachesWhoJoins(t *testing.T) {
+	for _, gap := range []string{"join", "tellThreads"} {
+		t.Run(gap, func(t *testing.T) {
+			s := startShare(t, newShareFolder(t))
+			s.sharePlan()
+			first := s.tabJoined(editLink, sam, 81)
+			second := s.tab(editLink, kim)
+			var tab *guestPeer
+			for deadline := time.Now().Add(receiveWait); tab == nil; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the tab is not in")
+				}
+				s.hub.Lock()
+				for g := range s.guests {
+					if g.who.signer == signerOf(id(editLink), id(kim)) {
+						tab = g
+					}
+				}
+				s.hub.Unlock()
+			}
+			if gap == "tellThreads" {
+				second.joinAs(id(82))
+				second.next("threads", &object{})
+			}
+			held := sync.OnceFunc(tab.sending.Unlock)
+			tab.sending.Lock()
+			defer held()
+			if gap == "join" {
+				second.put(object{"type": "page-join", "writer": id(82), "fresh": true})
+			} else {
+				tab.threadsDue()
+			}
+			for deadline := time.Now().Add(receiveWait); !waitsToSend(gap); time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("nothing waits for the tab")
+				}
+			}
+			first.put(object{"type": "comment", "operation": id(90), "name": "Sam", "comment": page.GuestComment{Block: id(typedBlock), Body: "Why?"}})
+			var answer object
+			if first.next("commented", &answer); answer["code"] != nil {
+				t.Fatal(answer)
+			}
+			held()
+			var got struct{ Threads []page.Thread }
+			for len(got.Threads) == 0 {
+				second.next("threads", &got)
+			}
+			if got.Threads[0].Comments[0].Body != "Why?" {
+				t.Fatalf("%+v", got)
+			}
+		})
 	}
 }
 
