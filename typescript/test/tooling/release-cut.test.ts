@@ -528,6 +528,7 @@ describe('immutable plans and independent cuts', () => {
         highestVersion: '5.0.0-alpha.49',
         previous: { tag: 'v5.0.0-alpha.48', sha: sha(0) },
         previousAllocated: { tag: 'v5.0.0-alpha.48', sha: sha(0) },
+        newer: { tag: 'v5.0.0-alpha.49', sha: sha(3) },
       }
     );
     expect(() =>
@@ -588,6 +589,7 @@ describe('immutable plans and independent cuts', () => {
       highestVersion: '5.0.0-alpha.52',
       previous: { tag: 'v5.0.0-alpha.49', sha: sha(0) },
       previousAllocated: { tag: 'v5.0.0-alpha.50', sha: sha(1) },
+      newer: { tag: 'v5.0.0-alpha.52', sha: sha(3) },
     });
   });
   it('reports missing first-release seed, stable authorization and unavailable evidence explicitly', async () => {

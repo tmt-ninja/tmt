@@ -7,6 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, releasePolicy } from './native-release-policy.mjs';
 import { COLAB_MAX_ATTEMPT, isColabCutRun } from './publication-gates.mjs';
+import {
+  MAIN_HISTORY,
+  greenMainRunsRoute,
+  mainJobsRoute,
+  newestVerifiedCommit,
+  readJobPage,
+  readRuns,
+} from './main-verification.mjs';
 import { retryReleaseRead, unreadableAnswer } from './release-read-retry.mjs';
 import { isAlphaVersion } from './release-versions.mjs';
 import { planReleaseCuts } from './release-cut.mjs';
@@ -16,34 +24,16 @@ import { runPackedCommand } from './packed-command.mjs';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SHA = /^[a-f0-9]{40}$/;
 
-function isNewerReleasePush(push, head, currentId) {
-  return (
-    Number.isSafeInteger(push?.id) &&
-    push.id > currentId &&
-    push.path === '.github/workflows/release.yml' &&
-    push.event === 'push' &&
-    push.head_branch === 'main' &&
-    push.head_sha === head &&
-    (push.status === 'completed'
-      ? push.conclusion === 'success'
-      : ['queued', 'in_progress', 'pending', 'waiting', 'requested'].includes(push.status) &&
-        push.conclusion === null)
-  );
-}
-
 /** REST only, with one shared deadline/request budget including metadata pagination. */
-export function createCutClient(
-  { repository, token, ref, pushRunId, observe },
-  execute = runPackedCommand
-) {
+export function createCutClient({ repository, token, ref, observe }, execute = runPackedCommand) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !token)
     throw new Error('Release cut needs repository and draft-visible credentials.');
   let requests = 0;
   let reconciliationReads = 0;
   // MEASURED incident: 67 s to first draft, then ~28 s/row. MODELED six-row
-  // provision with the earlier-run lookup, dispatch and readback: 67 + 3*5.6 + 6*28 = 251.8 s,
-  // 78.2 s margin, 30 s read-only reserve = 360 s.
-  // Normal six-row REST work <= 2 + 60 + 2 + 3 + 6*5 = 97; reserve three of 180 calls.
+  // provision with the verified-main reads, the earlier-run lookup, dispatch and readback: 67 + 5*5.6 + 6*28 = 263 s,
+  // 67 s margin, 30 s read-only reserve = 360 s.
+  // Normal six-row REST work <= 2 + 4 + 60 + 2 + 3 + 6*5 = 101; reserve three of 180 calls.
   const deadline = Date.now() + 360_000;
   const command = (executable, args, options, reconciliation = false) => {
     const stage = reconciliation ? 'reconciliation' : 'normal';
@@ -92,18 +82,15 @@ export function createCutClient(
       throw new Error('Main ref has no exact cut SHA.');
     return sha;
   };
-  const isPush = Number.isSafeInteger(pushRunId) && pushRunId > 0;
-  const supersedingPush = (head) => {
-    const page = api(
-      `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`
-    );
-    const push = page?.workflow_runs?.[0];
-    if (!isNewerReleasePush(push, head, pushRunId))
-      throw new Error(`Colab dispatch refused: no newer main release push for ${head}.`);
-    return { head, pushRunId: push.id };
-  };
   return {
     main,
+    // The newest commit of main's history with its own green full run; null when there is none.
+    verified: (history) =>
+      newestVerifiedCommit({
+        history,
+        runs: readRuns(api(greenMainRunsRoute)),
+        readJobs: (run) => readJobPage(api(mainJobsRoute(run))),
+      }),
     metadata: (cut) =>
       readCutMetadata({ repository, cut, token, draftVisibility: 'trusted' }, command),
     release: (id) => {
@@ -159,11 +146,6 @@ export function createCutClient(
     },
     dispatchColab: (cut, { componentSpecs = false } = {}) => {
       if (!SHA.test(cut)) throw new Error('Colab dispatch requires the captured main SHA.');
-      // Avoid starting a doomed browser run if main moved during planning.
-      if (isPush) {
-        const head = main();
-        if (head !== cut) return supersedingPush(head);
-      }
       // A batch run (colab-batch.mjs) or an earlier cut may already prove this commit. Component
       // specs are not part of it, so a cut that needs them runs its own.
       if (!componentSpecs) {
@@ -326,12 +308,27 @@ export async function runReleaseCuts({
   };
   // A deferred checkout already captured main. A second read could pair
   // these scripts with a newer component map that they cannot interpret.
-  const cut = await timed('capture-main', () =>
+  const head = await timed('capture-main', () =>
     deferred ? git(['rev-parse', '--verify', 'HEAD^{commit}']) : client.main()
   );
-  if (!SHA.test(cut)) throw new Error('Expected an exact main commit for the release cut.');
+  if (!SHA.test(head)) throw new Error('Expected an exact main commit for the release cut.');
   git(['fetch', '--quiet', 'origin', 'main', '--tags']);
-  git(['merge-base', '--is-ancestor', cut, 'refs/remotes/origin/main']);
+  git(['merge-base', '--is-ancestor', head, 'refs/remotes/origin/main']);
+  // A newer push replaces a waiting main run, so the head often has no result of its own. The cut
+  // takes the newest commit that has a green one, and never a commit without it (#9238).
+  const cut = await timed('verified-main', () =>
+    client.verified(
+      git(['rev-list', '--first-parent', `--max-count=${MAIN_HISTORY}`, head])
+        .trim()
+        .split('\n')
+    )
+  );
+  if (!cut) {
+    const reason = `No commit of main up to ${head} has a finished green full run in reach; nothing is cut.`;
+    observe?.({ kind: 'unverified', head });
+    return { cut: '', head, mode: 'unverified', reason, components: [], actions: [] };
+  }
+  observe?.({ kind: 'verified', head, cut });
   const { map, workspace } = await timed('source', () =>
     readReleaseSourceAtRef(cut, {
       root,
@@ -378,18 +375,7 @@ export async function runReleaseCuts({
   if (live && proposed.length) {
     // An alpha cut proves the real flows only; any other version keeps the component specs too.
     const componentSpecs = proposed.some((row) => !isAlphaVersion(row.version));
-    const dispatch = await timed('dispatch-colab', () =>
-      client.dispatchColab(cut, { componentSpecs })
-    );
-    if (typeof dispatch !== 'number') {
-      git(['fetch', '--quiet', '--no-tags', 'origin', 'main']);
-      if (git(['rev-parse', '--verify', 'refs/remotes/origin/main']) !== dispatch.head)
-        throw new Error(`Colab superseding head ${dispatch.head} does not match current main.`);
-      git(['merge-base', '--is-ancestor', cut, dispatch.head]);
-      observe?.({ kind: 'superseded', cut, ...dispatch });
-      return { ...plan, mode: 'superseded', supersededBy: dispatch, actions: [] };
-    }
-    colabRunId = dispatch;
+    colabRunId = await timed('dispatch-colab', () => client.dispatchColab(cut, { componentSpecs }));
     observe?.({ kind: 'colab', cut, runId: colabRunId });
   }
   const actions = [];
@@ -496,6 +482,7 @@ export async function runReleaseCuts({
   }
   return {
     ...plan,
+    head,
     ...(colabRunId ? { colabRunId } : {}),
     mode: live ? 'live' : 'dry-run',
     actions,
@@ -520,8 +507,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       repository: process.env.GITHUB_REPOSITORY,
       token: process.env.GH_TOKEN,
       ref: process.env.GITHUB_REF,
-      pushRunId:
-        process.env.GITHUB_EVENT_NAME === 'push' ? Number(process.env.GITHUB_RUN_ID) : undefined,
       observe,
     });
     const git = (args) => runPackedCommand('git', args, { cwd: ROOT, env: process.env }).trimEnd();
@@ -541,15 +526,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     });
     console.log(JSON.stringify(result, null, 2));
     if (process.env.GITHUB_STEP_SUMMARY) {
-      const newer = result.supersededBy;
-      const summary = newer
-        ? `Superseded by main push ${newer.pushRunId} at ${newer.head} (Colab dispatch skipped). No drafts created.`
-        : result.colabRunId
-          ? `Colab dispatch: ${result.colabRunId}`
-          : '';
+      const summary =
+        result.reason ?? (result.colabRunId ? `Colab dispatch: ${result.colabRunId}` : '');
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
-        `## Release cuts (${result.mode})\n\nCut: ${result.cut}\n\n${summary}\n\n${result.actions.map((a) => `- ${a.product}: ${a.status}${a.reason ? ` — ${a.reason}` : ''}`).join('\n')}\n`
+        `## Release cuts (${result.mode})\n\nMain: ${result.head}\n\nCut (newest commit with a green full run): ${result.cut || 'none'}\n\n${summary}\n\n${result.actions.map((a) => `- ${a.product}: ${a.status}${a.reason ? ` — ${a.reason}` : ''}`).join('\n')}\n`
       );
     }
     process.exitCode = cutExitCode(result);

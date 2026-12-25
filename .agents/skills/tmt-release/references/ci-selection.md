@@ -313,7 +313,10 @@ Main verification runs share one concurrency group and are never cancelled by a 
 finishes; GitHub keeps one more waiting and replaces it with the newest push, so a busy main still
 gets a full result once per run time. Every run that starts verifies its own commit, also when main
 has moved on: skipping a run because main has moved on could leave a busy main unverified (#9007).
-Its result is evidence for that SHA only, never for the head, and releases do not read it. A
+Its result is evidence for that SHA only, never for the head.
+[Cuts and publication](main-cuts.md#publication-gates-and-recovery) require it for the release commit,
+through `main-verification.mjs`. Full means that `MAIN_FULL_JOBS` in `ci-scope.mjs` all passed on that
+SHA, in the main run or, where reused, in its own merge group. A
 replaced or manually cancelled run provides no verification evidence for its SHA. Collectors stop on
 workflow cancellation. The failure watch names the commit of a failed run and ignores cancelled main
 CI runs even if a collector failed during teardown. An individual job cancellation in an active run

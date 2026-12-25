@@ -52,7 +52,10 @@ on main's history and uses the usual allocation path, including the no-change ex
 incomplete history fails closed.
 Schedule and owner dispatch keep their existing behavior and bypass push cadence.
 
-An admitted run captures main HEAD, complete draft/tag allocation metadata,
+An admitted run reads main HEAD and cuts the newest commit up to it that has its own green
+[full main run](ci-selection.md#trusted-main-verification), also when HEAD is red, waiting or
+unverified (#9238). Without one in reach the run ends without a change and says why; a product whose
+newest cut is a later commit is `not-newer`. The run captures complete draft/tag allocation metadata,
 the component map and Go dependencies at that cut. Inspect
 its summary and `release-cut-plan` artifact for proposed tag, notes, linked SHAs,
 cut and skip reason. Missing draft visibility, pagination or history is a
@@ -216,19 +219,14 @@ The live coordinator shares 180 requests / 360 seconds, reserving the last three
 reads / 30 seconds for dispatch reconciliation (normal work stops at 177 calls /
 330 seconds). MEASURED in #4098: 67 seconds to the first draft, then 29/28/28/27
 seconds between drafts; total step wall 181 seconds. MODELED six-row provision:
-67 + 3×5.6 for the earlier-run lookup, browser dispatch and readback + 6×28 = 251.8 seconds, plus
-78.2 seconds margin and 30 seconds read-back reserve.
+67 + 5×5.6 for the verified-main reads, earlier-run lookup, browser dispatch and readback + 6×28 = 263 seconds, plus 67 seconds margin and 30 seconds read-back reserve.
 These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and
 dispatch are never retried inside the cut. An empty or invalid answer to the draft
 POST means unknown: the cut reads that exact tag once through the shared reader and continues with
 the draft only when its tag, target and body match; with no draft, or a failed read, the row is
-`failed` and the next cut decides. A push rechecks main immediately
-before Colab dispatch. If main moved, it skips the POST and exits as
-`superseded` without drafts only when the new head is still main, descends
-from the cut and has a newer pending or successful main push of `release.yml`.
-Otherwise it fails closed. After POST, up to eight GETs of the returned run ID
+`failed` and the next cut decides. After the Colab dispatch POST, up to eight GETs of the returned run ID
 within 15 seconds allow the title and other identity fields to settle. The
 [Colab gate](#publication-gates-and-recovery) binds the captured cut even if
 main advances during dispatch. A native dispatch transport timeout, HTTP
@@ -346,8 +344,9 @@ Once a draft's bundle is attached, the run evaluates the publication gates in or
 label such as `beta` or `rc` is held, and releasing that hold is refused: the owner publishes it
 by hand), `commit` (the release's commit is on `main` and the pull request that produced it passed
 `Code quality`, `Unit tests`, `Docker E2E` and `Native package matrix`, with
-scope-unselected `Unit tests` skips admitted only by the
-[CI aggregate proof](ci-selection.md)), `immutability` (the
+scope-unselected `Unit tests` skips admitted only by the [CI aggregate proof](ci-selection.md)), `main` (the release commit's own
+[full main run](ci-selection.md#trusted-main-verification) finished green; a rehearsal only reports it),
+`immutability` (the
 repository's newest published release is immutable, which shows that the setting was on; the
 workflow token cannot read the setting itself), `monotonic` (an alpha has a unique unpublished tag and version; stable
 publication remains newer than every published release of its product), `migration` (no commit of the release carries `!` or a

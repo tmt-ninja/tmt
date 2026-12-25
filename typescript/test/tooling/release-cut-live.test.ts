@@ -37,6 +37,11 @@ import {
 } from '../../scripts/release-cut.mjs';
 import { DECLARATION_SUPPORT } from '../../scripts/release-declaration.mjs';
 import { parseComponentMap } from '../../scripts/ci-scope.mjs';
+import {
+  MAIN_FULL_JOB,
+  MAIN_WORKFLOW,
+  greenMainRunsRoute,
+} from '../../scripts/main-verification.mjs';
 import { checkMigration } from '../../scripts/publication-gates.mjs';
 import { readCargoWorkspace, type CargoWorkspace } from '../../scripts/cargo-workspace.mjs';
 import { readReleaseSourceAtRef } from '../../scripts/release-source-at-ref.mjs';
@@ -505,6 +510,7 @@ function fixture(activateExtensions = false, allProducts = false, releasableDriv
   };
   const client: CutClient = {
     main: vi.fn(() => cut),
+    verified: vi.fn(([head]: string[]) => head),
     metadata: vi.fn(() => structuredClone(state)),
     release: vi.fn((id: number) => structuredClone(releases.find((release) => release.id === id)!)),
     tagged: vi.fn(() => false),
@@ -559,7 +565,26 @@ it('reads the exact release-source ref through real Cargo metadata', async () =>
 const EARLIER_RUNS =
   'actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30';
 
+const mainRun = (sha: string, more = {}) => ({
+  id: 800,
+  event: 'push',
+  head_branch: 'main',
+  head_sha: sha,
+  path: MAIN_WORKFLOW,
+  status: 'completed',
+  conclusion: 'success',
+  run_attempt: 1,
+  html_url: 'https://github.test/runs/800',
+  ...more,
+});
+const MAIN_JOBS = JSON.stringify({
+  total_count: 1,
+  jobs: [{ name: MAIN_FULL_JOB, conclusion: 'success' }],
+});
+
 function colabResponse(path: string, args: string[], cut: string) {
+  if (path === greenMainRunsRoute) return JSON.stringify({ workflow_runs: [mainRun(cut)] });
+  if (path === 'actions/runs/800/attempts/1/jobs?per_page=100') return MAIN_JOBS;
   if (path === EARLIER_RUNS) return JSON.stringify({ workflow_runs: [] });
   if (path === 'actions/workflows/colab-browser.yml/dispatches') {
     expect(args).toContain('ref=main');
@@ -843,7 +868,7 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
     expect(JSON.stringify(events)).not.toContain('GH_TOKEN');
   });
 
-  it('finishes six proposed rows at 67 + 3x5.6 + 6x28 seconds inside one deadline/request cap', async () => {
+  it('finishes six proposed rows at 67 + 5x5.6 + 6x28 seconds inside one deadline/request cap', async () => {
     const f = fixture(true, true, true);
     const actual = await vi.importActual<typeof import('../../scripts/cargo-workspace.mjs')>(
       '../../scripts/cargo-workspace.mjs'
@@ -872,8 +897,8 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
         result.actions.filter((row) => row.status === 'failed').map((row) => row.reason)
       ).toEqual([]);
       expect(result.actions.map((row) => row.status)).toEqual(Array(6).fill('created'));
-      expect(clock - started).toBe(251800);
-      expect(execute).toHaveBeenCalledTimes(1 + 3 + 3 + 6 * 5);
+      expect(clock - started).toBe(263000);
+      expect(execute).toHaveBeenCalledTimes(1 + 2 + 3 + 3 + 6 * 5);
       expect(execute.mock.calls.length).toBeLessThanOrEqual(180);
       expect(f.client.draft).toHaveBeenCalledTimes(6);
       expect(f.client.dispatch).toHaveBeenCalledTimes(6);
@@ -1060,7 +1085,7 @@ describe('live release cut lifecycle', () => {
       expect(execute.mock.calls.filter(([, args]) => args[1].includes('/releases?'))).toHaveLength(
         catalogueGets
       );
-      expect(execute).toHaveBeenCalledTimes(catalogueGets + 1 + 3 + 4 * 5);
+      expect(execute).toHaveBeenCalledTimes(catalogueGets + 1 + 2 + 3 + 4 * 5);
       expect(f.client.release).toHaveBeenCalledTimes(4);
       expect(f.client.dispatch).toHaveBeenCalledTimes(4);
     }
@@ -1202,7 +1227,7 @@ describe('live release cut lifecycle', () => {
     expect(execute.mock.calls.filter(([, args]) => args[1].includes('/releases?'))).toHaveLength(
       11
     );
-    expect(execute).toHaveBeenCalledTimes(40);
+    expect(execute).toHaveBeenCalledTimes(42);
     expect(execute.mock.calls.length).toBeLessThan(180);
     expect(f.git.mock.calls.filter(([args]) => args[0] === 'for-each-ref')).toHaveLength(5);
     expect(
@@ -1531,116 +1556,127 @@ describe('live release cut lifecycle', () => {
       now.mockRestore();
     }
   });
-  it.each([undefined, 900])(
-    'pins the cut when main moves during dispatch (push %s)',
-    async (pushRunId) => {
-      const f = fixture();
-      const execute = vi.fn((_command: string, args: string[]) => {
-        const route = args[1].replace('repos/tmt-ninja/tmt/', '');
-        if (route === 'git/ref/heads/main') return JSON.stringify({ object: { sha: f.cut } });
-        const result = colabResponse(route, args, f.cut);
-        if (!result) throw new Error(`unexpected request ${route}`);
-        if (route.endsWith('/dispatches')) return result;
-        return JSON.stringify({ ...JSON.parse(result), head_sha: 'b'.repeat(40) });
-      });
-      f.client.dispatchColab = createCutClient(
-        { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main', pushRunId },
-        execute
-      ).dispatchColab;
-      const result = await runReleaseCuts({ ...f, live: true });
-      expect(result.colabRunId).toBe(902);
-      expect(f.client.draft).toHaveBeenCalledWith(expect.objectContaining({ cut: f.cut }));
-      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(1);
-      expect(
-        execute.mock.calls.filter(([, args]) => args[1].endsWith('/actions/runs/902'))
-      ).toHaveLength(1);
-    }
-  );
+  it('pins the cut when main moves during dispatch', async () => {
+    const f = fixture();
+    const execute = vi.fn((_command: string, args: string[]) => {
+      const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+      if (route === 'git/ref/heads/main') return JSON.stringify({ object: { sha: f.cut } });
+      const result = colabResponse(route, args, f.cut);
+      if (!result) throw new Error(`unexpected request ${route}`);
+      if (route.endsWith('/dispatches')) return result;
+      return JSON.stringify({ ...JSON.parse(result), head_sha: 'b'.repeat(40) });
+    });
+    f.client.dispatchColab = createCutClient(
+      { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+      execute
+    ).dispatchColab;
+    const result = await runReleaseCuts({ ...f, live: true });
+    expect(result.colabRunId).toBe(902);
+    expect(f.client.draft).toHaveBeenCalledWith(expect.objectContaining({ cut: f.cut }));
+    expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(1);
+    expect(
+      execute.mock.calls.filter(([, args]) => args[1].endsWith('/actions/runs/902'))
+    ).toHaveLength(1);
+  });
+  // The real client and planner over a fake REST transport. `previous` is the last cut commit.
+  const verifiedClient = (f: ReturnType<typeof fixture>, runs: unknown[], jobs = MAIN_JOBS) => {
+    const execute = vi.fn((_command: string, args: string[]) => {
+      const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+      if (route === greenMainRunsRoute) return JSON.stringify({ workflow_runs: runs });
+      if (/^actions\/runs\/\d+\/attempts\/\d+\/jobs\?per_page=100$/.test(route)) return jobs;
+      throw new Error(`unexpected request ${route}`);
+    });
+    f.client.verified = createCutClient(
+      { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+      execute
+    ).verified;
+    return execute;
+  };
   it.each([
-    'queued',
-    'success',
-    'no-push',
-    'older-run',
-    'other-sha',
-    'other-event',
-    'other-workflow',
-    'other-branch',
-    'cancelled',
-    'stale-main',
-    'unrelated',
-  ])(
-    'requires a newer release push on a descendant main head to supersede before dispatch (%s)',
-    async (scenario) => {
+    ['missing', undefined],
+    ['red', { conclusion: 'failure' }],
+    ['cancelled', { conclusion: 'cancelled' }],
+    ['running', { status: 'in_progress', conclusion: null }],
+    ['another commit', { head_sha: 'c'.repeat(40) }],
+    ['another workflow', { path: '.github/workflows/go.yml' }],
+    ['pull request', { event: 'pull_request' }],
+    ['merge group', { event: 'merge_group' }],
+    ['dispatch', { event: 'workflow_dispatch' }],
+    ['another branch', { head_branch: 'topic' }],
+  ])('cuts nothing from a head whose own full run is not green: %s', async (_name, more) => {
+    for (const older of [true, false]) {
       const f = fixture();
-      writeFileSync(join(f.root, 'next'), 'newer main');
-      if (scenario === 'unrelated') f.command(['checkout', '--detach', f.previous]);
-      const head = f.commit('feat: next push');
-      const push = {
-        id: scenario === 'older-run' ? 899 : 901,
-        event: scenario === 'other-event' ? 'schedule' : 'push',
-        path:
-          scenario === 'other-workflow'
-            ? '.github/workflows/ci.yml'
-            : '.github/workflows/release.yml',
-        head_branch: scenario === 'other-branch' ? 'topic' : 'main',
-        head_sha: scenario === 'other-sha' ? f.cut : head,
-        status: ['success', 'cancelled'].includes(scenario) ? 'completed' : 'queued',
-        conclusion: ['success', 'cancelled'].includes(scenario) ? scenario : null,
-      };
-      const execute = vi.fn((_command: string, args: string[]) => {
-        const route = args[1].replace('repos/tmt-ninja/tmt/', '');
-        if (route === 'git/ref/heads/main') {
-          if (scenario !== 'stale-main')
-            f.command(['update-ref', 'refs/remotes/origin/main', head]);
-          return JSON.stringify({ object: { sha: head } });
-        }
-        if (
-          route ===
-          `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`
-        ) {
-          return JSON.stringify({ workflow_runs: scenario === 'no-push' ? [] : [push] });
-        }
-        throw new Error(`unexpected request ${route}`);
-      });
-      f.client.dispatchColab = createCutClient(
-        {
-          repository: 'tmt-ninja/tmt',
-          token: 'fixture-token',
-          ref: 'refs/heads/main',
-          pushRunId: 900,
-        },
-        execute
-      ).dispatchColab;
-      const observe = vi.fn();
-      const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
-      try {
-        const result = runReleaseCuts({ ...f, live: true, observe });
-        if (scenario === 'queued' || scenario === 'success') {
-          const outcome = await result;
-          const evidence = { head, pushRunId: 901 };
-          expect(outcome).toMatchObject({
-            mode: 'superseded',
-            cut: f.cut,
-            supersededBy: evidence,
-            actions: [],
-          });
-          expect(outcome.colabRunId).toBeUndefined();
-          expect(cutExitCode(outcome)).toBe(0);
-          expect(observe).toHaveBeenCalledWith({ kind: 'superseded', cut: f.cut, ...evidence });
-        } else {
-          if (scenario === 'unrelated') {
-            await expect(result).rejects.toThrow();
-            expect(f.git).toHaveBeenCalledWith(['merge-base', '--is-ancestor', f.cut, head]);
-          } else await expect(result).rejects.toThrow(/Colab/);
-        }
-      } finally {
-        wait.mockRestore();
+      verifiedClient(f, [
+        ...(more ? [mainRun(f.cut, { id: 801, ...more })] : []),
+        ...(older ? [mainRun(f.previous)] : []),
+      ]);
+      f.state.cut = f.previous;
+      const result = await runReleaseCuts({ ...f, live: true });
+      if (older) {
+        // The newest verified commit is the last cut: no change, with the reason in every row.
+        expect(result.cut).toBe(f.previous);
+        expect(result.actions.map(({ status }) => status)).toEqual(['already-cut', 'already-cut']);
+      } else {
+        expect(result).toMatchObject({ mode: 'unverified', head: f.cut, cut: '', actions: [] });
+        expect(result.reason).toContain('nothing is cut');
+        expect(f.client.metadata).not.toHaveBeenCalled();
       }
-      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(0);
+      expect(cutExitCode(result)).toBe(0);
+      expect(f.client.dispatchColab).not.toHaveBeenCalled();
       expect(f.client.draft).not.toHaveBeenCalled();
       expect(f.client.dispatch).not.toHaveBeenCalled();
     }
-  );
+  });
+  it.each([
+    ['skipped', [{ name: MAIN_FULL_JOB, conclusion: 'skipped' }]],
+    ['absent', [{ name: 'Code quality', conclusion: 'success' }]],
+  ])('does not take a green run whose complete job is %s', async (_name, jobs) => {
+    const f = fixture();
+    verifiedClient(f, [mainRun(f.cut)], JSON.stringify({ total_count: 1, jobs }));
+    expect((await runReleaseCuts({ ...f, live: true })).mode).toBe('unverified');
+    expect(f.client.draft).not.toHaveBeenCalled();
+  });
+  it('cuts the newest commit with a green full run when the head has none', async () => {
+    const f = fixture();
+    writeFileSync(join(f.root, 'next'), 'newer main');
+    const head = f.commit('feat: next push');
+    f.command(['update-ref', 'refs/remotes/origin/main', head]);
+    vi.mocked(f.client.main).mockReturnValue(head);
+    const execute = verifiedClient(f, [mainRun(f.previous, { id: 700 }), mainRun(f.cut)]);
+    const result = await runReleaseCuts({ ...f, live: true });
+    expect(result).toMatchObject({ head, cut: f.cut, colabRunId: 902 });
+    expect(result.actions.map(({ status }) => status)).toEqual(['created', 'created']);
+    expect(f.client.dispatchColab).toHaveBeenCalledExactlyOnceWith(f.cut, {
+      componentSpecs: false,
+    });
+    for (const [draft] of vi.mocked(f.client.draft).mock.calls) {
+      expect(draft.cut).toBe(f.cut);
+      expect(draft.body).not.toContain('next push');
+    }
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+  it('never raises a version from a commit behind the newest cut', async () => {
+    const f = fixture();
+    writeFileSync(join(f.root, 'next'), 'newer main');
+    const head = f.commit('feat: next push');
+    f.command(['update-ref', 'refs/remotes/origin/main', head]);
+    vi.mocked(f.client.main).mockReturnValue(head);
+    f.releases.push({
+      id: 50,
+      tag_name: 'v5.0.0-alpha.49',
+      draft: true,
+      target_commitish: head,
+      assets: [],
+    });
+    verifiedClient(f, [mainRun(f.cut)]);
+    const result = await runReleaseCuts({ ...f, live: true });
+    expect(result.actions[0]).toMatchObject({ product: 'cli', status: 'not-newer' });
+    expect(result.actions[0].reason).toContain(
+      `v5.0.0-alpha.49 was cut from the newer commit ${head}`
+    );
+    // Another product with an older cut still advances.
+    expect(result.actions[1]).toMatchObject({ product: 'ops', status: 'created' });
+  });
   it.each(['no-id', 'wrong-sha', 'wrong-event', 'wrong-id', 'wrong-title'])(
     'refuses Colab dispatch %s before creating any draft',
     async (bad) => {

@@ -2,6 +2,7 @@
 // The gates a complete draft release passes before anything may publish it, in order:
 //   channel       the release is an alpha (`X.Y.Z-alpha.N`); any other version is the owner's to publish
 //   commit        the release's commit is on main and its pull request passed the required checks
+//   main          the release's commit has its own finished green full run on main (main-verification.mjs)
 //   immutability  the repository's newest published release is immutable, so the setting is on
 //   monotonic     the release is newer than every published release of its product
 //   migration     no breaking change since the last published release, and outside the alpha channel
@@ -18,7 +19,8 @@
 //        evaluates the early gates for a rehearsal's candidate without a draft: it reads published
 //        releases and git history only, records no hold and publishes nothing. `commit` runs only
 //        with --on-main (a pull request's merge commit is not on main yet).
-//        A rehearsal also looks up and reports the candidate's Colab browser run, never holding on it.
+//        A rehearsal also looks up and reports the candidate's full main run and Colab browser run,
+//        never holding on them: it runs beside the first and has no dispatch of the second.
 //   node publication-gates.mjs early --product P --tag TAG [--release-hold]
 //   node publication-gates.mjs colab --product P --tag TAG --sha SHA --started EARLY_COMPLETION_MS
 //        waits, to a bounded deadline, for the draft commit's release-dispatched Colab browser run to finish
@@ -41,6 +43,13 @@ import {
   verifyDeclaration,
 } from './release-declaration.mjs';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
+import {
+  checkMainRun,
+  mainJobsRoute,
+  mainRunsRoute,
+  readJobPage,
+  readRuns,
+} from './main-verification.mjs';
 import { componentOfProduct, productOfTag } from './native-release-policy.mjs';
 import { reconcilePublishedTags } from './release-tag-refs.mjs';
 import { BUNDLE_ASSET, FAILURE_ASSET, HOLD_ASSET } from './plan-release-builds.mjs';
@@ -60,7 +69,7 @@ export const REQUIRED_CONTEXTS = [
   'Native package matrix',
 ];
 /** The gates that need no proof run, cheapest first. */
-export const EARLY_GATES = ['channel', 'commit', 'immutability', 'monotonic', 'migration'];
+export const EARLY_GATES = ['channel', 'commit', 'main', 'immutability', 'monotonic', 'migration'];
 /** The gate a hold release never skips: publishing a non-alpha release is the owner's act. */
 export const UNSKIPPABLE_GATE = 'channel';
 /** The gates `finish` decides, from the outcomes of the jobs that ran them. */
@@ -379,6 +388,12 @@ const readColabJobs = (repository) => (run) => {
   if (page.total_count !== page.jobs.length) throw new Error('Incomplete Colab job listing.');
   return page.jobs;
 };
+const readMainVerification = (repository, sha) =>
+  checkMainRun({
+    runs: readRuns(ghJson(['api', `repos/${repository}/${mainRunsRoute(sha)}`])),
+    sha,
+    readJobs: (run) => readJobPage(ghJson(['api', `repos/${repository}/${mainJobsRoute(run)}`])),
+  });
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const oneLine = (text) => text.replace(/[\r\n]+/g, ' ').slice(0, 900);
 
@@ -517,6 +532,7 @@ async function earlyChecks({ product, tag, release, releases, repository }) {
         checkRuns,
       });
     },
+    main: () => readMainVerification(repository, sha),
     immutability: () => checkImmutability({ releases }),
     monotonic: () => checkMonotonic({ releases, product, tag }),
     migration: () => {
@@ -627,7 +643,9 @@ async function main(argv, environment) {
     // Rehearse the mandatory source requirement without a draft or publication rights.
     if (values.product === 'digest') ghApi({ repository }).readPricing(values.sha);
     const { held, results } = runGates({
-      order: values['on-main'] ? EARLY_GATES : EARLY_GATES.filter((gate) => gate !== 'commit'),
+      order: EARLY_GATES.filter(
+        (gate) => gate !== 'main' && (gate !== 'commit' || values['on-main'])
+      ),
       checks: await earlyChecks({
         product: values.product,
         tag: values.tag,
@@ -637,21 +655,29 @@ async function main(argv, environment) {
       }),
     });
     report(environment, renderGateSummary({ tag: values.tag, results, held, dry: true }));
-    // A rehearsal's candidate has no release dispatch of its own: report the lookup, never hold on it.
-    let colab;
-    try {
-      colab = checkColabRun({
-        runs: readColabRuns(repository),
-        sha: values.sha,
-        readJobs: readColabJobs(repository),
-      });
-    } catch (error) {
-      colab = fail(`the run lookup failed: ${error.message}`);
+    // A rehearsal runs beside the candidate's full main run and has no release dispatch of its own:
+    // report both lookups, never hold on them.
+    const lookups = {
+      main: () => readMainVerification(repository, values.sha),
+      colab: () =>
+        checkColabRun({
+          runs: readColabRuns(repository),
+          sha: values.sha,
+          readJobs: readColabJobs(repository),
+        }),
+    };
+    for (const [gate, look] of Object.entries(lookups)) {
+      let outcome;
+      try {
+        outcome = look();
+      } catch (error) {
+        outcome = fail(`the run lookup failed: ${error.message}`);
+      }
+      report(
+        environment,
+        `- reported, never held in a rehearsal: \`${gate}\` ${outcome.ok ? 'would pass' : outcome.pending ? 'still running' : 'would hold'}: ${outcome.reason}\n`
+      );
     }
-    report(
-      environment,
-      `- reported, never held in a rehearsal: \`colab\` ${colab.ok ? 'would pass' : colab.pending ? 'still running' : 'would hold'}: ${colab.reason}\n`
-    );
     if (held)
       throw new Error(`The rehearsal would hold ${values.tag} at ${held.gate}: ${held.reason}`);
     return;

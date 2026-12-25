@@ -132,14 +132,15 @@ describe('required contexts and gate order', () => {
     expect(GATES).toEqual([
       'channel',
       'commit',
+      'main',
       'immutability',
       'monotonic',
       'migration',
       'colab',
       'upgrade',
     ]);
-    expect(EARLY_GATES).toEqual(GATES.slice(0, 5));
-    expect(FINISH_GATES).toEqual(GATES.slice(5));
+    expect(EARLY_GATES).toEqual(GATES.slice(0, 6));
+    expect(FINISH_GATES).toEqual(GATES.slice(6));
     // The cheapest, tag-only gate runs first, and releasing a hold can never skip it.
     expect(GATES[0]).toBe(UNSKIPPABLE_GATE);
   });
@@ -568,14 +569,14 @@ describe('runGates', () => {
     const { called, checks } = make('monotonic');
     const { held } = runGates({ order: EARLY_GATES, checks });
     expect(held).toEqual({ gate: 'monotonic', reason: 'monotonic failed' });
-    expect(called).toEqual(['channel', 'commit', 'immutability', 'monotonic']);
+    expect(called).toEqual(['channel', 'commit', 'main', 'immutability', 'monotonic']);
   });
 
   it('skips exactly the named gate, and still stops at a different failure', () => {
     const { called, checks } = make('commit');
     const released = runGates({ order: EARLY_GATES, checks, skip: 'commit' });
     expect(released.held).toBeNull();
-    expect(called).toEqual(['channel', 'immutability', 'monotonic', 'migration']);
+    expect(called).toEqual(['channel', 'main', 'immutability', 'monotonic', 'migration']);
     expect(released.results[1]).toMatchObject({ gate: 'commit', skipped: true });
 
     const other = make('migration');

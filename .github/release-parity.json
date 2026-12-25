@@ -116,7 +116,7 @@
           "name:Restore dependency cache for locked source acquisition",
           "id:gates"
         ],
-        "sha256": "309ca198b04b051439ce517e70599d81f0bbe7115fbaf069f54619c08e19957f",
+        "sha256": "f2f122e08d47cf94318dc81fcf596462ca5d165a07ae701ae9f34b819a82e1e7",
         "releaseOnly": "Live checks read the allocated draft, its merged-main commit, the PR check suite and published releases, and the hold marker is a write to the real draft. The same gates run in the main-push and nightly rehearsals on the candidate (publication-gates.mjs dry, native-release-prepare.yml gates-dry); only the draft-bound evidence stays release-only."
       },
       "upgrade": {
@@ -517,6 +517,32 @@
       ]
     },
     "commit": {
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates.test.ts"]
+        },
+        {
+          "workflow": "ci.yml",
+          "job": "unit-release",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/publication-gates-script.test.ts"]
+        }
+      ]
+    },
+    "main": {
       "preMerge": [
         {
           "workflow": "ci.yml",

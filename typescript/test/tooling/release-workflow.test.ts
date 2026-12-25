@@ -1826,6 +1826,7 @@ describe('publication gates (native-release-bundle.yml)', () => {
     );
     expect(gates).toMatch(/^ {6}pull-requests: read$/m);
     expect(gates).toMatch(/^ {6}checks: read$/m);
+    expect(gates).toMatch(/^ {6}actions: read$/m);
     expect(finish).not.toMatch(/pull-requests|checks:/);
     expect(gates).toContain('pnpm install --frozen-lockfile --ignore-scripts');
     expect(gates).not.toMatch(/cargo build|cargo test/);

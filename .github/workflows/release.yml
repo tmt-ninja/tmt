@@ -1,7 +1,8 @@
 name: Release
 run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.deferred_origin != '' && format('Release cut (deferred {0})', inputs.deferred_origin) || (inputs.dry_run && 'Release cut (dry dispatch)' || 'Release cut (live dispatch)')) || format('Release cut ({0})', github.event_name) }}
 
-# Capture one exact main HEAD, then draft and dispatch each released component independently.
+# Capture the newest main commit with its own green full run (#9238), then draft and dispatch each
+# released component from it independently.
 # This workflow creates no tag and publishes nothing; native-release retains every publication gate.
 on:
   push:
