@@ -100,7 +100,7 @@ test('loading older Chat turns builds only the new turns, ten elements each, and
   await act(async () => root.render(createElement(ChatPanel, { ...props, close() {} })));
   const panel = document.querySelector('[data-testid="chat-panel"]')!;
   // The history's own elements: the top edge leaves with the last batch, and is not a turn's.
-  const elements = () => panel.querySelectorAll('[data-testid="chat-thread"] *').length;
+  const elements = () => panel.querySelectorAll('[data-testid="chat-history"] *').length;
   const turns = () => [...panel.querySelectorAll<HTMLElement>('[data-testid="comment-entry"]')];
   expect(turns()).toHaveLength(CHAT_TURN_BATCH);
   expect(drawn.turns).toBe(CHAT_TURN_BATCH);

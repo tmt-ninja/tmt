@@ -238,7 +238,7 @@ test('a refused upload sends nothing, keeps the draft and never retries by itsel
   expect(await actions(page)).toEqual(['attach:upload:refuse.bin']);
   await chip.getByRole('button', { name: text.attachRemove }).click();
   await send(page).click();
-  await expect(panel.getByTestId('chat-thread')).toHaveCount(1);
+  await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
   expect((await actions(page)).at(-1)).toBe('message:Please keep this text:0');
 });
 

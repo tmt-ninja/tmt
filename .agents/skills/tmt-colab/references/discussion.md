@@ -273,7 +273,7 @@ device.` once per failure and keeps the in-tab draft. For paired-owner Chat and 
 - `chat-panel.tsx` memoizes history by admitted threads, asks, echo state, attachment disclosure scope, local calendar day and presentation inputs,
   so dock placement renders do not rebuild unchanged turns; composer state remains independent.
   It reads designated device threads from the same admitted projection,
-  shows their page-visible history and inline outcomes, and continues only its device's thread with the shared input. Chat threads are excluded from Comments. No new store
+  shows their page-visible history as one list by time (`chatRows`) and inline outcomes, and continues only its device's thread with the shared input. Chat threads are excluded from Comments. No new store
   or record fields are introduced; two-hour reply timeout is display-only.
 - `public/renderer.html` installs bounded selection capture and cosmetic quote
   resolution, highlights and creation-order numbered markers before author HTML; `renderer.ts` binds narrow requests/results to

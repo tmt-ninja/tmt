@@ -236,7 +236,7 @@ test('files attached in Chat reach a second paired device, preview and download 
     await expect(panel.getByTestId('attachment-chip')).toHaveCount(3);
     // Choosing stored nothing: the page's other device sees no message yet.
     await openChat(second);
-    await expect(second.getByTestId('chat-panel').getByTestId('chat-thread')).toHaveCount(0);
+    await expect(second.getByTestId('chat-panel').getByTestId('comment-entry')).toHaveCount(0);
 
     await panel
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })

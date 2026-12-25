@@ -641,6 +641,31 @@ it('a first Chat turn waits for the thread that another tab recorded and follows
   ]);
 });
 
+it('a Chat turn takes its place after everything its device has, whatever its clock says (#9369)', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(500_000);
+  const f = storeFixture();
+  await f.store.createChat('From a fast clock');
+  f.device(b);
+  now.mockReturnValue(100_000);
+  const slow = await f.store.createChat('From a slow clock');
+  now.mockReturnValue(101_000);
+  await f.store.reply(slow.thread, 'And one more');
+  await f.store.create('A comment keeps its own clock', null);
+  now.mockRestore();
+  const at = Object.fromEntries(
+    f.batches.flat().flatMap(({ value }) => {
+      const record = value as { kind?: string; body?: string; at?: string };
+      return record.kind === 'comment' ? [[record.body, Number(record.at)]] : [];
+    }),
+  );
+  expect(at).toEqual({
+    'From a fast clock': 500_000,
+    'From a slow clock': 500_001,
+    'And one more': 500_002,
+    'A comment keeps its own clock': 101_000,
+  });
+});
+
 it('a first Chat turn stays refused when the thread it met never arrives (#9350)', async () => {
   let clock = 0;
   const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000));

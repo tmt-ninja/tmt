@@ -5797,8 +5797,12 @@ turn, from another tab, becomes the next comment of the thread that stands (#935
 writer refuses its thread record because the other tab's is stored but not read yet, it waits up to
 five seconds for it. Subsequent turns reply to that thread through the existing writer.
 There is no new store or record kind. Ordinary Comments excludes designated
-Chat threads; Chat shows every device's page-visible Chat history, while each input
-continues only its asking device's thread. Chat offers deletion of individual messages,
+Chat threads; Chat shows every device's page-visible Chat history as one conversation in
+the order of the comments' times (#9369). A new Chat comment carries its device's clock, but at
+least one millisecond more than the newest Chat comment that device has admitted, from any writer.
+So it stands after all its sender had, on every device and after a reload; two that cross on the way
+may stand either way round, as may those after a comment that claims the latest possible time. A device's own comments keep their order. No time later than the viewer's
+own clock is shown. Each input continues only its asking device's thread. Chat offers deletion of individual messages,
 not its designated thread, so deleting a message does not prevent further turns.
 Existing unthreaded Ask records remain
 readable in Chat. The same captured-context validation and byte limits apply.
