@@ -12,9 +12,9 @@ function memory(refuse = false) {
   const settled: string[] = [];
   let count = 0;
   const store: PendingMessageStore = {
-    async retain(_kind, edit) {
+    async retain(_kind, edit, _destination, _files, message = `copy-${++count}`) {
       if (refuse) return undefined;
-      const key = `copy-${++count}`;
+      const key = `unconfirmed:comment:${message}`;
       held.set(key, edit.value);
       return key;
     },
@@ -22,6 +22,7 @@ function memory(refuse = false) {
       held.delete(key);
     },
     uploaded: async (key) => key,
+    async replaces() {},
     settle: (key) => void settled.push(key),
     resume() {},
   };
@@ -92,5 +93,21 @@ it('a card that leaves the page hands its copies over, after a Send that still w
   expect(settled).toEqual([]);
   copies.confirmed(store, 'a');
   copies.ended(store);
-  expect(settled).toEqual(['copy-2']);
+  expect(settled).toEqual(['unconfirmed:comment:copy-2']);
+});
+
+it('an answer is written under the ID that its copy names, and a retry keeps it (#9419)', async () => {
+  const { store, held } = memory();
+  const copies = new AnswerCopies();
+  expect(copies.message('a')).toBeUndefined();
+  await copies.keep(store, [answer('a', 'Yes')]);
+  expect(copies.message('a')).toBe('copy-1');
+  copies.ended(store);
+  await copies.keep(store, [answer('a', 'Yes')]);
+  expect(copies.message('a')).toBe('copy-1');
+  // Files are stored under an ID of their own, and other words under the same ID are the same copy.
+  await copies.keep(store, [{ ...answer('a', 'Yes'), message: 'files' }]);
+  await copies.keep(store, [{ ...answer('a', 'No'), message: 'files' }]);
+  expect(copies.message('a')).toBe('files');
+  expect([...held]).toEqual([['unconfirmed:comment:files', 'No']]);
 });

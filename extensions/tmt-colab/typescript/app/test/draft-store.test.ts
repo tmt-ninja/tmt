@@ -452,6 +452,26 @@ it('never calls a message not sent when the store refused to note that its files
   vi.unstubAllGlobals();
 });
 
+it('the same answer sent again stands for its earlier copies, and for no other (#9419)', async () => {
+  const pending = pendingMessageStore(store(), 'page');
+  const place = { exact: 'Which title?', prefix: '', suffix: '' };
+  const kept = async (value: string, exact = place.exact) => {
+    const key = (await pending.retain('comment', edit(value, { edited: true }), {
+      ...place,
+      exact,
+    }))!;
+    pending.settle(key);
+    return key;
+  };
+  const earlier = await kept('Yes');
+  const others = [await kept('No'), await kept('Yes', 'Which subtitle?')];
+  const again = await kept('Yes');
+  await pending.replaces(again);
+  const keys = [...(await store().load('page'))!.keys()];
+  expect(keys).not.toContain(earlier);
+  expect(keys.sort()).toEqual([...others, again].sort());
+});
+
 it('refuses a new interrupted message instead of evicting earlier unconfirmed sends', async () => {
   const pending = pendingMessageStore(store(), 'page');
   const keys: string[] = [];

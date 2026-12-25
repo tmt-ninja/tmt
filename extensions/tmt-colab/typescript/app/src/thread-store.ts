@@ -308,23 +308,26 @@ export class ThreadStore implements ThreadBinding {
     requireValue(threadId !== this.deviceId);
     const captured = structuredClone(anchor),
       messageId = attach?.messageId ?? crypto.randomUUID();
-    await this.#exclusive((c) =>
-      this.#open(c, body, captured, threadId, messageId, attach, questionId, expectedFormDigest),
-    );
-    return {
-      thread: { writer: this.deviceId, id: threadId },
-      message: { writer: this.deviceId, id: messageId },
-      threadRevision: '1',
-      messageRevision: '1',
-    };
+    return this.#once(messageId, body, async (c) => {
+      await this.#open(
+        c,
+        body,
+        captured,
+        threadId,
+        messageId,
+        attach,
+        questionId,
+        expectedFormDigest,
+      );
+      return { thread: { writer: this.deviceId, id: threadId }, revision: '1' };
+    });
   }
   /** The first turn of this device's Chat thread; a turn said on a page under a Work page names it
    * (#7314). When another tab's first turn was recorded meanwhile, this one follows it (#9350). */
   async createChat(body: string, attach?: MessageAttachments, fromPage?: FromPage) {
     const ref = { writer: this.deviceId, id: this.deviceId },
       messageId = attach?.messageId ?? crypto.randomUUID();
-    let revision = '1';
-    await this.#exclusive(async (c) => {
+    return this.#once(messageId, body, async (c) => {
       const stands = () =>
         this.#views(c).some((view) => view.ref.writer === ref.writer && view.ref.id === ref.id);
       if (!stands())
@@ -340,21 +343,44 @@ export class ThreadStore implements ThreadBinding {
             undefined,
             fromPage,
           );
-          return;
+          return { thread: ref, revision: '1' };
         } catch (error) {
           // Refused before anything was stored: the other tab's thread has not come in here yet.
           if (!(error instanceof OwnRecordConflict) || !(await becomes(stands))) throw error;
         }
       const view = this.#thread(c, ref);
-      revision = view.revision;
       await this.#say(c, view, body, messageId, attach, undefined, undefined, fromPage);
+      return { thread: ref, revision: view.revision };
     });
-    return {
-      thread: ref,
-      message: { writer: this.deviceId, id: messageId },
-      threadRevision: revision,
-      messageRevision: '1',
-    };
+  }
+  /** Writes one message, once: a retry keeps its message's ID (#9419), so when the first try did
+   * arrive the retry stores nothing and ends with that message. */
+  async #once(
+    messageId: string,
+    body: string,
+    write: (c: Connection) => Promise<{ thread: DiscussionRef; revision: string }>,
+  ): Promise<CommentContext> {
+    const message = { writer: this.deviceId, id: messageId };
+    let origin: { thread: DiscussionRef; revision: string } | undefined;
+    await this.#exclusive(async (c) => {
+      const arrived = () => {
+        const thread = this.#views(c).find((view) =>
+          view.comments.some(
+            ({ ref, body: said, deleted }) =>
+              ref.writer === message.writer && ref.id === messageId && !deleted && said === body,
+          ),
+        );
+        if (thread) origin = { thread: { ...thread.ref }, revision: thread.revision };
+        return !!thread;
+      };
+      try {
+        origin = await write(c);
+      } catch (error) {
+        if (!(error instanceof OwnRecordConflict) || !(await becomes(arrived))) throw error;
+      }
+    });
+    const { thread, revision } = origin!;
+    return { thread, message, threadRevision: revision, messageRevision: '1' };
   }
   /** The message record's attachment list and the verified publication records for it.
    * Preparation runs under the discussion lock, so the batch is checked against the
@@ -479,19 +505,12 @@ export class ThreadStore implements ThreadBinding {
   ) {
     const ref = structuredClone(thread),
       messageId = attach?.messageId ?? crypto.randomUUID();
-    let revision = '';
-    await this.#exclusive(async (c) => {
+    return this.#once(messageId, body, async (c) => {
       const view = this.#thread(c, ref);
-      revision = view.revision;
-      requireValue(expectedRevision === undefined || revision === expectedRevision);
+      requireValue(expectedRevision === undefined || view.revision === expectedRevision);
       await this.#say(c, view, body, messageId, attach, questionId, expectedFormDigest, fromPage);
+      return { thread: ref, revision: view.revision };
     });
-    return {
-      thread: ref,
-      message: { writer: this.deviceId, id: messageId },
-      threadRevision: revision,
-      messageRevision: '1',
-    };
   }
   async edit(message: DiscussionRef, revision: string, body: string) {
     const ref = structuredClone(message);

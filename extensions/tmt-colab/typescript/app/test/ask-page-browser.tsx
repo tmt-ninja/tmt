@@ -1106,7 +1106,7 @@ export async function mount(
       body,
       messageId,
       ...(questionId === undefined ? {} : { questionId }),
-      ...(attach
+      ...(attach?.stored.length
         ? { attachments: attach.stored.map((s: StoredAttachment) => s.original.descriptor) }
         : {}),
       ref: { writer: id(4), id: messageId },

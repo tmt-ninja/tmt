@@ -12,6 +12,7 @@ import {
 } from './storage.js';
 import {
   COMMENT_BYTES,
+  sameAnchor,
   validateAnchor,
   validateRef,
   type DiscussionRef,
@@ -34,6 +35,15 @@ export function pendingFiles(key: string): PendingFiles | undefined {
   return more === undefined ? undefined : PENDING_FILES.find((name) => name === files);
 }
 
+/** The ID of the message that a copy is of: the message is written under it, so the page can tell that
+ * this very message arrived, whatever its words are (#9419). */
+export const copiedMessage = (key: string) => key.slice(key.lastIndexOf(':') + 1);
+
+const sameDestination = (a: StoredDraft['destination'], b: StoredDraft['destination']) =>
+  a && b && 'writer' in a && 'writer' in b
+    ? a.writer === b.writer && a.id === b.id
+    : !!a && !!b && !('writer' in a) && !('writer' in b) && sameAnchor(a, b);
+
 /** Says that a copy's files are stored where the draft store refused to rename the copy. Without it a
  * message that went out would be called not sent (#9342). */
 const filesStoredMark = (key: string) => `tmt:colab:files-stored:${key}`;
@@ -55,7 +65,11 @@ export interface PendingMessageStore {
     destination?: DiscussionRef | ThreadAnchor,
     /** What still uploads: the message is not sent before that is stored. */
     files?: PendingFiles,
+    /** The message's ID where its files already have one; `copiedMessage` reads it from the key. */
+    message?: string,
   ): Promise<string | undefined>;
+  /** The same answer is sent again to the same place: `key` stands for its earlier copies too. */
+  replaces(key: string): Promise<void>;
   /** Its files are stored and its record is next: from here on it may have been sent. */
   uploaded(key: string): Promise<string>;
   clear(key: string): Promise<void>;
@@ -90,16 +104,35 @@ export const PendingMessageContext = createContext<PendingMessageStore | undefin
 
 export function pendingMessageStore(store: DraftStore, page: string): PendingMessageStore {
   return {
-    async retain(kind, edit, destination, files) {
-      const key = `unconfirmed:${kind}:${files ? `${files}:` : ''}${crypto.randomUUID()}`;
+    async retain(kind, edit, destination, files, message = crypto.randomUUID()) {
+      const key = `unconfirmed:${kind}:${files ? `${files}:` : ''}${message}`;
       const draft = kind === 'comment' && destination ? { ...edit, destination } : edit;
       recording.add(key);
+      recorded.delete(key);
       touched();
       const kept = await store.apply(page, new Map([[key, draft]])).catch(() => false);
       if (kept) return key;
       recording.delete(key);
       touched();
       return undefined;
+    },
+    async replaces(key) {
+      const drafts = await store.load(page).catch(() => undefined);
+      const copy = drafts?.get(key);
+      if (!copy) return;
+      const earlier = [...drafts!].flatMap(([other, { value, destination }]) =>
+        other !== key &&
+        other.startsWith('unconfirmed:comment:') &&
+        sendCopies.unconfirmed(other) &&
+        value === copy.value &&
+        sameDestination(destination, copy.destination)
+          ? [other]
+          : [],
+      );
+      if (!earlier.length) return;
+      if (!(await store.apply(page, new Map(earlier.map((other) => [other, null]))))) return;
+      for (const other of earlier) recorded.add(other);
+      touched();
     },
     async uploaded(key) {
       const files = pendingFiles(key);
@@ -116,6 +149,7 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
       if (!draft) return keep();
       const next = key.replace(`:${files}:`, ':');
       recording.add(next);
+      recorded.delete(next);
       const moved = new Map([
         [key, null],
         [next, draft],

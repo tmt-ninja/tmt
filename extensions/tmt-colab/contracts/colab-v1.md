@@ -5620,8 +5620,10 @@ existing encrypted device draft store before showing an echo that replaces the d
 publication. If retention fails, the composer keeps the text and says drafts are not saved. A
 second explicit Send can publish without a recovery copy. The browser warns before leaving while
 retention is pending or failed. With a retained copy, a reload can show the text as unconfirmed
-with the existing possible-delivery warning. A verified discussion record clears that recovery
-entry. A copy is unconfirmed only once its send ended unrecorded or when an earlier visit left it,
+with the existing possible-delivery warning. The entry's key names the ID that its message is written
+under. Verified discussion that holds this very message clears the entry, for Chat, comments and
+answers alike; equal words never do (#9419). Until the discussion is read no entry is shown. A retry
+keeps the ID, so a message whose first write did arrive is not written twice. A copy is unconfirmed only once its send ended unrecorded or when an earlier visit left it,
 never while this tab still records it (#7544). Chat lists its unconfirmed copies and counts them,
 with a failed send, on its rail button; Comments lists its own, and with Comments closed the shell's
 notices row names them. The page body never does. Restoring text to Chat, a

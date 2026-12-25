@@ -281,7 +281,7 @@ import type { QuickChatSend } from './annotation-input.js';
 import {
   CHAT_DRAFT,
   SavedDrafts,
-  arrivedAnswerCopies,
+  arrivedCopies,
   listedDrafts,
   unconfirmedDrafts,
 } from './saved-drafts.js';
@@ -3472,19 +3472,20 @@ function OpenPage({
     useCrossPageTopics(atPages, snapshot.id);
   // A copy this tab is still recording is no unconfirmed message; read again as sends settle.
   useSyncExternalStore(sendCopies.subscribe, sendCopies.revision);
-  // Before the notice is read or drawn: an answer that did arrive needs no copy any more (#8921).
+  // Before the notice is read or drawn: a message that did arrive needs no copy any more (#9419).
   useLayoutEffect(() => {
     if (!draftsReady || discussionPending || !view.threads) return;
-    for (const key of arrivedAnswerCopies(drafts.current, view.threads)) discardDraft(key);
+    const threads = onWorkChat ? [...view.threads, ...onWorkChat.threads] : view.threads;
+    for (const key of arrivedCopies(drafts.current, threads)) discardDraft(key);
   });
+  // While the discussion loads nobody can tell yet, so nothing is said that is taken back.
+  const copiesRead = draftsReady && (!discussionPending || !!liveError);
   const unconfirmedComments =
-    draftsReady && (!discussionPending || !!liveError) && panel !== 'comments'
-      ? unconfirmedDrafts(drafts.current, 'comment')
-      : [];
+    copiesRead && panel !== 'comments' ? unconfirmedDrafts(drafts.current, 'comment') : [];
   // Chat's unconfirmed and failed sends, counted on its button (#7544). A failed send in this tab
   // keeps its copy in the store, not in the page's drafts, so it counts once.
   const chatProblems = Math.max(
-    draftsReady ? unconfirmedDrafts(drafts.current, 'chat').length : 0,
+    copiesRead ? unconfirmedDrafts(drafts.current, 'chat').length : 0,
     chatUnsent ? 1 : 0,
   );
   const replyBlockScope = useMemo(() => {

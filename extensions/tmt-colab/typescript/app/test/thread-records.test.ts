@@ -666,6 +666,41 @@ it('a Chat turn takes its place after everything its device has, whatever its cl
   });
 });
 
+it('a message sent again under its own ID is written once when the first try did arrive (#9419)', async () => {
+  const f = storeFixture({
+    // As the writer does: a key that the stream holds takes no second value.
+    refuse(records) {
+      if (records.some(({ root, key }) => f.own[a]?.[root]?.[key])) throw new OwnRecordConflict();
+    },
+  });
+  const under = (n: number) => ({
+    messageId: `90000000-0000-4000-8000-00000000000${n}`,
+    stored: [],
+  });
+  const chat = await f.store.createChat('Hello', under(1));
+  const comment = await f.store.create('Look here', fixture.thread.anchor, under(2));
+  const reply = await f.store.reply(comment.thread, 'And here', undefined, under(3));
+  const batches = f.batches.length;
+  expect(await f.store.createChat('Hello', under(1))).toEqual(chat);
+  expect(await f.store.create('Look here', fixture.thread.anchor, under(2))).toEqual(comment);
+  expect(await f.store.reply(comment.thread, 'And here', undefined, under(3))).toEqual(reply);
+  expect(f.batches).toHaveLength(batches);
+});
+
+it('other words under the same ID stay refused (#9419)', async () => {
+  let clock = 0;
+  const f = storeFixture({
+    refuse(records) {
+      if (records.some(({ root, key }) => f.own[a]?.[root]?.[key])) throw new OwnRecordConflict();
+    },
+  });
+  const under = { messageId: '90000000-0000-4000-8000-000000000001', stored: [] };
+  await f.store.createChat('Hello', under);
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000));
+  await expect(f.store.createChat('Goodbye', under)).rejects.toBeInstanceOf(OwnRecordConflict);
+  now.mockRestore();
+});
+
 it('a first Chat turn stays refused when the thread it met never arrives (#9350)', async () => {
   let clock = 0;
   const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000));

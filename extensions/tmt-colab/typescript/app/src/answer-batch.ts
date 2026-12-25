@@ -98,6 +98,8 @@ export interface BatchAnswer {
   thread?: ThreadView;
   /** The answer's attachment draft, when it can carry files. */
   files?: AnswerDraftFiles;
+  /** The ID to write the comment under, as its stored copy names it; its files' ID goes first. */
+  message?: string;
 }
 /** What a Send needs of an answer's attachment draft (`AttachmentDraft` is one). */
 export interface AnswerDraftFiles {
@@ -182,7 +184,9 @@ export async function sendAnswers(
       // answer alone, before any comment: its draft and chips stay for the next Send.
       const prepared = await answer.files?.prepare();
       if (prepared && !prepared.ok) throw new Error('Files were not stored');
-      const attach = prepared?.attach;
+      const attach =
+        prepared?.attach ??
+        (answer.message ? { messageId: answer.message, stored: [] } : undefined);
       const selection = answerOf(answer.question, answer.body);
       requireValue(selection !== undefined);
       const form = formDigest(askedForm(answer.question));

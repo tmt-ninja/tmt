@@ -51,7 +51,7 @@ import type { AskBinding, PageAsk } from './ask-panel.js';
 import type { ThreadBinding } from './thread-store.js';
 import { MessageEchoContext, messageEcho, type MessageEcho } from './message-echo.js';
 import { captureConversation } from './thread-store.js';
-import { PendingMessageContext } from './draft-store.js';
+import { copiedMessage, PendingMessageContext } from './draft-store.js';
 import {
   anchorContext,
   COMMENT_BYTES,
@@ -558,6 +558,8 @@ export function AnnotationInput({
             { ...current, edited: true },
             captured.thread ?? captured.anchor ?? undefined,
             uploads,
+            // Files are stored under their message's ID, so its copy has the same one.
+            uploads && files.getSnapshot().messageId,
           )
           .catch(() => undefined);
         if (!retained) {
@@ -616,7 +618,10 @@ export function AnnotationInput({
         return;
       }
       if (uploads && retained) retained = await pendingMessages!.uploaded(retained);
-      const attach = prepared.attach;
+      // The copy names its message, and a retry is the same message (#9419).
+      const attach =
+        prepared.attach ??
+        (retained ? { messageId: copiedMessage(retained), stored: [] } : undefined);
       stage = 'record';
       // A Work page's Chat turn said on a page under it names that page (#7314).
       const from = chat ? fromPage : undefined;
