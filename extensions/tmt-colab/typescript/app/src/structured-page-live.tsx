@@ -10,6 +10,7 @@ import {
 } from './block-drafts.js';
 import { text as strings } from './strings.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { usePendingVisit } from './document-tabs.js';
 import { usePageFact } from './page-facts.js';
 import type { AttachmentInput, StoredAttachment } from './attachment-service.js';
 import { uploadBlockFile, type BlockFiles } from './block-uploads.js';
@@ -404,8 +405,7 @@ export function LiveStructuredPage({
     hoverMention,
   } = blockEditing;
   settled.current = settle;
-  /** The question about leaving while it is open: whoever wants to leave meanwhile shares its answer. */
-  const staying = useRef<Promise<boolean> | undefined>(undefined);
+  const waitForVisit = usePendingVisit();
   useBlocker({
     disabled: !editable,
     enableBeforeUnload: () => recovery?.unsafe() ?? false,
@@ -414,13 +414,10 @@ export function LiveStructuredPage({
       if (next.pathname === current.pathname) return false;
       flush();
       if (!recovery?.unsafe()) return false;
-      staying.current ??= recovery
-        .waitForStorage()
-        .then(() => recovery.unsafe() && !window.confirm(strings.blockEdit.leaveUnsaved))
-        .finally(() => {
-          staying.current = undefined;
-        });
-      return staying.current;
+      return waitForVisit(next, async () => {
+        await recovery.waitForStorage();
+        return recovery.unsafe() && !window.confirm(strings.blockEdit.leaveUnsaved);
+      });
     },
   });
   useEffect(() => {

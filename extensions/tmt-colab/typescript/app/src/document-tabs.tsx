@@ -36,9 +36,17 @@ const openPageId = (pathname = '') => /^\/pages\/([^/]+)$/.exec(pathname)?.[1];
 /** Where in a page a link points. */
 type PageHint = ReturnType<typeof pageSearch>;
 
+interface PendingVisit {
+  page: string | undefined;
+  search: object;
+  staying: Promise<boolean>;
+}
+
 /** The pages open as tabs beside the one on screen (#7522). The address owns the set. Only the
  * selected route's loader opens a page, so an inactive tab is a title and holds no connection. */
 export interface DocumentTabs {
+  /** The visit waiting for the editor to store its text, before the router changes location. */
+  pending: { current: PendingVisit | undefined };
   /** The page on screen; none on Work and the page list, which show the same tabs (#8723). */
   current?: string;
   /** `number` sets a page apart from another open one with the same title. */
@@ -69,6 +77,7 @@ export function useDocumentTabs(
 ): DocumentTabs | undefined {
   const router = useRouter();
   const opening = useRouterState({ select: (state) => state.status === 'pending' });
+  const pending = useRef<PendingVisit>(undefined);
   // A link to a passage opens its tab there, the first time the reader looks at it. The address
   // holds pages only, so a reload before that opens the page at its top.
   const places = useRef(new Map<string, PageHint>());
@@ -143,6 +152,12 @@ export function useDocumentTabs(
       : listDocuments(search, left ?? undefined);
     const value = (next: readonly string[]) =>
       current ? tabValue(next, current) : listTabValue(next, place);
+    const visitPage = (id: string, next: readonly string[], hint?: object) =>
+      router.navigate({
+        to: '/pages/$pageId',
+        params: { pageId: id },
+        search: { ...hint, tabs: tabValue(next, id) },
+      });
     // Changing the set is not a visit: Back leaves the page rather than undoing it.
     const keep = (next: readonly string[]) => {
       void router.navigate({
@@ -158,19 +173,23 @@ export function useDocumentTabs(
         replace: true,
         resetScroll: false,
       });
+      // The press that began a drag may still be waiting for storage. Keep the drop even
+      // on Cancel, and replace the waiting visit with one carrying the new order.
+      const visit = pending.current;
+      if (visit?.page && ids.includes(visit.page)) {
+        if (!next.includes(visit.page)) pending.current = undefined;
+        else void visitPage(visit.page, next, visit.search);
+      }
     };
     const show = (id: string, next: readonly string[]) => {
       const hint = places.current.get(id);
       places.current.delete(id);
       // A passage the tab was opened for wins over where the page stood.
       leftPages.opening(id, !hint && ids.includes(id));
-      return router.navigate({
-        to: '/pages/$pageId',
-        params: { pageId: id },
-        search: { ...hint, tabs: tabValue(next, id) },
-      });
+      return visitPage(id, next, hint);
     };
     return {
+      pending,
       current: current ?? undefined,
       name,
       tabs: ids.map((id) => {
@@ -246,6 +265,31 @@ export function useDocumentTabs(
   return tabs;
 }
 export const DocumentTabsContext = createContext<DocumentTabs | undefined>(undefined);
+
+// Titles and page summaries change as the strip loads. The editor needs only this stable
+// reference, so those updates must not draw every block again.
+export const PendingVisitContext = createContext<DocumentTabs['pending'] | undefined>(undefined);
+
+/** A single leave decision admits only the last requested destination. A bare editor has
+ * the same protection even when there is no tab strip. */
+export function usePendingVisit() {
+  const local = useRef<PendingVisit>(undefined);
+  const pending = useContext(PendingVisitContext) ?? local;
+  return async (next: { pathname: string; search: object }, decide: () => Promise<boolean>) => {
+    const visit = {
+      page: openPageId(next.pathname),
+      search: next.search,
+      staying: pending.current?.staying ?? decide(),
+    };
+    pending.current = visit;
+    try {
+      const staying = await visit.staying;
+      return pending.current !== visit || staying;
+    } finally {
+      if (pending.current === visit) pending.current = undefined;
+    }
+  };
+}
 
 /** The strip shows wherever a page is open: on a page, that page's own tab at least (#8814). */
 export const useDocumentStrip = () => {
