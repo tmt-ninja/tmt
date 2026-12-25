@@ -225,6 +225,8 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   goes on with the same key. Until the service answered with it, the workspace takes no page.
 - **HOST is a new name.** A first deployment is refused when the domain is not at Cloudflare, when its name servers know anything of the name, when that cannot be
   found out, or when the account has the Worker. Wrangler would replace what is there without asking. Nothing else of the domain is changed.
+- **Cost.** Before anything is put there, both steps say that a paid plan needs a spending limit for Workers and one for Durable Objects, and go on only after a yes. TMT cannot
+  see whether they are set. The service's own daily limits stay on, whatever the plan.
 - **The empty Worker** has no page, file or storage and answers nobody. `access` counts as proven only when Access sent a stranger to the team's sign-in and turned away a wrong token and a
   stranger's live connection, and this computer got through, also with a live connection. Each deployment of the service asks as a stranger again first.
 - **The service token** of this computer is typed in without being shown and kept in `shares.json`. The person's address goes to Cloudflare as a secret of the Worker and is not kept
