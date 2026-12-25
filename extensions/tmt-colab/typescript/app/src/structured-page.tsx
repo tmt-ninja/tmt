@@ -93,6 +93,7 @@ import {
   TEXT_TYPES,
 } from './block-model.js';
 import { PageMenu } from './page-menu.js';
+import { useLaterBlocks, type LaterBlocks } from './later-blocks.js';
 import { indentOf, listNumbers, type QuestionDraft, type QuestionEdit } from './block-ops.js';
 import { mockupStarts } from './mockup-start-queue.js';
 import { mockupLayout, mockupScreens, pageViewSpec, workBundleProps } from './block-parts.js';
@@ -239,6 +240,8 @@ function RecoveryNotice({
   );
 }
 export interface StructuredPageProps {
+  /** The page, for what was kept of it when it was left. */
+  pageId?: string;
   restored?: readonly RecoveryDraft[];
   onRestore?(draft: RecoveryDraft): void;
   onForget?(draft: RecoveryDraft): void;
@@ -599,6 +602,7 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  */
 export function StructuredPage(props: StructuredPageProps) {
   const root = useRef<HTMLDivElement>(null);
+  const later = useLaterBlocks(props.tree, props.pageId, !!props.anchorBlock);
   const rootElement = useCallback(() => root.current, []);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
@@ -1036,7 +1040,7 @@ export function StructuredPage(props: StructuredPageProps) {
         )}
         {topics.length > 0 && <TopicSurfaces topics={topics} />}
         <BlockImages>
-          <Blocks tree={props.tree} parent={PAGE_PARENT} page={page} state={state} />
+          <Blocks tree={props.tree} parent={PAGE_PARENT} page={page} state={state} later={later} />
         </BlockImages>
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
           <BlockDropLine />
@@ -1303,11 +1307,14 @@ function Blocks({
   parent,
   page,
   state,
+  later,
 }: {
   tree: BlockTree;
   parent: string;
   page: BlockPage;
   state: BlockState;
+  /** On the page's own level: the blocks whose turn has not come. */
+  later?: LaterBlocks;
 }): ReactNode {
   const drag = state.drag;
   const scope = useId();
@@ -1359,32 +1366,58 @@ function Blocks({
   const waits = (id: string) => waiting?.id === id && drawn !== siblings;
   // Keep the focusable blocks keyed in one flat DOM run (#6221). ARIA ownership gives each
   // consecutive list a semantic parent without reparenting or remounting its active editor.
-  return drawn.flatMap((block) => [
-    lists.has(block.id) && (
-      <div
-        key={`list-${block.id}`}
-        data-list-owner=""
-        role="list"
-        aria-owns={lists.get(block.id)!.join(' ')}
-      />
-    ),
-    drag?.target?.lineBefore === block.id && <BlockDropLine key={`drop-${block.id}`} />,
-    <PageBlock
-      key={block.id}
-      block={block}
-      tree={tree}
-      page={page}
-      state={waits(block.id) ? { waiting } : stateIn(state, tree, block.id)}
-      standsFor={waits(block.id) ? siblings[first!]!.type : undefined}
-      depth={parent === PAGE_PARENT ? 0 : 1}
-      number={numbers.get(block.id)}
-      topic={topics?.get(block.id)}
-      {...(indents.has(block.id) && {
-        listItem: itemId(block.id),
-        listLevel: indents.get(block.id),
-      })}
-    />,
-  ]);
+  const pieces: ReactNode[] = [];
+  let shown: string | undefined;
+  for (let at = 0; at < drawn.length; at++) {
+    const block = drawn[at]!;
+    if (later?.has(block.id)) {
+      const run: string[] = [];
+      while (at < drawn.length && later.has(drawn[at]!.id)) run.push(drawn[at++]!.id);
+      const height = later.room(run, shown, drawn[at]?.id);
+      at--;
+      pieces.push(
+        <div
+          key={`later-${run.at(-1)}`}
+          className="tmt-block-later"
+          data-run={run.join(' ')}
+          aria-hidden="true"
+          style={{ height }}
+        />,
+      );
+      continue;
+    }
+    shown = block.id;
+    pieces.push(...one(block));
+  }
+  return pieces;
+  function one(block: BlockRecord): ReactNode[] {
+    return [
+      lists.has(block.id) && (
+        <div
+          key={`list-${block.id}`}
+          data-list-owner=""
+          role="list"
+          aria-owns={lists.get(block.id)!.join(' ')}
+        />
+      ),
+      drag?.target?.lineBefore === block.id && <BlockDropLine key={`drop-${block.id}`} />,
+      <PageBlock
+        key={block.id}
+        block={block}
+        tree={tree}
+        page={page}
+        state={waits(block.id) ? { waiting } : stateIn(state, tree, block.id)}
+        standsFor={waits(block.id) ? siblings[first!]!.type : undefined}
+        depth={parent === PAGE_PARENT ? 0 : 1}
+        number={numbers.get(block.id)}
+        topic={topics?.get(block.id)}
+        {...(indents.has(block.id) && {
+          listItem: itemId(block.id),
+          listLevel: indents.get(block.id),
+        })}
+      />,
+    ];
+  }
 }
 
 interface PageBlockProps {

@@ -121,7 +121,7 @@ jobs:
             exit
           fi
           failed=0
-          spec=zz-tabs.spec.ts; if [ "$AGENT" = true ]; then spec=zz-agent.spec.ts; elif [ "$KEPT" = true ]; then spec=zz-kept.spec.ts; elif [ "$TWICE" = true ]; then spec=zz-twice.spec.ts; elif [ "$PLACE" = true ]; then spec='zz-oldpage\.spec'; fi
+          spec=zz-tabs.spec.ts; if [ "$AGENT" = true ]; then spec=zz-agent.spec.ts; elif [ "$KEPT" = true ]; then spec=zz-kept.spec.ts; elif [ "$TWICE" = true ]; then spec=zz-twice.spec.ts; elif [ "$PLACE" = true ]; then spec='zz-(oldpage|hold)\.spec'; fi
           # Base, new, base: a computer that gets slower or faster in between shows.
           if [ -n "$BASE" ]; then measure base-1 "$GITHUB_WORKSPACE/base" || failed=1; fi
           measure new "$GITHUB_WORKSPACE" || failed=1

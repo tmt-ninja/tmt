@@ -4,6 +4,8 @@ import type { BlockSelection } from './block-selection.js';
 export interface LeftPage {
   /** How far down the window was. */
   depth?: number;
+  /** Where its blocks stood, so that room is kept for those not drawn yet. */
+  blocks?: ReadonlyMap<string, readonly [top: number, bottom: number]>;
   /** How high the frame of an HTML page was: that place exists before the frame measures itself. */
   frameHeight?: number;
   /** The open Comments panel: its thread, or none for its list. */

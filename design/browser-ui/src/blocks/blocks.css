@@ -1929,3 +1929,8 @@ a.tmt-block-mention:focus-visible {
 .tmt-ui-chart-block-meter > .tmt-ui-meter {
   grid-column: 1 / -1;
 }
+/* The room of blocks still to be drawn; it holds the space up to the next block itself. */
+.tmt-block-later + .tmt-block.tmt-block.tmt-block,
+.tmt-block-later + [data-list-owner] + .tmt-block.tmt-block.tmt-block {
+  margin-top: 0;
+}

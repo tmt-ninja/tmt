@@ -31,14 +31,12 @@ test('what is under the marked tab', async () => {
         writeFileSync(
           file,
           JSON.stringify(
-            ids
-              .slice(from, from + 100)
-              .map((id, n) => ({
-                op: 'insert',
-                id,
-                type: 'paragraph',
-                text: `${name} ${from + n}. ${WORDS}`,
-              })),
+            ids.slice(from, from + 100).map((id, n) => ({
+              op: 'insert',
+              id,
+              type: 'paragraph',
+              text: `${name} ${from + n}. ${WORDS}`,
+            })),
           ),
         );
         cli('block', 'batch', p.pageId, '--file', file);
@@ -87,6 +85,7 @@ test('what is under the marked tab', async () => {
                 ? 'tab-busy'
                 : '',
               document.querySelectorAll('[data-block-id]').length,
+              document.scrollingElement?.scrollHeight ?? 0,
             ];
             if (String(state) !== last) {
               last = String(state);
@@ -194,7 +193,9 @@ test('what is under the marked tab', async () => {
             },
           });
           await act();
-          const done = new Promise((resolve) => browserTrace.once('Tracing.tracingComplete', resolve));
+          const done = new Promise((resolve) =>
+            browserTrace.once('Tracing.tracingComplete', resolve),
+          );
           await browserTrace.send('Tracing.end');
           const { stream } = await done;
           for (;;) {

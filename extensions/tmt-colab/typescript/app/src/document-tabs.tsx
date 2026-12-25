@@ -25,6 +25,7 @@ import {
 import { pageTitle } from './page-index.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { pageLinkKey } from './page-link.js';
+import { blockPlaces } from './later-blocks.js';
 import { leftPages } from './left-pages.js';
 import { openSearch, pageSearch } from './reading-link.js';
 import { SharedTopBar } from './shared-top-bar.js';
@@ -79,7 +80,7 @@ export function useDocumentTabs(
       router.subscribe('onBeforeLoad', ({ fromLocation, toLocation, pathChanged }) => {
         if (!pathChanged) return;
         const id = openPageId(fromLocation?.pathname);
-        if (id) leftPages.note(id, { depth: window.scrollY });
+        if (id) leftPages.note(id, { depth: window.scrollY, blocks: blockPlaces() });
         leftPages.shown(openPageId(toLocation.pathname));
       }),
       // The router has placed the new page by now, in this same task.
