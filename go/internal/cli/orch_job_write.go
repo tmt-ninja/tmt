@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -244,7 +245,7 @@ func askOrchWriteConsent(stdin *os.File, stderr io.Writer, question, declined st
 		_, err := io.WriteString(stderr, declined+" To do it, run the same command again with --yes.\n")
 		return false, err
 	}
-	if _, err := io.WriteString(stderr, question+"? [y/N] "); err != nil {
+	if err := process.WriteQuestion(stdin, stderr, question+"? [y/N] "); err != nil {
 		return false, err
 	}
 	approved, err := readOrchWriteAnswer(stdin)

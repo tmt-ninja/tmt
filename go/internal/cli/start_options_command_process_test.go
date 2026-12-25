@@ -135,7 +135,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 
 		w.quit("worker", first)
 		w.backAtShell(first)
-		w.say(first, "clear; "+w.tmt+" resume worker")
+		w.afresh(first, w.tmt+" resume worker")
 		w.idle("worker", "claude", first)
 		w.gave(5, "claude", plan...)
 		second := w.terminal()
@@ -144,12 +144,12 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		w.gave(6, "claude", plan...)
 		w.quit("worker", second)
 		w.backAtShell(second)
-		w.say(second, "clear; "+w.tmt+" resume --new worker")
+		w.afresh(second, w.tmt+" resume --new worker")
 		w.idle("worker", "claude", second)
 		w.gave(7, "claude", plan...)
 		w.quit("worker", second)
 		w.backAtShell(second)
-		w.say(second, "clear; "+w.tmt+" run worker")
+		w.afresh(second, w.tmt+" run worker")
 		w.idle("worker", "claude", second)
 		w.gave(8, "claude", plan...)
 	})
@@ -158,7 +158,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		w.done(w.restart("worker"))
 		w.quit("worker", pane)
 		w.backAtShell(pane)
-		w.say(pane, "clear; "+w.tmt+" resume worker")
+		w.afresh(pane, w.tmt+" resume worker")
 		w.idle("worker", "claude", pane)
 		w.gaveNone(3, "--permission-mode", "--allowedTools", "--dangerously-skip-permissions", "--add-dir")
 	})
@@ -193,7 +193,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 			w.idle("worker", tool, pane)
 			w.quit("worker", pane)
 			w.backAtShell(pane)
-			w.say(pane, "clear; "+w.tmt+" resume worker")
+			w.afresh(pane, w.tmt+" resume worker")
 			w.until("the resume", func() bool { return len(w.given()) == 3 })
 			w.idle("worker", tool, pane)
 			w.gave(3, tool, words...)
@@ -226,7 +226,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		if len(w.given()) != 1 {
 			t.Fatalf("started without an answer: %+v", w.given())
 		}
-		w.say(person, "clear; "+w.tmt+" restart worker")
+		w.afresh(person, w.tmt+" restart worker")
 		w.shows(person, "Start it like this? [y/n]")
 		w.say(person, "y")
 		w.until("the restart", func() bool { return len(w.given()) == 2 })
@@ -239,7 +239,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		// The same option can have another value in a new start, so its yes ends.
 		w.quit("worker", pane)
 		w.backAtShell(pane)
-		w.say(pane, "clear; "+w.tmt+" run worker claude --permission-mode plan --append-system-prompt another")
+		w.afresh(pane, w.tmt+" run worker claude --permission-mode plan --append-system-prompt another")
 		w.until("the typed start", func() bool { return len(w.given()) == 4 })
 		w.idle("worker", "claude", pane)
 		if refused := w.run(5, "restart", "--json", "--", "worker"); !strings.Contains(refused, "--append-system-prompt") || len(w.given()) != 4 {
@@ -252,7 +252,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		w.backAtShell(pane)
 		asks := func() {
 			t.Helper()
-			w.say(pane, "clear; "+w.tmt+" run worker")
+			w.afresh(pane, w.tmt+" run worker")
 			w.shows(pane, "Start it like this? [y/n]")
 		}
 		nothing := func(told string) {
@@ -285,6 +285,23 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 		nothing("its start options changed")
+
+		// A yes that was typed before the question answers nothing.
+		gate := filepath.Join(w.dir, "asks")
+		w.afresh(pane, `echo wai""ting; until test -e '`+gate+`'; do sleep 0.05; done; `+w.tmt+" run worker")
+		w.shows(pane, "waiting")
+		w.say(pane, "y")
+		w.shows(pane, "waiting\ny")
+		if err := os.WriteFile(gate, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w.shows(pane, "Start it like this? [y/n]")
+		w.say(pane, "n")
+		w.shows(pane, "was not started, and nothing was stopped")
+		w.backAtShell(pane)
+		if len(w.given()) != 1 {
+			t.Fatalf("an early yes started it: %+v", w.given())
+		}
 		asks()
 		w.say(pane, "y")
 		w.idle("worker", "claude", pane)
@@ -293,22 +310,22 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		pane := w.begin("worker", "claude", "--permission-mode plan")
 		w.quit("worker", pane)
 		w.backAtShell(pane)
-		w.say(pane, "clear; TMT_AGENT=claude "+w.tmt+" run worker claude --permission-mode acceptEdits")
+		w.afresh(pane, "TMT_AGENT=claude "+w.tmt+" run worker claude --permission-mode acceptEdits")
 		w.shows(pane, "Only a person changes the start options of a member")
 		if len(w.given()) != 1 {
 			t.Fatalf("started: %+v", w.given())
 		}
 		// The last of two decides, so their order counts.
-		w.say(pane, "clear; "+w.tmt+" run worker claude --permission-mode acceptEdits --permission-mode plan")
+		w.afresh(pane, w.tmt+" run worker claude --permission-mode acceptEdits --permission-mode plan")
 		w.idle("worker", "claude", pane)
 		w.quit("worker", pane)
 		w.backAtShell(pane)
-		w.say(pane, "clear; TMT_AGENT=claude "+w.tmt+" run worker claude --permission-mode plan --permission-mode acceptEdits")
+		w.afresh(pane, "TMT_AGENT=claude "+w.tmt+" run worker claude --permission-mode plan --permission-mode acceptEdits")
 		w.shows(pane, "Only a person changes the start options of a member")
 		if len(w.given()) != 2 {
 			t.Fatalf("started: %+v", w.given())
 		}
-		w.say(pane, "clear; "+w.tmt+" run worker claude --permission-mode acceptEdits")
+		w.afresh(pane, w.tmt+" run worker claude --permission-mode acceptEdits")
 		w.shows(pane, "to `claude --permission-mode acceptEdits`")
 		w.idle("worker", "claude", pane)
 		w.done(w.restart("worker"))
@@ -389,7 +406,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		if status != 5 || !strings.Contains(refused, "options with which claude was started are not known") || len(w.given()) != 2 {
 			t.Fatalf("exit %d: %s\n%+v", status, refused, w.given())
 		}
-		w.say(pane, "clear; "+w.tmt+" resume worker")
+		w.afresh(pane, w.tmt+" resume worker")
 		w.shows(pane, "Start it like this? [y/n]")
 		w.say(pane, "y")
 		w.idle("worker", "claude", pane)
@@ -415,7 +432,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		}
 		w.server.Run("kill-session", "-t", "=team")
 		person := w.terminal()
-		w.say(person, "clear; "+w.tmt+" workspace restore team --socket "+w.server.Socket)
+		w.afresh(person, w.tmt+" workspace restore team --socket "+w.server.Socket)
 		w.shows(person, "The others start anyway. [y/n]")
 		if screen := w.screen(person); !strings.Contains(screen, "second, third: It would start without these options: --append-system-prompt") ||
 			strings.Contains(screen, "  first: It would") || len(w.given()) != 3 {
@@ -432,7 +449,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		if len(w.given()) != 4 {
 			t.Fatalf("started after a no: %+v", w.given())
 		}
-		w.say(person, "clear; "+w.tmt+" workspace restore")
+		w.afresh(person, w.tmt+" workspace restore")
 		w.shows(person, "Which one?")
 		w.say(person, "")
 		w.shows(person, "The others start anyway. [y/n]")

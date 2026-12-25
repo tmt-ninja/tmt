@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -32,7 +33,7 @@ func (c command) ownerStream(ctx context.Context) error {
 
 func (c command) prompt(s *control.Conversation, prompt string) (string, bool, error) {
 	if !c.json {
-		if _, err := fmt.Fprint(c.stderr, prompt); err != nil {
+		if err := process.WriteQuestion(os.Stdin, c.stderr, prompt); err != nil {
 			return "", false, err
 		}
 	}

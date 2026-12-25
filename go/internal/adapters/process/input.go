@@ -108,8 +108,7 @@ func readInputStdin(file *os.File, maximum int, timeout time.Duration, now func(
 	return data, nil
 }
 
-// DropTerminalInput discards what was typed on terminal and not read, so that it
-// does not answer the question that comes next.
-func DropTerminalInput(terminal *os.File) error {
-	return sys.DropTerminalInput(terminal)
+// WriteQuestion shows a question that takes only an answer typed after it.
+func WriteQuestion(input io.Reader, out io.Writer, question string) error {
+	return sys.WriteQuestion(input, out, question)
 }

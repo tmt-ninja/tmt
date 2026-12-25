@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // Consent to a planned change (consent.rs): --yes, a person to ask, or neither.
@@ -41,7 +42,9 @@ func (a asker) ask(consent Consent, plan, question string) *SquadError {
 	case ConsentUnavailable:
 		return hintedError("SQUAD_CONSENT_REQUIRED", "Nothing was changed.", " ", "Nobody can answer the question here. Look at the plan with --print, then run it again with --yes.")
 	}
-	io.WriteString(a.stderr, plan+"\n"+question+" [y/N] ")
+	if err := sys.WriteQuestion(a.stdin, a.stderr, plan+"\n"+question+" [y/N] "); err != nil {
+		return newError("SQUAD_CONSENT_REQUIRED", "Nothing was changed: the question could not be shown. Run it again, or add --yes.")
+	}
 	answer, err := bufio.NewReader(a.stdin).ReadString('\n')
 	if err != nil && err != io.EOF {
 		return newError("SQUAD_CONSENT_REQUIRED", "Nothing was changed: no answer came. Run it again and answer, or add --yes.")

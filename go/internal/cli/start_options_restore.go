@@ -110,14 +110,7 @@ func (app application) openStart(ctx context.Context, root home.Root, store port
 
 // askMissingForAll shows the members that would miss the same in one line.
 func (app application) askMissingForAll(starts []openStart, stderr io.Writer) bool {
-	diagnostic, ok := stderr.(*os.File)
-	if app.stdin == nil || !ok || clistyle.DetectInteraction(false, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
-		return false
-	}
-	if _, err := io.WriteString(stderr, missingForAllText(starts)); err != nil {
-		return false
-	}
-	if askYesOrNo(app.stdin, stderr, fmt.Sprintf("Start %s like this? The others start anyway.", counted(len(starts), "member", "members"))) {
+	if app.askAboutStart(missingForAllText(starts), fmt.Sprintf("Start %s like this? The others start anyway.", counted(len(starts), "member", "members")), stderr) {
 		return true
 	}
 	if app.declined != nil {

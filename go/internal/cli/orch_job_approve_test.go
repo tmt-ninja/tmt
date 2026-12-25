@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/check"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -72,17 +73,32 @@ func (w *checkWorld) json(status int, args ...string) map[string]any {
 	return view
 }
 
-// terminal runs a command as a person would, with typed input, and returns
-// what the terminal showed.
+// terminal runs a command as a person would, types the answer to its question,
+// and returns what the terminal showed.
 func (w *checkWorld) terminal(status int, typed string, args ...string) string {
 	w.Helper()
 	from := len(w.display.String())
-	if _, err := io.WriteString(w.input, typed); err != nil {
-		w.Fatal(err)
-	}
 	app := w.app
 	app.stdin = w.tty
+	// A question takes only an answer that is typed after it.
+	ended, answered := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for !strings.HasSuffix(w.display.String()[from:], " and press Enter: ") {
+			select {
+			case <-ended:
+				answered <- nil
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		_, err := io.WriteString(w.input, typed)
+		answered <- err
+	}()
 	code := app.run(w.Context(), args, w.tty, w.tty)
+	close(ended)
+	if err := <-answered; err != nil {
+		w.Fatal(err)
+	}
 	// A marker behind the output shows that all of it has arrived.
 	w.marks++
 	mark := fmt.Sprintf("[end %d]", w.marks)

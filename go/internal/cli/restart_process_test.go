@@ -300,6 +300,13 @@ func (w *restartWorld) say(pane, text string) {
 	w.server.Run("send-keys", "-t", pane, "Enter")
 }
 
+// afresh types a command onto an empty screen, so that nothing from before is
+// taken for its answer. The shell's own clear comes only when it gets to run.
+func (w *restartWorld) afresh(pane, command string) {
+	w.server.Run("send-keys", "-R", "-t", pane)
+	w.say(pane, "clear; "+command)
+}
+
 // settled waits for the member's operation to reach one of the states.
 func (w *restartWorld) settled(name string, states ...string) listedMember {
 	w.t.Helper()

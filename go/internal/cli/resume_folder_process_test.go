@@ -79,7 +79,7 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 		w.quit("worker", first)
 		w.backAtShell(first)
 		second := w.terminal()
-		w.say(second, "clear; "+w.tmt+" resume worker")
+		w.afresh(second, w.tmt+" resume worker")
 		w.idle("worker", "claude", second)
 		w.startedIn(2, home)
 		w.gave(2, "claude", "--add-dir", "../shared")
@@ -122,7 +122,7 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 			t.Errorf("restart: %s", answer)
 		}
 		second := w.terminal()
-		w.say(second, "clear; "+w.tmt+" resume --move worker; echo status $?")
+		w.afresh(second, w.tmt+" resume --move worker; echo status $?")
 		w.shows(second, "status 1")
 		if screen := w.clearly(second); !strings.Contains(screen, "nothing was stopped") || !strings.Contains(screen, "is missing or cannot be entered") {
 			t.Errorf("move:\n%s", w.screen(second))
@@ -133,7 +133,7 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 		if err := os.Rename(home+"-away", home); err != nil {
 			t.Fatal(err)
 		}
-		w.say(second, "clear; "+w.tmt+" resume --move worker")
+		w.afresh(second, w.tmt+" resume --move worker")
 		w.idle("worker", "claude", second)
 		w.startedIn(2, home)
 	})
@@ -182,7 +182,7 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 			t.Fatal(err)
 		}
 		second := w.terminal()
-		w.say(second, "clear; "+w.tmt+" resume worker; echo status $?")
+		w.afresh(second, w.tmt+" resume worker; echo status $?")
 		w.shows(second, "status 1")
 		if screen := w.clearly(second); !strings.Contains(screen, "only from the folder it began in") {
 			t.Fatalf("the cause is not named:\n%s", w.screen(second))

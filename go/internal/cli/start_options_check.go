@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -463,21 +464,27 @@ func (r recordedStart) agree(ctx context.Context, tx ports.StoreTx, driver core.
 }
 
 func (app application) askMissingOptions(name string, missing missingOptions, stderr io.Writer) bool {
+	return app.askAboutStart(fmt.Sprintf("%s: %s\n", name, missing.shown()), "Start it like this?", stderr)
+}
+
+// askAboutStart shows a person at this terminal what a start would miss, and
+// asks. Without a terminal the answer is no.
+func (app application) askAboutStart(shown, question string, stderr io.Writer) bool {
 	diagnostic, ok := stderr.(*os.File)
 	if app.stdin == nil || !ok || clistyle.DetectInteraction(false, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
 		return false
 	}
-	if _, err := fmt.Fprintf(stderr, "%s: %s\n", name, missing.shown()); err != nil {
+	if _, err := io.WriteString(stderr, shown); err != nil {
 		return false
 	}
-	return askYesOrNo(app.stdin, stderr, "Start it like this?")
+	return askYesOrNo(app.stdin, stderr, question)
 }
 
 // askYesOrNo asks until a person types one of both, as an Enter pressed in a
 // hurry is no answer. An input that ends is a no.
 func askYesOrNo(input io.Reader, out io.Writer, question string) bool {
 	for {
-		if _, err := fmt.Fprint(out, question+" [y/n] "); err != nil {
+		if err := process.WriteQuestion(input, out, question+" [y/n] "); err != nil {
 			return false
 		}
 		answer, enter, err := readAnswerLine(input)

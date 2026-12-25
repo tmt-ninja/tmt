@@ -45,7 +45,7 @@ func (w *restartWorld) backAtShell(pane string) {
 // losesTo resumes worker in pane with these options, which must refuse and name the way to winner.
 func (w *restartWorld) losesTo(pane, winner, text string, starts int, options string) {
 	w.t.Helper()
-	w.say(pane, "clear; "+w.tmt+" resume worker"+options+"; echo status $?")
+	w.afresh(pane, w.tmt+" resume worker"+options+"; echo status $?")
 	var screen string
 	w.until("answered in "+pane, func() bool {
 		screen = w.screen(pane)
@@ -84,7 +84,7 @@ func raceBesideTheOldPane(options string) func(*testing.T, *restartWorld) {
 			t.Fatal(err)
 		}
 		// The one that lost left nothing behind: the member resumes in that pane.
-		w.say(second, "clear; "+w.tmt+" resume worker")
+		w.afresh(second, w.tmt+" resume worker")
 		w.runsIn("worker", second, 2)
 	}
 }
@@ -126,7 +126,7 @@ func raceNeverStops(t *testing.T, w *restartWorld) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	w.say(first, "clear; "+w.tmt+" resume worker")
+	w.afresh(first, w.tmt+" resume worker")
 	w.runsIn("worker", first, 2)
 	agent := w.agentOf(first)
 

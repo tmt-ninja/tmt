@@ -126,11 +126,11 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		w.quit("worker", first)
 		w.backAtShell(first)
 		// Some systems open each pane with a shell in a shell.
-		w.say(first, "clear; /bin/sh -c 'echo nested; exec /bin/sh'")
+		w.afresh(first, "/bin/sh -c 'echo nested; exec /bin/sh'")
 		w.shows(first, "nested\n")
 		forget(t, w)
 		second := w.terminal()
-		w.say(second, "clear; "+w.tmt+" resume -- worker; echo status $?")
+		w.afresh(second, w.tmt+" resume -- worker; echo status $?")
 		w.until("answered", func() bool { return len(w.starts()) > 1 || endStatus.MatchString(w.screen(second)) })
 		if screen := w.screen(second); endStatus.MatchString(screen) {
 			t.Fatalf("the member did not start:\n%s", screen)
@@ -146,21 +146,21 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		forget(t, w)
 		w.say(first, "sleep 300 &")
 		second := w.terminal()
-		w.say(second, "clear; "+w.tmt+" resume worker; echo status $?")
+		w.afresh(second, w.tmt+" resume worker; echo status $?")
 		w.until("answered", func() bool { return endStatus.MatchString(w.screen(second)) })
 		screen := w.screen(second)
 		w.say(first, "kill %1")
 		if !strings.Contains(screen, "status 1") || !strings.Contains(screen, "sleep (process ") || len(w.starts()) != 1 {
 			t.Fatalf("not refused with the program that runs there:\n%s", screen)
 		}
-		w.say(second, "clear; "+w.tmt+" resume worker")
+		w.afresh(second, w.tmt+" resume worker")
 		w.runsIn("worker", second, 2)
 	})
 	run("not beside an agent that was not recorded", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
 		forget(t, w)
 		second := w.terminal()
-		w.say(second, "clear; "+w.tmt+" resume worker; echo status $?")
+		w.afresh(second, w.tmt+" resume worker; echo status $?")
 		w.until("answered", func() bool { return endStatus.MatchString(w.screen(second)) })
 		if screen := w.screen(second); strings.Contains(screen, "status 0") || !strings.Contains(screen, "No new agent was launched") {
 			t.Errorf("not refused:\n%s", screen)
@@ -210,7 +210,7 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		here := w.terminal()
 		w.server.Run("select-window", "-t", here)
 		refused := func(text string) {
-			w.say(here, "clear; "+w.tmt+" resume worker; echo status $?")
+			w.afresh(here, w.tmt+" resume worker; echo status $?")
 			w.shows(here, text)
 			w.shows(here, "status 5")
 			w.say(here, w.tmt+" "+w.named(w.screen(here)))
@@ -256,7 +256,7 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		w.quit("worker", first)
 		// A failed start marks the conversation. The member stays in this open pane.
 		w.mode("claude-die", true)
-		w.say(first, "clear; "+w.tmt+" resume worker; echo status $?")
+		w.afresh(first, w.tmt+" resume worker; echo status $?")
 		w.shows(first, "status 1")
 		w.mode("claude-die", false)
 		transcript := filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")
@@ -264,7 +264,7 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 			t.Fatal(err)
 		}
 		second := w.terminal()
-		w.say(second, "clear; "+w.tmt+" resume worker; echo status $?")
+		w.afresh(second, w.tmt+" resume worker; echo status $?")
 		w.shows(second, "claude no longer has its conversation "+session)
 		w.shows(second, "To start a new conversation from its notes")
 		w.shows(second, "status 1")

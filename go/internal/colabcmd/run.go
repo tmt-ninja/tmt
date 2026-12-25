@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"io"
 	"io/fs"
@@ -67,7 +68,7 @@ func terminalAsk(json bool, stdin io.Reader, stderr io.Writer) func(string) (boo
 		return nil
 	}
 	return func(question string) (bool, error) {
-		if _, err := io.WriteString(errs, question); err != nil {
+		if err := process.WriteQuestion(in, errs, question); err != nil {
 			return false, err
 		}
 		line, err := bufio.NewReader(io.LimitReader(in, 64)).ReadString('\n')
