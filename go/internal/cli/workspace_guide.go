@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -138,7 +139,9 @@ func (g guide) line() (string, error) {
 // choose returns the index of the picked row; Enter takes the marked one.
 func (g guide) choose(question string, count, marked int) (int, error) {
 	for {
-		fmt.Fprintf(g.out, "%s [%d, Enter = %d, q = stop] ", question, count, marked+1)
+		if err := process.WriteQuestion(g.in, g.out, fmt.Sprintf("%s [%d, Enter = %d, q = stop] ", question, count, marked+1)); err != nil {
+			return 0, err
+		}
 		answer, err := g.line()
 		if err != nil {
 			return 0, err
@@ -153,6 +156,26 @@ func (g guide) choose(question string, count, marked int) (int, error) {
 			return picked - 1, nil
 		}
 		fmt.Fprintf(g.out, "Type a number from 1 to %d, Enter, or q.\n", count)
+	}
+}
+
+// confirm asks whether to go on; Enter does.
+func (g guide) confirm(question string) error {
+	for {
+		if err := process.WriteQuestion(g.in, g.out, question+" [Enter = yes, q = stop] "); err != nil {
+			return err
+		}
+		answer, err := g.line()
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(answer) {
+		case "", "y", "yes":
+			return nil
+		case "q", "quit", "n", "no":
+			return errGuideStopped
+		}
+		question = "Press Enter to go on, or type q."
 	}
 }
 

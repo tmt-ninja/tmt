@@ -887,6 +887,9 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 		}
 		fmt.Fprintln(out)
 		notes := append([]string{part.indexText(), part.unreadableText(), part.damagedText()}, plan.Waiting...)
+		if part.keepsPanes() && plan.Resume != 0 {
+			notes = append(notes, oldPanesText(part.source.Host))
+		}
 		var unnamed []string
 		for _, member := range part.members {
 			if member.Ended {
@@ -961,10 +964,7 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 		}
 		if !another {
 			fmt.Fprintln(stderr)
-			// The person saw what each part holds, and chose.
-			for i := range found.parts {
-				found.parts[i].source.Document.RequiresConfirmation = false
-			}
+			found.seen()
 			return app.restoreEverybody(ctx, root, inv, found, target,
 				restoreProgress(stderr), stderr)
 		}
@@ -977,11 +977,27 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 	}
 }
 
+// keepsPanes says that the host of this part still has its panes after a restart.
+func (p restorePart) keepsPanes() bool {
+	return p.source.Host != "tmux" && p.source.Host != "pty"
+}
+
+// seen says that the person saw what each part holds, and chose.
+func (e everybody) seen() {
+	for i := range e.parts {
+		e.parts[i].source.Document.RequiresConfirmation = false
+	}
+}
+
 // place asks the one question: where to open. No target means that everybody
 // goes back to where they were.
 func (g guide) place(found everybody, hosts []templateHost, caller string, pick bool) (target *templateHost, another bool, _ error) {
 	fmt.Fprintln(g.out, "\nOpen:")
-	fmt.Fprintln(g.out, "  1  everybody, each where they were")
+	tabs := ""
+	if at := slices.IndexFunc(found.parts, restorePart.keepsPanes); at >= 0 {
+		tabs = "  (in " + found.parts[at].source.Host + " in new tabs)"
+	}
+	fmt.Fprintln(g.out, "  1  everybody, each where they were"+tabs)
 	for i, host := range hosts {
 		note := ""
 		if host.name == caller {

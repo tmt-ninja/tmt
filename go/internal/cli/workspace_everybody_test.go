@@ -195,3 +195,20 @@ func TestARestoreIntoAHostNamesItInEveryCommand(t *testing.T) {
 		t.Errorf("the consent for the smaller workspace names another host: %+v", report)
 	}
 }
+
+func TestARestoreInRexSaysWhatBecomesOfTheOldPanes(t *testing.T) {
+	const old = "In rex members open in new tabs. The old panes stay as they are; close one when nothing in it is needed."
+	for _, from := range []string{"rex", "tmux"} {
+		report := workspaceOpenReport{Host: "rex", From: openSource{Host: from}, Panes: []workspace.OpenedPane{{Name: "a", Status: "started"}}}
+		var text strings.Builder
+		if err := report.Human(&text); err != nil || strings.Contains(text.String(), old) != (from == "rex") {
+			t.Errorf("from %s (%v): %s", from, err, text.String())
+		}
+		text.Reset()
+		found := everybody{parts: []restorePart{{source: savedPlaces(from, "/socket", "pty", "a")}}}
+		ask := guide{in: strings.NewReader("\n"), out: &text}
+		if _, _, err := ask.place(found, nil, "", false); err != nil || strings.Contains(text.String(), "each where they were  (in rex in new tabs)") != (from == "rex") {
+			t.Errorf("question for %s (%v): %s", from, err, text.String())
+		}
+	}
+}

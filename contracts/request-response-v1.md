@@ -556,8 +556,6 @@ nothing is typed either (`DELIVERY_PREPARATION_FAILED`).
 - **What a person means.** Passthrough text goes into a shell only in a pane without a member, or
   in a member started as a plain program.
 - **The gap.** Between the look and the input the agent can still end. That is one call to the host.
-- **A restore** types its own start command into a shell on purpose, and only into
-  [a member's own pane](workspace-v1.md#a-members-own-pane) with a proven unused shell.
 - **Binding a shell** stays allowed, as many start the agent afterwards. `tmt this` and `tmt add`
   then say that messages wait until an agent runs.
 

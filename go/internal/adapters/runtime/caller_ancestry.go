@@ -123,29 +123,6 @@ func (o Observer) HasChildren(ctx context.Context, pid int) (bool, error) {
 	return false, nil
 }
 
-// LoginShell is the one program that pid started, if pid is login(1): a
-// terminal can start the shell of a pane through it. It answers 0 for any other
-// program, as a shell inside a shell is one that somebody opened.
-func (o Observer) LoginShell(ctx context.Context, pid int) (int, error) {
-	table, err := o.readCallerPSTable(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if table.rows[pid].command != "login" {
-		return 0, nil
-	}
-	shell := 0
-	for child, row := range table.rows {
-		if row.parent == pid {
-			if shell != 0 {
-				return 0, nil
-			}
-			shell = child
-		}
-	}
-	return shell, nil
-}
-
 // OtherInTerminal names a process, with its command, that runs in the terminal
 // of pid or below pid and is not harmless; pid itself counts too. It answers ""
 // when there is none. An agent whose launcher was killed keeps the terminal, but

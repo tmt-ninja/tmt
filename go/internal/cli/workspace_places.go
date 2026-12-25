@@ -83,16 +83,11 @@ func (e *everybody) takeBack(ctx context.Context, target templateHost) {
 
 // hasPlaces says that the saved panes can take members back. In tmux that is so
 // where the snapshot opens as a whole: on a server where it is open already,
-// those panes are in use or gone. Another host keeps its panes over a restart,
-// and each one is looked at before a member starts in it.
+// those panes are in use or gone. Every other host opens tabs.
 func (h templateHost) hasPlaces(ctx context.Context, saved workspace.Source) bool {
-	server := saved.Document.Snapshot.Server
-	if h.name != "tmux" {
-		return h.SameServer(ctx, server)
-	}
-	if saved.Socket != h.socket {
+	if h.name != "tmux" || saved.Socket != h.socket {
 		return false
 	}
 	live, err := h.liveTmux(ctx)
-	return err == nil && !live.Restored() && live.Process() != server.Process
+	return err == nil && !live.Restored() && live.Process() != saved.Document.Snapshot.Server.Process
 }

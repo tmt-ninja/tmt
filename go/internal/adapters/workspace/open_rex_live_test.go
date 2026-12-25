@@ -230,7 +230,7 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 		})
 
 		// A restart ends every agent and keeps every pane. One plain restore
-		// brings all of them back, each where it was.
+		// brings all of them back in new tabs, and types into no old pane.
 		places := memberPlaces(t, r.restoreWorld)
 		r.stop()
 		r.start()
@@ -242,8 +242,8 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 		for _, pane := range back.Panes {
 			if pane.Status == "started" {
 				started++
-				if pane.Message != "resumed in its own pane" {
-					t.Errorf("%s: %s", pane.Name, pane.Message)
+				if was := places[pane.Name]; was == pane.Native {
+					t.Errorf("%s started in its old pane %s", pane.Name, was)
 				}
 			} else if pane.Status == "failed" && !t.Failed() {
 				t.Errorf("%s's pane:\n%s", pane.Name, r.client("capture", "-b", rexBlock(pane.Native), "--trim"))
@@ -252,8 +252,10 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 		if res.ExitCode != 0 || back.From.Host != "rex" || started != scaleMembers+1 {
 			t.Fatalf("restore after a restart: exit %d, %d started: %s%s", res.ExitCode, started, res.Stdout, res.Stderr)
 		}
-		if got := memberPlaces(t, r.restoreWorld); !maps.Equal(got, places) {
-			t.Fatalf("members are in %v, and were in %v", got, places)
+		for name, was := range places {
+			if screen := r.client("capture", "-b", rexBlock(was), "--trim"); strings.Contains(string(screen), "resume") {
+				t.Errorf("text went into the old pane of %s:\n%s", name, screen)
+			}
 		}
 
 		out := r.client("ls", "--json")
@@ -295,7 +297,7 @@ func TestWorkspaceOpensInRexAfterACrashBesideWhatIsInUse(t *testing.T) {
 		}
 		defer func() { _ = survivor.Kill() }()
 		r.start()
-		time.Sleep(6 * time.Second) // What a shell reads in its first four seconds counts as its own.
+		// At once: right after a restart nothing shows that a person typed.
 		for _, name := range typed {
 			r.client("send", "-b", rexBlock(places[name]), "half a line")
 		}
@@ -315,8 +317,8 @@ func TestWorkspaceOpensInRexAfterACrashBesideWhatIsInUse(t *testing.T) {
 				if !strings.Contains(shown, strconv.Itoa(pid)) {
 					t.Errorf("%s: the answer does not name process %d", pane.Name, pid)
 				}
-			case slices.Contains(typed, pane.Name) == (pane.Native == places[pane.Name]):
-				t.Errorf("%s, typed %v: %s, was in %s and is in %s", pane.Name, typed, pane.Message, places[pane.Name], pane.Native)
+			case pane.Native == places[pane.Name]:
+				t.Errorf("%s started in its old pane %s: %s", pane.Name, pane.Native, pane.Message)
 			}
 		}
 		if alive != 1 || res.ExitCode != 1 {
@@ -329,57 +331,6 @@ func TestWorkspaceOpensInRexAfterACrashBesideWhatIsInUse(t *testing.T) {
 			if screen := r.client("capture", "-b", rexBlock(places[name]), "--trim"); !strings.Contains(string(screen), "half a line") || strings.Contains(string(screen), "resume") {
 				t.Errorf("the block with typed text changed:\n%s", screen)
 			}
-		}
-	})
-}
-
-// Start files take as long as they like, and some ask the terminal a question.
-func TestWorkspaceOpensInRexInShellsWithSlowStartFiles(t *testing.T) {
-	withRexTeam(t, func(t *testing.T, r rexTeam) {
-		r.open("first", "started", "opened")
-		places := memberPlaces(t, r.restoreWorld)
-		r.stop()
-		userHome := filepath.Join(r.root, "home")
-		script := `if [[ -o interactive ]]; then
-  n=$(( 16#${REX_BLOCK[-2,-1]} )); d=(2 3 3 6); d=$d[$(( n % 4 + 1 ))]; ask=$(( n / 4 % 2 ))
-  typeset -F 2 SECONDS; sleep $d; asked=$SECONDS
-  if (( ask )); then printf '\e[6n'; IFS= read -rs -t 2 -d R answer; fi
-  print -r -- "$REX_BLOCK $d $ask $asked $SECONDS ${#answer}" >> "$HOME/started-shells"
-fi
-`
-		if err := os.WriteFile(filepath.Join(userHome, ".zshrc"), []byte(script), 0600); err != nil {
-			t.Fatal(err)
-		}
-		r.start()
-		var back openedTeam
-		began := time.Now()
-		res := r.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &back, "workspace", "restore")
-		t.Logf("the restore took %s, exit %d", time.Since(began).Round(time.Millisecond), res.ExitCode)
-		raw, err := os.ReadFile(filepath.Join(userHome, "started-shells"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		kinds := map[string]string{}
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			block, kind, _ := strings.Cut(line, " ")
-			kinds[block] = kind
-		}
-		seen := 0
-		for _, pane := range back.Panes {
-			was := places[pane.Name]
-			if was == "" {
-				continue
-			}
-			seen++
-			// Nobody can tell the first read of a slower shell from a person's text.
-			kind := kinds[rexBlock(was)]
-			t.Logf("start files %q: own pane %t", kind, was == pane.Native)
-			if own := kind[0] != '6'; pane.Status != "started" || (was == pane.Native) != own {
-				t.Errorf("seconds and question %q: own pane %t, %s, %s", kind, was == pane.Native, pane.Status, pane.Message)
-			}
-		}
-		if seen != scaleMembers || res.ExitCode != 0 {
-			t.Fatalf("exit %d, %d members: %s", res.ExitCode, seen, res.Stdout)
 		}
 	})
 }

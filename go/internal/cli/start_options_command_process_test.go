@@ -62,6 +62,18 @@ func (w *restartWorld) gaveNone(starts int, options ...string) {
 	}
 }
 
+// saveTeam waits for a save that TMT makes by itself at the same time.
+func (w *restartWorld) saveTeam() {
+	w.t.Helper()
+	w.until("the workspace is saved", func() bool {
+		status, said := w.detached("workspace", "save", "team", "--socket", w.server.Socket)
+		if status != 0 && !strings.Contains(said, "publication is busy") {
+			w.t.Fatalf("save = %d: %s", status, said)
+		}
+		return status == 0
+	})
+}
+
 // begin types a run in a new shell and waits for the agent.
 func (w *restartWorld) begin(name, tool, words string) string {
 	w.t.Helper()
@@ -412,6 +424,35 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		w.idle("worker", "claude", pane)
 		w.gaveNone(3, "--permission-mode", "--add-dir")
 	})
+	// A person sees every saved server before one of them opens in the named host.
+	run("a restore into a named host shows the list and asks", func(t *testing.T, w *restartWorld) {
+		pane := w.begin("worker", "claude", "")
+		w.saveTeam()
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		other := filepath.Join(w.dir, "other.sock")
+		savedTeam(t, w.root, other, uint64(wallClock{}.NowMs())-60_000, "elsewhere")
+		person := w.terminal()
+		command := w.tmt + " workspace restore --host pty"
+		for _, answer := range []string{"q", ""} {
+			w.afresh(person, command)
+			w.shows(person, "[Enter = yes, q = stop]")
+			if screen := w.screen(person); !strings.Contains(screen, w.server.Socket) || !strings.Contains(screen, other) || len(w.given()) != 1 {
+				t.Fatalf("before the answer %q:\n%s\n%+v", answer, screen, w.given())
+			}
+			w.say(person, answer)
+			if answer == "q" {
+				w.shows(person, "error: Nothing was restored")
+				w.backAtShell(person)
+				if len(w.given()) != 1 || w.member("worker").RunningDriver != "" {
+					t.Fatalf("started after q: %+v", w.given())
+				}
+			}
+		}
+		w.until("the worker runs", func() bool { return w.member("worker").RunningDriver == "claude" })
+		w.gave(2, "claude")
+		w.shows(person, "elsewhere")
+	})
 	run("a restore asks once for all", func(t *testing.T, w *restartWorld) {
 		var panes []string
 		for i, words := range []string{"--permission-mode plan", "--append-system-prompt one", "--append-system-prompt two"} {
@@ -425,7 +466,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 			w.idle(name, "claude", pane)
 			panes = append(panes, pane)
 		}
-		w.run(0, "workspace", "save", "team", "--socket", w.server.Socket)
+		w.saveTeam()
 		for i, name := range []string{"first", "second", "third"} {
 			w.quit(name, panes[i])
 			w.backAtShell(panes[i])

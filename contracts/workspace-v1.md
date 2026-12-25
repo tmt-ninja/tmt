@@ -278,28 +278,11 @@ document, generations, protection, owed members and names. Another host has noth
   stay [owed](#owed-members), so a save made while they are still closed loses nobody.
 - **Another `serverId`** on the same socket is another server. Its panes are not those of the snapshot; the members stay owed.
 
-### A member's own pane
+### Panes that outlive a restart
 
-Rex gives a pane the same ID after a restart, with a new shell in it. A restore into the server that saved the snapshot starts
-a member in that pane, when all of this holds right before the text goes in:
-
-1. The snapshot names the pane for this member.
-2. The member's last binding names the same pane of the same server run as the snapshot, or it is on another host. So a member
-   who was brought back in tmux or on the built-in host returns to the old pane. A member who has another pane or server of this host does not.
-3. No other member's binding names it.
-4. The member runs nowhere.
-5. A plain shell is in front and shows its prompt, and nobody has typed since it began.
-
-Whatever is not proved counts as not true, and the member then starts in a new tab; the result says which of the two it was.
-Nothing is typed into a pane in doubt. That this very shell is still in front is checked again directly before the text and before its Enter. Plain panes that are there already are not opened a second time.
-
-A shell shows its prompt once the terminal reads single keys; while its start files run, it does not. Right after a
-restart the restore therefore waits once until the shells are 4 seconds old. "Nobody has typed" is read from the access time of the terminal. A shell reads its terminal by itself
-when it first shows its prompt, and that looks the same as text of a person. So input in its first 4 seconds is not seen, and a
-shell whose start files take longer counts as used: its member starts in a new tab. Linux moves the access time at most every 8 seconds, so there up to 12 seconds can stay unseen.
-
-Rex starts the shell of a pane that a person opened through `login` on macOS. The shell is then the one program below `login`.
-A shell inside another shell does not count: somebody started it.
+Rex gives a pane the same ID after a restart, with a new shell in it. A restore types no text and sends no key into a pane that was
+there before: a person may have typed in it, and neither Rex nor the system can prove that nobody did. So every member starts in a new
+tab, and the old pane stays as it is; the list before the question and the result say so. Plain panes that are there already are not opened a second time.
 
 A binding of an earlier server run does not hold its pane once the recorded server, shell, agent and launcher have provably ended,
 each by process number and start time. One that cannot be read counts as running, and the start is refused with `NAME_ALREADY_ACTIVE`.
@@ -410,7 +393,8 @@ reason, and 130 when a person stopped it.
 **where** to open, never whose members. Without a snapshot it opens the members of every host in the named one: the same
 set, the same one start for each member, the same document, list of who is missing and exit status as a
 [restore without options](#a-restore-without-options). A snapshot that the named host saved itself does not
-take the place of the others. `--socket` narrows the set to the members of one saved server. A member that ran in a
+take the place of the others. At a terminal the same list is shown first, and one question asks whether to open these members in the
+named host: Enter opens them, `q` or the end of input opens nothing and returns `WORKSPACE_RESTORE_DECLINED`. `--socket` narrows the set to the members of one saved server. A member that ran in a
 host whose members TMT does not save is in no snapshot, so it is named with its command and not started.
 
 A named snapshot, or `--expect`, opens that snapshot only, whichever host saved it. The documents do not change and nothing is
@@ -424,8 +408,8 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
 
 - **One tab for each pane.** The caller's side of the launch template opens every saved pane in a session
   of the saved name, in the saved order and folder. Splits, sizes and window names are not
-  recreated; saved rectangles and layouts are never read, so bad ones cannot fail the open. In the server that saved the snapshot
-  a member goes back to [its own pane](#a-members-own-pane).
+  recreated; saved rectangles and layouts are never read, so bad ones cannot fail the open. Nothing is typed
+  into [a pane that is there already](#panes-that-outlive-a-restart).
 - **Members** start through ordinary `tmt resume` in their new pane, and TMT commands with their
   recorded arguments. The folder, name and conversation rules are those of a full restore.
 - **A member that runs anywhere stays there** and is `skipped`. The open never stops or moves one.
@@ -437,7 +421,7 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
 - <a id="members-who-moved"></a>**No pane is opened empty or twice.** The saved pane of a member who opens elsewhere, or was taken out, gets no tab. When
   everybody opens in tmux, a member of another host goes back to the pane that the snapshot of that tmux server still has for them,
   in its split, with the conversation and folder saved last. This needs a server that is not the saved one and on which nothing
-  was restored yet; otherwise the member gets a tab. In Rex each member returns to [their own pane](#a-members-own-pane) under the conditions there. A plain pane that several snapshots hold opens once: a capture records the
+  was restored yet; otherwise the member gets a tab. A plain pane that several snapshots hold opens once: a capture records the
   saved pane that a tab was opened for (`standsFor`), from the record of the opened panes above.
 - **On the built-in host** only members start, one at a time, as in its own restore; `notOpened`
   counts the plain shells and commands left out.

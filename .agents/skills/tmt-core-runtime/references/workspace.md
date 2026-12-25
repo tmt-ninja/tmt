@@ -22,8 +22,7 @@ server, pane PID and recorded native pane incarnation must agree before an ident
 One whose marker is missing or from another TMT store is annotated as `unverified`. Mismatch never retires or repairs durable state.
 A [host with a driver](../../../../contracts/workspace-v1.md#hosts-with-a-driver) is captured through its `layout` operation:
 `capture_driver.go` turns the answer into the same document, and `store_key.go` names its store (`ServerAddress`) and lists the saved servers. A host without the operation is skipped.
-A member's return into [its own pane](../../../../contracts/workspace-v1.md#a-members-own-pane) is decided by `Source.ownPane` (records and
-processes) and `RunInUnusedShell` in the host adapter, which reads the terminal through `sys.TerminalUnused` right before it sends the text.
+A restore never types into [a pane that is there already](../../../../contracts/workspace-v1.md#panes-that-outlive-a-restart); a member gets a new tab.
 
 The built-in host has its own store ([contract](../../../../contracts/workspace-v1.md#built-in-host-snapshots)).
 The workspace adapter picks the directory and applies each document kind's

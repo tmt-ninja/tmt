@@ -121,8 +121,7 @@ func (h templateHost) Open(ctx context.Context, session, directory, command stri
 	return pane, nil
 }
 
-// SameServer and StartAt use the host's own server, so a snapshot of another one
-// opens in new tabs.
+// SameServer uses the host's own server.
 func (h templateHost) SameServer(ctx context.Context, saved workspace.SnapshotServer) bool {
 	if h.name == "tmux" || h.name == "pty" || saved.ID == nil {
 		return false
@@ -137,15 +136,6 @@ func (h templateHost) SameServer(ctx context.Context, saved workspace.SnapshotSe
 	}
 	found, err := reader.Read(ctx, saved.Socket)
 	return err == nil && found != nil && found.ID != nil && *found.ID == *saved.ID
-}
-
-func (h templateHost) StartAt(ctx context.Context, saved workspace.SnapshotServer, pane, command string, ready func(context.Context) bool) (bool, error) {
-	reader, err := host.OpenExternalLayout(ctx, h.root, process.Runner{}, h.name)
-	if err != nil {
-		return false, err
-	}
-	outcome, err := reader.RunInUnusedShell(ctx, saved.Socket, *saved.ID, pane, command, ready)
-	return outcome != ports.DeliveryNotStarted, err
 }
 
 // restoreHosts are the hosts a snapshot can open in on this machine, in the
@@ -359,17 +349,18 @@ func (r workspaceOpenReport) ExitStatus() int {
 	return 0
 }
 
+// oldPanesText is for a host that keeps its panes over a restart.
+func oldPanesText(host string) string {
+	return "In " + host + " members open in new tabs. The old panes stay as they are; close one when nothing in it is needed."
+}
+
 func (r workspaceOpenReport) Human(w io.Writer) error {
 	var text strings.Builder
 	counts := make(map[string]int)
 	for _, pane := range r.Panes {
 		counts[pane.Status]++
 	}
-	how := "one tab for each saved pane"
-	if r.Host == r.From.Host {
-		how = "each member in its own pane if that is unused, else in a new tab"
-	}
-	fmt.Fprintf(&text, "Workspace opened in %s, %s: %d resumed", r.Host, how, counts["started"])
+	fmt.Fprintf(&text, "Workspace opened in %s, one tab for each saved pane: %d resumed", r.Host, counts["started"])
 	for _, count := range []struct{ status, text string }{
 		{"unconfirmed", "still starting"}, {"relaunched", "TMT commands started"}, {"opened", "plain shells"},
 		{"skipped", "skipped"}, {"needs_you", "need you"}, {"failed", "failed"},
@@ -379,6 +370,9 @@ func (r workspaceOpenReport) Human(w io.Writer) error {
 		}
 	}
 	text.WriteString(".\n")
+	if r.Host == r.From.Host && counts["started"]+counts["unconfirmed"] != 0 {
+		fmt.Fprintf(&text, "  %s\n", oldPanesText(r.Host))
+	}
 	session := ""
 	for _, pane := range r.Panes {
 		if pane.Status == "opened" || r.named[pane.Name] || r.told && (pane.Status == "started" || pane.Status == "skipped") {
@@ -450,7 +444,7 @@ func (app application) restoreTarget(ctx context.Context, root home.Root, inv in
 // restoreEverybodyIn opens in one host what a restore without options brings
 // back, or of one saved server when the caller names its socket.
 func (app application) restoreEverybodyIn(ctx context.Context, root home.Root, inv invocation, name string, stderr io.Writer) output.Report {
-	_, interactive := app.guideFor(inv, stderr)
+	ask, interactive := app.guideFor(inv, stderr)
 	var found everybody
 	if _, one := inv.options["socket"]; one {
 		source, failure := app.restoreSource(root, inv)
@@ -478,14 +472,12 @@ func (app application) restoreEverybodyIn(ctx context.Context, root home.Root, i
 	if !interactive {
 		return app.restoreEverybody(ctx, root, inv, found, target, nil, stderr)
 	}
-	for i := range found.parts {
-		if source := &found.parts[i].source; source.Document.RequiresConfirmation {
-			if failure := app.confirmSmallerWorkspace(inv, source.Document, "", source.Socket, stderr); failure != nil {
-				return failure
-			}
-			source.Document.RequiresConfirmation = false
-		}
+	app.describe(ctx, root, stderr, &found)
+	if ask.confirm("\nOpen them in "+hostLabel(name)+"?") != nil {
+		return restoreDeclined()
 	}
+	fmt.Fprintln(stderr)
+	found.seen()
 	return app.restoreEverybody(ctx, root, inv, found, target, restoreProgress(stderr), stderr)
 }
 
