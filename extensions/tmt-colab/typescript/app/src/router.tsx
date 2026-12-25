@@ -2720,6 +2720,7 @@ function OpenPage({
     liveError || archived ? undefined : pageBinding?.ask,
     pageCreator,
     view.agentActivity,
+    pageBinding?.last,
   );
   // The recorded creator's name, else the name its agent row gives it.
   const ownerName = diagramCreator?.label ?? ownerActivity?.name;
