@@ -279,8 +279,6 @@ export const text = {
       `That paste went in as plain text in one block. This page cannot make ${blocks.toLocaleString('en')} blocks with their formats at once. ${PAGE_STORE}`,
     pasteTooMany: (blocks: number, room: number, undone: boolean) =>
       `Nothing was pasted. It makes ${blocks.toLocaleString('en')} blocks and the page has room for ${room.toLocaleString('en')}. A page holds 2,048, and what was deleted or undone counts for seven days. ${undone ? 'Redo brings back what you just undid. Else paste' : 'Paste'} a smaller part, or continue in a new page.`,
-    pasteMoved:
-      'Nothing was pasted, because you went on in another place before the page was ready. Paste it again.',
     /** A change that cannot be sent, whatever made it. */
     tooLarge: (over: TooLarge) => `This change was not made. ${tooLarge(over)}`,
     pasteTooBig: (over: TooLarge) => `Nothing was pasted. ${tooLarge(over)}`,
