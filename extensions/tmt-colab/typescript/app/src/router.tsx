@@ -129,7 +129,6 @@ import { classify } from './connection-state.js';
 import { AdmissionRefusedError } from './registration.js';
 import { addVisibilityListener, pageHidden, removeVisibilityListener } from './page-visibility.js';
 import {
-  startTransition,
   createContext,
   lazy,
   Suspense,
@@ -2176,20 +2175,14 @@ function OpenPage({
         const next = {
           ...shareView(latest.current, { ...value, ownData: value.ownData ?? false }),
         };
-        const first = firstView;
-        if (first) {
+        if (firstView) {
           firstView = false;
           replyObserver.baselineFirstView(next);
         }
         latest.current = next;
-        const show = () =>
-          setShown((previous) =>
-            previous.snapshot === snapshot ? { snapshot, view: next } : previous,
-          );
-        // Later changes of a page of blocks give way to a key, and several that wait are drawn
-        // as one (#9243). The first view is drawn in the step that opens the page.
-        if (first || next.pageType !== 'blocks') show();
-        else startTransition(show);
+        setShown((previous) =>
+          previous.snapshot === snapshot ? { snapshot, view: next } : previous,
+        );
         sourceDraft.adoptUpdate(value.source);
       },
       (error) => connectionOwner.report(error),
