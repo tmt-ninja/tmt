@@ -40,17 +40,20 @@ func readForegroundProcesses(pid int) (found []ForegroundProcess) {
 	if !ok || terminal == 0 || group <= 0 {
 		return nil
 	}
+	add := func(one int) {
+		if name, state, numbers, ok := read(one); ok && numbers[1] == group && numbers[3] == terminal && state != 'Z' && state != 'X' {
+			found = append(found, ForegroundProcess{PID: one, Parent: numbers[0], Name: name, Leader: one == group})
+		}
+	}
+	// The leader first: a short program can end while the others are looked for.
+	add(group)
 	names, err := proc.Readdirnames(-1)
 	if err != nil {
 		return nil
 	}
 	for _, entry := range names {
-		one, err := strconv.Atoi(entry)
-		if err != nil {
-			continue
-		}
-		if name, state, numbers, ok := read(one); ok && numbers[1] == group && numbers[3] == terminal && state != 'Z' && state != 'X' {
-			found = append(found, ForegroundProcess{PID: one, Parent: numbers[0], Name: name, Leader: one == group})
+		if one, err := strconv.Atoi(entry); err == nil && one != group {
+			add(one)
 		}
 	}
 	return found

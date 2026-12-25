@@ -37,7 +37,7 @@ func RefuseShell(ctx context.Context, pid uint64) error {
 				return ctx.Err()
 			}
 		}
-		if try == 3 {
+		if try == 9 {
 			return ErrFrontUnknown
 		}
 		select {
