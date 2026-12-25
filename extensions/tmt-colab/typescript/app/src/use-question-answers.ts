@@ -11,8 +11,12 @@ import { AnswerCopies } from './answer-copies.js';
 import {
   answerSendsEnded,
   holdAnswerSend,
+  noteKey,
   openHandovers,
+  readNote,
+  writeNote,
   type Handover,
+  type HandoverNote,
 } from './answer-handover.js';
 import { AnswerFiles } from './answer-files.js';
 import { text } from './strings.js';
@@ -227,22 +231,29 @@ export function useQuestionAnswers({
   /** What an explicit retry came to: adopted, not sent after all, or unknown (never sent again). */
   const settleFailure = (failure: MessageSendFailure, outcome: { adopted?: boolean }) => {
     if (outcome.adopted === false) return;
-    if (outcome.adopted === true) addAsked(askedMessageIds(failure.input), [failure.agent]);
+    if (outcome.adopted === true)
+      for (const { question, answer } of rows)
+        if (answer && askedMessageIds(failure.input).includes(answer.messageId))
+          keepNote(question.id, {
+            body: answer.body,
+            agents: (notes.get(question.id)?.agents ?? []).filter(
+              (agent) => recipientId(agent) !== recipientId(failure.recipient),
+            ),
+          });
     setFailures((previous) => {
       const others = previous.filter((item) => item !== failure);
       return outcome.adopted === true ? others : [...others, { ...failure, uncertain: true }];
     });
   };
-  /** Answers whose agents this tab asked: their records may still be on the way into its view. */
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
-  const addAsked = (messages: readonly string[], names: readonly string[]) =>
-    setAsked(
-      (previous) =>
-        new Set([
-          ...previous,
-          ...messages.flatMap((message) => names.map((name) => `${message}:${name}`)),
-        ]),
-    );
+  /** The answers whose agents are not all asked yet, as this device noted them. */
+  const [notes, setNotes] = useState<ReadonlyMap<string, HandoverNote>>(new Map());
+  const device = discussion?.deviceId;
+  const noteOf = (question: string) =>
+    noteKey(device ?? '', discussion?.scope?.pageId ?? '', question);
+  const keepNote = (question: string, note: HandoverNote) => {
+    setNotes((previous) => new Map(previous).set(question, note));
+    return writeNote(noteOf(question), note);
+  };
   /** Answers that no tab still sends, so what is open for them stays open. */
   const [ended, setEnded] = useState<ReadonlySet<string>>(new Set());
   const [sending, setSending] = useState<readonly string[]>([]);
@@ -371,15 +382,13 @@ export function useQuestionAnswers({
         : undefined;
     // The echo is an answer only once the discussion holds it; until then it is not sent (#8921).
     const unstored = echo !== undefined && (!answer || answerOf(question, answer.body) !== echo);
-    // Stored is not told: the agents that it names are asked after it (#9353).
+    // Stored is not told: its agents are asked after it (#9353).
     const open =
       answer &&
       !readOnly &&
       states?.find((state) => state.id === question.id)?.state !== 'handled' &&
       isOwnDiscussionWriter(answer.ref.writer, discussion?.deviceId)
-        ? openHandovers(answer, asks).filter(
-            ({ agent }) => !asked.has(`${answer.messageId}:${agent}`),
-          )
+        ? openHandovers(answer, notes.get(question.id), asks)
         : [];
     const reported = failed.some((failure) =>
       askedMessageIds(failure.input).includes(answer?.messageId ?? ''),
@@ -403,13 +412,32 @@ export function useQuestionAnswers({
       open: lost ? open : [],
     };
   });
+  // What an earlier page, or another tab, left on this device about the answers on show.
+  const notedKey = JSON.stringify(
+    rows.flatMap(({ question, answer }) =>
+      answer && !readOnly && isOwnDiscussionWriter(answer.ref.writer, device)
+        ? [[noteOf(question.id), question.id, answer.messageId]]
+        : [],
+    ),
+  );
+  useEffect(() => {
+    let current = true;
+    for (const [key, question] of JSON.parse(notedKey) as string[][])
+      void readNote(key).then((note) => {
+        // A Send of this page holds the newer note already.
+        if (current && note && !busy.current)
+          setNotes((previous) => new Map(previous).set(question, note));
+      });
+    return () => {
+      current = false;
+    };
+  }, [notedKey]);
   const waiting = rows.filter(
     (row) => row.unsent && row.answer && !ended.has(row.answer.messageId),
   );
   const waitingKey = JSON.stringify(
     waiting.map(({ question, answer }) => [question.id, answer!.messageId]),
   );
-  const device = discussion?.deviceId;
   useEffect(() => {
     const answers = JSON.parse(waitingKey) as [question: string, message: string][];
     if (!answers.length || device === undefined) return;
@@ -483,6 +511,14 @@ export function useQuestionAnswers({
         })),
         !!ask && decision.agents.length > 0,
       );
+      const agents = (ask ? decision.agents : []).map(({ machine, agent, agentName }) => ({
+        machine,
+        agent,
+        agentName,
+      }));
+      await Promise.all(
+        answers.map(({ question, body }) => keepNote(question.id, { body, agents })),
+      );
       const result = await sendAnswers(
         { discussion: discussion!, ask },
         {
@@ -512,11 +548,14 @@ export function useQuestionAnswers({
       });
       setFailures((previous) => [...previous, ...result.failures]);
       const recorded = result.answers.filter((outcome) => outcome.state === 'recorded');
-      if (ask)
-        addAsked(
-          recorded.map((outcome) => outcome.context!.message.id),
-          decision.agents.map((agent) => agent.agentName),
-        );
+      // An answer that was not confirmed can still arrive, and no agent was asked about it.
+      for (const { question } of recorded)
+        void keepNote(question, {
+          body: answers.find((answer) => answer.question.id === question)!.body,
+          agents: agents.filter((agent) =>
+            result.failures.some(({ recipient }) => recipientId(recipient) === recipientId(agent)),
+          ),
+        });
       for (const outcome of recorded) copies.confirmed(copyStore.current, outcome.question);
       if (recorded.length)
         onRecorded?.(
@@ -593,7 +632,7 @@ export function useQuestionAnswers({
   const left = (state: Handover) => {
     const found = new Map<
       string,
-      { answers: ReturnType<typeof storedAnswer>[]; record?: PageAsk }
+      { agent: HandoverNote['agents'][number]; answers: ReturnType<typeof storedAnswer>[] }
     >();
     for (const { question, thread, answer, open } of rows) {
       if (!scopeMembers.some((member) => member.id === question.id)) continue;
@@ -601,29 +640,25 @@ export function useQuestionAnswers({
         if (
           failed.some(
             (failure) =>
-              failure.agent === agent && askedMessageIds(failure.input).includes(answer!.messageId),
+              recipientId(failure.recipient) === recipientId(agent) &&
+              askedMessageIds(failure.input).includes(answer!.messageId),
           )
         )
           continue;
-        const key = record?.operationId ?? agent;
-        const entry = found.get(key) ?? { answers: [], record };
+        const key = record?.operationId ?? recipientId(agent);
+        const entry = found.get(key) ?? { agent, answers: [] };
         entry.answers.push(storedAnswer(question.id, thread!, answer!));
         found.set(key, entry);
       }
     }
-    return [...found].map(([agent, { answers, record }]): MessageSendFailure => {
-      const known = agents?.filter((destination) => destination.agentName === agent) ?? [];
-      const { machine, agent: id } = record ??
-        (known.length === 1 ? known[0] : undefined) ?? { machine: '', agent };
-      return {
-        agent: record?.agentName ?? agent,
-        message: answers[0].context.message.id,
-        uncertain: state === 'unconfirmed',
-        stage: state === 'missing' ? 'prepare' : undefined,
-        recipient: { machine, agent: id },
-        input: askInput(answers),
-      };
-    });
+    return [...found.values()].map(({ agent, answers }): MessageSendFailure => ({
+      agent: agent.agentName,
+      message: answers[0].context.message.id,
+      uncertain: state === 'unconfirmed',
+      stage: state === 'missing' ? 'prepare' : undefined,
+      recipient: { machine: agent.machine, agent: agent.agent },
+      input: askInput(answers),
+    }));
   };
   const undelivered = [...failed, ...left('missing'), ...left('unconfirmed')];
   return {

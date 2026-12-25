@@ -1,3 +1,4 @@
+import { destination } from '../test/ask-fixtures.js';
 import { fixturePage } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
@@ -6541,6 +6542,29 @@ for (const [width, theme] of [
         () => held,
       );
     }, answeredQuestion);
+    // What the page that closed noted on this device before its Send.
+    await page.evaluate(
+      async ([id, body, machine]) => {
+        const path = '/src/storage.ts';
+        await (
+          await import(path)
+        ).record(`answer-ask:device-1:${'1'.repeat(32)}:${id}`, {
+          body,
+          agents: [
+            {
+              machine,
+              agent: '50000000-0000-4000-8000-000000000003',
+              agentName: 'tmt-gui-lead',
+            },
+          ],
+        });
+      },
+      [
+        answeredQuestion,
+        'Answer to “先做哪個區塊？”: 圖片\nPage: 區塊編輯器\n@tmt-gui-lead',
+        destination().machine,
+      ],
+    );
     await page.clock.install();
     await page.evaluate(async () => {
       const path = '/test/structured-page-browser.tsx';
@@ -6584,6 +6608,29 @@ for (const [width, theme] of [
     ]);
     expect(await page.evaluate(() => window.answers())).toHaveLength(1);
   });
+
+test('an answer from before stays answered, though no record of its Ask is there (#9353)', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.clock.install();
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      failAsks: 0,
+      questionAnswered: '圖片',
+      answeredTo: 'tmt-gui-lead',
+    });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  const line = question.locator('.tmt-block-question-answered');
+  await expect(line).toContainText('✓');
+  for (let step = 0; step < 20; step++) {
+    await page.clock.runFor(500);
+    await expect(line).toHaveText(/^✓[^:]*圖片$/);
+  }
+  await expect(question.getByTestId('recipient-failure')).toHaveCount(0);
+});
 
 test('an answer is not called answered, and leaving asks first, until its agent was asked (#9353)', async ({
   page,

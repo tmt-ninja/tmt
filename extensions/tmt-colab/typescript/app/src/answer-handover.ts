@@ -1,34 +1,46 @@
 import type { PageAsk } from './ask-panel.js';
+import { deleteRecord, record } from './storage.js';
 
 /**
- * Whether the agents that a stored answer names were asked about it (#9353). The comment is stored
+ * Whether the agents that an answer goes to were asked about it (#9353). The comment is stored
  * first and each agent is asked after it, so a page that closes between the two leaves an answer
- * nobody was told of. The answer names its agents and every Ask leaves a signed record, so a page
- * opened later can tell.
+ * nobody was told of. Before the Send this device notes the answer and its agents; an agent leaves
+ * the note once it was asked. A page opened later believes only a note that is left: an answer
+ * without one, such as any from before the notes, is never called undelivered.
  */
+export interface HandoverNote {
+  body: string;
+  agents: { machine: string; agent: string; agentName: string }[];
+}
 export type Handover = 'missing' | 'unconfirmed';
 export interface OpenHandover {
-  agent: string;
+  agent: HandoverNote['agents'][number];
   state: Handover;
   record?: PageAsk;
 }
 
-/** The agents an answer comment was sent to, as `answerComment` writes them on its last line. */
-export function answerRecipients(body: string): string[] {
-  const page = body.lastIndexOf('\nPage: ');
-  const end = page < 0 ? -1 : body.indexOf('\n', page + 1);
-  const line = end < 0 ? '' : body.slice(end + 1).trim();
-  return line.startsWith('@') ? line.slice(1).split(/\s+@/u) : [];
-}
+/** Where an answer's note is kept on this device: one for each question of a page. */
+export const noteKey = (device: string, page: string, question: string) =>
+  `answer-ask:${device}:${page}:${question}`;
+export const readNote = (key: string) => record<HandoverNote>(key).catch(() => undefined);
+/** Without agents the note goes. A device that cannot store it asks as before, and forgets. */
+export const writeNote = (key: string, note: HandoverNote) =>
+  (note.agents.length ? record(key, note) : deleteRecord(key)).catch(() => {});
 
-/** What stands open for each agent of one answer; an agent with an Ask that went out is absent. */
+/** What stands open for each agent of the note; an agent with an Ask that went out is absent. */
 export function openHandovers(
   answer: { messageId: string; body: string },
+  note: HandoverNote | undefined,
   asks: readonly PageAsk[],
 ): OpenHandover[] {
-  return answerRecipients(answer.body).flatMap((agent): OpenHandover[] => {
+  // The note is of another answer to the question, or this one was edited since.
+  if (note?.body !== answer.body) return [];
+  return note.agents.flatMap((agent): OpenHandover[] => {
     const records = asks.filter(
-      (record) => record.agentName === agent && record.messageIds?.includes(answer.messageId),
+      (record) =>
+        record.agent === agent.agent &&
+        record.machine === agent.machine &&
+        record.messageIds?.includes(answer.messageId),
     );
     if (!records.length) return [{ agent, state: 'missing' }];
     // Signed, and the page closed before it knew what came of it: it may have gone out.

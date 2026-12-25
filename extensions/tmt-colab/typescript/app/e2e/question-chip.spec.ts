@@ -63,9 +63,6 @@ test('verified answers fold independently and remain openable after reload', asy
   await expectAnswered(rows.first(), 'Side categories');
   await expectAnswered(rows.nth(1), 'Fade them');
   await expect.poll(async () => (await run(page, 'discussionProof')).length).toBe(2);
-  // The Ask's own record, which the real page keeps beside the answers.
-  await expect.poll(async () => (await run(page, 'answerBatchProof')).length).toBeGreaterThan(0);
-  await run(page, 'questionBatchAsk', 'accepted');
   await run(page, 'saveQuestionPage');
   await page.reload();
   await run(page, 'mount');
