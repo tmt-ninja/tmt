@@ -295,6 +295,7 @@ func (b *BoardSession) draw(width, height uint16, hover bool) *tui.Buffer {
 		b.app.syncTalkRunCard()
 	}
 	b.app.renderFrame(buffer)
+	b.app.lateDrawn(time.Now())
 	if !hover {
 		b.app.unreadDrawn()
 		b.app.advanceKeptJump()
@@ -469,7 +470,7 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 // Apply takes a lane's finished event; it reports whether anything visible
 // changed, so an unchanged read paints nothing.
 func (b *BoardSession) Apply(event BoardEvent) bool {
-	b.app.Apply(event)
+	b.app.applyBehindKeys(event)
 	repaint := b.app.terminal.repaint
 	b.app.terminal.repaint = false
 	return !event.unchanged || repaint

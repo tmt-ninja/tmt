@@ -42,11 +42,52 @@ func (b *BoardSession) drawOpening(buffer *tui.Buffer, now time.Time) {
 	}
 }
 
-// openingInput takes the input that the opening frame answers. A dialog that
-// opened before the first view is not on the screen yet, so nothing reaches it.
+// lateDialog is a dialog that a finished read opened, not a key or a click.
+type lateDialog struct {
+	open bool
+	// itself: nobody asked for it, so it takes a moment to be noticed.
+	itself bool
+	// seen is when a frame first showed it.
+	seen time.Time
+}
+
+// openedItself notes that the dialog which a read has just opened was not asked for.
+func (a *boardApp) openedItself() { a.late.itself = true }
+
+// applyBehindKeys applies a finished read and notes the dialog that it opens.
+func (a *boardApp) applyBehindKeys(event BoardEvent) {
+	before := a.modalOpen()
+	if !before {
+		a.late = lateDialog{}
+	}
+	a.Apply(event)
+	if !before && a.modalOpen() {
+		a.late.open = true
+	}
+}
+
+// lateDrawn notes that a whole frame was painted.
+func (a *boardApp) lateDrawn(now time.Time) {
+	if a.late.open && a.late.seen.IsZero() {
+		a.late.seen = now
+	}
+}
+
+// tooNew: nobody can have read the dialog that a read opened yet. A key now was
+// meant for what stood there before.
+func (a *boardApp) tooNew(now time.Time) bool {
+	late := &a.late
+	if late.open && (!a.modalOpen() || !late.seen.IsZero() && (!late.itself || now.Sub(late.seen) >= typingGap)) {
+		*late = lateDialog{}
+	}
+	return late.open && !a.isFramed() && !a.typingHere()
+}
+
+// openingInput takes the input that the opening frame answers. Nothing reaches
+// a dialog that is not on the screen yet, or that has only just come up by itself.
 func (b *BoardSession) openingInput(event tui.Event) bool {
 	a := b.app
-	if a.view != nil {
+	if a.view != nil && !a.tooNew(time.Now()) {
 		return false
 	}
 	if key := event.Key; event.Kind == tui.EventKey && key.Kind != tui.KeyRelease {
@@ -54,6 +95,9 @@ func (b *BoardSession) openingInput(event tui.Event) bool {
 		q := key.Modifiers == 0 && key.Code == tui.CharKey('q')
 		if a.pendingTyping != nil {
 			q, interrupt = false, interrupt && b.opening.said
+		} else if a.view != nil {
+			action := a.bindings()["q"]
+			q = q && a.input == nil && !a.searching && action != nil && uiIs(action, "Quit")
 		} else if !b.opening.said && (a.input != nil || a.searching) {
 			q = false
 		}
@@ -63,7 +107,7 @@ func (b *BoardSession) openingInput(event tui.Event) bool {
 		}
 	}
 	return a.pendingTyping == nil && a.modalOpen() &&
-		(event.Kind == tui.EventKey || event.Kind == tui.EventPaste || event.Kind == tui.EventMouse)
+		(event.Kind == tui.EventKey || event.Kind == tui.EventPaste || event.Kind == tui.EventMouse && event.Mouse.Kind != tui.MouseMoved)
 }
 
 // paintOpeningWait says, in the body of the opening frame, that the first read

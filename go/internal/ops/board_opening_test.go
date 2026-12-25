@@ -94,3 +94,51 @@ func TestTheOpeningBoardCanBeLeft(t *testing.T) {
 		t.Fatal("a key reached a dialog that is not on the screen")
 	}
 }
+
+// A finished read may open a dialog while a person types for the board below it.
+func TestAKeyDoesNotReachADialogThatAReadHasJustOpened(t *testing.T) {
+	t.Parallel()
+	q := tui.KeyInputEvent(tui.CharKey('q'), 0)
+	esc := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, 0)
+	open := func(itself bool) *BoardSession {
+		a := sceneBoard(t, boardLooks()[0].look)
+		b := &BoardSession{app: a}
+		b.Draw(120, 30)
+		b.Apply(BoardEvent{apply: func(a *boardApp) {
+			a.driverKeys = &KeyObservation{Driver: KeyHosted, ShowGuide: true,
+				Settings: DriverKeys{Back: &DriverKey{Key: "C-g", Action: KeyAction{Kind: KeyBack}}}}
+			if a.editTerminalKey("back", true); itself {
+				a.openedItself()
+			}
+		}})
+		return b
+	}
+	for _, itself := range []bool{true, false} {
+		b := open(itself)
+		if b.Input(q); !b.Quit() {
+			t.Errorf("itself %v: q before the dialog was painted did not end the board", itself)
+		}
+		b = open(itself)
+		if b.Input(esc); b.app.terminalKeys == nil {
+			t.Errorf("itself %v: Esc reached a dialog that was not painted", itself)
+		}
+		b.Draw(120, 30)
+		if b.Input(esc); (b.app.terminalKeys == nil) == itself {
+			t.Errorf("itself %v: Esc just after the first frame: open %v", itself, b.app.terminalKeys != nil)
+		}
+	}
+	b := open(true)
+	b.Draw(120, 30)
+	if b.Input(q); !b.Quit() {
+		t.Error("q just after the dialog came up by itself did not end the board")
+	}
+	b = open(true)
+	b.Draw(120, 30)
+	b.app.late.seen = time.Now().Add(-typingGap)
+	if b.Input(q); b.Quit() {
+		t.Error("q in a dialog that stands for a while ended the board")
+	}
+	if b.Input(esc); b.app.terminalKeys != nil {
+		t.Error("Esc does not leave the dialog")
+	}
+}

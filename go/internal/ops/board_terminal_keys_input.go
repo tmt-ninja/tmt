@@ -330,6 +330,7 @@ func (a *boardApp) readDriverKeys() {
 				a.openDriverKeys(*menu.anchor)
 			} else if first && status.ShowGuide && !a.overlayOpen() && a.menu == nil {
 				a.editTerminalKey("back", true)
+				a.openedItself()
 			}
 		}
 	})
