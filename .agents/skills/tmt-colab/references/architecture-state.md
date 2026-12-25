@@ -432,7 +432,7 @@ A page of blocks draws the blocks near the window first and the others right aft
 (`later-blocks.ts`, arithmetic in `block-places.ts`). `PageBlock` draws a block in either phase; until
 its turn a run of blocks is an empty room (`.tmt-block-later`) with the height that the last visit
 measured, or an estimate scaled by the blocks already drawn. So the DOM is not the whole page for a
-moment, and code that needs a block asks for it: `blockNode` draws the blocks around a jump's target
+moment (the caret's block and the one on each side of it always are), and code that needs a block asks for it: `blockNode` draws the blocks around a jump's target
 first, `laterTop` tells where a waiting block will stand, `completePage` draws everything at once. The
 last runs by itself for keys that search, select, travel or open the menu, when the mouse or the focus leaves the
 page (the browser's own Find menu), and for print. `ReadingPosition` keeps the first visible block in

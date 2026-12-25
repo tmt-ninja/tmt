@@ -509,6 +509,54 @@ test('the caret goes back into a block far from the window', async () => {
   });
 });
 
+/** #9038: the caret's block has its neighbours from the first moment: Backspace joins it to the one
+ * before, and the keys have a place when somebody deletes it (#9191). */
+test('the keys go on beside the caret while the other blocks are still to come', async () => {
+  test.setTimeout(180_000);
+  await withWorld(async (world) => {
+    const { page, colab, press, whole, plan, notes } = await twoTabs(world, 1440, 900);
+    const text = async (id: string) =>
+      (await colab('block', 'get', plan.id, id)).block.base as string;
+    /** Leaves with the caret at the start of a block far above the window, and comes back. */
+    const comeBack = async (id: string) => {
+      const block = page.locator(`[data-block-id="${id}"]`);
+      await block.click({ position: { x: 60, y: 14 } });
+      await page.evaluate(() => {
+        const at = getSelection()!;
+        const line = document.activeElement!;
+        const first = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode()!;
+        at.collapse(first, 0);
+      });
+      await page.evaluate(() => scrollTo({ top: 1e6, behavior: 'instant' }));
+      await press(notes);
+      await whole(notes);
+      const later = await holdPieces(page, () => press(plan));
+      await expect(block.locator('[contenteditable=true]')).toBeFocused();
+      expect(await later.count()).toBeGreaterThan(0);
+    };
+    await test.step('Backspace joins the block before', async () => {
+      const [before, own] = [plan.ids[21]!, plan.ids[22]!];
+      const joined = [await text(before), await text(own)].join('Zq');
+      await comeBack(own);
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('Zq');
+      await goOn(page);
+      await whole(plan);
+      await expect.poll(() => text(before)).toBe(joined);
+    });
+    await test.step('somebody deletes the block', async () => {
+      const own = plan.ids[41]!;
+      await comeBack(own);
+      await colab('block', 'delete', plan.id, own);
+      await expect(page.locator(`[data-block-id="${own}"]`)).toHaveCount(0);
+      await page.keyboard.type('Zq');
+      await expect(page.locator('[data-block-id]').filter({ hasText: /^Zq$/ })).toHaveCount(1);
+      await goOn(page);
+      await whole(plan);
+    });
+  });
+});
+
 /** #9038: what takes the whole page takes all of it, also while its blocks are still to come. */
 test('selecting all, printing and the way to the browser’s menu find every block', async () => {
   test.setTimeout(240_000);

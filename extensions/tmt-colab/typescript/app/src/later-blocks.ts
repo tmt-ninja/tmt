@@ -171,9 +171,11 @@ export function useLaterBlocks(
       anchor?.top ?? 0,
       innerHeight,
     );
-    // The caret goes back into its block, wherever the window stands.
+    // The caret goes back into its block, wherever the window stands, and the keys go on from there
+    // into the block before or after it.
     const caret = left?.caret && topLevel(left.caret.cell?.table ?? left.caret.id);
-    return new Set(ids.filter((id) => !near.has(id) && id !== caret));
+    const at = caret === undefined ? -1 : ids.indexOf(caret);
+    return new Set(ids.filter((id, n) => !near.has(id) && (at < 0 || Math.abs(n - at) > 1)));
   });
   const waits = useRef(later);
   waits.current = later;
