@@ -3,7 +3,7 @@
 Each message is a command that makes one file in the private world, so a shell that runs it leaves a proof."""
 import os, re, signal, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from member_states import board, reached
+from member_states import board, reached, stopped
 from world import NotTested, main, until
 
 SHELLS = {'sh': '/bin/sh', 'bash': '/bin/bash -l', 'zsh': '/bin/zsh -l'}
@@ -17,7 +17,7 @@ class Shell:
         self.before = self.settled()
 
     def screen(self):
-        return self.view.text() if self.view else self.w.screen(self.pane)
+        return self.view.text().split('\n', 1)[1] if self.view else self.w.screen(self.pane)  # Without the title line, which tells the state.
 
     def settled(self):
         """What the terminal shows once it stands still."""
@@ -45,7 +45,7 @@ class Shell:
 
     def told(self, way, code, said):
         self.w.check(not re.search('Sent|Typed', said), f'{way}: the sender does not read that it was sent', said)
-        self.w.check(re.search(r'tmt resume|start (the|its|an|your) agent|start it|inbox|as a request', said, re.I), f'{way}: the sender gets a next step', (code, said))
+        self.w.check(re.search(r'tmt resume|start (the|its|an|your) agent|start it|inbox|queued|as a request', said, re.I), f'{way}: the sender reads that it waits, or gets a next step', (code, said))
 
 
 def in_pane(w, state, shell):
@@ -62,11 +62,18 @@ def in_pane(w, state, shell):
     w.must('talk', 'worker', 'first turn', '--detach', '--no-reply')
     until('control: a running agent gets a message', lambda: w.deliveries('first turn'))
     time.sleep(1)
-    leave(w, pane, first, 'crash' if state == 'crashed' else 'exit')
+    leave(w, pane, first, {'crashed': 'crash', 'suspended': 'suspend'}.get(state, 'exit'))
     return Shell(w, 'worker', pane)
 
 
 def leave(w, pane, first, how):
+    if how == 'suspend':  # The shell has the terminal then, and the agent stands still behind it.
+        w.tmux('send-keys', '-t', pane, 'C-z')
+        until('the agent to stand still', lambda: stopped(first))
+        time.sleep(1)
+        w.type(pane, 'stty sane; clear')
+        time.sleep(1)
+        return
     if how == 'crash':
         os.kill(first['pid'], signal.SIGKILL)
     else:
@@ -191,5 +198,5 @@ def program(w):
 
 if __name__ == '__main__':
     main({**{f'{state}-{shell}': messages(lambda w, state=state, shell=shell: in_pane(w, state, shell)) for state in ('this', 'ended', 'crashed', 'hand') for shell in SHELLS},
-          'this-board': messages(in_board), 'digest-crashed': checklist('crashed'), 'digest-hand': checklist('hand'),
+          'this-board': messages(in_board), 'suspended-sh': messages(lambda w: in_pane(w, 'suspended', 'sh')), 'suspended-zsh': messages(lambda w: in_pane(w, 'suspended', 'zsh')), 'digest-crashed': checklist('crashed'), 'digest-hand': checklist('hand'),
           'notice-this': notice('this'), 'notice-crashed': notice('crashed'), 'notice-hand': notice('hand'), 'tool': tool, 'program': program}, __doc__)

@@ -7,7 +7,7 @@
     9248
   ],
   "start": [
-    "A member whose terminal shows a shell and no agent: bound by hand, or its agent has ended or crashed."
+    "A member whose terminal shows a shell and no agent in front: bound by hand, or its agent has ended, crashed or was suspended."
   ],
   "steps": [
     "Send a message, one that asks for an answer, an urgent one, and one that a person types on the board.",
@@ -15,7 +15,7 @@
   ],
   "expect": [
     "Nothing is typed into the shell, neither text nor Enter.",
-    "The sender does not read \"Sent\", and gets a next step.",
+    "The sender does not read \"Sent\", but that the message waits, or a next step.",
     "A message or an answer that is stored already is kept.",
     "An agent whose tool runs a shell, and a program that is no shell, still get theirs."
   ],
@@ -124,6 +124,16 @@
       "name": "hand-zsh",
       "runs": 3,
       "what": "an agent that a person started and named from inside ended and left a login zsh"
+    },
+    {
+      "name": "suspended-sh",
+      "runs": 3,
+      "what": "an agent in tmux that a person suspended with Ctrl-Z, so that sh is in front"
+    },
+    {
+      "name": "suspended-zsh",
+      "runs": 3,
+      "what": "an agent in tmux that a person suspended with Ctrl-Z, so that a login zsh is in front"
     },
     {
       "name": "digest-crashed",
