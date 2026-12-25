@@ -5361,7 +5361,13 @@ describe('required CI gate', () => {
     expect(reporter).not.toContain('actions/checkout');
     expect(reporter).toContain('gh api --method PATCH');
     expect(reporter).toContain('gh api --method POST');
-    expect(report).toContain('needs: race');
+    expect(report).toContain('needs: [race, page-store-benchmark]\n');
+    const benchmark = job(go, 'page-store-benchmark');
+    expect(benchmark).toContain(
+      "if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && !inputs.release_prepare)\n"
+    );
+    expect(benchmark).toContain("-bench '^BenchmarkPageStore$' -benchtime 1x ");
+    expect(ci).not.toContain('BenchmarkPageStore');
     expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
     expect(report).toContain('issues: write');
   });
