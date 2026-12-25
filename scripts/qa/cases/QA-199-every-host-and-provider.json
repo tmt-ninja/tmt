@@ -103,17 +103,17 @@
     },
     {
       "name": "agy-tmux",
-      "what": "agy in tmux",
+      "what": "agy in tmux (hosted runner only: it runs `tmt setup agy`)",
       "runs": 1
     },
     {
       "name": "agy-built-in",
-      "what": "agy in the built-in terminal",
+      "what": "agy in the built-in terminal (hosted runner only: it runs `tmt setup agy`)",
       "runs": 1
     },
     {
       "name": "agy-rex",
-      "what": "agy in Rex",
+      "what": "agy in Rex (hosted runner only: it runs `tmt setup agy`)",
       "runs": 1,
       "open": [
         8731
@@ -121,7 +121,7 @@
     },
     {
       "name": "agy-herdr",
-      "what": "agy in Herdr",
+      "what": "agy in Herdr (hosted runner only: it runs `tmt setup agy`)",
       "runs": 1,
       "open": [
         8731

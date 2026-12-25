@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..
 from rex_world import RexWorld, W, Failed, NotTested, until
 from member_states import reached
 import close_host_pane, restore_elsewhere  # Beside this file.
+from first_start import hosted
 
 OPTIONS = {'claude': '--permission-mode plan', 'codex': '--sandbox read-only', 'agy': '--mode plan', 'pi': '--tools read'}
 
@@ -91,6 +92,10 @@ def cell(provider, host):
     def case(w):
         if provider in ('agy', 'pi'):
             shutil.copy(w.bin + '/claude', f'{w.bin}/{provider}')
+        if provider == 'agy':
+            if not hosted():
+                raise NotTested('agy needs `tmt setup agy`, which writes settings of a provider: only on a hosted CI runner')
+            w.must('setup', 'agy', '--no-usage', '--yes')
         if host in ('rex', 'herdr'):
             w.begin()
         if host == 'rex':
