@@ -27,8 +27,11 @@ function tooLarge({ size, most, page, count, store }: TooLarge): string {
   const what = count
     ? `It has ${size} blocks and formats and one change here can take ${most}.`
     : `It takes ${humanSize(size)} and one change here can take ${humanSize(most)}.`;
-  return `${what} Use smaller parts${store ? ', or ask the owner to turn on the page store (tmt colab settings)' : ''}.`;
+  return `${what} Use smaller parts.${store ? ` ${PAGE_STORE}` : ''}`;
 }
+/** Read by the owner and by visitors. */
+const PAGE_STORE =
+  'More at once needs the page store, which the owner turns on with tmt colab settings.';
 
 /** Where an edit conflicts: near a quoted line when it holds text, else at its line number. */
 function where(excerpt: string, line: number): string {
@@ -266,12 +269,12 @@ export const text = {
     held: 'The page is reconnecting, so that change was not made. What you type is kept; try it again once the page is back.',
     kept: 'This page cannot take edits now. What you typed is kept on this device.',
     saving: 'Saving your change…',
-    pasteTooLarge: (blocks: number) =>
-      `That paste would make more than ${blocks} blocks, so it went in as plain text.`,
     /** The label of the editor that waits while blocks are selected. */
     typeOver: (blocks: number) => `${blocks} blocks selected. Type to replace them`,
-    pasteTooMany: (blocks: number) =>
-      `That paste would make more than ${blocks} blocks, so nothing was pasted.`,
+    pasteAsText: (blocks: number) =>
+      `That paste went in as plain text in one block. This page cannot make ${blocks.toLocaleString('en')} blocks with their formats at once. ${PAGE_STORE}`,
+    pasteTooMany: (blocks: number, room: number, undone: boolean) =>
+      `Nothing was pasted. It makes ${blocks.toLocaleString('en')} blocks and the page has room for ${room.toLocaleString('en')}. A page holds 2,048, and what was deleted or undone counts for seven days. ${undone ? 'Redo brings back what you just undid. Else paste' : 'Paste'} a smaller part, or continue in a new page.`,
     pasteMoved:
       'Nothing was pasted, because you went on in another place before the page was ready. Paste it again.',
     /** A change that cannot be sent, whatever made it. */

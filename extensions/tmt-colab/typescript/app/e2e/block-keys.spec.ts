@@ -479,6 +479,28 @@ test('a drag resting at the window edge scrolls on', async ({ page }) => {
 test.describe('with the clipboard', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
+  test('a paragraph longer than a block takes the place of selected blocks in parts', async ({
+    page,
+  }) => {
+    await mount(page);
+    const before = await drawn(page);
+    const text = 'One more sentence. '.repeat(4000).trim();
+    await page.evaluate((text) => navigator.clipboard.writeText(text), text);
+    await block(page, 'item').click();
+    await press(page, 'Shift+ArrowRight');
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(() => at(page)).not.toEqual(['item', 'task']);
+    const now = await drawn(page);
+    const made = now.filter((id) => !before.includes(id));
+    expect(made).toHaveLength(2);
+    expect(now).toHaveLength(before.length);
+    await expect
+      .poll(() => page.evaluate((ids) => ids.map((id) => window.serveText(id!)).join(''), made))
+      .toBe(text);
+    await press(page, 'ControlOrMeta+z');
+    await expect.poll(() => drawn(page)).toEqual(before);
+  });
+
   test('copy and paste of selected blocks keeps their kinds; cut is one undo', async ({ page }) => {
     await mount(page);
     const before = await drawn(page);

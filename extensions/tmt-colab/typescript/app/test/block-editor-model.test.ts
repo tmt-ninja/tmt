@@ -35,7 +35,7 @@ import {
   splitBlock,
   joinTarget,
 } from '../src/block-ops.js';
-import { PASTE_BLOCKS, pasted } from '../src/block-paste.js';
+import { pasted } from '../src/block-paste.js';
 import { dropTarget } from '../src/block-drop.js';
 import { BlockHistory, RUN_SCALARS, UNDO_DEPTH } from '../src/block-history.js';
 import { insertGroups } from '@tmt/browser-ui/blocks';
@@ -638,6 +638,48 @@ describe('Turn into (#6742)', () => {
 });
 
 describe('paste (#6742)', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
+  it('a paragraph longer than a block goes on in the next one, not a letter lost (#9122)', () => {
+    const limit = 64 * 1024;
+    const sentence = 'One sentence with a **bold** word, and “a quoted end.” ';
+    const texts: Record<string, string> = {
+      sentences: sentence.repeat(1500),
+      Chinese: '這是一句話，有逗號。「還有一句！」'.repeat(1500),
+      'words without a sentence end': 'word after word '.repeat(5000),
+      'no white space': 'x'.repeat(80_000),
+      'joined characters': '👩‍👩‍👧é'.repeat(4000),
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      for (const beside of [
+        { before: '', after: '' },
+        { before: 'Before ', after: ' after' },
+        { before: 'b'.repeat(limit - 1), after: 'a'.repeat(limit) },
+      ]) {
+        const { blocks } = pasted('paragraph', '', text, beside)!;
+        const all = blocks.map((block) => block.text);
+        expect(blocks.length, name).toBeGreaterThan(1);
+        expect(all.join(''), name).toBe(text.replaceAll('**', ''));
+        for (const [at, one] of all.entries())
+          expect(
+            bytes((at ? '' : beside.before) + one + (at === all.length - 1 ? beside.after : '')),
+            name,
+          ).toBeLessThanOrEqual(limit);
+        const cuts = all.slice(0, -1).filter(Boolean);
+        if (name === 'sentences') {
+          for (const one of cuts) expect(one).toMatch(/end\.” $/);
+          for (const block of blocks)
+            for (const mark of block.marks)
+              expect([...block.text].slice(mark.from, mark.to).join('')).toBe('bold');
+          expect(blocks.flatMap((block) => block.marks)).toHaveLength(1500);
+        }
+        if (name === 'Chinese') for (const one of cuts) expect(one).toMatch(/[。」]$/);
+        if (name.startsWith('words')) for (const one of cuts) expect(one).toMatch(/ $/);
+        if (name.startsWith('joined')) for (const one of cuts) expect(one).not.toMatch(/\u200d$/);
+      }
+    }
+    // A block of code takes the editor's own paste.
+    expect(pasted('code', '', texts.sentences!)).toBeUndefined();
+  });
   it('splits plain text at blank lines, keeps a single line feed, and leaves the rest to the editor', () => {
     expect(pasted('paragraph', '', 'One\nstill one\n\n\nTwo\r\n\r\nThree')).toEqual({
       blocks: [
@@ -655,12 +697,12 @@ describe('paste (#6742)', () => {
     // text pasted into a paragraph would.
     expect(pasted('paragraph', '', 'flowchart LR\n\nA --> B')).toBeDefined();
     expect(pasted('diagram', '', 'flowchart LR\n\nA --> B')).toBeUndefined();
-    // Past the bound it goes in as plain text, never as part of the structure.
-    const many = Array.from({ length: PASTE_BLOCKS + 1 }, (_, at) => `p${at}`).join('\n\n');
-    expect(pasted('paragraph', '', many)).toEqual({ tooLarge: true });
-    expect(pasted('paragraph', '', many.split('\n\n').slice(1).join('\n\n'))).toHaveProperty(
-      'blocks',
-    );
+    // However many there are, each becomes its block: the page decides what it has room for (#9122).
+    const many = Array.from({ length: 5000 }, (_, at) => `p${at}`);
+    const texts = (text: string) =>
+      pasted('paragraph', '', text)?.blocks.map((block) => block.text);
+    expect(texts(many.join('\n\n'))).toEqual(many);
+    expect(texts(many.map((text) => `- ${text}`).join('\n'))).toEqual(many);
   });
   it('turns pasted inline Markdown and HTML strike, underline and highlight into marks (#7218)', () => {
     const mark = (from: number, to: number, name: string, value?: string) => ({
