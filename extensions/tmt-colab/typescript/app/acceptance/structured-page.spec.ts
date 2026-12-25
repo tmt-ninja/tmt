@@ -585,14 +585,22 @@ test('the collapsed desktop board uses one centered column for all block types a
     const previewFrame = stage.locator('.tmt-block-mockup-viewport iframe');
     const previewSurface = previewFrame.contentFrame().locator('#release-preview');
     const fullSize = stage.getByRole('button', { name: 'Full screen', exact: true });
-    for (const id of Object.values(ids))
-      await expect(
-        stage.locator(`[data-block-id="${id}"] > .structured-comment-action button`),
-      ).toBeAttached();
+    // A block has its comment button while the pointer is on it (#9243).
+    const commentOn = async (id: string) => {
+      await stage.locator(`[data-block-id="${id}"]`).hover({ position: { x: 24, y: 8 } });
+      const button = stage.locator(`[data-block-id="${id}"] > .structured-comment-action button`);
+      await expect(button).toBeAttached();
+      return (await button.boundingBox())!.x;
+    };
+    for (const id of Object.values(ids)) await commentOn(id);
 
     for (const width of [1440, 1280, 1512, 1920, 2560]) {
       await page.setViewportSize({ width, height: 1000 });
       await expect(shell.locator('.page-outline[data-strip]')).toBeVisible();
+      const commentLeft: Record<string, number> = {};
+      for (const [kind, id] of Object.entries(ids)) commentLeft[kind] = await commentOn(id);
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => scrollTo(0, 0));
       const rects = await page.evaluate(async (ids) => {
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
@@ -611,9 +619,6 @@ test('the collapsed desktop board uses one centered column for all block types a
               {
                 left: rect.left + parseFloat(style.paddingLeft),
                 right: rect.right - parseFloat(style.paddingRight),
-                commentLeft: edges(
-                  node.querySelector(':scope > .structured-comment-action button')!,
-                ).left,
                 inherited: style.getPropertyValue('--colab-comment-inline'),
               },
             ];
@@ -675,7 +680,7 @@ test('the collapsed desktop board uses one centered column for all block types a
       for (const [type, box] of Object.entries(blocks)) {
         near(box.left, content.left, `${type} left`);
         near(box.right, content.right, `${type} right`);
-        near(box.commentLeft, content.right + 4, `${type} comment lane start`);
+        near(commentLeft[type]!, content.right + 4, `${type} comment lane start`);
         // On the block it would style everything inside again with each change of width (#9128).
         expect(box.inherited, `${type} passes no lane offset to what it holds`).toBe('');
       }

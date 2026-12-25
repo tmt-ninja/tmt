@@ -1799,6 +1799,8 @@ for (const width of [1440, 1280]) {
       };
       for (const at of [901, 1024, 1280, 1440, 1600]) {
         await page.setViewportSize({ width: at, height: 900 });
+        // The button is on the block while the pointer is (#9243).
+        await plain.hover();
         // Wait for the ResizeObserver-owned lane to apply the new measure, then check that it
         // stays there on successive animation frames.
         await expect.poll(() => plainAction.evaluate(laneOffset)).toBeCloseTo(4, 0);
