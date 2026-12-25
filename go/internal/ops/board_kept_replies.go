@@ -3,7 +3,6 @@ package ops
 import (
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -974,10 +973,7 @@ func (a *boardApp) finishedKeptAdd(member, key string, item *keptSummary, err *S
 		return
 	}
 	a.cancelStaleKeptRead()
-	zone := a.localZone
-	if zone == nil {
-		zone = time.UTC
-	}
+	zone := a.zone()
 	if item.source == keptFromSent {
 		a.say("✓ Kept your message.")
 		return
@@ -1325,10 +1321,7 @@ func (a *boardApp) openKeepPicker() {
 		a.say("Open a one-to-one conversation to keep one of its replies.")
 		return
 	}
-	zone := a.localZone
-	if zone == nil {
-		zone = time.UTC
-	}
+	zone := a.zone()
 	var rows []keepPickerRow
 	if a.conversation.active != nil {
 		if session := a.conversation.sessions[*a.conversation.active]; session != nil && session.rendered != nil {
