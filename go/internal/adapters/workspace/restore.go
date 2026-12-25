@@ -594,7 +594,9 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 			row.removed = true
 			row.needsYou("original identity is missing")
 		case plan.Action == "no_remembered_session":
-			row.needsYou("no remembered conversation")
+			command := row.retry("--new")
+			row.needsYou("no remembered conversation; " + command)
+			row.RestoreOmission.retry = &command
 		case plan.Action == "stale_requires_retry":
 			row.needsYou("its last start failed; tmt resume -- " + core.CommandWord(name))
 		}

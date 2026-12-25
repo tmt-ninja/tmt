@@ -212,3 +212,18 @@ func TestARestoreInRexSaysWhatBecomesOfTheOldPanes(t *testing.T) {
 		}
 	}
 }
+
+func TestARestoreDoesNotSayThatEverybodyRunsWhenOthersDoNot(t *testing.T) {
+	part := restorePart{members: []workspace.SourceMember{{ID: "a", Name: "Alpha"}}}
+	var text strings.Builder
+	report := everybodyReport{others: []missingMember{{Name: "Bravo", Reason: "no_pane"}, {Name: "Charlie", Reason: "no_pane"}}}
+	report.found.parts = []restorePart{part}
+	report.parts = report.found.parts
+	report.reports = []output.Report{builtinRestoreReport{}}
+	if err := report.Human(&text); err != nil {
+		t.Fatal(err)
+	}
+	if got := text.String(); !strings.Contains(got, "Every member of the opened workspaces runs (1), but 2 other members do not.\n  In no pane now, and not named in the saved workspace: Bravo, Charlie.") {
+		t.Fatal(got)
+	}
+}

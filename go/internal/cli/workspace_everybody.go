@@ -613,7 +613,7 @@ func (r everybodyReport) Human(w io.Writer) error {
 	case len(r.saved) == 0 && len(r.others) == 0:
 		fmt.Fprintf(&text, "Every saved member runs (%d).\n", total)
 	case len(r.saved) == 0:
-		fmt.Fprintf(&text, "All %d members of the opened workspaces run.\n", total)
+		fmt.Fprintf(&text, "Every member of the opened workspaces runs (%d), but %s.\n", total, counted(len(r.others), "other member does not", "other members do not"))
 	default:
 		fmt.Fprintf(&text, "Not running, %d of %d saved members:\n", len(r.saved), total)
 		for _, member := range r.saved {
@@ -624,7 +624,10 @@ func (r everybodyReport) Human(w io.Writer) error {
 		text.WriteString(member.line())
 	}
 	if others := othersText(r.others); others != "" {
-		text.WriteString("Also not running:\n" + others)
+		if len(r.saved) != 0 || r.unchecked != "" {
+			text.WriteString("Also not running:\n")
+		}
+		text.WriteString(others)
 	}
 	text.WriteString(r.found.notOpenedText())
 	if r.stopped {
