@@ -1,6 +1,7 @@
 package door
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"os"
@@ -50,11 +51,20 @@ func TestRemoteChoiceIsRecordedOrRefused(t *testing.T) {
 		c.Env = environment
 		var out bytes.Buffer
 		c.Stdin, c.Stdout, c.Stderr = slave, &out, slave
-		if _, err := master.WriteString(line + "\n"); err != nil {
-			t.Fatal(err)
-		}
+		// The question takes only an answer that is typed after it.
+		answered := make(chan error, 1)
+		go func() {
+			question, err := bufio.NewReader(master).ReadString(']')
+			if err == nil && strings.HasSuffix(question, "[y/N]") {
+				_, err = master.WriteString(line + "\n")
+			}
+			answered <- err
+		}()
 		if err := clitest.Run(c); err != nil {
 			t.Fatalf("on: %v %s", err, out.String())
+		}
+		if err := <-answered; err != nil {
+			t.Fatal(err)
 		}
 		return out.String()
 	}
