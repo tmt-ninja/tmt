@@ -18,11 +18,15 @@ export const ThreadSendFailureContext = createContext<{
   entries: readonly MessageSendFailure[];
   /** The last send of each discussion, until its agents were asked: a reply waits for the comment
    * before it, whichever composer sent that. */
-  readonly asking: Map<string, Promise<void>>;
+  readonly asking: ReadonlyMap<string, Promise<void>>;
+  /** Holds a send there until it ends. */
+  ask(discussion: string, send: Promise<void>): void;
   record(failure: MessageSendFailure): void;
   retry(failure: MessageSendFailure): AskAgainRetry;
   settle(failure: MessageSendFailure, outcome: { adopted?: boolean }): void;
 } | null>(null);
+
+export const discussionKey = ({ writer, id }: { writer: string; id: string }) => `${writer}:${id}`;
 
 /** Prepares and sends one Ask through the binding in force. A reconnect can replace it at any step:
  * an Ask that the replaced one did not adopt left nothing behind, so it is asked once more through

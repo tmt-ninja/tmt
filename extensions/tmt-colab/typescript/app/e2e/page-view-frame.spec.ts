@@ -1421,14 +1421,17 @@ for (const width of [390, 1440])
 test('a runtime page that never settles is checked for growth after the grace', async ({
   page,
 }) => {
-  const frame = await mountRuntimePage(page, lateGrowth(60, 0));
+  test.setTimeout(60_000);
+  const frame = await mountRuntimePage(page, lateGrowth(140, 0));
   const content = page.frameLocator('iframe[title="Page content"]');
   // Within the grace, its growth does not count.
   await expect(content.locator('[data-step="8"]')).toBeAttached();
   await expect(frame).toHaveAttribute('data-scroll-mode', 'window');
-  // After it, the steady growth is checked as before and falls back to a bounded inner scroll.
-  await expect(frame).toHaveAttribute('data-scroll-mode', 'frame', { timeout: 10_000 });
-  expect(await content.locator('[data-step]').count()).toBeGreaterThan(20);
+  // After it, growth that goes on by itself is a movement (#9255). One that never ends gets a
+  // bounded inner scroll all the same.
+  await expect(frame).toHaveAttribute('data-scroll-mode', 'frame', { timeout: 20_000 });
+  expect(await content.locator('[data-step]').count()).toBeGreaterThan(80);
+  expect(await content.locator('[data-step]').count()).toBeLessThan(140);
 });
 
 test('a viewport-coupled runtime page still falls back once its parts settle', async ({ page }) => {

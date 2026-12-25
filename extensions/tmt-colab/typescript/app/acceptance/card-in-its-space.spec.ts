@@ -73,5 +73,26 @@ test('the card of a question stays in its space on a page that draws itself agai
     await page.bringToFront();
     await together(page, 'back from another tab');
     for (const height of heights) await press(height);
+    // A movement that makes the page taller for a second (#9255).
+    const art = page.frameLocator('iframe').locator('#art');
+    await art.evaluate((node) => {
+      node.style.transition = 'height 1s';
+      node.style.height = '900px';
+    });
+    await expect.poll(() => art.evaluate((node) => node.clientHeight)).toBe(900);
+    await together(page, 'after a movement');
+    await expect(page.locator('iframe')).toHaveAttribute('data-scroll-mode', 'window');
+    // A page whose height follows the window still gets its own scrolling.
+    const coupled = await openPage(
+      door,
+      browser,
+      createPage(
+        world,
+        'As tall as the window',
+        '<style>body{margin:0}</style><div style="height:calc(100vh + 120px)">Tall</div>',
+        agent.pane,
+      ),
+    );
+    await expect(coupled.locator('iframe')).toHaveAttribute('data-scroll-mode', 'frame');
   });
 });

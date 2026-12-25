@@ -3323,8 +3323,10 @@ document's own `load`: a very large page binds late and shows its loading state 
 navigation or the page being left ends the frame (#3982).
 
 **Growth fallback and part settling (#5981).** A window-scrolled frame takes the height its page
-reports. Five growth reports within 2 s are read as a viewport-coupled page, and the frame falls back
-to a bounded inner scroll. A page bound with the runtime and a design system paints its parts over
+reports. A viewport-coupled page grows because the frame does, so after five growth reports within 2 s
+the frame stands still for at most 250 ms (#9255). A page that grows meanwhile moves by itself, and the
+frame goes along at once. One that is quiet gets its height; when it grows again within 300 ms of that,
+twice, or moves for 10 s without a pause, the frame falls back to a bounded inner scroll. A page bound with the runtime and a design system paints its parts over
 several frames, so their arrival is not counted: once every design-system element has committed its
 first render (two quiet animation frames), the frame posts exactly
 `{type:"colab.render.settled",renderId}` once, and growth reports count only after the parent

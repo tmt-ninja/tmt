@@ -62,6 +62,12 @@ const anchorGap = () =>
     getComputedStyle(document.documentElement).getPropertyValue('--colab-anchor-gap'),
   ) || 0;
 const GROWTH_REPORT_LIMIT = 5;
+/** Then the frame stands still for at most this long (#9255). A page that goes on growing moves by
+ * itself. One that grows only within `FOLLOW_MS` after the frame took its height follows the frame. */
+const STAND_MS = 250;
+const FOLLOW_MS = 300;
+/** A page that grows for longer than this without a pause gets its own scrolling all the same. */
+const MOVEMENT_MS = 10_000;
 /** A design-system page's parts paint over several frames (#5981): until the frame reports them
  * settled, and for at most this long after bind, its growth does not count toward the limit. */
 const SETTLE_GRACE_MS = 3000;
@@ -702,6 +708,11 @@ export async function mountRenderer(
     updatedAt = -Infinity,
     growingAt = 0,
     growthReports = 0,
+    /** The height the page named when the frame began to stand still. */
+    standing: number | undefined,
+    stoodAt = -Infinity,
+    followed = 0,
+    movingSince: number | undefined,
     // Whether growth counts toward the fallback: false while design-system parts still paint.
     settled = true,
     settleTimer: ReturnType<typeof setTimeout> | undefined,
@@ -767,11 +778,17 @@ export async function mountRenderer(
       mode: 'frame',
     });
   };
+  const forgetGrowth = () => {
+    growthReports = 0;
+    standing = undefined;
+    stoodAt = -Infinity;
+    movingSince = undefined;
+  };
   const resize = () => {
     if (stopped) return;
     placeSlots();
     lastHeight = innerScroll ? viewportHeight() : Math.max(floorHeight(), reportedHeight);
-    growthReports = 0;
+    forgetGrowth();
     frame.style.height = `${lastHeight}px`;
     queueViewport();
   };
@@ -780,7 +797,7 @@ export async function mountRenderer(
     settled = true;
     clearTimeout(settleTimer);
     settleTimer = undefined;
-    growthReports = 0;
+    forgetGrowth();
   };
   // A mockup's Auto fit width rides on its height reports and keeps their pace (#7244).
   let pendingFitWidth: number | undefined;
@@ -798,20 +815,43 @@ export async function mountRenderer(
       claimed = pendingHeight,
       next = Math.max(floorHeight(), claimed);
     pendingHeight = undefined;
-    // Repeated growth after sizing the frame is a viewport-coupled page. A bounded
-    // cosmetic fallback is preferable to an indefinitely growing browser document.
-    if (next > lastHeight + 1 && !settled) growthReports = 0;
-    else if (next > lastHeight + 1) {
-      if (now - growingAt > 2000) {
-        growthReports = 0;
-        growingAt = now;
+    const stood = standing;
+    standing = undefined;
+    if (next <= lastHeight + 1 || !settled) forgetGrowth();
+    else {
+      if (now - updatedAt > 1000) movingSince = undefined;
+      if (stood !== undefined) {
+        if (claimed > stood + 1) {
+          // It grew while the frame stood still: it moves by itself, and the frame goes along.
+          growthReports = 0;
+          movingSince ??= now;
+          if (now - movingSince > MOVEMENT_MS) {
+            fallback();
+            return;
+          }
+        } else stoodAt = now;
+      } else {
+        // Growth after sizing the frame may be a viewport-coupled page. A bounded cosmetic
+        // fallback is preferable to an indefinitely growing browser document.
+        const follows = now - stoodAt < FOLLOW_MS;
+        if (follows && ++followed >= 2) {
+          fallback();
+          return;
+        }
+        if (!follows) {
+          followed = 0;
+          if (now - growingAt > 2000) growthReports = 0;
+          if (!growthReports) growingAt = now;
+          growthReports++;
+        }
+        if (follows || growthReports >= GROWTH_REPORT_LIMIT) {
+          standing = claimed;
+          pendingHeight = claimed;
+          heightTimer = setTimeout(applyHeight, STAND_MS);
+          return;
+        }
       }
-      if (!growthReports) growingAt = now;
-      if (++growthReports >= GROWTH_REPORT_LIMIT) {
-        fallback();
-        return;
-      }
-    } else growthReports = 0;
+    }
     reportedHeight = claimed;
     lastHeight = next;
     updatedAt = now;
@@ -997,7 +1037,11 @@ export async function mountRenderer(
         // Admit the first report after a source update promptly, then resume the normal throttle.
         const updateHeight = updateHeightPending;
         updateHeightPending = false;
-        if (remaining <= 0 || updateHeight) {
+        if (updateHeight) standing = undefined;
+        if (
+          updateHeight ||
+          (standing === undefined ? remaining <= 0 : pendingHeight > standing + 1)
+        ) {
           clearTimeout(heightTimer);
           applyHeight();
         } else if (heightTimer === undefined) heightTimer = setTimeout(applyHeight, remaining);
@@ -1995,7 +2039,7 @@ export async function mountRenderer(
     // Trusted card updates change the page's content height independently of its
     // viewport. Restart the growth baseline only for changed parent dimensions;
     // repeated requests and frame reports still share the bounded growth budget.
-    if (JSON.stringify(heights) !== JSON.stringify(slotHeights)) growthReports = 0;
+    if (JSON.stringify(heights) !== JSON.stringify(slotHeights)) forgetGrowth();
     slotHeights = heights;
     slotRequestId = crypto.randomUUID();
     slotsAnswered = false;

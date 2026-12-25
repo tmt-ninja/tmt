@@ -1,4 +1,5 @@
 import { ChatSendFailures } from './comment-send-failures.js';
+import { discussionKey, ThreadSendFailureContext } from './comment-send.js';
 import { askMountUrl } from './short-links.js';
 import { AskTodoLine } from './ask-todo-line.js';
 import { BrowserThreadList } from '@tmt/browser-ui/thread-list';
@@ -386,9 +387,15 @@ export function CommentExchange({
   title: string;
   retryInput?: AskRetryInput;
 }) {
-  const records = (threadAsks ?? conversationAsks(thread, asks, true)).filter((record) =>
-    record.messageIds?.includes(comment.messageId),
-  );
+  // While this tab still asks, a record without a state yet is on its way, not unconfirmed.
+  const asking = useContext(ThreadSendFailureContext)?.asking.has(discussionKey(thread.ref));
+  const records = (threadAsks ?? conversationAsks(thread, asks, true))
+    .filter((record) => record.messageIds?.includes(comment.messageId))
+    .map((record) =>
+      asking && record.intentOnly && record.canTrack
+        ? { ...record, state: 'dispatching' as const }
+        : record,
+    );
   const ordinaryRetryInput =
     !thread.deleted &&
     !comment.deleted &&

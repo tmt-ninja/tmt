@@ -29,7 +29,7 @@ type SendFailures = NonNullable<ContextType<typeof ThreadSendFailureContext>>;
 export class SendFailureStore {
   #failures: ReadonlyMap<string, MessageSendFailure> = new Map();
   #pending = new Set<string>();
-  #asking = new Map<string, Promise<void>>();
+  #asking: ReadonlyMap<string, Promise<void>> = new Map();
   #listeners = new Set<() => void>();
   #value = this.#read();
   readonly subscribe = (listener: () => void) => {
@@ -46,6 +46,17 @@ export class SendFailureStore {
     return {
       entries: [...this.#failures.values()],
       asking: this.#asking,
+      ask: (discussion, send) => {
+        this.#asking = new Map(this.#asking).set(discussion, send);
+        this.#changed();
+        void send.finally(() => {
+          if (this.#asking.get(discussion) !== send) return;
+          const next = new Map(this.#asking);
+          next.delete(discussion);
+          this.#asking = next;
+          this.#changed();
+        });
+      },
       record: (failure) => this.#changed(new Map(this.#failures).set(requestKey(failure), failure)),
       retry: (failure) => {
         const key = requestKey(failure);
