@@ -56,6 +56,16 @@ describe('a focused block while the page changes', () => {
       overlap: 'both',
     });
   });
+  it('sends typing up to an earlier moment, and what came after it next (#9191)', () => {
+    const sync = new BlockTextSync('p', 'One');
+    sync.typed('One two');
+    const then = sync.text;
+    sync.typed('One two three');
+    expect(sync.flush(then)).toMatchObject({ base: 'One', set: 'One two' });
+    expect(sync.text).toBe('One two three');
+    sync.settled(true, 0);
+    expect(sync.flush()).toMatchObject({ base: 'One two', set: 'One two three' });
+  });
   it('sends typing as one whole-text op with the text it started from', () => {
     const sync = new BlockTextSync('b', 'Ship the stack');
     sync.typed('Ship the stack today');

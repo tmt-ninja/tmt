@@ -39,7 +39,13 @@ export type Typed =
     };
 /** The text of each block a step names, as the step found it or left it. */
 type Texts = ReadonlyMap<string, string>;
-type Entry = { ops: BlockOp[]; inverse: BlockOp[]; run?: Run; before?: Texts; after?: Texts };
+export type Entry = {
+  ops: BlockOp[];
+  inverse: BlockOp[];
+  run?: Run;
+  before?: Texts;
+  after?: Texts;
+};
 
 /** The texts `ops` change or mark, before them and after them. */
 function texts(tree: BlockTree, ops: readonly BlockOp[]): { before: Texts; after: Texts } {
@@ -228,9 +234,13 @@ export class BlockHistory {
   canRedo(): boolean {
     return this.#redo.length > 0;
   }
+  /** The latest gesture, for `undo` to take back a little later: what is typed until then is a
+   * gesture of its own. */
+  take(): Entry | undefined {
+    return this.#undo.pop();
+  }
   /** The ops that take the latest gesture back on the page as it is in `tree`, or nothing to undo. */
-  undo(tree: BlockTree): BlockOp[] | undefined {
-    const entry = this.#undo.pop();
+  undo(tree: BlockTree, entry = this.take()): BlockOp[] | undefined {
     if (!entry) return undefined;
     if (entry.run) entry.run.open = false;
     this.#redo.push(entry);

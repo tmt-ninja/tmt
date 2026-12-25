@@ -595,6 +595,31 @@ test.describe('with the clipboard', () => {
     expect(await drawn(page)).toEqual(before);
   });
 
+  // The undo waits for the save of what is typed; the letters typed in that time stay.
+  for (const sending of [false, true])
+    test(`letters typed right after an undo stay, ${sending ? 'with a save on its way' : 'before any save'}`, async ({
+      page,
+    }) => {
+      await mount(page);
+      const text = await block(page, 'short').innerText();
+      await block(page, 'short').click();
+      await press(page, 'End');
+      await page.keyboard.type(' away');
+      if (sending) {
+        await page.evaluate(() => window.holdServe(true));
+        await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+        await page.keyboard.type(' too');
+      }
+      await press(page, 'ControlOrMeta+z');
+      await page.keyboard.type(' stays');
+      if (sending) await page.evaluate(() => window.holdServe(false));
+      await expect(block(page, 'short')).toHaveText(`${text} stays`);
+      await expect.poll(() => page.evaluate(() => window.serveText('short'))).toBe(`${text} stays`);
+      // It is a step of its own.
+      await press(page, 'ControlOrMeta+z');
+      await expect(block(page, 'short')).toHaveText(text);
+    });
+
   for (const how of ['type', 'compose', 'paste a word'] as const)
     test(`an emptied page takes the keys at once: ${how}`, async ({ page }) => {
       await mount(page);
