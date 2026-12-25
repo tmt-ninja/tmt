@@ -505,6 +505,8 @@ type BlockState = Pick<
   Pick<Pointer, 'hovered' | 'drag'> & {
     /** The block whose comment button Tab reaches: the page has one, not one for each block. */
     commentStop?: string;
+    /** The block an arrow key takes the button from, until the next one has the focus. */
+    commentFrom?: string;
   };
 
 function stateIn(state: BlockState, tree: BlockTree, block: string): BlockState {
@@ -523,6 +525,7 @@ function stateIn(state: BlockState, tree: BlockTree, block: string): BlockState 
     // Which blocks have a link changes with the page; only an open menu asks.
     canCopyBlockLink: on(state.blockMenu) && state.canCopyBlockLink,
     commentStop: at(state.commentStop),
+    commentFrom: at(state.commentFrom),
     drag: state.drag,
     editing: on(state.editing),
     hovered: at(state.hovered),
@@ -704,14 +707,15 @@ export function StructuredPage(props: StructuredPageProps) {
   );
   // The block that had the focus or a click last, else the first one. A screen reader reads on
   // without moving the focus: its click on a block brings the button there.
-  const [focused, setFocused] = useState<string>();
+  const [stop, setStop] = useState<{ at?: string; from?: string }>({});
   const commentStop =
-    focused !== undefined && props.tree.visible(focused)
-      ? focused
+    stop.at !== undefined && props.tree.visible(stop.at)
+      ? stop.at
       : props.tree.children(PAGE_PARENT)[0]?.id;
   const commentStopAt = ({ target }: { target: EventTarget }) => {
     const block = (target as Element).closest<HTMLElement>('[data-block-id]');
-    if (block) setFocused(block.dataset.blockId);
+    const at = block?.dataset.blockId;
+    if (at) setStop((now) => (now.at === at && !now.from ? now : { at }));
   };
   const onCommentStep = useCallback((from: string, by: 1 | -1) => {
     const blocks = [
@@ -721,7 +725,9 @@ export function StructuredPage(props: StructuredPageProps) {
     ];
     const next = blocks[blocks.findIndex((block) => block.dataset.blockId === from) + by];
     if (!next) return;
-    flushSync(() => setFocused(next.dataset.blockId));
+    // The button it comes from goes only once the next one has the focus: with the focus nowhere,
+    // a selected block would take it.
+    flushSync(() => setStop({ at: next.dataset.blockId, from }));
     next.querySelector<HTMLElement>(':scope > .structured-comment-action button')?.focus();
   }, []);
   const { drag, start, wasDrag } = useBlockDrag(props.tree, () => root.current, drop);
@@ -902,6 +908,7 @@ export function StructuredPage(props: StructuredPageProps) {
     blockMenu: props.blockMenu,
     canCopyBlockLink: props.canCopyBlockLink,
     commentStop,
+    commentFrom: stop.from,
     drag,
     editing: props.editing,
     hovered,
@@ -1569,6 +1576,7 @@ const PageBlock = memo(function PageBlock({
       {!rest.drafts?.has(block.id) &&
         (rest.commentsShown ||
           rest.commentStop === block.id ||
+          rest.commentFrom === block.id ||
           (!drag && pointer.hovered === block.id)) && (
           <BlockCommentAction
             shown={!drag && pointer.hovered === block.id}
