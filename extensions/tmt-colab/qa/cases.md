@@ -1538,3 +1538,20 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "messages of two devices stand in Chat in the order they were sent" in
   `acceptance/discussion.spec.ts` and `test/chat-rows.test.ts`.
 - **Origin:** #9369
+
+### QA-102 Type lines while an agent deletes the line above them
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Open a page whose messages need 250 ms to the server and 250 ms back. Click at the end of a text and
+     at once type 70 keys, 30 ms apart: letters, and now and then Enter, Home and End.
+  2. After about 30 keys let an agent delete the block that has the caret (`tmt colab block delete`).
+  3. When all is stored, reload. Repeat with 0 and 150 ms, and with other keys.
+- **Expected:** Each letter that was typed in a line stands on the page, or in the deleted block
+  (`tmt colab block ls --all`), or is offered back. The lines typed after the deleted one never leave the page.
+- **Reproduce:** On a version without the fix, the letters right after an Enter near the delete are gone.
+- **Verify:** 15 orders of keys, and no letter lost in any.
+- **Automated by:** "a line typed after an Enter stays when somebody deletes the line above it" in
+  `e2e/block-keys-order.spec.ts`. The random keys are run by hand.
+- **Origin:** #9376

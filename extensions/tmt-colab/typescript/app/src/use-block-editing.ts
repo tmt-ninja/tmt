@@ -445,6 +445,9 @@ export interface Editing {
   /** The latest of both, when the editor draws, from what it shows until now; absent where it merges
    * its keys itself (`from`). */
   draw?(seen?: { readonly text: string; readonly caret: number }): Shown | undefined;
+  /** What the text is now, for an editor that is only made now: `text` is from an earlier moment
+   * when the block left the page for a while (#9376). */
+  first(): { readonly text: string; readonly caret: number };
 }
 
 /** A batch the serve refused: what the status line says, and whether it may be sent again. It may
@@ -947,6 +950,7 @@ export function useBlockEditing(
         version: ++version.current,
         from,
         draw: drawOf(next),
+        first: () => ({ text: next.text, caret: caret.current }),
       });
     },
     [drawOf],
@@ -977,6 +981,14 @@ export function useBlockEditing(
    * - its block is gone: its draft stays, which the page offers when it is opened again. */
   const owed = useRef(new Set<BlockTextSync>());
   const [owing, setOwing] = useState(0);
+  /** The page is closed: nothing is drawn, so nothing owed goes out any more, and its draft stays. */
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
   const owe = useCallback((text: BlockTextSync) => {
     owed.current.add(text);
     setOwing((now) => now + 1);
@@ -1265,7 +1277,10 @@ export function useBlockEditing(
       // before it would send typing that the gesture then takes for unsent (#8592).
       if (sync.current?.pending || owed.current.size)
         await new Promise((resolve) => setTimeout(resolve));
-    } while (sync.current?.pending || owed.current.size || lastBatch.current !== last);
+    } while (
+      !closed.current &&
+      (sync.current?.pending || owed.current.size || lastBatch.current !== last)
+    );
   }, [flush]);
   const show = useCallback(
     (current: BlockTextSync, shown: Shown, follows = false) => {
@@ -1280,6 +1295,7 @@ export function useBlockEditing(
         from: shown.from,
         follows,
         draw: drawOf(current),
+        first: () => ({ text: current.text, caret: caret.current }),
       };
       // An agent that writes elsewhere on the page leaves the editor alone (#9184).
       setEditing((now) =>

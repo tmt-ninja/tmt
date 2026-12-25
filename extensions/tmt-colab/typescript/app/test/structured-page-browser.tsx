@@ -664,6 +664,8 @@ declare global {
     holdServe(hold: boolean): void;
     /** Waits until everything typed is saved, as the page does before it offers drafts or exports. */
     settleEdits(): Promise<void>;
+    /** The page is closed, as by a tab switch. */
+    closePage(): void;
     /** How many commits the serve holds now. */
     heldCommits(): number;
     /** The page's view of each commit reaches the editor this many ms after the commit settles
@@ -1679,7 +1681,9 @@ export function mount(
       </section>
     );
   }
-  createRoot(host).render(
+  const root = createRoot(host);
+  window.closePage = () => root.unmount();
+  root.render(
     <AgentPresentation value={options.holdMentionAgents ? presentedAgents : []}>
       <Page />
     </AgentPresentation>,
