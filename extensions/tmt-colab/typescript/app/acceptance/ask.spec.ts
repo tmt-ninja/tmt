@@ -623,8 +623,8 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       await s.door.remote.kill();
       process.kill(parked.pid as number, 'SIGKILL');
       await restartRemote(world, s.door);
-      // Recovery preserves the original uncertain state and leaves only read-only
-      // recheck or abandon; no recipient effect or second core launch is allowed.
+      // Recovery preserves the original uncertain state and offers to ask the same operation again
+      // or to abandon it, and does neither by itself; no recipient effect or second core launch is allowed.
       expect(s.recipient.received()).toHaveLength(0);
       // The harness records the parked launch before core runs; it has no effect.
       expect(dispatches(world)).toHaveLength(1);
@@ -634,7 +634,10 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
         'uncertain',
         { timeout: 60_000 },
       );
-      await s.askerPage.getByRole('button', { name: 'Check again' }).click();
+      await expect(
+        askEntry(s.askerPage, ask.operationId).getByRole('button', { name: 'Retry', exact: true }),
+      ).toBeEnabled();
+      await expect(s.askerPage.getByRole('button', { name: 'Check again' })).toHaveCount(0);
       await expect(askState(s.askerPage, ask.operationId)).toHaveAttribute(
         'data-state',
         'uncertain',

@@ -1611,6 +1611,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .ask-supporting {
   margin: 0;
 }
+/* The words under a message's state and its actions stand apart from them. */
+.chat-panel .chat-delivery-actions .ask-supporting {
+  margin-block-start: var(--tmt-ui-space-xs);
+}
 
 /* The menu list drops below this block: the message itself, not the asks and replies after it. */
 .comment-main {
@@ -2320,6 +2324,40 @@ p.question-history,
   gap: 0 var(--tmt-ui-space-xs);
   margin-top: var(--tmt-ui-space-xs);
   padding-inline: var(--tmt-ui-space-m);
+}
+/* One line on a phone too: the action stays beside the state, and a long agent name gives way.
+   An error takes the lines that it needs. */
+.question-undelivered > [role='status']:not(:has([role='alert'])) {
+  flex-wrap: nowrap;
+}
+.question-undelivered > [role='status']:not(:has([role='alert'])) .notice-line {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  white-space: pre;
+}
+.question-undelivered > [role='status']:not(:has([role='alert'])) > .ask-again-action {
+  flex: none;
+}
+.question-undelivered > [role='status']:not(:has([role='alert'])) > [data-tmt-ui] {
+  min-width: 0;
+}
+.question-undelivered > [role='status']:not(:has([role='alert'])) .agent-chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.question-undelivered > [role='status']:not(:has([role='alert'])) .agent-chip-name {
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  /* The 44px target has its own space on both sides, which leaves the name more room. */
+  .question-undelivered > [role='status']:not(:has([role='alert'])) {
+    column-gap: 0;
+  }
+  .question-undelivered > [role='status']:not(:has([role='alert'])) > .ask-again-action {
+    margin-inline-end: calc(-1 * var(--tmt-ui-space-m));
+  }
 }
 .question-group-footer .question-undelivered > [role='status'] {
   padding-inline: 0;

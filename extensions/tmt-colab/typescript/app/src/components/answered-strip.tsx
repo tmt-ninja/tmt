@@ -26,7 +26,7 @@ export const AnsweredStrip = forwardRef<
     /** On its way: not stored yet, or its agents are not asked yet. */
     unsent?: boolean;
     /** Stored, but an agent that it names was not told, or may not have been. */
-    undelivered?: boolean;
+    undelivered?: boolean | 'unconfirmed';
     expanded: boolean;
     panelId: string;
     onToggle(): void;
@@ -51,6 +51,7 @@ export const AnsweredStrip = forwardRef<
   ref,
 ) {
   const marked = useBusyMark(unsent);
+  const missed = undelivered === 'unconfirmed' ? text.askUnconfirmed : text.askNotDelivered;
   const summary = questionText(markdownPlainText(answer, location.origin));
   return (
     <div className="answered-strip-row">
@@ -59,7 +60,7 @@ export const AnsweredStrip = forwardRef<
         ref={ref}
         className="question-line answered-strip"
         data-state={unsent ? 'sending' : undelivered ? 'undelivered' : 'answered'}
-        aria-label={`${question.title}, ${unsent ? text.answerNotSentYet : undelivered ? text.askNotDelivered : 'Answered'}: ${summary}`}
+        aria-label={`${question.title}, ${unsent ? text.answerNotSentYet : undelivered ? missed : 'Answered'}: ${summary}`}
         aria-expanded={expanded}
         aria-controls={panelId}
         aria-disabled={pending || undefined}
@@ -85,9 +86,7 @@ export const AnsweredStrip = forwardRef<
         {unsent && marked && (
           <span className="answered-strip-sending">{text.answerNotSentYet}</span>
         )}
-        {undelivered && !unsent && (
-          <span className="answered-strip-sending">{text.askNotDelivered}</span>
-        )}
+        {undelivered && !unsent && <span className="answered-strip-sending">{missed}</span>}
         {!expanded && !unsent && (
           <span className="answered-strip-chevron" aria-hidden="true">
             <ChevronDown size={14} />

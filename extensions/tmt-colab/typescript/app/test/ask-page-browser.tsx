@@ -892,6 +892,9 @@ export async function mount(
       actions.push(`recheck:${operationId}`);
       if (readRefusal) throw new ReadRefusedError(readRefusal);
     },
+    async resend(operationId) {
+      actions.push(`resend:${operationId}`);
+    },
     async sendNow(operationId) {
       actions.push(`sendNow:${operationId}`);
       await trackingGate;
@@ -2123,6 +2126,14 @@ export function syncRecords(state: PageAsk['state'] = 'uncertain', operationId =
     },
   ];
   current = { ...current, asks: records };
+  emit();
+}
+
+/** An unconfirmed Ask that is too old to be asked again (#9404). */
+export function syncOldRecords() {
+  syncRecords();
+  records[0].issuedAt -= 8 * 24 * 60 * 60 * 1000;
+  current = { ...current, asks: [...records] };
   emit();
 }
 

@@ -21,6 +21,7 @@ import {
   provablyUnsent,
 } from './ask-remote.js';
 import { AskAgainAction, type AskAgainInput } from './ask-again.js';
+import { ResendButton, resendable } from './ask-resend.js';
 import type { RemoteAgent } from './ask-remote.js';
 import type { AskDestination } from './ask-intent.js';
 import type { AgentDirectoryObservation } from './live-ask.js';
@@ -62,6 +63,8 @@ export interface AskBinding {
     retryOf?: string | null;
   }): Promise<PreviewAttempt>;
   recheck(operationId: string): Promise<void>;
+  /** Sends an unconfirmed Ask again under its own operation ID, which the machine takes once. */
+  resend(operationId: string): Promise<void>;
   /** Asks Core to type an accepted message now (#4136); the page shows what came of it. */
   sendNow(operationId: string): Promise<void>;
   abandon(operationId: string): Promise<void>;
@@ -164,7 +167,7 @@ export function AskPanel({
     // records changes identity on every render; its states are what this depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordStates]);
-  async function action(record: PageAsk, kind: 'recheck' | 'abandon' | 'sendNow') {
+  async function action(record: PageAsk, kind: 'recheck' | 'resend' | 'abandon' | 'sendNow') {
     if (!binding || blocked || !record.canTrack || busy.current.has(record.operationId)) return;
     busy.current.add(record.operationId);
     setPending(new Set(busy.current));
@@ -213,7 +216,10 @@ export function AskPanel({
     );
   }
   // Only the current operation for each recipient participates. Each keeps its own retry fence.
-  const rechecks = [...latest.values()].filter(recheckable).filter((record) => record.canTrack);
+  // Asking again reads the state first, so Check again stands only where Ask again does not (#9404).
+  const rechecks = [...latest.values()].filter(
+    (record) => record.canTrack && recheckable(record) && !resendable(record),
+  );
   const turns = records.map((record) => {
     const retryInput =
       typeof suppliedRetryInput === 'function' ? suppliedRetryInput(record) : suppliedRetryInput;
@@ -224,7 +230,9 @@ export function AskPanel({
           : (refusals[record.reason ?? ''] ?? states.refused)
         : record.state === 'accepted' && (record.reply !== undefined || record.resultUnavailable)
           ? text.askDeliveryAccepted
-          : states[record.state];
+          : resendable(record)
+            ? text.askUncertainAgain
+            : states[record.state];
     const agent = record.agentName || text.askAgentLabel;
     const waitingForAgent =
       ['dispatching', 'accepted'].includes(record.state) && !record.resultUnavailable;
@@ -248,7 +256,11 @@ export function AskPanel({
       record.state === 'accepted' && !record.resultUnavailable
         ? messageStates?.[record.operationId]
         : undefined;
-    const targets = renderUser ? rechecks : recheckable(record) ? [record] : [];
+    const targets = renderUser
+      ? rechecks
+      : recheckable(record) && !resendable(record)
+        ? [record]
+        : [];
     const canRecheck = targets[0] === record;
     const disabled = !binding || blocked || !record.canTrack || pending.has(record.operationId);
     // Send now is Core's answer and nothing else (#4136): a message of the owner's own device that
@@ -277,7 +289,8 @@ export function AskPanel({
     // ChatPanel owns in-flight status. The actions still belong to the operation they act on.
     const chatPending = chat && isChatPending(record, shared);
     const canAbandon = record.state === 'uncertain';
-    const actions = !readOnly && (canSendNow || canRecheck || canAbandon) && (
+    const canResend = resendable(record);
+    const actions = !readOnly && (canSendNow || canRecheck || canAbandon || canResend) && (
       <span
         className="conversation-status-actions"
         data-paired={(canSendNow && canRecheck) || undefined}
@@ -291,6 +304,13 @@ export function AskPanel({
             onActivate={(event) => {
               if (event.isTrusted && record.canTrack) void action(record, 'sendNow');
             }}
+          />
+        )}
+        {canResend && (
+          <ResendButton
+            busy={pending.has(record.operationId)}
+            disabled={disabled}
+            onResend={() => void action(record, 'resend')}
           />
         )}
         {canRecheck && (
