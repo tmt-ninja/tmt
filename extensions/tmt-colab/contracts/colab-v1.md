@@ -2219,8 +2219,9 @@ Positions count Unicode scalar values.
   `checkpoint_fullfsync=ON`. Changes that wait at the same time share one wait, and no answer goes out
   before it.
 
-The owner keeps the last 200 changes, and up to 1 MiB of those younger than a day. None stays longer than
-seven days. A writer is forgotten 30 days after its last change.
+The owner keeps the last 200 changes, and up to 1 MiB of those younger than a day. Together they are at most
+4 MiB, what a page can hold; only the newest one stays at any size. None stays longer than seven days. A
+writer is forgotten 30 days after its last change.
 
 #### The trash
 
