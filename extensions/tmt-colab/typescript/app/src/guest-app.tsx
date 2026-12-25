@@ -475,7 +475,7 @@ export function GuestApp({
             <p>{guestText.noAddressBody}</p>
           </NoticeCard>
         ) : state.kind === 'daily' ? (
-          <NoticeCard state="blocked" eyebrow={guestText.product} title={guestText.daily}>
+          <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.daily}>
             <p>{guestText.dailyBody}</p>
           </NoticeCard>
         ) : state.kind === 'opening' ? (

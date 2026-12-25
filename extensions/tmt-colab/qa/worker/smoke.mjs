@@ -79,6 +79,13 @@ try {
     await budget(429, 'reserve/new/write-3');
     for (let i = 1; i < n; i++) await budget(200, 'reserve/' + i + '/write-3,read-1,requests-8');
   }
+  // The list says 'open' only while there is room for a page of any size.
+  const room = (status, op) => check(status, '/' + op, 'GET', { 'X-Trial-Index': 'room' });
+  await room(200, 'reserve/' + id + '/write-112');
+  assert.equal((await room(200, 'pages')).publishing, 'open');
+  await room(200, 'reserve/' + id + '/write-1');
+  assert.equal((await room(200, 'pages')).publishing, 'daily');
+  await room(429, 'reserve/new/write-5');
   assert.deepEqual(await check(200, path, 'GET', { ...admin, 'X-Trial-Admission': '1' }), [
     180,
     true,
