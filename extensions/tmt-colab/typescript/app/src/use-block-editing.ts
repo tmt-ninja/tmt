@@ -942,6 +942,13 @@ export function useBlockEditing(
     [drawOf],
   );
 
+  /** `open` outside a key press. The editor is there at once: a letter typed before the next draw
+   * would go into the one that is left, and be lost. */
+  const openNow = useCallback(
+    (next: BlockTextSync, at: number, from?: string) => flushSync(() => open(next, at, from)),
+    [open],
+  );
+
   /** What a text that is left still has to send, drawn on the page until it goes out. */
   const drawRest = useCallback((current: BlockTextSync, ops?: BlockOp[]) => {
     const key = leaving.current.get(current);
@@ -1707,7 +1714,7 @@ export function useBlockEditing(
       recovery?.remember(current.id, undefined, current.base, current.text);
       if (here >= 0) {
         arriving.current = undefined;
-        open(current, [...head].length + caret.current, current.text);
+        openNow(current, [...head].length + caret.current, current.text);
       }
       if (sync.current === current) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
       else {
@@ -1715,7 +1722,7 @@ export function useBlockEditing(
         restRef.current(current);
       }
     },
-    [open, flush, recovery],
+    [openNow, flush, recovery],
   );
   /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. */
   const split = useCallback(
@@ -1791,10 +1798,10 @@ export function useBlockEditing(
       const place = caret.current - back;
       into.put(now.slice(0, back).join(''));
       current.put(now.slice(back).join(''));
-      if (sync.current === into) open(current, Math.max(0, place), current.text);
+      if (sync.current === into) openNow(current, Math.max(0, place), current.text);
       flush();
     },
-    [edit, flush, open, out, mayChange, typedFirst, typedOps, drawRest],
+    [edit, flush, open, openNow, out, mayChange, typedFirst, typedOps, drawRest],
   );
 
   /** A format key or a pasted link on `range` of the focused block: the mark goes on, or off when
