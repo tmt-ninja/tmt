@@ -1835,6 +1835,11 @@ a.tmt-block-mention:focus-visible {
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
 
+:where(.tmt-block-doc[data-narrow]) .tmt-block[data-kind='question'] > .tmt-block-handle {
+  top: auto;
+  bottom: calc(100% - var(--tmt-ui-space-m));
+}
+
 
 @container tmt-block-doc (max-width: 480px) {
   .tmt-block-doc-body {
@@ -1853,6 +1858,10 @@ a.tmt-block-mention:focus-visible {
     border-radius: var(--tmt-ui-radius-card);
     background: var(--tmt-ui-surface-sheet);
     box-shadow: var(--tmt-ui-shadow-overlay);
+  }
+  .tmt-block[data-kind='question'] > .tmt-block-handle {
+    top: auto;
+    bottom: calc(100% - var(--tmt-ui-space-m));
   }
   .tmt-block-todo {
     grid-template-columns: 20px minmax(0, 1fr);
