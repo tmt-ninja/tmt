@@ -396,8 +396,7 @@ body:not(:has(.tmt-ui-shell)) {
   color: var(--tmt-ui-color-secondary);
 }
 .tmt-page-loading > .tmt-ui-busy-mark {
-  width: 24px;
-  height: 24px;
+  font-size: 24px;
 }
 
 /* Digest web: sample-data note and usage table. */

@@ -333,6 +333,10 @@
           function measureHeight() {
             heightTimer = undefined;
             if (stopped || !document.body) return;
+            // A hidden frame (a mockup screen paged away) has no boxes, though it can keep its width:
+            // what it reads is wrong, and a root filled then stays filled. The observer calls again
+            // when it shows (#9336).
+            if (!document.documentElement.getClientRects().length) return;
             if (mockupFit) fillCollapsingRoots(document.body);
             sizeScopes();
             const fit = mockupFit ? measureFitWidth() : 0,

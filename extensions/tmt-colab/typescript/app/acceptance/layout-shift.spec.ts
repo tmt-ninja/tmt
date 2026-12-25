@@ -16,6 +16,43 @@ const desktop = { width: 1440, height: 900 };
 const canvasTop = (page: Page) =>
   page.locator('.canvas').evaluate((node) => node.getBoundingClientRect().top);
 
+for (const { width, height } of [desktop, phone])
+  test(`a slow opening draws one kind of ring from its first frame at ${width} (#9336)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const owner = await pairBrowser(world, 'reader');
+      const created = createPage(world, 'Review', '<p id="quote">First version</p>');
+      const page = await owner.context.newPage();
+      await page.setViewportSize({ width, height });
+      await page.route('**/x/colab/**', async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await route.continue();
+      });
+      await page.addInitScript(() => {
+        const rings = ((window as unknown as { rings: string[] }).rings = []) as string[];
+        const look = () => {
+          for (const mark of document.querySelectorAll<HTMLElement>(
+            '.tmt-ui-shell-loading > .tmt-ui-busy-mark, .page-opening .tmt-ui-busy-mark',
+          )) {
+            if (!mark.checkVisibility({ visibilityProperty: true })) continue;
+            const arc = getComputedStyle(mark.querySelector('svg')!).display !== 'none';
+            const ring = `${arc ? 'arc' : 'steps'} ${Math.round(mark.getBoundingClientRect().width)}`;
+            if (rings.at(-1) !== ring) rings.push(ring);
+          }
+          requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
+      await page.goto(new URL(created.path, door.origin).href);
+      // Every request waits, so the page itself takes long.
+      await expect(page.frameLocator('iframe').locator('#quote')).toHaveText('First version', {
+        timeout: 30_000,
+      });
+      const rings = await page.evaluate(() => (window as unknown as { rings: string[] }).rings);
+      expect(rings).toEqual(['steps 44']);
+    });
+  });
+
 test('late work status keeps the unassigned HTML page in place on a phone', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());

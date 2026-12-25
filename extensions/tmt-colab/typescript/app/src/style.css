@@ -1,3 +1,4 @@
+@import '@tmt/browser-ui/busy-steps.css';
 @import './annotation-number.css';
 
 * {
@@ -855,89 +856,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 :is(.page-cards, .html-outline)[data-theme='dark'] {
   color-scheme: dark;
-}
-/* The working agent, opening page and pending preview share this host-only ring.
-   Keep the cells stationary, including in the 13px overlay where each is one
-   CSS pixel. A single sweep lights successive cells. Other busy marks keep their arc. */
-@supports (mask-image: linear-gradient(currentColor 0 0)) {
-  :is(.tmt-ui-shell-open-state > .tmt-ui-busy-mark, .tmt-ui-busy-steps) {
-    --cell: linear-gradient(currentColor 0 0);
-    --pitch: calc(1em / 12);
-    --dot-size: 0.06em;
-    --p1: calc(50% - 4.5 * var(--pitch));
-    --p2: calc(50% - 3.5 * var(--pitch));
-    --p3: calc(50% - 2.5 * var(--pitch));
-    --p4: calc(50% - 1.5 * var(--pitch));
-    --p5: calc(50% - 0.5 * var(--pitch));
-    --p6: calc(50% + 0.5 * var(--pitch));
-    --p7: calc(50% + 1.5 * var(--pitch));
-    --p8: calc(50% + 2.5 * var(--pitch));
-    --p9: calc(50% + 3.5 * var(--pitch));
-    --p10: calc(50% + 4.5 * var(--pitch));
-    mask:
-      var(--cell) var(--p6) var(--p1),
-      var(--cell) var(--p7) var(--p1),
-      var(--cell) var(--p8) var(--p2),
-      var(--cell) var(--p9) var(--p3),
-      var(--cell) var(--p10) var(--p4),
-      var(--cell) var(--p10) var(--p5),
-      var(--cell) var(--p10) var(--p6),
-      var(--cell) var(--p10) var(--p7),
-      var(--cell) var(--p9) var(--p8),
-      var(--cell) var(--p8) var(--p9),
-      var(--cell) var(--p7) var(--p10),
-      var(--cell) var(--p6) var(--p10),
-      var(--cell) var(--p5) var(--p10),
-      var(--cell) var(--p4) var(--p10),
-      var(--cell) var(--p3) var(--p9),
-      var(--cell) var(--p2) var(--p8),
-      var(--cell) var(--p1) var(--p7),
-      var(--cell) var(--p1) var(--p6),
-      var(--cell) var(--p1) var(--p5),
-      var(--cell) var(--p1) var(--p4),
-      var(--cell) var(--p2) var(--p3),
-      var(--cell) var(--p3) var(--p2),
-      var(--cell) var(--p4) var(--p1),
-      var(--cell) var(--p5) var(--p1);
-    mask-size: var(--dot-size) var(--dot-size);
-    mask-repeat: no-repeat;
-  }
-  .tmt-ui-shell-open-state > .tmt-ui-busy-mark {
-    --dot-size: 1px;
-    font-size: 12px;
-  }
-  :is(.tmt-ui-shell-open-state > .tmt-ui-busy-mark, .tmt-ui-busy-steps) > svg {
-    display: none;
-  }
-  :is(.tmt-ui-shell-open-state > .tmt-ui-busy-mark, .tmt-ui-busy-steps)::before {
-    content: '';
-    display: block;
-    width: 100%;
-    height: 100%;
-    color: var(--tmt-ui-color-text);
-    --tip: var(--tmt-ui-color-mark-red);
-    background: conic-gradient(
-      from 15deg,
-      transparent 84deg,
-      color-mix(in srgb, currentColor 16%, transparent) 148deg,
-      color-mix(in srgb, currentColor 42%, transparent) 224deg,
-      currentColor 304deg 330deg,
-      var(--tip) 330deg 360deg
-    );
-    animation: tmt-ui-busy 1.44s steps(24) infinite;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    :is(.tmt-ui-shell-open-state > .tmt-ui-busy-mark, .tmt-ui-busy-steps)::before {
-      animation: none;
-    }
-  }
-  @media (forced-colors: active) {
-    :is(.tmt-ui-shell-open-state > .tmt-ui-busy-mark, .tmt-ui-busy-steps)::before {
-      forced-color-adjust: none;
-      color: CanvasText;
-      --tip: Highlight;
-    }
-  }
 }
 /* The pending page (#3976): the header holds, one spinner sits centred in the area a loaded page gets.
    It shares the stepped mark with mockup loading and the working agent in the pill. */

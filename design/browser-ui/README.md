@@ -209,6 +209,8 @@ A valid module Home claim replaces the standalone Home row with the claiming
 module. Search and the module rows come first, followed by that current module's
 submenu when it has one. Hosts that render the separated submenu load
 `@tmt/browser-ui/shell-current-menu.css` with the shell.
+Every shell host loads `@tmt/browser-ui/busy-steps.css`: the shell's loading mark, the working
+agent and a mark with the class `tmt-ui-busy-steps` draw its stepped ring, and without it the arc.
 Rows truncate to one line and retain their full labels on hover.
 An update with the same rows keeps them and patches only the selection, counts and labels; only a
 change of rows or controls rebuilds the rail (`e2e/rail-update.spec.ts`). A row's tip follows

@@ -620,6 +620,17 @@ IDs are never reused. A removed case leaves a gap.
   selected. Use in draft changes the selection. Only the final Send records an answer, and
   reopening shows that answer and the discussion.
 
+### QA-093 Come back to a mockup screen
+
+- **Kind:** visual
+- **Severity:** low
+- **Steps:**
+  1. Open a page with a mockup of three screens whose content is narrower than the column.
+  2. Go to the next screen and back.
+  3. Go to the next screen, open full screen, close it, and go back to the first.
+- **Expected:** The first screen has the same size and the same place each time, at 1440 and 390.
+- **Automated by:** `e2e/structured-page.spec.ts` (#9336).
+
 ### QA-094 Add files while the connection drops
 
 - **Kind:** functional

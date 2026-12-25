@@ -15,7 +15,7 @@ import (
 
 func TestEmbeddedAssetsMatchSources(t *testing.T) {
 	entries, err := assets.ReadDir("assets")
-	if err != nil || len(entries) != 14 {
+	if err != nil || len(entries) != 15 {
 		t.Fatal(entries, err)
 	}
 	for _, e := range entries {
@@ -26,6 +26,8 @@ func TestEmbeddedAssetsMatchSources(t *testing.T) {
 			path = "design/browser-ui/generated/static.css"
 		case "shell-current-menu.css":
 			path = "design/browser-ui/src/shell-current-menu.css"
+		case "busy-steps.css":
+			path = "design/browser-ui/src/busy-steps.css"
 		}
 		b, err := os.ReadFile("../../../../../" + path)
 		if err != nil || !bytes.Equal(b, []byte(asset(name))) {
