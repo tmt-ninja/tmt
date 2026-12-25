@@ -103,14 +103,17 @@ test.describe('share dialog', () => {
 const through = (page: Page) =>
   page.evaluate(() => (window as unknown as { shareThrough(): void }).shareThrough());
 
+/** A clipboard of this page alone: the real one can be the computer's. */
+const ownClipboard = (page: Page) =>
+  page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => Object.assign(window, { copied: text }) },
+    }),
+  );
+
 test.describe('share by link', () => {
   test('shares, copies a link, adds an agent, ends a link and stops', async ({ page }) => {
-    // A clipboard of this page alone: the real one can be the computer's.
-    await page.addInitScript(() =>
-      Object.defineProperty(navigator, 'clipboard', {
-        value: { writeText: async (text: string) => Object.assign(window, { copied: text }) },
-      }),
-    );
+    await ownClipboard(page);
     await shares(page, 'none');
     const section = links(page);
     await expect(section).toContainText('1 page, 3 pictures, 2 files, 14 MB');
@@ -228,6 +231,7 @@ test.describe('share by link', () => {
   });
 
   test('gives the agent of a hosted page its address and its header', async ({ page }) => {
+    await ownClipboard(page);
     await shares(page, 'hosted-shared');
     const copy = links(page).getByRole('button', { name: 'Copy: Agent (MCP), can edit Scout' });
     await copy.click();
