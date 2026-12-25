@@ -20,8 +20,11 @@ async function open(page: Page, width: number, options: Record<string, unknown> 
   await page.goto('/test/ask-page-browser.html');
   await run(page, 'mount', { structured: true, structuredOutline: true, ...options });
   await expect(chatAction(page)).toBeVisible();
-  if (options.structured !== false)
+  if (options.structured !== false) {
     await expect(page.locator('[data-block-id]').first()).toBeVisible();
+    // The page's height is compared: its last blocks have come too (#9038).
+    await expect(page.locator('.tmt-block-later')).toHaveCount(0);
+  }
 }
 /** The base duration, long enough to look at a movement while it runs. */
 const slow = (page: Page) =>
