@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -54,7 +55,7 @@ func TestAStartOnARememberedBindingCommitsTheBoundStart(t *testing.T) {
 			read := func() (*core.ResumeSnapshot, error) {
 				return &core.ResumeSnapshot{PriorBinding: &admitted, Selected: tc.selected, Fence: current.Fence}, nil
 			}
-			got := admitIndependentHookKey(t.Context(), store, current, runtime, tc.driver, session, read)
+			got := admitIndependentHookKey(t.Context(), home.Root{}, store, current, runtime, tc.driver, session, read)
 			if got == nil {
 				t.Fatal("start was not admitted")
 			}

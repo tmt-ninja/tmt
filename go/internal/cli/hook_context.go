@@ -457,7 +457,7 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe, incarnation core.ProcessIncarnation,
 	read func() (*core.ResumeSnapshot, error),
 ) output.Report {
-	current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverClaude, session, read)
+	current = admitIndependentHookKey(ctx, root, store, current, incarnation, core.DriverClaude, session, read)
 	if current == nil {
 		return hookReport{}
 	}
@@ -489,7 +489,7 @@ func unadmittedHookKey(snapshot *core.ResumeSnapshot) bool {
 	return snapshot.PriorBinding.Session == (core.BindingSessionState{RuntimeState: "unknown"})
 }
 
-func admitIndependentHookKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+func admitIndependentHookKey(ctx context.Context, root home.Root, store ports.Store, current *core.ResumeSnapshot,
 	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
 ) *core.ResumeSnapshot {
 	initial := *current.PriorBinding
@@ -499,16 +499,17 @@ func admitIndependentHookKey(ctx context.Context, store ports.Store, current *co
 		// proposal through commit_session (provider_hook_command.rs:1853,
 		// :2384), which re-remembers the session under fenced preferences.
 		// adopt_initial_session's no-remembered gate is the prompt/Stop path.
-		return commitBoundStart(ctx, store, current, incarnation, driver, session, read)
+		return commitBoundStart(ctx, root, store, current, incarnation, driver, session, read)
 	}
 	if canAdmitInitialHookKey(current) {
 		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
 			Driver: driver, ProviderSession: session, ObservedAtMs: hookNowMs()}
+		keep := startedOptions(ctx, root, driver, incarnation, initial)
 		var adopted bool
 		if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 			var err error
 			adopted, err = tx.Bindings().AdoptInitialSession(event)
-			return err
+			return keep(tx, adopted, err)
 		}); err != nil || !adopted {
 			return nil
 		}
@@ -532,7 +533,7 @@ func admitIndependentHookKey(ctx context.Context, store ports.Store, current *co
 	return current
 }
 
-func commitBoundStart(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+func commitBoundStart(ctx context.Context, root home.Root, store ports.Store, current *core.ResumeSnapshot,
 	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
 ) *core.ResumeSnapshot {
 	binding := *current.PriorBinding
@@ -544,6 +545,7 @@ func commitBoundStart(ctx context.Context, store ports.Store, current *core.Resu
 	if driver == core.DriverCodex {
 		mode = core.ResumeRuntimeEmbedded
 	}
+	keep := startedOptions(ctx, root, driver, incarnation, binding)
 	var committed bool
 	if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
@@ -551,7 +553,7 @@ func commitBoundStart(ctx context.Context, store ports.Store, current *core.Resu
 			Expected: binding, Fence: current.Fence, Next: next, Driver: driver, Mode: mode,
 			ProviderSession: session, ObservedAtMs: hookNowMs(),
 		})
-		return err
+		return keep(tx, committed, err)
 	}); err != nil || !committed {
 		return nil
 	}
@@ -646,6 +648,7 @@ func (app application) commitIndependentStart(ctx context.Context, root home.Roo
 	session string, model *string, next core.BindingSessionState,
 ) output.Report {
 	binding := *current.PriorBinding
+	keep := startedOptions(ctx, root, driver, *next.Runtime, binding)
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
@@ -653,6 +656,7 @@ func (app application) commitIndependentStart(ctx context.Context, root home.Roo
 			Expected: binding, Fence: current.Fence, Next: next, Driver: driver, Mode: mode,
 			ProviderSession: session, Model: model, ObservedAtMs: hookNowMs(),
 		})
+		err = keep(tx, committed, err)
 		return oweStartText(tx, binding.ID, *next.Runtime, committed, err)
 	})
 	if err != nil || !committed {
@@ -790,7 +794,7 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		// Native provider_hook_command.rs:299–334 admits the first proved
 		// key before running the normal independent startup observation.
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && unadmittedHookKey(current) {
-			current = admitIndependentHookKey(ctx, store, current, runtime, core.DriverClaude, lifecycle.Session, read)
+			current = admitIndependentHookKey(ctx, root, store, current, runtime, core.DriverClaude, lifecycle.Session, read)
 			if current == nil {
 				return hookReport{}
 			}
@@ -882,6 +886,7 @@ func (app application) replacePlainWithClaude(ctx context.Context, root home.Roo
 	if !ok {
 		return app.hookFailed("claude", body, false)
 	}
+	keep := startedOptions(ctx, root, core.DriverClaude, runtime, binding)
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
@@ -889,6 +894,7 @@ func (app application) replacePlainWithClaude(ctx context.Context, root home.Roo
 			Expected: binding, Fence: current.Fence, Next: next, Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault,
 			ProviderSession: lifecycle.Session, Model: model, ObservedAtMs: hookNowMs(),
 		})
+		err = keep(tx, committed, err)
 		return oweStartText(tx, binding.ID, runtime, committed, err)
 	})
 	if err != nil || !committed || associateStartedPreset(ctx, store, binding, next) != nil {

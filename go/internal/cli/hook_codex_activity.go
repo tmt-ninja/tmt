@@ -38,7 +38,7 @@ func (app application) runIndependentCodexPrompt(ctx context.Context, root home.
 	return app.withIndependentCodex(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
-		current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverCodex, prompt.Session, read)
+		current = admitIndependentHookKey(ctx, root, store, current, incarnation, core.DriverCodex, prompt.Session, read)
 		if current == nil {
 			return hookReport{}
 		}
@@ -160,7 +160,7 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		// Native drivers/codex.rs:235–242 admits a proved starting key
 		// even when the ownerless binding has no prior runtime.
 		if starting && unadmittedHookKey(current) {
-			current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverCodex, event.Session, read)
+			current = admitIndependentHookKey(ctx, root, store, current, incarnation, core.DriverCodex, event.Session, read)
 			if current == nil {
 				return hookReport{}
 			}
@@ -289,7 +289,7 @@ func (app application) observeIndependentCodexStop(ctx context.Context, root hom
 		if !ok {
 			return hookReport{}
 		}
-		current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverCodex, stop.Session, read)
+		current = admitIndependentHookKey(ctx, root, store, current, incarnation, core.DriverCodex, stop.Session, read)
 		if current == nil || !hookCommitAllowed(ctx) {
 			return hookReport{}
 		}

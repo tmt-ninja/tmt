@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
@@ -25,7 +26,7 @@ func TestDirectSessionProcess(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
 		cases := []string{"unbound", "bound-shell", "main", "hook-primary"}
 		if provider == "claude" {
-			cases = append(cases, "spoofed-pid", "output-first")
+			cases = append(cases, "spoofed-pid", "output-first", "busy-store")
 		} else {
 			cases = append(cases, "held-index", "unknown-header", "subagent", "hook-subagent", "hook-unknown-header", "fresh", "remembered", "hook-switch")
 		}
@@ -47,6 +48,8 @@ func TestDirectSessionProcess(t *testing.T) {
 						d.turnover()
 					case "output-first":
 						d.outputFirst()
+					case "busy-store":
+						d.busyStore()
 					default:
 						d.discover()
 					}
@@ -385,4 +388,52 @@ exec %s "$@"
 	if got := d.remembered(); got != directFirst {
 		t.Fatal(got)
 	}
+}
+
+// busyStore: another program writes from the moment that the session is
+// recorded until the agent's command is over. The start options are known all
+// the same, also when the agent ends right after.
+func (d directSession) busyStore() {
+	t := d.w.t
+	bin := filepath.Join(d.home, "bin")
+	real, ok := invoke.FindExecutable("tmux", d.paneEnv(d.home)["PATH"])
+	if !ok {
+		t.Fatal("tmux not found")
+	}
+	// The label of the pane is written right after the session.
+	recorded := filepath.Join(d.home, "recorded")
+	linkFixtureScript(t, filepath.Join(bin, "tmux"), fmt.Sprintf(`#!/bin/sh
+case "$*" in *set-option*%s*)
+  if [ ! -e %[2]s ]; then
+    printf ready > %[2]s
+    i=0
+    while [ "$(cat %[2]s)" != continue ] && [ "$i" -lt 200 ]; do i=$((i+1)); sleep 0.01; done
+  fi ;;
+esac
+exec %[3]s "$@"
+`, tmux.BadgeOption, shellWord(recorded), shellWord(real)))
+	db, err := sql.Open("sqlite", d.w.database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	writer, err := db.Conn(d.w.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	hold := func() {
+		if got := d.remembered(); got != directFirst {
+			t.Fatal("the session is not recorded yet:", got)
+		}
+		if _, err := writer.ExecContext(d.w.ctx, "BEGIN IMMEDIATE"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.calls(d.tool(), []map[string]any{{"args": []string{"whoami", "--json"}}}, map[string]func(){recorded: hold},
+		"PATH="+bin+":"+d.paneEnv(d.home)["PATH"], "CLAUDE_CODE_SESSION_ID="+directFirst, "CLAUDECODE=1")
+	if _, err := writer.ExecContext(d.w.ctx, "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	d.resume(directFirst)
 }

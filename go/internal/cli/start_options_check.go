@@ -205,8 +205,7 @@ func learnStartOptions(ctx context.Context, root home.Root, store ports.Store, r
 		return nil // TMT started it and wrote this record
 	}
 	found, ok := processStartOptions(ctx, root, read.current, *binding.Session.Runtime)
-	if !ok || record.Options != nil && sameKept(read.current, *record.Options, found) &&
-		!slices.ContainsFunc(found.Names, func(name string) bool { return !slices.Contains(record.Options.Names, name) }) {
+	if !ok || record.Options != nil && !learnsFrom(read.current, *record.Options, found) {
 		return nil
 	}
 	if _, err := found.Document(); err != nil {
