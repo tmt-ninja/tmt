@@ -219,6 +219,28 @@ const texts = async (page: Page) => {
   return (await both()).map(({ drawn }) => drawn);
 };
 
+test('Backspace right after End deletes at the end', async ({ page }) => {
+  await open(page, 1440);
+  await page.keyboard.press('Home');
+  await page.keyboard.insertText('1');
+  // Both keys before the browser tells of the caret's move.
+  await page.evaluate(() => {
+    const editor = document.activeElement!;
+    getSelection()!.selectAllChildren(editor);
+    getSelection()!.collapseToEnd();
+    editor.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Backspace',
+        code: 'Backspace',
+        keyCode: 8,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect.poll(() => drawn(page, 1)).toEqual(['1Ship the stack']);
+});
+
 for (const seed of [3, 17, 29, 58])
   test(`random keys ${seed} leave the same page with and without a wait between them`, async ({
     page,

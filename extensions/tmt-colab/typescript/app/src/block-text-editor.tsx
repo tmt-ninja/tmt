@@ -11,6 +11,7 @@ import {
   RootNode,
   $createParagraphNode,
   $createRangeSelection,
+  $createRangeSelectionFromDom,
   $createTextNode,
   $getRoot,
   $getSelection,
@@ -656,7 +657,19 @@ function Editor({
         if (onKey?.(event, now, at, { from, to })) {
           event.preventDefault();
           event.stopPropagation();
+          return;
         }
+        // Backspace deletes at Lexical's own selection, so right after End it took a letter from
+        // where the caret stood before.
+        const own = editor.getEditorState().read($selected);
+        if (own.anchor === at && own.focus === (at === from ? to : from)) return;
+        editor.update(
+          () => {
+            const taken = $createRangeSelectionFromDom(window.getSelection(), editor);
+            if (taken) $setSelection(taken);
+          },
+          { discrete: true },
+        );
       }}
     />
   );
