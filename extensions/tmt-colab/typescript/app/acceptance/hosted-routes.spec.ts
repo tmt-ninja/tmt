@@ -862,6 +862,9 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
         const openView = async () => {
           await page.goto(url);
           await expect(frame.getByRole('heading', { name: 'Work', exact: true })).toBeVisible();
+          // While the list loads, a frame of its own stands here and scrolls too. The list's frame
+          // takes its place and starts at the top (#8938).
+          await expect(frame.locator('.work-frame-tabs')).not.toHaveAttribute('inert');
           await expect
             .poll(() => frame.evaluate((node) => node.scrollHeight - node.clientHeight))
             .toBeGreaterThan(48);
