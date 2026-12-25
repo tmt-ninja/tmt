@@ -8,6 +8,7 @@ import {
 import { AgentChip } from './components/agent-chip.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { AskAgainAction, type AskAgainRetry } from './ask-again.js';
+import { ResendAction, resendable } from './ask-resend.js';
 import type { AskBinding } from './ask-panel.js';
 import { ThreadSendFailureContext, type MessageSendFailure } from './comment-send.js';
 import { NoticeLine } from './components/notice-line.js';
@@ -160,47 +161,53 @@ export function CommentSendFailures({
   const chat = useContext(ConversationPresentation) === 'chat';
   return (
     <>
-      {failures.map((failure) => (
-        <div
-          role="status"
-          data-testid="recipient-failure"
-          data-message-id={failure.message}
-          // One row per recipient of a message: a settled row leaves without renaming the rest.
-          key={`${failure.message}:${failure.recipient.machine}:${failure.recipient.agent}`}
-        >
-          <NoticeLine
-            more={
-              failure.uncertain
-                ? text.askUncertain
-                : failure.stage === 'prepare'
-                  ? text.askPrepareFailed
-                  : text.askAdmissionFailed
-            }
+      {failures.map((failure) => {
+        const again = failure.record && resendable(failure.record) ? failure.record : undefined;
+        return (
+          <div
+            role="status"
+            data-testid="recipient-failure"
+            data-message-id={failure.message}
+            // One row per recipient of a message: a settled row leaves without renaming the rest.
+            key={`${failure.message}:${failure.recipient.machine}:${failure.recipient.agent}`}
           >
-            {chat && !failure.uncertain && <span aria-hidden="true">{FAILED_MARK} </span>}
-            <AgentChip name={failure.agent} /> ·{' '}
-            {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
-            {chat && !failure.uncertain && failure.stage && (
-              <span className="failure-stage">
-                {' '}
-                · {failure.stage === 'prepare' ? text.askPrepareStage : text.askAdmissionStage}
-              </span>
+            <NoticeLine
+              more={
+                failure.uncertain
+                  ? again
+                    ? text.askUncertainAgain
+                    : text.askUncertain
+                  : failure.stage === 'prepare'
+                    ? text.askPrepareFailed
+                    : text.askAdmissionFailed
+              }
+            >
+              {chat && !failure.uncertain && <span aria-hidden="true">{FAILED_MARK} </span>}
+              <AgentChip name={failure.agent} /> ·{' '}
+              {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
+              {chat && !failure.uncertain && failure.stage && (
+                <span className="failure-stage">
+                  {' '}
+                  · {failure.stage === 'prepare' ? text.askPrepareStage : text.askAdmissionStage}
+                </span>
+              )}
+            </NoticeLine>
+            {/* Beside the words, so a long agent name ends in an ellipsis and Ask again stays. */}
+            {again && <ResendAction binding={binding} blocked={blocked} record={again} />}
+            {!failure.uncertain && (
+              <AskAgainAction
+                binding={binding}
+                blocked={blocked}
+                input={failure.input}
+                recipient={failure.recipient}
+                retryOf={null}
+                retry={retry?.(failure)}
+                settled={(outcome) => settled(failure, outcome)}
+              />
             )}
-          </NoticeLine>
-          {/* Beside the words, so a long agent name ends in an ellipsis and Ask again stays. */}
-          {!failure.uncertain && (
-            <AskAgainAction
-              binding={binding}
-              blocked={blocked}
-              input={failure.input}
-              recipient={failure.recipient}
-              retryOf={null}
-              retry={retry?.(failure)}
-              settled={(outcome) => settled(failure, outcome)}
-            />
-          )}
-        </div>
-      ))}
+          </div>
+        );
+      })}
     </>
   );
 }

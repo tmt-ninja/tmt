@@ -464,7 +464,7 @@ for (const width of [1440, 390]) {
         await expect(status).toHaveText(state === 'failed' ? `✕${label}` : label);
         if (state === 'failed') await expect(status.locator('.ask-state-mark')).toHaveText('✕');
         if (state === 'uncertain')
-          await expect(chat.locator('.ask-supporting')).toHaveText(text.askUncertain);
+          await expect(chat.locator('.ask-supporting')).toHaveText(text.askUncertainAgain);
         if (state !== 'waiting' && state !== 'held' && state !== 'uncertain') continue;
         await expect(check).toBeEnabled();
         const c = (await check.boundingBox())!;
@@ -559,7 +559,7 @@ for (const width of [1440, 390]) {
             }
           }
           if (state === 'uncertain')
-            await expect(user.locator('.ask-supporting')).toHaveText(text.askUncertain);
+            await expect(user.locator('.ask-supporting')).toHaveText(text.askUncertainAgain);
         }
         await expect(window.locator('script,img')).toHaveCount(0);
         // A turn leads with the shared round mark, the person's and the agent's alike. The agent's
@@ -797,7 +797,7 @@ test('status copy preserves every ledger outcome and explicit trusted tracking a
     ['refused', 'Not delivered', text.askRefused],
     ['cancelled', 'Not delivered', text.askCancelled],
     ['expired', 'Not delivered', text.askExpiredState],
-    ['uncertain', 'Delivery unconfirmed', text.askUncertain],
+    ['uncertain', 'Delivery unconfirmed', text.askUncertainAgain],
     ['abandoned', 'Tracking abandoned', text.askAbandoned],
     [
       'unavailable',

@@ -114,7 +114,23 @@ test('another refusal keeps both honest outcomes and one recipient action; keybo
   expect((await run(page, 'proof')).writes).toBe(1);
 });
 
-for (const mode of ['uncertain', 'unknown', 'held'])
+test('uncertain: Ask again is of the same operation, never a new one (#9404)', async ({ page }) => {
+  await mount(page, 'chat', 'uncertain');
+  const again = page.getByRole('button', { name: 'Retry', exact: true });
+  await expect(again).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Abandon tracking', exact: true })).toHaveCount(1);
+  await expect(page.locator('.ask-supporting')).toHaveText(
+    'alpha · The agent may or may not have it. Asking again is safe: it arrives only once.',
+  );
+  const before = await run(page, 'proof');
+  await again.click();
+  await expect.poll(async () => (await run(page, 'proof')).resends).toHaveLength(1);
+  const after = await run(page, 'proof');
+  expect(after.sends).toEqual(before.sends);
+  expect(after.writes).toBe(1);
+});
+
+for (const mode of ['unknown', 'held'])
   test(`${mode}: Ask again is never offered`, async ({ page }) => {
     await mount(page, 'chat', mode);
     await expect(
@@ -129,10 +145,6 @@ for (const mode of ['uncertain', 'unknown', 'held'])
         : ['beta is working on a reply'],
     );
     if (mode === 'held') await expect(page.getByTestId('ask-state')).toHaveCount(0);
-    if (mode === 'uncertain')
-      await expect(page.getByRole('button', { name: 'Abandon tracking', exact: true })).toHaveCount(
-        1,
-      );
     if (mode === 'unknown')
       await expect(page.getByTestId('recipient-failure')).toContainText('Delivery unconfirmed');
   });

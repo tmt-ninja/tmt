@@ -23,6 +23,7 @@ type Saved = {
   thread: ThreadView;
   records: PageAsk[];
   sends: { agentId: string; operationId: string }[];
+  resends: string[];
   preparations: number;
   writes: number;
   inputs: Parameters<AskBinding['prepare']>[0][];
@@ -109,6 +110,7 @@ export async function mount(
         },
         records: [],
         sends: [],
+        resends: [] as string[],
         preparations: 0,
         writes: 0,
         inputs: [],
@@ -232,6 +234,7 @@ export async function mount(
         };
       },
       recheck: async () => {},
+      resend: async (operationId) => void state.resends.push(operationId),
       sendNow: async () => {},
       abandon: async () => {},
     });
