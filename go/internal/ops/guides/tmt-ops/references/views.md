@@ -11,6 +11,36 @@ squads remain included. `leads` lists each squad lead; `all` lists squad summari
 `--tab` cannot be combined with `--squad` or `--refresh-fields`. An unknown tab
 returns `SQUAD_TAB_NOT_FOUND`; an empty tab has an empty rows array.
 
+### Fields of a row
+
+- Each row has `id`, `name`, `lifetime`, `presence` (`active`, `offline` or
+  `unknown`), `pane`, `activity` (self-reported status, or null), `state`,
+  `pending`, `fields` (the `squad.<name>.*` values except the internal
+  leadership marker and retired row note, by field name,
+  with the user's column sources, formats and field providers applied;
+  these strings are already display text and must not be formatted again),
+  `failed` (fields whose provider failed; they show `?`), `annotation` (the user's open note
+  about this row, or null) and `waitingOnYou` (open requests from this member to
+  the user), and `staleness` (observed task/state age).
+- Every row has a separate `staleness` object, and `squad.notesStaleness`
+  describes the lead's notebook: `state` (`disabled`, `unknown`, `fresh`,
+  `stale`), `unchangedSinceMs`, `ageMs`, `activityAfterUpdate` and `reasons`.
+  Unknown timestamps are null. Age is observed raw task/state or exact notes
+  content age, not file/core modification time. First observation starts the
+  clock; never infer older age from a cursor or missing evidence. Text `ls`
+  labels stale rows and notes with their age. See the [reminder configuration](activity.md#optional-observed-age)
+  for reset and evidence limits.
+- A row with `pending` owes the user a decision. It is marked ◆, and the crew
+  and team layouts list it first.
+- A row has the optional `digest` object when Core supports the digest policy read:
+
+`presence` is observed by TMT, not reported by the member. `activity` is what
+the member reported about itself. CLI row marks and state vocabulary remain
+independent source facts. The workspace labels observed presence as `active` or
+`offline`; missing presence remains unknown.
+
+### Define a view
+
 Define a cross-squad member view in `ops.toml`:
 
 ```toml

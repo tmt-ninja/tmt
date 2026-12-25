@@ -2546,7 +2546,7 @@ describe('Colab browser-only native scope', () => {
     'rust/crates/tmt-core/src/lib.rs',
     'go/internal/adapters/colab/serve/assets.go',
     'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
-    'extensions/tmt-colab/skills/tmt-colab/references/editing.md',
+    'extensions/tmt-colab/guides/editing.md',
     'extensions/tmt-colab/contracts/vectors/authority-v1.json',
     'extensions/tmt-colab/typescript/colab-client/src/link.ts',
     'extensions/tmt-remote/typescript/remote-client/test/vectors.json',
@@ -3043,12 +3043,12 @@ describe('Colab real-binary acceptance selection', () => {
           `${app}/src/renderer.ts`,
         ])
       );
-      expect(
-        colabSpecsForPath('extensions/tmt-colab/skills/tmt-colab/references/layout.md')
-      ).toEqual(['skill-samples.spec.ts']);
-      expect(
-        colabSpecsForPath('extensions/tmt-colab/skills/tmt-colab/references/runtime.md')
-      ).toContain('served.spec.ts');
+      expect(colabSpecsForPath('extensions/tmt-colab/guides/layout.md')).toEqual([
+        'skill-samples.spec.ts',
+      ]);
+      expect(colabSpecsForPath('extensions/tmt-colab/guides/runtime.md')).toContain(
+        'served.spec.ts'
+      );
       const template = readdirSync(
         new URL(`../../../${app}/test/fixtures/page-templates/`, import.meta.url)
       )[0];
@@ -3245,7 +3245,7 @@ describe('Colab real-binary acceptance selection', () => {
             all.colab_component_specs,
           ];
         };
-        const skill = 'extensions/tmt-colab/skills/tmt-colab/references';
+        const skill = 'extensions/tmt-colab/guides';
         expect(select(`${app}/e2e/live.spec.ts`)).toEqual([
           'false',
           'true',

@@ -1177,6 +1177,7 @@ const COLAB_APP_DIR = 'extensions/tmt-colab/typescript/app';
 const COLAB_SPEC_DIR = `${COLAB_APP_DIR}/e2e`;
 const COLAB_SPEC_TREES = [
   ...['e2e', 'test', 'acceptance', 'stress'].map((dir) => `${COLAB_APP_DIR}/${dir}`),
+  'extensions/tmt-colab/guides',
   'extensions/tmt-colab/skills',
   // A vector the app imports is in the shared graph, so it still runs every spec.
   'extensions/tmt-colab/contracts/vectors',
@@ -1743,6 +1744,7 @@ const COLAB_CONTAINER_INPUTS = [
   'go/scripts/build-colab.sh',
   'extensions/tmt-colab/Dockerfile',
   'extensions/tmt-colab/scripts',
+  'extensions/tmt-colab/guides',
   'extensions/tmt-colab/skills',
   'extensions/tmt-colab/contracts/vectors',
   'extensions/tmt-remote/typescript/remote-client/package.json',

@@ -288,7 +288,9 @@ describe('shared release runtime proof contracts (#6052)', () => {
     expect(() => assertColabReferences(skill, references)).not.toThrow();
     const missing = { ...references };
     delete missing['tmt-design-system'];
-    expect(() => assertColabReferences(skill, missing)).toThrow('tmt-design-system');
+    expect(() =>
+      assertColabReferences('Read `tmt colab skill tmt-design-system`.', missing)
+    ).toThrow('tmt-design-system');
     expect(() => assertColabReferences(skill, { ...references, unmentioned: 'bytes' })).toThrow(
       'unmentioned'
     );

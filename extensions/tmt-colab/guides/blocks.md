@@ -286,3 +286,41 @@ those children `hidden`. `restore` brings it back for seven days. After that
 compaction may remove it for good, and any op naming it answers `COLAB_BLOCK_NOT_FOUND`.
 `COLAB_CAPACITY` names a limit you passed; `COLAB_INPUT_INVALID` a value the type's schema refuses.
 A refused batch names the operation's number, its block and the reason, and writes nothing.
+
+## Make a board from blocks
+
+1. **Give each ticket a heading and checklist.** Use a level 2 heading for each ticket.
+   Put its real `todo` blocks below it, before the next ticket heading. Use level 3 for a
+   subsection. Colab counts checked and unchecked to-dos in that section and shows its progress
+   in the Outline. Keep completed to-dos checked while the ticket is active. On a lean tracker,
+   delete the entire ticket section once the ticket is fully done.
+2. **Group related blocks in a region.** Use a `card` block with `variant: "section"` for a
+   visual group. Set its children's `parent` to the region's ID. Keep the ticket heading at page level.
+3. **Ask with a question block.** Put it beside the material it concerns. Its title is the
+   decision in one line; `props.description` (required) is the background and what each choice
+   means. Follow up in its question thread. Use a new block for a separate decision.
+
+```sh
+tmt colab page create --title "Release board" --json
+tmt colab block batch PAGE --file ops.json --json
+tmt colab block ls PAGE --json
+```
+
+Use the returned `pageId` as PAGE. Save as `ops.json`. Use fresh UUIDs for new blocks.
+
+```json
+[
+  {"op":"insert","id":"10000000-0000-4000-8000-000000000001","type":"heading","props":{"level":2},"text":"Search results"},
+  {"op":"insert","id":"10000000-0000-4000-8000-000000000002","type":"todo","props":{"checked":true},"text":"Add keyboard navigation"},
+  {"op":"insert","id":"10000000-0000-4000-8000-000000000003","type":"todo","text":"Verify the empty results state"},
+  {"op":"insert","id":"10000000-0000-4000-8000-000000000004","type":"card","props":{"variant":"section","title":"Review"}},
+  {"op":"insert","id":"10000000-0000-4000-8000-000000000005","type":"paragraph","parent":"10000000-0000-4000-8000-000000000004","text":"Both layouts use the same search results."},
+  {"op":"insert","id":"10000000-0000-4000-8000-000000000006","type":"question","parent":"10000000-0000-4000-8000-000000000004","text":"Which layout should ship?","props":{"kind":"single","choices":["List","Grid"],"description":"Both pass review. List ships this week; Grid needs one more sprint."}},
+  {"op":"insert","id":"10000000-0000-4000-8000-000000000007","type":"heading","props":{"level":2},"text":"Release notes"},
+  {"op":"insert","id":"10000000-0000-4000-8000-000000000008","type":"todo","text":"Draft the upgrade steps"}
+]
+```
+
+A question block registers itself; answers go to the registry assignee or the page creator.
+See [questions](questions.md) (`tmt colab skill questions`). Put mockup components
+in `props.markup` (`tmt colab skill tmt-design-system`).

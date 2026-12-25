@@ -1357,19 +1357,16 @@ o = "run touch ${marker}"
       }
       expect(completions[0].stdout).toBe('skill\nsquad\n');
       const shipped = (file: string) =>
-        readFileSync(
-          fileURLToPath(
-            new URL(`../../../extensions/tmt-ops/skills/tmt-ops/${file}`, import.meta.url)
-          ),
-          'utf8'
-        );
+        readFileSync(fileURLToPath(new URL(`../../../${file}`, import.meta.url)), 'utf8');
       const skill = await runCli(sandbox, ['ops', 'skill', 'show']);
-      expect(skill.stdout).toBe(shipped('SKILL.md'));
+      expect(skill.stdout).toBe(shipped('extensions/tmt-ops/skills/tmt-ops/SKILL.md'));
       const appearance = await runCli(sandbox, ['ops', 'skill', 'show', 'appearance']);
       expect(appearance.stdout).toContain('`ctrl-r` refreshes without discarding entered text');
       expect(appearance.stdout).toContain('an explicit `f5 = "refresh"` binding');
       expect(appearance.stdout).not.toContain('Ctrl-R');
-      expect(appearance.stdout).toBe(shipped('references/appearance.md'));
+      expect(appearance.stdout).toBe(
+        shipped('go/internal/ops/guides/tmt-ops/references/appearance.md')
+      );
     });
   });
 
@@ -2109,14 +2106,14 @@ o = "run touch ${marker}"
       expect(rows[1]).toMatchObject({ state: 'working', pending: null });
       expect(rows[0]).not.toHaveProperty('note');
       expect(rows[1]).not.toHaveProperty('note');
-      // The lead skill documents this row shape; it must not drift silently.
-      const skill = readFileSync(
+      // The views reference documents this row shape; it must not drift silently.
+      const views = readFileSync(
         fileURLToPath(
-          new URL('../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md', import.meta.url)
+          new URL('../../../go/internal/ops/guides/tmt-ops/references/views.md', import.meta.url)
         ),
         'utf8'
       );
-      const documented = skill.slice(skill.indexOf('- Each row has'), skill.indexOf('- Every row'));
+      const documented = views.slice(views.indexOf('- Each row has'), views.indexOf('- Every row'));
       const documentedFields = [...documented.matchAll(/`([a-z][A-Za-z]*)`/g)]
         .map((match) => match[1])
         .filter((field) => !['active', 'offline', 'unknown'].includes(field));
@@ -2125,14 +2122,8 @@ o = "run touch ${marker}"
           .filter((key) => !['colors', 'digest'].includes(key))
           .sort()
       );
-      const views = readFileSync(
-        fileURLToPath(
-          new URL('../../../extensions/tmt-ops/skills/tmt-ops/references/views.md', import.meta.url)
-        ),
-        'utf8'
-      );
       expect(views).toContain('- A row has the optional `colors` key');
-      expect(skill).toContain('- A row has the optional `digest` object');
+      expect(views).toContain('- A row has the optional `digest` object');
       expect(Object.keys(rows[0].digest).sort()).toEqual([
         'active',
         'digestUntilMs',
@@ -2147,7 +2138,7 @@ o = "run touch ${marker}"
       });
       expect(rows[0].colors).toEqual({ state: 'blocked' });
       expect(rows[1].colors).toEqual({ state: 'working' });
-      const nested = skill.slice(skill.indexOf('- Every row'), skill.indexOf('- A row with'));
+      const nested = views.slice(views.indexOf('- Every row'), views.indexOf('- A row with'));
       const ageFields = [...nested.matchAll(/`([a-z][A-Za-z]*)`/g)]
         .map((match) => match[1])
         .filter(

@@ -59,8 +59,10 @@ discovery, receipts, skills, repair and handoff; [release procedures](../../tmt-
   every reference file embedded, the main entry under 40,000 bytes and its retained gates.
 - Core publication selects bundled catalog names; official release publication verifies its
   installed product receipt before selecting names. These operations replace
-  existing leaf entries at those names, without prompt, flag, backup or prior ownership/byte
-  checks. Other names and symlink destinations are untouched. Immutable source validation and
+  existing leaf entries at those names without prompt or flag. An extension release removes nothing
+  that a person wrote: a real directory at the name moves to `.tmt-skill-backups`, a changed store
+  copy stays where it is, and the publication's `backup` names either one. Core publication makes
+  no backup. Other names and symlink destinations are untouched. Immutable source validation and
   source-overlap guards remain; missing recorded targets stay missing during refresh.
 - Extension-owned skills arrive through `skills.install`/`skills.remove` (explicit
   `consent: true`). `skill_installation::owned` validates them, stores each under

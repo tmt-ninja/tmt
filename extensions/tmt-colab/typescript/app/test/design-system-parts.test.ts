@@ -191,14 +191,11 @@ it('locks the library version independently of runtime chunks and loads only dec
 });
 
 it('ships the contract library names and signatures exposed to a runtime 5 component', async () => {
-  const skill = readFileSync(
-    new URL('../../../skills/tmt-design-system/SKILL.md', import.meta.url),
-    'utf8',
-  );
+  const guide = readFileSync(new URL('../../../guides/design-systems.md', import.meta.url), 'utf8');
   const contract = readFileSync(new URL('../../../contracts/colab-v1.md', import.meta.url), 'utf8');
   const codeSpans = (text: string) => Array.from(text.matchAll(/`([^`]+)`/g), ([, code]) => code);
   const libraryRows = Array.from(
-    skill.matchAll(/^\| +`(\w+)` +\| (.+?) +\|$/gm),
+    guide.matchAll(/^\| +`(\w+)` +\| (.+?) +\|$/gm),
     ([, group, entries]) => [group, codeSpans(entries)] as const,
   );
   const contractList = contract.split('The groups are:\n\n')[1].split('\n\nThe trusted runtime')[0];
@@ -212,7 +209,7 @@ it('ships the contract library names and signatures exposed to a runtime 5 compo
       return [group, exports];
     });
   expect(libraryRows).toEqual(contractRows);
-  expect(skill).not.toMatch(/\]\(|^\s*\[[^\]]+\]:|<https?:/m);
+  expect(guide).not.toMatch(/\]\(|^\s*\[[^\]]+\]:|<https?:/m);
 
   vi.stubGlobal('window', {});
   try {

@@ -2,7 +2,7 @@
 
 Maintained reference for the modules that read or write member data. The user-facing
 row shape, state patterns and reminder keys are documented in the embedded lead
-skill (`extensions/tmt-ops/skills/tmt-ops/SKILL.md`).
+skill's references (`go/internal/ops/guides/tmt-ops/references`).
 
 ## Membership and leadership
 

@@ -5,10 +5,10 @@ Run from the repository root unless a command gives another directory.
 ## Shipped agent skill
 
 `extensions/tmt-colab/skills/tmt-colab/SKILL.md` is the canonical user-facing agent
-skill; this development skill remains the repository guide. The executable embeds
-the root and named references. `tmt colab skill` prints the exact root bytes;
-`tmt colab skill <name>` reads a compile-time key, never a path (`go/internal/colabcmd/skill.go` lists them, and `tmt colab skill --help` prints them). Both work without core, state or a checkout.
-The Page look starter in `references/page-style.md` is generated from `design/tokens/tokens.json`. After changing
+skill, short rules that the archive installs alone; this development skill remains the
+repository guide. The executable embeds the root and `extensions/tmt-colab/guides`, which nothing installs. `tmt colab skill` prints the exact root bytes;
+`tmt colab skill <name>` reads a compile-time key, never a path (an unknown name lists them). Both work without core, state or a checkout.
+The Page look starter in `guides/page-style.md` is generated from `design/tokens/tokens.json`. After changing
 those tokens or the starter generator, run
 `node extensions/tmt-colab/scripts/generate-page-style.mjs --write`, then `--check`.
 The generator replaces only the marked style block; the surrounding prose stays

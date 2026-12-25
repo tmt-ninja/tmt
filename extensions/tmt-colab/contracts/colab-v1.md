@@ -6939,14 +6939,13 @@ remain unavailable. No schema, dependency or separate replay store is added.
 
 `tmt colab skill [<name>]` prints human-only guidance before core discovery or
 state access. Without a name it prints the embedded root `SKILL.md` exactly.
-Names are compile-time keys (`layout`, `components`, `links`, `page-style`, `projects`, `questions`),
+Names are the files of `extensions/tmt-colab/guides` and the companion skills,
 not paths; unknown names return `COLAB_INPUT_INVALID` and list the valid keys.
-Each root pointer names both `references/<name>.md` in the installed skill tree
-and the offline command. Authority, pairing, bearer-seed, user-only sharing,
-write/retry and receipt rules stay in the root, at most 10,400 bytes. Detail is
-bundled verbatim in the references. The release archive's full skill tree equals
-its source, and each archived reference equals the relocated executable's
-`skill <name>` output; guidance probes create no config, home or workspace state.
+Authority, pairing, bearer-seed, user-only sharing, write/retry and receipt rules
+stay in the root, at most 10,400 bytes. The guides hold the detail: the executable
+embeds them verbatim, and the archive does not install them. The release archive's
+full skill tree equals its source, and each companion skill equals the relocated
+executable's `skill <name>` output; guidance probes create no config, home or workspace state.
 The name `tmt-design-system` prints the companion skill installed beside the root one
 (`skills/tmt-design-system/SKILL.md`), which covers using a published design system (#5921).
 

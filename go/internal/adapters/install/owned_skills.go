@@ -370,6 +370,7 @@ type ownedTarget struct {
 	actual    string
 	prior     os.FileInfo
 	unmanaged bool
+	edited    string // TMT's own copy that somebody changed; the store keeps it
 }
 
 func planOwnedSkills(roots map[string]*string, assets string, owners map[string]skills.OwnerRecord, owner string, input []OwnedSkill, policy ownedSkillPolicy) ([]ownedTarget, error) {
@@ -394,6 +395,11 @@ func planOwnedSkills(roots map[string]*string, assets string, owners map[string]
 				actual:           actual, prior: prior,
 			}
 			if policy == ownedSkillRelease {
+				// A release takes the name, but no text of a person goes away with it.
+				if prior != nil {
+					item.unmanaged = prior.IsDir()
+					item.edited = editedOwnedSource(assets, actual, owner, owners)
+				}
 				plan = append(plan, item)
 				continue
 			}
@@ -495,16 +501,19 @@ func publishOwnedSkill(item ownedTarget, source, assets string, policy ownedSkil
 	if item.unmanaged {
 		backup, err := backupOwnedSkill(root, filepath.Base(parent), out.Name, out.Target)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("Could not publish skill at %s: its folder could not be kept: %v", out.Target, skillCause(err))
 		}
 		out.Backup = &backup
 	}
-	if policy == ownedSkillRelease {
-		err = replaceReleaseSkillLink(destination, out.Target, source, current)
-		out.Changed = err == nil
-	} else if item.prior == nil || out.Backup != nil {
+	if item.prior == nil || out.Backup != nil {
 		err = destination.Symlink(source, out.Name)
 		out.Changed = err == nil
+	} else if policy == ownedSkillRelease {
+		err = replaceReleaseSkillLink(destination, out.Target, source, current)
+		out.Changed = err == nil
+		if item.edited != "" {
+			out.Backup = &item.edited
+		}
 	} else {
 		out.Changed, err = publishGuide(destination, out.Name, source, replaceGuideLeaf)
 	}
@@ -540,11 +549,6 @@ func replaceReleaseSkillLink(destination *os.Root, target, source string, previo
 		}
 		if !sameSkillEntry(previous, entry) {
 			return fmt.Errorf("Skill target changed before publication: %s", target)
-		}
-		if entry.IsDir() {
-			if err := destination.RemoveAll(name); err != nil {
-				return err
-			}
 		}
 		return destination.Rename(stage, name)
 	}()

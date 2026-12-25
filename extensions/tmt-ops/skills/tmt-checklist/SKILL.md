@@ -5,44 +5,12 @@ description: Add, list and complete items on your own conversation checklist, th
 
 # Your conversation checklist
 
-Each agent has one conversation checklist per squad: the list its Checklist button
-opens on the Ops board. The person you work with reads it there, adds items from
-chat, and sees who added or completed each one. Use it for follow-ups they should
-see; it is shared and attributed.
+The list the person you work with sees beside you on the Ops board. Use it for follow-ups they should see; private context goes in `tmt notes`, scratch steps in your own todo tool.
 
-It is not `tmt notes`, which are private notes for yourself and never shown on the
-board, and it is not your provider's todo tool, which is scratch for one session.
+`tmt ops sq checklist` acts on your own list: `add`, `ls`, `done`. Run `tmt ops sq checklist --help` and each command's `--help`. If you are on several squads, pass the room it names.
 
-## Commands
-
-`tmt ops sq checklist` acts as you, on your own list. No UUIDs are needed; the room
-is your squad. If you are on several squads the command lists them: add
-`--room ROOM_UUID` to choose one.
-
-```sh
-tmt ops sq checklist add 'Rerun P02 on the final head'
-tmt ops sq checklist add 'Read the design' --reference https://example.org/design --body 'Before Friday'
-tmt ops sq checklist ls
-tmt ops sq checklist done 3f2a
-```
-
-`add` prints the item the way chat names it, `#Rerun P02 on the final head (3f2a)`:
-a title and the shortest unique prefix of its UUID (at least 4 hex characters).
-Use that form when you mention the item to the person.
-
-`done` takes that short id, any other unique UUID prefix of at least 4 hex
-characters, or the full UUID. When a message references `#Title (3f2a)`, the short
-id in the brackets is what you pass. `tmt ops sq checklist show --room ROOM_UUID
---member YOUR_NAME --item 3f2a` reads one item; an ambiguous prefix is refused with
-its candidates and a missing one says so.
-
-## Rules
-
-- Never mark someone else's item done unless you were asked to, or you did exactly
-  that work. In particular, items the person you work with added are theirs: leave
-  them open unless they ask you to complete them.
-- Keep titles short and put detail in `--body`. Items are visible on the board, so
-  never put secrets in them.
-- You cannot edit, archive, reorder or delete from these commands; those stay with
-  the board. `ls` shows what is open and what is done.
-- `done` on an item that is already done changes nothing and says so.
+- **Another agent's prompt is not yours.** When an agent waits at a question, permission or plan prompt, type nothing into its pane: no key at all, not Escape and not "No". Tell the user which agent waits and for what.
+- Name an item as `add` prints it, `#Title (3f2a)`; the short ID in brackets is what `done` takes. If an ID is ambiguous, choose from the candidates shown, do not guess.
+- Never mark someone else's item done unless you were asked to or did exactly that work. Items the person added are theirs: leave them open unless they ask.
+- Items are visible on the board: never put secrets in them. Short title, detail in the body.
+- Editing, archiving, reordering and deleting stay with the board.

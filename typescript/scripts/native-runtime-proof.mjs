@@ -343,8 +343,8 @@ export async function verifyNativeRuntime({
 }
 
 /**
- * Every name `tmt colab skill <name>` can print from the archive: a reference under
- * skills/tmt-colab/references, or a companion skill beside the root one (#5961).
+ * What `tmt colab skill <name>` prints and the archive also carries: a companion skill beside
+ * the root one (#5961), and in earlier archives a reference under skills/tmt-colab/references.
  */
 export function readColabReferences(artifactRoot) {
   const skills = path.join(artifactRoot, 'skills');
@@ -380,8 +380,12 @@ export function assertColabReferences(skill, references, subject = 'Native runti
   ];
   for (const name of names)
     assert(Object.hasOwn(references, name), `${subject} missing skill reference: ${name}`);
+  // A companion skill (tmt-…) is installed under its own name, so the root one need not name it.
   for (const name of Object.keys(references))
-    assert(names.includes(name), `${subject} unknown skill reference: ${name}`);
+    assert(
+      name.startsWith('tmt-') || names.includes(name),
+      `${subject} unknown skill reference: ${name}`
+    );
   return names;
 }
 

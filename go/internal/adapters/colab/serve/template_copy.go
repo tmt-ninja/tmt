@@ -27,7 +27,7 @@ func BuiltInSource(tree fs.FS, name, creator string, generate func() string, sup
 	if err != nil {
 		return "", err
 	}
-	guide, err := fs.ReadFile(tree, "skills/tmt-colab/references/page-style.md")
+	guide, err := fs.ReadFile(tree, "guides/page-style.md")
 	if err != nil {
 		return "", err
 	}

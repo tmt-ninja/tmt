@@ -103,7 +103,7 @@ describe('Project-only never-shipped declarations', () => {
   it('keeps actual skills, build, app, dependency and undeclared inputs attributed', () => {
     for (const path of [
       'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
-      'extensions/tmt-colab/skills/tmt-colab/references/future.md',
+      'extensions/tmt-colab/guides/future.md',
       'go/scripts/build-colab.sh',
       'go/internal/ops/testdata/board/home/tests/oracle.json',
       'go/internal/clistyle/theme.go',

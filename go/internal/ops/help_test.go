@@ -85,7 +85,7 @@ func cronPriorityCapture(page, bold, reset string) string {
 
 // skill show admits exactly the authored references.
 func TestSkillReferencesMatchTheAuthoredSkill(t *testing.T) {
-	entries, err := os.ReadDir("../../../extensions/tmt-ops/skills/tmt-ops/references")
+	entries, err := os.ReadDir("guides/tmt-ops/references")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestSkillReferencesMatchTheAuthoredSkill(t *testing.T) {
 func TestEmbeddedGuidance(t *testing.T) {
 	check := func(file string, args ...string) {
 		t.Helper()
-		want, err := os.ReadFile("../../../extensions/tmt-ops/" + file)
+		want, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,16 +114,16 @@ func TestEmbeddedGuidance(t *testing.T) {
 		}
 	}
 	for _, ref := range append([]string{""}, skillReferences...) {
-		file := "SKILL.md"
+		file := "../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md"
 		args := []string{"skill", "show"}
 		if ref != "" {
-			file = "references/" + ref + ".md"
+			file = "guides/tmt-ops/references/" + ref + ".md"
 			args = append(args, ref)
 		}
-		check("skills/tmt-ops/"+file, args...)
-		check("skills/tmt-ops/"+file, append(args, "--json")...)
+		check(file, args...)
+		check(file, append(args, "--json")...)
 	}
-	check("playbooks/tmux-squad/SKILL.md", "playbook", "show", "tmux-squad")
+	check("../../../extensions/tmt-ops/playbooks/tmux-squad/SKILL.md", "playbook", "show", "tmux-squad")
 }
 
 // Walk the real command tree so a new command cannot silently escape the

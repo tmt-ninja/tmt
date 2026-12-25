@@ -1,8 +1,8 @@
 # Ops development
 
-The shipped lead skill is `extensions/tmt-ops/skills/tmt-ops/SKILL.md`, a short entry point
-whose `references/` files `tmt ops skill show <name>` prints; a new reference also needs its
-matching copy in `go/internal/ops/guides/tmt-ops` and an entry in `skill.go`.
+The shipped lead skill is `extensions/tmt-ops/skills/tmt-ops/SKILL.md`, short rules with an equal
+copy in `go/internal/ops/guides/tmt-ops`. The references in that folder's `references/` are not
+installed; `tmt ops skill show <name>` prints them, and a new one needs an entry in `skill.go`.
 See [development procedures](../../tmt-dev/references/development.md)
 and [TUI parity](../../tmt-tui/references/development.md#board-parity-baseline).
 

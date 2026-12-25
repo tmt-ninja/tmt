@@ -77,7 +77,7 @@ async function bindRuntimePage(page: Page, base: string, id: string, source: str
 /** The full interactive sample in the skill's runtime reference: its last `html` block. */
 function runtimeSkillSample(): string {
   const reference = readFileSync(
-    fileURLToPath(new URL('../../../skills/tmt-colab/references/runtime.md', import.meta.url)),
+    fileURLToPath(new URL('../../../guides/runtime.md', import.meta.url)),
     'utf8',
   );
   const blocks = reference.split('```html\n').slice(1);

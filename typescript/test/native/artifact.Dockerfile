@@ -33,6 +33,7 @@ COPY extensions/tmt-digest/pricing/ extensions/tmt-digest/pricing/
 COPY extensions/tmt-colab/contracts/ extensions/tmt-colab/contracts/
 COPY extensions/tmt-digest/skills/ extensions/tmt-digest/skills/
 COPY extensions/tmt-colab/skills/ extensions/tmt-colab/skills/
+COPY extensions/tmt-colab/guides/ extensions/tmt-colab/guides/
 # Build the embedded app from the source cut, including its workspace dependencies.
 COPY design/tokens/ design/tokens/
 COPY design/systems/ design/systems/

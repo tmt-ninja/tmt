@@ -170,6 +170,7 @@ it('supplies Go Colab sources to the archive build without the retired workspace
     'go/internal/',
     'go/scripts/build-colab.sh',
     'extensions/tmt-colab/skills/',
+    'extensions/tmt-colab/guides/',
     'go/scripts/archive/',
     'typescript/scripts/bundled-license-policy.toml',
   ])
