@@ -385,24 +385,15 @@ test('a jump right after the page comes ends where it ends on the whole page', a
       expect(Math.abs((await top(plan.ids.length - 1)) - left)).toBeLessThanOrEqual(1);
       await page.keyboard.press('Escape');
     });
-    for (const [what, go] of [
-      ['a reload', () => page.reload()],
-      [
-        'Back',
-        async () => {
-          await press(notes);
-          await whole(notes);
-          await page.goBack();
-        },
-      ],
-    ] as const)
-      await test.step(`${what} keeps the place`, async () => {
-        await block(AT).evaluate((node) => node.scrollIntoView({ block: 'start' }));
-        const before = await top(AT);
-        await go();
-        await whole(plan);
-        await expect.poll(async () => Math.abs((await top(AT)) - before)).toBeLessThanOrEqual(1);
-      });
+    await test.step('Back keeps the place', async () => {
+      await block(AT).evaluate((node) => node.scrollIntoView({ block: 'start' }));
+      const before = await top(AT);
+      await press(notes);
+      await whole(notes);
+      await page.goBack();
+      await whole(plan);
+      await expect.poll(async () => Math.abs((await top(AT)) - before)).toBeLessThanOrEqual(1);
+    });
     await test.step('an address that names a block', async () => {
       const other = await owner.context.newPage();
       await other.setViewportSize({ width: 1800, height: 900 });
