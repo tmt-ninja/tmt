@@ -50,7 +50,8 @@ def scrolling(w):
     until('clock started', lambda: json.loads(w.must('tick', 'status', '--json')).get('state') == 'running')
     enter(w, pane)
     code, out = w.tmt('talk', 'worker', TEXT, '--detach')
-    w.check(reason(out) and re.search(r'wait|held|queue|batch', out, re.I) and 'sent request' not in out.lower(),
+    # A member that is in digest mode at this moment is named so; its request waits for the next checklist.
+    w.check((reason(out) or 'digest mode' in out) and re.search(r'wait|held|queue|batch', out, re.I) and 'sent request' not in out.lower(),
             'the sender sees why the request waits', (code, out))
     for elapsed in (0, 90):
         if elapsed:
@@ -66,8 +67,11 @@ def scrolling(w):
     w.check(len(w.turns()) == 2 and len(w.deliveries(TEXT)) == 1, 'one separate turn after leaving copy mode')
     w.must('talk', 'worker', 'after-180', '--detach')
     until('the next message', lambda: w.deliveries('after-180'), 15, Failed)
-    w.check(len(w.turns()) == 3 and len(w.deliveries(TEXT)) == len(w.deliveries('after-180')) == 1
-            and 'after-180' in w.turns()[2]['text'], 'the next message is separate and nothing came twice')
+    # A message comes as typed text or in the context that a hook gives, so both ways are counted.
+    came = w.deliveries(TEXT), w.deliveries('after-180')
+    ends = [row['at'] / 1000 for row in w.rows('hooks') if row['event'] == 'Stop']
+    w.check(len(w.turns()) == 3 and [len(times) for times in came] == [1, 1] and any(came[0][0] < end < came[1][0] for end in ends),
+            'the next message is separate and nothing came twice', (len(w.turns()), came, ends))
 
 
 def between(w):
@@ -92,13 +96,12 @@ def stop(w):
     pane, pid, mark = start(w)
     enter(w, pane)
     code, out = w.tmt('stop', 'worker')
-    w.check(code and reason(out) and 'tmt stop' in out, 'stop explains the refusal and how to retry', out)
-    if not w.check(pid in w.programs() and len(w.received(pid)) == mark, 'no stop keys reached the agent'):
-        return
-    leave(w, pane)
-    code, out = w.tmt('stop', 'worker')
-    w.check(code == 0, 'stop works after leaving copy mode', out)
-    until('the agent ended', lambda: pid not in w.programs(), 10, Failed)
+    w.check(code == 0, 'stop works while the person reads the scrollback, and says so', (code, out))
+    until('the agent ended', lambda: pid not in w.programs(), 15, Failed)
+    # Where Escape ends copy mode the agent quits by its own command; else nothing is typed.
+    typed = w.received(pid)[mark:]
+    w.check(not typed or typed.endswith(b'\r'), 'no half command was typed', typed)
+    w.check(len(w.turns()) == 1, 'and no turn came of it', w.turns())
 
 
 def no_hooks(w):

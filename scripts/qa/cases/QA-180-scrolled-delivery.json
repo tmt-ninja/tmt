@@ -18,7 +18,7 @@
   "expect": [
     "Copy mode stays on. No input arrives and neither side reports delivery while scrolling.",
     "The waiting request reaches the agent once without a second Enter, in its own turn before the next message.",
-    "A paste interrupted before Enter is unconfirmed and never replayed. Without hooks the request stays in the inbox. Stop and form answers are refused with a next step and work after leaving copy mode."
+    "A paste interrupted before Enter is unconfirmed and never replayed. Without hooks the request stays in the inbox. A form answer is refused with a next step and works after leaving copy mode. `tmt stop` ends the agent and leaves no half command."
   ],
   "symptom": [
     "Talk claims delivery but the message stays in the input line and joins the next one."
@@ -28,8 +28,10 @@
     "fails_on": [
       "5.0.0-alpha.941 and 5.0.0-alpha.946, all five variants on macOS"
     ],
-    "passes_on": [],
-    "by": "qa-codex-core"
+    "passes_on": [
+      "5.0.0-alpha.959 (2ab3b22587) for all five, 3 runs of each"
+    ],
+    "by": "qa-codex-core; alpha.959 qa-claude, macOS"
   },
   "needs": {
     "platform": [
@@ -50,42 +52,27 @@
     {
       "name": "copy-mode",
       "what": "Send during tmux copy mode, then leave it.",
-      "runs": 3,
-      "open": [
-        9115
-      ]
+      "runs": 3
     },
     {
       "name": "before-enter",
       "what": "Enter copy mode during the paste delay.",
-      "runs": 3,
-      "open": [
-        9115
-      ]
+      "runs": 3
     },
     {
       "name": "stop",
       "what": "Stop a scrolled member.",
-      "runs": 3,
-      "open": [
-        9115
-      ]
+      "runs": 3
     },
     {
       "name": "no-hooks",
       "what": "Send without hook evidence.",
-      "runs": 3,
-      "open": [
-        9115
-      ]
+      "runs": 3
     },
     {
       "name": "form",
       "what": "Answer a stand-in question while scrolled.",
-      "runs": 3,
-      "open": [
-        9115
-      ]
+      "runs": 3
     }
   ],
   "automated_by": "No CI test runs this scenario against published binaries."
