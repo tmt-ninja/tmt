@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -58,23 +60,35 @@ func (s slowStartStore) Write(ctx context.Context, fn func(ports.StoreTx) error)
 	return os.Remove(path)
 }
 
+// notBeforeTheTest starts a callback's time so much later that a slow computer
+// does not use it up: the store refuses a writer's wait of more than 30 seconds.
+const notBeforeTheTest = 30*time.Second - hookBudget
+
 // runSlowStartHookCLI makes this test binary the CLI. Only a provider hook
-// differs, once for each file named slow in the gate directory.
+// differs: each file named slow in the gate directory ends the time of one, and
+// the others have time enough on a slow computer.
 func runSlowStartHookCLI(gate string, args []string) int {
 	if gate == "" || len(args) == 0 || args[0] != "__hook" {
 		return ProcessMain(args, os.Stdout, os.Stderr)
 	}
-	if _, err := os.Stat(filepath.Join(gate, "slow")); err != nil {
-		return ProcessMain(args, os.Stdout, os.Stderr)
-	}
 	ctx := context.Background()
+	invoke.RetainForCallOnly()
+	app := systemApplication()
+	app.processEntry = true
+	if executable, err := os.Executable(); err == nil {
+		invoke.DeclareCore(install.CallbackExecutable(executable))
+		app.hookFlusherExecutable = executable
+	}
+	if _, err := os.Stat(filepath.Join(gate, "slow")); err != nil {
+		app.hookStarted = time.Now().Add(notBeforeTheTest)
+		return app.run(ctx, args, os.Stdout, os.Stderr)
+	}
 	dir := os.Getenv(flavor.EnvHome)
 	store, err := storage.Open(ctx, home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)})
 	if err != nil {
 		return 1
 	}
 	defer store.Close()
-	app := systemApplication()
 	app.store = slowStartStore{store, gate}
 	return app.run(ctx, args, os.Stdout, os.Stderr)
 }
