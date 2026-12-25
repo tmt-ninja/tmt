@@ -61,18 +61,12 @@
     {
       "name": "start-files-new",
       "runs": 3,
-      "what": "a new member without an agent",
-      "open": [
-        9080
-      ]
+      "what": "a new member without an agent"
     },
     {
       "name": "whoami",
       "runs": 3,
-      "what": "after an ended agent",
-      "open": [
-        9080
-      ]
+      "what": "after an ended agent"
     },
     {
       "name": "whoami-new",
@@ -82,42 +76,27 @@
     {
       "name": "resume",
       "runs": 3,
-      "what": "`tmt resume`",
-      "open": [
-        9080
-      ]
+      "what": "`tmt resume`"
     },
     {
       "name": "resume-name",
       "runs": 3,
-      "what": "`tmt resume NAME`",
-      "open": [
-        9080
-      ]
+      "what": "`tmt resume NAME`"
     },
     {
       "name": "run",
       "runs": 3,
-      "what": "`tmt run NAME claude` after an ended agent",
-      "open": [
-        9080
-      ]
+      "what": "`tmt run NAME claude` after an ended agent"
     },
     {
       "name": "run-new",
       "runs": 3,
-      "what": "the same in a new member without an agent",
-      "open": [
-        9080
-      ]
+      "what": "the same in a new member without an agent"
     },
     {
       "name": "this",
       "runs": 3,
-      "what": "an agent started by hand after an ended agent",
-      "open": [
-        9080
-      ]
+      "what": "an agent started by hand after an ended agent"
     },
     {
       "name": "this-new",
@@ -127,18 +106,12 @@
     {
       "name": "bar",
       "runs": 3,
-      "what": "the way back on the bar",
-      "open": [
-        9080
-      ]
+      "what": "the way back on the bar"
     },
     {
       "name": "restart-one",
       "runs": 3,
-      "what": "Restart in the Actions of one member",
-      "open": [
-        9080
-      ]
+      "what": "Restart in the Actions of one member"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: a real Claude, and a board without SHELL"

@@ -72,7 +72,10 @@
     {
       "name": "upgraded-mid-turn",
       "runs": 6,
-      "what": "the new version comes at the moment when the member ends a turn"
+      "what": "the new version comes at the moment when the member ends a turn",
+      "open": [
+        9108
+      ]
     },
     {
       "name": "clock-crashed",

@@ -1,10 +1,10 @@
 """QA-161: from every state of a member a person gets back to a working agent, with the mouse alone and with the
 keyboard alone. The person only uses what the screen offers; the case tries it as a person would, in that order.
 "Resume here" in the member session does not count: it closes the board."""
-import os, re, sys, time
+import os, re, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from member_states import dialog, member_in, reached, session, shows, stopped
-from world import main
+from member_states import agree, board, dialog, enter, member_in, reached, session, shows, stopped
+from world import NotTested, main, until
 
 WORDS = ('Resume', 'Continue', 'Reset terminal', 'Restart')  # What a way back may be called.
 OFF = re.compile(r'exit the shell first|not paused now')
@@ -30,6 +30,8 @@ def click(view, label, inside=None):
 
 def confirmed(view, click_it):
     """One question may follow, for example because a program still runs in the shell."""
+    if agree(view, click_it, 3):
+        return
     for word in ('Restart', 'Resume', 'Reset', 'Continue', 'OK'):
         if re.search(rf'[ ›]{word}\b', dialog(view)):
             if click_it:
@@ -72,6 +74,7 @@ def by_keys(view):
         for _ in range(12):  # The first stop behind the fields is the button Restart.
             if 'Restart' in dialog(view) and '▌' not in dialog(view):
                 view.send('\r', 1)
+                agree(view)  # With a program in the shell it opens the terminal and asks there.
                 return True
             view.send('\t', .3)
         return False
@@ -89,9 +92,9 @@ def fg(view, open_it):
     return way
 
 
-def back(state, hand, host='pty'):
+def back(state, hand, host='pty', prepare=member_in):
     def case(w):
-        view, first = member_in(w, state, host)
+        view, first = prepare(w, state, host)
         tried = []
         ways = (by_mouse if hand == 'mouse' else by_keys)(view)
         if state == 'paused' and host == 'tmux':
@@ -101,6 +104,9 @@ def back(state, hand, host='pty'):
             done = way()
             tried.append(what if done else f'({what}: not there)')
             agent = done and reached('the agent', lambda: alive(w, first), 12)
+            if agent:  # The way before may still be ending the old agent.
+                time.sleep(2)
+                agent = reached('the agent that stays', lambda: alive(w, first), 12)
             if agent:
                 break
             if done and dialog(view):
@@ -122,7 +128,56 @@ def back(state, hand, host='pty'):
     return case
 
 
+def upgraded(w, state, host):
+    """The older release started the member and its terminal; the new one comes while the member is in this state."""
+    if not w.old:
+        raise NotTested('needs --old: a folder with an older release')
+    w.install(w.old)
+    before = w.tmt('--version')[1].strip()
+    found = member_in(w, state, host)
+    w.install(w.binaries)
+    print(f'     {before} -> {w.tmt("--version")[1].strip()}')
+    time.sleep(8)  # The board sees the new version and loads itself again.
+    return found
+
+
+def goes_on(how, host='pty'):
+    """A paused member that was started with an option TMT does not keep. Nothing starts anew, so nothing is asked about the option."""
+    def case(w):
+        w.members_of_qa = []
+        view = board(w, host=host, provider="claude --settings '{}'" if host == 'tmux' else ['claude', '--settings', '{}'])
+        first = w.agent('worker')
+        w.must('talk', 'worker', 'first turn', '--detach')
+        until('the first turn', lambda: w.turns(first['session']))
+        enter(w, view, first, 'ctrlz' if host == 'tmux' else 'paused', host)
+        time.sleep(1)
+        if host == 'tmux':  # The person's own shell has stopped it there, so only its fg goes on; TMT has to name that way.
+            code, said = w.tmt('resume', 'worker')
+            w.check(code and 'type fg there' in said, '`tmt resume` names the pane and fg', f'{code} {said}')
+            w.type(w.identity('worker')['pane'], 'fg')
+        elif how == 'keys':
+            view.send('z', 2)
+            view.send('\r', 1)
+            said = dialog(view)
+        else:
+            code, said = w.tmt('resume', 'worker')
+            w.check(code == 0, '`tmt resume` by a script goes through', f'{code} {said}')
+        print('     said: ' + said.strip()[:500])
+        w.check('--settings' not in said and 'option' not in said.lower(), 'nothing is asked about the option', said)
+        w.check(reached('the agent to go on', lambda: w.agents() and not stopped(first), 12), 'the same agent goes on', view.text()[:1500])
+        agents = w.agents()
+        w.check([a['pid'] for a in agents] == [first['pid']], 'and it is the only one', [a['pid'] for a in agents])
+        line = subprocess.run(['ps', '-ww', '-o', 'command=', '-p', str(first['pid'])], capture_output=True, text=True).stdout.strip()
+        w.check('--settings' in line, 'with its option', line)
+        w.must('talk', 'worker', 'after the pause', '--detach')
+        w.check(reached('the message', lambda: w.deliveries('after the pause'), 10), 'and it gets messages', view.text()[:800])
+    return case
+
+
 if __name__ == '__main__':
     hands = {'mouse': ('mouse', 'pty'), 'keys': ('keys', 'pty'), 'tmux-mouse': ('mouse', 'tmux'), 'tmux-keys': ('keys', 'tmux')}
-    main({f'{state}-{how}': back(state, *hand) for state in ('ended', 'shell', 'program', 'paused', 'crashed') for how, hand in hands.items()
-          if hand[1] == 'pty' or state in ('ended', 'paused')}, __doc__)
+    ways = {f'{state}-{how}': back(state, *hand) for state in ('ended', 'shell', 'program', 'paused', 'crashed') for how, hand in hands.items()
+            if hand[1] == 'pty' or state in ('ended', 'paused')}
+    older = ('ended-keys', 'shell-keys', 'program-keys', 'paused-keys', 'crashed-keys', 'ended-mouse', 'shell-mouse', 'program-mouse', 'paused-mouse', 'crashed-mouse')
+    ways.update({'upgraded' + f'-{name}': back(*name.split('-'), prepare=upgraded) for name in older})
+    main({**ways, 'option-keys': goes_on('keys'), 'option-command': goes_on('command'), 'option-tmux': goes_on('command', 'tmux')}, __doc__)

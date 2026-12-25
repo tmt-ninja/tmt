@@ -2,7 +2,7 @@
   "id": "QA-165",
   "title": "z on a member in tmux opens it, or says how, when the board is outside tmux",
   "area": "board",
-  "severity": "medium",
+  "severity": "high",
   "origin": [
     9084,
     9099
@@ -17,7 +17,9 @@
   ],
   "expect": [
     "Its terminal opens and takes what is typed; or the board says why not and names a command that works.",
-    "Before the answer nothing changes for the other client. After it only the active pane does; window and size stay. The board leaves no tmux session behind and the agent works on."
+    "Before the answer nothing changes for the other client. After it only the active pane does; window and size stay. The board leaves no tmux session behind and the agent works on.",
+    "When the person closes the own tmux session of the member meanwhile, the member runs on. After the view the session has its old name again, and no session of the view is left.",
+    "A restore starts nobody twice, and after the tmux server ended one restore brings everybody back once, in the session with the old name."
   ],
   "symptom": [
     "Nothing happens, and the keys go somewhere else."
@@ -65,9 +67,49 @@
       ]
     },
     {
+      "name": "attach-typed-ahead",
+      "runs": 3,
+      "what": "`tmt attach` for a split window, and y was typed before its question",
+      "open": [
+        9099
+      ]
+    },
+    {
       "name": "z-in-split-mouse",
       "runs": 3,
       "what": "a split window, answered by mouse",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "session-closed-before",
+      "runs": 3,
+      "what": "the person closes the own session of the member while the board shows it; the workspace was saved before",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "session-closed-during",
+      "runs": 3,
+      "what": "the same, saved while the board shows it",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "session-closed-after",
+      "runs": 3,
+      "what": "the same, saved after the view ended",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "session-closed-two",
+      "runs": 3,
+      "what": "the same, with two boards that show it",
       "open": [
         9099
       ]

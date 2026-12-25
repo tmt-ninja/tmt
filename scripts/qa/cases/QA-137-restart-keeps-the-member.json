@@ -64,26 +64,17 @@
     {
       "name": "options-claude",
       "runs": 3,
-      "what": "an option of the person, Claude",
-      "open": [
-        9054
-      ]
+      "what": "an option of the person, Claude"
     },
     {
       "name": "options-codex",
       "runs": 3,
-      "what": "an option of the person, Codex",
-      "open": [
-        9054
-      ]
+      "what": "an option of the person, Codex"
     },
     {
       "name": "options-board",
       "runs": 3,
-      "what": "the same through Edit agent on the board",
-      "open": [
-        9054
-      ]
+      "what": "the same through Edit agent on the board"
     }
   ],
   "automated_by": "Go tests cover the steps of a restart, not what the person gave at the start. Not covered here: a change of the squad in the form, and a real Claude or Codex"

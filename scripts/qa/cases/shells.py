@@ -2,7 +2,7 @@
 person's own shell, and TMT's commands work in it, in the same place."""
 import os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from member_states import board, dialog, ended, new_shell, reached, session, shell, shows
+from member_states import agree, board, dialog, ended, new_shell, reached, session, shell, shows
 from world import main, until
 
 
@@ -84,8 +84,7 @@ def bar(w):
         return
     column, row = view.find('Resume')
     view.clicked(column + 1, row)
-    if shows(view, ('end the shell', 'Resume here'), 2):
-        view.send('\r')
+    agree(view, mouse=True, seconds=3)
     agent = reached('the agent', lambda: session(w, 'worker'), 20)
     w.check(agent and agent['session'] == first['session'], 'and a click on it starts the same conversation in this terminal', view.text()[:1200])
 

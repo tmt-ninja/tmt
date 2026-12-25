@@ -32,7 +32,9 @@
       "5.0.0-alpha.936 (fa24af41e2) for other-folder and options; options also with a real Claude on a cloud machine"
     ],
     "passes_on": [
-      "5.0.0-alpha.936 (fa24af41e2) for same-folder"
+      "5.0.0-alpha.936 (fa24af41e2) for same-folder",
+      "5.0.0-alpha.951 (79f3d86d6a) for options, limits-tmux and limits-built-in",
+      "6c64148fda of #9197 for other-folder and folder-gone, 6 runs of each"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -60,18 +62,27 @@
     {
       "name": "other-folder",
       "runs": 3,
-      "what": "resume in a new terminal, in the home folder",
-      "open": [
-        9055
-      ]
+      "what": "resume in a new terminal, in the home folder"
+    },
+    {
+      "name": "folder-gone",
+      "runs": 3,
+      "what": "the folder of the conversation is missing, and then it is back"
     },
     {
       "name": "options",
       "runs": 3,
-      "what": "a member with an option for permissions",
-      "open": [
-        9054
-      ]
+      "what": "a member with an option for permissions"
+    },
+    {
+      "name": "limits-tmux",
+      "runs": 3,
+      "what": "Claude and Codex with options that limit them: stop, resume, restart, in tmux"
+    },
+    {
+      "name": "limits-built-in",
+      "runs": 3,
+      "what": "the same in the built-in terminal"
     }
   ],
   "automated_by": "No test resumes from another folder, or looks at the options of the person"

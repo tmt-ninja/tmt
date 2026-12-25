@@ -1,5 +1,5 @@
 """QA-102: a new version arrives while a member's terminal is open and a message is not sent yet."""
-import glob, os, shutil, sys, termios, time
+import glob, os, shutil, subprocess, sys, termios, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, Failed, NotTested, Terminal, main, until
 
@@ -28,6 +28,14 @@ def noticed(w, board):
         return True
     except Failed:
         return False
+
+
+def runs_the_file(w):
+    """The board runs the file that is there now. It may change under an open terminal, and then its word has gone before anybody looks."""
+    now = os.stat(w.bin + '/tmt-ops').st_ino
+    boards = [pid for pid, line in w.programs().items() if line.startswith(w.bin + '/tmt-ops')]
+    used = [subprocess.run(['lsof', '-a', '-p', str(pid), '-d', 'txt', '-Fi'], capture_output=True, text=True).stdout.split() for pid in boards]
+    return bool(used) and all(f'i{now}' in files for files in used)
 
 
 def keys(w):
@@ -143,7 +151,7 @@ def older(state):
                 w.check('reload waiting' in held and 'message to rec' in held, 'the board says that another version waits, and names the message that holds it (#9010)', held[-900:])
             board.send('\x1b', .8)
         else:
-            w.check(reloaded, 'the board changes to the older version', board.text()[-900:])
+            w.check(reloaded or runs_the_file(w), 'the board changes to the older version', board.text()[-900:])
         board.send('q', 2)
         first_modes(w, board)
     return case
