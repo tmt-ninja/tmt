@@ -199,6 +199,8 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   says so with `stream:true`.
 - `GET /owner/pages/<page ID>` has `sha256` for each file, and a file that does not match is not taken home.
 - **Its own daily limits** end with 429 `SHARE_DAILY_LIMIT` and `Retry-After` until midnight UTC, before Cloudflare's.
+- **When a day is used up**, the service's or Cloudflare's, ending and taking home count as unanswered. The end is said to be unconfirmed, and the page here
+  stays read-only until its text came home and the copy there was removed.
 - **Shut down** (`CLOSED`), it answers guests, uploads and publishing with 503 `SHARE_CLOSED` and closes connections. Reading, ending and removing go on for whoever shares.
 
 ### Making, shutting down and deleting it

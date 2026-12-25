@@ -3,8 +3,10 @@ package sharehost
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -91,6 +93,29 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 		}
 		if c.Name != "pages" || c.WorkersDev == nil || !*c.WorkersDev || !c.Assets.First || strings.Contains(string(raw), "the-key") {
 			t.Errorf("the configuration: %s", raw)
+		}
+		// Nothing is asked for that is not here: another way in, or a place that
+		// gets logs or data.
+		var whole map[string]any
+		if err = json.Unmarshal(raw, &whole); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Sorted(maps.Keys(whole)); !slices.Equal(got, []string{"assets", "compatibility_date", "durable_objects", "logpush", "main", "migrations", "name", "observability", "preview_urls",
+			"ratelimits", "send_metrics", "streaming_tail_consumers", "tail_consumers", "upload_source_maps", "vars", "workers_dev"}) {
+			t.Errorf("the configuration has other parts: %v", got)
+		}
+		for _, name := range []string{"tail_consumers", "streaming_tail_consumers"} {
+			if list, ok := whole[name].([]any); !ok || len(list) > 0 {
+				t.Errorf("%s: %v", name, whole[name])
+			}
+		}
+		for _, name := range []string{"logs", "traces"} {
+			if list, ok := whole["observability"].(map[string]any)[name].(map[string]any)["destinations"].([]any); !ok || len(list) > 0 {
+				t.Errorf("%s go somewhere: %s", name, raw)
+			}
+		}
+		if bound, _ := json.Marshal(whole["durable_objects"].(map[string]any)["bindings"]); string(bound) != `[{"class_name":"Page","name":"PAGE"},{"class_name":"Index","name":"INDEX"}]` {
+			t.Errorf("the bindings: %s", bound) // no script_name: no other Worker's, and none for others
 		}
 		secret := filepath.Join(dir, secretFile)
 		if info, err := os.Stat(secret); err != nil || info.Mode().Perm() != 0600 {

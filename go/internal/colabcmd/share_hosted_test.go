@@ -328,6 +328,15 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	}
 }
 
+func TestAnUnconfirmedEndSaysWhatStaysOpen(t *testing.T) {
+	for operation, want := range map[string]string{"share.end": "it may still open", "share.stop": "addresses may still open. The page stays read-only here."} {
+		here, there := silent(shares.Workspace{Name: "home"}, operation), silent(shares.Workspace{Name: "trial", Hosted: true}, operation)
+		if !strings.Contains(here, want) || !strings.Contains(here, "Start the service") || !strings.Contains(there, want) || !strings.Contains(there, "after midnight UTC") || strings.Contains(there, "Start the service") {
+			t.Errorf("%s:\n%s\n%s", operation, here, there)
+		}
+	}
+}
+
 func TestTheToolIsFetchedOnlyAfterAYes(t *testing.T) {
 	c, s, run := hostedTest(t)
 	asked := ""

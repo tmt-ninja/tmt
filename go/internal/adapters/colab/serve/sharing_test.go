@@ -41,8 +41,14 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if status := h.fail(r.Method, path); status != 0 {
 			w.WriteHeader(status)
 			code := "UNAVAILABLE"
-			if status == 507 {
+			switch status {
+			case 507:
 				code = shareDisk
+			case 429:
+				code = "SHARE_DAILY_LIMIT"
+			case 530: // Cloudflare's own page, before the service is reached
+				_, _ = w.Write([]byte("error code: 1027"))
+				return
 			}
 			_ = json.NewEncoder(w).Encode(object{"code": code})
 			return
@@ -371,6 +377,64 @@ func TestAPageIsReadBackBeforeItsServiceRemovesIt(t *testing.T) {
 	}
 	if err := f.readBack(t.Context(), id(1), blocks, []shares.File{{ID: id(42)}}, nil); !errors.Is(err, errUnfinished) {
 		t.Errorf("a file that is missing: %v", err)
+	}
+}
+
+func TestAPageStaysReadOnlyUntilAServiceOutOfItsDayGivesItBack(t *testing.T) {
+	f, h := sharingFixture(t)
+	tab := f.openTab(t, f.dial(t, 4), id(4))
+	tab.join(id(200), true)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	shared := f.guestAction(t, 101, "share.read", object{}, 200)["share"].(object)["shared"].(object)
+	address := shared["addresses"].([]any)[0].(object)["id"]
+	n := 110
+	refuses := func(status int, what string) {
+		t.Helper()
+		h.Lock()
+		h.fail = func(method, path string) int {
+			if ending := strings.Contains(path, "/addresses"); method == "DELETE" && what == map[bool]string{true: "end", false: "drop"}[ending] || method == "GET" && path != "pages" && what == "fetch" {
+				return status
+			}
+			return 0
+		}
+		h.Unlock()
+		n++
+		if what == "end" {
+			if got := f.guestAction(t, n, "share.end", object{"address": address}, 503)["code"]; got != "COLAB_SHARE_UNREACHABLE" {
+				t.Fatal("ending an address:", got)
+			}
+			n++
+		}
+		if got := f.guestAction(t, n, "share.stop", object{}, 503)["code"]; got != "COLAB_SHARE_UNREACHABLE" {
+			t.Fatal(what, status, got)
+		}
+		list, err := shares.Read(f.root)
+		must(t, err)
+		if len(list.Pages) != 1 {
+			t.Fatal("the page counts as home", what, status)
+		}
+		if what == "end" && len(list.Pages[0].Addresses) == 0 {
+			t.Fatal("an address that may still open is gone from the list")
+		}
+		tab.send(typed("Too early. "))
+		if got := tab.next("page-refused"); got["code"] != "COLAB_SHARED" {
+			t.Fatal(got)
+		}
+	}
+	for _, what := range []string{"end", "fetch", "drop"} {
+		for _, status := range []int{429, 530} {
+			refuses(status, what)
+		}
+	}
+	h.Lock()
+	h.fail = nil
+	h.Unlock()
+	f.guestAction(t, 190, "share.stop", object{}, 200)
+	if list, err := shares.Read(f.root); err != nil || len(list.Pages) != 0 || len(h.pages) != 0 {
+		t.Fatal("not home the next day", list, err)
+	}
+	if got := text(f.blocks(t)[id(typedBlock)]); got != "Start." {
+		t.Fatal(got)
 	}
 }
 

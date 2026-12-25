@@ -30,7 +30,14 @@ var unconfirmed = map[string]string{
 }
 
 // unreachable follows the sentence that a share service does not answer.
-const unreachable = "This was not finished. The page and its text stay where they are. Start the service, look at tmt colab share ls PAGE, then run the command again. If the service is gone for good, tmt colab share stop PAGE --keep-local opens the page here without the shared text."
+const unreachable = notFinished + "Start the service, look at tmt colab share ls PAGE, then run the command again. " + keepLocal
+
+// unreachableHosted says the same of a service at Cloudflare, which nobody starts.
+const unreachableHosted = notFinished + "A service that has used up its day at Cloudflare answers again after midnight UTC. Look at tmt colab share ls PAGE, then run the command again. " + keepLocal
+
+const notFinished = "This was not finished. The page and its text stay where they are. "
+
+const keepLocal = "If the service is gone for good, tmt colab share stop PAGE --keep-local opens the page here without the shared text."
 
 // refusals says, for each code that is returned without a text of its own, what
 // did not happen, why, and the next step. PAGE becomes the page the command named.
