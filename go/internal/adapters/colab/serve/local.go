@@ -376,11 +376,15 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		return &out, nil
 	}
 	var data []byte
+	var combined string
 	if s != nil {
 		var accepted colabstore.Accepted
 		data, accepted, err = s.owner.Commit(ctx, publication)
 		if err == nil && accepted == colabstore.New {
-			s.combineTails(ctx, id)
+			var written colabstore.Outcome
+			if json.Unmarshal(data, &written) == nil {
+				combined = s.combineTailsFrom(ctx, id, written.Revision)
+			}
 		}
 	} else {
 		raw, e := publication.LocalWrite()
@@ -408,7 +412,7 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		if code != 200 || strict(reply, &response) != nil {
 			return nil, ErrUnavailable
 		}
-		data = response.Outcome
+		data, combined = response.Outcome, response.Revision
 	}
 	if err != nil {
 		return nil, err
@@ -430,6 +434,9 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		return nil, colabstore.ErrConflict
 	}
 	out.Reclaimed = reclaimed
+	if combined != "" {
+		out.Revision = combined // the page as it is now, for the next change
+	}
 	return &out, nil
 }
 
