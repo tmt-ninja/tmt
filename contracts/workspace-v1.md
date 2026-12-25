@@ -292,8 +292,8 @@ a member in that pane, when all of this holds right before the text goes in:
 Whatever is not proved counts as not true, and the member then starts in a new tab; the result says which of the two it was.
 Nothing is typed into a pane in doubt. Plain panes that are there already are not opened a second time.
 
-A shell shows its prompt once the terminal reads single keys; while its start files run, the restore waits for that, until the
-shell is 4 seconds old. "Nobody has typed" is read from the access time of the terminal. A shell reads its terminal by itself
+A shell shows its prompt once the terminal reads single keys; while its start files run, it does not. Right after a
+restart the restore therefore waits once until the shells are 4 seconds old. "Nobody has typed" is read from the access time of the terminal. A shell reads its terminal by itself
 when it first shows its prompt, and that looks the same as text of a person. So input in its first 4 seconds is not seen, and a
 shell whose start files take longer counts as used: its member starts in a new tab. Linux moves the access time at most every 8 seconds, so there up to 12 seconds can stay unseen.
 

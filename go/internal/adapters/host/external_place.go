@@ -25,11 +25,17 @@ func (r ExternalLayoutReader) RunInUnusedShell(ctx context.Context, socket, serv
 	}
 	shell, err := r.unusedShell(ctx, socket, serverID, pane)
 	// Right after a restart of the server the shells still run their start files.
-	for errors.Is(err, ErrPaneInUse) && shell.PID != 0 && sys.ShellStarting(ctx, shell.PID) {
-		select {
-		case <-ctx.Done():
-			return ports.DeliveryNotStarted, ctx.Err()
-		case <-time.After(startingShellPoll):
+	// All of them are watched until then, as the members of the others come later
+	// and what their shells read by themselves must have its time by then.
+	if shell.PID != 0 && sys.ShellStarting(ctx, shell.PID) {
+		terminals := r.panePIDs(ctx, socket)
+		for sys.ShellStarting(ctx, shell.PID) {
+			sys.NoteTerminalReads(ctx, terminals)
+			select {
+			case <-ctx.Done():
+				return ports.DeliveryNotStarted, ctx.Err()
+			case <-time.After(startingShellPoll):
+			}
 		}
 		shell, err = r.unusedShell(ctx, socket, serverID, pane)
 	}
@@ -51,7 +57,16 @@ func (r ExternalLayoutReader) RunInUnusedShell(ctx context.Context, socket, serv
 // inPlaceSubmitDelay lets a shell take the pasted line before its Enter.
 const inPlaceSubmitDelay = 100 * time.Millisecond
 
-const startingShellPoll = 200 * time.Millisecond
+const startingShellPoll = 100 * time.Millisecond
+
+func (r ExternalLayoutReader) panePIDs(ctx context.Context, socket string) (pids []int) {
+	if found, err := r.Read(ctx, socket); err == nil && found != nil {
+		for _, pane := range found.Panes {
+			pids = append(pids, int(pane.PID))
+		}
+	}
+	return pids
+}
 
 // unusedShell answers the shell also with ErrPaneInUse, when there is a process.
 func (r ExternalLayoutReader) unusedShell(ctx context.Context, socket, serverID, pane string) (runtime.Incarnation, error) {

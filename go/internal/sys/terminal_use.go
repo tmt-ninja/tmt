@@ -18,6 +18,18 @@ func ShellStarting(ctx context.Context, pid int) bool {
 	return native && len(starts) == 1 && time.Since(startedAt(starts[0])) < shellReadyWithin
 }
 
+// NoteTerminalReads makes the system record when the terminals of these
+// processes were last read. macOS marks a read and may write its time down only
+// when somebody asks, more than a second late.
+func NoteTerminalReads(ctx context.Context, pids []int) {
+	starts, _ := ReadProcessStarts(ctx, pids)
+	for _, start := range starts {
+		if path := terminalPath(start.Terminal); start.Terminal != 0 && path != "" {
+			_ = unix.Lstat(path, new(unix.Stat_t))
+		}
+	}
+}
+
 func startedAt(start ProcessStart) time.Time {
 	return time.Unix(int64(start.Seconds), int64(start.Micros)*1000)
 }
