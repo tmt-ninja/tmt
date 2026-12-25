@@ -329,7 +329,7 @@ function Page() {
             host={stage.current}
             structured
             rectangle={place}
-            inset={bar.current?.offsetHeight ?? 0}
+            inset={() => bar.current?.offsetHeight ?? 0}
             control
             open={() => {
               // The browser tells of the last keys a moment later, when the focus is here already.
