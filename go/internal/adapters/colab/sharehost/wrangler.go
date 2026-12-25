@@ -3,6 +3,7 @@ package sharehost
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -15,18 +16,20 @@ import (
 // Version is the only Wrangler that is run. Another one is a change to review.
 const Version = "4.177.0"
 
-// Login is what a person runs once to sign in. TMT never does it for them.
-const Login = "npx --package=wrangler@" + Version + " -- wrangler login"
+// Wrangler reads who it acts for from these two. A login of Wrangler opens the
+// whole account, so it is not used in their place.
+const (
+	TokenVariable   = "CLOUDFLARE_API_TOKEN"
+	AccountVariable = "CLOUDFLARE_ACCOUNT_ID"
+)
 
 var (
 	// ErrNode reports a computer without Node, or with one that is too old.
 	ErrNode = errors.New("Node 22.19 or later with npx is not here")
-	// ErrLogin reports that Wrangler knows no login.
-	ErrLogin = errors.New("Wrangler is not signed in to Cloudflare")
-	// ErrTaken reports another Worker of this name.
-	ErrTaken = errors.New("the account has a Worker of this name")
-	// ErrElsewhere reports that Cloudflare put the Worker at another address.
-	ErrElsewhere = errors.New("the Worker is at another address")
+	// ErrToken reports that there is no token to act with.
+	ErrToken = errors.New("no Cloudflare token and account are given")
+	// ErrMissing reports that the token finds no Worker of this name.
+	ErrMissing = errors.New("the Worker is not there")
 )
 
 // Failed is a Wrangler that ended with an error.
@@ -44,6 +47,7 @@ type Wrangler struct {
 var quiet = [][2]string{
 	{"CI", "true"}, {"NO_COLOR", "1"},
 	{"WRANGLER_SEND_METRICS", "false"}, {"WRANGLER_SEND_ERROR_REPORTS", "false"}, {"WRANGLER_WRITE_LOGS", "false"}, {"WRANGLER_HIDE_BANNER", "true"},
+	{"CLOUDFLARE_API_KEY", ""}, {"CLOUDFLARE_EMAIL", ""}, // these would go before the token
 	{"npm_config_ignore_scripts", "true"}, {"npm_config_audit", "false"}, {"npm_config_fund", "false"}, {"npm_config_update_notifier", "false"},
 }
 
@@ -106,29 +110,20 @@ func (w Wrangler) Check(ctx context.Context, dir string, s Site, secrets map[str
 	return size(out), errors.Join(err, done())
 }
 
-// SignedIn reports ErrLogin without a login. Whose it is stays with Wrangler.
-func (w Wrangler) SignedIn(ctx context.Context, dir string) error {
-	_, err := w.Run(ctx, dir, "whoami", "--json")
-	if failed := (*Failed)(nil); errors.As(err, &failed) {
-		return ErrLogin
+// Reaches reports whether there is a token, and whether it finds the Worker. It
+// is a person who makes the Worker: nothing here can take another one's place.
+func (w Wrangler) Reaches(ctx context.Context, dir string, s Site) error {
+	if os.Getenv(TokenVariable) == "" || os.Getenv(AccountVariable) == "" {
+		return ErrToken
 	}
-	return err
-}
-
-// Free reports ErrTaken when the account has a Worker of this name, which a
-// first deployment would replace. Any doubt is an error.
-func (w Wrangler) Free(ctx context.Context, dir string, s Site) error {
 	_, err := w.Run(ctx, dir, "deployments", "list", "--name", s.Worker(), "--json")
-	if err == nil {
-		return ErrTaken
-	}
 	if failed := (*Failed)(nil); errors.As(err, &failed) && notThere.MatchString(failed.Text) {
-		return nil // This Worker does not exist on your account.
+		return ErrMissing // This Worker does not exist on your account.
 	}
 	return err
 }
 
-// Deploy puts the Worker there. Cloudflare keeps the secrets that it does not name.
+// Deploy puts the program into the Worker. Cloudflare keeps the secrets that it does not name.
 func (w Wrangler) Deploy(ctx context.Context, dir string, s Site, secrets map[string]string) error {
 	done, err := s.configure(dir, secrets)
 	if err != nil {
@@ -138,22 +133,9 @@ func (w Wrangler) Deploy(ctx context.Context, dir string, s Site, secrets map[st
 	if len(secrets) > 0 {
 		args = append(args, "--secrets-file", secretFile)
 	}
-	out, err := w.Run(ctx, dir, args...)
-	if err = errors.Join(err, done()); err == nil && !strings.Contains(string(out), s.Host) {
-		err = ErrElsewhere
-	}
-	return err
+	_, err = w.Run(ctx, dir, args...)
+	return errors.Join(err, done())
 }
 
 // notThere are the codes for a Worker that the account does not have.
 var notThere = regexp.MustCompile(`code: (10007|10090)\b`)
-
-// Delete takes the Worker away, with every page in it.
-func (w Wrangler) Delete(ctx context.Context, dir string, s Site) error {
-	done, err := s.configure(dir, nil)
-	if err != nil {
-		return err
-	}
-	_, err = w.Run(ctx, dir, "delete", "--name", s.Worker(), "--config", configFile)
-	return errors.Join(err, done())
-}

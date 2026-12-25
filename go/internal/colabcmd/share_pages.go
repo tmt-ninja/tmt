@@ -664,7 +664,7 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 
 func workspaceRefusal(err error) error {
 	for cause, text := range map[error]string{
-		errHostedWorkspace: "The workspace was not removed: it runs at Cloudflare, and without its key here nobody could take its pages home or delete it. tmt colab share hosted remove NAME deletes the service and the workspace.",
+		errHostedWorkspace: "The workspace was not removed: it runs at Cloudflare, and without its key here nobody could take its pages home. tmt colab share hosted remove NAME says how to delete the service, and then forgets the workspace.",
 		shares.ErrName:     "The workspace was not added: its name takes 1 to 40 lowercase letters, digits and hyphens.",
 		shares.ErrAddress:  "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
 		shares.ErrKey:      "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",

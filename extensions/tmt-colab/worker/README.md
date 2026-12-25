@@ -32,7 +32,7 @@ through the bridge and metered page SQL rows. The local isolate has a separate
   `ACCESS_TEAM` and `ACCESS_AUD` name the application. Missing values refuse
   everybody, and no setting turns the check off. Keys are kept for an hour. An
   unknown key causes at most one new look per minute.
-- `door.mjs` is the empty Worker of the first deployment. It has the same check
+- `door.mjs` is the empty program of the first deployment. It has the same check
   and no page.
 - `worker.mjs` owns the HTTPS routes. It uses the exact `HOST` binding and
   `OWNER_SHA256` for owner requests. The browser gets a static shell from

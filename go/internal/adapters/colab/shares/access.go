@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -33,6 +34,8 @@ var (
 	errSentOn = fmt.Errorf("%w: it asks for a sign-in", ErrAccess)
 	// ErrOpen reports a service that a stranger reaches.
 	ErrOpen = errors.New("a request without a sign-in reached the Worker")
+	// ErrAnother reports a name that leads to another Worker, or to an older upload.
+	ErrAnother = errors.New("the name does not lead to the Worker of this upload")
 	// ErrNoSocket reports an Access that lets requests in, but no live connection.
 	ErrNoSocket = errors.New("Cloudflare Access let no live connection through")
 )
@@ -123,9 +126,10 @@ func (w Workspace) Fenced(ctx context.Context) error {
 	return nil
 }
 
-// Enters reports whether this computer gets through to the empty Worker, which
-// says whom it sees, also over a live connection. A page cannot do without one.
-func (w Workspace) Enters(ctx context.Context) error {
+// Enters reports whether this computer gets through to the empty Worker, also over
+// a live connection: a page cannot do without one. There the Worker says whom it
+// sees and proof, the value of its last upload, so it is no other Worker.
+func (w Workspace) Enters(ctx context.Context, proof string) error {
 	code, err := w.knock(ctx, w.Access.sign)
 	if err != nil {
 		return err
@@ -146,8 +150,12 @@ func (w Workspace) Enters(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNoSocket, err)
 	}
-	if string(said) != "owner" {
-		return fmt.Errorf("%w: the Worker took it for %q", ErrAccess, said)
+	who, value, _ := strings.Cut(string(said), " ")
+	if value != proof || proof == "" {
+		return ErrAnother
+	}
+	if who != "owner" {
+		return fmt.Errorf("%w: the Worker took it for %q", ErrAccess, who)
 	}
 	return nil
 }

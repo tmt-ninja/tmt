@@ -211,7 +211,7 @@ export default {fetch(req,env){
  }
  const config={...env};
  if(h.has("X-Trial-Bad"))delete config[h.get("X-Trial-Bad")];
- if(h.has("X-Trial-Door"))return door.fetch(request,config);
+ if(h.has("X-Trial-Door"))return door.fetch(request,{...config,PROOF:"trial"});
  return worker.fetch(request,{...config,GATE:{limit:()=>({success:true})}});
 }};
 `;

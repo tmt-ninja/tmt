@@ -38,7 +38,7 @@ func (b *behindAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		_ = c.Write(r.Context(), websocket.MessageText, []byte(b.says))
+		_ = c.Write(r.Context(), websocket.MessageText, []byte(b.says+" proof"))
 		_ = c.Close(websocket.StatusNormalClosure, "")
 	default:
 		w.WriteHeader(http.StatusForbidden)
@@ -64,8 +64,15 @@ func TestAnAddressCountsAsClosedOnlyWhenAccessAnswersStrangers(t *testing.T) {
 		if err := w.Fenced(t.Context()); !errors.Is(err, c.fenced) || c.fenced == nil && err != nil {
 			t.Errorf("%s: fenced: %v", name, err)
 		}
-		if err := w.Enters(t.Context()); !errors.Is(err, c.enters) || c.enters == nil && err != nil {
+		if err := w.Enters(t.Context(), "proof"); !errors.Is(err, c.enters) || c.enters == nil && err != nil {
 			t.Errorf("%s: enters: %v", name, err)
+		}
+	}
+	elsewhere := served(t, (&behindAccess{says: "owner"}).ServeHTTP)
+	elsewhere.Access = &Access{Team: "team.cloudflareaccess.com", Client: "id.access", Secret: "the-secret"}
+	for _, proof := range []string{"", "another"} {
+		if err := elsewhere.Enters(t.Context(), proof); !errors.Is(err, ErrAnother) {
+			t.Errorf("%q: %v", proof, err)
 		}
 	}
 	// A plain no, or another team's sign-in, is not proof of this Access.
@@ -88,7 +95,7 @@ func TestAnAddressCountsAsClosedOnlyWhenAccessAnswersStrangers(t *testing.T) {
 	if err := errors.Join(w.Fenced(t.Context())); !errors.Is(err, ErrUnreachable) {
 		t.Error(err)
 	}
-	if err := w.Enters(t.Context()); !errors.Is(err, ErrUnreachable) {
+	if err := w.Enters(t.Context(), "proof"); !errors.Is(err, ErrUnreachable) {
 		t.Error(err)
 	}
 }

@@ -211,30 +211,35 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
 
 ### Making, shutting down and deleting it
 
-`tmt colab share hosted` is for a person only and runs Cloudflare's tool Wrangler in one fixed version, which npx fetches after a yes. TMT neither signs in nor sees a login.
+`tmt colab share hosted` is for a person only and runs Cloudflare's tool Wrangler in one fixed version, which npx fetches after a yes.
 
-| Command                                                | What it does                                                                                                                                |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `deploy NAME --host HOST --worker DIR [--app-dir DIR]` | First puts an empty Worker there. After `access`, puts the service in its place. Again, it updates the program. `--new-key` changes the key |
-| `access NAME`                                          | Asks for the team, the AUD tag, the person and the service tokens, and proves that the address is closed. Again, it changes them            |
-| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that                                                                                                      |
-| `remove NAME`                                          | Deletes it with everything in it, after the name was typed                                                                                  |
+**What a person makes by hand, once and in this order:** two service tokens, the Access application for exactly this name, an empty Worker `tmt-<host with dashes>` with the name as its
+custom domain, and an account API token with the role [Workers Editor for this Worker alone](https://developers.cloudflare.com/workers/authorization/workers/). `deploy` prints the steps until
+they are done. TMT changes no domain, DNS record or rule, and its configuration for Wrangler names none. An account-wide token could move other names, so it should not be used.
+
+| Command                                                | What it does                                                                                                                                    |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deploy NAME --host HOST --worker DIR [--app-dir DIR]` | First puts an empty program into the Worker. After `access`, puts the service there. Again, it updates the program. `--new-key` changes the key |
+| `access NAME`                                          | Asks for the team, the AUD tag, the person and the service tokens, and proves that the address is closed. Again, it changes them                |
+| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that                                                                                                          |
+| `remove NAME`                                          | Says how a person deletes the Worker. When it does not answer any more, forgets the workspace and its key, after the name was typed             |
 
 - `--dry-run` of `deploy`, `close` and `open` builds and checks everything, sends nothing and needs no account.
 - **The key** is 32 random bytes, kept in `shares.json` before the deployment. Cloudflare gets its SHA-256 only. It is never printed. Cut off anywhere, the same command
   goes on with the same key. Until the service answered with it, the workspace takes no page.
-- **HOST is a new name.** A first deployment is refused when the domain is not at Cloudflare, when its name servers know anything of the name, when that cannot be
-  found out, or when the account has the Worker. Wrangler would replace what is there without asking. Nothing else of the domain is changed.
+- **The token** comes from `CLOUDFLARE_API_TOKEN`, with `CLOUDFLARE_ACCOUNT_ID`. TMT reads neither beyond whether it is there, and keeps none. A login of Wrangler is not used in its place.
+- **HOST** is a name below a domain, for this service alone. Before anything is uploaded, the token has to find the Worker. `access` proves that the name leads to this Worker: over the name,
+  the empty program says a random value of its last upload. Later the service's key proves the same.
 - **Cost.** Before anything is put there, both steps say that a paid plan needs a spending limit for Workers and one for Durable Objects, and go on only after a yes. TMT cannot
   see whether they are set. The service's own daily limits stay on, whatever the plan.
-- **The empty Worker** has no page, file or storage and answers nobody. `access` counts as proven only when Access sent a stranger to the team's sign-in and turned away a wrong token and a
+- **The empty program** has no page, file or storage and answers nobody. `access` counts as proven only when Access sent a stranger to the team's sign-in and turned away a wrong token and a
   stranger's live connection, and this computer got through, also with a live connection. Each deployment of the service asks as a stranger again first.
 - **The service token** of this computer is typed in without being shown and kept in `shares.json`. The person's address goes to Cloudflare as a secret of the Worker and is not kept
   here. The agents' secret is never asked for: whoever sets up an agent puts it in there.
 - The Worker has no logs, traces, log exports or source maps, and no `workers.dev`, version or preview address.
 - **`close` says that it is shut down only after a guest was refused by the service.** It resets open pages at once. Otherwise it says that this is not confirmed, and how to
   delete the Worker in the dashboard. Later deployments keep it shut.
-- `remove` is refused while a page is shared there or may be, and it keeps the key until the service does not answer any more.
+- `remove` is refused while a page is shared there or may be, and while the service still answers.
 
 ## Errors
 

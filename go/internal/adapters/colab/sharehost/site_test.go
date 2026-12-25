@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -101,13 +100,13 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			t.Errorf("the configuration: %s", raw)
 		}
 		// Nothing is asked for that is not here: another way in, or a place that
-		// gets logs or data.
+		// gets logs or data. A route or domain would change what the person made.
 		var whole map[string]any
 		if err = json.Unmarshal(raw, &whole); err != nil {
 			t.Fatal(err)
 		}
 		if got := slices.Sorted(maps.Keys(whole)); !slices.Equal(got, []string{"assets", "compatibility_date", "durable_objects", "logpush", "main", "migrations", "name", "observability", "preview_urls",
-			"ratelimits", "routes", "send_metrics", "streaming_tail_consumers", "tail_consumers", "upload_source_maps", "vars", "workers_dev"}) {
+			"ratelimits", "send_metrics", "streaming_tail_consumers", "tail_consumers", "upload_source_maps", "vars", "workers_dev"}) {
 			t.Errorf("the configuration has other parts: %v", got)
 		}
 		for _, name := range []string{"tail_consumers", "streaming_tail_consumers"} {
@@ -119,9 +118,6 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			if list, ok := whole["observability"].(map[string]any)[name].(map[string]any)["destinations"].([]any); !ok || len(list) > 0 {
 				t.Errorf("%s go somewhere: %s", name, raw)
 			}
-		}
-		if at, _ := json.Marshal(whole["routes"]); string(at) != `[{"custom_domain":true,"pattern":"pages.example.com","previews_enabled":false}]` {
-			t.Errorf("the addresses: %s", at)
 		}
 		if bound, _ := json.Marshal(whole["durable_objects"].(map[string]any)["bindings"]); string(bound) != `[{"class_name":"Page","name":"PAGE"},{"class_name":"Index","name":"INDEX"}]` {
 			t.Errorf("the bindings: %s", bound) // no script_name: no other Worker's, and none for others
@@ -142,7 +138,7 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 	}
 	// The empty Worker has no page, no file and no place to keep one, and nothing
 	// else about it differs.
-	service := Site{Host: "pages.example.com", Team: "team.cloudflareaccess.com", Audience: "tag"}
+	service := Site{Host: "pages.example.com", Team: "team.cloudflareaccess.com", Audience: "tag", Proof: "said"}
 	door := service
 	door.Door = true
 	want := service.config()
@@ -150,7 +146,8 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 		delete(want, name)
 	}
 	want["main"] = "worker/door.mjs"
-	if got := door.config(); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(got["vars"], object{"HOST": service.Host, "CLOSED": "false", "ACCESS_TEAM": service.Team, "ACCESS_AUD": "tag"}) {
+	want["vars"].(object)["PROOF"] = "said"
+	if got := door.config(); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(got["vars"], object{"HOST": service.Host, "CLOSED": "false", "ACCESS_TEAM": service.Team, "ACCESS_AUD": "tag", "PROOF": "said"}) {
 		t.Errorf("the empty Worker: %v", got)
 	}
 	delete(worker, "page.wasm")
@@ -159,40 +156,29 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 	}
 }
 
-func TestANameIsTakenOnlyWhenNothingHasIt(t *testing.T) {
-	missing := &net.DNSError{IsNotFound: true}
-	broken := errors.New("no network")
-	for name, c := range map[string]struct {
-		server string
-		known  bool
-		err    error
-		want   error
-	}{
-		"free":            {"a.ns.cloudflare.com.", false, nil, nil},
-		"in use":          {"a.ns.cloudflare.com.", true, nil, ErrInUse},
-		"not known":       {"a.ns.cloudflare.com.", false, broken, broken},
-		"another company": {"ns.example.net.", false, nil, ErrZone},
-		"no such domain":  {"", false, nil, ErrZone},
-	} {
-		asked := []string{}
-		names := Names{func(_ context.Context, domain string) ([]string, error) {
-			asked = append(asked, domain)
-			if domain != "example.com" || c.server == "" {
-				return nil, missing
-			}
-			return []string{c.server}, nil
-		}, func(_ context.Context, server, host string) (bool, error) {
-			if server != c.server || host != "pages.team.example.com" {
-				t.Errorf("%s asked for %s", server, host)
-			}
-			return c.known, c.err
-		}}
-		if err := names.Unused(t.Context(), "pages.team.example.com"); !errors.Is(err, c.want) || c.want == nil && err != nil || !slices.Equal(asked, []string{"team.example.com", "example.com"}) {
-			t.Errorf("%s: %v %v", name, err, asked)
+func TestOnlyAGivenTokenThatFindsTheWorkerIsUsed(t *testing.T) {
+	site := Site{Host: "pages.example.com"}
+	var ran []string
+	var answer error
+	w := Wrangler{Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		ran = args
+		return nil, answer
+	}}
+	for _, missing := range []string{TokenVariable, AccountVariable} {
+		t.Setenv(TokenVariable, "t")
+		t.Setenv(AccountVariable, "a")
+		t.Setenv(missing, "")
+		if err := w.Reaches(t.Context(), "", site); !errors.Is(err, ErrToken) || ran != nil {
+			t.Errorf("without %s: %v %v", missing, err, ran)
 		}
 	}
-	names := Names{Servers: func(context.Context, string) ([]string, error) { return nil, broken }}
-	if err := names.Unused(t.Context(), "pages.example.com"); !errors.Is(err, broken) {
-		t.Error(err)
+	t.Setenv(TokenVariable, "t")
+	t.Setenv(AccountVariable, "a")
+	other := &Failed{"Authentication error [code: 10000]"}
+	for _, c := range []struct{ answer, want error }{{nil, nil}, {&Failed{"does not exist [code: 10007]"}, ErrMissing}, {other, other}} {
+		answer = c.answer
+		if err := w.Reaches(t.Context(), "", site); !errors.Is(err, c.want) || !slices.Contains(ran, "tmt-pages-example-com") {
+			t.Errorf("%v: %v %v", c.answer, err, ran)
+		}
 	}
 }

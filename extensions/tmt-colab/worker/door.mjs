@@ -20,7 +20,7 @@ export default {
       if (req.headers.get('Upgrade') !== 'websocket') return refuse('SHARE_DOOR');
       const [client, server] = Object.values(new WebSocketPair());
       server.accept();
-      server.send(guest.who);
+      server.send(guest.who + ' ' + (env.PROOF ?? ''));
       server.close(1000);
       return new Response(null, { status: 101, webSocket: client, headers });
     } catch {

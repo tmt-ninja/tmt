@@ -30,7 +30,6 @@ type standIn struct {
 	hash    string
 	closed  bool
 	mode    string
-	signed  bool
 	breaks  string // the verb that ends with an error, after it was done
 	stale   bool   // the change does not spread
 	blocked bool   // Cloudflare itself refuses the requests
@@ -38,7 +37,8 @@ type standIn struct {
 	vars    struct{ TEAM, AUD string }
 	who     sharehost.Entrants
 	fenced  error
-	name    error // why the host cannot be taken
+	proof   string // of the last upload
+	put     int    // how often something was uploaded
 	enters  error
 }
 
@@ -52,22 +52,11 @@ func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, er
 		return nil
 	}
 	switch args[0] {
-	case "whoami":
-		if !s.signed {
-			return nil, &sharehost.Failed{Text: "not authenticated"}
-		}
-		return nil, nil
 	case "deployments":
 		if s.exists {
 			return nil, nil
 		}
 		return nil, &sharehost.Failed{Text: "This Worker does not exist on your account. [code: 10007]"}
-	case "delete":
-		if err := fail("delete"); err != nil {
-			return nil, err
-		}
-		s.exists = false
-		return nil, nil
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "wrangler.json"))
 	if err != nil {
@@ -77,7 +66,7 @@ func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, er
 	var config struct {
 		Name    string
 		Main    string
-		Vars    struct{ HOST, CLOSED, ACCESS_TEAM, ACCESS_AUD string }
+		Vars    struct{ HOST, CLOSED, ACCESS_TEAM, ACCESS_AUD, PROOF string }
 		Objects struct {
 			Update struct{ Mode string } `json:"code_update_strategy"`
 		} `json:"durable_objects"`
@@ -106,23 +95,27 @@ func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, er
 		}
 	}
 	s.door, s.vars.TEAM, s.vars.AUD = strings.HasSuffix(config.Main, "/door.mjs"), config.Vars.ACCESS_TEAM, config.Vars.ACCESS_AUD
-	s.exists, s.closed, s.mode = true, config.Vars.CLOSED == "true", config.Objects.Update.Mode
+	s.put, s.proof = s.put+1, config.Vars.PROOF
+	s.closed, s.mode = config.Vars.CLOSED == "true", config.Objects.Update.Mode
 	return []byte("Deployed\n  https://" + config.Vars.HOST + "\n"), fail("deploy")
 }
 
 func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string, error)) {
 	t.Helper()
-	s := &standIn{t: t, signed: true}
+	s := &standIn{t: t, exists: true}
+	t.Setenv(sharehost.TokenVariable, "token")
+	t.Setenv(sharehost.AccountVariable, "account")
 	before := cloudflare
 	t.Cleanup(func() { cloudflare = before })
 	cloudflare = hosting{
 		func() (sharehost.Wrangler, error) { return sharehost.Wrangler{Run: s.run}, nil },
-		func(context.Context, string) error { return s.name },
 		func(_ context.Context, w shares.Workspace) error {
 			sum := sha256.Sum256([]byte(w.Key))
 			switch {
-			case !s.exists || s.door || s.stale || s.blocked:
+			case !s.exists || s.stale || s.blocked:
 				return shares.ErrUnreachable
+			case s.door:
+				return &shares.Refused{Status: 403, Code: "SHARE_DOOR"}
 			case hex.EncodeToString(sum[:]) != s.hash:
 				return &shares.Refused{Status: 401, Code: "SHARE_KEY"}
 			}
@@ -135,7 +128,10 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 			return s.closed != s.stale, nil
 		},
 		func(context.Context, shares.Workspace) error { return s.fenced },
-		func(_ context.Context, w shares.Workspace) error {
+		func(_ context.Context, w shares.Workspace, proof string) error {
+			if proof == "" || proof != s.proof {
+				return shares.ErrAnother
+			}
 			if !s.door || w.Access.Client != s.who.Owner {
 				return shares.ErrUnreachable
 			}
@@ -246,7 +242,7 @@ func TestNothingOfOursIsThereBeforeTheAddressIsProvenClosed(t *testing.T) {
 			t.Errorf("answer %d: %v %s", i, err, text)
 		}
 	}
-	for cause, want := range map[error]string{shares.ErrOpen: "without a sign-in reached", shares.ErrNoSocket: "stop here", shares.ErrAccess: "did not let this computer in", shares.ErrUnreachable: "did not answer"} {
+	for cause, want := range map[error]string{shares.ErrOpen: "without a sign-in reached", shares.ErrAnother: "does not lead to the Worker tmt-pages-example-com", shares.ErrNoSocket: "stop here", shares.ErrAccess: "did not let this computer in", shares.ErrUnreachable: "did not answer"} {
 		if s.fenced, s.enters = nil, cause; cause == shares.ErrOpen {
 			s.fenced, s.enters = cause, nil
 		}
@@ -317,8 +313,8 @@ func TestNothingIsPutThereBeforeTheSpendingLimitsAreConfirmed(t *testing.T) {
 		}
 		c.ask = yes
 	}
-	refused("an empty Worker")
-	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 || s.exists {
+	refused("an empty program")
+	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 || s.put != 0 {
 		t.Fatalf("something is there: %v %v", list, err)
 	}
 	if text, err := run(args...); err != nil {
@@ -345,7 +341,7 @@ func TestAHostedServiceIsMadeShutOpenedAndDeleted(t *testing.T) {
 		}
 	}
 	must("nothing was sent", "deploy", "trial", "--host", trialHost, "--dry-run")
-	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 || s.exists || len(s.calls) != 2 {
+	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 || s.put != 0 || len(s.calls) != 2 {
 		t.Fatalf("a dry run did something: %v %v %v", list, err, s.calls)
 	}
 	made(t, c, run)
@@ -377,18 +373,20 @@ func TestAHostedServiceIsMadeShutOpenedAndDeleted(t *testing.T) {
 	}
 
 	key := workspaceNow(t, c).Key
-	if text, err := run("remove", "trial"); err == nil || !strings.Contains(text, "asks for the name") || !s.exists {
+	if text, err := run("remove", "trial"); err == nil || !strings.Contains(text, "asks for the name") {
 		t.Fatalf("removed without a terminal: %v %s", err, text)
 	}
+	c.reads = func(string) (string, error) { t.Error("asked about a service that still runs"); return "trial", nil }
+	if text, err := run("remove", "trial"); err == nil || !strings.HasPrefix(text, "Nothing was removed") || !strings.Contains(text, "choose tmt-pages-example-com, then Settings, then Delete") {
+		t.Fatalf("removed while it runs: %v %s", err, text)
+	}
+	s.exists = false // a person deleted it
 	c.reads = func(question string) (string, error) { s.texts = append(s.texts, question); return "yes", nil }
-	if text, err := run("remove", "trial"); err == nil || !strings.Contains(text, "not the name") || !s.exists {
+	if text, err := run("remove", "trial"); err == nil || !strings.Contains(text, "not the name") || workspaceNow(t, c).Key != key {
 		t.Fatalf("removed after another word: %v %s", err, text)
 	}
 	c.reads = func(string) (string, error) { return "trial", nil }
 	must("no share workspaces", "remove", "trial")
-	if s.exists {
-		t.Fatal("the Worker is still there")
-	}
 	if folder, err := shares.HostedFolder(c.root, "trial"); err != nil || sharehost.Bundled(folder) {
 		t.Fatalf("the program is still here: %v", err)
 	}
@@ -458,21 +456,21 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	for _, host := range []string{"example.com", "pages.example.workers.dev"} {
 		refuse("a new name below a domain", "deploy", "trial", "--host", host)
 	}
-	for cause, want := range map[error]string{sharehost.ErrInUse: "in use already", sharehost.ErrZone: "not at Cloudflare", errors.New("no network"): "could not be ruled out"} {
-		s.name = cause
-		refuse(want, "deploy", "trial", "--host", trialHost)
+	hand := func(why string) {
+		t.Helper()
+		for _, want := range []string{why, "exactly pages.example.com", "name tmt-pages-example-com", "Workers Editor for tmt-pages-example-com alone"} {
+			refuse(want, "deploy", "trial", "--host", trialHost)
+		}
 	}
-	if s.name = nil; s.exists {
-		t.Fatal("something was put at a name that is in use")
-	}
+	s.exists = false
+	hand("the Worker is not there")
 	s.exists = true
-	refuse("has a Worker for this host already", "deploy", "trial", "--host", trialHost)
-	s.exists, s.signed = false, false
-	refuse(sharehost.Login, "deploy", "trial", "--host", trialHost)
-	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 {
-		t.Fatalf("a refused deployment left a workspace: %v %v", list, err)
+	t.Setenv(sharehost.TokenVariable, "")
+	hand("no Cloudflare token")
+	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 || s.put != 0 {
+		t.Fatalf("a refused deployment left something: %v %v", list, err)
 	}
-	s.signed = true
+	t.Setenv(sharehost.TokenVariable, "token")
 	made(t, c, run)
 	c.reads = func(string) (string, error) { return "trial", nil }
 	refuse("its pages stay there", "deploy", "trial", "--host", "other.example.com")
@@ -480,7 +478,11 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	for name, set := range map[string]func(bool){
 		"a change that does not spread": func(on bool) { s.stale = on },
 		"Cloudflare refuses":            func(on bool) { s.blocked = on },
-		"no login":                      func(on bool) { s.signed = !on },
+		"no token": func(on bool) {
+			if t.Setenv(sharehost.TokenVariable, "token"); on {
+				t.Setenv(sharehost.TokenVariable, "")
+			}
+		},
 		"no Node": func(on bool) {
 			if cloudflare.wrangler = installed; on {
 				cloudflare.wrangler = func() (sharehost.Wrangler, error) { return sharehost.Wrangler{}, sharehost.ErrNode }
@@ -494,9 +496,10 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 		}
 		set(false)
 	}
-	s.breaks = "delete"
-	refuse("the network went away", "remove", "trial")
-	s.breaks = ""
+	t.Setenv(sharehost.TokenVariable, "")
+	refuse("read -rs CLOUDFLARE_API_TOKEN", "deploy", "trial")
+	t.Setenv(sharehost.TokenVariable, "token")
+	refuse("still answers", "remove", "trial")
 	if _, err := shares.Change(t.Context(), c.root, func(w *shares.Workspaces) error {
 		w.Put(shares.Page{ID: "44444444-4444-4444-8444-444444444444", Workspace: "trial"})
 		return nil
@@ -511,8 +514,8 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	for _, verb := range []string{"deploy", "access", "close", "open", "remove"} {
 		refuse("Only a person can do this", verb, "trial")
 	}
-	if !s.exists {
-		t.Fatal("a refused command deleted the Worker")
+	if workspaceNow(t, c).Ready() != nil {
+		t.Fatal("a refused command changed the workspace")
 	}
 }
 
