@@ -250,6 +250,18 @@ func (w *restoreWorld) waitFor(limit time.Duration, label string, ready func() b
 	}
 }
 
+// startedShell is the pane's command, read until it is the shell. The
+// shell's startup files run programs of their own: zsh for a user without a
+// .zshrc tries "clear" (#9356). A second read could meet one, so there is none.
+func (w *restoreWorld) startedShell(pane, shell string) (got string) {
+	w.t.Helper()
+	w.waitFor(5*time.Second, shell+" to run in pane "+pane, func() bool {
+		got = w.tmuxTrim("-u", "display-message", "-p", "-t", pane, "#{pane_current_command}")
+		return got == shell
+	})
+	return got
+}
+
 func (w *restoreWorld) env(opts restoreRun) []string {
 	w.t.Helper()
 	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(w.root, "home"), "XDG_CONFIG_HOME="+filepath.Join(w.root, "config"),
@@ -1208,7 +1220,7 @@ func TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissi
 		if got := w.tmuxTrim("-u", "show-options", "-g", "-v", "default-shell"); got != shell {
 			t.Fatalf("default-shell = %q", got)
 		}
-		if got := w.tmuxTrim("-u", "display-message", "-p", "-t", result.Panes[0].Native, "#{pane_current_command}"); got != filepath.Base(shell) {
+		if got := w.startedShell(result.Panes[0].Native, filepath.Base(shell)); got != filepath.Base(shell) {
 			t.Fatalf("restored pane command = %q", got)
 		}
 		if got := w.tmuxTrim("-u", "show-options", "-g", "-v", "default-command"); got != "" {
@@ -1523,7 +1535,7 @@ func TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLink
 					if got := w.tmuxTrim("-u", "display-message", "-p", "-t", native, "#{"+w.option("agent")+"}"); got != "" {
 						t.Fatalf("pane %v agent = %q", pane["id"], got)
 					}
-					if got := w.tmuxTrim("-u", "display-message", "-p", "-t", native, "#{pane_current_command}"); got != defaultShell {
+					if got := w.startedShell(native, defaultShell); got != defaultShell {
 						t.Fatalf("pane %v command = %q, want %q", pane["id"], got, defaultShell)
 					}
 				}
