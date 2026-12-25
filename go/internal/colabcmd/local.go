@@ -399,33 +399,34 @@ func (c *command) pageEdit(ctx context.Context, verb, selector string, args []st
 
 func (c *command) setLayout(ctx context.Context, id, kind, reason, revision string) error {
 	layout := object{"kind": kind}
-	operation := newID()
 	receipt := object{"layout": kind}
 	if reason != "" {
 		layout["reason"], receipt["layoutReason"] = reason, reason
 	}
 	publisher := serve.PublisherLabel(c.core, c.stop.Load)
-	out, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
-		if revision != "" && revision != v.Revision {
-			return nil, serve.ErrStaleBase
-		}
-		meta, _ := v.Content["meta"].(object)
-		switch meta["pageType"] {
-		case "blocks":
-			return nil, errors.New("COLAB_STRUCTURED_PAGE")
-		case "shell":
-			return nil, fmt.Errorf("%w: This is a dashboard. Read it with `tmt colab dashboard read PAGE --json`.", errInputInvalid)
-		}
-		source, ok := v.Content["html"].(string)
-		if !ok {
-			return nil, colabstore.ErrInvalid
-		}
-		if meta["layout"] == kind && meta["layoutReason"] == layout["reason"] {
-			return nil, nil
-		}
-		return o.PrepareContent(ctx, v, w, operation, colabdecoder.ContentEdit{Source: source, PublisherAgent: publisher, Layout: layout})
+	operation, out, err := republish(ctx, func(operation string) (*colabstore.Outcome, error) {
+		return serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+			if revision != "" && revision != v.Revision {
+				return nil, colabstore.ErrConflict
+			}
+			meta, _ := v.Content["meta"].(object)
+			switch meta["pageType"] {
+			case "blocks":
+				return nil, errors.New("COLAB_STRUCTURED_PAGE")
+			case "shell":
+				return nil, fmt.Errorf("%w: This is a dashboard. Read it with `tmt colab dashboard read PAGE --json`.", errInputInvalid)
+			}
+			source, ok := v.Content["html"].(string)
+			if !ok {
+				return nil, colabstore.ErrInvalid
+			}
+			if meta["layout"] == kind && meta["layoutReason"] == layout["reason"] {
+				return nil, nil
+			}
+			return o.PrepareContent(ctx, v, w, operation, colabdecoder.ContentEdit{Source: source, PublisherAgent: publisher, Layout: layout})
+		})
 	})
-	if errors.Is(err, serve.ErrStaleBase) {
+	if errors.Is(err, colabstore.ErrConflict) {
 		return errors.New("COLAB_STALE_BASE")
 	}
 	if err != nil {

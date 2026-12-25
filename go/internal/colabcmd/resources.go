@@ -101,19 +101,20 @@ func (c *command) resource(ctx context.Context, args []string) error {
 	if verb != "update" {
 		return c.structured(ctx, id, expected, "resources", "page.resource", body, receipt)
 	}
-	operation := newID()
-	out, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
-		if expected != "" && expected != v.Revision {
-			return nil, colabstore.ErrConflict
-		}
-		if !slices.ContainsFunc(v.Resources(base), func(row page.Resource) bool { return row.Key == body["key"] }) {
-			return nil, fmt.Errorf("%w: Resource key is not in the current index. Run tmt colab resource ls again.", errInputInvalid)
-		}
-		edit := object{"kind": "resources", "action": "page.resource", "body": body}
-		if err := serve.AttributeResource(edit, w.ID, c.core, c.stop.Load); err != nil {
-			return nil, err
-		}
-		return o.PrepareContent(ctx, v, w, operation, colabdecoder.ContentEdit{Structured: edit})
+	operation, out, err := republish(ctx, func(operation string) (*colabstore.Outcome, error) {
+		return serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+			if expected != "" && expected != v.Revision {
+				return nil, colabstore.ErrConflict
+			}
+			if !slices.ContainsFunc(v.Resources(base), func(row page.Resource) bool { return row.Key == body["key"] }) {
+				return nil, fmt.Errorf("%w: Resource key is not in the current index. Run tmt colab resource ls again.", errInputInvalid)
+			}
+			edit := object{"kind": "resources", "action": "page.resource", "body": body}
+			if err := serve.AttributeResource(edit, w.ID, c.core, c.stop.Load); err != nil {
+				return nil, err
+			}
+			return o.PrepareContent(ctx, v, w, operation, colabdecoder.ContentEdit{Structured: edit})
+		})
 	})
 	if err != nil {
 		return err

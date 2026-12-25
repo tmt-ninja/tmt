@@ -23,10 +23,7 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	if !colabmodel.ValidGeneratedID(id) {
 		return colabstore.ErrInvalid
 	}
-	var operation string
 	var blocksReceipt *colabschema.BlockReceipt
-	var out *colabstore.Outcome
-	var err error
 	var release []string
 	if kind == "blocks" && revision == "" && body["attachments"] == nil {
 		done, err := serve.EditBlocks(ctx, c.root, serve.CommandEdit{Page: id, Agent: c.batchAgent(), Holder: c.caller.id, NeedsLock: c.caller.agent, Ops: body["ops"].([]any)})
@@ -38,16 +35,9 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 		}
 	}
 	// Without a serve that takes it, the command prepares the batch itself.
-	// A block batch addresses blocks by ID and carries no revision, so a page
-	// that moved before its commit is prepared again from a fresh read, as
-	// the native owner does. Only that confirmed refusal is retried.
-	for start := time.Now(); ; {
-		operation = newID()
-		out, err = c.structuredOnce(ctx, id, operation, revision, kind, action, body, &blocksReceipt, &release)
-		if kind != "blocks" || revision != "" || !errors.Is(err, serve.ErrStaleBase) || time.Since(start) > serve.WriteWait || serve.Pause(ctx) != nil {
-			break
-		}
-	}
+	operation, out, err := republish(ctx, func(operation string) (*colabstore.Outcome, error) {
+		return c.structuredOnce(ctx, id, operation, revision, kind, action, body, &blocksReceipt, &release)
+	})
 	if err != nil {
 		return err
 	}
@@ -55,6 +45,21 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 		c.releasePatch(ctx, id, release, receipt, nil)
 	}
 	return c.structuredReceipt(id, operation, out, blocksReceipt, receipt)
+}
+
+// republish prepares a change again, from a fresh read and under a new
+// operation ID, while the page moves between its read and its commit. That
+// confirmed refusal wrote nothing. The page also moves when a serve joins its
+// stored changes, which keeps the revision: so a revision fence is publish's
+// own to check on each read, and it ends this with colabstore.ErrConflict.
+func republish(ctx context.Context, publish func(string) (*colabstore.Outcome, error)) (string, *colabstore.Outcome, error) {
+	for start := time.Now(); ; {
+		id := newID()
+		out, err := publish(id)
+		if !errors.Is(err, serve.ErrStaleBase) || time.Since(start) > serve.WriteWait || serve.Pause(ctx) != nil {
+			return id, out, err
+		}
+	}
 }
 
 // commandEdited reports a batch that the serve made.
