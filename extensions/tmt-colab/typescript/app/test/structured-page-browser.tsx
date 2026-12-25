@@ -654,6 +654,8 @@ declare global {
     answers(): { body: string; questionId?: string }[];
     /** With `failAsks`: the answer comments an agent was asked about, in order. */
     asked: { agent: string; comment: string }[];
+    /** With `holdAsks`: lets the waiting Asks go. */
+    releaseAsks(): void;
     /** The owner-only gate closes: the owner sources withhold from now on. */
     revokeOwner(): void;
     /** Links the page asked to open, in order. */
@@ -757,6 +759,10 @@ export function mount(
     discussionPending?: boolean;
     /** The page can ask agents, and this many Asks fail before anything is sent (#8111). */
     failAsks?: number;
+    /** With `questionAnswered`: the agent that the stored answer names, as an earlier page left it. */
+    answeredTo?: string;
+    /** With `failAsks`: asking waits until `window.releaseAsks()` is called (#9353). */
+    holdAsks?: boolean;
     copyBlockLink?: boolean;
     /** The block menu offers earlier texts (#8101). */
     earlier?: boolean;
@@ -969,7 +975,7 @@ export function mount(
               deviceAuthor: true,
               sequence: '1',
               thread: { writer: 'device-1', id: 'answered-thread-1' },
-              body: `Answer to “先做哪個區塊？”: ${options.questionAnswered}\nPage: 區塊編輯器`,
+              body: `Answer to “先做哪個區塊？”: ${options.questionAnswered}\nPage: 區塊編輯器${options.answeredTo ? `\n@${options.answeredTo}` : ''}`,
               messageId: 'answered-msg-1',
               ref: { writer: 'device-1', id: 'answered-msg-1' },
               questionId: QUESTION_ID,
@@ -1084,6 +1090,11 @@ export function mount(
   } as unknown as ThreadBinding;
   window.asked = [];
   let failAsks = options.failAsks ?? 0;
+  const asksHeld = options.holdAsks
+    ? new Promise<void>((resolve) => {
+        window.releaseAsks = resolve;
+      })
+    : undefined;
   const ask = {
     destinations: async () => [
       {
@@ -1093,6 +1104,7 @@ export function mount(
       },
     ],
     async prepare({ destination: to, comment }: Parameters<AskBinding['prepare']>[0]) {
+      await asksHeld;
       if (failAsks > 0) {
         failAsks--;
         throw new Error('The connection closed before the Ask');
