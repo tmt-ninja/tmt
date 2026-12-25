@@ -610,6 +610,22 @@ const hasNoDraft = (ops: readonly BlockOp[]) =>
   ops.some((op) => op.op === 'insert' && op.text) ||
   byteLength(JSON.stringify(ops)) > WHOLE_CHANGE_BYTES;
 
+/** The links that the Enters which ended these blocks of `tree` give to a bare URL there (#7202). */
+const linksBefore = (tree: BlockTree, ids: readonly string[]) =>
+  ids.flatMap((id): BlockOp[] => {
+    const { text = '', marks = [] } = tree.get(id) ?? {};
+    const link = autolinkBefore(text, marks, [...text].length);
+    return link
+      ? [
+          {
+            op: 'text',
+            id,
+            format: { from: link.from, to: link.to, mark: 'link', value: link.value },
+          },
+        ]
+      : [];
+  });
+
 /** The browser asks before it leaves the page until `landed`. */
 function askBeforeLeaving(landed: Promise<unknown>) {
   // One listener for each change, so that the last of them to land takes the question away.
@@ -1058,6 +1074,7 @@ export function useBlockEditing(
           if (!current) return;
           const shown = current.settled(false, caret.current);
           if (!current.left) return showRef.current(current, shown);
+          if (current.breaking) return;
           drawRest(current);
           // No editor holds the text any more, so the status line offers it.
           if (current.pending && !report && drawnText(treeRef.current, current) !== undefined)
@@ -1124,7 +1141,9 @@ export function useBlockEditing(
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const current = sync.current;
-    const ops = current ? typedOps(current) : [];
+    // An Enter that waits takes along what is typed (#9280): sent before it, letters typed after
+    // the Enter would stay in the line it leaves.
+    const ops = current && !current.breaking ? typedOps(current) : [];
     if (!current || !ops.length) return;
     firstUnsent.current = undefined;
     void out(current, ops, undefined, false);
@@ -1132,6 +1151,7 @@ export function useBlockEditing(
   /** The text that is left goes out as it was typed, one op after the other. */
   const rest = useCallback(
     (current: BlockTextSync) => {
+      if (current.breaking) return;
       drawRest(current);
       const ops = typedOps(current);
       if (ops.length) void out(current, ops, undefined, false);
@@ -1146,7 +1166,8 @@ export function useBlockEditing(
     const current = sync.current;
     if (!current) return;
     current.left = true;
-    if (current.rest) drawRest(current, [current.rest]);
+    const rest = current.breaking ? current.operation(current.text) : current.rest;
+    if (rest) drawRest(current, [rest]);
   }, [flush, drawRest]);
   /** The text with more to send that the editor comes back to. */
   const returning = useCallback(
@@ -1438,7 +1459,7 @@ export function useBlockEditing(
         }
         return;
       }
-      current.typed(text);
+      current.typed(text, at);
       recovery?.remember(id, current.cell, current.base, text);
       caret.current = at;
       const now = Date.now();
@@ -1686,54 +1707,6 @@ export function useBlockEditing(
     [selectAll, focusCell, addRowTo, replayTyped, leave, walk],
   );
 
-  /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. */
-  const split = useCallback(
-    async (current: BlockTextSync, at: number) => {
-      const length = [...current.text].length;
-      if (!(await ready()) || sync.current !== current) return;
-      const before = treeRef.current;
-      const newId = crypto.randomUUID();
-      const text = current.text;
-      const ops = splitBlock(before, current.id, at, newId, {
-        text,
-        base: current.base,
-      });
-      const tooBig = over?.(ops);
-      if (tooBig) {
-        noticeRef.current(strings.blockEdit.tooLarge(tooBig));
-        if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
-        return;
-      }
-      const tail = [...text].slice(at).join('');
-      history.current.record(before, ops);
-      arriving.current = newId;
-      // Keys typed while the op before was in flight landed at the split: the caret stays after
-      // them in the new block, so typing goes on in order.
-      const into = edit(newId, tail);
-      open(into, Math.max(0, Math.min([...tail].length, [...text].length - length)));
-      handoff.current = { from: current.id, text, at, to: into };
-      // Keys typed while the batch before was out were kept as this block's draft, with the text
-      // the split now moves to the new block. The split carries them, so that draft goes when it
-      // lands, even when this block's own text needs no op (#6795).
-      const ahead = recovery?.matching(current.id, undefined, text);
-      const landed = await out(undefined, ops);
-      if (landed && ahead) void recovery?.admitted(ahead);
-      if (!landed) {
-        // Refused: nothing changed on the page. The person's text goes back where it was, with
-        // the keys typed since. The editor may never have left this block, so it merges with them.
-        if (sync.current === into) {
-          arriving.current = undefined;
-          const whole = [...text].slice(0, at).join('') + into.text;
-          current.typed(textMerge.merge(text, current.text, whole, 'both').text);
-          recovery?.remember(current.id, undefined, current.base, current.text);
-          open(current, at + caret.current, current.text);
-          timer.current = setTimeout(flush, TEXT_FLUSH_MS);
-        }
-      }
-    },
-    [edit, open, out, flush, over, recovery, ready],
-  );
-
   /** Backspace at the start: the text joins the end of the text block before it, focused at the
    * join, and this block is deleted. */
   const join = useCallback(
@@ -1808,7 +1781,7 @@ export function useBlockEditing(
     },
     [out, typedOps, ready],
   );
-  /** A space or Enter typed after a bare URL links it (#7202). The typing goes out first and the
+  /** A space typed after a bare URL links it (#7202). The typing goes out first and the
    * link is a step of its own, so ⌘Z takes the link back before the text. */
   const linkTyped = useCallback(
     async (current: BlockTextSync, at: number) => {
@@ -1841,6 +1814,99 @@ export function useBlockEditing(
     },
     [out, typedOps, ready],
   );
+  /** The syllable an input method has open, which ends in the editor it began in. */
+  const composition = useRef<{ target: Node; done: ReturnType<typeof signal> }>(undefined);
+  useEffect(() => {
+    const ended = () => {
+      const open = composition.current;
+      composition.current = undefined;
+      // After the editor's own handling of the same event.
+      if (open) setTimeout(open.done.resolve);
+    };
+    const started = (event: Event) => {
+      ended();
+      composition.current = { target: event.target as Node, done: signal() };
+    };
+    document.addEventListener('compositionstart', started, true);
+    document.addEventListener('compositionend', ended, true);
+    return () => {
+      document.removeEventListener('compositionstart', started, true);
+      document.removeEventListener('compositionend', ended, true);
+    };
+  }, []);
+  /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. It waits
+   * for the op on its way, and keeps its place in the text meanwhile: Enters pressed in one such
+   * wait split together, each where it was pressed, also when the person is in another block by
+   * then (#9280). A bare URL before an Enter is linked, as a step of its own. */
+  const split = useCallback(
+    async (current: BlockTextSync, at: number) => {
+      current.break(at);
+      caret.current = at;
+      let refused = false;
+      do {
+        refused = !(await ready());
+        // Its symbols would stay in the new block beside the character they become.
+        if (sync.current === current && composition.current?.target.isConnected)
+          await composition.current.done.promise;
+      } while (!refused && current.sending);
+      const cuts = current.takeBreaks();
+      const here = sync.current === current;
+      // Another Enter of the same wait split already, or the text went into another block.
+      if (!here && (!cuts.length || !current.left)) return;
+      const before = treeRef.current;
+      const ids = cuts.map(() => crypto.randomUUID());
+      const text = current.text;
+      const made =
+        !refused && cuts.length && before.visible(current.id)
+          ? splitBlock(before, current.id, cuts, ids, { text, base: current.base })
+          : [];
+      const after = new BlockTree(applyOps(before.flat(), made));
+      const links = linksBefore(after, made.length ? [current.id, ...ids.slice(0, -1)] : []);
+      const ops = [...made, ...links];
+      const tooBig = over?.(ops);
+      if (tooBig) noticeRef.current(strings.blockEdit.tooLarge(tooBig));
+      if (tooBig || !ops.length) {
+        // The typing that waited for the split goes out without it.
+        if (!here) restRef.current(current);
+        else if (current.pending && !current.sending)
+          timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+        return;
+      }
+      const cut = cuts.at(-1)!;
+      const newId = ids.at(-1)!;
+      const tail = [...text].slice(cut).join('');
+      history.current.record(before, made);
+      history.current.record(after, links);
+      const into = edit(newId, tail);
+      if (here) {
+        arriving.current = newId;
+        // Keys typed while the op before was in flight landed at the split: the caret stays after
+        // them in the new block, so typing goes on in order.
+        open(into, Math.max(0, Math.min([...tail].length, caret.current - cut)));
+        handoff.current = { from: current.id, text, at: cut, to: into };
+      } else drawRest(current);
+      // Keys typed while the batch before was out were kept as this block's draft, with the text
+      // the split now moves to the new block. The split carries them, so that draft goes when it
+      // lands, even when this block's own text needs no op (#6795).
+      const ahead = recovery?.matching(current.id, undefined, text);
+      const landed = await out(undefined, ops);
+      if (landed && ahead) void recovery?.admitted(ahead);
+      if (!landed) {
+        // Refused: nothing changed on the page. The person's text goes back where it was, with
+        // the keys typed since. The editor may never have left this block, so it merges with them.
+        if (sync.current === into) {
+          arriving.current = undefined;
+          const whole = [...text].slice(0, cut).join('') + into.text;
+          current.typed(textMerge.merge(text, current.text, whole, 'both').text);
+          recovery?.remember(current.id, undefined, current.base, current.text);
+          open(current, cut + caret.current, current.text);
+          timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+        } else if (!here) restRef.current(current);
+      }
+    },
+    [edit, open, out, flush, over, recovery, ready, drawRest],
+  );
+
   /** Where a typed Markdown conversion left the caret, in the text it made (#7218): typing right
    * there starts plain text instead of taking the closed construct's marks. */
   const closedAt = useRef<{ id: string; text: string; at: number }>(undefined);
@@ -2521,7 +2587,16 @@ export function useBlockEditing(
         return true;
       }
       const collapsed = range.from === range.to;
-      if (current?.id !== id) return false;
+      if (current?.id !== id) {
+        // As `typed` does with a letter: the key belongs to the block the split made (#9280).
+        const left = handoff.current;
+        if (!current || left?.from !== id || left.to !== current || !collapsed) return false;
+        if (event.shiftKey || at < left.at) return false;
+        if (event.key === 'Enter') void split(current, at - left.at);
+        else if (event.key === 'Backspace' && at === left.at) void join(current);
+        else return false;
+        return true;
+      }
       if (allKey(event) && range.from === 0 && range.to === [...text].length) {
         current.typed(text);
         selectAll(event.currentTarget);
@@ -2670,12 +2745,11 @@ export function useBlockEditing(
       }
       // A plain block (code, a diagram's source) takes the line feed; a rich one splits.
       if (event.key === 'Enter' && !event.shiftKey && richType(block.type) && collapsed) {
-        // The link lands before the split, so the split carries it in the text it keeps.
-        if (autolinkBefore(text, [], at))
-          void linkTyped(current, at).then(() => split(current, at));
-        else void split(current, at);
+        void split(current, at);
         return true;
       }
+      if (event.key === 'Backspace' && collapsed && !event.shiftKey && current.unbreak(at))
+        return true;
       if (event.key === 'Backspace' && at === 0 && collapsed && !event.shiftKey) {
         if (!joinTarget(treeRef.current, id)) return false;
         void join(current);

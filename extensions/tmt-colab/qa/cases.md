@@ -1224,3 +1224,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "Enter moves the rest of a paragraph once while another person types in it" and
   "random typing in two browsers loses and doubles nothing" in `acceptance/page-store.spec.ts`.
 - **Origin:** #9260
+
+### QA-084 Type several lines without a pause over a slow connection
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page whose messages need 50 ms to the server and 50 ms back. Click at the end of a text.
+  2. Type `four five`, wait a third of a second, then type on without a pause: Enter, Enter,
+     `delta`, Enter, `epsilon six`, Enter, `zeta`.
+  3. Press Enter and at once Backspace, then type a word.
+  4. Type a word, press Enter, type another word and click in another block at once.
+  5. Repeat with 100, 150 and 400 ms each way, on a shared page, and with Zhuyin.
+- **Expected:** Each Enter starts a line where it was pressed, the empty line included. Each letter
+  stands once, in the line that it was typed in. Step 3 leaves no new line, and step 4 leaves two
+  lines. A reload shows the same.
+- **Reproduce:** On a version without the fix, the second Enter of step 2 does nothing and the first
+  letters of a line also stay in the line before.
+- **Verify:** 3 rounds out of 3 at each delay.
+- **Automated by:** "each Enter splits where it was pressed" in `acceptance/page-store.spec.ts` and
+  `share/share-page.spec.ts`, and the tests with #9280 in `e2e/structured-page.spec.ts`.
+- **Origin:** #9280

@@ -3,6 +3,7 @@ import { openReaderLink, pairBrowser, restartColab, startDoor } from './harness/
 import { expectReconnecting, freePort, run } from './harness/ask.js';
 import type { AcceptanceWorld } from './harness/world.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import { slowLine, typedLines, typeLines } from './harness/slow-line.js';
 import { selectBlockByFocus, textEnd } from './harness/structured-page.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -258,6 +259,42 @@ test('Enter moves the rest of a paragraph once while another person types in it'
       const both = ['first|x', 'SECOND'];
       expect(stored()).toEqual(both);
       for (const { texts } of [a, b]) await expect(texts).toHaveText(both);
+    },
+    undefined,
+    { pageStore: true },
+  );
+});
+
+test('each Enter splits where it was pressed over a slow line, 50 to 400 ms each way', async () => {
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const { context } = await pairBrowser(world, 'slow');
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      for (const ms of [50, 100, 150, 400])
+        await test.step(`${ms} ms each way`, async () => {
+          const { pageId, path } = json(['page', 'create', '--title', 'Slow', '--no-open']) as {
+            pageId: string;
+            path: string;
+          };
+          json(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'gamma']);
+          const stored = () =>
+            (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks.map(
+              (block) => block.text?.s,
+            );
+          const page = await context.newPage();
+          await slowLine(page, /\/sync/, ms);
+          await page.goto(new URL(path, `${door.address}/`).href);
+          await page.locator('[data-block-id]').filter({ hasText: 'gamma' }).click();
+          await page.keyboard.press(textEnd);
+          await typeLines(page);
+          const [first, ...rest] = typedLines;
+          await expect.poll(stored, { timeout: 15_000 }).toEqual([`gamma${first}`, ...rest]);
+          await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText('zeta');
+          await page.close();
+        });
     },
     undefined,
     { pageStore: true },

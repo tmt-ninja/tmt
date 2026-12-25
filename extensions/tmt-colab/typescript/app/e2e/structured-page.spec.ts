@@ -2310,6 +2310,120 @@ test('keys typed right after Enter, while the text before is in flight, stay in 
   await expect.poll(() => page.evaluate(() => window.blockDrafts())).toEqual([]);
 });
 
+test('Enters pressed while a save is on its way split where they were pressed (#9280)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const blocks = host.locator('[data-block-id]');
+  await host.locator('[data-block-id="p"]').click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type(' Now');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('wall');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('last');
+  // Backspace right behind an Enter that waits takes that Enter back.
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Backspace');
+  // Longer than typing rests: what waits for the split is not sent before it.
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.evaluate(() => window.holdServe(false));
+  await expect(blocks).toHaveCount(6);
+  await page.keyboard.type(' line');
+  for (const [at, text] of ['Ship the stack. Now', 'wall', 'last line'].entries()) {
+    const id = await blocks.nth(at + 1).getAttribute('data-block-id');
+    await expect(blocks.nth(at + 1)).toHaveText(text);
+    await expect.poll(() => page.evaluate((id) => window.serveText(id!), id)).toBe(text);
+  }
+});
+
+test('Markdown and a URL before Enters that wait keep their marks and their lines (#9280)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const blocks = host.locator('[data-block-id]');
+  await host.locator('[data-block-id="p"]').click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type(' One');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.keyboard.type(' **two**');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('https://example.com');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('four');
+  await page.evaluate(() => window.holdServe(false));
+  await expect(blocks).toHaveCount(6);
+  for (const [at, text] of ['Ship the stack. One two', 'https://example.com', 'four'].entries()) {
+    const id = await blocks.nth(at + 1).getAttribute('data-block-id');
+    await expect(blocks.nth(at + 1)).toHaveText(text);
+    await expect.poll(() => page.evaluate((id) => window.serveText(id!), id)).toBe(text);
+  }
+  await expect(blocks.nth(1).locator('strong')).toHaveText('two');
+  await expect(blocks.nth(2).getByRole('link')).toHaveAttribute('href', 'https://example.com');
+});
+
+test('Zhuyin composed while an Enter waits lands once, in the new line (#9280)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const blocks = host.locator('[data-block-id]');
+  await host.locator('[data-block-id="p"]').click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type(' Now');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.keyboard.press('Enter');
+  const ime = await page.context().newCDPSession(page);
+  const compose = (text: string) =>
+    ime.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+  await compose('ㄓㄨ');
+  // The answer comes while the syllable is still open.
+  await page.evaluate(() => window.holdServe(false));
+  await page.waitForTimeout(300);
+  await compose('ㄓㄨˋ');
+  await ime.send('Input.insertText', { text: '注' });
+  await expect(blocks).toHaveCount(5);
+  await page.keyboard.type('音');
+  for (const [at, text] of ['Ship the stack. Now', '注音'].entries()) {
+    const id = await blocks.nth(at + 1).getAttribute('data-block-id');
+    await expect(blocks.nth(at + 1)).toHaveText(text);
+    await expect.poll(() => page.evaluate((id) => window.serveText(id!), id)).toBe(text);
+  }
+});
+
+test('an Enter that waits still splits after the person went to another block (#9280)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const blocks = host.locator('[data-block-id]');
+  await host.locator('[data-block-id="p"]').click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type(' Now');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('then');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('there');
+  await host.locator('[data-block-id="h"]').click();
+  await expect(host.locator('[data-block-id="p"]')).toHaveText('Ship the stack. Nowthenthere');
+  await page.evaluate(() => window.holdServe(false));
+  await expect(blocks).toHaveCount(6);
+  await expect(blocks.nth(1)).toHaveText('Ship the stack. Now');
+  await expect(blocks.nth(2)).toHaveText('then');
+  await expect(blocks.nth(3)).toHaveText('there');
+  await expect(host.locator('[data-block-id="h"] [contenteditable="true"]')).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the stack. Now');
+});
+
 for (const [how, leave] of [
   ['clicking another block', (page: Page) => page.locator('[data-block-id="h"]').click()],
   ['Escape', (page: Page) => page.keyboard.press('Escape')],

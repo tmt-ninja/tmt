@@ -18,6 +18,40 @@ describe('the editor uses the one text merge', () => {
   });
 });
 
+describe('an Enter that waits keeps its place (#9280)', () => {
+  it('stays before what is typed at it, also next to the same letter', () => {
+    const sync = new BlockTextSync('p', 'book');
+    sync.break(4);
+    sync.typed('bookk', 5);
+    sync.break(5);
+    sync.typed('bookki', 6);
+    expect(sync.takeBreaks()).toEqual([4, 5]);
+    expect(sync.breaking).toBe(false);
+  });
+  it('moves with what is typed or deleted before it', () => {
+    const sync = new BlockTextSync('p', 'one two');
+    sync.break(3);
+    sync.typed('Xone two', 1);
+    sync.typed('one two', 0);
+    sync.typed('on two', 2);
+    expect(sync.takeBreaks()).toEqual([2]);
+  });
+  it('moves with what someone else writes before it', () => {
+    const sync = new BlockTextSync('p', 'one two');
+    sync.break(3);
+    sync.remote('Now one two', 3);
+    expect(sync.takeBreaks()).toEqual([7]);
+  });
+  it('is taken back at its place only, the last one first', () => {
+    const sync = new BlockTextSync('p', 'one two');
+    sync.break(3);
+    sync.break(3);
+    expect(sync.unbreak(4)).toBe(false);
+    expect(sync.unbreak(3)).toBe(true);
+    expect(sync.takeBreaks()).toEqual([3]);
+  });
+});
+
 describe('a focused block while the page changes', () => {
   it('keeps a late key through both the held view and the settling batch (#7710)', () => {
     const base = 'Ship the stack.X';
