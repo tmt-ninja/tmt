@@ -784,8 +784,10 @@ export async function pairingPage(link: string): Promise<void> {
   const status = element('status');
   const form = element('pair') as HTMLFormElement;
   const button = form.querySelector('button')!;
+  // Served hidden; only a new link in a tab that already shows it finds it open.
   button.disabled = true;
   form.hidden = true;
+  showState(status, 'waiting', 'Checking this browser and the pairing link…');
   try {
     const existing = await existingPairing(lifetime.signal);
     if (existing) {
@@ -819,13 +821,6 @@ export async function pairingPage(link: string): Promise<void> {
       return;
     }
   }
-  // Enrollment may prepare a name while the manual offer loads.
-  // The action stays disabled until the offer and its submit listener are ready.
-  if (network) {
-    const name = element('name') as HTMLInputElement;
-    if (name.value === name.defaultValue) name.value = deviceNameSuggestion(navigator.userAgent);
-  }
-  form.hidden = false;
   let parsed: ReturnType<typeof parseLink>;
   try {
     parsed = await resolveLink(link, (url, init) =>
@@ -834,7 +829,6 @@ export async function pairingPage(link: string): Promise<void> {
     if (lifetime.signal.aborted) return;
   } catch {
     if (lifetime.signal.aborted) return;
-    form.hidden = true;
     showState(
       status,
       'blocked',
@@ -868,6 +862,11 @@ export async function pairingPage(link: string): Promise<void> {
     },
     { signal: lifetime.signal },
   );
+  if (network) {
+    const name = element('name') as HTMLInputElement;
+    if (name.value === name.defaultValue) name.value = deviceNameSuggestion(navigator.userAgent);
+  }
+  // Shown once and complete, so nothing takes the focus or the letters of whoever types in it.
   form.hidden = false;
   showState(
     status,
