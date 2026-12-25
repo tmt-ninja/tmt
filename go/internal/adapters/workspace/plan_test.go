@@ -99,7 +99,7 @@ func TestWorkspaceRevivalRequiresCurrentIdentityAndUsableDirectory(t *testing.T)
 		{"exact", PreviewRecord{Identity: identity, Remembered: &remembered}, dir, "resume started"},
 		{"same name wrong UUID", PreviewRecord{Identity: core.Identity{ID: "replacement", Name: "Reviewed"}, Remembered: &remembered}, dir, "needs you (original identity is missing)"},
 		{"renamed", PreviewRecord{Identity: core.Identity{ID: "exact", Name: "Renamed"}, Remembered: &remembered}, dir, "resume started"},
-		{"no remembered conversation", PreviewRecord{Identity: identity}, dir, "needs you (no remembered conversation)"},
+		{"no remembered conversation", PreviewRecord{Identity: identity}, dir, "needs you (no remembered conversation; cd " + core.CommandWord(dir) + " && tmt resume --new -- Reviewed)"},
 		{"stale", PreviewRecord{Identity: identity, Remembered: &stale}, dir, "needs you (its last start failed; tmt resume -- Reviewed)"},
 		{"missing cwd", PreviewRecord{Identity: identity, Remembered: &remembered}, filepath.Join(dir, "missing"), "needs you (directory " + core.CommandWord(filepath.Join(dir, "missing")) + " is missing; recreate it, then tmt resume -- Reviewed)"},
 	} {
