@@ -422,11 +422,22 @@ The opening frame (`PageFrame` in `router.tsx`) is for a page whose content is s
 page only when its connection does not come (`KEPT_OPEN_MS`). It shows the page's head only where the list says it is a page of blocks.
 
 What the reader left on a page is separate from that state and has one owner, `leftPages`
-(`left-pages.ts`): the scroll place, an HTML frame's height, the open discussion, and the selected
+(`left-pages.ts`): the scroll place and where its blocks stood, an HTML frame's height, the open discussion, and the selected
 blocks or the caret, as ids and places only. It holds the pages that have a tab, in memory. Only a
 press on that tab gives a part back, once; a link, a first opening, Back and Forward do not. A person
 who puts the focus elsewhere before the page comes keeps it: selection and caret stay behind. Each
 part is noted and taken by the code that owns it, block editing through `left-blocks.ts`.
+
+A page of blocks draws the blocks near the window first and the others right after, in pieces of 24
+(`later-blocks.ts`, arithmetic in `block-places.ts`). `PageBlock` draws a block in either phase; until
+its turn a run of blocks is an empty room (`.tmt-block-later`) with the height that the last visit
+measured, or an estimate scaled by the blocks already drawn. So the DOM is not the whole page for a
+moment, and code that needs a block asks for it: `blockNode` draws the blocks around a jump's target
+first, `laterTop` tells where a waiting block will stand, `completePage` draws everything at once. The
+last runs by itself for keys that search, select or travel, when the pointer or the focus leaves the
+page (the browser's own Find menu), and for print. `ReadingPosition` keeps the first visible block in
+its place for each piece, and a return goes back to the block that was in the window, not to a depth.
+A test that measures the page waits until no `.tmt-block-later` is left.
 
 One owner per open page decides what happens next: `useConnection` (`use-connection.ts`) wraps
 `ConnectionController` (`connection-controller.ts`), whose state (`connection-model.ts`) is
