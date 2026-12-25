@@ -26,7 +26,7 @@ const lateQuote = 21
 // readExchanges notes who asked for each turn, and where each message of the
 // viewer has its answer.
 func (p *convPaint) readExchanges(page *timelinePage, viewer *string) {
-	p.asked, p.answers, p.left = map[string][]timelineEntry{}, map[string]answerPlace{}, map[string]bool{}
+	p.asked, p.answers, p.left, p.linked = map[string][]timelineEntry{}, map[string]answerPlace{}, map[string]bool{}, map[string]int{}
 	asked := map[string][]timelineEntry{}
 	for _, entry := range page.entries {
 		if entry.batch != nil {
@@ -108,10 +108,27 @@ func (s *convSession) statusRow(paint *convPaint, feedback deliveryFeedback, req
 	for _, line := range stateRows(content(feedback), feedback.explains, width) {
 		var links []paintedLink
 		if answered && feedback.state == feedbackAnswered {
-			links = []paintedLink{{column: bodyIndent, width: line.Width(), target: linkTarget{kind: linkAnswer, value: place.entry}}}
+			// The row is under nearly every message: only its last word, the
+			// time, looks like a link, and the whole row takes the click.
+			links = []paintedLink{{column: bodyIndent, width: line.Width(), target: linkTarget{kind: linkAnswer, value: place.entry}, occurrence: paint.linked[place.entry]}}
+			paint.linked[place.entry]++
+			line = underlineLast(line)
 		}
 		paint.line(feedbackLineIndent(line), links, "")
 	}
+}
+
+// underlineLast underlines a line's last word.
+func underlineLast(line tui.Line) tui.Line {
+	spans := slices.Clone(line.Spans)
+	last := len(spans) - 1
+	if last < 0 {
+		return line
+	}
+	text, style := spans[last].Content, spans[last].Style
+	at := strings.LastIndex(text, " ") + 1
+	spans = append(spans[:last], tui.StyledSpan(text[:at], style), tui.StyledSpan(text[at:], style.WithModifier(tui.ModifierUnderlined)))
+	return tui.Line{Style: line.Style, Spans: spans}
 }
 
 // openAnswer goes to an answer in the chat.

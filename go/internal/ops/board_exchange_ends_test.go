@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // One stream, one order (#9365): a message stays where it was sent, and its
@@ -379,4 +382,50 @@ func TestBoardReadsAnOlderCoreAsBefore(t *testing.T) {
 	if read(); refused != 1 {
 		t.Fatal("the board asks an older Core again and again")
 	}
+}
+
+// The row of an answered message is as quiet as any state. Only its time looks
+// like a link; the whole row is one, and it lights up under the mouse.
+func TestAnsweredRowIsAQuietLink(t *testing.T) {
+	f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+	f.shown(func() {
+		f.sendsTaken("a", "one")
+		f.sendsTaken("b", "one")
+		f.answer("one", "the answer-ab")
+	})
+	var hits []linkHit
+	for _, hit := range f.app.links.hits {
+		if hit.target.kind == linkAnswer {
+			hits = append(hits, hit)
+		}
+	}
+	if len(hits) != 2 || hits[0].focuses(hits[1]) {
+		t.Fatalf("each message has its own link: %+v", hits)
+	}
+	paint := func() []tui.BufferCell {
+		buffer := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 44))
+		f.app.renderFrame(buffer)
+		from := int(hits[0].area.Y)*160 + int(hits[0].area.X)
+		return buffer.Content[from : from+int(hits[0].area.Width)]
+	}
+	muted := f.app.look.role(clistyle.RoleMuted).Fg
+	cells, text := paint(), ""
+	for index, cell := range cells {
+		text += cell.Symbol
+		if underlined := cell.Modifier&tui.ModifierUnderlined != 0; cell.Fg != muted || underlined != (index >= len(cells)-len("02:40")) {
+			t.Errorf("cell %d: %+v", index, cell)
+		}
+	}
+	if text != "↩ answered 02:40" {
+		t.Errorf("the link is %q", text)
+	}
+	f.app.links.hovered = &hits[0]
+	for index, cell := range paint() {
+		if cell.Bg != f.app.look.selection().Bg {
+			t.Errorf("cell %d under the mouse: %+v", index, cell)
+		}
+	}
+	f.app.openMemberLink(hits[0])
+	f.draw()
+	f.shows("the answer-ab", true)
 }

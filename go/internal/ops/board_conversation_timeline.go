@@ -78,6 +78,8 @@ type convPaint struct {
 	asked   map[string][]timelineEntry
 	answers map[string]answerPlace
 	left    map[string]bool
+	// linked counts the messages that lead to the same answer.
+	linked map[string]int
 	// unread: some of what the board knows belongs to an older page.
 	unread    bool
 	feedback  []feedbackSpan

@@ -159,8 +159,9 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 				if cell == nil {
 					continue
 				}
-				if link.target.kind == linkURL || link.target.kind == linkFile || link.target.kind == linkCommand {
-					// A web link keeps the colour the renderer gave its label.
+				if link.target.kind == linkURL || link.target.kind == linkFile || link.target.kind == linkCommand || link.target.kind == linkAnswer {
+					// A web link keeps the colour the renderer gave its label,
+					// and an answered message its quiet state row.
 					if focused || hover {
 						cell.SetStyle(look.selection().WithModifier(tui.ModifierBold | tui.ModifierUnderlined))
 					}
