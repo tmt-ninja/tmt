@@ -11,15 +11,15 @@
     "The workspace is saved. Then everything ends, as when the computer restarts."
   ],
   "steps": [
-    "`tmt workspace restore --host HOST` with a host that is not the one before.",
+    "`tmt workspace restore --host HOST` with a host that is not the one before; and once more without `--host`, with \"everybody in HOST\" chosen at the question.",
     "Everything ends again: the same command with the host of the start, then once more.",
-    "Or: one provider does not start at the restore; repair it and type the same command again.",
+    "Or: one provider does not start at the restore; repair it, type the same command again, then the command that it names.",
     "Do it once more where the new host has a workspace of its own from before, with another member in it."
   ],
   "expect": [
     "Each member runs once, in the chosen host, with its conversation, start options, folder, notes, squad, job, Digest setting and open request. A message arrives once.",
     "The way back does the same, and a second restore starts nobody twice.",
-    "After a restore that stopped halfway the same command brings the rest.",
+    "A member whose start failed is named with an exit code other than 0 and the exact command, and that command brings it back with its conversation.",
     "The older workspace of the new host hides nobody: everybody comes, or each one who does not is named, with an exit code other than 0."
   ],
   "symptom": [
@@ -124,6 +124,54 @@
       "name": "elder-tmux",
       "runs": 3,
       "what": "from the built-in host to tmux, which has an older workspace of its own",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "asked-tmux-to-built-in",
+      "runs": 3,
+      "what": "from tmux to built-in and back, the host chosen at the question",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "asked-tmux-to-rex",
+      "runs": 3,
+      "what": "from tmux to rex and back, the host chosen at the question",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "asked-built-in-to-tmux",
+      "runs": 3,
+      "what": "from built-in to tmux and back, the host chosen at the question",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "asked-built-in-to-rex",
+      "runs": 3,
+      "what": "from built-in to rex and back, the host chosen at the question",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "asked-rex-to-tmux",
+      "runs": 3,
+      "what": "from rex to tmux and back, the host chosen at the question",
+      "open": [
+        8731
+      ]
+    },
+    {
+      "name": "asked-rex-to-built-in",
+      "runs": 3,
+      "what": "from rex to built-in and back, the host chosen at the question",
       "open": [
         8731
       ]

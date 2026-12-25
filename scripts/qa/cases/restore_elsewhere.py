@@ -90,16 +90,28 @@ def lose(w, uses_rex):
         w.start_rex()
 
 
-def restore(w, host, *more):
-    """The person types the command once in a terminal of the new host, and answers yes where it asks."""
+def restore(w, host, asked_for=False):
+    """The person types the command once in a terminal of the new host, and answers yes where it asks.
+
+    With asked_for they do not name the host, but choose "everybody in HOST" at the question."""
     place = Place(w, 'tmux' if host == 'pty' else host)
     done = f'{w.root}/restored-{len(os.listdir(w.root))}'
-    place.type(f'tmt workspace restore --host {host} {" ".join(more)}; echo $? >{done}')
-    asked = 0
+    place.type(f'tmt workspace restore{"" if asked_for else " --host " + host}; echo $? >{done}')
+    asked, chosen = 0, not asked_for
     for _ in range(300):
         if os.path.exists(done) and open(done).read().strip():
             break
-        if re.search(r'(\[[Yy]/[Nn]\]|\?):?\s*$', place.text()) and asked < 3:
+        shown = place.text()
+        if not chosen and 'Which one?' in shown:
+            label = 'built-in' if host == 'pty' else host
+            number = re.search(rf'^\s*(\d+)\s+everybody in {label}\b', shown, re.M)
+            if not number:
+                place.type('q')
+                raise Failed(f'the question does not offer everybody in {label}:\n{shown[-1500:]}')
+            place.type(number[1])
+            chosen = True
+            time.sleep(1)
+        elif re.search(r'(\[[Yy]/[Nn]\]|\?):?\s*$', shown) and asked < 3:
             asked += 1
             place.type('y')
             time.sleep(1)
@@ -107,7 +119,7 @@ def restore(w, host, *more):
     else:
         raise Failed(f'the restore does not end:\n{place.text()[-1500:]}')
     said, w.exit = place.text(), int(open(done).read())
-    print(f'     --host {host}: exit {open(done).read().strip()}, {asked} answers\n       ' + '\n       '.join(line for line in said.splitlines()[-14:] if line.strip()))
+    print(f'     {"the question, " if asked_for else "--host "}{host}: exit {open(done).read().strip()}, {asked} answers\n       ' + '\n       '.join(line for line in said.splitlines()[-14:] if line.strip()))
     for block in re.findall(r'block:[0-9a-f-]+', ' '.join(w.rex('block', 'ls', '-s', name, '--json', may_fail=True) or '' for name in ('tmt', 'work'))) if host == 'rex' and 'failed' in said else ():
         print(f'     {block}:\n       ' + '\n       '.join(w.rscreen(block).strip().splitlines()[-8:]))
     return said
@@ -144,22 +156,22 @@ def there(w, first, host, said):
         w.check(len(w.deliveries(text)) == 1 and got[:1] == [one['session']], f'{where}: a message reaches {name}, once', (w.deliveries(text), got, one['session']))
 
 
-def trip(*hosts):
+def trip(*hosts, asked_for=False):
     def case(w):
         first = begin(w, hosts[0])
         for host in hosts[1:]:
             lose(w, 'rex' in hosts)
-            there(w, first, host, restore(w, host))
+            there(w, first, host, restore(w, host, asked_for))
             saved(w, first)
         again = {a['pid'] for a in w.agents()}
-        restore(w, hosts[-1])
+        restore(w, hosts[-1], asked_for)
         time.sleep(4)
         w.check({a['pid'] for a in w.agents()} == again, 'a second restore starts nobody twice', w.agents())
     return case
 
 
 def halfway(old, new):
-    """One provider does not start at the restore; after its repair the same command brings the rest."""
+    """One provider does not start at the restore; after its repair the command that TMT names brings the member back."""
     def case(w):
         first = begin(w, old)
         lose(w, False)
@@ -167,8 +179,15 @@ def halfway(old, new):
         said = restore(w, new)
         w.check('second' in said, 'the member that did not come is named', said[-900:])
         w.check(len(running(w, first['worker'])) == 1, 'the other one runs')
+        w.check(w.exit, 'and the exit code says that somebody is missing', w.exit)
         repair()
-        there(w, first, new, restore(w, new))
+        said = restore(w, new)  # The same command starts nobody again whose start failed: contracts/workspace-v1.md.
+        named = re.search(r'tmt resume (?:--host \w+ )?(?:-- )?second\b', said.replace('\n', ' '))
+        if not w.check(named and w.exit, 'it names the command that brings the member back, with an exit code', (w.exit, said[-900:])):
+            return
+        place = Place(w, 'tmux')
+        place.type(f'cd {w.work} && {named[0]}')
+        there(w, first, new, said)
     return case
 
 
@@ -212,10 +231,12 @@ if __name__ == '__main__':
             run(w)
         return case
     names = {'tmux': 'tmux', 'built-in': 'pty', 'rex': 'rex'}
-    ways = {'tmux-to-built-in': None, 'tmux-to-rex': None, 'built-in-to-tmux': None, 'built-in-to-rex': None, 'rex-to-tmux': None, 'rex-to-built-in': None}
+    ways = {name: None for name in (
+        'tmux-to-built-in', 'tmux-to-rex', 'built-in-to-tmux', 'built-in-to-rex', 'rex-to-tmux', 'rex-to-built-in',
+        'asked-tmux-to-built-in', 'asked-tmux-to-rex', 'asked-built-in-to-tmux', 'asked-built-in-to-rex', 'asked-rex-to-tmux', 'asked-rex-to-built-in')}
     for way in ways:
-        old, new = (names[word] for word in way.split('-to-'))
-        ways[way] = ready((old, new), trip(old, new, old))
+        old, new = (names[word] for word in way.removeprefix('asked-').split('-to-'))
+        ways[way] = ready((old, new), trip(old, new, old, asked_for=way.startswith('asked-')))
     W.World = RexWorld if any('rex' in word for word in sys.argv[1:2]) else W.World
     W.main({**ways, 'halfway-built-in': halfway('tmux', 'pty'), 'halfway-tmux': halfway('pty', 'tmux'),
             'elder-built-in': elder('tmux', 'pty'), 'elder-tmux': elder('pty', 'tmux')}, __doc__)
