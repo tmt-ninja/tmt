@@ -1528,7 +1528,7 @@ const PageBlock = memo(function PageBlock({
       }}
     >
       <CommentMarkers block={block.id} onOpen={rest.onOpenAnnotation} />
-      {!rest.drafts?.has(block.id) && (
+      {!rest.drafts?.has(block.id) && !drag && pointer.hovered === block.id && (
         <BlockCommentAction
           shown={!drag && pointer.hovered === block.id}
           activate={() => rest.onAction?.('comment', block.id)}
