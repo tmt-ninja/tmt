@@ -570,11 +570,16 @@ export class BlockDraftSession {
     const draft = target && this.latest.get(target);
     return draft ? this.admitted(draft) : true;
   }
+  /** Text that neither the page nor the store has. The page has a landed draft's text, also while a
+   * slow store still removes the draft (#9344). */
   unsafe() {
-    return [...this.latest.keys()].some((target) => !this.durable.has(target));
+    return [...this.latest].some(
+      ([target, draft]) => !this.durable.has(target) && !this.landed.has(draft),
+    );
   }
+  /** Waits for every save, one that begins meanwhile too. */
   async waitForStorage() {
-    await Promise.all(this.writes.values());
+    while (this.writes.size) await Promise.all(this.writes.values());
     return !this.unsafe();
   }
 }
