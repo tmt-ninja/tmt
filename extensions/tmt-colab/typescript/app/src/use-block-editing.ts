@@ -981,6 +981,14 @@ export function useBlockEditing(
    * - its block is gone: its draft stays, which the page offers when it is opened again. */
   const owed = useRef(new Set<BlockTextSync>());
   const [owing, setOwing] = useState(0);
+  /** The page is closed: nothing is drawn, so nothing owed goes out any more, and its draft stays. */
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
   const owe = useCallback((text: BlockTextSync) => {
     owed.current.add(text);
     setOwing((now) => now + 1);
@@ -1269,7 +1277,10 @@ export function useBlockEditing(
       // before it would send typing that the gesture then takes for unsent (#8592).
       if (sync.current?.pending || owed.current.size)
         await new Promise((resolve) => setTimeout(resolve));
-    } while (sync.current?.pending || owed.current.size || lastBatch.current !== last);
+    } while (
+      !closed.current &&
+      (sync.current?.pending || owed.current.size || lastBatch.current !== last)
+    );
   }, [flush]);
   const show = useCallback(
     (current: BlockTextSync, shown: Shown, follows = false) => {

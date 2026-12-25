@@ -180,6 +180,19 @@ for (const width of [1440, 390]) {
       await expect(page.locator('[data-slot="block-toast"]')).toHaveCount(0);
     });
 
+    test('a refusal that comes when the page is closed ends the wait, and its draft stays', async ({
+      page,
+    }) => {
+      await leftBehind(page);
+      const ended = page.evaluate(() => window.settleEdits().then(() => 'ended'));
+      await page.evaluate(() => window.closePage());
+      await answer(page);
+      expect(await ended).toBe('ended');
+      expect(await page.evaluate(() => window.blockDrafts().map(({ value }) => value))).toContain(
+        'Ship the stack. One two',
+      );
+    });
+
     test('a line that is refused again after the Enter is told, and its draft stays', async ({
       page,
     }) => {
