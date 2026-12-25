@@ -431,13 +431,12 @@ func TestAGrantAndItsEndLastThroughARestart(t *testing.T) {
 	}
 }
 
-// sendingThreads reports that a guest's comment update waits for its tab. An
-// update that has not got so far ends by itself when the hub stops.
-func sendingThreads() bool {
+// waitsToSend reports that what a guest's tab gets from this method waits for the tab.
+func waitsToSend(method string) bool {
 	stacks := make([]byte, 1<<20)
 	stacks = stacks[:runtime.Stack(stacks, true)]
 	return slices.ContainsFunc(strings.Split(string(stacks), "\n\n"), func(one string) bool {
-		return strings.Contains(one, "(*guestPeer).tellThreads") && strings.Contains(one, "sync.(*Mutex).Lock")
+		return strings.Contains(one, "(*guestPeer)."+method+"(") && strings.Contains(one, "(*guestPeer).send(") && strings.Contains(one, "sync.(*Mutex).Lock")
 	})
 }
 
@@ -458,8 +457,9 @@ func TestStoppingWaitsForAGuestsCommentUpdate(t *testing.T) {
 	f.hub.Lock()
 	f.guestThreadsDue(id(1))
 	f.hub.Unlock()
+	// An update that has not got so far ends by itself when the hub stops.
 	deadline := time.Now().Add(receiveWait)
-	for !sendingThreads() {
+	for !waitsToSend("tellThreads") {
 		if time.Now().After(deadline) {
 			tab.sending.Unlock()
 			t.Fatal("the update did not get to the tab")
