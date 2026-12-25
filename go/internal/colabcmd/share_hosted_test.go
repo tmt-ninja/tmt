@@ -458,7 +458,7 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	}
 	hand := func(why string) {
 		t.Helper()
-		for _, want := range []string{why, "exactly pages.example.com", "name tmt-pages-example-com", "Workers Editor for tmt-pages-example-com alone"} {
+		for _, want := range []string{why, "exactly pages.example.com", "name tmt-pages-example-com", "there tmt-pages-example-com alone, with Editor"} {
 			refuse(want, "deploy", "trial", "--host", trialHost)
 		}
 	}
