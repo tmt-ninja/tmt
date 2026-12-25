@@ -14,7 +14,9 @@ import (
 func TestTheSameRestoreStartsAMemberAgainWhoseStartFailed(t *testing.T) {
 	for _, way := range []struct {
 		name, from, to string
-	}{{"where they were", "", ""}, {"in the built-in host", "", "pty"}, {"from there in tmux", "pty", "tmux"}} {
+		saved          bool
+	}{{"where they were", "", "", false}, {"in the built-in host", "", "pty", false},
+		{"from there in tmux", "pty", "tmux", true}, {"from there in tmux, not saved since", "pty", "tmux", false}} {
 		t.Run(way.name, func(t *testing.T) {
 			withScaleTeamIn(t, shortWorld, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 				defer func() {
@@ -64,7 +66,9 @@ func TestTheSameRestoreStartsAMemberAgainWhoseStartFailed(t *testing.T) {
 							t.Fatalf("%s: %d panes, before it %d", round, now, panes)
 						}
 						panes = now
-						team.event() // the next restore finds this host's own save
+						if way.saved {
+							team.event() // the next restore finds this host's own save
+						}
 					}
 				}
 				others := slices.DeleteFunc(slices.Clone(team.members), func(name string) bool { return name == failing })

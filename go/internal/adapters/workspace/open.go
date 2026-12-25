@@ -335,7 +335,7 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 			pane.Status, pane.Message = "failed", "failed (not attempted: the host stopped answering; start it and restore again, which opens only what is missing)"
 		case member && known && !(canAgain && opened.Failed[key] == earlier):
 			pane.Status, pane.Message = "needs_you", "needs you (its pane is open, but it is not running; "+row.retry("")+")"
-		case known || !member && keeps && (sameRun || live[row.saved.Native] || !complete):
+		case known && !member || !member && keeps && (sameRun || live[row.saved.Native] || !complete):
 			pane.Status, pane.Message = "skipped", "skipped (already open)"
 		default:
 			command, mark := openCommand(root, row.argv), ""
