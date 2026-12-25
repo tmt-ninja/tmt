@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   INLINE_SLOT_LIMIT,
   INLINE_SLOT_HEIGHT,
@@ -7,6 +7,24 @@ import {
   type RenderState,
   type mountRenderer,
 } from './renderer.js';
+
+/** The newest places. A card that only moves is told here, so that a moving page draws again nothing
+ * but its cards' boxes, not the page around them and its Chat (#9245). */
+export class SlotPlaces {
+  #slots: readonly AnchorPosition[] = [];
+  readonly #listeners = new Set<() => void>();
+  readonly subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  };
+  get(id: string) {
+    return this.#slots.find((slot) => slot.id === id);
+  }
+  set(slots: readonly AnchorPosition[], moved: boolean) {
+    this.#slots = slots;
+    if (moved) for (const listener of this.#listeners) listener();
+  }
+}
 
 /** One measurement batch owns inline block spacers; layers cannot overwrite siblings. */
 export function useInlineSlots({
@@ -25,7 +43,15 @@ export function useInlineSlots({
   source: string;
   identity: string;
 }) {
-  const [positions, onSlots] = useState<AnchorPosition[]>([]);
+  const [positions, setPositions] = useState<AnchorPosition[]>([]);
+  const [places] = useState(() => new SlotPlaces());
+  const onSlots = useCallback(
+    (slots: AnchorPosition[], moved = false) => {
+      places.set(slots, moved);
+      if (!moved) setPositions(slots);
+    },
+    [places],
+  );
   const [readingIds, setReadingIds] = useState<ReadonlySet<string>>(new Set());
   const current = useRef({ renderer, host });
   current.current = { renderer, host };
@@ -130,5 +156,5 @@ export function useInlineSlots({
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [state, contentRevision, source, identity]);
-  return { positions, onSlots, readingIds };
+  return { positions, places, onSlots, readingIds };
 }

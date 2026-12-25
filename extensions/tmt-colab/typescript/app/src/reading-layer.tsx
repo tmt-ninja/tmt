@@ -1,3 +1,5 @@
+import { InlineSlotBox } from './components/inline-slot-box.js';
+import type { SlotPlaces } from './inline-slots.js';
 import { BrowserAction, BusyMark } from '@tmt/browser-ui/react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { AgentChip, agentSentence } from './components/agent-chip.js';
@@ -37,6 +39,7 @@ export function useReadingLayer({
   renderer,
   hint,
   slotPositions,
+  places,
   readingIds,
 }: {
   readings: readonly Reading[];
@@ -48,6 +51,7 @@ export function useReadingLayer({
   renderer: RefObject<Awaited<ReturnType<typeof mountRenderer>> | null>;
   hint?: string;
   slotPositions: readonly AnchorPosition[];
+  places: SlotPlaces;
   readingIds: ReadonlySet<string>;
 }) {
   const detailPrefix = useId();
@@ -248,20 +252,21 @@ export function useReadingLayer({
         slotPositions.some((slot) => slot.id === row.reading.id && !slot.hidden),
     );
     return (
-      <section
+      <InlineSlotBox
+        as="section"
         key={reading.id}
+        id={reading.id}
+        places={places}
         ref={(node) => {
           if (node) targets.current.set(reading.id, node);
           else targets.current.delete(reading.id);
         }}
         data-inline-reading={reading.id}
-        data-inline-slot={reading.id}
         className="inline-block-layer reading-inline"
         data-detached={(!attached && !unsearched) || undefined}
         data-reading-state={unsearched ? undefined : state.kind}
         data-reason-expanded={(!!warning && (readOnly || expanded.has(reading.id))) || undefined}
         aria-label={text.readingSection(reading.title)}
-        style={{ top: slot?.top ?? 0, display: slot?.hidden ? 'none' : undefined }}
       >
         {unsearched ? (
           <NeedsYouBar
@@ -334,7 +339,7 @@ export function useReadingLayer({
           </p>
         )}
         {!read && outcome?.state === 'uncertain' && <p role="status">{text.readingUncertain}</p>}
-      </section>
+      </InlineSlotBox>
     );
   });
   return {

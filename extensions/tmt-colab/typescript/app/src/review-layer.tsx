@@ -1,3 +1,5 @@
+import { InlineSlotBox } from './components/inline-slot-box.js';
+import type { SlotPlaces } from './inline-slots.js';
 import { askMountUrl } from './short-links.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useAgentDirectory } from './agent-directory.js';
@@ -25,6 +27,7 @@ export function useReviewLayer({
   discussionBlocked,
   statusCoordinator,
   slotPositions,
+  places,
   questionThreads,
 }: {
   reviews: readonly Review[];
@@ -35,6 +38,7 @@ export function useReviewLayer({
   discussionBlocked: boolean;
   statusCoordinator: PageBinding['status'];
   slotPositions: readonly AnchorPosition[];
+  places: SlotPlaces;
   /** The threads the question layer associates with a question. */
   questionThreads: RefObject<(questionId: string) => readonly ThreadView[]>;
 }) {
@@ -181,17 +185,17 @@ export function useReviewLayer({
           const slot = slotPositions.find((value) => value.id === review.id);
           const outcome = outcomes.get(review.id);
           return (
-            <div
+            <InlineSlotBox
               key={review.id}
+              id={review.id}
+              places={places}
               ref={(node) => {
                 if (node) targets.current.set(review.id, node);
                 else targets.current.delete(review.id);
               }}
               data-inline-review={review.id}
-              data-inline-slot={review.id}
               className="inline-block-layer review-inline"
               data-detached={!slot || slot.hidden || (!anchor && !limited) || undefined}
-              style={{ top: slot?.top ?? 0, display: slot?.hidden ? 'none' : undefined }}
             >
               {!anchor && limited ? (
                 <NeedsYouBar
@@ -236,7 +240,7 @@ export function useReviewLayer({
                   ))}
                 </ReviewCard>
               )}
-            </div>
+            </InlineSlotBox>
           );
         })}
       </>

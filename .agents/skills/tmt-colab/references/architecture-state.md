@@ -192,7 +192,8 @@ failures scoped to each physical Send block. `question-card.tsx` presents the co
 presents waiting questions and answered strips.
 A structural wrapper sends its eligible answers together; standalone questions
 sharing `data-group` keep separate placements and Sends. `inline-slots.ts` owns
-one measurement batch for inline page blocks. Each compact block uses
+one measurement batch for inline page blocks, and their newest places: a move draws only
+`inline-slot-box.tsx` again, not the page. Each compact block uses
 the existing inline placeholder for its placement anchor and the bounded after
 spacer for its complete trusted height. Authored nodes stay in the canonical
 quote text map. `open(id)` selects and opens a question without publishing.

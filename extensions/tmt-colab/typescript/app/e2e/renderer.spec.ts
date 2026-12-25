@@ -1795,7 +1795,7 @@ test('question groups and split slot geometry admit only the current closed resp
   });
   await mount(page, '<p>No admitted markup</p>');
   await expect(page.locator('#probe')).toHaveAttribute('data-state', 'ready');
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(async () => {
     const w = window as unknown as {
       probe: {
         handle: Pick<
@@ -1931,6 +1931,8 @@ test('question groups and split slot geometry admit only the current closed resp
     const width = frame.style.width;
     frame.style.width = '10px';
     window.dispatchEvent(new Event('resize'));
+    const moving = geometry();
+    await new Promise((resolve) => setTimeout(resolve, 600));
     const retired = geometry();
     frame.style.width = width;
     window.dispatchEvent(new Event('resize'));
@@ -1944,6 +1946,7 @@ test('question groups and split slot geometry admit only the current closed resp
       rejectedGeometry,
       clamped: w.splitRequest.slots[0],
       geometry: placed,
+      moving,
       retired,
       restored: geometry(),
     };
@@ -1961,6 +1964,8 @@ test('question groups and split slot geometry admit only the current closed resp
     },
   ]);
   expect(result.rejectedGeometry).toEqual(Array(18).fill('[]'));
+  // A window that moves keeps the card; one that stays too narrow takes it away (#9245).
+  expect(result.moving).toBe(result.geometry);
   expect(result.retired).toBe('[]');
   expect(result.restored).toBe(result.geometry);
   expect(result.clamped).toEqual({

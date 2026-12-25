@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { countRenders, quiet } from './component-renders.js';
 import { captureForReview, capturePath } from './captures.js';
 import { fixturePage, resetAskPage, runAsk as run } from './ask-fixture.js';
 
@@ -107,24 +108,39 @@ const cases: Record<string, Case> = {
   },
 };
 
-/** Every card against its space, and against the page's words before and after it. */
+/** Every card against its space, and against the page's words before and after it. Both sides are read
+ * in the frame's own coordinates, so a scroll between the two readings changes nothing. */
 async function apart(page: Page) {
-  const frame = page.frameLocator('#ask-page-fixture iframe');
-  const spaces = await frame.locator('[data-colab-block-slot]').all();
-  const cards = await page.locator('.question-inline:not([data-detached])').all();
+  const cards = await page.locator('#ask-page-fixture iframe').evaluate((frame) => {
+    const origin = frame.getBoundingClientRect();
+    return [...document.querySelectorAll('.question-inline:not([data-detached])')].map((card) => {
+      const { top, height } = card.getBoundingClientRect();
+      return { top: top - origin.top - frame.clientTop, height };
+    });
+  });
+  const { spaces, words } = await page
+    .frameLocator('#ask-page-fixture iframe')
+    .locator('body')
+    .evaluate((body) => {
+      const boxes = (selector: string) =>
+        [...body.querySelectorAll(selector)].map((node) => {
+          const { top, height } = node.getBoundingClientRect();
+          return { top, height };
+        });
+      return { spaces: boxes('[data-colab-block-slot]'), words: boxes('.before,.after') };
+    });
   if (!cards.length || cards.length !== spaces.length)
     return `${cards.length} cards, ${spaces.length} spaces`;
   for (const [index, card] of cards.entries()) {
-    const box = await card.boundingBox();
-    const space = await spaces[index]!.boundingBox();
-    if (!box || !space) return 'not drawn';
-    const off = Math.max(Math.abs(box.y - space.y), Math.abs(box.height - space.height));
+    const space = spaces[index]!;
+    const off = Math.max(Math.abs(card.top - space.top), Math.abs(card.height - space.height));
     if (off > 1) return `card ${index} is ${off} px from its space`;
-    for (const words of await frame.locator('.before,.after').all()) {
-      const other = await words.boundingBox();
-      if (other && other.y < box.y + box.height - 1 && other.y + other.height > box.y + 1)
-        return `card ${index} is over the page's words`;
-    }
+    if (
+      words.some(
+        ({ top, height }) => top < card.top + card.height - 1 && top + height > card.top + 1,
+      )
+    )
+      return `card ${index} is over the page's words`;
   }
   return 'in place';
 }
@@ -213,6 +229,7 @@ for (const kind of ['review', 'reading'] as const)
 test('a page that never rests costs one report for each drawn frame, and no more', async ({
   page,
 }) => {
+  await countRenders(page);
   await page.addInitScript(() => {
     const counted = window as typeof window & { slotReports: number };
     counted.slotReports = 0;
@@ -228,15 +245,17 @@ test('a page that never rests costs one report for each drawn frame, and no more
   });
   await page.goto(fixturePage);
   await run(page, 'mount', {});
-  await run(page, 'change', Object.values(cases)[0]!.source);
+  await run(page, 'change', cases['a layout that moves while the page keeps its size']!.source);
   await together(page, 'first');
   const reports = () => page.evaluate(() => Reflect.get(window, 'slotReports') as number);
+  const before = await quiet(page);
   const still = await reports();
   await page.waitForTimeout(500);
   expect(await reports(), 'a page at rest reports nothing').toBe(still);
+  // One that only grows gets its own scrolling instead (#5981).
   await script(
     page,
-    `let n=0;globalThis.frames_=0;const step=()=>{frames_++;art.style.height=120+(n=(n+3)%90)+'px';globalThis.turn_=requestAnimationFrame(step)};step()`,
+    `let n=0;globalThis.frames_=0;const step=()=>{frames_++;n=(n+3)%90;art.style.height=120+n+'px';tail.style.height=320-n+'px';globalThis.turn_=requestAnimationFrame(step)};step()`,
   );
   await page.waitForTimeout(1000);
   await script(page, 'cancelAnimationFrame(turn_)');
@@ -249,6 +268,69 @@ test('a page that never rests costs one report for each drawn frame, and no more
   // The page's own changes also report 100 ms after the last one.
   expect(sent).toBeLessThanOrEqual(drawn + 5);
   await together(page, 'at rest again');
+  // Only the card's own box is drawn again with each move. The page around it and its Chat are drawn
+  // at most once, when the changed page has come to rest and its passages are read again.
+  const after = await quiet(page);
+  expect(after.InlineSlotBox! - before.InlineSlotBox!).toBeGreaterThan(3);
+  for (const [name, count] of Object.entries(after))
+    if (name !== 'InlineSlotBox') expect(count - (before[name] ?? 0), name).toBeLessThanOrEqual(1);
+});
+
+test('a card far below the window is in its space when the reader comes to it', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await run(page, 'mount', {});
+  await run(page, 'change', Object.values(cases)[0]!.source);
+  await together(page, 'first');
+  await script(page, `art.style.height='6000px'`);
+  await together(page, 'far away');
+  for (const height of [5000, 6200, 4000, 7000]) {
+    await page.evaluate(() => scrollTo(0, 0));
+    await script(page, `art.style.height='${height}px'`);
+    await together(page, `not in view, ${height}`);
+    await page.locator('.question-inline').scrollIntoViewIfNeeded();
+    await expect(page.locator('.question-inline')).toBeInViewport();
+    expect(await apart(page), `scrolled to it, ${height}`).toBe('in place');
+  }
+});
+
+test('a place wider than the window takes the card away only when it lasts', async ({ page }) => {
+  await page.goto(fixturePage);
+  await run(page, 'mount', {});
+  await run(
+    page,
+    'change',
+    html(
+      `<main class="wrap"><div id="art"></div><p class="before">Words.</p><div id="wide">${ask(90)}</div>${foot}</main>`,
+    ),
+  );
+  await together(page, 'first');
+  const card = page.locator('.question-inline');
+  await card.evaluate((node) => {
+    const seen = window as typeof window & { detached: number };
+    seen.detached = 0;
+    new MutationObserver(() => {
+      if (node.hasAttribute('data-detached')) seen.detached++;
+    }).observe(node, { attributeFilter: ['data-detached'] });
+  });
+  const detached = () => page.evaluate(() => Reflect.get(window, 'detached') as number);
+  // Too wide for a moment, while it moves.
+  await script(
+    page,
+    `wide.style.width='300%';art.style.height='260px';setTimeout(()=>{wide.style.width='';art.style.height='180px'},150)`,
+  );
+  await page.waitForTimeout(700);
+  await together(page, 'after the moment');
+  expect(await detached()).toBe(0);
+  await script(page, `wide.style.width='300%';art.style.height='300px'`);
+  await expect(card).toHaveAttribute('data-detached', 'true');
+  await expect(card).toBeHidden();
+  await script(page, `art.style.height='90px'`);
+  await page.waitForTimeout(600);
+  expect(await detached(), 'it stays away').toBe(1);
+  await script(page, `wide.style.width=''`);
+  await together(page, 'it fits again');
 });
 
 if (captureForReview)

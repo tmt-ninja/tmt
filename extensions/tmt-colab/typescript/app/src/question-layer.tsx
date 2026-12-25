@@ -10,6 +10,8 @@ import {
   useState,
   type RefObject,
 } from 'react';
+import { InlineSlotBox } from './components/inline-slot-box.js';
+import type { SlotPlaces } from './inline-slots.js';
 import { QuestionGroupCard } from './components/question-group-card.js';
 import { focusNeedsYouTarget, unansweredQuestions, type NeedsYouCandidate } from './needs-you.js';
 import type { Question, QuestionGroup } from './questions.js';
@@ -36,6 +38,7 @@ export function useQuestionLayer({
   state,
   contentRevision,
   slots,
+  places,
   blocked,
   connectionPresentation,
   questions,
@@ -58,6 +61,7 @@ export function useQuestionLayer({
   /** Counts sources the open frame applied in place (#5022); each one sends the blocks again. */
   contentRevision: number;
   slots: readonly AnchorPosition[];
+  places: SlotPlaces;
   blocked: boolean;
   connectionPresentation?: ComposerConnectionPresentation;
 }) {
@@ -318,17 +322,12 @@ export function useQuestionLayer({
                   const position = slots.find((value) => value.id === id);
                   return (
                     <Fragment>
-                      <div
-                        data-inline-slot={id}
+                      <InlineSlotBox
+                        id={id}
+                        places={places}
                         data-inline-question={current}
                         className="inline-block-layer question-inline question-compact-inline"
                         data-detached={!position?.chip || undefined}
-                        style={{
-                          display: position?.hidden ? 'none' : undefined,
-                          top: position?.top ?? 0,
-                          left: position?.left ?? 0,
-                          width: position?.width ?? '100%',
-                        }}
                       >
                         <span
                           data-inline-chip={id}
@@ -336,7 +335,7 @@ export function useQuestionLayer({
                           aria-hidden="true"
                         />
                         {content}
-                      </div>
+                      </InlineSlotBox>
                     </Fragment>
                   );
                 }}

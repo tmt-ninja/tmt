@@ -1639,8 +1639,9 @@ iframe-viewport CSS pixels measured from the actual authored group (or standalon
 question) bounds; `left` is nonnegative and `width` is positive. Their sum must fit
 the current frame width, each value must fit the existing 1,000,000px cosmetic
 rectangle bound. Invalid claims are rejected, not normalized into admitted placement.
-A valid place whose horizontal bounds do not fit the frame or the parent viewport is no place: that
-card detaches instead of keeping its last one.
+A valid place whose horizontal bounds do not fit the frame or the parent viewport is refused: the
+card follows its space at its last width for up to 400 ms, as in a panel's movement, and then detaches
+until a place fits. A report that only moves cards redraws their boxes alone.
 Top values are
 finite and within 0–1,000,000; `beforeTop` is at most `top`, and `descriptionHeight` is
 finite within 0–2000. Unknown,
