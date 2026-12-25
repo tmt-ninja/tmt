@@ -14,6 +14,7 @@ import {
   $createTextNode,
   $getRoot,
   $getSelection,
+  $isElementNode,
   $isRangeSelection,
   $setSelection,
   defineExtension,
@@ -23,6 +24,7 @@ import {
   type TextNode,
 } from 'lexical';
 import { linkHref } from '@tmt/browser-ui/blocks';
+import { drawnText, textRange } from './block-caret.js';
 import { BlockLinkPopover, type LinkTarget } from './block-link-popover.js';
 import { caretThrough, textRedraw } from './block-text-sync.js';
 import { BLOCK_TEXT_BYTES, type Mark } from './blocks.js';
@@ -97,6 +99,14 @@ export function scalarOffset(text: string, utf16: number): number {
 }
 
 const $text = () => $getRoot().getTextContent();
+/** A place in the drawn text as a scalar offset into `text`. A line feed typed here is a line break
+ * element, which `Range.toString()` leaves out (#9284). */
+function drawnOffset(root: HTMLElement, text: string, node: Node, at: number): number {
+  const before = root.ownerDocument.createRange();
+  before.setStart(root, 0);
+  before.setEnd(node, at);
+  return scalarOffset(text, drawnText(before.cloneContents()).length);
+}
 function pointerOffset(root: HTMLElement, text: string, x: number, y: number): number | undefined {
   const doc = root.ownerDocument;
   const position = doc.caretPositionFromPoint?.(x, y);
@@ -104,10 +114,7 @@ function pointerOffset(root: HTMLElement, text: string, x: number, y: number): n
   const node = position?.offsetNode ?? range?.startContainer;
   const at = position?.offset ?? range?.startOffset;
   if (!node || at === undefined || !root.contains(node)) return undefined;
-  const before = doc.createRange();
-  before.setStart(root, 0);
-  before.setEnd(node, at);
-  return scalarOffset(text, before.toString().length);
+  return drawnOffset(root, text, node, at);
 }
 /** The DOM selection in `root` as scalar offsets into `text`: where it starts and ends (the caret
  * is `at`, its anchor), or the text's end when there is none. */
@@ -119,50 +126,24 @@ export function domRange(
   const end = [...text].length;
   if (!selection || selection.rangeCount === 0 || !root.contains(selection.anchorNode))
     return { at: end, from: end, to: end };
-  const offset = (node: Node, at: number) => {
-    const range = root.ownerDocument.createRange();
-    range.setStart(root, 0);
-    range.setEnd(node, at);
-    return scalarOffset(text, range.toString().length);
-  };
-  const at = offset(selection.anchorNode!, selection.anchorOffset);
+  const at = drawnOffset(root, text, selection.anchorNode!, selection.anchorOffset);
   const focus = root.contains(selection.focusNode)
-    ? offset(selection.focusNode!, selection.focusOffset)
+    ? drawnOffset(root, text, selection.focusNode!, selection.focusOffset)
     : at;
   return { at, from: Math.min(at, focus), to: Math.max(at, focus) };
-}
-/** Scalar `from..to` of `text` as a DOM range over `root`'s text nodes. */
-function textRange(root: HTMLElement, text: string, from: number, to: number): Range | undefined {
-  const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const range = doc.createRange();
-  const [start, end] = [utf16Offset(text, from), utf16Offset(text, to)];
-  let seen = 0;
-  let started = false;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const size = node.textContent?.length ?? 0;
-    if (!started && start <= seen + size) {
-      range.setStart(node, start - seen);
-      started = true;
-    }
-    if (started && end <= seen + size) {
-      range.setEnd(node, end - seen);
-      return range;
-    }
-    seen += size;
-  }
-  return undefined;
 }
 /** A Lexical point as a scalar offset in the block's text. */
 const $scalar = (key: string, offset: number, type: 'text' | 'element'): number => {
   const text = $text();
-  if (type === 'element') return offset === 0 ? 0 : [...text].length;
+  // One paragraph of text and line breaks. A caret on an empty line stands between two of them.
+  const paragraph = $getRoot().getFirstChild();
   let before = 0;
-  for (const node of $getRoot().getAllTextNodes()) {
-    if (node.getKey() === key) return scalarOffset(text, before + offset);
+  for (const [at, node] of ($isElementNode(paragraph) ? paragraph.getChildren() : []).entries()) {
+    if (type === 'text' ? node.getKey() === key : at === offset && key === paragraph!.getKey())
+      return scalarOffset(text, before + (type === 'text' ? offset : 0));
     before += node.getTextContentSize();
   }
-  return [...text].length;
+  return offset === 0 ? 0 : [...text].length;
 };
 /** The selection as scalar offsets (anchor, focus), or the text's end when there is none. */
 const $selected = (): { anchor: number; focus: number } => {
@@ -253,10 +234,12 @@ const $replace = (
   $setSelection(selection);
 };
 /** How text and marks look in the editor, as runs of one look: for telling whether the editor
- * already draws `marks`, so equal looks never redraw under the person's typing. */
+ * already draws `marks`, so equal looks never redraw under the person's typing. A line feed has no
+ * look: the editor holds one typed there as a node of its own. */
 function looks(parts: { text: string; format: number; styled: string }[]): string {
   const runs: { text: string; format: number; styled: string }[] = [];
-  for (const part of parts) {
+  for (const { text, ...look } of parts) {
+    const part = { text: text.replaceAll('\n', ''), ...look };
     const last = runs.at(-1);
     if (last && last.format === part.format && last.styled === part.styled) last.text += part.text;
     else if (part.text) runs.push({ ...part });
@@ -508,8 +491,7 @@ function Editor({
     if (!root) return;
     const beforeInput = (event: InputEvent) => {
       if (!event.cancelable || !event.inputType.startsWith('insert') || !event.data) return;
-      const value = root.textContent ?? '';
-
+      const value = drawnText(root);
       const { from, to } = domRange(root, value);
       const next =
         value.slice(0, utf16Offset(value, from)) + event.data + value.slice(utf16Offset(value, to));
@@ -550,7 +532,11 @@ function Editor({
   useEffect(() => {
     const root = editor.getRootElement();
     if (!link || !root || typeof Highlight === 'undefined') return;
-    const range = textRange(root, link.text, link.from, link.to);
+    const range = textRange(
+      root,
+      utf16Offset(link.text, link.from),
+      utf16Offset(link.text, link.to),
+    );
     if (!range) return;
     CSS.highlights.set('tmt-block-link-target', new Highlight(range));
     return () => {

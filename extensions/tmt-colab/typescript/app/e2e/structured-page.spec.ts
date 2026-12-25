@@ -3886,6 +3886,81 @@ test("a diagram's source is edited in place: Enter is a line feed, and a fixed s
   await expect(hint).toHaveCount(0);
 });
 
+for (const { name, content, id } of [
+  { name: 'code', content: 'keys', id: 'code' },
+  { name: "a diagram's source", content: 'diagrams', id: 'broken' },
+])
+  test(`letters stay where they are typed in ${name} of several lines (#9284)`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page, content);
+    const block = host.locator(`[data-block-id="${id}"]`);
+    if (id === 'broken') {
+      await expect(block.getByRole('alert')).toBeVisible({ timeout: 30_000 });
+      await block.getByRole('alert').click();
+    } else await block.getByText('first line').click();
+    const editor = block.locator('[contenteditable="true"]');
+    await expect(editor).toBeFocused();
+    const stored = () => page.evaluate((id) => window.serveText(id), id);
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
+    await expect(editor).toHaveText('');
+    // A rest in the middle of a line: what was typed is stored and the editor hears of it.
+    for (const [at, line] of ['one', '', 'three', 'four'].entries()) {
+      if (at) await page.keyboard.press('Enter');
+      await page.keyboard.type(line);
+    }
+    await expect.poll(stored).toBe('one\n\nthree\nfour');
+    await page.evaluate(() => window.settleEdits());
+    await page.keyboard.type('+five');
+    await expect.poll(stored).toBe('one\n\nthree\nfour+five');
+    // Another person's letters above the line being typed take the caret along.
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.type('tw');
+    await expect.poll(stored).toBe('one\ntw\nthree\nfour+five');
+    await page.evaluate(() => window.settleEdits());
+    await page.evaluate((id) => window.agentReplace(id, 'one', 'zero one'), id);
+    await expect(editor).toHaveText(/zero one/);
+    await page.keyboard.type('o');
+    await expect.poll(stored).toBe('zero one\ntwo\nthree\nfour+five');
+  });
+
+test('a paragraph with a line of its own splits and joins where the caret is (#9284)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'keys');
+  const end = host.locator('[data-block-id="end"]');
+  await end.getByText('The last words').click();
+  await expect(end.locator('[contenteditable="true"]')).toBeFocused();
+  const stored = (id: string) => page.evaluate((id) => window.serveText(id), id);
+  const order = await page.evaluate(() => window.serveOrder());
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('one');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('two');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('three');
+  await expect.poll(() => stored('end')).toBe('one\ntwo');
+  await expect.poll(() => page.evaluate(() => window.serveOrder().length)).toBe(order.length + 1);
+  const next = await page.evaluate(
+    () => window.serveOrder()[window.serveOrder().indexOf('end') + 1]!,
+  );
+  await expect.poll(() => stored(next)).toBe('three');
+  // Backspace at the start of the second line takes the line feed, not the block above.
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('four');
+  for (let at = 0; at < 4; at++) await page.keyboard.press('ArrowLeft');
+  // The editor takes a caret move with the browser's next event for it, later than a key sent at once.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
+  await page.keyboard.press('Backspace');
+  await expect.poll(() => stored(next)).toBe('four');
+  expect(await stored('end')).toBe('one\ntwo');
+  expect(await page.evaluate(() => window.serveOrder().length)).toBe(order.length + 1);
+});
+
 /** Paragraphs after the page's last block, so it is as long as a long page is. */
 const addParagraphs = (page: Page, prefix: string, count: number, after = 'class') =>
   page.evaluate(

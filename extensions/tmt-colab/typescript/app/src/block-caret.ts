@@ -193,19 +193,29 @@ export function entry(root: Element, direction: Direction, x: number): number {
   return nearest(root, direction === 'down' ? now[0]! : now.at(-1)!, x);
 }
 
+/** UTF-16 `from..to` of the text drawn in `root` as a DOM range. */
+export function textRange(root: Element, from: number, to: number): Range | undefined {
+  const all = spots(root);
+  const place = (at: number): [Node, number] | undefined => {
+    const spot = all.find((one) => at <= one.start + one.size);
+    if (!(spot?.node instanceof Element)) return spot && [spot.node, at - spot.start];
+    const parent = spot.node.parentNode!;
+    return [parent, [...parent.childNodes].indexOf(spot.node) + at - spot.start];
+  };
+  const start = place(from);
+  const end = place(to);
+  if (!start || !end) return undefined;
+  const range = root.ownerDocument.createRange();
+  range.setStart(...start);
+  range.setEnd(...end);
+  return range;
+}
+
 /** Put the caret at scalar `at` of the text drawn in `root`. */
 export function placeCaret(root: Element, at: number): void {
-  const text = drawnText(root);
-  const offset = [...text].slice(0, at).join('').length;
-  const all = spots(root);
-  const spot = all.find((one) => offset <= one.start + one.size) ?? all.at(-1);
-  const selection = root.ownerDocument.getSelection();
-  if (!spot || !selection) return;
-  if (spot.node instanceof Element) {
-    const parent = spot.node.parentNode!;
-    const index = [...parent.childNodes].indexOf(spot.node as ChildNode);
-    selection.collapse(parent, index + (offset > spot.start ? 1 : 0));
-  } else selection.collapse(spot.node, offset - spot.start);
+  const offset = [...drawnText(root)].slice(0, at).join('').length;
+  const place = textRange(root, offset, offset);
+  if (place) root.ownerDocument.getSelection()?.collapse(place.startContainer, place.startOffset);
 }
 
 /** Scroll so that the caret stands clear of the page's bars, by the room its block asks for. */
