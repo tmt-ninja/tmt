@@ -1,0 +1,69 @@
+{
+  "id": "QA-192",
+  "title": "An exact version brings the extensions that belong to it",
+  "area": "install",
+  "severity": "high",
+  "origin": [
+    9215
+  ],
+  "start": [
+    "A hosted CI runner with an older public release: Core, Ops, Remote, Colab and Digest, all from one set.",
+    "At least two newer sets are public. The set of a Core is the newest release of each extension at its tag."
+  ],
+  "steps": [
+    "Run `tmt upgrade --to VERSION --yes` with a Core that is newer than the installed one and older than the newest.",
+    "With the newest set installed, run `tmt extension upgrade colab --to VERSION --yes` with the version of an older set."
+  ],
+  "expect": [
+    "The named Core is installed. Each extension stays as it was, or is the one that was released with that Core.",
+    "An extension goes down to the named version, or the refusal changes nothing and names the command that leads there.",
+    "The board, Remote, Digest and Colab answer with the set that is installed."
+  ],
+  "symptom": [
+    "The person asked for a known version and gets its Core with extensions of a later one, a mix that nobody tested.",
+    "There is no way back: \"Native installation does not permit a version downgrade\"."
+  ],
+  "control": "Before the upgrade the programs themselves report the older Core and the extensions of its set.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.950",
+      "5.0.0-alpha.954"
+    ],
+    "passes_on": [],
+    "by": "qa-claude-2 on 2026-12-25, hosted macOS and Ubuntu, one run each: `exact` from .950 to .951 brought the newest extensions, `down` from the set of .954 was refused and named only `tmt extension ls`. There is no repair yet, see #9215"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 900,
+  "run": "exact_version.py",
+  "variants": [
+    {
+      "name": "exact",
+      "runs": 1,
+      "what": "`tmt upgrade --to` a Core between the installed and the newest one",
+      "open": [
+        9215
+      ]
+    },
+    {
+      "name": "down",
+      "runs": 1,
+      "what": "one extension of the newest set goes back to an older version",
+      "open": [
+        9215
+      ]
+    }
+  ],
+  "automated_by": "Nothing. On any other computer the script refuses"
+}
