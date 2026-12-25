@@ -3961,6 +3961,13 @@ last sentence end, else white space, before the limit; deleted blocks count, as 
 store, one that cannot go out as blocks goes in as plain text in one block, if a block holds it, with a
 notice.
 
+No key waits for the save before it (#9280). Each change is drawn at once and goes out behind the ones on
+their way, one after another, from the text that they leave. When 8 changes wait for their turn, a new one
+goes out in the same batch as the last of them, up to 256 ops. A refused change comes back into the text it
+was made from, in order, with all that was typed after it. What was made only on a block that was never
+stored is not sent, and the person gets one notice. While the page reconnects, typed text is kept and any
+other new change is refused with a notice; one that was made before that keeps its place and goes out after it.
+
 Blocks that a batch inserts one after another between two siblings share the room between them, so their
 `pos` stays short however many they are.
 

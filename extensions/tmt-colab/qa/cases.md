@@ -1235,13 +1235,20 @@ IDs are never reused. A removed case leaves a gap.
      `delta`, Enter, `epsilon six`, Enter, `zeta`.
   3. Press Enter and at once Backspace, then type a word.
   4. Type a word, press Enter, type another word and click in another block at once.
-  5. Repeat with 100, 150 and 400 ms each way, on a shared page, and with Zhuyin.
+  5. With no pause between the keys: a word, Enter, a list mark and a space, a word, Tab, Enter; a word in
+     bold, Enter, Undo; two words into two cells of a table; a paste of two paragraphs, then a word.
+  6. Repeat with 100, 150 and 400 ms each way, on a shared page, on an ordinary page with and without the
+     page store, and with Zhuyin.
+  7. Press Enter and at once take the network away, type, and bring it back.
 - **Expected:** Each Enter starts a line where it was pressed, the empty line included. Each letter
   stands once, in the line that it was typed in. Step 3 leaves no new line, and step 4 leaves two
-  lines. A reload shows the same.
+  lines. No key is refused or left out for the save before it, and one Undo takes back one press. Step 7
+  keeps the line and the letters. A reload shows the same.
 - **Reproduce:** On a version without the fix, the second Enter of step 2 does nothing and the first
   letters of a line also stay in the line before.
 - **Verify:** 3 rounds out of 3 at each delay.
-- **Automated by:** "each Enter splits where it was pressed" in `acceptance/page-store.spec.ts` and
+- **Automated by:** "every key takes its turn" in `acceptance/keys-in-order.spec.ts` (21 orders of keys, on
+  both kinds of page, at 0, 150 and 250 ms each way), `e2e/block-keys-order.spec.ts` (refusals, a
+  reconnect and random keys), "each Enter splits where it was pressed" in `acceptance/page-store.spec.ts` and
   `share/share-page.spec.ts`, and the tests with #9280 in `e2e/structured-page.spec.ts`.
 - **Origin:** #9280

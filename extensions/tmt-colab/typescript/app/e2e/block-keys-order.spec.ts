@@ -200,7 +200,17 @@ function script(seed: number, keys: readonly string[], length: number): string[]
   );
 }
 const press = (page: Page, key: string) =>
-  key.length === 1 ? page.keyboard.insertText(key) : page.keyboard.press(key);
+  key === 'Paste'
+    ? page.evaluate(() => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', '甲乙\n\n丙丁');
+        document.activeElement!.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+        );
+      })
+    : key.length === 1
+      ? page.keyboard.insertText(key)
+      : page.keyboard.press(key);
 /** All the texts of the page, as drawn and as stored. */
 const texts = async (page: Page) => {
   await page.evaluate(() => window.settleEdits());
@@ -241,13 +251,23 @@ test('Backspace right after End deletes at the end', async ({ page }) => {
   await expect.poll(() => drawn(page, 1)).toEqual(['1Ship the stack']);
 });
 
-for (const seed of [3, 17, 29, 58])
+for (const [seed, more] of [
+  [3, []],
+  [17, []],
+  [29, []],
+  [58, []],
+  [8, ['Tab', 'Shift+Tab', 'Paste']],
+  [36, ['Tab', 'Shift+Tab', 'Paste']],
+] as [number, string[]][])
   test(`random keys ${seed} leave the same page with and without a wait between them`, async ({
     page,
   }) => {
     const keys = script(
       seed,
-      ['Enter', 'Enter', 'Backspace', 'Home', 'End', 'ControlOrMeta+z', 'ControlOrMeta+Shift+z'],
+      [
+        ...['Enter', 'Enter', 'Backspace', 'Home', 'End'],
+        ...['ControlOrMeta+z', 'ControlOrMeta+Shift+z', ...more],
+      ],
       40,
     );
     const play = async (waits: boolean) => {
