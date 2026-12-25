@@ -333,6 +333,19 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** `test/live.test.ts` for the status, `acceptance/block-locks.spec.ts` for the
   movement (#9224).
 
+### QA-079 Type while an agent changes the page
+
+- **Kind:** performance
+- **Severity:** high
+- **Steps:**
+  1. Turn the page store on, and open a page with 1,800 paragraphs. Open its Chat.
+  2. Type in Chat without a stop. Meanwhile an agent changes one block after another.
+  3. Do the same with the caret in a block of the page, then in a comment.
+  4. Do it once more with an input method, such as Zhuyin.
+- **Expected:** Letters appear as they are typed: 95 of 100 within 50 ms on a current computer. None
+  is lost, the caret stays in its place and a composition is not cut off. The agent's changes appear
+  while you type.
+
 ### QA-080 Answer a question on an HTML page that draws itself again
 
 - **Kind:** visual

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { freePort } from './harness/ask.js';
+import { freePort, openChat } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -270,5 +270,38 @@ test('typing in a block, and an agent writing in one, draw that block alone', as
         await expect(page.locator(`[data-block-id="${written}"]`)).toContainText('Written again');
       }),
     ).toEqual({ typed: false, written: true, others: [] });
+
+    // #9243: the same while the person types in Chat, whose own keys draw no block.
+    await openChat(page);
+    const message = page
+      .getByTestId('chat-panel')
+      .getByRole('combobox', { name: 'Message', exact: true });
+    await message.click();
+    await settled(page);
+    expect(await drawn(() => page.keyboard.type('A question'))).toEqual({
+      typed: false,
+      written: false,
+      others: [],
+    });
+    expect(
+      await drawn(async () => {
+        const write = colab(
+          'block',
+          'text',
+          pageId,
+          written,
+          '--find',
+          'again',
+          '--replace',
+          'while a person types',
+        );
+        await page.keyboard.type(' about the page', { delay: 60 });
+        await write;
+        await expect(page.locator(`[data-block-id="${written}"]`)).toContainText(
+          'Written while a person types',
+        );
+      }),
+    ).toEqual({ typed: false, written: true, others: [] });
+    await expect(message).toHaveText('A question about the page');
   });
 });
