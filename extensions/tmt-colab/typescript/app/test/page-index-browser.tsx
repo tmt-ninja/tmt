@@ -7,6 +7,9 @@ import { localTransport, type PageSnapshot } from '../src/transport.js';
 
 export const indexNow = Date.UTC(2026, 9, 9, 0, 0);
 let root: Root | undefined;
+let reread: (() => Promise<void>) | undefined;
+/** The list read again, as Home does while pages have no summary yet. */
+export const readListAgain = () => reread!();
 let initialUpdateLabels: string[] | undefined;
 export const firstUpdateLabels = () => initialUpdateLabels;
 function page(index: number, changes: Partial<PageSnapshot> = {}): PageSnapshot {
@@ -108,6 +111,7 @@ export async function mountPageIndex(
     },
     spaceHome: async () => ({ title: 'Studio pages', pages }),
   });
+  reread = () => router.invalidate();
   // The list opens on In progress; these pages have not reported tasks and the index is the subject.
   location.hash = '/work/list?stage=all';
   const content = (
