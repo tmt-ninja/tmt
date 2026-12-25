@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "自我審查完以後就發出去了 (direct chat with tmt-mkt-lead, 2026-12-25, about both evaluation stories: publish them once the self-review is finished)",
+  "instruction": "比完加入到文章裡面多一個章節，但是整個內文也要調整確保文意通順; 好吧補上去吧 (direct chat with tmt-mkt-lead, 2026-12-25, about the published story on the shorter instructions: add a chapter that compares the cost of finished work before and after, and explain why real issues got no cheaper)",
   "pageId": "54f0908f-240a-40a9-884a-ebd2200ea21c",
-  "pageRevision": "v1:ec70325d555c614c4eecee94a14a0d396d148745f5d80af16628eb494cfb0702",
+  "pageRevision": "v1:007e7950bbabfe404366cfdc630f067802e8932789b8c973d1caf1e954927830",
   "sourceSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "approvedAt": "2026-12-25T06:30:00.000Z",
-  "artifactSha256": "4e087cd31cac612b8548c7a233083bde3c57f8e21616ba6f6d95ce4efb8b4a96"
+  "approvedAt": "2026-12-25T09:30:00.000Z",
+  "artifactSha256": "dc711894ee8b203da561fa1af7ce369b7e51020218bf2b46098076fac41bdb2f"
 }
