@@ -27,10 +27,11 @@ func TestALeftTerminalClosesWhileItsProgramEnds(t *testing.T) {
 	for _, test := range []struct {
 		name                  string
 		shell, another, close bool
+		want                  LeftMember
 	}{
 		{name: "the program that the move stopped", close: true},
-		{name: "a shell that a person opened", shell: true},
-		{name: "a program started there since", another: true},
+		{name: "a shell that a person opened", shell: true, want: LeftShell},
+		{name: "a program started there since", another: true, want: LeftTaken},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "tmtgo-lm-")
@@ -115,12 +116,11 @@ func TestALeftTerminalClosesWhileItsProgramEnds(t *testing.T) {
 					_ = conn.Close()
 				}
 			}()
-			result := make(chan bool, 1)
+			result := make(chan LeftMember, 1)
 			call, stop := context.WithCancel(ctx)
 			defer stop()
 			go func() {
-				shell, _ := CloseLeftMember(call, home.Root{Dir: dir}, identity, binding)
-				result <- shell
+				result <- CloseLeftMember(call, home.Root{Dir: dir}, identity, binding)
 			}()
 			if test.close {
 				select {
@@ -133,8 +133,8 @@ func TestALeftTerminalClosesWhileItsProgramEnds(t *testing.T) {
 				<-result
 				return
 			}
-			if shell := <-result; shell != test.shell {
-				t.Fatalf("shell = %v", shell)
+			if left := <-result; left != test.want {
+				t.Fatalf("left = %v, want %v", left, test.want)
 			}
 			select {
 			case <-closed:

@@ -1384,18 +1384,21 @@ func (b bindingCLI) activatePublishedBinding(ctx context.Context, identity core.
 
 // closeLeftTerminal ends the built-in terminal that a member moved out of, with
 // the agent it ran: no command could reach it any more. One that stays open is
-// named, with the command that ends it.
+// named. The command that ends it is named only for the proven supervisor.
 func (b bindingCLI) closeLeftTerminal(ctx context.Context, identity core.Identity, old core.Binding) bool {
-	shell, err := pty.CloseLeftMember(ctx, b.root, identity, old)
-	if !shell && err == nil {
+	text := fmt.Sprintf("%s has moved here, but its old built-in terminal %s did not close.", identity.Name, old.PaneID)
+	switch pty.CloseLeftMember(ctx, b.root, identity, old) {
+	case pty.LeftClosed:
 		return true
-	}
-	stays := fmt.Sprintf("its old built-in terminal %s did not close", old.PaneID)
-	if shell {
-		stays = fmt.Sprintf("the shell in its old built-in terminal %s keeps running", old.PaneID)
+	case pty.LeftTaken:
+		return false
+	case pty.LeftShell:
+		text = fmt.Sprintf("%s has moved here. The shell in its old built-in terminal %s keeps running; close it with exit in that shell.", identity.Name, old.PaneID)
+	case pty.LeftOpen:
+		text += fmt.Sprintf(" End it with: kill %d", old.Server.PID)
 	}
 	if b.stderr != nil {
-		_ = warn(b.stderr, fmt.Sprintf("%s has moved here, but %s. End it with: kill %d", identity.Name, stays, old.Server.PID))
+		_ = warn(b.stderr, text)
 	}
 	return false
 }

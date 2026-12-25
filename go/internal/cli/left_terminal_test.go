@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -42,16 +44,42 @@ func TestAMoveNamesTheOldTerminalThatDidNotClose(t *testing.T) {
 			_ = peer.Close()
 		}
 	}()
-	var told bytes.Buffer
-	bindings := bindingCLI{root: home.Root{Dir: dir}, stderr: &told}
 	identity := core.Identity{ID: "identity", Name: "Member", CanonicalName: "member"}
 	old := core.Binding{ID: "binding", IdentityID: identity.ID, PaneID: pane, PanePID: 1,
 		Server: core.ServerEvidence{Host: "pty", ID: "server", Socket: socket, PID: uint64(os.Getpid())}}
-	if bindings.closeLeftTerminal(t.Context(), identity, old) {
-		t.Fatal("a terminal that did not answer counts as closed")
+	supervisor, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), os.Getpid())
+	if err != nil {
+		t.Fatal(err)
 	}
-	want := "Member has moved here, but its old built-in terminal " + pane + " did not close. End it with: kill " + strconv.Itoa(os.Getpid())
-	if !strings.Contains(told.String(), want) {
-		t.Fatalf("told %q, want %q", told.String(), want)
+	const open = "Member has moved here, but its old built-in terminal " + pane + " did not close."
+	kill := " End it with: kill " + strconv.Itoa(os.Getpid())
+	for _, test := range []struct {
+		name, start, want string
+	}{
+		{"the recorded supervisor", supervisor.Incarnation.Start, open + kill},
+		{"its number without its start", "", strings.TrimSuffix(open, ".")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var told bytes.Buffer
+			old.Server.StartTime = test.start
+			bindings := bindingCLI{root: home.Root{Dir: dir}, stderr: &told}
+			if bindings.closeLeftTerminal(t.Context(), identity, old) {
+				t.Fatal("a terminal that did not answer counts as closed")
+			}
+			if got := strings.TrimSpace(told.String()); !strings.HasSuffix(got, test.want) {
+				t.Fatalf("told %q, want %q", got, test.want)
+			}
+		})
+	}
+	// Another program has the number now, so the old supervisor is gone.
+	first, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), 1)
+	if err != nil || first.Incarnation.Start == supervisor.Incarnation.Start {
+		t.Fatalf("no other process start to compare: %+v, %v", first, err)
+	}
+	old.Server.StartTime = first.Incarnation.Start
+	var told bytes.Buffer
+	bindings := bindingCLI{root: home.Root{Dir: dir}, stderr: &told}
+	if !bindings.closeLeftTerminal(t.Context(), identity, old) || told.Len() != 0 {
+		t.Fatalf("a terminal whose supervisor is gone: told %q", told.String())
 	}
 }
