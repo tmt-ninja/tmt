@@ -12,12 +12,19 @@ export function adoptDiagramRules(drawing: SVGElement, css: string): () => void 
   const parsed = new CSSStyleSheet();
   parsed.replaceSync(css);
   const id = `#${drawing.id}`;
-  // Restrict each selector's subject to this SVG without requiring CSS @scope.
+  // Restrict each selector's subject to this SVG without requiring CSS @scope. Mermaid's own start at
+  // its id and go down, so they are inside already. As written the browser asks them only of the few
+  // elements they can match; restricted, of every element of the page, for each diagram (#9038).
   const inside = `:where(${id}, ${id} *)`;
+  const own = new RegExp(`^${id}(?:$|\\s*>|\\s+[^\\s+~>])`);
+  const restricted = (selector: string) =>
+    selector.split(',').every((part) => own.test(part.trim()))
+      ? selector
+      : `:is(${selector})${inside}`;
   for (const rule of parsed.cssRules) {
     if (rule instanceof CSSStyleRule)
       sheet.insertRule(
-        `:is(${rule.selectorText})${inside} { ${rule.style.cssText} }`,
+        `${restricted(rule.selectorText)} { ${rule.style.cssText} }`,
         sheet.cssRules.length,
       );
   }
