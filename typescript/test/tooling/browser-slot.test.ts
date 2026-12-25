@@ -124,6 +124,7 @@ beforeEach(() => {
     TMT_HEAVY_SLOT_DIR: path.join(root, 'heavy'),
     TMT_BROWSER_SLOT_PS: path.join(root, 'ps'),
     TMT_BROWSER_SLOT_GATE_WAIT: '0',
+    TMT_BROWSER_SLOT_BROWSER_WAIT: '0',
     TMT_BROWSER_SLOT_TURN: '0',
     TMT_BROWSER_SLOT_POLL: '0',
     // No room for an extra place unless a test says so: the real host's load stays out.
@@ -905,6 +906,26 @@ describe('browser slot', () => {
     expect(await run.exit).toBe(3);
     expect(run.out()).toContain('pid 4242:');
     expect(existsSync(path.join(root, 'order'))).toBe(false);
+  });
+
+  it('keeps its place while another browser runs, and starts when that one has ended', async () => {
+    env.TMT_BROWSER_SLOT_BROWSER_WAIT = '600';
+    executable(
+      'ps',
+      `[ -f "${root}/browser-ended" ] || echo "4242 1 4242 /x/ms-playwright/chromium-1/chrome-linux/chrome --headless"
+echo "1 0 1 init"`
+    );
+    const first = held('a');
+    await first.saw('keeping the place');
+    expect(first.out()).toContain('pid 4242:');
+    const second = held('b');
+    await second.saw('waiting, 1 ahead');
+    writeFileSync(path.join(root, 'browser-ended'), '');
+    await first.saw('started');
+    expect(await finish(first)).toBe(0);
+    await second.saw('started');
+    expect(await finish(second)).toBe(0);
+    expect(order()).toEqual(['start a', 'end a', 'start b', 'end b']);
   });
 
   it('needs the lead OK for a long run and for a repeat of a failed one', async () => {
