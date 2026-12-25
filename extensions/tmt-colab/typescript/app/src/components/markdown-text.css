@@ -12,7 +12,8 @@
   padding: 0;
   list-style: none;
 }
-:is(.markdown-body, .markdown-body .tmt-block-list-text, .markdown-body .tmt-block-quote) > * + * {
+:is(.markdown-body, .markdown-body .tmt-block-list-text, .markdown-body .tmt-block-quote)
+  > :where(:not(:first-child)) {
   margin-block-start: var(--tmt-ui-space-s);
 }
 .markdown-body .tmt-block-list + .tmt-block-list {
