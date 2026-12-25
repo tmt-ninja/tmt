@@ -81,3 +81,14 @@ func stillOver(ctx context.Context, root home.Root, id core.IdentityID, before *
 	launch := launches[id]
 	return err == nil && !(launch.Pending && launcherLives(runtime.Observer{Process: process.Runner{}}, launch.Owner))
 }
+
+// failedIn says that a restore opened this pane on this very server and saw the
+// start in it end.
+func failedIn(root home.Root, hostName string, server core.ProcessIncarnation, pane string) bool {
+	for _, failed := range readOpened(root, hostName, server).Failed {
+		if failed == pane {
+			return true
+		}
+	}
+	return false
+}

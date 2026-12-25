@@ -835,7 +835,13 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 	if !mapped && member {
 		// The session is open. Start the member where an earlier restore could
 		// not, if nobody has used that pane since.
-		if target, mapped = r.host.IdlePane(ctx, marker); !mapped {
+		target, mapped = r.host.IdlePane(ctx, marker)
+		if !mapped && row.again && r.sameServer && r.host.Mark(row.Recorded) == "" && failedIn(root, "tmux", r.host.Process(), row.Recorded) {
+			// A restore from another host opened it, without a mark.
+			marker = ""
+			target, mapped = r.host.IdlePaneAt(ctx, row.Recorded)
+		}
+		if !mapped {
 			row.needsYou("its session is open, but it is not running; " + row.retry(""))
 			return target, false
 		}

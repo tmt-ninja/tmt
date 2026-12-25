@@ -842,6 +842,33 @@ func (app application) restorePart(ctx context.Context, root home.Root, inv invo
 	return app.openSource(ctx, root, inv, source, host, io.Discard)
 }
 
+// unsavedText is for members whose host saves no workspace. To say that nothing
+// was saved yet would promise that it will be.
+func unsavedText(rows []bindingPresence) string {
+	names := make(map[string][]string)
+	for _, row := range rows {
+		if row.identity == nil || row.binding == nil {
+			continue
+		}
+		if name := row.binding.Server.Host; name != "tmux" && name != "pty" {
+			names[name] = append(names[name], clistyle.Escape(string(row.identity.Name)))
+		}
+	}
+	var text []string
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		members, more := names[name], ""
+		if len(members) > namedOthers {
+			members, more = members[:namedOthers], fmt.Sprintf(" and %d more", len(members)-namedOthers)
+		}
+		text = append(text, fmt.Sprintf("The place of these members is %s, and %s has saved no workspace of that host: %s%s.",
+			strings.TrimSpace(hostOrigin(name, "")), flavor.Binary, strings.Join(members, ", "), more))
+	}
+	if len(text) == 0 {
+		return ""
+	}
+	return strings.Join(text, " ") + " Nothing was restored. To start one again, run " + flavor.Binary + " resume -- <name> in a pane there."
+}
+
 // nothingToRestore names the members that TMT still knows, so that an empty
 // store does not read as if they were gone.
 func (app application) nothingToRestore(ctx context.Context, root home.Root, found everybody) *output.Failure {
@@ -854,6 +881,9 @@ func (app application) nothingToRestore(ctx context.Context, root home.Root, fou
 	var known strings.Builder
 	known.WriteString(found.laterText())
 	if rows, err := app.presentMembers(ctx, root); err == nil {
+		if text := unsavedText(rows); text != "" && !found.noAgents {
+			failure.Message = text
+		}
 		_, others := found.missingMembers(rows, nil)
 		known.WriteString(othersText(others))
 	}

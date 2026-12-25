@@ -269,3 +269,20 @@ func TestTheQuestionSaysThatSplitsBecomeTabs(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+// "No workspace has been saved yet" is not true advice for members of a host
+// whose workspace is never saved (#8731).
+func TestMembersOfAHostThatIsNotSavedAreNamedAsThat(t *testing.T) {
+	row := func(name, host string) bindingPresence {
+		return bindingPresence{identity: &core.Identity{ID: core.IdentityID(name), Name: core.Name(name)},
+			binding: &core.Binding{Server: core.ServerEvidence{Host: host}}}
+	}
+	want := "The place of these members is herdr, and " + flavor.Binary + " has saved no workspace of that host: Alpha, Bravo. Nothing was restored. To start one again, run " +
+		flavor.Binary + " resume -- <name> in a pane there."
+	if text := unsavedText([]bindingPresence{row("Alpha", "herdr"), row("Bravo", "herdr"), row("Charlie", "tmux"), {identity: &core.Identity{Name: "Delta"}}}); text != want {
+		t.Errorf("text = %q\nwant   %q", text, want)
+	}
+	if text := unsavedText([]bindingPresence{row("Alpha", "tmux"), row("Bravo", "pty")}); text != "" {
+		t.Errorf("hosts that are saved: %q", text)
+	}
+}
