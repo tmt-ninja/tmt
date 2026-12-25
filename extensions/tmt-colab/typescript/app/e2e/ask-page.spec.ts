@@ -10,7 +10,7 @@ import {
 import { pageAction, chatAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
-import { captureForReview, capturePath } from './captures.js';
+import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
 import { destination, id } from '../test/ask-fixtures.js';
 import { topmostAtViewerCorner } from '../test/layer-order.js';
@@ -4475,8 +4475,14 @@ test('the To-dos tab of a page without to-dos shows its empty state and still se
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
     test(`Tidy to-dos captures ${width} ${theme} (#7157)`, async ({ page }) => {
-      test.skip(!process.env.COLAB_TIDY_CAPTURES, 'Set COLAB_TIDY_CAPTURES for the visual review.');
-      const shot = (name: string) => capturePath(`7157-${name}-${width}-${theme}.png`);
+      test.skip(
+        !process.env.COLAB_TIDY_CAPTURES && !loadingCaptures,
+        'Set COLAB_TIDY_CAPTURES for the visual review.',
+      );
+      const shot = (name: string) => {
+        const file = `7157-${name}-${width}-${theme}.png`;
+        return loadingCaptures ? `${loadingCaptures}/${file}` : capturePath(file);
+      };
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
@@ -4519,6 +4525,7 @@ for (const width of [1440, 390])
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'no-preference' });
       await expect(mark.locator('.tmt-ui-busy-mark')).toBeVisible();
       await pill.screenshot({ path: shot('pill-working'), animations: 'allow' });
+      await captureTurn(mark.locator('.tmt-ui-busy-mark'), `pill-${width}-${theme}`);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       for (const [state, words] of [
         ['unknown', 'is in an unknown state'],

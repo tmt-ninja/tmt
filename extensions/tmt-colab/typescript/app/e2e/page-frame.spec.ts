@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { capturePath, captureTurn, loadingCaptures } from './captures.js';
 
 /**
  * A page that opens slowly shows the header and one spinner, never the old screen, and a fast open
@@ -258,7 +258,11 @@ for (const scheme of ['light', 'dark'] as const) {
       });
       expect(color).toBe(ink);
       expect((await spinner(page).innerText()).trim()).toBe('');
-      await page.screenshot({ path: capturePath(`page-opening-${width}-${scheme}.png`) });
+      const name = `page-opening-${width}-${scheme}`;
+      await page.screenshot({
+        path: loadingCaptures ? `${loadingCaptures}/${name}.png` : capturePath(name + '.png'),
+      });
+      await captureTurn(spinner(page).locator('.tmt-ui-busy-steps'), name);
     });
   }
 }

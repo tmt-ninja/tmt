@@ -1,7 +1,7 @@
 import { fixturePage } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
-import { captureForReview, capturePath } from './captures.js';
+import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
 
 /** The platform's key to the line's end: End, and Cmd+Right on macOS, where End scrolls the
@@ -5002,6 +5002,7 @@ test('an outline badge reads in a light stage and in a dark one (#7244)', async 
 });
 
 test('a mockup shows loading until its design system draws', async ({ page }) => {
+  if (loadingCaptures) test.slow(); // Four full turns in this test, one per width and theme.
   await servePageRuntime(page);
   for (const width of [1440, 390]) {
     for (const theme of ['light', 'dark'] as const) {
@@ -5017,8 +5018,12 @@ test('a mockup shows loading until its design system draws', async ({ page }) =>
       await mock.first().scrollIntoViewIfNeeded();
       await expect(mock.getByRole('status')).toHaveText('Loading…');
       await expect(mock.locator('.tmt-block-mockup-frame')).toHaveAttribute('aria-busy', 'true');
-      const dir = process.env.COLAB_MOCKUP_CAPTURE_DIR;
+      const dir = process.env.COLAB_MOCKUP_CAPTURE_DIR ?? loadingCaptures;
       if (dir) await mock.screenshot({ path: `${dir}/loading-${width}-${theme}.png` });
+      await captureTurn(
+        mock.locator('.tmt-block-mockup-loading .tmt-ui-busy-steps'),
+        `block-${width}-${theme}`,
+      );
       await page.evaluate(() => window.releaseMockup());
       await expect(
         mock.frameLocator('iframe').getByRole('heading', { name: '手機上的區塊選單' }),
@@ -5710,12 +5715,14 @@ for (const width of [1440, 390])
       };
       // In view: a sandboxed frame paints in an element capture only then.
       const shot = async (name: string, of: import('@playwright/test').Locator) => {
-        if (!process.env.COLAB_CAPTURE_DIR) return;
+        if (!process.env.COLAB_CAPTURE_DIR && !loadingCaptures) return;
         await settled(of);
         await of.scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
         await of.screenshot({
-          path: capturePath(`mockup-screens-${name}-${width}-${theme}.png`),
+          path: loadingCaptures
+            ? `${loadingCaptures}/mockup-screens-${name}-${width}-${theme}.png`
+            : capturePath(`mockup-screens-${name}-${width}-${theme}.png`),
           animations: 'disabled',
         });
       };
@@ -7764,6 +7771,8 @@ for (const width of [1440, 390])
       const card = host.locator('[data-block-id="' + QUESTION + '"]');
       const image = card.getByRole('radio', { name: '圖片' });
       await image.check();
+      if (loadingCaptures)
+        await card.screenshot({ path: `${loadingCaptures}/question-${width}-${theme}.png` });
       await card.getByRole('button', { name: 'Discuss Mockup' }).click();
       const input = card
         .locator('.question-discuss-panel')
@@ -7784,10 +7793,11 @@ for (const width of [1440, 390])
       expect(
         await panel.evaluate((node) => node.scrollWidth - node.clientWidth),
       ).toBeLessThanOrEqual(1);
-      if (captureForReview) {
+      if (captureForReview || loadingCaptures) {
         await page.mouse.move(0, 0);
+        const file = `structured-question-${width}-${theme}-discussion.png`;
         await card.screenshot({
-          path: capturePath(`structured-question-${width}-${theme}-discussion.png`),
+          path: loadingCaptures ? `${loadingCaptures}/${file}` : capturePath(file),
         });
       }
       await input.press('Enter');
