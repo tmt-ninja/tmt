@@ -13,19 +13,14 @@ served as pose references and were redrawn by hand. The way to draw more of it i
   wordmark and the house of the team site.
 - `motion/data/`: films of the same drawings, compiled by `motion/compile.mjs` from the
   squad's own Lottie exports. The player is our own code; no Lottie runtime ships.
-- `site/src/blog/mark.svg` is the hand-built Wrapped ninja selected by Ben for #5945.
-  Its hood, rounded terminal prompt, oval face and scarf were redrawn from the
-  selected image-generation concept and refined in the shared Colab page. The
-  fixed rice-paper fill makes the external SVG visible on the dark blog header.
-  Its square viewBox adds the equivalent of #5979's 11.5-unit inset around a
-  73-unit artwork viewport in a 96-unit tile (Ben's 12% choice, #5983). The
-  underlying paths are unchanged; the 30px header matches the product mark.
-  SHA-256: `517aa33d0e80920faf50c6343d86838d9fd155d3add49a4aa1c4fb8c84eb4188`.
-- `site/src/blog/favicon.png` is a raster rendering of the same mark on a black
-  rounded square, used for both the tab and touch icon. It is rendered at
-  192×192 from the padded SVG, with no additional inset and a 51.2px corner
-  radius, matching the product tile's 25.6-unit radius in a 96-unit viewport.
-  SHA-256: `8b662538017fa34c69e109f378bdbde407dce938bc5ac6bef8ddb81e2378a5a0`.
+- The team site and Journal use the terminal cat (#9267), 13 Boot with the eyes
+  from 07 Peek. Their adaptive tab icon comes from `site/src/favicon.svg`, an exact
+  copy of `design/browser-ui/generated/favicon.svg`.
+- `site/src/blog/mark.svg` is the shared small tile from
+  `design/browser-ui/generated/addon-icon-small.svg` for the 30px site header.
+- `site/src/blog/favicon.png` is the 192×192 touch icon rendered from
+  `design/browser-ui/generated/addon-icon.svg` with resvg at 192px wide.
+  SHA-256: `9b757ac5f21b3a53ab1e84e9cbb1b8fc7c40f53eed6ed4d17d828d5208b35e2a`.
 - `site/src/blog/og.png` is the 1200×630 link-preview card of the team site, the Journal home
   and the topic pages. `site/src/blog/share/<slug>.png` is the card of one story: its title,
   date and opening picture. They replaced the black cards of the earlier look in December 2026.

@@ -175,6 +175,8 @@ export async function generate({
   }
   const publicFiles = {
     ...publicFeeds,
+    "favicon.svg": await readFile(join(root, "src/favicon.svg")),
+    "favicon.png": await readFile(join(root, "src/blog/favicon.png")),
     ...Object.fromEntries(
       posts
         .filter(({ meta }) => shareCards[meta.slug])
@@ -195,7 +197,6 @@ export async function generate({
     ".nojekyll": "",
   };
   for (const [path, bytes] of Object.entries(publicFiles)) await write(path, bytes);
-  await copyFile(join(root, "src/blog/favicon.png"), join(output, "favicon.png"));
   await copyFile(join(root, "src/blog/og.png"), join(output, "og.png"));
   return { output, entries, publicFiles };
 }
@@ -210,7 +211,6 @@ export async function blogBuild({
 }) {
   root = await realpath(root);
   const generated = await generate({ root, base, origin, development, demo, repository });
-  const readFileFavicon = await readFile(join(root, "src/blog/favicon.png"));
   const readFileShareCard = await readFile(join(root, "src/blog/og.png"));
   return {
     entries: generated.entries,
@@ -238,7 +238,6 @@ export async function blogBuild({
           this.emitFile({ type: "asset", fileName: `blog/${path}`, source });
         // Layout URLs already include SITE_BASE. vite-ignore leaves them unchanged in dev
         // and build; this plugin owns the file instead of Vite inlining or rebasing it.
-        this.emitFile({ type: "asset", fileName: "blog/favicon.png", source: readFileFavicon });
         this.emitFile({ type: "asset", fileName: "blog/og.png", source: readFileShareCard });
       },
     },

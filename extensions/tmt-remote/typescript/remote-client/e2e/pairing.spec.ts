@@ -1646,7 +1646,7 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
             }
             return { pale, dark, red, png: canvas.toDataURL('image/png').split(',')[1]! };
           });
-          // The cat follows the scheme; its scarf is red in both.
+          // The cat follows the scheme; its terminal is red in both.
           expect(colorScheme === 'light' ? icon.dark : icon.pale).toBeGreaterThan(200);
           expect(icon.red).toBeGreaterThan(100);
           if (state === 'landing' && width === 1440) {
@@ -1715,6 +1715,7 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
                   markViewBox:
                     document.querySelector('.header-mark')?.getAttribute('viewBox') ?? null,
                   markPaths: document.querySelectorAll('.header-mark path').length,
+                  markRects: document.querySelectorAll('.header-mark rect').length,
                   wordmarkText: document.querySelector('.header-wordmark')?.textContent ?? null,
                   headings: document.querySelectorAll('h1').length,
                 };
@@ -1850,7 +1851,8 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
             expect(header).toMatchObject({
               markViewBox: '0 0 96 96',
               // The static brand mark (design/browser-ui/generated/brand-mark-static.svg).
-              markPaths: 3,
+              markPaths: 4,
+              markRects: 6,
               wordmarkText: 'Remote',
             });
             expect(header.mark).toMatchObject({
@@ -1868,7 +1870,12 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
           } else {
             // The shell's rail carries the brand; its bar draws the page title alone (no mark,
             // no module crumb).
-            expect(header).toMatchObject({ markViewBox: null, markPaths: 0, wordmarkText: null });
+            expect(header).toMatchObject({
+              markViewBox: null,
+              markPaths: 0,
+              markRects: 0,
+              wordmarkText: null,
+            });
             expect(header.mark).toBeNull();
             expect(header.wordmark).toBeNull();
           }

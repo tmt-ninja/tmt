@@ -196,7 +196,7 @@
   gap: var(--tmt-ui-space-s);
   box-sizing: border-box;
   height: var(--tmt-ui-control-size);
-  padding: 0 var(--tmt-ui-space-m) 0 var(--tmt-ui-space-xs);
+  padding: 0 var(--tmt-ui-space-m);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-pill);
   background: var(--tmt-ui-surface-sheet);

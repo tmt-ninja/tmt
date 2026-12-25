@@ -95,19 +95,18 @@ test('busy marks and chip targets on the same design sheet', async ({ page }) =>
 /** The tab icon at 16/24/32 px and the app icons at 256 px, drawn from the generated files. The
  * favicon follows the scheme; a pixel counts as dark, pale or red only where it is solid. */
 for (const scheme of ['light', 'dark'] as const)
-  test(`the favicon and the app icon keep the cat and its scarf clear, ${scheme}`, async ({
+  test(`the favicon and the app icon keep the cat and its terminal clear, ${scheme}`, async ({
     page,
   }) => {
     const read = (name: string) =>
       `data:image/svg+xml;base64,${readFileSync(
-        new URL(`../../../../../design/browser-ui/generated/${name}`, import.meta.url),
+        new URL(`../../../../../design/browser-ui/${name}.svg`, import.meta.url),
       ).toString('base64')}`;
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto('/');
     const renders = await page.evaluate(
-      async (sources) => {
-        const out: Record<string, { dark: number; pale: number; red: number }> = {};
-        for (const [name, src, size] of sources) {
+      async ({ favicon, tiny, app, whole }) => {
+        const draw = async (src: string, size: number) => {
           const image = new Image();
           image.src = src;
           await image.decode();
@@ -116,6 +115,16 @@ for (const scheme of ['light', 'dark'] as const)
           const context = canvas.getContext('2d')!;
           context.drawImage(image, 0, 0, size, size);
           const data = context.getImageData(0, 0, size, size).data;
+          return data;
+        };
+        const results = [];
+        for (const size of [16, 24, 32, 256]) {
+          const large = size === 256;
+          const data = await draw(large ? app : favicon, size);
+          // The terminal occupies more of this silhouette than the previous scarf. Compare
+          // every pixel to the chosen scheme's independent drawing, including both eyes.
+          const reference = await draw(large ? whole : tiny, size);
+          const exact = data.every((channel, i) => channel === reference[i]);
           const count = { dark: 0, pale: 0, red: 0 };
           for (let i = 0; i < data.length; i += 4) {
             const [r, g, b, a] = [data[i]!, data[i + 1]!, data[i + 2]!, data[i + 3]!];
@@ -124,22 +133,25 @@ for (const scheme of ['light', 'dark'] as const)
             else if (Math.min(r, g, b) > 220) count.pale++;
             else if (r > 200 && g < 100 && b < 90) count.red++;
           }
-          out[name] = count;
+          results.push({ size, exact, ...count });
         }
-        return out;
+        return results;
       },
-      [
-        ['favicon-16', read('favicon.svg'), 16],
-        ['favicon-24', read('favicon.svg'), 24],
-        ['favicon-32', read('favicon.svg'), 32],
-        ['mark-256', read(`app-icon-${scheme}.svg`), 256],
-      ] as [string, string, number][],
+      {
+        favicon: read('generated/favicon'),
+        tiny: read(`src/brand/${scheme}-16`),
+        app: read(`generated/app-icon-${scheme}`),
+        whole: read(`src/brand/${scheme}`),
+      },
     );
-    for (const [name, { dark, pale, red }] of Object.entries(renders)) {
-      const area = Number(name.split('-')[1]) ** 2;
+    for (const { size, exact, dark, pale, red } of renders) {
+      const name = `${scheme} ${size}px`;
+      expect(exact, name).toBe(true);
+      const area = size ** 2;
       const [cat, eyes] = scheme === 'light' ? [dark, pale] : [pale, dark];
-      expect(cat, name).toBeGreaterThan(area * 0.23);
-      expect(red, name).toBeGreaterThan(area * 0.11);
+      expect(cat, name).toBeGreaterThan(eyes);
+      if (size === 256) expect(cat, name).toBeGreaterThan(area * 0.23);
+      expect(red, name).toBeGreaterThan(area * 0.25);
       expect(eyes, name).toBeGreaterThan(0);
     }
   });

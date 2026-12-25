@@ -1,8 +1,8 @@
 import { brandMarkInner } from './brand-mark-svg.js';
 
-/** Ben's selected cat with the red scarf, generated from the chosen artwork (#9072). */
+/** Ben's selected cat at a red terminal, generated from the chosen artwork (#9267). */
 export interface BrandMarkProps {
-  /** Rendered square size in px; up to 32 the mark has its own small drawing. */
+  /** Rendered square size in px; the 16 px and 24 px drawings have fewer details. */
   size?: number;
   className?: string;
 }

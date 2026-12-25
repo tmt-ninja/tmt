@@ -10,7 +10,13 @@ import { verifyDist } from "../src/blog/verify-dist.mjs";
 test("Vite bundles complete article HTML and external modules at project and root bases", async () => {
   const root = await mkdtemp(join(tmpdir(), "tmt-blog-vite-"));
   try {
-    for (const path of ["src/blog", "src/shared", "src/posts", "scripts/fixtures/blog"])
+    for (const path of [
+      "src/blog",
+      "src/favicon.svg",
+      "src/shared",
+      "src/posts",
+      "scripts/fixtures/blog",
+    ])
       await cp(path, join(root, path), { recursive: true });
     await writeFile(
       join(root, "index.html"),
@@ -45,7 +51,7 @@ test("Vite bundles complete article HTML and external modules at project and roo
       const index = await readFile(join(dist, "blog/index.html"), "utf8");
       assert.ok(index.includes(`href="${base}blog/feed.xml"`));
       for (const page of [index, html]) {
-        assert.ok(page.includes(`href="${base}blog/favicon.png"`));
+        assert.ok(page.includes(`rel="apple-touch-icon" href="${base}blog/favicon.png"`));
         assert.ok(page.includes('<meta name="twitter:card" content="summary_large_image">'));
       }
       assert.ok(
@@ -96,6 +102,13 @@ test("Vite bundles complete article HTML and external modules at project and roo
       const team = await readFile(join(dist, "team/index.html"), "utf8");
       assert.match(team, /<h1>One person and a workshop full of agents<\/h1>/);
       assert.ok(team.includes(`href="${base}blog/"`));
+      for (const page of [index, team, html]) {
+        assert.ok(page.includes(`rel="icon" href="${base}blog/favicon.svg" type="image/svg+xml"`));
+      }
+      assert.deepEqual(
+        await readFile(join(dist, "blog/favicon.svg")),
+        await readFile(join(root, "src/favicon.svg")),
+      );
       for (const page of [index, team])
         assert.match(page, /<script type="module"[^>]+src="[^"]+\.js"/);
       assert.ok(
@@ -129,9 +142,16 @@ test("Vite bundles complete article HTML and external modules at project and roo
 test("dev serves the file-backed favicon at exactly one site base on index and post pages", async () => {
   const root = await mkdtemp(join(tmpdir(), "tmt-blog-dev-mark-"));
   try {
-    for (const path of ["src/blog", "src/shared", "src/posts", "scripts/fixtures/blog"])
+    for (const path of [
+      "src/blog",
+      "src/favicon.svg",
+      "src/shared",
+      "src/posts",
+      "scripts/fixtures/blog",
+    ])
       await cp(path, join(root, path), { recursive: true });
-    const favicon = await readFile(join(root, "src/blog/favicon.png"));
+    const favicon = await readFile(join(root, "src/favicon.svg"));
+    const touch = await readFile(join(root, "src/blog/favicon.png"));
     for (const base of ["/", "/tmt/", "/custom/path/"]) {
       const blog = await blogBuild({ root, base, demo: true, development: true });
       const server = await createServer({
@@ -151,11 +171,17 @@ test("dev serves the file-backed favicon at exactly one site base on index and p
           assert.equal(response.status, 200);
           const html = await response.text();
           const icon = html.match(/<link[^>]+rel="icon"[^>]+href="([^"]+)"/)[1];
-          assert.equal(new URL(icon, url).pathname, `${base}blog/favicon.png`);
+          assert.equal(new URL(icon, url).pathname, `${base}blog/favicon.svg`);
           const fetchedIcon = await fetch(new URL(icon, url));
           assert.equal(fetchedIcon.status, 200);
-          assert.match(fetchedIcon.headers.get("content-type"), /image\/png/);
+          assert.match(fetchedIcon.headers.get("content-type"), /image\/svg\+xml/);
           assert.ok(Buffer.from(await fetchedIcon.arrayBuffer()).equals(favicon));
+          const apple = html.match(/<link[^>]+rel="apple-touch-icon"[^>]+href="([^"]+)"/)[1];
+          assert.equal(new URL(apple, url).pathname, `${base}blog/favicon.png`);
+          const fetchedTouch = await fetch(new URL(apple, url));
+          assert.equal(fetchedTouch.status, 200);
+          assert.match(fetchedTouch.headers.get("content-type"), /image\/png/);
+          assert.deepEqual(Buffer.from(await fetchedTouch.arrayBuffer()), touch);
         }
       } finally {
         await server.close();
@@ -170,7 +196,13 @@ test("a production build needs SITE_ORIGIN and its artifact names that origin, n
   const root = await mkdtemp(join(tmpdir(), "tmt-blog-origin-"));
   const origin = "https://example.com";
   try {
-    for (const path of ["src/blog", "src/shared", "src/posts", "scripts/fixtures/blog"])
+    for (const path of [
+      "src/blog",
+      "src/favicon.svg",
+      "src/shared",
+      "src/posts",
+      "scripts/fixtures/blog",
+    ])
       await cp(path, join(root, path), { recursive: true });
     await writeFile(
       join(root, "index.html"),

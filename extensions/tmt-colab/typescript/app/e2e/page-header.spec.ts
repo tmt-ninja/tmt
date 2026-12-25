@@ -394,7 +394,7 @@ test.describe('the shell bar', () => {
         paint: {
           ink: getComputedStyle(visible.querySelector('.tmt-brand-mark-ink')!).fill,
           detail: getComputedStyle(visible.querySelector('.tmt-brand-mark-detail')!).fill,
-          scarf: getComputedStyle(visible.querySelector('path:last-child')!).fill,
+          terminal: getComputedStyle(visible.querySelector('rect[fill="#f23b24"]')!).fill,
         },
       };
     });
@@ -405,7 +405,7 @@ test.describe('the shell bar', () => {
     expect(result.paint).toEqual({
       ink: 'rgb(22, 25, 27)',
       detail: 'rgb(255, 254, 248)',
-      scarf: 'rgb(242, 59, 36)',
+      terminal: 'rgb(242, 59, 36)',
     });
   });
 
