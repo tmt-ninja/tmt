@@ -175,7 +175,9 @@ export function QuestionBlock({
       >
         <span aria-hidden="true">{status.mark}</span>
         <span>{title}</span>
-        <span>{sending ? `Not sent yet: ${answer}` : undelivered ? `Not delivered: ${answer}` : answer}</span>
+        <span>
+          {sending ? `Not sent yet: ${answer}` : undelivered ? `Not delivered: ${answer}` : answer}
+        </span>
       </button>
     );
   const inPlaceAnswered = state === 'answered' && stayInPlace && !editingAnswer;
