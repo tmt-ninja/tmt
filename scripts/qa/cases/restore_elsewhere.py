@@ -106,7 +106,7 @@ def restore(w, host, *more):
         time.sleep(.2)
     else:
         raise Failed(f'the restore does not end:\n{place.text()[-1500:]}')
-    said = place.text()
+    said, w.exit = place.text(), int(open(done).read())
     print(f'     --host {host}: exit {open(done).read().strip()}, {asked} answers\n       ' + '\n       '.join(line for line in said.splitlines()[-14:] if line.strip()))
     for block in re.findall(r'block:[0-9a-f-]+', ' '.join(w.rex('block', 'ls', '-s', name, '--json', may_fail=True) or '' for name in ('tmt', 'work'))) if host == 'rex' and 'failed' in said else ():
         print(f'     {block}:\n       ' + '\n       '.join(w.rscreen(block).strip().splitlines()[-8:]))
@@ -172,6 +172,36 @@ def halfway(old, new):
     return case
 
 
+def elder(old, new):
+    """The new host has a workspace of its own from before: the others still come, or each is named with an exit code."""
+    def case(w):
+        line = f'tmt run {"--host pty " if new == "pty" else ""}--save elder claude'
+        if new == 'pty':
+            w.must(*line.split()[1:])
+        else:
+            Place(w, new).type(line)
+        until('elder to start', lambda: w.agent('elder'))
+        w.must('talk', 'elder', 'first turn', '--detach', '--no-reply')
+        own = w.agent('elder')
+        saved(w, {'elder': own})
+        first = begin(w, old)
+        lose(w, False)
+        said = restore(w, new)
+        everybody = {**first, 'elder': own}
+        try:
+            until('everybody', lambda: all(running(w, one) for one in everybody.values()), 20, Failed)
+        except Failed:
+            pass
+        time.sleep(2)
+        missing = [name for name, one in everybody.items() if len(running(w, one)) != 1]
+        print(f'     not running: {missing}')
+        w.check(all(name in said for name in missing), 'each member that did not come is named', said[-900:])
+        w.check(not missing or w.exit, 'and the exit code says that somebody is missing', (w.exit, missing))
+        w.check('elder' not in missing and (w.identity('elder') or {}).get('host') == new, f'elder runs in {TITLES[new]}, once')
+        w.check(not missing, f'one restore brings everybody to {TITLES[new]}', (missing, said[-900:]))
+    return case
+
+
 if __name__ == '__main__':
     def ready(hosts, run):
         def case(w):
@@ -187,4 +217,5 @@ if __name__ == '__main__':
         old, new = (names[word] for word in way.split('-to-'))
         ways[way] = ready((old, new), trip(old, new, old))
     W.World = RexWorld if any('rex' in word for word in sys.argv[1:2]) else W.World
-    W.main({**ways, 'halfway-built-in': halfway('tmux', 'pty'), 'halfway-tmux': halfway('pty', 'tmux')}, __doc__)
+    W.main({**ways, 'halfway-built-in': halfway('tmux', 'pty'), 'halfway-tmux': halfway('pty', 'tmux'),
+            'elder-built-in': elder('tmux', 'pty'), 'elder-tmux': elder('pty', 'tmux')}, __doc__)
