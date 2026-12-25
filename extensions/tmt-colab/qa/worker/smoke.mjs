@@ -108,6 +108,25 @@ try {
     JSON.stringify({ ...page, blocks: { [block]: 'z'.repeat(4 << 20) } })
   );
   await check(401, guest, 'GET', access(secret));
+  for (const room of ['count', 'size', 'stream']) {
+    const temp = '/owner/pages/' + randomUUID();
+    await check(204, temp + '/files/' + file, 'PUT', meta, data);
+    const payload = Buffer.alloc(600000);
+    const result = await check(
+      200,
+      temp + '/files/' + randomUUID(),
+      'PUT',
+      { ...admin, 'X-Trial-Room': room, 'X-Content-SHA256': sha(payload) },
+      payload
+    );
+    assert.deepEqual(
+      result,
+      { status: 409, reads: room === 'stream' ? 2 : 0, peak: room === 'stream' ? 3 : 0, chunks: 2 },
+      room
+    );
+    if (room === 'count') await check(204, temp + '/files/' + file, 'PUT', meta, data);
+    await check(204, temp, 'DELETE', admin);
+  }
   await check(400, path + '/files/' + file, 'PUT', admin, data);
   await check(
     400,

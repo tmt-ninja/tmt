@@ -86,11 +86,13 @@ export function send(page, db, id, result, target) {
 export async function message(page, ws, body) {
   try {
     const a = ws.deserializeAttachment();
+    const limit = a?.address ? 65536 : 1024;
     if (
       page.env.CLOSED === 'true' ||
       !a ||
       typeof body !== 'string' ||
-      encoder.encode(body).length > (a.address ? 65536 : 1024)
+      body.length > limit ||
+      encoder.encodeInto(body, new Uint8Array(limit)).read !== body.length
     )
       return ws.close(1008);
     const db = new Bridge(page.ctx.storage);

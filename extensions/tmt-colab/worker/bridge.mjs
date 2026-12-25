@@ -45,6 +45,14 @@ export class Bridge {
   discard() {
     this.rows('DELETE FROM chunks WHERE object NOT IN (SELECT token FROM uploads)');
   }
+  available(page, guest, file) {
+    const prior = this.rows('SELECT size,digest FROM uploads WHERE id=?', file)[0];
+    if (prior) return { bytes: prior[0], digest: prior[1] };
+    const sizes = this.rows('SELECT size FROM uploads').flat();
+    const result = program()(this, page, 'room', { guest, sizes: JSON.stringify(sizes) });
+    if (result.status !== 204) throw Error('File sizes unavailable');
+    return result;
+  }
   begin(guest) {
     if (this.retired()) return false;
     this.rows(files);

@@ -8,7 +8,12 @@ export async function upload(page, db, r, req, secret, refuse) {
   const digest = req.headers.get('X-Content-SHA256') ?? '';
   if (!req.body || !/^[a-f0-9]{64}$/.test(digest) || (guest && (!name || name.length > 255)))
     throw refuse(400, 'INVALID');
-  if (Number(req.headers.get('Content-Length')) > max) throw refuse(413, 'CAPACITY');
+  const length = req.headers.has('Content-Length')
+    ? Number(req.headers.get('Content-Length'))
+    : null;
+  if (length !== null && (!Number.isSafeInteger(length) || length < 1))
+    throw refuse(400, 'INVALID');
+  if (length > max) throw refuse(413, 'CAPACITY');
   if (page.uploading) return refuse(503, 'BUSY');
   const generation = page.generation;
   const until = Date.now() + 30000;
@@ -32,6 +37,10 @@ export async function upload(page, db, r, req, secret, refuse) {
     db.expire();
     started = db.begin(guest);
     if (!started) return refuse(409, 'SHARE_EXISTS');
+    const room = db.available(r.id, guest, r.file);
+    if (room.digest && (room.digest !== digest || (length !== null && length !== room.bytes)))
+      throw refuse(409, 'SHARE_EXISTS');
+    if (!room.bytes || length > room.bytes) throw refuse(409, 'FILES_FULL');
     const stream = new crypto.DigestStream('SHA-256');
     const writer = stream.getWriter();
     const parts = [];
@@ -39,11 +48,15 @@ export async function upload(page, db, r, req, secret, refuse) {
     reader = req.body.getReader({ mode: 'byob' });
     timer = setTimeout(() => reader.cancel().catch(() => {}), 30000);
     for (;;) {
-      const { value, done } = await reader.readAtLeast(pieceSize, new Uint8Array(pieceSize));
+      // One extra byte distinguishes EOF from an overrun without staging it.
+      const next = Math.min(pieceSize, (length ?? room.bytes) - size + 1);
+      const { value, done } = await reader.readAtLeast(next, new Uint8Array(next));
       check();
       if (done) break;
       size += value.length;
       if (size > max) throw refuse(413, 'CAPACITY');
+      if (length !== null && size > length) throw refuse(400, 'INVALID');
+      if (size > room.bytes) throw refuse(409, 'FILES_FULL');
       await writer.write(value);
       check();
       const piece = db.piece(r.id, 'seal', r.file, value);
@@ -56,7 +69,8 @@ export async function upload(page, db, r, req, secret, refuse) {
     check();
     const hash = new Uint8Array(await stream.digest).toHex();
     check();
-    if (!size || hash !== digest) throw refuse(400, 'INVALID');
+    if (!size || (length !== null && size !== length) || hash !== digest)
+      throw refuse(400, 'INVALID');
     return page.finish(db, r, { ...r, secret, token, size, parts, hash, name });
   } finally {
     clearTimeout(timer);
