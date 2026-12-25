@@ -166,7 +166,14 @@ func (s *convSession) answersLate(paint *convPaint, page *timelinePage, answer t
 	if len(mine) > 1 {
 		forms = []string{"answers " + itoa(len(mine)) + " of yours, first " + when, "answers " + itoa(len(mine)) + " of yours"}
 	} else if body := mine[0].body; body != nil {
-		if quote := strings.Join(strings.Fields(sanitize(body.text)), " "); quote != "" {
+		text := body.text
+		if tag := " · " + s.context.name + "] "; strings.HasPrefix(text, "[") {
+			// The board added which squad and member it is for (messageTag).
+			if before, rest, found := strings.Cut(text, tag); found && !strings.ContainsAny(before, "]\n") {
+				text = rest
+			}
+		}
+		if quote := strings.Join(strings.Fields(sanitize(text)), " "); quote != "" {
 			forms = slices.Insert(forms, 0, forms[0]+" \""+fitCaption(quote, lateQuote)+"\"")
 		}
 	}

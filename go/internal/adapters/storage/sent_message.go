@@ -4,7 +4,8 @@ import "github.com/tmt-ninja/tmt/go/internal/core"
 
 // recordSentMessage gives a message its one place in the recipient's timeline,
 // in the transaction that stores the message. What happens to it later changes
-// this entry and never adds a second one. A person has no such timeline.
+// this entry and never adds a second one. An announcement, which nobody waits
+// for, gets its place when it is handed over. A person has no such timeline.
 func recordSentMessage(r records, attempt core.RequestAttempt) error {
 	if attempt.Kind != core.RequestKindRequest || attempt.Recipient == nil {
 		return nil
