@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,10 @@ import (
 func deletingTMT(t *testing.T) (core *Core, answer func(string), requests func() string) {
 	t.Helper()
 	dir := t.TempDir()
-	core = fakeTMT(t, `request=$(cat); case "$request" in *'"check":true'*)
+	core = fakeTMT(t, `request=$(cat); case "$request" in *'"terminal.reset"'*)
+	printf '%s\n' "$request" >> '`+dir+`/requests'; case "$request" in *'"check":true'*) file=terminal ;; *) file=ended ;; esac
+	cat '`+dir+`/'$file; case "$(cat '`+dir+`/'$file)" in '{"error"'*) exit 1 ;; esac; exit 0 ;;
+*'"check":true'*)
 	printf '%s\n' "$request" >> '`+dir+`/looks'; cat '`+dir+`/look'
 	case "$(cat '`+dir+`/look')" in '{"error"'*) exit 1 ;; esac; exit 0 ;; esac
 printf '%s\n' "$request" >> '`+dir+`/requests'; cat '`+dir+`/answer'
@@ -28,11 +32,24 @@ case "$(cat '`+dir+`/answer')" in '{"error"'*) exit 1 ;; esac`)
 	return core, func(text string) {
 			write("answer", text)
 			write("requests", "")
+			terminal := func(silent bool, running, seen string) string {
+				return fmt.Sprintf(`{"identityId":"%s","reset":false,"silent":%t,"shell":true,"running":["%s"],"seen":["%s"]}`, sceneMember, silent, running, seen)
+			}
+			write("ended", `{"identityId":"`+sceneMember+`","reset":true}`)
+			switch {
+			case strings.Contains(text, "TERMINAL_CHANGED"):
+				write("ended", text)
+				write("terminal", terminal(true, "tail", "43 s3"))
+			case strings.Contains(text, "its terminal does not answer"):
+				write("terminal", terminal(true, "sleep", "42 s2"))
+			case strings.Contains(text, "could not be read"):
+				write("terminal", `{"error":{"code":"TERMINAL_RESET_UNCONFIRMED","message":"No."}}`)
+			default:
+				write("terminal", terminal(false, "claude", "41 s1"))
+			}
 			switch {
 			case strings.Contains(text, "API_INPUT_INVALID"): // An older Core does not know the look.
 				write("look", text)
-			case strings.Contains(text, "could not be read"):
-				write("look", `{"outcome":"already-ended","identityId":"`+sceneMember+`","name":"worker"}`)
 			default:
 				write("look", look)
 			}
@@ -148,9 +165,6 @@ func TestDeletingAMember(t *testing.T) {
 			"sleep runs in worker's shell, and its terminal does not answer. Nothing was removed.", `"signalled":false`, `"signalled":false,"programs":["sleep"]`).Replace(unproven)
 		app, core, answer, requests, text := begin(t, silent)
 		runJobs(t, app, core)
-		answer(strings.Replace(silent, `"programs":["sleep"],`, "", 1)) // the close itself does not name them
-		choose(t, app, text, "Delete and close the terminal")
-		runJobs(t, app, core)
 		if screen := text(); !strings.Contains(screen, "its terminal does not answer") || !strings.Contains(screen, "Delete anyway stops nothing: sleep may still run in its terminal.") ||
 			strings.Contains(screen, "End it and delete") || strings.Contains(screen, "its agent may") {
 			t.Fatalf("question:\n%s", screen)
@@ -160,6 +174,27 @@ func TestDeletingAMember(t *testing.T) {
 		runJobs(t, app, core)
 		if !strings.Contains(requests(), `"anyway":{"bindingId"`) || app.notice == nil || app.notice.text != "Removed worker. sleep may still run in its terminal." {
 			t.Fatalf("requests %s, notice %+v", requests(), app.notice)
+		}
+	})
+	t.Run("a terminal that does not answer ends with what the person saw there", func(t *testing.T) {
+		app, core, answer, requests, text := begin(t, `{"error":{"code":"AGENT_RUNNING","message":"sleep runs in worker's shell, and its terminal does not answer. Nothing was removed.","programs":["sleep"],`+strings.Replace(agent, `"tmux"`, `"pty"`, 1)+`}}`)
+		runJobs(t, app, core)
+		answer(`{"error":{"code":"TERMINAL_CHANGED","message":"The terminal of worker changed: tail runs there now. Nothing was ended."}}`)
+		choose(t, app, text, "Delete and close the terminal")
+		runJobs(t, app, core)
+		if sent := requests(); !strings.Contains(sent, `"silent":true,"seen":["42 s2"]`) || strings.Contains(sent, `"identity.remove"`) {
+			t.Fatalf("requests %s", sent)
+		}
+		if screen := text(); !strings.Contains(screen, "tail runs there now") || !strings.Contains(screen, "tail may still run in its terminal") {
+			t.Fatalf("another program is another question:\n%s", screen)
+		}
+		answer(removed)
+		choose(t, app, text, "Delete and close the terminal")
+		runJobs(t, app, core)
+		sent := requests()
+		if end, remove := strings.Index(sent, `"silent":true,"seen":["43 s3"]`), strings.Index(sent, `"identity.remove"`); end < 0 || remove < end || !strings.Contains(sent, `"close":true`) ||
+			app.notice == nil || app.notice.text != "Deleted worker" {
+			t.Fatalf("requests %s, notice %+v", sent, app.notice)
 		}
 	})
 	t.Run("no answer: look again, for the same agent only", func(t *testing.T) {
@@ -178,7 +213,7 @@ func TestDeletingAMember(t *testing.T) {
 	t.Run("an older Core: the update by its command, then it works", func(t *testing.T) {
 		app, core, answer, requests, text := begin(t, `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}`)
 		runJobs(t, app, core)
-		if screen := text(); !strings.Contains(screen, "tmt is too old for this delete. Run: tmt upgrade --channel alpha") ||
+		if screen := text(); !strings.Contains(screen, "tmt is too old for this delete. Run: tmt upgrade") || strings.Contains(screen, "--channel") ||
 			strings.Contains(screen, "does not know whether") || requests() != "" {
 			t.Fatalf("older Core:\n%s", screen)
 		}
@@ -189,10 +224,10 @@ func TestDeletingAMember(t *testing.T) {
 			t.Fatalf("notice %+v", app.notice)
 		}
 	})
-	t.Run("a shell that cannot be read has no agent to stop", func(t *testing.T) {
+	t.Run("a terminal that cannot be read: nothing there can end", func(t *testing.T) {
 		app, core, answer, _, text := begin(t, `{"error":{"code":"PROCESS_ERROR","message":"What runs in worker's shell could not be read.","signalled":false,`+strings.Replace(agent, `"tmux"`, `"pty"`, 1)+`}}`)
 		runJobs(t, app, core)
-		if screen := text(); !strings.Contains(screen, "could not be read") || strings.Contains(screen, "Stop it now") || !strings.Contains(screen, "Delete and close the terminal") {
+		if screen := text(); !strings.Contains(screen, "could not be read") || strings.Contains(screen, "Stop it now") || strings.Contains(screen, "close the terminal") {
 			t.Fatalf("unread:\n%s", screen)
 		}
 		answer(removed)

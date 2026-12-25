@@ -24,11 +24,13 @@ type closeOutcome struct {
 	proven bool
 	// unknown: TMT could not say whether the agent stopped or the member is gone.
 	unknown bool
+	// terminal is the agent's built-in terminal, when Core can tell what runs there.
+	terminal *closeTerminal
 }
 
 // endsPrograms: the delete waits for a yes to the end of these programs.
 func (o *closeOutcome) endsPrograms() bool {
-	return o.err != nil && len(o.err.Programs) != 0 && o.err.Code != "AGENT_RUNNING"
+	return o.err != nil && len(o.err.Programs) != 0 && o.err.Seen != nil
 }
 
 // stillRuns is what a delete that stops nothing leaves behind.
@@ -142,7 +144,7 @@ func closeActions(draft *workspaceDraft, held bool) []closeAct {
 			return []closeAct{actEnd, actCancel}
 		case result.proven && !draft.close.now:
 			return []closeAct{actStopNow, actAnyway, actCancel}
-		case result.agent.host == "pty" && !draft.close.closed:
+		case result.terminal != nil && !draft.close.closed:
 			return []closeAct{actCloseTerminal, actAnyway, actCancel}
 		}
 		return []closeAct{actAnyway, actCancel}

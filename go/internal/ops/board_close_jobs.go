@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -32,6 +33,8 @@ type closeRequest struct {
 	seen any
 	// programs are what the refusal named behind a terminal that does not answer.
 	programs []string
+	// terminal is the terminal as the dialog showed it.
+	terminal *closeTerminal
 }
 
 // askedAgent is the agent that a person's delete is for. The first try finds it;
@@ -179,6 +182,7 @@ func (a *boardApp) closeMemberSubmit(act closeAct) {
 		if dialog.result.agent != nil { // What the dialog named.
 			request.asked = &askedAgent{agent: dialog.result.agent}
 		}
+		request.terminal = dialog.result.terminal
 		if act == actEnd {
 			request.seen = dialog.result.err.Seen
 		} else if dialog.result.err != nil {
@@ -204,6 +208,44 @@ func (a *boardApp) closeMemberSubmit(act closeAct) {
 	}))
 }
 
+// closeTerminal is a member's built-in terminal at a refusal.
+type closeTerminal struct {
+	// silent: its supervisor does not answer, so it cannot close by itself.
+	silent bool
+	// seen is what runs there, for the person's yes to its end.
+	seen any
+	// running names the programs.
+	running []string
+}
+
+// lookAtTerminal is nil when Core cannot tell what runs in the terminal. Then
+// nothing may end it.
+func lookAtTerminal(core *Core, identity string) *closeTerminal {
+	value, err := core.API("terminal.reset", Obj("identityId", identity, "check", true))
+	if err != nil || Path(value, "identityId") != identity {
+		return nil
+	}
+	silent, _ := Path(value, "silent").(bool)
+	terminal := &closeTerminal{silent: silent, seen: Path(value, "seen")}
+	running, _ := Arr(Path(value, "running"))
+	for _, program := range running {
+		if name, ok := program.(string); ok {
+			terminal.running = append(terminal.running, name)
+		}
+	}
+	if seen, _ := Arr(terminal.seen); silent && len(seen) == 0 {
+		return nil
+	}
+	return terminal
+}
+
+// endSilentTerminal ends the terminal that the person saw, and what ran there
+// then. Core refuses when something else runs there now.
+func endSilentTerminal(core *Core, request closeRequest) *SquadError {
+	_, err := core.APIWithin("terminal.reset", Obj("identityId", request.identity, "silent", true, "seen", request.terminal.seen), closeStopWithin)
+	return err
+}
+
 // closeStopWithin outlasts Core's whole stop: the quit, TERM and KILL with
 // their waits. An earlier end would cut Core off between two of them and leave
 // an agent that nobody stops.
@@ -219,11 +261,7 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 		if err.Code == "IDENTITY_CONFLICT" { // Another agent is another question.
 			return closeOutcome{kind: "changed"}
 		}
-		if request.act == actCloseTerminal && err.Code == "AGENT_RUNNING" && len(err.Programs) == 0 {
-			err.Programs = request.programs // The terminal did not close: they still run.
-		}
-		outcome := closeOutcome{kind: "refused", err: err, agent: readCloseAgent(err.Agent),
-			proven: err.Code == "PROCESS_ERROR" && agent != nil} // Nothing to stop when no agent ran.
+		outcome := closeOutcome{kind: "refused", err: err, agent: readCloseAgent(err.Agent), proven: err.Code == "PROCESS_ERROR"}
 		switch err.Code {
 		case "PROCESS_ERROR", "RUNTIME_CONFLICT", "RESUME_UNAVAILABLE", "RESUME_UNSUPPORTED", "AGENT_RUNNING", "MEMBER_STARTING", "HUMAN_REQUIRED", "SQUAD_CORE_TOO_OLD":
 		default:
@@ -231,6 +269,20 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 		}
 		if outcome.agent == nil && err.Code != "HUMAN_REQUIRED" && err.Code != "MEMBER_STARTING" {
 			outcome.agent = agent
+		}
+		if outcome.agent != nil && outcome.agent.host == "pty" {
+			// What cannot be read, no stop can end; see closeTerminal.
+			outcome.terminal = lookAtTerminal(core, request.identity)
+			if shown := err.Programs; len(shown) != 0 && outcome.terminal != nil && !slices.Equal(shown, outcome.terminal.running) {
+				outcome.terminal = nil // The dialog names other programs than would end.
+			}
+			outcome.proven = outcome.proven && outcome.terminal != nil
+		}
+		if request.act == actCloseTerminal && len(request.programs) != 0 && len(err.Programs) == 0 {
+			err.Programs = request.programs // The terminal did not close: they, or what came after them, still run.
+			if outcome.terminal != nil && len(outcome.terminal.running) != 0 {
+				err.Programs = outcome.terminal.running
+			}
 		}
 		return outcome
 	}
@@ -250,7 +302,7 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 		switch {
 		case err != nil && err.Code == "API_INPUT_INVALID":
 			// This Core does not know the look, so no try can work before an update.
-			outcome = refused(hintedError("SQUAD_CORE_TOO_OLD", "tmt is too old for this delete.", " ", "Run: tmt upgrade --channel alpha"), nil)
+			outcome = refused(hintedError("SQUAD_CORE_TOO_OLD", "tmt is too old for this delete.", " ", "Run: tmt upgrade"), nil)
 		case err != nil:
 			outcome = refused(err, nil)
 		case changed(value):
@@ -273,6 +325,13 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 		}
 		operation = "identity.remove"
 		input.Set("anyway", anyway)
+		if request.act == actCloseTerminal && request.terminal != nil && request.terminal.silent {
+			if err := endSilentTerminal(core, request); err != nil {
+				outcome := refused(err, agent)
+				outcome.unknown = false // The member is there, and each choice looks again.
+				return outcome
+			}
+		}
 	default:
 		input.Set("close", true)
 		input.Set("remove", true)
@@ -338,6 +397,9 @@ func (a *boardApp) finishedCloseMember(request closeRequest, outcome closeOutcom
 	}
 	if outcome.kind == "changed" || outcome.err != nil && outcome.err.Code == "MEMBER_STARTING" {
 		deletion.asked = &askedAgent{} // The next try is for the agent it finds then.
+	}
+	if outcome.err != nil && outcome.err.Code == "TERMINAL_CHANGED" {
+		deletion.dialog.closed = false // Something else runs there now: ask again.
 	}
 	deletion.dialog.result, deletion.seen = &outcome, a.memberSeen(request.identity)
 	switch {
