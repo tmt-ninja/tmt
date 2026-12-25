@@ -603,9 +603,6 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		failure := headlessUnsupported(string(target))
 		failure.Suggestion = "Give it a terminal with: " + flavor.Binary + " restart --host pty -- " + core.CommandWord(name)
 		return nil, failure
-	case (host == core.BuiltinHost || host == "" && view.place() == core.BuiltinHost) && target != core.DriverClaude && target != core.DriverCodex:
-		return nil, bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf(
-			"The built-in terminal can start only Claude and Codex. Nothing was stopped. For %s, use a tmux, Herdr or Rex pane.", target), 1)
 	}
 	if target != current {
 		if _, err := exec.LookPath(string(target)); err != nil {
