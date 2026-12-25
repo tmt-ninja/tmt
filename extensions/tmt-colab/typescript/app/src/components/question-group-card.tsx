@@ -416,12 +416,16 @@ export function QuestionGroupCard({
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      <CommentSendFailures
-        failures={undelivered}
-        binding={ask}
-        blocked={disabled}
-        settled={settleFailure}
-      />
+      {undelivered.length > 0 && (
+        <div className="question-undelivered">
+          <CommentSendFailures
+            failures={undelivered}
+            binding={ask}
+            blocked={disabled}
+            settled={settleFailure}
+          />
+        </div>
+      )}
     </div>
   );
   const physical = group.split ? rows.map((row) => [row]) : [rows];

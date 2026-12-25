@@ -754,7 +754,12 @@ for (const [width, theme] of [
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    const group = await mount(page, { count: 3, agents: ['Agent 1', 'Agent 2', 'Agent 1'] });
+    // The card of an HTML page takes the page's own light or dark.
+    const group = await mount(page, {
+      count: 3,
+      agents: ['Agent 1', 'Agent 2', 'Agent 1'],
+      darkPage: theme === 'dark',
+    });
     await answerThree(page, group);
     await run(page, 'pausePrepare');
     await group.getByRole('button', { name: /^Send 3 answers/ }).click();

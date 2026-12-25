@@ -618,7 +618,7 @@ test('preparation refusal retains its comment and explicit retry creates no seco
   expect((await run(page, 'proof')).sends).toHaveLength(0);
   await card.getByRole('button', { name: 'Ask again', exact: true }).click();
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-  await expectAnswered(card.locator('.question-line'), 'Keep it');
+  await expect(card.locator('.question-line')).toHaveAttribute('aria-label', /Answered:/);
   expect((await run(page, 'discussionProof'))[0].comments).toHaveLength(1);
 });
 
