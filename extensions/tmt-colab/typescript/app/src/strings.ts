@@ -814,6 +814,8 @@ export const text = {
     failed: 'Files were not added. A file could not be uploaded.',
     stale: 'Files were not added. The page changed while uploading; add them again.',
     save: 'Files were not added. The page could not be saved; add them again.',
+    source: 'Files were not added. The change in Source could not be saved; look there first.',
+    connection: 'Files were not added. The page is not connected; add them again when it is.',
   },
   messageAttachmentsLabel: 'Attached files',
   attachmentDownload: 'Download',

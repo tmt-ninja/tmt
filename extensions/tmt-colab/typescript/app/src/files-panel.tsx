@@ -21,6 +21,8 @@ import { AttachmentPreview } from './attachment-preview.js';
 
 /** The most files one page document holds (mirrors the native bound). */
 const PAGE_FILES = 128;
+/** How long one Add waits for a lost connection to come back, over all its files. */
+const ADD_RECONNECT_MS = 30_000;
 const DOCUMENT = { kind: 'document' } as const;
 const settled = () => Promise.resolve(true);
 type FileOverlay = {
@@ -341,6 +343,10 @@ function FilesUpload({
   useEffect(() => {
     owner.current = files;
   }, [files]);
+  const listed = useRef(descriptors);
+  useEffect(() => {
+    listed.current = descriptors;
+  }, [descriptors]);
   const [draft] = useState(
     () =>
       new AttachmentDraft(
@@ -351,8 +357,26 @@ function FilesUpload({
   useEffect(() => () => draft.dispose(), [draft]);
   const staged = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
   const [error, setError] = useState<string>();
+  /** The last Add ended without a connection, so the next one asks for its unconfirmed file first. */
+  const cutOff = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const restoreFocus = () => heading.current?.focus({ preventScroll: true });
+  /** Uploads and saves what is staged; what stopped it, or nothing when all of it is on the page. */
+  const addOnce = async () => {
+    const prepared = await draft.prepare();
+    if (!prepared.ok) return text.filesBlocked[prepared.why];
+    const stored = prepared.attach?.stored ?? [];
+    // The answer to a save can be lost with its connection.
+    const on = new Set(listed.current.map(({ attachmentId }) => attachmentId));
+    if (stored.every(({ original }) => on.has(original.descriptor.attachmentId))) return;
+    try {
+      await owner.current.add(stored);
+    } catch (failure) {
+      if (!(failure instanceof AttachmentStaleError)) return text.filesBlocked.save;
+      draft.stale(failure.attachmentIds);
+      return text.filesBlocked.stale;
+    }
+  };
   const add = async (trigger: HTMLButtonElement) => {
     if (adding || disabled) return;
     setError(undefined);
@@ -363,21 +387,32 @@ function FilesUpload({
     setAdding(true);
     try {
       // A save in flight lands first; if it fails, nothing is added and the chips stay staged.
-      if (!(await afterSave())) return;
-      const prepared = await draft.prepare();
-      if (!prepared.ok) {
-        setError(text.filesBlocked[prepared.why]);
+      if (!(await afterSave())) {
+        setError(text.filesBlocked.source);
         return;
       }
-      if (prepared.attach) await files.add(prepared.attach.stored);
+      // A connection lost on the way is no answer about a file: the same Add goes on over the next
+      // one (#8370). Whatever else fails is told at once.
+      const until = Date.now() + ADD_RECONNECT_MS;
+      for (;;) {
+        if (cutOff.current && !(await draft.reconnected(until))) {
+          setError(text.filesBlocked.connection);
+          return;
+        }
+        cutOff.current = false;
+        const line = owner.current.attachments.line?.();
+        const problem = await addOnce();
+        if (!problem) break;
+        const { attachments } = owner.current;
+        if (!attachments.line || (line && line === attachments.line())) {
+          setError(problem);
+          return;
+        }
+        cutOff.current = true;
+      }
       // Committing removes Add. Keep keyboard navigation in Files unless the user moved on.
       if (document.activeElement === trigger) restoreFocus();
       draft.committed();
-    } catch (failure) {
-      if (failure instanceof AttachmentStaleError) {
-        draft.stale(failure.attachmentIds);
-        setError(text.filesBlocked.stale);
-      } else setError(text.filesBlocked.save);
     } finally {
       setAdding(false);
     }

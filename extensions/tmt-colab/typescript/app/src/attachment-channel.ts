@@ -321,7 +321,9 @@ export function objectOutcome(
     case 'state':
       exactKeys(ok, ['result', 'state']);
       requireValue(
-        ['expired', 'discarded', 'unavailable', 'not-observed'].includes(ok.state as string),
+        ['expired', 'discarded', 'unavailable', 'unknown', 'notObserved'].includes(
+          ok.state as string,
+        ),
       );
       break;
     case 'read':
