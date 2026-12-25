@@ -442,9 +442,10 @@ IDs are never reused. A removed case leaves a gap.
   3. Wait ten seconds without another change.
   4. Repeat at 390 px.
 - **Expected:** The status word never turns into "Status unknown", and the row under the title does
-  not move. After step 3 the word is right without a reload.
+  not move. After step 3 the word is right without a reload. At 390 px the status has its row to
+  itself: no wide gap stands inside a row, and a long owner name stays on one line.
 - **Automated by:** `test/live.test.ts` for the status, `acceptance/block-locks.spec.ts` for the
-  movement (#9224).
+  movement (#9224), `e2e/page-hierarchy.spec.ts` for the rows on a phone (#9406).
 
 ### QA-079 Type while an agent changes the page
 
