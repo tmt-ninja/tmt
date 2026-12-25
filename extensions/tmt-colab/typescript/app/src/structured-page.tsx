@@ -93,7 +93,7 @@ import {
   tableColumns,
   TEXT_TYPES,
 } from './block-model.js';
-import { LATER, useLaterBlocks, type LaterBlocks } from './later-blocks.js';
+import { blockNode, LATER, useLaterBlocks, type LaterBlocks } from './later-blocks.js';
 import { PageMenu } from './page-menu.js';
 import { indentOf, listNumbers, type QuestionDraft, type QuestionEdit } from './block-ops.js';
 import { mockupStarts } from './mockup-start-queue.js';
@@ -615,7 +615,7 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  */
 export function StructuredPage(props: StructuredPageProps) {
   const root = useRef<HTMLDivElement>(null);
-  const later = useLaterBlocks(root, props.tree, props.pageId, !!props.anchorBlock);
+  const later = useLaterBlocks(root, props.tree, props.pageId, props.anchorBlock);
   const rootElement = useCallback(() => root.current, []);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
@@ -701,9 +701,7 @@ export function StructuredPage(props: StructuredPageProps) {
     if (!anchor || jumpedToAnchor.current) return;
     const block = props.tree.get(anchor);
     if (!block || block.deleted || block.type === 'row') return;
-    const target = root.current?.querySelector<HTMLElement>(
-      `[data-block-id="${CSS.escape(anchor)}"]`,
-    );
+    const target = blockNode(root.current, anchor);
     // During a same-tab navigation the anchor can arrive before the new page's blocks.
     if (!target) return;
     jumpedToAnchor.current = true;

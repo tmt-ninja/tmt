@@ -1,3 +1,4 @@
+import { completePage } from './later-blocks.js';
 import './block-lock-layer.css';
 import {
   useCallback,
@@ -407,6 +408,8 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
   const visited = useRef(0);
   const go = (blocks: readonly string[]) => {
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    // A smooth way there passes over blocks that have to stand by then.
+    completePage();
     for (const block of stage.current?.querySelectorAll<HTMLElement>('[data-block-id]') ?? [])
       if (blocks.includes(block.dataset.blockId!))
         return block.scrollIntoView({ block: 'center', behavior });

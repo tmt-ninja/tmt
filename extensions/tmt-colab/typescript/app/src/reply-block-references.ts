@@ -1,3 +1,4 @@
+import { blockNode } from './later-blocks.js';
 import { landOn } from './reading-place.js';
 import { createContext, useEffect, useState } from 'react';
 import type { BlockRecord } from './block-model.js';
@@ -433,9 +434,7 @@ export function projectReplyBlockReferences(
  * drawn earlier may cite a block that has since moved out of view or gone (#7056, #7026). */
 export function revealReplyBlock(scope: ReplyBlockScope, blockId: string) {
   if (!scope.blocks.has(blockId)) return;
-  const node = document.querySelector<HTMLElement>(
-    `.structured-page-stage [data-block-id="${CSS.escape(blockId)}"]`,
-  );
+  const node = blockNode(document.querySelector('.structured-page-stage'), blockId);
   if (!node || !node.getClientRects().length) return;
   node.scrollIntoView({ block: 'center', behavior: 'instant' });
   markBlockArrival(node);

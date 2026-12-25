@@ -23,6 +23,10 @@ interface Shown {
   order(): readonly string[];
   /** Draws what is still to come, at once. */
   complete(): void;
+  /** Draws the blocks around this one, at once. */
+  drawNear(id: string): void;
+  /** From a block's top to the next one's, measured or estimated. */
+  step(id: string): number;
   /** What an earlier visit measured, for the blocks this one has not drawn. */
   known?: BlockPlaces;
 }
@@ -31,13 +35,24 @@ let shown: Shown | undefined;
 /** Draws what is still to come, at once: before a search or a selection of everything. */
 export const completePage = () => shown?.complete();
 
-/** The drawn block of this ID under `root`. A block whose turn has not come is drawn first. */
+/** The block of this ID under `root`, for a jump to it. One whose turn has not come is drawn first,
+ * with the blocks around it, so that the jump lands on it and not on a room. */
 export function blockNode(root: ParentNode | null | undefined, id: string): HTMLElement | null {
   const find = () => root?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"]`);
   const node = find();
   if (node || !root) return node ?? null;
-  shown?.complete();
+  shown?.drawNear(id);
   return find() ?? null;
+}
+
+/** Where in the window a block of the page's own level will stand whose turn has not come. */
+export function laterTop(id: string): number | undefined {
+  const room = shown?.body()?.querySelector<HTMLElement>(`[data-run~="${CSS.escape(id)}"]`);
+  if (!room) return undefined;
+  const run = room.dataset.run!.split(' ');
+  return run
+    .slice(0, run.indexOf(id))
+    .reduce((top, before) => top + shown!.step(before), room.getBoundingClientRect().top);
 }
 
 const rows = (body: HTMLElement) =>
@@ -100,19 +115,31 @@ export function useLaterBlocks(
   root: RefObject<HTMLElement | null>,
   tree: BlockTree,
   pageId: string | undefined,
-  whole: boolean,
+  /** The block that the page's address names. */
+  addressed: string | undefined,
 ): LaterBlocks {
   const latest = useRef(tree);
   latest.current = tree;
   const order = useCallback(() => latest.current.children(PAGE_PARENT).map(({ id }) => id), []);
   const known = useRef<BlockPlaces>(undefined);
-  const step = (id: string) =>
-    known.current?.sizes.get(id)?.[0] ?? guess(latest.current.get(id)?.text ?? '');
+  const step = useCallback(
+    (id: string) => known.current?.sizes.get(id)?.[0] ?? guess(latest.current.get(id)?.text ?? ''),
+    [],
+  );
+  /** The block of the page's own level that holds this one. */
+  const topLevel = useCallback((id: string) => {
+    let block = latest.current.get(id);
+    while (block && block.parent !== PAGE_PARENT) block = latest.current.get(block.parent);
+    return block?.id;
+  }, []);
   const [later, setLater] = useState<ReadonlySet<string>>(() => {
-    if (whole || !pageId) return new Set();
+    if (!pageId) return new Set();
     const ids = order();
     const places = (known.current = leftPages.back(pageId)?.blocks);
-    const anchor = places && anchorNow(places, (id) => ids.includes(id));
+    const start = addressed && topLevel(addressed);
+    const anchor = start
+      ? { id: start, top: 0 }
+      : places && anchorNow(places, (id) => ids.includes(id));
     const near = nearBlocks(
       ids,
       step,
@@ -134,14 +161,22 @@ export function useLaterBlocks(
     const page: Shown = {
       body,
       order,
+      step,
       complete: () => waits.current.size && flushSync(() => setLater(new Set())),
+      drawNear: (id) => {
+        const ids = order();
+        const at = ids.indexOf(topLevel(id) ?? '');
+        if (at < 0 || !waits.current.has(ids[at]!)) return;
+        const near = nearBlocks(ids, step, at, innerHeight / 2, innerHeight);
+        flushSync(() => setLater((all) => new Set([...all].filter((id) => !near.has(id)))));
+      },
       known: known.current,
     };
     shown = page;
     return () => {
       if (shown === page) shown = undefined;
     };
-  }, [body, order, pageId]);
+  }, [body, order, pageId, step, topLevel]);
 
   const near = useCallback(() => {
     // What the window reaches now, and as much again on both sides, before the next frame.

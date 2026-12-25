@@ -1,3 +1,4 @@
+import { blockNode, laterTop } from './later-blocks.js';
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
 import { createPortal } from 'react-dom';
 import { previewTransport } from './local-pages.js';
@@ -3214,15 +3215,17 @@ function OpenPage({
     [frameOutline, host, renderer],
   );
   const locateStructuredHeading = useCallback((id: string) => {
-    const node = structuredStage.current?.querySelector<HTMLElement>(
+    const drawn = structuredStage.current?.querySelector<HTMLElement>(
       `[data-block-id="${CSS.escape(id)}"]`,
     );
-    if (!node) return undefined;
+    const later = drawn ? undefined : laterTop(id);
+    if (!drawn && later === undefined) return undefined;
     return {
-      top: () => node.getBoundingClientRect().top,
+      top: () => (drawn ? drawn.getBoundingClientRect().top : (laterTop(id) ?? later!)),
       scrollTo: (keyboard: boolean) => {
-        node.scrollIntoView({ block: 'start', behavior: 'instant' });
-        if (keyboard) node.focus({ preventScroll: true });
+        const node = blockNode(structuredStage.current, id);
+        node?.scrollIntoView({ block: 'start', behavior: 'instant' });
+        if (keyboard) node?.focus({ preventScroll: true });
       },
       // A block that changes its height changes the stage's; anything else above the stage changes
       // the page's.
@@ -4975,9 +4978,10 @@ function OpenPage({
                   if (item.kind === 'reading') readingLayer.jump(item.id, true);
                   else if (item.kind === 'answer') {
                     if (item.blockId) {
-                      const target = structuredStage.current?.querySelector<HTMLElement>(
-                        `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
-                      );
+                      const target = blockNode(
+                        structuredStage.current,
+                        item.blockId,
+                      )?.querySelector<HTMLElement>('.tmt-block-question');
                       if (focusNeedsYouTarget(target ?? undefined)) return;
                     } else if (questionLayer.open(item.targetId ?? item.id)) return;
                     setMetadataDialog('questions');
@@ -5652,11 +5656,9 @@ function OpenPage({
                                       thread?.anchor &&
                                       locateBlockAnchor(structuredBlocks, thread.anchor);
                                     if (block)
-                                      structuredStage.current
-                                        ?.querySelector<HTMLElement>(
-                                          `[data-block-id="${CSS.escape(block)}"]`,
-                                        )
-                                        ?.scrollIntoView({ block: 'start' });
+                                      blockNode(structuredStage.current, block)?.scrollIntoView({
+                                        block: 'start',
+                                      });
                                     else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
                                   }}
                                   presentations={view.threadPresentations}

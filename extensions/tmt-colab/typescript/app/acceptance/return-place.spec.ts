@@ -4,9 +4,11 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
-import { freePort } from './harness/ask.js';
+import { backToComments, discussionThread, openCard } from '../test/comments-region.js';
+import { annotationInput, freePort } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import type { AcceptanceWorld } from './harness/world.js';
 
 test.afterEach(disposeActiveWorlds);
 
@@ -21,6 +23,67 @@ interface Frame {
   top: number | undefined;
 }
 
+/** Two open tabs of blocks, Plan and Notes; Plan shows. */
+async function twoTabs(world: AcceptanceWorld, width: number, height: number) {
+  const door = await startDoor(world, await freePort());
+  const owner = await pairBrowser(world, 'owner', { talk: true });
+  const { TMT_AGENT: _, ...person } = world.env();
+  const colab = async (...args: string[]) =>
+    JSON.parse(
+      (await promisify(execFile)(world.binaries.colab, [...args, '--json'], { env: person }))
+        .stdout,
+    );
+  const batch = async (id: string, ops: object[]) => {
+    const file = join(world.root, `${randomUUID()}.json`);
+    writeFileSync(file, JSON.stringify(ops));
+    await colab('block', 'batch', id, '--file', file);
+  };
+  /** Paragraphs, with a heading, to-dos, a list and code among them. */
+  const kind = (n: number) => {
+    if (n % 20 === 0) return { type: 'heading', props: { level: 2 }, text: `Part ${n}` };
+    if (n % 20 === 5 || n % 20 === 6) return { type: 'todo', text: `Task ${n}` };
+    if (n % 20 === 11 || n % 20 === 12)
+      return { type: 'list', props: { style: 'bullet', indent: 0 }, text: `Item ${n}` };
+    if (n % 20 === 15) return { type: 'code', text: `const n = ${n};\nreturn n;\n` };
+    return { type: 'paragraph', text: `Block ${n}. ${WORDS.slice(0, 40 + ((n * 37) % 230))}` };
+  };
+  const make = async (title: string) => {
+    const ids = Array.from({ length: SIZE }, () => randomUUID());
+    const page = await colab('page', 'create', '--title', title, '--no-open', '--structured');
+    for (let from = 0; from < SIZE; from += 100)
+      await batch(
+        page.pageId,
+        ids.slice(from, from + 100).map((id, n) => ({ op: 'insert', id, ...kind(from + n) })),
+      );
+    return { id: page.pageId as string, path: page.path as string, title, ids };
+  };
+  const plan = await make('Plan');
+  const notes = await make('Notes');
+
+  const page = await owner.context.newPage();
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width, height });
+  const url = new URL(plan.path, door.origin);
+  url.searchParams.set('tabs', `-,${notes.id}`);
+  await page.goto(url.href);
+  const blocks = page.locator('.structured-page-stage [data-block-id]');
+  const press = async ({ id, title }: { id: string; title: string }) => {
+    const tab = page.locator(`[data-document-tab="${id}"]`);
+    if (await tab.isVisible()) return tab.click();
+    await page.getByRole('button', { name: '2 tabs', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: '2 tabs' })
+      .getByRole('button', { name: title, exact: true })
+      .click();
+  };
+  const whole = async (last: string, count: number) => {
+    await expect(page.locator(`[data-block-id="${last}"]`)).toBeAttached();
+    await expect(blocks).toHaveCount(count);
+  };
+  await whole(plan.ids.at(-1)!, SIZE);
+  return { owner, page, colab, batch, press, whole, plan, notes, url };
+}
+
 /** #9038: a tab goes back to the block that was in the window, also when the page changed above it
  * while another tab showed. No frame shows it anywhere else, from the first to the whole page. */
 for (const { width, height } of [
@@ -30,62 +93,7 @@ for (const { width, height } of [
   test(`a return holds on to the block in the window while its page changed, ${width}px wide`, async () => {
     test.setTimeout(180_000);
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
-      const owner = await pairBrowser(world, 'owner', { talk: true });
-      const { TMT_AGENT: _, ...person } = world.env();
-      const colab = async (...args: string[]) =>
-        JSON.parse(
-          (await promisify(execFile)(world.binaries.colab, [...args, '--json'], { env: person }))
-            .stdout,
-        );
-      const batch = async (id: string, ops: object[]) => {
-        const file = join(world.root, `${randomUUID()}.json`);
-        writeFileSync(file, JSON.stringify(ops));
-        await colab('block', 'batch', id, '--file', file);
-      };
-      /** Paragraphs, with a heading, to-dos, a list and code among them. */
-      const kind = (n: number) => {
-        if (n % 20 === 0) return { type: 'heading', props: { level: 2 }, text: `Part ${n}` };
-        if (n % 20 === 5 || n % 20 === 6) return { type: 'todo', text: `Task ${n}` };
-        if (n % 20 === 11 || n % 20 === 12)
-          return { type: 'list', props: { style: 'bullet', indent: 0 }, text: `Item ${n}` };
-        if (n % 20 === 15) return { type: 'code', text: `const n = ${n};\nreturn n;\n` };
-        return { type: 'paragraph', text: `Block ${n}. ${WORDS.slice(0, 40 + ((n * 37) % 230))}` };
-      };
-      const make = async (title: string) => {
-        const ids = Array.from({ length: SIZE }, () => randomUUID());
-        const page = await colab('page', 'create', '--title', title, '--no-open', '--structured');
-        for (let from = 0; from < SIZE; from += 100)
-          await batch(
-            page.pageId,
-            ids.slice(from, from + 100).map((id, n) => ({ op: 'insert', id, ...kind(from + n) })),
-          );
-        return { id: page.pageId as string, path: page.path as string, title, ids };
-      };
-      const plan = await make('Plan');
-      const notes = await make('Notes');
-
-      const page = await owner.context.newPage();
-      page.setDefaultTimeout(20_000);
-      await page.setViewportSize({ width, height });
-      const url = new URL(plan.path, door.origin);
-      url.searchParams.set('tabs', `-,${notes.id}`);
-      await page.goto(url.href);
-      const blocks = page.locator('.structured-page-stage [data-block-id]');
-      const press = async ({ id, title }: { id: string; title: string }) => {
-        const tab = page.locator(`[data-document-tab="${id}"]`);
-        if (await tab.isVisible()) return tab.click();
-        await page.getByRole('button', { name: '2 tabs', exact: true }).click();
-        await page
-          .getByRole('dialog', { name: '2 tabs' })
-          .getByRole('button', { name: title, exact: true })
-          .click();
-      };
-      const whole = async (last: string, count: number) => {
-        await expect(page.locator(`[data-block-id="${last}"]`)).toBeAttached();
-        await expect(blocks).toHaveCount(count);
-      };
-      await whole(plan.ids.at(-1)!, SIZE);
+      const { page, colab, batch, press, whole, plan, notes } = await twoTabs(world, width, height);
 
       let count = SIZE;
       const added = (n: number, after: string) => {
@@ -168,3 +176,80 @@ for (const { width, height } of [
         });
     });
   });
+
+/** #9038: whoever goes to a far block while the page is still being drawn gets there, and stays. */
+test('a jump right after the page comes ends where it ends on the whole page', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const { owner, page, press, whole, plan, notes, url } = await twoTabs(world, 1440, 900);
+    const FAR = 170;
+    const HEADING = 180;
+    const block = (n: number) => page.locator(`[data-block-id="${plan.ids[n]}"]`);
+    // The outline stays open beside the page, and a comment on a far block is open in the panel.
+    await page.locator('.page-outline-strip').hover();
+    await page.getByRole('button', { name: 'Pin outline', exact: true }).click();
+    await block(FAR).hover();
+    await block(FAR).getByRole('button', { name: 'Comment on block', exact: true }).click();
+    const compose = page.getByRole('dialog', { name: 'Annotate selection' });
+    await (await annotationInput(compose)).fill('About the far block');
+    await compose.getByRole('button', { name: /^(Send|Comment)$/ }).click();
+    await expect(discussionThread(page)).toContainText('About the far block');
+    await backToComments(page).click();
+    await openCard(page, 'About the far block');
+    const heading = page
+      .getByRole('navigation', { name: 'Page outline' })
+      .getByRole('button', { name: `Part ${HEADING}`, exact: false });
+    const quote = page.getByRole('button', { name: /^Show in the page: / });
+    const cdp = await owner.context.newCDPSession(page);
+    const top = (n: number) =>
+      page.evaluate(
+        (id) => document.querySelector(`[data-block-id="${id}"]`)!.getBoundingClientRect().top,
+        plan.ids[n]!,
+      );
+    for (const [what, control, target] of [
+      ['the outline', heading, HEADING],
+      ['a comment', quote, FAR],
+    ] as const)
+      await test.step(what, async () => {
+        const toTop = () => page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+        await toTop();
+        const at = (await control.boundingBox())!;
+        const click = () => page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+        await click();
+        await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(1000);
+        const settled = await top(target);
+        await toTop();
+        await press(notes);
+        await whole(notes.ids.at(-1)!, SIZE);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        await page.evaluate(() =>
+          addEventListener(
+            'click',
+            () => Object.assign(window, { waiting: !!document.querySelector('.tmt-block-later') }),
+            { capture: true },
+          ),
+        );
+        await press(plan);
+        await expect(block(0)).toBeAttached();
+        await click();
+        expect(await page.evaluate(() => (window as { waiting?: boolean }).waiting)).toBe(true);
+        await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(1000);
+        expect(Math.abs((await top(target)) - settled), 'where it lands').toBeLessThanOrEqual(1);
+        await whole(plan.ids.at(-1)!, SIZE);
+        expect(Math.abs((await top(target)) - settled), 'where it stays').toBeLessThanOrEqual(1);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      });
+    await test.step('an address that names a block', async () => {
+      const other = await owner.context.newPage();
+      await other.setViewportSize({ width: 1440, height: 900 });
+      await other.goto(`${url.href}#block-${plan.ids[FAR]}`);
+      const far = other.locator(`[data-block-id="${plan.ids[FAR]}"]`);
+      await expect(far).toBeInViewport();
+      const landed = (await far.boundingBox())!.y;
+      await expect(other.locator('.structured-page-stage [data-block-id]')).toHaveCount(SIZE);
+      expect(Math.abs((await far.boundingBox())!.y - landed)).toBeLessThanOrEqual(1);
+      expect(landed).toBeGreaterThan(0);
+      expect(landed).toBeLessThan(300);
+    });
+  });
+});
