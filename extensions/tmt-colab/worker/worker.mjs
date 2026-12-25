@@ -235,7 +235,6 @@ export class Page {
     const db = new Bridge(this.ctx.storage);
     const guest = ['mcp', 'check', 'download', 'upload'].includes(r.op);
     const ws = r.op === 'check' && req.headers.get('Upgrade') === 'websocket';
-    if (guest && !db.live()) return refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
     if (ws) {
       if (
         req.headers.get('Origin') !== 'https://' + this.env.HOST ||
@@ -244,6 +243,7 @@ export class Page {
         return refuse(403, 'INVALID');
       return sockets(this, r.id);
     }
+    if (guest && !db.live()) return refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
     let key = recovery.has(r.op) ? 'recovery' : 'owner';
     if (guest) {
       const check = authenticate(db, r.id, bearer(req), r.op === 'mcp');

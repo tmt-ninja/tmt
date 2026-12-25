@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -164,6 +165,24 @@ try {
   assert.equal(await check(200, guest + '/files/' + file, 'GET', access(secret)), data.toString());
   assert.deepEqual((await check(200, path, 'GET', admin)).files, page.files);
   assert.equal((await check(200, '/owner/pages', 'GET', admin)).pages[0].page, id);
+  const empty = randomUUID();
+  for (const target of [id, empty]) {
+    const socket = new WebSocket(
+      server.base.replace('http:', 'ws:') + '/api/guest/' + target,
+      'colab-guest-v1'
+    );
+    const options = { signal: AbortSignal.timeout(5000) };
+    await once(socket, 'open', options);
+    assert.equal(socket.protocol, 'colab-guest-v1');
+    const closed = once(socket, 'close', options);
+    socket.send(JSON.stringify({ type: 'open', person: randomUUID(), secret: key() }));
+    const [event] = await closed;
+    assert.deepEqual([event.code, event.reason], [1008, '']);
+  }
+  assert.deepEqual(
+    await check(200, '/owner/pages/' + empty, 'GET', { ...admin, 'X-Trial-Schema': '1' }),
+    { tables: [], balance: null, alarm: null }
+  );
   await check(401, guest, 'GET', access(agent));
   const rpc = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
   const call = () =>

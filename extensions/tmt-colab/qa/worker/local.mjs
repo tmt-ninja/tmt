@@ -62,6 +62,10 @@ export class Page extends LivePage {
  for(let i=0;i<700;i++)admit("first");
  return Response.json([counts.count,admit("second")]);
  }
+ if(req.headers.has("X-Trial-Schema")){
+ const storage=this.ctx.storage;
+ return Response.json({tables:storage.sql.exec("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE '_cf_%'").toArray(),balance:storage.kv.get("balance")??null,alarm:await storage.getAlarm()});
+ }
  const room=req.headers.get("X-Trial-Room");
  if(room){
  const sql=this.ctx.storage.sql;
