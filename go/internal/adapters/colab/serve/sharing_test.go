@@ -25,7 +25,7 @@ import (
 type fakeShare struct {
 	sync.Mutex
 	pages map[string]object
-	open  map[string][]string
+	open  map[string][]object
 	files map[string][]byte // of every page, by ID
 	asked []string
 	fail  func(method, path string) int
@@ -53,11 +53,7 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "pages":
 		pages := []object{}
 		for id := range h.pages {
-			open := []object{}
-			for _, a := range h.open[id] {
-				open = append(open, object{"id": a})
-			}
-			pages = append(pages, object{"page": id, "addresses": open})
+			pages = append(pages, object{"page": id, "addresses": append([]object{}, h.open[id]...)})
 		}
 		answer(object{"version": 1, "pages": pages})
 	case what == "POST pages" && len(parts) == 2:
@@ -67,17 +63,17 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(part).Decode(&given)
 		h.pages[parts[1]] = given
 		for _, a := range given["addresses"].([]any) {
-			h.open[parts[1]] = append(h.open[parts[1]], a.(object)["id"].(string))
+			h.open[parts[1]] = append(h.open[parts[1]], a.(object))
 		}
 		w.WriteHeader(204)
 	case what == "POST pages":
 		var a object
 		_ = json.NewDecoder(r.Body).Decode(&a)
-		h.open[parts[1]] = append(h.open[parts[1]], a["id"].(string))
+		h.open[parts[1]] = append(h.open[parts[1]], a)
 		w.WriteHeader(204)
 	case what == "DELETE addresses":
 		for id := range h.open {
-			h.open[id] = slices.DeleteFunc(h.open[id], func(a string) bool { return a == parts[1] })
+			h.open[id] = slices.DeleteFunc(h.open[id], func(a object) bool { return a["id"] == parts[1] })
 		}
 		w.WriteHeader(204)
 	case h.pages[parts[1]] == nil && r.Method == "DELETE":
@@ -120,7 +116,7 @@ func sharingFixture(t *testing.T) (*fixture, *fakeShare) {
 // sharesWith gives a Colab a workspace whose service is a fake one.
 func sharesWith(t *testing.T, f *fixture) *fakeShare {
 	t.Helper()
-	h := &fakeShare{pages: map[string]object{}, open: map[string][]string{}}
+	h := &fakeShare{pages: map[string]object{}, open: map[string][]object{}}
 	service := httptest.NewServer(h)
 	t.Cleanup(service.Close)
 	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
@@ -466,5 +462,54 @@ func TestEveryCommentOfASharedPageComesHome(t *testing.T) {
 		if strings.Count(said, want) != 1 {
 			t.Errorf("%q in %q", want, said)
 		}
+	}
+}
+
+// The service can hold addresses open that are not known here, as after a start
+// from a backup. The list shows them, and each can be ended by itself.
+func TestTheListOfASharedPageShowsEveryOpenAddress(t *testing.T) {
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	f.guestAction(t, 101, "share.address", object{"right": "view", "client": "mcp", "name": "Reader"}, 200)
+	list, err := shares.Read(f.root)
+	must(t, err)
+	p := list.Pages[0]
+	first, added := p.Addresses[0].ID, p.Addresses[1].ID
+	h.Lock()
+	before := slices.Clone(h.open[p.Remote])
+	h.open[id(70)] = []object{{"id": id(71), "edit": true, "kind": "browser", "name": ""}} // of another page
+	h.Unlock()
+	f.guestAction(t, 102, "share.end", object{"address": added}, 200)
+	h.Lock()
+	h.open[p.Remote] = before
+	h.pages[id(70)] = object{}
+	h.Unlock()
+	shown := func(answer object) []any {
+		return answer["share"].(object)["shared"].(object)["addresses"].([]any)
+	}
+	ended := object{"id": added, "right": "view", "client": "mcp", "name": "Reader"}
+	if got := shown(f.guestAction(t, 103, "share.read", object{}, 200)); len(got) != 2 || got[0].(object)["id"] != first || !maps.Equal(got[1].(object), ended) {
+		t.Fatal(got)
+	}
+	f.guestAction(t, 104, "share.copy", object{"address": added}, 404) // only its hash is kept
+	h.Lock()
+	h.fail = func(string, string) int { return 503 }
+	h.Unlock()
+	if got := f.guestAction(t, 108, "share.read", object{}, 200)["share"].(object)["shared"].(object); got["reachable"] != false {
+		t.Fatal(got) // what is known here is not the whole list
+	}
+	f.guestAction(t, 109, "share.end", object{"address": added}, 409)
+	h.Lock()
+	h.fail = nil
+	h.Unlock()
+	f.guestAction(t, 105, "share.end", object{"address": id(71)}, 404)
+	if got := shown(f.guestAction(t, 106, "share.end", object{"address": added}, 200)); len(got) != 1 || got[0].(object)["id"] != first {
+		t.Fatal(got)
+	}
+	f.guestAction(t, 107, "share.end", object{"address": added}, 404)
+	h.Lock()
+	defer h.Unlock()
+	if len(h.open[p.Remote]) != 1 || len(h.open[id(70)]) != 1 {
+		t.Fatal(h.open)
 	}
 }

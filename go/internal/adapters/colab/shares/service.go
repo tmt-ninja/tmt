@@ -120,10 +120,8 @@ func (w Workspace) Reach(ctx context.Context) error {
 }
 
 type listed struct {
-	Page      string `json:"page"`
-	Addresses []struct {
-		ID string `json:"id"`
-	} `json:"addresses"`
+	Page      string    `json:"page"`
+	Addresses []Address `json:"addresses"` // without their secrets
 }
 
 func (w Workspace) list(ctx context.Context) ([]listed, error) {
@@ -147,21 +145,23 @@ func (w Workspace) Has(ctx context.Context, p Page) (bool, error) {
 	return slices.ContainsFunc(pages, func(x listed) bool { return x.Page == p.Remote }), err
 }
 
-// Addresses lists the addresses of a page that are open now.
-func (w Workspace) Addresses(ctx context.Context, p Page) ([]string, error) {
+// Addresses lists the addresses of a page that are open now: first those known
+// here, then any other, as after the service started from a backup. Of these
+// nobody has the secret, as the service keeps its hash only.
+func (w Workspace) Addresses(ctx context.Context, p Page) ([]Address, error) {
 	pages, err := w.list(ctx)
 	if err != nil {
 		return nil, err
 	}
-	open := []string{}
-	for _, x := range pages {
-		if x.Page == p.Remote {
-			for _, a := range x.Addresses {
-				open = append(open, a.ID)
-			}
-		}
+	var open []Address
+	if i := slices.IndexFunc(pages, func(x listed) bool { return x.Page == p.Remote }); i >= 0 {
+		open = pages[i].Addresses
 	}
-	return open, nil
+	has := func(list []Address) func(Address) bool {
+		return func(a Address) bool { return slices.ContainsFunc(list, func(b Address) bool { return a.ID == b.ID }) }
+	}
+	known := slices.DeleteFunc(slices.Clone(p.Addresses), func(a Address) bool { return !has(open)(a) })
+	return append(known, slices.DeleteFunc(open, has(p.Addresses))...), nil
 }
 
 func given(a Address) map[string]any {

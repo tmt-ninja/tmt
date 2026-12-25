@@ -17,7 +17,7 @@ export const shareText = {
   sharedIn: (workspace: string) =>
     `Shared in ${workspace}. Whoever has a link can open the shared page, so give it only to people you trust.`,
   unreachable: (workspace: string) =>
-    `${workspace} does not answer. Links cannot be opened, made or ended until it runs again. If it is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.`,
+    `${workspace} does not answer, so more links may be open than are shown here. Links cannot be opened, made or ended until it runs again. If it is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.`,
   closed: (workspace: string) =>
     `No link is open. The shared page is still in ${workspace}. Stop sharing to take it home, or make a new link.`,
   links: 'Links',

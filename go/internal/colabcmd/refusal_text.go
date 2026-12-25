@@ -63,7 +63,7 @@ var refusals = map[string]string{
 	"COLAB_READ_RANGE":                   "The page does not have these lines. Read it whole with tmt colab page read PAGE.",
 	"COLAB_READ_TOO_LARGE":               "This part of the page is too long to print. Ask for fewer lines with --lines FIRST:LAST, or write the page to a file with --out FILE.",
 	"COLAB_SHARED":                       "This page is shared, so it was not changed here: its text is on the share service now. Change it there. tmt colab share stop PAGE ends the sharing and brings the text back into this page.",
-	"COLAB_SHARE_ADDRESS_UNKNOWN":        "The page has no such address, so nothing was changed. tmt colab share ls PAGE lists its addresses.",
+	"COLAB_SHARE_ADDRESS_UNKNOWN":        "The page has no such address, or its secret is not known here any more, so nothing was changed. tmt colab share ls PAGE lists the open addresses; tmt colab share address PAGE makes a new one.",
 	"COLAB_SHARE_BLOCKS_ONLY":            "Only a page of blocks that is not archived can be shared. Nothing was shared.",
 	"COLAB_SHARE_EXISTS":                 "The page is shared already, so nothing was changed. tmt colab share ls PAGE shows where, and tmt colab share address PAGE makes another address.",
 	"COLAB_SHARE_FILE_MISSING":           "A file that the page shows is not here, so nothing was shared. Add the file again or delete its block, then share the page.",

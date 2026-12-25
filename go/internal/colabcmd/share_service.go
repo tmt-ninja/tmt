@@ -24,7 +24,7 @@ const (
 
 Runs a Colab share service in this terminal, on this machine only. DIR holds all it has: the pages, the addresses, the files and the keys. One service uses a folder at a time.
 
-Back it up with tmt colab backup FOLDER --service DIR, also while it runs. A service that starts from a backup has the addresses as they were then: one that you ended later is open again. End it again, or start with a new folder.`
+Back it up with tmt colab backup FOLDER --service DIR, also while it runs. A service that starts from a backup has the addresses as they were then: one that you ended later is open again. tmt colab share ls PAGE lists it, and tmt colab share end PAGE ADDRESS ends it again.`
 )
 
 func init() { shareService = runShareService }

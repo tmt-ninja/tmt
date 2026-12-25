@@ -464,7 +464,7 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			case busy:
 				state = "  (being shared or brought back now; look again in a moment)"
 			case !s.Reachable:
-				state = "  (the service does not answer)"
+				state = "  (the service does not answer; it may hold more addresses open than are shown here)"
 			case len(s.Addresses) == 0:
 				state = "  (nobody can open it; tmt colab share stop " + id + " brings the text back)"
 			}
