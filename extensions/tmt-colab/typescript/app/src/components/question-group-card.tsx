@@ -416,12 +416,16 @@ export function QuestionGroupCard({
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      <CommentSendFailures
-        failures={undelivered}
-        binding={ask}
-        blocked={disabled}
-        settled={settleFailure}
-      />
+      {undelivered.length > 0 && (
+        <div className="question-undelivered">
+          <CommentSendFailures
+            failures={undelivered}
+            binding={ask}
+            blocked={disabled}
+            settled={settleFailure}
+          />
+        </div>
+      )}
     </div>
   );
   const physical = group.split ? rows.map((row) => [row]) : [rows];
@@ -497,6 +501,7 @@ export function QuestionGroupCard({
                           answer={answered}
                           pending={row.echo !== undefined}
                           unsent={row.unsent}
+                          undelivered={row.undelivered}
                           expanded={open}
                           panelId={panelId}
                           onToggle={() => onToggle(row.question.id)}

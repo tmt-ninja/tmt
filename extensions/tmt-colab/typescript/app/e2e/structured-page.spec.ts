@@ -1,3 +1,4 @@
+import { destination } from '../test/ask-fixtures.js';
 import { fixturePage } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
@@ -6518,6 +6519,143 @@ for (const [width, theme] of [
     ]);
     expect(await recorded()).toEqual([answer('圖片'), answer('問題')]);
   });
+
+const answeredQuestion = '7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`a stored answer that its agent was never told of says so, and is sent once on request (#9353) ${width} ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(fixturePage);
+    // Another tab of this browser still sends the answer.
+    await page.evaluate((id) => {
+      const held = new Promise<void>((resolve) => Object.assign(window, { otherTabEnds: resolve }));
+      void navigator.locks.request(
+        `colab-answer-send:device-1:${id}`,
+        { mode: 'shared' },
+        () => held,
+      );
+    }, answeredQuestion);
+    // What the page that closed noted on this device before its Send.
+    await page.evaluate(
+      async ([id, body, machine]) => {
+        const path = '/src/storage.ts';
+        await (
+          await import(path)
+        ).record(`answer-ask:device-1:${'1'.repeat(32)}:${id}`, {
+          body,
+          agents: [
+            {
+              machine,
+              agent: '50000000-0000-4000-8000-000000000003',
+              agentName: 'tmt-gui-lead',
+            },
+          ],
+        });
+      },
+      [
+        answeredQuestion,
+        'Answer to “先做哪個區塊？”: 圖片\nPage: 區塊編輯器\n@tmt-gui-lead',
+        destination().machine,
+      ],
+    );
+    await page.clock.install();
+    await page.evaluate(async () => {
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('spec', {
+        failAsks: 0,
+        questionAnswered: '圖片',
+        answeredTo: 'tmt-gui-lead',
+      });
+    });
+    const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+    const failure = question.getByTestId('recipient-failure');
+    await expect(question.locator('.tmt-block-question-answered')).toContainText('Not sent yet');
+    await page.clock.runFor(10_000);
+    await expect(failure).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as { otherTabEnds(): void }).otherTabEnds());
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(500);
+        return failure.count();
+      })
+      .toBe(1);
+    await expect(failure).toContainText('tmt-gui-lead · Not delivered');
+    const line = question.locator('.tmt-block-question-answered');
+    await expect(line).toContainText('Not delivered: 圖片');
+    await expect(line).not.toContainText('✓');
+    // Nothing goes by itself.
+    expect(await page.evaluate(() => window.asked)).toEqual([]);
+    await question.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    await question.screenshot({
+      path: capturePath(`9353-block-not-delivered-${width}-${theme}.png`),
+    });
+    await failure.getByRole('button', { name: 'Ask again', exact: true }).click();
+    await expect(failure).toHaveCount(0);
+    await expect(line).toContainText('✓');
+    expect(await page.evaluate(() => window.asked)).toEqual([
+      {
+        agent: 'tmt-gui-lead',
+        comment: 'Answer to “先做哪個區塊？”: 圖片\nPage: 區塊編輯器\n@tmt-gui-lead',
+      },
+    ]);
+    expect(await page.evaluate(() => window.answers())).toHaveLength(1);
+  });
+
+test('an answer from before stays answered, though no record of its Ask is there (#9353)', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.clock.install();
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      failAsks: 0,
+      questionAnswered: '圖片',
+      answeredTo: 'tmt-gui-lead',
+    });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  const line = question.locator('.tmt-block-question-answered');
+  await expect(line).toContainText('✓');
+  for (let step = 0; step < 20; step++) {
+    await page.clock.runFor(500);
+    await expect(line).toHaveText(/^✓[^:]*圖片$/);
+  }
+  await expect(question.getByTestId('recipient-failure')).toHaveCount(0);
+});
+
+test('an answer is not called answered, and leaving asks first, until its agent was asked (#9353)', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { failAsks: 0, holdAsks: true });
+  });
+  const leaveWarns = () =>
+    page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  const status = question.locator('.tmt-block-question-eyebrow');
+  await question.getByLabel('圖片', { exact: true }).check();
+  expect(await leaveWarns()).toBe(false);
+  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await expect(status).toContainText('Not sent yet');
+  expect(await leaveWarns()).toBe(true);
+  await page.evaluate(() => window.releaseAsks());
+  await expect(status).toContainText('✓ Answered');
+  expect(await leaveWarns()).toBe(false);
+  expect(await page.evaluate(() => window.asked)).toHaveLength(1);
+  await expect(question.getByTestId('recipient-failure')).toHaveCount(0);
+});
 
 for (const [width, theme] of [
   [1440, 'light'],

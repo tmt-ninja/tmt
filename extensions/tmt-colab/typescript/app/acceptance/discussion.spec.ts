@@ -1726,6 +1726,78 @@ test('an answer the serve never took is not called answered, and a reload keeps 
   });
 });
 
+test('an answer stored before its agent was asked says so after a reload, and one press tells the agent (#9353)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('waiting-agent');
+    const reader = await pairBrowser(world, 'reload-asked', { talk: true });
+    // The answer's comment is stored; the record of its Ask, which goes before it, never is.
+    let armed = false;
+    let stored = false;
+    let held = 0;
+    await reader.context.routeWebSocket(/\/sync/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        const type = (JSON.parse(String(message)) as { type: string }).type;
+        if (armed && stored && type === 'append') {
+          held++;
+          return;
+        }
+        if (armed && type === 'append') stored = true;
+        server.send(message);
+      });
+      server.onMessage((message) => ws.send(message));
+    });
+    const question = '10000000-0000-4000-8000-000000000101';
+    const created = createPage(
+      world,
+      'Told late',
+      `<h1>Told late</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+      agent.pane,
+      [{ id: question }],
+    );
+    const page = await openPage(door, reader, created);
+    const group = page.locator('[data-question-group]');
+    const line = group.locator('.question-line').first();
+    const answers = () =>
+      JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])).threads;
+    const told = () =>
+      agent
+        .received()
+        .filter(({ message }) => String(message).includes('Answer to “Keep the heading?”'));
+    await group.getByLabel('Yes', { exact: true }).check();
+    armed = true;
+    await group.getByRole('button', { name: /^Send answer/ }).click();
+    await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(line).toHaveAttribute('data-state', 'sending');
+    expect(answers()).toHaveLength(1);
+    // The browser asks before the page goes; the person leaves all the same.
+    const asked: string[] = [];
+    page.once('dialog', (dialog) => {
+      asked.push(dialog.type());
+      void dialog.accept();
+    });
+    armed = false;
+    await page.reload();
+    expect(asked).toEqual(['beforeunload']);
+    const notice = group.getByTestId('recipient-failure');
+    await expect(notice).toContainText(`${agent.name} · ${text.askNotDelivered}`, {
+      timeout: 20_000,
+    });
+    await expect(line).toHaveAttribute('data-state', 'undelivered');
+    expect(told()).toHaveLength(0);
+    await notice.getByRole('button', { name: text.askAgain, exact: true }).click();
+    await expect.poll(() => told().length, { timeout: 20_000 }).toBe(1);
+    await expect(line).toHaveAttribute('data-state', 'answered');
+    await expect(notice).toHaveCount(0);
+    await page.reload();
+    await expect(line).toHaveAttribute('data-state', 'answered', { timeout: 20_000 });
+    await expect(notice).toHaveCount(0);
+    expect(told()).toHaveLength(1);
+    expect(answers()).toHaveLength(1);
+  });
+});
+
 test('a lost receipt does not publish another Chat copy after reload', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());

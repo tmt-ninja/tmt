@@ -2303,6 +2303,9 @@ p.question-history,
   margin-top: var(--tmt-ui-space-xs);
   padding-inline: var(--tmt-ui-space-m);
 }
+.question-group-footer .question-undelivered > [role='status'] {
+  padding-inline: 0;
+}
 .question-undelivered .notice-line {
   margin: 0;
   overflow-wrap: anywhere;
