@@ -128,7 +128,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			return answer == "y" || answer == "yes", err
 		}
 		c.hidden = func(question string) (string, error) {
-			if _, err := io.WriteString(stderr, question); err != nil {
+			if err := process.WriteQuestion(stdin, stderr, question); err != nil {
 				return "", err
 			}
 			raw, err := term.ReadPassword(int(stdin.(*os.File).Fd()))
