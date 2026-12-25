@@ -73,7 +73,8 @@ build is known, `--fault` lets the fake agent make a mistake that the case has t
   first that the directory is not the host's.
 
 QA-112, QA-192 and the `comes-back` variants of QA-109 run the public installer, so their scripts refuse
-every computer except a hosted runner. Start them with the workflow `qa-first-start.yml`.
+every computer except a hosted runner. Start them with the workflow `qa-first-start.yml`. The agy cells of
+QA-199 refuse in the same way, because agy needs `tmt setup agy`, which writes settings of a provider.
 
 Cases for a fresh cloud machine, where a real agent has only the words of a new user, are in
 [cloud/](cloud/README.md). `qa.py` never runs them.

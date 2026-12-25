@@ -1,6 +1,7 @@
 # QA-112 (#8858): a new user installs the newest public release as the website says, sets TMT up and
 # reaches a first agent. QA-109 (#8905): there, a clock that dies or hangs comes back by itself. QA-192 (#9215):
-# an exact version brings the extensions that were released with it, read from the release tags. The cases
+# an exact version brings the extensions that were released with it, read from the release tags. QA-116
+# live and away, QA-185 usage and the agy cells of QA-199 run `tmt setup`. The cases
 # change the account they run in, so their scripts refuse every computer except a hosted runner. Started by
 # hand; the result gates nothing.
 name: QA first start
@@ -23,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        case: [first-start, comes-back, comes-back-after-a-hang, exact, down]
+        case: [first-start, comes-back, comes-back-after-a-hang, exact, down, live, away, usage, agy-tmux, agy-built-in]
     env:
       GOFLAGS: -trimpath
     steps:
@@ -57,6 +58,9 @@ jobs:
           case "$CASE" in
             first-start) script=first_start.py ;;
             exact|down) script=exact_version.py ;;
+            live|away) script=talk_status.py ;;
+            usage) script=board_activity.py ;;
+            agy-*) script=hosts_providers.py ;;
             *) script=jobs.py ;;
           esac
           mkdir -p "$RUNNER_TEMP/qa"
