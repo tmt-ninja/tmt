@@ -2,7 +2,7 @@ import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { MarkdownText } from '../src/components/markdown-text.js';
-import { useBlockReferenceText } from '../src/components/reply-text.js';
+import { citationReader, useBlockReferenceText } from '../src/components/reply-text.js';
 import origins from '../../../../../contracts/colab-origins-v1.json';
 import { colabLink } from '../src/page-link-request.js';
 import { projectPageResources } from '../src/page-resources.js';
@@ -14,6 +14,7 @@ import {
   pageReference,
   projectReplyBlockReferences,
   remoteReference,
+  ReplyBlockSource,
   ReplyPageReferenceContext,
   type ReplyPageScope,
 } from '../src/reply-block-references.js';
@@ -503,4 +504,47 @@ it('names a page token from the owner page list, and marks an unlisted one unava
   });
   // Before the list is read, an unlisted token is still the text its author wrote.
   expect(pageReference(`colab://page/${listed(6)}`, pageScope)).toBeUndefined();
+});
+
+it('reads a message again only when a block that it cites reads otherwise (#9413)', () => {
+  vi.stubGlobal('location', { origin: 'https://colab.example' });
+  const readOtherTopics = () => {};
+  const scope = (first: string, second: string, deleted = false) => ({
+    pageId,
+    readOtherTopics,
+    blocks: new Map([
+      [id(1), { ...block(1, 'heading', first), deleted }],
+      [id(2), block(2, 'paragraph', second)],
+    ]),
+  });
+  const source = new ReplyBlockSource(scope('Plan', 'Before'));
+  const read = citationReader(`See ${token(1)} there.`, false, source);
+  const before = read();
+  expect(before.projected?.references).toMatchObject([{ label: 'Plan', state: 'live' }]);
+  // Another block changes: nothing to draw.
+  source.set(scope('Plan', 'After'));
+  expect(read()).toBe(before);
+  source.set(scope('New plan', 'After'));
+  const renamed = read();
+  expect(renamed).not.toBe(before);
+  expect(renamed.projected?.references).toMatchObject([{ label: 'New plan', state: 'live' }]);
+  expect(JSON.stringify(renamed.projected?.body)).toContain('See New plan there.');
+  source.set(scope('New plan', 'After', true));
+  expect(read().projected?.references).toMatchObject([{ state: 'deleted' }]);
+  // No block page any more.
+  source.set(undefined);
+  expect(read().projected).toBeUndefined();
+});
+
+it('tells its readers of a new scope until they leave (#9413)', () => {
+  const source = new ReplyBlockSource();
+  const told = vi.fn();
+  const leave = source.subscribe(told);
+  const scope = { pageId, blocks: new Map() };
+  source.set(scope);
+  source.set(scope);
+  expect(told).toHaveBeenCalledTimes(1);
+  leave();
+  source.set(undefined);
+  expect(told).toHaveBeenCalledTimes(1);
 });
