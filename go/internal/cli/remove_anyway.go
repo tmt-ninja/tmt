@@ -273,9 +273,6 @@ func (b bindingCLI) agentRuns(ctx context.Context, binding core.Binding) bool {
 // refuses as ever. When the stop fails, the person can still delete anyway;
 // agent is what then may go on.
 func (b bindingCLI) askToStop(ctx context.Context, identity core.Identity, binding core.Binding) (after *core.Binding, stopped bool, agent *api.IdentityAgent, refusal *output.Failure) {
-	if b.ask == nil || b.stop == nil {
-		return &binding, false, nil, nil
-	}
 	turn := ""
 	if view, err := readRestartView(ctx, b.store, identity.ID); err == nil && view != nil && view.working() {
 		turn = " It is in the middle of a turn."

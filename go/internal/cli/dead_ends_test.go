@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -84,6 +85,17 @@ func TestUnbindOutsideMembersSaysSo(t *testing.T) {
 	app.store = store
 	failure, ok := app.runUnbind(t.Context(), root).(*output.Failure)
 	if !ok || failure.Message != "This terminal belongs to no member. Nothing was unbound." || failure.Code != "PANE_NOT_FOUND" {
+		t.Fatalf("%+v", failure)
+	}
+}
+
+func TestAnotherHostSaysWhereToRunIt(t *testing.T) {
+	root, _ := bindingCommandWorld(t)
+	outside := runCallerHosts{outside: func() bool { return true }}
+	_, failure := prepareAgentRun(t.Context(), root, invocation{operands: []string{"Worker", "claude"}, options: map[string]string{"host": "tmux"}},
+		outside, providerconfig.Config{})
+	if failure == nil || failure.Message != "This terminal is not in tmux. Nothing was started." ||
+		failure.Suggestion != "Run the same command in a tmux pane, or leave out --host." {
 		t.Fatalf("%+v", failure)
 	}
 }

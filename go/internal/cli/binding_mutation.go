@@ -1718,7 +1718,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		}
 		return failure
 	}
-	if binding != nil && b.agentRuns(ctx, *binding) {
+	if binding != nil && b.ask != nil && b.stop != nil && b.agentRuns(ctx, *binding) {
 		var stopped bool
 		var refusal *output.Failure
 		if binding, stopped, agent, refusal = b.askToStop(ctx, identity, *binding); refusal != nil {
