@@ -678,7 +678,8 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		})
 		for _, options := range [][]string{nil, {"--new"}, {"--driver", "codex"}, {"--when-idle"}} {
 			answer := w.run(5, append(append([]string{"restart", "--json"}, options...), "--", "worker")...)
-			if !strings.Contains(answer, "worker is paused in pane "+pane+" (tmux)") || !strings.Contains(answer, "Nothing was stopped. Type fg there, then restart it.") {
+			if !strings.Contains(answer, "worker is paused in pane "+pane+" (tmux)") || !strings.Contains(answer, "Nothing was stopped. Type fg there, then restart it.") ||
+				!strings.Contains(answer, `"suggestion":"Go there with: `) {
 				t.Fatalf("restart %v: %s", options, answer)
 			}
 		}

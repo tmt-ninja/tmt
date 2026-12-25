@@ -508,9 +508,11 @@ func restartInShell(ctx context.Context, view restartView, lookup func(string) (
 	if !(runtime.Observer{Process: process.Runner{}}).SuspendedInShell(ctx, agent) {
 		return nil
 	}
-	return restartRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
-		"%s is paused in pane %s (%s), and only its shell can let it go on. Nothing was stopped. Type fg there, then restart it. Go there with: %s",
-		view.identity.Name, binding.PaneID, binding.Server.Host, newBindingCLI(nil, lookup).reachCommand(view.identity.Name, *binding)))
+	failure := restartRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+		"%s is paused in pane %s (%s), and only its shell can let it go on. Nothing was stopped. Type fg there, then restart it.",
+		view.identity.Name, binding.PaneID, binding.Server.Host))
+	failure.Suggestion = "Go there with: " + newBindingCLI(nil, lookup).reachCommand(view.identity.Name, *binding)
+	return failure
 }
 
 func (app application) prepareRestart(ctx context.Context, root home.Root, view restartView, inv invocation) (*core.MemberOperation, *output.Failure) {
