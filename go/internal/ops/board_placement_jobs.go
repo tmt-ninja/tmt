@@ -236,20 +236,45 @@ func (a *boardApp) observedMemberOrder(room *string, order MemberOrder) bool {
 	if snapshot == nil || !completeForPlacement(&snapshot.Roster, room) {
 		return false
 	}
-	members := placementMembers(&snapshot.Roster, room)
-	if len(members) != len(order) {
-		return false
+	return order.sameMembers(placementMembers(&snapshot.Roster, room))
+}
+
+// Keep the lift on the original identity. A changed list needs a new drop
+// after the person has seen the draft against the current members.
+func (a *boardApp) refreshLift(m *boardMoving, destinationGone bool) {
+	snapshot := a.snapshot()
+	if snapshot != nil && snapshot.Roster.Observation == ObservationComplete && m.source != nil && a.rosterSquad(*m.source) == nil {
+		a.moving = nil
+		a.say(m.name + " is no longer in this group.")
+		return
 	}
-	admitted := map[string]bool{}
-	for _, member := range members {
-		admitted[member] = true
+	current, ok := a.admittedMemberOrder(m.source)
+	if !ok {
+		a.refreshWanted = true
+		a.say("Checking squad membership…")
+		return
 	}
-	for _, entry := range order {
-		if !admitted[entry.member] {
-			return false
+	if current.index(m.member) < 0 {
+		a.moving = nil
+		a.say(m.name + " is no longer in this group.")
+		return
+	}
+	if destinationGone {
+		if m.target != nil && a.rosterSquad(*m.target) != nil {
+			a.refreshWanted = true
+			a.say("Checking squad membership…")
+			return
 		}
+		m.target = m.source
+		if m.order != nil {
+			m.order = &movingOrder{source: current, initial: current, draft: slices.Clone(current)}
+		}
+		a.say("That squad is gone. Choose a destination.")
+		return
 	}
-	return true
+	m.order.source, m.order.initial = current, current
+	m.order.draft = m.order.draft.admitted(placementMembers(&snapshot.Roster, m.source))
+	a.say("The list changed. Check the new position.")
 }
 
 // movingKey: a lifted row takes the arrows, Enter and Esc.
@@ -311,14 +336,15 @@ func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 			a.applyMove()
 			return true
 		}
-		a.moving = nil
 		if samePlacementGroup(m.order.initial, m.order.draft, true, true) {
+			a.moving = nil
 			return true
 		}
 		if !a.observedMemberOrder(m.source, m.order.source) {
-			a.say("The member list changed. Lift the agent again.")
+			a.refreshLift(m, false)
 			return true
 		}
+		a.moving = nil
 		next := a.workspace.Placements.placing(m.source, m.order.draft)
 		var reveal *OpsTarget
 		if parent := m.order.draft.parent(m.member); parent != nil {
@@ -333,21 +359,19 @@ func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 // applyMove is moving.rs apply_move: a membership operation to the target group.
 func (a *boardApp) applyMove() {
 	m := a.moving
-	rows := a.rows()
-	name := m.targetName(rows)
 	if sameRoom(m.source, m.target) {
+		name := m.targetName(a.rows())
 		a.moving = nil
 		a.say(m.name + " stays in " + name + ".")
 		return
 	}
 	if m.order != nil {
 		inTargets := false
-		for _, target := range movingTargets(rows) {
+		for _, target := range movingTargets(a.rows()) {
 			inTargets = inTargets || sameRoom(target, m.target)
 		}
 		if !inTargets {
-			a.moving = nil
-			a.say("Not moved: " + name + " is no longer in the list. Lift the agent again.")
+			a.refreshLift(m, true)
 			return
 		}
 		// Others joined or left: the move goes on, only its exact place is gone.
@@ -355,12 +379,11 @@ func (a *boardApp) applyMove() {
 			m.order = nil
 		}
 	}
-	a.reviewMembership(m, name)
+	a.reviewMembership(m)
 }
 
-// Freeze both room revisions, just as the workspace form does. Order changes
-// inside a group never come here. A cross-group drop only changes one link.
-func (a *boardApp) reviewMembership(m *boardMoving, name string) {
+// Review the two rooms and links that will remain after a cross-group drop.
+func (a *boardApp) reviewMembership(m *boardMoving) {
 	member := m.member
 	who := singleLine(m.name)
 	var source, destination *roomTarget
@@ -371,20 +394,30 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 		destination = a.workspaceRoom(*m.target)
 	}
 	if m.source != nil && (source == nil || !slices.Contains(a.rosterSquad(*m.source).Members, member)) || m.target != nil && destination == nil {
-		a.say("Membership changed. Refresh and lift the agent again.")
-		a.moving = nil
+		a.refreshLift(m, true)
 		return
 	}
-	var stays []string
-	for _, sq := range a.snapshot().Roster.Squads {
-		if (source == nil || sq.RoomID != source.id) && slices.Contains(sq.Members, member) {
-			stays = append(stays, singleLine(sq.Name))
+	name := "Common pool"
+	if destination != nil {
+		name = singleLine(destination.name)
+	}
+	// Only this member's links affect the review, not every room revision.
+	type linkState struct{ id, name string }
+	links := func(app *boardApp) []linkState {
+		var linked []linkState
+		for _, sq := range app.snapshot().Roster.Squads {
+			if (source == nil || sq.RoomID != source.id) && slices.Contains(sq.Members, member) {
+				linked = append(linked, linkState{sq.RoomID, sq.Name})
+			}
 		}
+		return linked
+	}
+	reviewed := links(a)
+	var stays []string
+	for _, sq := range reviewed {
+		stays = append(stays, singleLine(sq.name))
 	}
 	valid := func(app *boardApp) bool {
-		if app.moving != m || m.applying || m.awaitingRoster || app.workspace.Selected == nil || *app.workspace.Selected != memberTarget(m.source, member) {
-			return false
-		}
 		for _, r := range []*roomTarget{source, destination} {
 			if r != nil {
 				if current := app.workspaceRoom(r.id); current == nil || current.name != r.name {
@@ -392,13 +425,27 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 				}
 			}
 		}
-		return true
+		if source != nil && !slices.Contains(app.rosterSquad(source.id).Members, member) {
+			return false
+		}
+		return slices.Equal(reviewed, links(app))
 	}
 	run := func(op *workspaceOperation) func(*boardApp) {
 		return func(app *boardApp) {
-			if !valid(app) {
+			if app.moving != m || m.applying || m.awaitingRoster {
+				return
+			}
+			if app.workspace.Selected == nil || *app.workspace.Selected != memberTarget(m.source, member) {
 				app.moving = nil
-				app.say("The selection or squad changed. Review the move again.")
+				app.say("Selection changed. Nothing moved.")
+				return
+			}
+			if !valid(app) {
+				app.applyMove()
+				if c := app.confirm; c != nil {
+					c.lines = append([]string{"Squads changed. Check the move."}, c.lines...)
+					c.state.Focus.Index = len(c.dialog().Buttons) - 1
+				}
 				return
 			}
 			m.alsoJoin = op.kind == "assign" && op.source != nil && !op.moveMember
@@ -451,12 +498,13 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 func (a *boardApp) commitMembership(m *boardMoving, op *workspaceOperation) {
 	m.applying = true
 	a.submit("Applying workspace operation…", func(core *Core) func(a *boardApp) {
-		config, err := LoadConfig(core)
-		var outcome Outcome
-		if err == nil {
-			outcome, err = applyWorkspace(core, config, op, nil)
+		outcome, err := applyBoardMembership(core, op, nil)
+		return func(a *boardApp) {
+			if a.moving != m {
+				return
+			}
+			a.finishedMembershipMove(outcome, err)
 		}
-		return func(a *boardApp) { a.finishedMembershipMove(outcome, err) }
 	})
 }
 
@@ -465,6 +513,11 @@ func (a *boardApp) commitMembership(m *boardMoving, op *workspaceOperation) {
 func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 	m := a.moving
 	if m == nil || !m.applying {
+		return
+	}
+	if err == nil && outcome.Complete && Path(outcome.Document, "alreadyMember") != nil {
+		a.moving = nil
+		a.say(a.appliedText(outcome.Document))
 		return
 	}
 	if m.order != nil && err == nil && outcome.Complete {
@@ -477,6 +530,11 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 		return
 	}
 	a.moving = nil
+	if checked := observedMembershipText(outcome.Document, err); checked != "" {
+		a.refreshWanted = true
+		a.say(m.name + " · " + checked)
+		return
+	}
 	if err == nil && outcome.Complete && !m.alsoJoin {
 		a.forgetPlace(m.source, m.member)
 	}
@@ -490,8 +548,7 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 	switch {
 	case err != nil:
 		lead := "Unknown"
-		switch err.Code {
-		case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_ALREADY_MEMBER", "SQUAD_NOT_MEMBER", "NAME_NOT_FOUND", "IDENTITY_NAME_CONFLICT", "ORCH_NOT_PERMITTED", "SQUAD_LEADS_PREVIEW_CHANGED":
+		if membershipNotApplied(err.Code) {
 			lead = "Not applied"
 		}
 		a.say(lead + ": " + err.Message)

@@ -924,18 +924,18 @@ func (app application) paneInMode(ctx context.Context, target delivery.PasteTarg
 	return err == nil && scrolled
 }
 
-// hostTalkRefusal carries native talk_command.rs wording for a request that
-// stays queued because nothing reached the member.
+// hostTalkRefusal keeps the inspection attached to a queued request.
 func hostTalkRefusal(report *talkReport, identity core.Identity, binding core.Binding, code string) *output.Failure {
 	name := string(identity.Name)
 	var failure *output.Failure
 	retry := "Retry after it continues; the request stays queued. "
 	switch code {
 	case "MEMBER_PAUSED":
-		failure = report.failure(code, name+" is paused (stopped with Ctrl-Z); nothing was sent. Continue it with terminal.resume or from its terminal.", 1)
+		failure = report.failure(code, name+" is paused. The request is queued.", 1)
+		retry = pausedStep + " "
 	case "MEMBER_ENDED":
-		failure = report.failure(code, name+"'s agent has ended; nothing was sent. Start it again with terminal.relaunch or from the board.", 1)
-		retry = "Retry after it runs again; the request stays queued. "
+		failure = report.failure(code, name+"'s agent has ended. The request is queued.", 1)
+		retry = endedStep + " "
 	case "DELIVERY_AWAITING_APPROVAL":
 		failure = report.failure(code, name+" is waiting on its user; nothing was sent.", 1)
 	case "RECIPIENT_NOT_AGENT":

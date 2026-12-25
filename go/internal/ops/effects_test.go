@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // Ports of effects.rs tests.
@@ -67,6 +69,76 @@ func TestAClipboardProgramGetsTheTextOnStdinWithoutAShell(t *testing.T) {
 	}
 	if _, err := copyText("x", []string{"/bin/sh", "-c", "exit 3"}, ""); err == nil || err.Error() != "Copy failed: exit 3 (sh)" {
 		t.Fatal(err)
+	}
+}
+
+func TestCopyWhenTmuxCannotForward(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, setting, tool, display, want string
+	}{
+		{"old", "3.1c", "on", "pbcopy", "", "pbcopy"},
+		{"disabled", "3.4", "off", "wl-copy", "WAYLAND_DISPLAY", "wl-copy"},
+		{"x11", "3.4", "off", "xclip", "DISPLAY", "xclip -selection clipboard -i"},
+		{"headless", "3.4", "off", "xsel", "", "load-buffer -"},
+		{"failed", "3.4", "off", "pbcopy", "", "load-buffer -"},
+		{"forwarding", "3.4", "external", "pbcopy", "", "load-buffer -w -"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Only the stand-ins below are on PATH. No server is started.
+			dir := t.TempDir()
+			socket := filepath.Join(dir, "copy.sock")
+			if socket == tmuxtest.HostDefaultSocket() {
+				t.Fatal("refusing the host socket")
+			}
+			t.Setenv("PATH", dir)
+			t.Setenv("DISPLAY", "")
+			t.Setenv("WAYLAND_DISPLAY", "")
+			if tc.display != "" {
+				t.Setenv(tc.display, "fixture")
+			}
+			t.Setenv("COPY_DIR", dir)
+			stub := func(name, script string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nset -eu\n"+script), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			record := `echo "$*" >> "$COPY_DIR/routes"
+/bin/cat > "$COPY_DIR/$1.text"`
+			stub("tmux", `test "$1" = -S && test "$2" = "$COPY_DIR/copy.sock" || exit 9
+shift 2
+case "$1" in
+-V) echo "tmux `+tc.version+`" ;;
+show) echo "`+tc.setting+`" ;;
+list-clients) echo attached ;;
+load-buffer) `+record+` ;;
+*) exit 9 ;;
+esac`)
+			if tc.name == "failed" {
+				stub(tc.tool, "exit 1")
+			} else {
+				stub(tc.tool, "set -- "+tc.tool+" \"$@\"\n"+record)
+			}
+			const value = "two lines\n$HOME 'literal' ☺"
+			got, err := copyText(value, nil, socket)
+			want := CopiedClipboard
+			if tc.want == "load-buffer -" {
+				want = CopiedTmuxBuffer
+			}
+			if err != nil || got != want {
+				t.Fatalf("copy returned %v, %v", got, err)
+			}
+			files := map[string]string{"routes": tc.want + "\n", "load-buffer.text": value}
+			if !strings.HasPrefix(tc.want, "load-buffer") {
+				files["routes"] = "load-buffer -\n" + files["routes"]
+				files[tc.tool+".text"] = value
+			}
+			for file, expected := range files {
+				if data, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(data) != expected {
+					t.Fatalf("%s = %q, %v", file, data, err)
+				}
+			}
+		})
 	}
 }
 

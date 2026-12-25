@@ -66,14 +66,11 @@ func assignMember(core *Core, source, destination *Squad, name string, move bool
 	if err != nil {
 		return Outcome{}, err
 	}
-	if !move {
-		return AddMembers(core, destination, layout, []string{member.id})
+	if !move || source != nil && source.RoomID == destination.RoomID {
+		return joinWorkspace(core, destination, member.id, layout, move)
 	}
 	if source == nil {
 		return Outcome{}, newError("SQUAD_NOT_MEMBER", "Not moved: this agent is in no squad. Add it to one instead.")
-	}
-	if source.RoomID == destination.RoomID {
-		return Outcome{}, newError("SQUAD_ASSIGN_INVALID", "Not moved: it is in this squad already. Choose another squad.")
 	}
 	if err := currentRoom(core, source); err != nil {
 		return Outcome{}, err
@@ -128,6 +125,23 @@ func assignMember(core *Core, source, destination *Squad, name string, move bool
 	return Outcome{document, removed.Complete}, nil
 }
 
+// A same-room move can confirm an existing link, never recreate a lost one.
+func joinWorkspace(core *Core, squad *Squad, id string, layout Layout, sameRoomMove bool) (Outcome, *SquadError) {
+	roster, _, err := squad.RosterSnapshot(core, false)
+	if err != nil {
+		return Outcome{}, err
+	}
+	for _, joined := range roster {
+		if joined.ID == id {
+			return Outcome{Obj("alreadyMember", joined.Name, "squad", squad.Name), true}, nil
+		}
+	}
+	if sameRoomMove {
+		return Outcome{}, newError("SQUAD_NOT_MEMBER", "Not moved: the agent left the squad in the meantime. Look again.")
+	}
+	return AddMembers(core, squad, layout, []string{id})
+}
+
 // applyWorkspace is membership/workspace.rs apply for a reviewed operation.
 func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publication *LeadsPreview) (Outcome, *SquadError) {
 	member := ""
@@ -143,20 +157,11 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 		if err != nil {
 			return Outcome{}, err
 		}
-		roster, _, err := squad.RosterSnapshot(core, false)
-		if err != nil {
-			return Outcome{}, err
-		}
-		for _, joined := range roster {
-			if joined.ID == member {
-				return Outcome{}, newError("SQUAD_ALREADY_MEMBER", joined.Name+" is already in "+squad.Name+". Nothing was changed.")
-			}
-		}
 		layout, err := config.Layout(squad.Name)
 		if err != nil {
 			return Outcome{}, err
 		}
-		return AddMembers(core, squad, layout, []string{member})
+		return joinWorkspace(core, squad, member, layout, false)
 	case "lead":
 		squad, err := op.room.current(core)
 		if err != nil {
@@ -262,7 +267,7 @@ func createSquad(core *Core, config *Config, name string, leader *string, member
 		}
 		if reviewed != nil {
 			if err := plan.sameAs(reviewed); err != nil {
-				return Outcome{}, err
+				return done(Obj("coreLeads", plan.preview.document)), nil
 			}
 		}
 		reviewed = plan.preview

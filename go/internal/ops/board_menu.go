@@ -278,13 +278,27 @@ func (a *boardApp) renderMenu(buffer *tui.Buffer, body tui.Rect) {
 		if menu.title == "Terminal keys" || dropdown {
 			screen = buffer.Area
 		}
-		area := menuArea(screen, *menu.anchor, uint16(len(menu.entries)+4))
-		if dropdown && area != nil {
+		height := uint16(min(len(menu.entries)+4, 0xffff))
+		area := menuArea(screen, *menu.anchor, height)
+		if area == nil {
+			// Keep the anchor for Esc from a full view and for a later resize.
+			// Use the whole screen when neither side has room for the menu.
+			screen = buffer.Area
+			if screen.Height < 6 || screen.Width < 8 {
+				a.menu = nil
+				a.say("Enlarge the terminal to see the actions.")
+				return
+			}
+			width := min(screen.Width, 48)
+			if dropdown {
+				width = min(width, 26)
+			}
+			height = min(height, screen.Height)
+			center := tui.NewRect(screen.X+(screen.Width-width)/2, screen.Y+(screen.Height-height)/2, width, height)
+			area = &center
+		} else if dropdown {
 			area.Width = min(area.Width, 26)
 			area.X = min(menu.anchor.X, screen.Right()-area.Width)
-		}
-		if area == nil {
-			return
 		}
 		body = *area
 	}

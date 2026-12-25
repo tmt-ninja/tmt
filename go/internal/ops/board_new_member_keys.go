@@ -153,7 +153,15 @@ func (a *boardApp) newMemberKey(key tui.KeyEvent) {
 		a.newMemberClose()
 		return
 	}
-	if c.stage == memberStageLaunching || c.stage == memberStageSaving {
+	if c.stage == memberStageLaunching || c.stage == memberStageSaving || c.stage == memberStageJoining {
+		return
+	}
+	// While templates load, the name field still takes typing and Enter.
+	if c.loaded == nil && (c.stage == memberStageHosts || c.stage == memberStageForm && c.notice != nil) {
+		if c.notice != nil && key.Code.Kind == tui.KeyEnter {
+			c.notice = nil
+			a.loadMemberForm()
+		}
 		return
 	}
 	if c.stage == memberStageForm && c.list == nil && dialogTab(key) {
@@ -239,6 +247,9 @@ func (a *boardApp) newMemberKey(key tui.KeyEvent) {
 		template := c.stage == memberStageTemplate
 		buttons := c.templateControls()
 		switch code := key.Code.Kind; {
+		case c.stage == memberStageResult && c.join != nil && (dialogTab(key) || code == tui.KeyLeft || code == tui.KeyRight):
+			c.focus = 1 - c.focus
+			return
 		case template && dialogTab(key):
 			c.focus = nextStop(c.focus, 1+len(buttons), backTab(key))
 		case code == tui.KeyDown && template && c.focus == 0 && func() bool {
@@ -310,6 +321,10 @@ func (a *boardApp) newMemberActivate(control memberControl) {
 		return
 	}
 	switch c.stage {
+	case memberStageResult:
+		if c.join != nil && c.hits.apply != nil {
+			a.retryMemberJoin(c)
+		}
 	case memberStageForm:
 		if c.list != nil {
 			c.choose(c.list.row)

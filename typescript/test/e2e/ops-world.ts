@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect } from 'vite-plus/test';
 import { resolveCliExecutables } from '../support/cli-executable.mjs';
 import { expectJsonResult } from './cli-assertions.js';
-import { seedCompletedOpsKeySetup } from '../support/ops-state.js';
+import { installBoardClipboard, seedCompletedOpsKeySetup } from '../support/ops-state.js';
 import { type E2EFixture } from './harness.js';
 
 /** One shell word, single-quoted, for commands typed into a private-world pane. */
@@ -16,6 +16,7 @@ export function installSquad(fixture: E2EFixture): void {
   if (!fs.existsSync(squad)) throw new Error(`Build tmt-ops first: ${squad}`);
   fs.symlinkSync(squad, path.join(fixture.wrapperDir, 'tmt-ops'));
   fs.symlinkSync(cli, path.join(fixture.wrapperDir, 'tmt'));
+  installBoardClipboard(fixture.wrapperDir);
   // Board view hints are cached by HOME/XDG roots, independently of TMT_HOME.
   const home = path.join(fixture.root, 'ops-ui-home');
   fs.mkdirSync(home);

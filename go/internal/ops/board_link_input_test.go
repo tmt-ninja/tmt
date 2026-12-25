@@ -7,6 +7,77 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+func TestShortReaderCentersActionsAndKeepsTarget(t *testing.T) {
+	for _, title := range []string{"Link", "File", "Command", "worker"} {
+		t.Run(title, func(t *testing.T) {
+			a := sceneBoard(t, boardLooks()[0].look)
+			a.opener = []string{"oracle-open", "{url}"}
+			a.references.agents = map[string]inventoryAgent{sceneMember: {name: "worker", canonical: "worker"}}
+			drawSized(a, 80, 9)
+			anchor := tui.NewRect(2, 4, 5, 1)
+			switch title {
+			case "Link":
+				a.linkPopover("https://example.com/docs", anchor)
+			case "File":
+				a.filePopover("/tmp/notes.txt", anchor)
+			case "Command":
+				a.commandPopover(shownCommand{shown: "pwd", text: "pwd"}, anchor)
+			case "worker":
+				a.openMemberMenu(sceneMember, anchor)
+			}
+			check := func() {
+				t.Helper()
+				screen := screenOf(a, 80, 9)
+				if a.menu == nil || a.menu.title != title || a.menu.anchor == nil || *a.menu.anchor != anchor || !strings.Contains(screen, title) {
+					t.Fatal(screen)
+				}
+				frame := a.menu.surface.state.frame
+				if frame == nil || frame.List == nil || len(frame.List.Geometry) == 0 || frame.Areas.Outer.X != 16 ||
+					frame.Areas.Outer.Y != (9-frame.Areas.Outer.Height)/2 {
+					t.Fatalf("missing centered choices\n%s", screen)
+				}
+			}
+			check()
+			if title != "worker" {
+				rows := a.menu.surface.state.frame.List.Geometry
+				last := len(a.menu.entries) - 1
+				if rows[len(rows)-1].ID != menuRowID(last) || a.menu.entries[last].label != "Show full" {
+					t.Fatal("Show full is not visible")
+				}
+				clickAt(a, rows[len(rows)-1].Visible)
+				screen := screenOf(a, 80, 9)
+				if _, at, ok := a.destinationFullMenu(); !ok || at != anchor || !strings.Contains(screen, "Full ") {
+					t.Fatal(screen)
+				}
+				pressKey(a, tui.KeyEsc, 0)
+				check()
+			}
+			drawSized(a, 80, 36)
+			if a.menu.surface.state.frame.Areas.Outer.Y != anchor.Bottom() {
+				t.Fatal("menu did not return to its anchor")
+			}
+			pressKey(a, tui.KeyEsc, 0)
+			if a.menu != nil || len(a.jobs) != 0 {
+				t.Fatal("viewing actions ran a command or left the menu open")
+			}
+		})
+	}
+}
+
+func TestReaderResizeCannotLeaveInvisibleActions(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	drawSized(a, 80, 24)
+	a.filePopover("/tmp/example", tui.NewRect(10, 10, 2, 1))
+	drawSized(a, 80, 24)
+	if a.menu == nil {
+		t.Fatal("file actions did not open")
+	}
+	drawSized(a, 80, 5)
+	if a.menu != nil || a.notice == nil || !strings.Contains(a.notice.text, "Enlarge") || len(a.jobs) != 0 {
+		t.Fatal("invisible actions after resize")
+	}
+}
+
 func TestBoardOutputRestrictsTerminalLinksToWebAddresses(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	a.view.replies = []*Object{Obj("recipientId", sceneMember, "requestId", "links", "response", "Read [docs](https://example.com/x?a=1) or [mail](mailto:a@example.com) or [bad](javascript:alert(1)) now")}

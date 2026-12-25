@@ -116,19 +116,32 @@ func (a *boardApp) sentBody(input *boardInput) string {
 	return body.String()
 }
 
-// outgoingPendingTo: a send to recipient still waits for Core.
-func (a *boardApp) outgoingPendingTo(recipient string) bool {
-	for key, session := range a.conversation.sessions {
-		if key.agent != recipient {
-			continue
+// Follow the draft's identity across a move. Never substitute a selected
+// member, a reused name or a different sender for the original pair.
+func (a *boardApp) refreshTalkTarget(input *boardInput) bool {
+	key := input.draftKey
+	if input.target == nil || a.view == nil {
+		return false
+	}
+	target := input.target
+	if key != nil {
+		if target.Identity != key.recipient || a.view.meID == nil || *a.view.meID != key.sender {
+			return false
 		}
-		for _, entry := range session.outgoing {
-			if entry.pending() {
-				return true
-			}
+		if a.targetRow(*target) == nil {
+			target = a.memberLinkTarget(key.recipient)
+		}
+		if target == nil || Path(a.targetRow(*target), "id") != key.recipient {
+			return false
 		}
 	}
-	return false
+	name, named := Str(a.targetRow(*target).Get("name"))
+	squad, known := a.targetSquad(*target)
+	if !named || !known {
+		return false
+	}
+	input.target, input.to, input.squad = target, name, squad
+	return true
 }
 
 // submitTalk sends the Talk draft.
@@ -141,6 +154,10 @@ func (a *boardApp) submitTalk() {
 		a.say("Nothing sent.")
 		return
 	}
+	if !a.refreshTalkTarget(input) {
+		a.say("Could not verify the original sender and agent. Draft kept.")
+		return
+	}
 	if _, command, shell := shellPrefix(input.text.String()); shell {
 		if input.draftKey == nil {
 			a.say("Select a member; nothing was run.")
@@ -151,28 +168,7 @@ func (a *boardApp) submitTalk() {
 			a.say("Enter a script of at most 4,096 bytes without attachments; nothing was run.")
 			return
 		}
-		if !a.runDraftValid(input) {
-			a.say("The member changed; nothing was run. Draft retained.")
-			return
-		}
 		a.openTalkRun(script, *input)
-		return
-	}
-	if input.target != nil {
-		if id, ok := Str(a.targetRow(*input.target).Get("id")); ok && a.outgoingPendingTo(id) {
-			a.say("A message to this member is still sending. Draft retained.")
-			return
-		}
-	}
-	gone := "This member is no longer available; nothing sent. Draft retained."
-	if input.target == nil {
-		a.say(gone)
-		return
-	}
-	row := a.targetRow(*input.target)
-	name, ok := Str(row.Get("name"))
-	if row == nil || !ok {
-		a.say(gone)
 		return
 	}
 	if a.view.me == nil {
@@ -183,8 +179,7 @@ func (a *boardApp) submitTalk() {
 		a.say("The response source changed. Nothing sent. Draft retained.")
 		return
 	}
-	squad, _ := a.targetSquad(*input.target)
-	input.to, input.squad = name, squad
+	name, squad := input.to, input.squad
 	shownSquad := squad
 	if shownSquad == "" {
 		shownSquad = "Common pool"
@@ -205,8 +200,7 @@ func (a *boardApp) submitTalk() {
 		}
 	}
 	fallback := inlineBody(&shownSquad, &name, body, startsQuote)
-	recipient, hasRecipient := Str(row.Get("id"))
-	chat := hasRecipient && input.draftKey != nil
+	chat := input.draftKey != nil
 	text := fallback
 	if chat {
 		text = body
@@ -223,8 +217,19 @@ func (a *boardApp) submitTalk() {
 		a.say("Kept replies require a newer Core; unmark keep reply before sending. Draft retained.")
 		return
 	}
+	// The action lane runs jobs in submission order. Bound outstanding
+	// drafts separately from history, which can evict older entries.
+	if chat {
+		size := max(len(text), input.text.Len())
+		for _, p := range a.composer.pending {
+			size += p.size
+		}
+		if len(a.composer.pending) >= outgoingMaxItems || size > outgoingMaxBytes {
+			a.say("Send queue full. Draft kept. Press Enter after a message finishes.")
+			return
+		}
+	}
 	ticket := a.beginOutgoing(input, text)
-	sent := *input
 	a.input.text.Clear()
 	a.input.keepReply, a.input.inlineQuotes = false, nil
 	me := *a.view.me
@@ -233,7 +238,7 @@ func (a *boardApp) submitTalk() {
 		if chat {
 			config, err := LoadConfig(core)
 			if err == nil {
-				completed.outcome.accepted, err = sendChat(core, config, sent.draftKey.sender, recipient, text, fallback, sent.keepReply)
+				completed.outcome.accepted, err = sendChat(core, config, ticket.sender, ticket.agent, text, fallback, ticket.keepReply)
 			}
 			completed.outcome.err = err
 		} else {
@@ -286,10 +291,17 @@ func (a *boardApp) beginOutgoingRun(input *boardInput, text string, run *uint64)
 		session.change = changeCurrent
 	}
 	session.stale = true
+	if run != nil {
+		// Run cards own their result, not the composer's pending drafts.
+		return &ticket
+	}
 	if a.composer.pending == nil {
 		a.composer.pending = map[uint64]pendingDraft{}
 	}
-	a.composer.pending[ticket.sequence] = pendingDraft{key, composerDraft{text: input.text.Clone(), inlineQuotes: cloneQuotes(input.inlineQuotes), keepReply: input.keepReply}}
+	a.composer.pending[ticket.sequence] = pendingDraft{
+		key: key, size: max(len(text), input.text.Len()),
+		draft: composerDraft{text: input.text.Clone(), inlineQuotes: cloneQuotes(input.inlineQuotes), keepReply: input.keepReply},
+	}
 	return &ticket
 }
 
@@ -354,11 +366,11 @@ func (a *boardApp) finishedSend(completed sendCompleted) {
 		a.standalone.resultSent(*ticket.run, notice, delivered)
 		a.syncTalkRunCard()
 	}
-	if entry == nil {
-		return
-	}
 	if ticket.run == nil {
 		a.finishDraft(ticket.sequence, completed.sendAccepted())
+	}
+	if entry == nil {
+		return
 	}
 	a.notice = &boardNotice{text: notice}
 	entry.feedback = sendProgress{kind: progressSent}.feedback(completed.to, nowMS())

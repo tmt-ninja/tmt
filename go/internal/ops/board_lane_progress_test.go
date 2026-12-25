@@ -5,7 +5,7 @@ import "testing"
 // The dialog shows how creating the member ended, on every host, so the
 // progress line below it must not stay.
 func TestCreatingAMemberTakesItsProgressLineAway(t *testing.T) {
-	const progress = "Preparing or creating member…"
+	const progress = "Starting fresh…"
 	for _, host := range []string{"tmux", "herdr", "rex", builtInHost} {
 		for _, test := range []struct {
 			name, message string
@@ -20,7 +20,7 @@ func TestCreatingAMemberTakesItsProgressLineAway(t *testing.T) {
 			app.newMember = form
 			app.submit(progress, func(*Core) func(*boardApp) {
 				return func(a *boardApp) {
-					a.finishedCreateMember(form, &memberReview{host: host}, sceneMember, ptr(sceneRoom), test.message, test.err)
+					a.finishLaunch(form, &memberReview{host: host}, launchResult{id: sceneMember, room: ptr(sceneRoom), message: test.message}, test.err)
 				}
 			})
 			jobs := app.TakeJobs()

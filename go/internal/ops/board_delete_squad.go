@@ -141,29 +141,128 @@ func (a *boardApp) deleteSquadBegin() {
 		return
 	}
 	snapshot, target := a.snapshot(), a.workspaceRoom(selected.Room)
-	var squad *OpsSquad
-	if snapshot != nil {
-		for index := range snapshot.Roster.Squads {
-			if snapshot.Roster.Squads[index].RoomID == selected.Room {
-				squad = &snapshot.Roster.Squads[index]
-			}
-		}
-	}
+	squad := a.rosterSquad(selected.Room)
 	if target == nil || squad == nil {
-		a.say("The squad is not fully observed; refresh first.")
+		a.readDeleteSquad(*selected)
 		return
+	}
+	// The sorted list omits missing identities. Check every link first.
+	for _, id := range squad.Members {
+		if found := snapshot.Roster.Members[id]; found == nil || found.ID != id || found.Name == "" {
+			a.readDeleteSquad(*selected)
+			return
+		}
 	}
 	var members [][2]string
 	for _, id := range placementMembers(&snapshot.Roster, &selected.Room) {
-		found, ok := snapshot.Roster.Members[id]
-		if !ok || found == nil {
-			a.say("The squad is not fully observed; refresh first.")
-			return
-		}
+		found := snapshot.Roster.Members[id]
 		members = append(members, [2]string{found.ID, found.Name})
 	}
-	lead := squad.Lead != nil
-	a.form = &workspaceDraft{kind: kindDeleteSquad, stage: stageReview, room: target, identities: snapshot.Roster.Members,
+	a.reviewDeleteSquad(target, members, squad.Lead != nil)
+}
+
+func (a *boardApp) readDeleteSquad(selected OpsTarget) {
+	viewer, prior := a.viewer(), a.form
+	requested := roomTarget{id: selected.Room, name: selected.Room}
+	if held := a.rosterSquad(selected.Room); held != nil {
+		requested.name = held.Name
+	}
+	a.submit("Checking squad membership…", func(core *Core) func(*boardApp) {
+		result, err := readDeleteRoster(core, requested)
+		current := func(a *boardApp) bool {
+			return a.form == prior && a.stripEnabled() && a.snapshot() != nil && a.tab == TabAgents && a.workspace.Selected != nil && *a.workspace.Selected == selected && sameViewer(viewer, a.viewer())
+		}
+		return func(a *boardApp) {
+			if !current(a) {
+				return
+			}
+			if err != nil {
+				reason, _ := err.human()
+				if id := result.unreadable; id != "" {
+					name := a.references.agents[id].name
+					if held := a.snapshot().Roster.Members[id]; held != nil && held.ID == id && held.Name != "" {
+						name = held.Name
+					}
+					if name == "" {
+						name = id
+					}
+					reason = "TMT could not read member " + name + "."
+				}
+				a.confirmReviewed("Nothing deleted", []string{singleLine(reason)}, "Retry", func(a *boardApp) {
+					if current(a) {
+						a.readDeleteSquad(selected)
+					}
+				})
+				return
+			}
+			rows := make([][2]string, 0, len(result.members))
+			for _, member := range result.members {
+				rows = append(rows, [2]string{member.ID, member.Name})
+			}
+			a.reviewDeleteSquad(&result.target, rows, len(leadsOf(result.members)) != 0)
+		}
+	})
+}
+
+type deleteRoster struct {
+	target     roomTarget
+	members    []*Member
+	unreadable string // ID when the response had no name for this member
+}
+
+// rooms.roster returns the room and its member records in the same order
+// from one snapshot. A missing record must never look like an empty room.
+func readDeleteRoster(core *Core, requested roomTarget) (deleteRoster, *SquadError) {
+	squad, err := requested.current(core)
+	if err != nil {
+		return deleteRoster{}, err
+	}
+	roster, err := squad.readRoster(core, squad.RoomID, false)
+	if err != nil {
+		return deleteRoster{}, err
+	}
+	room := Path(roster, "room")
+	if !roomAdmitted(*squad, room) {
+		return deleteRoster{}, unavailable("TMT could not read the squad.")
+	}
+	ids, _ := Arr(Path(room, "memberIds"))
+	rows, ok := Arr(Path(roster, "members"))
+	for i, raw := range ids {
+		id, _ := Str(raw)
+		if i >= len(rows) || Path(rows[i], "id") != id {
+			return deleteRoster{unreadable: id}, unavailable("TMT could not read the squad.")
+		}
+		name, _ := Str(Path(rows[i], "name"))
+		lifetime, _ := Str(Path(rows[i], "lifetime"))
+		metadata, valid := Path(rows[i], "metadata").(*Object)
+		if valid {
+			for _, key := range metadata.Keys() {
+				if _, ok := Str(metadata.Get(key)); !ok {
+					valid = false
+					break
+				}
+			}
+		}
+		if name == "" || lifetime == "" || !valid {
+			if name == "" {
+				return deleteRoster{unreadable: id}, unavailable("TMT could not read the squad.")
+			}
+			return deleteRoster{}, unavailable("TMT could not read member " + name + ".")
+		}
+	}
+	if !ok || len(rows) != len(ids) {
+		return deleteRoster{}, unavailable("TMT could not read the squad.")
+	}
+	members, _, err := squad.decodeRoster(roster)
+	if err != nil {
+		return deleteRoster{}, err
+	}
+	target, err := deletionTarget(squad, room)
+	return deleteRoster{target: target, members: members}, err
+}
+
+func (a *boardApp) reviewDeleteSquad(target *roomTarget, members [][2]string, lead bool) {
+	a.form = &workspaceDraft{kind: kindDeleteSquad, stage: stageReview, room: target, identities: a.snapshot().Roster.Members,
 		shown: true, losesLead: lead, review: reviewStart(kindDeleteSquad, false),
 		close: &closeDialog{viewer: a.viewer(), squad: &frozenSquad{room: *target, members: members, lead: lead}}}
 	if lead {

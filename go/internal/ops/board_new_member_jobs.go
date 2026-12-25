@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // Creating a member and saving a launch template on the lane
@@ -84,29 +86,44 @@ func (a *boardApp) saveLaunchTemplate(argv []string) {
 // createMember runs the reviewed launch and reports the member it observed.
 func (a *boardApp) createMember(review *memberReview) {
 	owner := a.newMember
-	a.submit("Preparing or creating member…", func(core *Core) func(a *boardApp) {
-		id, room, message, err := launchMember(core, review)
-		return func(a *boardApp) { a.finishedCreateMember(owner, review, id, room, message, err) }
+	a.submit("Starting "+review.name+"…", func(core *Core) func(a *boardApp) {
+		result, err := launchMember(core, review)
+		return func(a *boardApp) {
+			if result.changed != nil {
+				a.finishMemberForm(owner, func() {
+					owner.loaded, owner.at = result.changed, focusCancel
+					owner.review = review
+					owner.stage, owner.notice = memberStageForm, &err.Message
+					a.hiddenMemberNotice()
+				})
+				return
+			}
+			a.finishLaunch(owner, review, result, err)
+		}
 	})
 }
 
-func (a *boardApp) finishedCreateMember(owner *newMemberForm, review *memberReview, id string, room *string, message string, err *SquadError) {
+func (a *boardApp) finishLaunch(owner *newMemberForm, review *memberReview, result launchResult, err *SquadError) {
 	front := a.newMember == owner
-	a.finishMemberForm(owner, func() { a.settleCreateMember(owner, review, id, room, message, err, front) })
+	a.finishMemberForm(owner, func() {
+		owner.join, owner.review = result.join, review
+		a.settleCreateMember(owner, review, result.id, result.room, result.message, err, front)
+	})
 }
 
 // settleCreateMember selects the new member only from the front form: another
 // form's row must not move under it.
 func (a *boardApp) settleCreateMember(owner *newMemberForm, review *memberReview, id string, room *string, message string, err *SquadError, front bool) {
+	owner.focus, owner.readable, owner.hits, owner.scroll, owner.notice = 0, false, memberHits{}, tui.ScrollState{}, nil
 	if err != nil {
-		owner.notice, owner.stage = &err.Message, memberStageForm
+		owner.notice, owner.stage, owner.at = &err.Message, memberStageForm, focusCancel
 		if owner.destination == destinationSettings {
 			owner.stage = memberStageHosts
 		}
 		a.hiddenMemberNotice()
 		return
 	}
-	if !front {
+	if !front || owner.join != nil || id == "" {
 		owner.stage, owner.result = memberStageResult, message
 		a.refreshWanted = true
 		a.hiddenMemberNotice()
@@ -152,22 +169,34 @@ func (a *boardApp) hiddenMemberNotice() {
 	a.notice = &boardNotice{text: line + " · " + a.newMemberReopenHint()}
 }
 
+type launchResult struct {
+	id, message string
+	room        *string
+	changed     *launchLoaded
+	join        *memberJoin
+}
+
+type memberJoin struct {
+	id   string
+	room *roomTarget
+}
+
 // launchMember is load.rs launch: refuse an existing name, recheck the
 // template, run the reviewed host command once, then observe the new bound
 // member; keep and squad steps follow only once it started.
-func launchMember(core *Core, review *memberReview) (string, *string, string, *SquadError) {
+func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) {
 	before, err := core.JSONWithin([]string{"ls"}, 5*time.Second)
 	if err != nil {
-		return "", nil, "", err
+		return launchResult{}, err
 	}
 	rows, ok := Arr(Path(before, "identities"))
 	if !ok {
-		return "", nil, "", launchUnavailable("Identity list unavailable; nothing launched.")
+		return launchResult{}, launchUnavailable("Identity list unavailable; nothing launched.")
 	}
 	ids := map[string]bool{}
 	for _, row := range rows {
 		if Path(row, "name") == review.name || Path(row, "canonicalName") == review.name {
-			return "", nil, "", launchUnavailable("That identity already exists; nothing launched.")
+			return launchResult{}, launchUnavailable("That identity already exists; nothing launched.")
 		}
 		if id, ok := Str(Path(row, "id")); ok {
 			ids[id] = true
@@ -175,24 +204,24 @@ func launchMember(core *Core, review *memberReview) (string, *string, string, *S
 	}
 	outer := review.outer
 	if outer == nil {
-		return "", nil, "", launchUnavailable("Copy only; nothing created.")
+		return launchResult{}, launchUnavailable("Copy only; nothing created.")
 	}
 	loaded, err := readLaunch(core)
 	if err != nil {
-		return "", nil, "", err
+		return launchResult{}, err
 	}
 	again, err := loaded.prepare(review.host, review.session, review.command)
 	if err != nil {
-		return "", nil, "", err
+		return launchResult{changed: loaded}, err
 	}
 	if loaded.executable != review.command[0] || !slices.Equal(again, outer) {
-		return "", nil, "", launchUnavailable("Host launch changed; review again.")
+		return launchResult{changed: loaded}, launchUnavailable("The start command changed. Check it, then start.")
 	}
 	// Core owns name canonicalization: an alias is refused too.
 	if _, err := core.JSONWithOperands([]string{"identity", "show"}, []string{review.name}); err == nil {
-		return "", nil, "", launchUnavailable("That identity already exists; nothing launched.")
+		return launchResult{}, launchUnavailable("That identity already exists; nothing launched.")
 	} else if err.Code != "NAME_NOT_FOUND" {
-		return "", nil, "", err
+		return launchResult{}, err
 	}
 	launched, failure := runBounded(outer[0], outer[1:], nil, 10*time.Second, 65536)
 	failed := failure == nil && !launched.success
@@ -201,10 +230,21 @@ func launchMember(core *Core, review *memberReview) (string, *string, string, *S
 		window = 2 * time.Second
 	}
 	until := time.Now().Add(window)
+	// A slow start can outlast the observation window or the last ls can
+	// time out. Give one read its own budget. Never run the host again.
+	finalRead := false
 	for {
-		listed, err := core.JSONWithin([]string{"ls"}, max(time.Until(until), time.Millisecond))
+		within := time.Until(until)
+		if finalRead || within <= 0 {
+			finalRead, within = true, 5*time.Second
+		}
+		listed, err := core.JSONWithin([]string{"ls"}, within)
 		if err != nil {
-			return "", nil, "", launchUnavailable("Launch outcome unknown: " + err.Message + " Draft kept; check public state before trying again.")
+			if !finalRead {
+				finalRead = true
+				continue
+			}
+			return launchResult{}, launchProblem(loaded, review.host, launched, "Could not read Agents. Check there before retrying. Draft kept.")
 		}
 		rows, _ := Arr(Path(listed, "identities"))
 		var found []string
@@ -216,27 +256,42 @@ func launchMember(core *Core, review *memberReview) (string, *string, string, *S
 			}
 		}
 		if len(found) == 1 {
-			room, message := keepAndJoin(core, review, found[0])
-			return found[0], room, message, nil
+			return keepAndJoin(core, review, found[0]), nil
 		}
-		if len(found) > 1 || !time.Now().Before(until) {
+		if len(found) > 1 {
+			return launchResult{}, launchUnavailable("Several agents match. Check Agents before retrying.")
+		}
+		if !time.Now().Before(until) && finalRead {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		// An early failed read followed by a successful empty one is still
+		// within the original startup window.
+		finalRead = false
+		time.Sleep(min(100*time.Millisecond, time.Until(until)))
 	}
-	detail := "Host command timed out or failed; a partial launch may exist."
-	switch {
-	case failure == nil && launched.success:
-		detail = "Host command exited successfully, but no new bound UUID was observed."
-	case failed:
-		detail = "Host command failed; a partial launch may exist."
+	return launchResult{}, launchProblem(loaded, review.host, launched, "Start still unconfirmed. Check Agents before retrying. Draft kept.")
+}
+
+// Only advise after observation failed. Core's PTY startup report includes
+// child text, so it cannot prove absence and must never be echoed verbatim.
+func launchProblem(loaded *launchLoaded, host string, run *effectRun, fallback string) *SquadError {
+	if host != builtInHost || run == nil || run.code == nil || *run.code != 1 {
+		return launchUnavailable(fallback)
 	}
-	return "", nil, "", launchUnavailable(detail + " Draft kept. Check public state before retrying; nothing was relaunched or closed.")
+	if override, err := loaded.config.LaunchOverride(host); err != nil || override != nil {
+		return launchUnavailable(fallback)
+	}
+	detail := string(run.stderr)
+	if strings.Contains(detail, "The requested command ended during startup (exit status 1)") &&
+		strings.Contains(detail, "Could not find the requested executable. No agent was launched") {
+		return launchUnavailable("Missing program reported. Check Agents before retrying.")
+	}
+	return launchUnavailable(fallback)
 }
 
 // keepAndJoin keeps the started member when asked, then adds it to its
-// squad (creating a typed one), reporting a repair line for a failed step.
-func keepAndJoin(core *Core, review *memberReview, id string) (*string, string) {
+// squad. A further attempt must never repeat either the launch or the save.
+func keepAndJoin(core *Core, review *memberReview, id string) launchResult {
 	message := "Created " + review.name + " in Common pool."
 	keepFailure := ""
 	if line, ok := review.saveLine(); ok {
@@ -248,45 +303,73 @@ func keepAndJoin(core *Core, review *memberReview, id string) (*string, string) 
 			keepFailure = "It started as temporary; keeping it failed: " + err.Message + "\nKeep it with: " + line + then
 		}
 	}
-	var room *string
-	if keepFailure == "" && (review.room != nil || review.newSquad != nil) {
-		squad := ""
-		op := &workspaceOperation{}
-		if review.room != nil {
-			squad = review.room.name
-			op.kind, op.room, op.member = "add", review.room, &id
-		} else {
-			squad = *review.newSquad
-			op.kind, op.name, op.members = "create", squad, []string{id}
-		}
-		config, err := LoadConfig(core)
-		var outcome Outcome
-		if err == nil {
-			outcome, err = applyWorkspace(core, config, op, nil)
-		}
-		if err == nil && outcome.Complete {
-			if review.room != nil {
-				room = &review.room.id
-			} else if created, ok := Str(Path(outcome.Document, "created", "squad", "roomId")); ok {
-				room = &created
-			}
-			message = "Created " + review.name + " in " + squad + "."
-		} else {
-			reason := "Squad add was not confirmed."
-			if err != nil {
-				reason = err.Message
-			}
-			tmt := review.displayCommand[0]
-			var repair []string
-			if review.newSquad != nil {
-				repair = append(repair, ShellLine([]string{tmt, "ops", "sq", "init", squad}))
-			}
-			repair = append(repair, ShellLine([]string{tmt, "ops", "sq", "add", "--squad", squad, "--", id}))
-			message = "Created " + review.name + " in Common pool; squad add failed: " + reason + "\nRepair after checking: " + strings.Join(repair, "\n")
-		}
-	}
 	if keepFailure != "" {
 		message += "\n" + keepFailure
+	} else if review.room != nil || review.newSquad != nil {
+		return (memberJoin{id: id, room: review.room}).apply(core, review)
 	}
-	return room, message
+	return launchResult{id: id, message: message}
+}
+
+func (join memberJoin) apply(core *Core, review *memberReview) launchResult {
+	name, id := review.name, join.id
+	op := &workspaceOperation{kind: "add", room: join.room, member: &id}
+	if join.room == nil {
+		op = &workspaceOperation{kind: "create", name: *review.newSquad, members: []string{id}}
+	}
+	out, err := applyBoardMembership(core, op, nil)
+	squad := op.name
+	if op.room != nil {
+		squad = op.room.name
+	} else if created, ok := Str(Path(out.Document, "created", "squad", "roomId")); ok && uuidLike(created) {
+		// The room was created even if adding its member failed.
+		join.room = &roomTarget{id: created, name: squad}
+	}
+	if err == nil && out.Complete && join.room != nil {
+		if current, ok := Str(Path(out.Document, "squad")); ok && validSquadName(current) {
+			squad = current
+		}
+		return launchResult{id: id, room: &join.room.id, message: "Created " + name + " in " + squad + "."}
+	}
+	message := "Created " + name + ".\nTMT could not confirm that it joined " + squad + "."
+	if err != nil {
+		switch err.Code {
+		case "SQUAD_ALREADY_EXISTS":
+			return launchResult{message: "Created " + name + ".\nA squad named " + squad + " already exists. Check its members in Agents."}
+		case "ROOM_REVISION_CONFLICT":
+			return launchResult{message: "Created " + name + ".\n" + err.Message + " Check Agents for another squad."}
+		}
+	}
+	if checked := observedMembershipText(out.Document, err); checked != "" {
+		message += " " + singleLine(checked)
+	} else if err != nil && err.Message != "" {
+		message += " " + singleLine(err.Message)
+	}
+	return launchResult{id: id, message: message, join: &join}
+}
+
+func (a *boardApp) retryMemberJoin(owner *newMemberForm) {
+	join, review := *owner.join, owner.review
+	owner.stage, owner.readable, owner.hits = memberStageJoining, false, memberHits{}
+	a.submit("Checking squad membership…", func(core *Core) func(*boardApp) {
+		member, _, err := coreIdentity(core, join.id)
+		var result launchResult
+		switch {
+		case err != nil:
+			target := ""
+			if join.room != nil {
+				target = join.room.name
+			} else {
+				target = *review.newSquad
+			}
+			result = launchResult{join: &join, message: "Could not check " + review.name + ".\nNothing added to " + target + "."}
+		case member.id != join.id || member.name != review.name:
+			result = launchResult{message: "The agent changed.\nNothing was added. Check Agents."}
+		default:
+			result = join.apply(core, review)
+		}
+		return func(a *boardApp) {
+			a.finishLaunch(owner, review, result, nil)
+		}
+	})
 }

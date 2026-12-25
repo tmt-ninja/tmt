@@ -30,6 +30,7 @@ type composerState struct {
 type pendingDraft struct {
 	key   draftKey
 	draft composerDraft
+	size  int // charge the larger of the draft and the expanded message
 }
 
 // targetSquad is the member's squad name, "" in Common pool (app/workspace.rs).
@@ -112,6 +113,22 @@ func (a *boardApp) composeTalk(target OpsTarget, name, squad string) {
 func (a *boardApp) composerFocused() bool {
 	projection := a.composerProjection()
 	return projection != nil && projection.focused
+}
+
+// Set aside only a message we can restore under its original identities.
+// Workspace fields belong to their owning form.
+func (a *boardApp) setAsideTalk() bool {
+	if a.input == nil {
+		return true
+	}
+	if !a.messageField() || a.input.draftKey == nil {
+		return false
+	}
+	a.rememberDraft()
+	a.input = nil
+	a.updateMentions()
+	a.focus = 0
+	return true
 }
 
 // rememberDraft keeps the open message under its key; an empty one is dropped.

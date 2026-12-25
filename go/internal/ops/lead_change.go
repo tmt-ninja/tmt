@@ -462,11 +462,18 @@ func setReviewedLead(core *Core, squad *Squad, name *string, reviewed *LeadsPrev
 	}
 	if reviewed != nil {
 		if err := plan.sameAs(reviewed); err != nil {
-			return plan.notChanged("failed", false, err), nil
+			return plan.notChanged("preview", false, err), nil
 		}
 	}
 	applied, half, err := plan.apply(core)
 	if err != nil {
+		// A changed preview is safe to show again only when there is
+		// no partial change or saved identity to account for.
+		if err.Code == "SQUAD_LEADS_PREVIEW_CHANGED" && !half && plan.saved == "" {
+			if fresh, readErr := planLeads(core, squad, want, "", ""); readErr == nil {
+				return fresh.notChanged("preview", false, err), nil
+			}
+		}
 		return plan.notChanged("failed", half, err), nil
 	}
 	return plan.changed(applied), nil

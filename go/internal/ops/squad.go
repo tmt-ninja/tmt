@@ -244,15 +244,23 @@ func (s *Squad) RosterSnapshot(core *Core, metadata bool) ([]*Member, any, *Squa
 
 // A name lookup resolves the room and its roster in one Core read.
 func (s *Squad) rosterSnapshot(core *Core, room string, metadata bool) ([]*Member, any, *SquadError) {
-	prefix := s.Prefix()
-	input := Obj("room", room, "metadataPrefix", prefix)
-	if metadata {
-		input = Obj("room", room)
-	}
-	roster, err := core.API("rooms.roster", input)
+	roster, err := s.readRoster(core, room, metadata)
 	if err != nil {
 		return nil, nil, err
 	}
+	return s.decodeRoster(roster)
+}
+
+func (s *Squad) readRoster(core *Core, room string, metadata bool) (any, *SquadError) {
+	input := Obj("room", room, "metadataPrefix", s.Prefix())
+	if metadata {
+		input = Obj("room", room)
+	}
+	return core.API("rooms.roster", input)
+}
+
+func (s *Squad) decodeRoster(roster any) ([]*Member, any, *SquadError) {
+	prefix := s.Prefix()
 	listed, ok := Arr(Path(roster, "members"))
 	if !ok {
 		return nil, nil, unavailable("rooms.roster returned no members.")

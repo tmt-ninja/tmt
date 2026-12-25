@@ -22,6 +22,7 @@ const (
 	memberStageLaunching
 	memberStageSaving
 	memberStageResult
+	memberStageJoining
 )
 
 type memberDestination int
@@ -74,6 +75,7 @@ type newMemberForm struct {
 	loaded      *launchLoaded
 	stage       memberStage
 	result      string
+	join        *memberJoin // only the unconfirmed squad step
 	shown       bool
 	reopened    bool
 	review      *memberReview
@@ -292,7 +294,7 @@ func (a *boardApp) finishMemberForm(owner *newMemberForm, finish func()) {
 
 // startMemberForm opens a new form and reports it.
 func (a *boardApp) startMemberForm(destination memberDestination) bool {
-	if destination == destinationMember && a.tab != TabAgents || a.input != nil || a.searching {
+	if destination == destinationMember && a.tab != TabAgents || a.searching || !a.setAsideTalk() {
 		a.say("Close the current input or overlay before opening this form.")
 		return false
 	}
@@ -312,6 +314,9 @@ func (a *boardApp) loadMemberForm() {
 	id := owner.editID()
 	a.submit("Loading host templates…", func(core *Core) func(a *boardApp) {
 		loaded, err := readLaunch(core)
+		if err != nil && err.Code == "SQUAD_CORE_UNAVAILABLE" {
+			loaded, err = readLaunch(core)
+		}
 		var preset *launchPreset
 		problem := ""
 		if id != "" {
@@ -368,6 +373,8 @@ func (a *boardApp) newMemberClose() {
 	switch {
 	case c.stage == memberStageLaunching:
 		running = "Launching"
+	case c.stage == memberStageJoining:
+		running = "Checking squad membership"
 	case c.stage == memberStageSaving:
 		running = "Saving the launch template"
 	case (c.stage == memberStageForm || c.stage == memberStageTemplate) && c.loaded != nil:
@@ -400,6 +407,8 @@ const memberLabel = 10
 
 func (c *newMemberForm) bodyLines() []string {
 	switch c.stage {
+	case memberStageJoining:
+		return []string{"Checking squad membership…"}
 	case memberStageSaving:
 		if c.destination == destinationSettings {
 			return []string{"Updating launch template…"}
@@ -431,6 +440,9 @@ func (c *newMemberForm) runsLine() (string, string, bool) {
 	suffix := "copy only"
 	if review.outer != nil {
 		suffix = "e edit"
+		if c.review != nil && !slices.Equal(c.review.outer, review.outer) {
+			return safe(ShellLine(review.displayOuter)), suffix, true
+		}
 	}
 	return safe(ShellLine(review.displayCommand)), suffix, true
 }
@@ -534,6 +546,9 @@ func (c *newMemberForm) contentHeight(width uint16) int {
 func (c *newMemberForm) hint(unavailable bool) string {
 	switch {
 	case (c.stage == memberStageForm || c.stage == memberStageHosts) && unavailable:
+		if c.notice != nil {
+			return "Enter retry · Esc close"
+		}
 		return "Esc close"
 	case c.stage == memberStageForm && c.list != nil:
 		return "↑↓ choose · ⏎ pick · Esc back"
@@ -543,6 +558,8 @@ func (c *newMemberForm) hint(unavailable bool) string {
 		return "↑↓ host · Enter edit · Esc close"
 	case c.stage == memberStageTemplate:
 		return "Tab buttons · Ctrl-R reset · Esc close · draft kept"
+	case c.stage == memberStageResult && c.join != nil:
+		return "←→ choose · Enter select · Esc close"
 	}
 	return "Esc close"
 }
@@ -631,6 +648,16 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 		}
 	case c.stage == memberStageResult:
 		cancel, focus = "Close", control(controlFirst)
+		if c.join != nil {
+			apply = "Add to squad"
+			if c.join.room == nil {
+				apply = "Create squad and add"
+			}
+			if c.focus == 1 {
+				focus = control(controlApply)
+			}
+			complete = complete && int(content.Height) >= demand
+		}
 	}
 	var controls []memberControl
 	var buttons []tui.Button
@@ -688,7 +715,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	}
 	loadingText := "Loading host templates…"
 	if c.notice != nil {
-		loadingText = "Host templates unavailable. Close and reopen to retry."
+		loadingText = "TMT could not read how to start here. ⏎ tries again."
 	}
 	switch {
 	case c.stage == memberStageForm && c.loaded == nil:
