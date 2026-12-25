@@ -83,14 +83,23 @@ func openToWrite(ctx context.Context, root, exe string) (*Server, error) {
 		if !errors.Is(err, colabstore.ErrAlreadyServing) || time.Since(start) > WriteWait {
 			return s, err
 		}
-		if conn, e := net.DialTimeout("unix", filepath.Join(root, "colab", "door.sock"), time.Second); e == nil {
-			conn.Close()
+		if Answers(root) {
 			return nil, err
 		}
 		if e := Pause(ctx); e != nil {
 			return nil, e
 		}
 	}
+}
+
+// Answers reports whether a serve listens for this space's commands.
+func Answers(root string) bool {
+	conn, err := net.DialTimeout("unix", filepath.Join(root, "colab", "door.sock"), time.Second)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 // Pause is a short wait before a command tries again. It differs each time, so

@@ -98,6 +98,7 @@ type Sub struct {
 	Device, Name, Writer string
 	Guest                string // the member, for a guest's tab
 	Person               string // who of that member's people it is: the writer of their comments
+	Command              bool   // a command on this machine, named after its agent if that is known
 	Out                  chan colabschema.AppliedChange
 	left                 bool
 	meta                 object // what a guest has of the page's metadata
@@ -216,9 +217,13 @@ func (p *Page) Edit(ctx context.Context, from *Sub, c colabschema.PageChange, at
 	}
 	for try := 0; ; try++ {
 		w := &waiting{ctx: ctx, from: from, change: c, attribution: attribution, at: at, raw: raw}
-		p.gate.enter()
-		p.shared.Do(w, p.together)
-		p.gate.leave()
+		if from.Command { // its serve lets no edit of space.db take a turn now
+			p.shared.Do(w, p.together)
+		} else {
+			p.gate.enter()
+			p.shared.Do(w, p.together)
+			p.gate.leave()
+		}
 		if !errors.Is(w.err, colabstore.ErrBehind) || try == 3 {
 			return w.out, w.receipt, w.err
 		}
@@ -348,7 +353,11 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	if err != nil {
 		return s, nil, err
 	}
-	who := pagestore.Who{Name: w.from.Name, Guest: w.from.Person}
+	made := maker{w.from.Device, pagestore.Who{Name: w.from.Name, Guest: w.from.Person}}
+	if w.from.Command {
+		made = maker{who: pagestore.Who{Name: w.from.Name, Agent: w.from.Name != ""}}
+	}
+	who := made.who
 	if w.from.Guest != "" {
 		theirs := func(id string) bool { return who.Guest != "" && trash[id].Who.Guest == who.Guest }
 		if err = colabschema.GuestMay(s.PageState, blocks, result, theirs, p.guestFiles); err != nil {
@@ -356,7 +365,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		}
 	}
 	w.out = colabschema.AppliedChange{Revision: s.revision + 1, Writer: name, Number: c.Number, Ops: result.Ops}
-	after, step, err := s.step(w.out, result, trash, blocks, maker{w.from.Device, who}, w.at)
+	after, step, err := s.step(w.out, result, trash, blocks, made, w.at)
 	if err != nil {
 		return s, nil, err
 	}
@@ -571,6 +580,15 @@ func (p *Page) JoinGuest(ctx context.Context, member, device, person, name, writ
 		s.forGuest(&j)
 	}
 	return s, j, err
+}
+
+// JoinCommand opens a connection for one change of a command on this machine.
+// Its caller holds the lock under which space.db is edited, so the change does
+// not wait for such an edit.
+func (p *Page) JoinCommand(ctx context.Context, device, agent, writer string, now uint64) (*Sub, Joined, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.join(ctx, &Sub{Device: device, Name: agent, Writer: writer, Command: true}, true, 0, now)
 }
 
 // WatchGuest is JoinGuest for one who only reads.

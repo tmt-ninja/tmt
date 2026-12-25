@@ -51,6 +51,11 @@ func lockRevision(lock Object) uint64 {
 // LockRecords makes one own-stream batch from this exact view. Only the
 // captured lock IDs may be released, never a replacement by the same holder.
 func (v *View) LockRecords(writer string, release []string, holder, target Object, id string) ([]Record, error) {
+	return v.LockRecordsAfter(v.EditLocks(), writer, release, holder, target, id)
+}
+
+// LockRecordsAfter is LockRecords for a page whose locks have become locks.
+func (v *View) LockRecordsAfter(locks []Object, writer string, release []string, holder, target Object, id string) ([]Record, error) {
 	a := v.snapshot.Authority
 	records := []Record{}
 	add := func(who, where Object, lockID string, revision uint64, released bool) {
@@ -59,7 +64,7 @@ func (v *View) LockRecords(writer string, release []string, holder, target Objec
 	}
 	live := 0
 	revision := uint64(1)
-	for _, lock := range v.EditLocks() {
+	for _, lock := range locks {
 		who := object(lock["holder"])
 		if holder != nil && who["id"] == holder["id"] {
 			revision = lockRevision(lock) + 1

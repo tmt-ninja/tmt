@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
 
@@ -111,6 +112,11 @@ esac
 	run("block", "text", id, block[4], "--find", "Text", "--replace", "Mine")
 }
 
+func lockedFor(blocks object, ops []any) []string {
+	_, needed, _ := pageops.Locked(nil, "", blocks, ops, nil)
+	return needed
+}
+
 func TestLockCoversWhatIsInsideABlock(t *testing.T) {
 	at := func(parent, pos, kind string) object { return object{"parent": parent, "pos": pos, "type": kind} }
 	blocks := object{
@@ -129,14 +135,14 @@ func TestLockCoversWhatIsInsideABlock(t *testing.T) {
 		{"after a new block", []any{object{"op": "insert", "id": "n", "after": "in"}, object{"op": "insert", "id": "m", "after": "n"}}, "in"},
 		{"move", []any{object{"op": "move", "id": "in", "after": "last"}}, "in last"},
 	} {
-		if got := strings.Join(lockedFor(blocks, tc.ops, nil), " "); got != tc.want {
+		if got := strings.Join(lockedFor(blocks, tc.ops), " "); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	if len(lockedFor(object{}, []any{object{"op": "insert", "id": "n"}}, nil)) != 0 {
+	if len(lockedFor(object{}, []any{object{"op": "insert", "id": "n"}})) != 0 {
 		t.Error("an empty page asks for a lock")
 	}
-	if !covers(blocks, map[string]bool{"card": true}, "in") || covers(blocks, map[string]bool{"in": true}, "card") {
+	if !pageops.Covers(blocks, map[string]bool{"card": true}, "in") || pageops.Covers(blocks, map[string]bool{"in": true}, "card") {
 		t.Error("a lock covers what is inside, not what is around")
 	}
 	if n := places(blocks, map[string]bool{"card": true, "in": true, "last": true}); n != 2 {

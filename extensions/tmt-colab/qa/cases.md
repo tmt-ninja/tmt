@@ -381,6 +381,24 @@ IDs are never reused. A removed case leaves a gap.
   "that waited in line act where the caret is" in `structured-page.spec.ts`.
 - **Origin:** #9291, #9293
 
+### QA-081 Many agents change one large page at once
+
+- **Kind:** functional
+- **Severity:** high
+- **Setup:** A page of about 1,800 paragraphs, open in one browser tab, page store on. Ten agents, each in a pane of its own.
+- **Steps:**
+  1. Let every agent lock a paragraph of its own and change its text, all at the same moment.
+  2. Type a sentence in another paragraph while they do.
+  3. Repeat on a page of 30 paragraphs.
+  4. Repeat step 1 and stop Colab in the middle; start it again.
+- **Expected:** Every command succeeds, most within a second and none much later than two, on the small and on the
+  large page. Every change and every letter is on the page once, the page's history names each agent, and no paragraph
+  stays locked. After the stop, each command that reported success has its change on the page; the others say that nothing was
+  done, or that the change may be there. No command says that Colab is not running while it runs.
+- **Reproduce:** On `main` 32ca8a3923, 20 commands at once on 1,840 blocks took 11.7 s in the
+  median and 18.4 s at worst, and some said that Colab is not running (#9252).
+- **Automated by:** `serve/command_edit_test.go` and `colabcmd/parallel_test.go`
+
 ### QA-076 Read a page's status while an agent changes it
 
 - **Kind:** visual

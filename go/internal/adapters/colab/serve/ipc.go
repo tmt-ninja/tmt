@@ -39,6 +39,22 @@ func listenerError(err error) error {
 // Post performs one private IPC operation, with no redirect or retry after
 // an uncertain write. Both ends of the dial must name the same owned socket.
 func Post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
+	for start := time.Now(); ; {
+		code, reply, err := post(ctx, root, path, body)
+		// The listener was full, so no handler has seen this request.
+		if err != nil || code != http.StatusTooManyRequests {
+			return code, reply, err
+		}
+		if time.Since(start) > WriteWait || Pause(ctx) != nil {
+			return 0, nil, ErrBusy
+		}
+	}
+}
+
+// ErrBusy reports a serve that had no room for a request for WriteWait.
+var ErrBusy = errors.New("COLAB_BUSY: Colab is busy with other work, so this was not done and nothing was changed. Run the command again in a moment.")
+
+func post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
 	dir := filepath.Join(root, "colab")
 	name := filepath.Join(dir, "door.sock")
 	check := func() (os.FileInfo, error) {

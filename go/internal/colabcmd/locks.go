@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
@@ -62,9 +63,19 @@ type lockResult struct {
 	Revision  string   `json:"revision"`
 }
 
-// Selection and signing use one snapshot. A stale commit or a lost reply
-// cannot authorize clearing a newer lock.
+// publishLocks selects and signs on one snapshot, so a stale commit or a lost
+// reply cannot authorize clearing a newer lock. When another save came first
+// nothing was written, and it selects again.
 func (c *command) publishLocks(ctx context.Context, id string, selectChange func(*page.View, string) (lockChange, error)) (lockResult, error) {
+	for start := time.Now(); ; {
+		result, err := c.publishLocksOnce(ctx, id, selectChange)
+		if !errors.Is(err, serve.ErrStaleBase) || time.Since(start) > serve.WriteWait || serve.Pause(ctx) != nil {
+			return result, err
+		}
+	}
+}
+
+func (c *command) publishLocksOnce(ctx context.Context, id string, selectChange func(*page.View, string) (lockChange, error)) (lockResult, error) {
 	result := lockResult{Page: id}
 	op := newID()
 	out, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {

@@ -248,7 +248,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		max = 192 << 10
 	case ManagementPath:
 		max = 4 << 20
-	case local + "page-publish":
+	case local + "page-publish", commandEditPath:
 		max = 9 << 20
 	case AttachStagePath:
 		max = 12 << 20
@@ -449,6 +449,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 	case "POST " + local + "page-publish":
 		data, err := s.publish(ctx, body)
+		result(w, data, err)
+	case "POST " + commandLockPath:
+		data, err := s.commandLock(ctx, body)
+		result(w, data, err)
+	case "POST " + commandEditPath:
+		data, err := s.commandEdit(ctx, body)
 		result(w, data, err)
 	case "POST " + AttachStagePath:
 		data, err := s.attachStage(ctx, body)
