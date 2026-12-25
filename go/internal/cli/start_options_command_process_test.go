@@ -62,12 +62,12 @@ func (w *restartWorld) gaveNone(starts int, options ...string) {
 	}
 }
 
-// saveTeam waits for a save that TMT makes by itself at the same time.
+// saveTeam waits for the first save that TMT makes by itself, and for one under way.
 func (w *restartWorld) saveTeam() {
 	w.t.Helper()
 	w.until("the workspace is saved", func() bool {
 		status, said := w.detached("workspace", "save", "team", "--socket", w.server.Socket)
-		if status != 0 && !strings.Contains(said, "publication is busy") {
+		if status != 0 && !strings.Contains(said, "publication is busy") && !strings.Contains(said, "snapshot was not found") {
 			w.t.Fatalf("save = %d: %s", status, said)
 		}
 		return status == 0
@@ -426,6 +426,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 	})
 	// A person sees every saved server before one of them opens in the named host.
 	run("a restore into a named host shows the list and asks", func(t *testing.T, w *restartWorld) {
+		w.endBuiltInLater()
 		pane := w.begin("worker", "claude", "")
 		w.saveTeam()
 		w.quit("worker", pane)
@@ -450,7 +451,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 			}
 		}
 		w.until("the worker runs", func() bool { return w.member("worker").RunningDriver == "claude" })
-		w.gave(2, "claude")
+		w.gave(2, "claude", "--resume")
 		w.shows(person, "elsewhere")
 	})
 	run("a restore asks once for all", func(t *testing.T, w *restartWorld) {
