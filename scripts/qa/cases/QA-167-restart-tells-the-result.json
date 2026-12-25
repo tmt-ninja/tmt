@@ -25,7 +25,8 @@
     ],
     "passes_on": [
       "the same for restart-idle",
-      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each",
+      "5.0.0-alpha.959 (2ab3b22587) for restart-forgotten, 3 runs"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -63,10 +64,7 @@
     {
       "name": "restart-forgotten",
       "runs": 3,
-      "what": "the provider no longer has the conversation",
-      "open": [
-        9100
-      ]
+      "what": "the provider no longer has the conversation"
     },
     {
       "name": "restart-paused",

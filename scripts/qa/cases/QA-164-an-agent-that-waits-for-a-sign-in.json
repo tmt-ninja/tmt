@@ -33,7 +33,8 @@
     ],
     "passes_on": [
       "the same for the control, where there is one",
-      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each",
+      "5.0.0-alpha.959 (2ab3b22587) for signin-restart, 3 runs"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -66,10 +67,7 @@
     {
       "name": "signin-restart",
       "runs": 3,
-      "what": "`tmt restart` after the sign-in",
-      "open": [
-        9100
-      ]
+      "what": "`tmt restart` after the sign-in"
     },
     {
       "name": "signin-open",

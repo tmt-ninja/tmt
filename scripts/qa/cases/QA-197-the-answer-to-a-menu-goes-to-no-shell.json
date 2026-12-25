@@ -27,7 +27,7 @@
       "5.0.0-alpha.953 for gone-* and ends-text-*"
     ],
     "passes_on": [
-      "46240210f1 (#9258): 8 variants, 3 runs each; 5.0.0-alpha.953 for menu-* and ends-move-*"
+      "5.0.0-alpha.959 (2ab3b22587) for all, 3 runs of each"
     ],
     "by": "qa-claude, macOS"
   },
@@ -55,18 +55,12 @@
     {
       "name": "gone-built-in",
       "runs": 3,
-      "what": "built-in terminal: the program was killed, its menu still stands on the screen",
-      "open": [
-        9248
-      ]
+      "what": "built-in terminal: the program was killed, its menu still stands on the screen"
     },
     {
       "name": "ends-text-built-in",
       "runs": 3,
-      "what": "built-in terminal: the program ends while the text is typed",
-      "open": [
-        9248
-      ]
+      "what": "built-in terminal: the program ends while the text is typed"
     },
     {
       "name": "ends-move-built-in",
@@ -81,18 +75,12 @@
     {
       "name": "gone-tmux",
       "runs": 3,
-      "what": "tmux pane: the program was killed, its menu still stands on the screen",
-      "open": [
-        9248
-      ]
+      "what": "tmux pane: the program was killed, its menu still stands on the screen"
     },
     {
       "name": "ends-text-tmux",
       "runs": 3,
-      "what": "tmux pane: the program ends while the text is typed",
-      "open": [
-        9248
-      ]
+      "what": "tmux pane: the program ends while the text is typed"
     },
     {
       "name": "ends-move-tmux",

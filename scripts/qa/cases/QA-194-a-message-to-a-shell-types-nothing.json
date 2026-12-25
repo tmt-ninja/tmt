@@ -28,9 +28,9 @@
       "5.0.0-alpha.953 and 5.0.0-alpha.954 for this-* and notice-this, notice-hand"
     ],
     "passes_on": [
-      "the same for the others"
+      "5.0.0-alpha.959 (2ab3b22587) for all, 3 runs of each"
     ],
-    "by": "qa-claude, one run of each on alpha.953, macOS"
+    "by": "qa-claude, macOS"
   },
   "needs": {
     "platform": [
@@ -51,34 +51,22 @@
     {
       "name": "this-sh",
       "runs": 3,
-      "what": "sh, bound by hand with `tmt this`",
-      "open": [
-        9248
-      ]
+      "what": "sh, bound by hand with `tmt this`"
     },
     {
       "name": "this-bash",
       "runs": 3,
-      "what": "a login bash, bound by hand with `tmt this`",
-      "open": [
-        9248
-      ]
+      "what": "a login bash, bound by hand with `tmt this`"
     },
     {
       "name": "this-zsh",
       "runs": 3,
-      "what": "a login zsh, bound by hand with `tmt this`",
-      "open": [
-        9248
-      ]
+      "what": "a login zsh, bound by hand with `tmt this`"
     },
     {
       "name": "this-board",
       "runs": 3,
-      "what": "a shell in the built-in terminal of an ended member, bound by hand",
-      "open": [
-        9248
-      ]
+      "what": "a shell in the built-in terminal of an ended member, bound by hand"
     },
     {
       "name": "ended-sh",
@@ -148,10 +136,7 @@
     {
       "name": "notice-this",
       "runs": 3,
-      "what": "an answer to a question from a shell that was bound by hand",
-      "open": [
-        9248
-      ]
+      "what": "an answer to a question from a shell that was bound by hand"
     },
     {
       "name": "notice-crashed",
@@ -161,10 +146,7 @@
     {
       "name": "notice-hand",
       "runs": 3,
-      "what": "the same with an agent that a person started",
-      "open": [
-        9248
-      ]
+      "what": "the same with an agent that a person started"
     },
     {
       "name": "tool",
