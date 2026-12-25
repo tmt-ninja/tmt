@@ -151,7 +151,9 @@ This keeps ordinary dispatch checks and never files a scheduled failure report.
 At 02:37 UTC on main, the full race matrix includes the workspace budget pass
 and two shards each for Colab page, serve and colabcmd. Each selected Colab
 test in these packages runs with the page store both off and on. The collector
-verifies the exact shard union and nativecompat complement. A failed nightly
+verifies the exact shard union and nativecompat complement. One round of
+`BenchmarkPageStore` shows that it still runs, with no limit on its times; no
+pull request runs it, but a dispatch does. A failed nightly
 run opens or updates one issue.
 
 Linux Go CI workers restore the module and build caches by OS, architecture

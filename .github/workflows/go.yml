@@ -3,7 +3,8 @@
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
 # head. Linux dispatches default to the split in ci.yml.
-# Nightly main runs only full race and its nativecompat complement.
+# Nightly main runs only full race, its nativecompat complement and one round of the
+# page store benchmark.
 # Parity jobs run only on workflow_dispatch. The
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
 # runs it only when asked (macos: true), which the lead does for integration
@@ -319,8 +320,32 @@ jobs:
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
+  # No pull request runs a Go benchmark, so one can break unseen (#9329). This says only
+  # that it still runs for each of its pages: the times are for reading and have no limit.
+  page-store-benchmark:
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && !inputs.release_prepare)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - *go-cache-restore
+      - name: Run each page once
+        run: |
+          set -o pipefail
+          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 8m -run '^$' -bench '^BenchmarkPageStore$' -benchtime 1x ./internal/adapters/colab/serve | tee "$RUNNER_TEMP/bench.txt"
+          # Go also succeeds when no benchmark has the name.
+          pages=$(grep -c '^BenchmarkPageStore/.*/delete-and-restore' "$RUNNER_TEMP/bench.txt" || true)
+          [ "$pages" = 5 ] || { echo "the benchmark ended for $pages of 5 pages"; exit 1; }
+
   report-nightly:
-    needs: race
+    needs: [race, page-store-benchmark]
     if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
     permissions:
       issues: write
