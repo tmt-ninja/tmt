@@ -503,7 +503,7 @@ export function GuestApp({
             <p>{guestText.dailyBody}</p>
           </NoticeCard>
         ) : state.kind === 'signed-out' ? (
-          <NoticeCard state="blocked" eyebrow={guestText.product} title={guestText.signedOut}>
+          <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.signedOut}>
             <p>{guestText.signedOutBody}</p>
             <p>
               <SignIn />

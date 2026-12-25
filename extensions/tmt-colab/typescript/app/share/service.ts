@@ -224,7 +224,8 @@ export const draws = (page: Page, picture: string) =>
     .catch(() => false);
 export async function typeAtEnd(page: Page, id: string, words: string) {
   await block(page, id).getByText(/\S/).first().click();
-  await page.keyboard.press('End');
+  // On macOS End scrolls, and leaves the caret where the click put it.
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
   await page.keyboard.type(words);
 }
 /** Paragraphs of so many KB together, each with words of its own. */
