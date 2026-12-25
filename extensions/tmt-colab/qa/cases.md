@@ -318,6 +318,25 @@ IDs are never reused. A removed case leaves a gap.
 - **Reproduce:** On published alpha.764 both unlocked controls passed. In all four locked trials
   the editor lost focus and none of the letters appeared or were saved (#9133).
 
+### QA-085 Type in text of several lines
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a code block type four lines with Enter between them, the second one empty. Rest for two
+     seconds in the last line, then type on.
+  2. Go up to the empty line and type `tw`. Let an agent or a second browser add words to the first
+     line. Then type `o`.
+  3. Do both again in a diagram's source, once also typing the whole source quickly.
+  4. In a paragraph type `one`, Shift+Enter, `two`, Enter, `three`.
+  5. In a new paragraph press Shift+Enter, type a letter, go before it and press Backspace.
+- **Expected:** Every letter stands where the caret was, in the line it was typed in. Step 4 gives a
+  paragraph of two lines, `one` and `two`, and a second paragraph `three`. In step 5 Backspace takes
+  away the line break only; the block above stays as it is.
+- **Reproduce:** On `main` 8625bf5264 a letter typed after the rest landed one place too early for
+  each line above it (#9284).
+- **Automated by:** `e2e/structured-page.spec.ts`
+
 ### QA-076 Read a page's status while an agent changes it
 
 - **Kind:** visual

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { drawnText } from './block-caret.js';
 import { domRange } from './block-text-editor.js';
 import { leftPages, type LeftPage } from './left-pages.js';
 import { usePageFact } from './page-facts.js';
@@ -51,7 +52,7 @@ export function LeftBlocks({
         event.relatedTarget.closest('.tmt-ui-document-tabs');
       caret.current =
         typing && tabs && text.closest('[data-block-id]')
-          ? { ...typing, at: domRange(text, text.textContent ?? '').from }
+          ? { ...typing, at: domRange(text, drawnText(text)).from }
           : undefined;
     };
     const entered = (event: FocusEvent) => {
