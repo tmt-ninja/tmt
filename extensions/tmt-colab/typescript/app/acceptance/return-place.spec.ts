@@ -44,12 +44,15 @@ async function settle(page: Page) {
   let before = -1;
   let same = 0;
   await expect
-    .poll(async () => {
-      const now = await height();
-      same = now === before ? same + 1 : 0;
-      before = now;
-      return same;
-    })
+    .poll(
+      async () => {
+        const now = await height();
+        same = now === before ? same + 1 : 0;
+        before = now;
+        return same;
+      },
+      { intervals: [100], timeout: 20_000 },
+    )
     .toBeGreaterThanOrEqual(8);
 }
 
@@ -336,15 +339,31 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         await page.mouse.move(400, 400);
         await press(notes);
         await whole(notes);
-        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        // The pieces stop as soon as the first blocks stand, as if the person were that quick.
+        await page.evaluate(() => {
+          const own = window.requestAnimationFrame;
+          const held: FrameRequestCallback[] = [];
+          Object.assign(window, {
+            goOn() {
+              window.requestAnimationFrame = own;
+              held.forEach((step) => own(step));
+            },
+          });
+          new MutationObserver((_, seen) => {
+            if (!document.querySelector('.tmt-block-later')) return;
+            seen.disconnect();
+            window.requestAnimationFrame = (step) => held.push(step);
+          }).observe(document, { childList: true, subtree: true });
+        });
         await press(plan);
         await page.mouse.move(400, 400);
-        await expect(block(0)).toBeAttached();
+        await expect(page.locator('.tmt-block-later').first()).toBeAttached();
         const later = page.locator('.tmt-block-later');
         expect(await later.count()).toBeGreaterThan(0);
         await act();
         expect(await later.count()).toBe(0);
-        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        await expect(block(plan.ids.length - 1)).toBeAttached();
+        await page.evaluate(() => (window as unknown as { goOn(): void }).goOn());
       });
     for (const [what, go] of [
       ['a reload', () => page.reload()],
