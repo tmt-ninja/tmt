@@ -35,8 +35,10 @@ type SquadError struct {
 	Seen any
 	// Request is a request Core accepted before failing; never resent.
 	Request string
-	hintAt  [2]int
-	hinted  bool
+	// Suggestion is what Core advises next, "" for nothing.
+	Suggestion string
+	hintAt     [2]int
+	hinted     bool
 }
 
 func (e *SquadError) Error() string { return e.Message + " (" + e.Code + ")" }
@@ -49,6 +51,18 @@ func newError(code, message string) *SquadError {
 func hintedError(code, what, separator, hint string) *SquadError {
 	return &SquadError{Code: code, Message: what + separator + hint,
 		hintAt: [2]int{len(what), len(what) + len(separator)}, hinted: true}
+}
+
+// advised is the message with what Core advises after it.
+func (e *SquadError) advised() string {
+	if e.Suggestion == "" {
+		return e.Message
+	}
+	message := strings.TrimSpace(e.Message)
+	if !strings.HasSuffix(message, ".") {
+		message += "."
+	}
+	return message + " " + e.Suggestion
 }
 
 func (e *SquadError) human() (string, string) {

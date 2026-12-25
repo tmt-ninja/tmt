@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
 // Edit's changed-only Save on the lane (new_member/edit/load.rs apply):
@@ -355,7 +357,7 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 		_, held, err := runtime.attempt(core)
 		plan.held = held // Its question follows over the terminal.
 		if err != nil {
-			lines = append(lines, "✕ Not restarted · "+err.Message)
+			lines = append(lines, clistyle.MarkFailed.Symbol()+" Not restarted · "+err.advised())
 			return stop()
 		}
 	}
