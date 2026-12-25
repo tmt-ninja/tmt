@@ -436,13 +436,14 @@ The title yields width before the status and progress. On phones, the summary
 shows only the state dot and count.
 A route can also supply a `pillAgent` (`{ name, state }`, natively
 `setTopBar().setPillAgent?.(agent)`, with Remote's agent activity state `working`, `idle`,
-`unknown` or `ended`): the owner agent's state at the pill's end, at rest and after a joined
-identity. Working shows a small spinner in the working colour (its still frame under reduced
-motion); every other state is a mark only: idle a secondary dot, unknown a dot in the waiting
-colour and ended (offline) a secondary ring. The pill's green pairing dot stays its own: it sits
-inside the menu button, before the agent mark's rule. No word shows; the mark's title and the pill's name say
-`<name> is working`, `is idle`, `is in an unknown state` or `is offline`. Omit it while no agent
-row is read.
+`unknown` or `ended`). The pill has one mark, which the shell owns, in one place that is always
+there and always as wide (#9242): the green pairing dot, or a small spinner in the working colour
+while the route's agent works (its still frame under reduced motion). Every other state shows the
+pairing dot. No word shows; the mark's title and the pill's name say `<name> is working`,
+`is idle`, `is in an unknown state` or `is offline`. While a route does not know its agent yet it
+says `reading`: the mark stays as the route before left it and changes once, when the answer is
+there. A route without an agent omits it. On another device a machine that does not answer shows
+its waiting dot, never the spinner.
 Global Search is the menu's field, above Home (#7026); the dialog it opens returns focus to the
 pill. The left group is the pill, then the route-owned title. The route supplies its one page `h1` here, without
 a duplicated large content title. Ancestor segments and their `/` separators use

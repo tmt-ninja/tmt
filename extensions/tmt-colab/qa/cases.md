@@ -914,6 +914,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** One tab bar shows at all times. Every tab is equally wide and stays where it is during
   every switch. The page from "+N" takes the row's last place and keeps it when another tab is chosen.
 
+### QA-078 Change pages while their agents work
+
+- **Kind:** visual
+- **Severity:** high
+- **Steps:**
+  1. Open four pages as tabs: two whose owner agent is working, one whose agent is idle and one
+     without an owner agent.
+  2. Change between them in every order, slowly and quickly, and go to the page list and back. Watch
+     the menu pill at the start of the bar and the tabs beside it.
+  3. Let one agent finish and another start while its page is open. This can take a minute to show.
+  4. Repeat at 390 px, in light and dark.
+- **Expected:** The pill has one mark. It is the working mark while the page's agent works, else the
+  green dot. The pill and the tabs never move or change their width. Between two pages whose agents
+  work the mark does not blink.
+- **Reproduce:** On published alpha.771 a second dot came and went with each page and pushed the
+  tabs (#9242).
+- **Automated by:** `e2e/document-tabs-steady.spec.ts`
+
 ### QA-045 Open a second page from the tab bar
 
 - **Kind:** functional

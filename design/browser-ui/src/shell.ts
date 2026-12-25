@@ -5,7 +5,7 @@ import {
   createShellMenuInteractions,
   type ShellMenuInteractions,
 } from './shell-menu-interactions.js';
-import { countText } from './static.js';
+import { countText, createBusyMark } from './static.js';
 import { keyTurn } from './trusted-activation.js';
 import {
   createShellTopBar,
@@ -685,9 +685,25 @@ export function mountShell(
   const openMachine = document.createElement('span');
   openMachine.className = 'tmt-ui-shell-brand-machine';
   openMachine.hidden = true;
+  // The pill's one mark, always there and always as wide (#9242): the pairing dot, or the working
+  // mark while the page's agent works. The page only says so (topbar.ts); its words are spoken.
+  const openState = document.createElement('span');
+  openState.className = 'tmt-ui-shell-open-state';
   const openDot = document.createElement('span');
   openDot.className = 'tmt-ui-shell-open-dot';
-  open.append(openMark, openWord, openModule, openMachine, icon(document, 'chevron-down'), openDot);
+  const openBusy = createBusyMark(document);
+  openBusy.setAttribute('aria-hidden', 'true');
+  const openAgent = document.createElement('span');
+  openAgent.className = 'tmt-ui-visually-hidden';
+  openState.append(openDot, openBusy, openAgent);
+  open.append(
+    openMark,
+    openWord,
+    openModule,
+    openMachine,
+    icon(document, 'chevron-down'),
+    openState,
+  );
   // The menu's head: the TMT mark and wordmark, and its close button.
   const brand = document.createElement('div');
   brand.className = 'tmt-ui-shell-brand';
@@ -764,6 +780,7 @@ export function mountShell(
   const pairingText = document.createElement('span');
   pairing.append(pairingDot, pairingText);
   let remote: ShellRemoteStatus | undefined;
+  let agentWorks = false;
   const remoteHref = () =>
     remote?.href ?? latest.rail.main.find((item) => item.id === 'remote')?.href ?? '/remote/';
   const syncPairing = () => {
@@ -780,6 +797,8 @@ export function mountShell(
     // On its own machine the pill keeps saying only that the browser is paired.
     const waiting = paired && latest.rail.elsewhere === true && latest.rail.waiting === true;
     openDot.style.background = waiting ? 'var(--tmt-ui-color-waiting)' : '';
+    // A machine that does not answer cannot say that its agent works.
+    openState.toggleAttribute('data-working', agentWorks && !waiting);
     open.setAttribute(
       'aria-description',
       waiting ? 'Paired, reconnecting' : paired ? 'Paired' : 'Not paired',
@@ -802,6 +821,12 @@ export function mountShell(
       syncPairing();
     },
     () => setOpen(false),
+    (working, phrase) => {
+      agentWorks = working;
+      syncPairing();
+      openState.title = phrase ?? '';
+      openAgent.textContent = phrase ? ` · ${phrase}` : '';
+    },
   );
   bar.after(menu);
   // Publish the physical bar and pill geometry once for all hosted route scrollers.

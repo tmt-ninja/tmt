@@ -622,6 +622,47 @@ it('passes machineName from the shell answer onto the rail model for the pill me
   expect(shellRail(undefined, { origin, href: `${origin}/` }).machineName).toBeUndefined();
 });
 
+it('keeps one mark in the pill: the page only says whether its agent works (#9242)', () => {
+  const root = document.createElement('div');
+  root.innerHTML = '<div class="tmt-ui-shell-content"><div class="tmt-ui-shell-bar"></div></div>';
+  const shell = mountShell(root, { rail: { main: [], bottom: [], paired: true } });
+  shell.setCommonControls({
+    openSearch() {},
+    remote: { kind: 'confirmed', liveSessions: 1, href: '/settings' },
+  });
+  const pill = root.querySelector<HTMLElement>('.tmt-ui-shell-open')!;
+  const mark = pill.querySelector<HTMLElement>('.tmt-ui-shell-open-state')!;
+  const parts = [...pill.childNodes];
+  const state = () => [mark.hasAttribute('data-working'), mark.title, mark.textContent];
+  const bar = shell.setTopBar();
+  expect(state()).toEqual([false, '', '']);
+  bar.setPillAgent!({ name: 'gui', state: 'working' });
+  expect(state()).toEqual([true, 'gui is working', ' · gui is working']);
+  // The next page does not know yet: the mark waits, the words of the page before do not.
+  bar.setPillAgent!('reading');
+  expect(state()).toEqual([true, '', '']);
+  bar.setPillAgent!({ name: 'core', state: 'ended' });
+  expect(state()).toEqual([false, 'core is offline', ' · core is offline']);
+  bar.setPillAgent!('reading');
+  expect(state()).toEqual([false, '', '']);
+  bar.setPillAgent!({ name: 'gui', state: 'working' });
+  bar.setPillAgent!();
+  expect(state()).toEqual([false, '', '']);
+  expect([...pill.childNodes]).toEqual(parts);
+  // A phone whose machine does not answer sees that, not the last work it heard of.
+  bar.setPillAgent!({ name: 'gui', state: 'working' });
+  const phone = { main: [], bottom: [], paired: true, elsewhere: true };
+  shell.update({ rail: { ...phone, waiting: true } });
+  expect(mark.hasAttribute('data-working')).toBe(false);
+  shell.update({ rail: phone });
+  expect(mark.hasAttribute('data-working')).toBe(true);
+  // A module that takes its bar away leaves no agent behind.
+  shell.setCommonControls(undefined);
+  expect(state()).toEqual([false, '', '']);
+  expect([...pill.childNodes]).toEqual(parts);
+  shell.dispose();
+});
+
 it('publishes physical shell and pill geometry while it resizes and clears it on disposal', () => {
   const observers = new Map<Element, { resize: () => void; disconnect: () => void }>();
   vi.stubGlobal(

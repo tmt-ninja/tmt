@@ -46,10 +46,10 @@
     },
     {
       "name": "browser",
-      "path": "assets/colab-runtime-browser-cdb6e60e2ac759d4.js",
-      "sha256": "cdb6e60e2ac759d44bda49480ad35507c6cdc18c2fe2885fc35000bd5e500024",
-      "length": 172010,
-      "gzip": 53024
+      "path": "assets/colab-runtime-browser-1d432e4da4bbf5b4.js",
+      "sha256": "1d432e4da4bbf5b473c6d1bcae618be5ee5a19dca53dda432399a6b220fbbf0e",
+      "length": 171737,
+      "gzip": 52993
     },
     {
       "name": "blocks",
@@ -80,7 +80,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "eff2e2ee709891240c478caf8bc12759d4b0b613cb09b7e108f1b3992e4d9c34",
+    "sha256": "5b5f08e99a82c827be297977f7c2732f000489eba72bafb95c1f2432ef8c289c",
     "length": 118622
   }
 }

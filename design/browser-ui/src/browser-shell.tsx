@@ -45,8 +45,8 @@ export interface BrowserTopBarProps {
   /** Flat keeps the normal bar geometry with a transparent surface and no rule. */
   surface?: ShellTopBarSurface;
   pillTitle?: ShellPillTitle;
-  /** The route owner's agent state in the pill, at rest and joined (#7157). */
-  pillAgent?: ShellPillAgent;
+  /** The route owner's agent state for the pill's mark (#7157), or that it is still being read. */
+  pillAgent?: ShellPillAgent | 'reading';
   title?: ReactNode;
   actions?: ReactNode;
   status?: ReactNode;
@@ -111,15 +111,19 @@ export function BrowserTopBar({
     );
   }, [slot, pillName, icon, ticket, stateLabel, tone, done, total]);
   useLayoutEffect(() => () => slot?.setPillTitle?.(), [slot]);
-  const { name: agentName, state: agentState } = pillAgent ?? {};
+  const reading = pillAgent === 'reading';
+  const { name: agentName, state: agentState } = reading || !pillAgent ? {} : pillAgent;
+  // Not taken back when the route goes: the next route says its own, and between them nothing blinks
+  // (#9242).
   useLayoutEffect(() => {
     slot?.setPillAgent?.(
-      agentName === undefined || agentState === undefined
-        ? undefined
-        : { name: agentName, state: agentState },
+      reading
+        ? 'reading'
+        : agentName === undefined || agentState === undefined
+          ? undefined
+          : { name: agentName, state: agentState },
     );
-  }, [slot, agentName, agentState]);
-  useLayoutEffect(() => () => slot?.setPillAgent?.(), [slot]);
+  }, [slot, reading, agentName, agentState]);
   const drawn = { title, status, actions };
   return parts.map(({ name, node }) => createPortal(drawn[name], node, name));
 }

@@ -1164,33 +1164,16 @@ function createIcon(name, doc = document) {
 }
 //#endregion
 //#region ../../../../design/browser-ui/src/topbar.ts
-/** How the pill speaks each agent state, and its mark's colour and shape. Idle is a quiet dot (green
-* stays the pill's own pairing dot), and an ended agent is offline: a dimmed ring, like the CLI's ○. */
-var pillAgentStates = {
-	working: {
-		phrase: "is working",
-		tone: "working",
-		shape: "dot"
-	},
-	idle: {
-		phrase: "is idle",
-		tone: "muted",
-		shape: "dot"
-	},
-	unknown: {
-		phrase: "is in an unknown state",
-		tone: "waiting",
-		shape: "dot"
-	},
-	ended: {
-		phrase: "is offline",
-		tone: "muted",
-		shape: "ring"
-	}
+/** How the pill speaks each agent state. */
+var pillAgentPhrases = {
+	working: "is working",
+	idle: "is idle",
+	unknown: "is in an unknown state",
+	ended: "is offline"
 };
 var NOTICES = "tmt-ui-shell-notices";
 /** Internal renderer shared by native and React shells. */
-function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemote, beforeSearch) {
+function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemote, beforeSearch, onAgent) {
 	const document = root.ownerDocument;
 	const view = document.defaultView;
 	let options;
@@ -1263,19 +1246,9 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 		summary.append(dot, status, count, meter);
 		pill.append(icon, ticket, pillTitle, summary);
 		const openerLabel = navigation.getAttribute("aria-label");
-		const agentMark = document.createElement("span");
-		agentMark.className = "tmt-ui-shell-pill-agent";
-		const agentDot = document.createElement("span");
-		agentDot.className = "tmt-ui-state-mark";
-		agentDot.dataset.shape = "dot";
-		agentDot.setAttribute("aria-hidden", "true");
-		const agentSpinner = createBusyMark(document);
-		agentSpinner.setAttribute("aria-hidden", "true");
-		const agentSpoken = document.createElement("span");
-		agentSpoken.className = "tmt-ui-visually-hidden";
-		agentMark.append(agentDot, agentSpinner, agentSpoken);
 		let identityLabel;
 		let agentPhrase;
+		let agentWorking = false;
 		const relabel = () => {
 			const base = identityLabel ?? openerLabel;
 			if (base === null) navigation.removeAttribute("aria-label");
@@ -1283,19 +1256,10 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 		};
 		const setPillAgent = (agent) => {
 			if (header.parentNode !== bar) return;
-			if (!agent) {
-				agentMark.remove();
-				agentPhrase = void 0;
-			} else {
-				const { phrase, tone, shape } = pillAgentStates[agent.state];
-				agentMark.dataset.state = agent.state;
-				agentDot.dataset.tone = tone;
-				agentDot.dataset.shape = shape;
-				agentPhrase = `${agent.name} ${phrase}`;
-				agentMark.title = agentPhrase;
-				agentSpoken.textContent = ` · ${agentPhrase}`;
-				if (agentMark.parentNode !== navigation) navigation.append(agentMark);
-			}
+			const known = agent === "reading" ? void 0 : agent;
+			if (agent !== "reading") agentWorking = known?.state === "working";
+			agentPhrase = known && `${known.name} ${pillAgentPhrases[known.state]}`;
+			onAgent?.(agentWorking, agentPhrase);
 			relabel();
 		};
 		const setPillTitle = (identity) => {
@@ -1322,7 +1286,7 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 				count.textContent = hasProgress ? `${progress.done}/${progress.total}` : "";
 				meter.hidden = !hasProgress;
 				fill.style.width = hasProgress ? `${Math.max(0, Math.min(100, progress.done / progress.total * 100))}%` : "0%";
-				if (pill.parentNode !== navigation) navigation.insertBefore(pill, agentMark.parentNode === navigation ? agentMark : null);
+				if (pill.parentNode !== navigation) navigation.append(pill);
 				identityLabel = [
 					"TMT menu",
 					identity.ticket,
@@ -1858,9 +1822,16 @@ function mountShell(root, view, select, layerHost) {
 	const openMachine = document.createElement("span");
 	openMachine.className = "tmt-ui-shell-brand-machine";
 	openMachine.hidden = true;
+	const openState = document.createElement("span");
+	openState.className = "tmt-ui-shell-open-state";
 	const openDot = document.createElement("span");
 	openDot.className = "tmt-ui-shell-open-dot";
-	open.append(openMark, openWord, openModule, openMachine, icon(document, "chevron-down"), openDot);
+	const openBusy = createBusyMark(document);
+	openBusy.setAttribute("aria-hidden", "true");
+	const openAgent = document.createElement("span");
+	openAgent.className = "tmt-ui-visually-hidden";
+	openState.append(openDot, openBusy, openAgent);
+	open.append(openMark, openWord, openModule, openMachine, icon(document, "chevron-down"), openState);
 	const brand = document.createElement("div");
 	brand.className = "tmt-ui-shell-brand";
 	brand.innerHTML = brandMarkSvg({ size: 28 });
@@ -1933,6 +1904,7 @@ function mountShell(root, view, select, layerHost) {
 	const pairingText = document.createElement("span");
 	pairing.append(pairingDot, pairingText);
 	let remote;
+	let agentWorks = false;
 	const remoteHref = () => remote?.href ?? latest.rail.main.find((item) => item.id === "remote")?.href ?? "/remote/";
 	const syncPairing = () => {
 		const paired = !latest.rail.ended && (latest.rail.paired === true || remote?.kind === "confirmed");
@@ -1944,6 +1916,7 @@ function mountShell(root, view, select, layerHost) {
 		openDot.toggleAttribute("data-paired", paired);
 		const waiting = paired && latest.rail.elsewhere === true && latest.rail.waiting === true;
 		openDot.style.background = waiting ? "var(--tmt-ui-color-waiting)" : "";
+		openState.toggleAttribute("data-working", agentWorks && !waiting);
 		open.setAttribute("aria-description", waiting ? "Paired, reconnecting" : paired ? "Paired" : "Not paired");
 	};
 	pairing.onclick = (event) => {
@@ -1955,7 +1928,12 @@ function mountShell(root, view, select, layerHost) {
 	const topBar = createShellTopBar(root, bar, open, railSearch, layerHost, (status) => {
 		remote = status;
 		syncPairing();
-	}, () => setOpen(false));
+	}, () => setOpen(false), (working, phrase) => {
+		agentWorks = working;
+		syncPairing();
+		openState.title = phrase ?? "";
+		openAgent.textContent = phrase ? ` · ${phrase}` : "";
+	});
 	bar.after(menu);
 	const measureChrome = () => {
 		const height = bar.offsetHeight;

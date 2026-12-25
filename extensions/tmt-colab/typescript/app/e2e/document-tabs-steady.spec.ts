@@ -36,8 +36,10 @@ interface Frame {
   bars: number;
   /** Page headers in the shared bar. */
   headers: number;
-  /** Each drawn tab's left edge and width, or the phone's one button. */
+  /** The left edge and width of the menu pill, and of each drawn tab or the phone's one button. */
   boxes: Record<string, [number, number]>;
+  /** The mark in the pill: the pairing dot's place, or that the page's agent works. */
+  mark: 'dot' | 'working';
   chosen?: string;
   /** The open side panel's left edge, and whether it is on its way. */
   panel?: number;
@@ -61,6 +63,7 @@ async function mount(page: Page, url: string, options: object = {}, unread?: str
         // The preview's own app stays hidden in the same document.
         const view = document.getElementById('tabs-fixture')!;
         const bars = view.querySelectorAll('.tmt-ui-document-tabs');
+        const pill = view.querySelector<HTMLElement>('.tmt-ui-shell-open');
         const drawn = [
           ...view.querySelectorAll<HTMLElement>(
             '[data-document-tab], .tmt-ui-document-tabs[data-compact] .tmt-ui-document-tabs-more',
@@ -71,11 +74,15 @@ async function mount(page: Page, url: string, options: object = {}, unread?: str
           bars: bars.length,
           headers: view.querySelectorAll('.tmt-ui-topbar .colab-topbar-identity').length,
           boxes: Object.fromEntries(
-            drawn.map((node) => {
+            [...(pill ? [pill] : []), ...drawn].map((node) => {
               const { left, width } = node.getBoundingClientRect();
-              return [node.dataset.documentTab ?? 'button', [left, width]];
+              return [
+                node === pill ? 'pill' : (node.dataset.documentTab ?? 'button'),
+                [left, width],
+              ];
             }),
           ),
+          mark: pill?.querySelector('.tmt-ui-busy-mark')?.checkVisibility() ? 'working' : 'dot',
           // While the opening frame is up React keeps the old page in the document, not drawn.
           panel: [...view.querySelectorAll('.tmt-side-panel:not([hidden])')]
             .find((node) => node.checkVisibility())
@@ -170,6 +177,92 @@ for (const width of [1440, 980])
           steady(await frames(page), 'from the page list');
         });
     });
+
+// The pages above have no owner. With one, its agent's state is the page's to say, and it used to
+// widen the pill on every page that had it and push the tabs (#9242).
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`the pill and the tabs stand still whatever a page's agent does at ${width} ${theme} (#9242)`, async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.addInitScript((value) => {
+      localStorage.setItem('tmt-ui-theme', value);
+      // The owner's answer reached this browser: it is paired, so the pill has its dot.
+      sessionStorage.setItem(
+        'tmt-shell-answer-v1',
+        JSON.stringify({
+          version: 1,
+          modules: [
+            {
+              extension: 'colab',
+              rail: { label: 'Colab', icon: 'file-text', path: '/colab/', order: 1 },
+              menu: [],
+              settings: [],
+            },
+          ],
+        }),
+      );
+    }, theme);
+    await page.emulateMedia({ colorScheme: theme });
+    const pages = [1, 2, 4, 3];
+    await mount(page, `/colab/pages/${id(1)}?tabs=-,${pages.slice(1).map(id).join(',')}`, {
+      wait: 200,
+      agents: { 1: 'working', 2: 'idle', 4: 'working' },
+    });
+    const pill = page.locator('#tabs-fixture .tmt-ui-shell-open');
+    const says = (words: string) => expect(pill).toHaveAccessibleName(new RegExp(`${words}$`));
+    const show = async (n: number) => {
+      if (width === 390) {
+        await page.getByRole('button', { name: '4 tabs', exact: true }).click();
+        const sheet = page.getByRole('dialog', { name: '4 tabs' });
+        await sheet.getByRole('button', { name: TITLES[n]!, exact: true }).click();
+      } else await tab(page, n).click();
+      await shown(page, n);
+    };
+    const shot = (name: string) => reviewScreenshot(page, `9242-${name}-${width}-${theme}.png`);
+    await shown(page, 1);
+    await says('Agent 1 is working');
+    await shot('working');
+    const opened = await frames(page);
+    steady(opened.slice(opened.findIndex((frame) => frame.bars > 0)), 'opening the window');
+    const marks = async (what: string) => {
+      const all = await frames(page);
+      steady(all, what);
+      return all.map((frame) => frame.mark).filter((mark, at, list) => mark !== list[at - 1]);
+    };
+    // Between two working agents nothing blinks, while the page loads or while its agent is read.
+    await show(4);
+    await says('Agent 4 is working');
+    expect(await marks('to another working agent')).toEqual(['working']);
+    await show(2);
+    await says('Agent 2 is idle');
+    expect(await marks('to an idle agent')).toEqual(['working', 'dot']);
+    await shot('idle');
+    await show(1);
+    await says('Agent 1 is working');
+    expect(await marks('to a working agent')).toEqual(['dot', 'working']);
+    // A page with no owner names no agent.
+    await show(3);
+    await expect(pill).not.toHaveAccessibleName(/Agent/);
+    await expect(pill.locator('.tmt-ui-busy-mark')).toBeHidden();
+    await expect(pill.locator('.tmt-ui-shell-open-dot')).toBeVisible();
+    expect(await marks('to a page without an owner')).toEqual(['working', 'dot']);
+    await shot('no-owner');
+    await show(1);
+    await says('Agent 1 is working');
+    await frames(page);
+    await backToPageList(page);
+    await expect(page.locator('section.home')).toBeVisible();
+    await expect(pill).not.toHaveAccessibleName(/Agent/);
+    expect(await marks('to the page list')).toEqual(['working', 'dot']);
+    await shot('list');
+  });
 
 test('a page from the +N list takes one place and the rest stay (#8815)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -380,7 +473,8 @@ for (const [width, theme] of [
         const width0 = during[0]!.boxes[before[0]!]![1];
         for (const frame of [...during, ...later]) {
           expect(frame.bars).toBe(1);
-          expect(Object.keys(frame.boxes).sort()).toEqual([...before].sort());
+          expect(Object.keys(frame.boxes).sort()).toEqual([...before, 'pill'].sort());
+          expect(moved(during[0]!.boxes.pill, frame.boxes.pill)).toBe(false);
           for (const [at, key] of before.entries()) {
             const [x, w] = frame.boxes[key]!;
             expect(Math.abs(w - width0)).toBeLessThanOrEqual(0.5);

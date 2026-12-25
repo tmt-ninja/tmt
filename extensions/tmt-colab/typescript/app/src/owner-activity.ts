@@ -34,12 +34,13 @@ function ownerState(row: OwnerRow | undefined): OwnerActivity | undefined {
  * own floor (`ACTIVITY_READ_INTERVAL_MS`), and again when the page shows after that floor. The
  * value only restricts: `working` holds back an action that would ask the agent again, while
  * unknown, ended, missing or unread telemetry reads as not busy. It never admits or sends anything.
+ * `reading` until the first answer for this owner, whatever it says.
  */
 export function useOwnerActivity(
   binding: Pick<AskBinding, 'observeDestinations'> | undefined,
   owner: CreatorTarget | undefined,
   observation: ActivityObservation | undefined,
-): OwnerActivity | undefined {
+): { activity?: OwnerActivity; reading: boolean } {
   const agentId = owner?.agentId;
   const machineId = owner?.machineId;
   const ownerKey = agentId === undefined ? undefined : `${machineId ?? ''}/${agentId}`;
@@ -109,5 +110,8 @@ export function useOwnerActivity(
       : undefined;
   const observed = row && { state: ownerState(row), at: observation!.receivedAt };
   const latest = observed && (!read || observed.at > read.at) ? observed : read;
-  return latest?.state;
+  return {
+    activity: latest?.state,
+    reading: !latest && !!binding?.observeDestinations && ownerKey !== undefined,
+  };
 }
