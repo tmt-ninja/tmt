@@ -32,10 +32,15 @@ var (
 	ErrStopped = errors.New("the page store does not hold this page")
 )
 
-// What a page keeps of its last changes, for tabs that were away: the newest
-// always, and more while they are recent and small. Nothing older than
+// What a page keeps of its last changes, for tabs that were away: the newest up
+// to mostBytes, and more while they are recent and small. Nothing older than
 // pagestore.KeptFor stays, so deleted text does not survive in here.
-const keepAge = 24 * 60 * 60 * 1000
+const (
+	keepAge = 24 * 60 * 60 * 1000
+	// mostBytes is what a page can hold. Who missed more gets the whole page. The
+	// newest change stays at any size, for what others typed while it came.
+	mostBytes = colabschema.BlockBatchBytes
+)
 
 var keepChanges, keepBytes = 200, 1 << 20 // tests keep fewer
 
@@ -470,7 +475,7 @@ func trim(changes []kept, now uint64) []kept {
 	for i := len(changes) - 1; i >= 0; i-- {
 		c := changes[i]
 		size += c.bytes
-		if now > c.at+pagestore.KeptFor || len(changes)-i > keepChanges && (now > c.at+keepAge || size > keepBytes) {
+		if now > c.at+pagestore.KeptFor || size > mostBytes && i < len(changes)-1 || len(changes)-i > keepChanges && (now > c.at+keepAge || size > keepBytes) {
 			break
 		}
 		from = i

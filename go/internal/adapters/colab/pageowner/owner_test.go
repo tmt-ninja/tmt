@@ -847,7 +847,8 @@ func TestOldChangesAreDropped(t *testing.T) {
 		"older than the rest": {append(slices.Repeat([]kept{at(7*day+1, 10)}, 100), slices.Repeat([]kept{at(0, 10)}, 50)...), 50},
 		"many of today":       {slices.Repeat([]kept{at(day, 100)}, 5000), 5000},
 		"many of yesterday":   {slices.Repeat([]kept{at(day+1, 100)}, 5000), 200},
-		"large ones of today": {slices.Repeat([]kept{at(0, 64<<10)}, 5000), 200},
+		"large ones of today": {slices.Repeat([]kept{at(0, 64<<10)}, 5000), 64},
+		"one larger still":    {slices.Repeat([]kept{at(0, 5<<20)}, 3), 1},
 		"more than 1 MiB":     {slices.Repeat([]kept{at(0, 1<<10)}, 5000), 1024},
 	} {
 		if got := len(trim(c.changes, 100*day)); got != c.want {
@@ -946,4 +947,50 @@ func TestAKilledOwnerLosesNothing(t *testing.T) {
 		}
 	}
 	t.Logf("%d kills, %d letters confirmed, %d of them in deleted blocks", rounds, len(confirmed), strings.Count(deleted, "")-1)
+}
+
+// The newest 200 changes can be large ones. Together they are never more than a
+// page can hold, neither in memory nor in the store.
+func TestLargeChangesAreNotAllKept(t *testing.T) {
+	blocks := fourBlocks()
+	for n := range 12 {
+		blocks[blockID(10+n)] = paragraph(fmt.Sprintf("m%02d5", n), "")
+	}
+	store, page := newPage(t, blocks, "a", "b")
+	a, _, err := page.Join(t.Context(), "a", "", "a", true, 0, start)
+	must(t, err)
+	b, _, err := page.Join(t.Context(), "b", "", "b", true, 0, start)
+	must(t, err)
+	const letters = 60 << 10 // of each block
+	all := func(s step) (ops []op) {
+		for n := range 12 {
+			ops = append(ops, typed(blockID(10+n), s))
+		}
+		return ops
+	}
+	kept := func(p *Page) (size int) {
+		for _, c := range p.now.changes {
+			size += c.bytes
+		}
+		return size
+	}
+	for n := range 10 {
+		_, err = change(t, page, b, start, all(step{Insert: strings.Repeat("b", letters)})...)
+		must(t, err)
+		_, err = change(t, page, b, start, all(step{Delete: letters})...)
+		must(t, err)
+		if size := kept(page); size > mostBytes || n > 6 && size < mostBytes-2*12*letters {
+			t.Fatal(n, size)
+		}
+	}
+	// Who was away for all of it gets the whole page. A change that was on its way
+	// while the last one came is still taken.
+	if _, joined := page.Watch(1); joined.Page == nil {
+		t.Fatal(len(joined.Missed))
+	}
+	_, err = page.Change(t.Context(), a, colabschema.PageChange{Number: 1, Base: page.now.revision - 1, Ops: []op{typed(blockID(1), step{Insert: "a"})}}, attribution(start))
+	must(t, err)
+	if again := reopen(t, store); kept(again) != kept(page) || len(again.now.changes) != len(page.now.changes) {
+		t.Fatal(kept(again), kept(page))
+	}
 }
