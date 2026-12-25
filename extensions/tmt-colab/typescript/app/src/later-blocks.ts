@@ -156,7 +156,8 @@ export function useLaterBlocks(
   const [later, setLater] = useState<ReadonlySet<string>>(() => {
     if (!pageId) return new Set();
     const ids = order();
-    const places = (known.current = leftPages.back(pageId)?.blocks);
+    const left = leftPages.back(pageId);
+    const places = (known.current = left?.blocks);
     const start = opens.block && topLevel(opens.block);
     // A depth says nothing of the block that stands there until all of them stand.
     if (!start && !places && opens.depth) return new Set();
@@ -170,7 +171,9 @@ export function useLaterBlocks(
       anchor?.top ?? 0,
       innerHeight,
     );
-    return new Set(ids.filter((id) => !near.has(id)));
+    // The caret goes back into its block, wherever the window stands.
+    const caret = left?.caret && topLevel(left.caret.cell?.table ?? left.caret.id);
+    return new Set(ids.filter((id) => !near.has(id) && id !== caret));
   });
   const waits = useRef(later);
   waits.current = later;
