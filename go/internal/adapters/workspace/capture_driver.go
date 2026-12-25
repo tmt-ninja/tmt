@@ -78,6 +78,7 @@ func captureDriver(ctx context.Context, root home.Root, hostName, socket string,
 			return false, err
 		}
 		snapshot := driverSnapshot(*found, rows)
+		snapshot.standsForOpened(root, hostName, snapshot.Server.Process)
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}

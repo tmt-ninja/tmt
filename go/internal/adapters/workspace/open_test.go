@@ -136,3 +136,33 @@ func TestADamagedRecordOfOpenedPanesDoesNotStopAnOpen(t *testing.T) {
 		t.Fatalf("the record was not replaced: %+v", again)
 	}
 }
+
+// A member who opens elsewhere leaves no empty tab, and a tab for a plain pane
+// is known in the next save, and again when the open had to start the server.
+func TestATabStandsForItsPaneAndNobodysPaneOpens(t *testing.T) {
+	source, _ := openFixture(t)
+	source.Document.Snapshot.Panes[2].LeftBy = "moved"
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	host := &startingHost{fakeOpenHost{panes: map[string]bool{}}}
+	now := core.ProcessIncarnation{PID: 7, StartIdentity: "now"}
+	for _, want := range []string{"opened relaunched", "skipped skipped"} {
+		result, err := source.Open(t.Context(), root, "fake", host, "/opt/tmt", nil)
+		if err != nil || len(result.Panes) != 2 || result.Panes[0].Status+" "+result.Panes[1].Status != want {
+			t.Fatalf("open = %+v, %v, want %s", result, err, want)
+		}
+	}
+	saved := Snapshot{Panes: []SnapshotPane{{ID: "fake_1"}, {ID: "%9", Native: "fake_2"}, {ID: "fake_3"}}}
+	saved.standsForOpened(root, "fake", now)
+	server := source.Document.Snapshot.Server
+	if got := [3]string{saved.Panes[0].StandsFor, saved.Panes[1].StandsFor, saved.Panes[2].StandsFor}; got != [3]string{restoredFrom(server, "%2"), restoredFrom(server, "%3"), ""} {
+		t.Fatalf("the panes stand for %q", got)
+	}
+}
+
+// startingHost runs only after its first pane opened.
+type startingHost struct{ fakeOpenHost }
+
+func (h *startingHost) Open(ctx context.Context, session, directory, command string) (string, error) {
+	h.server = core.ProcessIncarnation{PID: 7, StartIdentity: "now"}
+	return h.fakeOpenHost.Open(ctx, session, directory, command)
+}

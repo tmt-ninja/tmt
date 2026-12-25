@@ -70,6 +70,9 @@ type SnapshotPane struct {
 	Command  *SnapshotCommand  `json:"command"`
 	// StandsFor is the saved pane that a restore opened this one for.
 	StandsFor string `json:"standsFor,omitzero"`
+	// LeftBy is the member who had this pane and opens elsewhere, or was taken
+	// out. It is worked out at a restore and not saved.
+	LeftBy string `json:"-"`
 	// Native is the pane ID of a host other than tmux.
 	Native string `json:"native,omitzero"`
 }

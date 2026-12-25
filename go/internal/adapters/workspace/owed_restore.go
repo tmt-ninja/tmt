@@ -82,7 +82,8 @@ func PlainWindows(root home.Root, first Source, rest []Source) (*Source, *Window
 }
 
 // leaveOutTakenMembers turns the pane of a member that a person took out after
-// this save into a plain one, and marks who had ended before the last save.
+// this save, or that moved, into a plain one, and marks who had ended before
+// the last save.
 func (d *Document) leaveOutTakenMembers(root home.Root, socket string) {
 	owed, _ := owedOf(root, storeKey(socket), tmuxOwed(socket))
 	if owed.generation == "" {
@@ -98,7 +99,7 @@ func (d *Document) leaveOutTakenMembers(root home.Root, socket string) {
 			member := *identity
 			member.Ended, panes[i].Identity = ended, &member
 		} else if identity.Unverified == nil || *identity.Unverified != paneUnnamed {
-			panes[i].Identity = nil
+			panes[i].Identity, panes[i].LeftBy = nil, identity.ID
 		}
 	}
 	d.Snapshot.Panes = panes
@@ -206,15 +207,7 @@ func Rest(root home.Root, first Source) []Source {
 // brings back: those with a pane of no member, which no pane there stands for.
 // mixed counts the ones that have a member too.
 func plainWindows(newest Snapshot, opened []Snapshot) (_ Snapshot, mixed int) {
-	there := make(map[string]bool)
-	for _, snapshot := range opened {
-		for _, pane := range snapshot.Panes {
-			there[restoredFrom(snapshot.Server, pane.ID)] = true
-			if pane.StandsFor != "" {
-				there[pane.StandsFor] = true
-			}
-		}
-	}
+	there := standingPanes(opened)
 	windows := make(map[string]bool)
 	for _, pane := range newest.Panes {
 		if pane.Identity == nil && pane.Command == nil {

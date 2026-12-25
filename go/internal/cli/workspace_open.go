@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -42,9 +43,11 @@ const (
 
 func (h templateHost) Observe(ctx context.Context) (core.ProcessIncarnation, map[string]bool, bool, error) {
 	if h.name == "tmux" {
-		// Only snapshots without plain panes open here, and a member is found by
-		// its own record, so no pane has to be recognised again.
-		return core.ProcessIncarnation{}, nil, true, nil
+		live, err := h.liveTmux(ctx)
+		if err != nil {
+			return core.ProcessIncarnation{}, nil, false, err
+		}
+		return live.Process(), live.LivePanes(), true, nil
 	}
 	seen, err := host.DiscoverExternal(ctx, h.root, process.Runner{}, h.name, "", "")
 	if err != nil {
@@ -58,6 +61,19 @@ func (h templateHost) Observe(ctx context.Context) (core.ProcessIncarnation, map
 		panes[pane.ID] = true
 	}
 	return seen.Server, panes, !seen.Truncated, nil
+}
+
+// liveTmux reads the tmux server to open in, which may not run yet.
+func (h templateHost) liveTmux(ctx context.Context) (*tmux.WorkspaceRestoreHost, error) {
+	client, err := newTmuxClient()
+	if err != nil {
+		return nil, err
+	}
+	live, err := client.BeginWorkspaceRestore(ctx, h.socket)
+	if err == nil {
+		_, err = live.RestoreSessions(ctx)
+	}
+	return live, err
 }
 
 func (h templateHost) Open(ctx context.Context, session, directory, command string) (string, error) {

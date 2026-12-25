@@ -71,6 +71,8 @@ type everybody struct {
 	later []restorePart
 	// notOpened are windows with a plain pane that stay closed.
 	notOpened []*workspace.WindowsNotOpened
+	// left are snapshots whose members all open from another one.
+	left []restorePart
 	// noAgents says that a snapshot was found but none holds a member.
 	noAgents bool
 }
@@ -183,6 +185,7 @@ func (e *everybody) withRest(root home.Root) {
 		part.source = part.source.Without(claimed, part.source.Host == "tmux")
 		if part.members = part.source.Members(); len(part.members) == 0 {
 			found.noAgents = found.noAgents || saved == 0
+			found.left = append(found.left, part)
 			continue
 		}
 		for _, member := range part.members {
@@ -730,6 +733,7 @@ func (app application) restoreEverybody(ctx context.Context, root home.Root, inv
 		// Another host opens members only.
 		found.parts = slices.DeleteFunc(slices.Clone(found.parts), func(part restorePart) bool { return part.plain() })
 	}
+	found.arrange(ctx, target)
 	var members []workspace.SourceMember
 	for _, part := range found.parts {
 		members = append(members, part.members...)

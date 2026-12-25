@@ -378,12 +378,12 @@ a snapshot of it is refused with the command that starts its members.
 
 - **What it opens:** for the built-in host and for each tmux server the snapshot that this host's own restore would
   choose. A member that several of them hold starts once, from the newest one, and never when it already runs on any host;
-  its pane in the older snapshot stays a plain shell. One host that is refused does not stop the others.
+  a window of an older tmux snapshot that held only such members stays closed, and beside other panes the member's pane stays a plain shell. One host that is refused does not stop the others.
 - **At a terminal** the screen first lists, for each host, how many members will start, already run or cannot start and why,
   the age of the snapshot, members whose agent had ended before it, and known members that no listed snapshot holds. Then it asks one question.
   Enter, the first answer, is everybody where they were. The other answers are everybody in one usable host, and another saved
-  workspace, which shows the nine most useful ones with the most complete one of the store saved last marked, and asks the same
-  question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
+  workspace. In one host for everybody [no pane is opened empty or twice](#members-who-moved). The list of saved workspaces shows
+  the nine most useful ones with the most complete one of the store saved last marked, and asks the same question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
   `WORKSPACE_RESTORE_DECLINED`. Tmux servers saved more than seven days ago are only named with their command.
 - **With `--json` or without a terminal** nothing is asked. Of the tmux servers only the caller's own opens, or else the one
   saved last; every other one is named with its command, because nobody saw the list. A snapshot that needs consent is refused
@@ -428,6 +428,11 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
   command whose pane still exists is `skipped`; a member whose pane exists but that does not run is
   `needs_you` with the exact command. The record is no authority over a pane and a new server
   incarnation starts it afresh, as does a record that cannot be read: a plain pane may then open twice.
+- <a id="members-who-moved"></a>**No pane is opened empty or twice.** The saved pane of a member who opens elsewhere, or was taken out, gets no tab. When
+  everybody opens in tmux, a member of another host goes back to the pane that the snapshot of that tmux server still has for them,
+  in its split, with the conversation and folder saved last. This needs a server that is not the saved one and on which nothing
+  was restored yet; otherwise the member gets a tab. A plain pane that several snapshots hold opens once: a capture records the
+  saved pane that a tab was opened for (`standsFor`), from the record of the opened panes above.
 - **On the built-in host** only members start, one at a time, as in its own restore; `notOpened`
   counts the plain shells and commands left out.
 

@@ -94,7 +94,7 @@ func (s Source) Without(claimed map[string]bool, keepLayout bool) Source {
 			if !keepLayout {
 				continue
 			}
-			pane.Identity = nil
+			pane.Identity, pane.LeftBy = nil, pane.Identity.ID
 		}
 		panes = append(panes, pane)
 	}
@@ -197,10 +197,12 @@ func (s Source) BuiltinMembers() (choice BuiltinRestoreChoice, others int) {
 }
 
 // panes plans every saved pane in the order the person sees them. A tab of its
-// own holds any pane, so a floating pane needs no special case here.
+// own holds any pane, so a floating pane needs no special case here. The pane of
+// a member who opens elsewhere would only be an empty tab.
 func (s Source) panes(records []PreviewRecord, executable string) []preparedRevival {
 	snapshot := s.Document.Snapshot
 	snapshot.Windows = nil
+	snapshot.Panes = slices.DeleteFunc(slices.Clone(snapshot.Panes), func(pane SnapshotPane) bool { return pane.LeftBy != "" })
 	rows := prepareRevival(snapshot, records, executable)
 	orderAsShown(snapshot, rows)
 	return rows
@@ -383,6 +385,12 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 				break
 			}
 			pane.Native = &native
+			if server.PID == 0 {
+				// The first pane started the server.
+				if now, _, _, err := host.Observe(ctx); err == nil {
+					server, opened.Server = now, snapshotProcessWire(now)
+				}
+			}
 			opened.Panes[key] = native
 			if err := writeOpened(root, hostName, opened); err != nil && len(result.Failures) == 0 {
 				result.Failures = append(result.Failures, "Could not record the opened panes, so opening again would open plain panes twice: "+err.Error())
@@ -517,6 +525,9 @@ type openedPanes struct {
 }
 
 func openedFile(hostName string) string { return "restore-opened-" + hostName + ".json" }
+
+// standsForLimit bounds the name of the saved pane that another one stands for.
+const standsForLimit = 256
 
 // readOpened starts afresh for another server, whose panes are gone, and for a
 // record it cannot read: the worst that follows is a plain pane opened twice.
