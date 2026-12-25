@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -118,7 +119,7 @@ func askGuidedSetupConsent(input io.Reader, stdout, stderr io.Writer) (bool, err
 			return false, err
 		}
 	}
-	if _, err := io.WriteString(stderr, "Apply all of this? [y/N] "); err != nil {
+	if err := process.WriteQuestion(input, stderr, "Apply all of this? [y/N] "); err != nil {
 		return false, err
 	}
 	if buffer, ok := stderr.(interface{ Flush() error }); ok {

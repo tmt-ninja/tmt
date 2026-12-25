@@ -538,10 +538,10 @@ func (app application) requireHumanTerminal(ctx context.Context, inv invocation,
 	return nil
 }
 
-// askTypedApproval wants the name itself: a "y" typed ahead for something else
-// must not approve text that nobody has read.
+// askTypedApproval wants the name itself: a "y" out of habit must not approve
+// text that nobody has read.
 func askTypedApproval(stdin io.Reader, stderr io.Writer, action, name string) (bool, error) {
-	if _, err := io.WriteString(stderr, "To "+action+", type "+name+" and press Enter: "); err != nil {
+	if err := process.WriteQuestion(stdin, stderr, "To "+action+", type "+name+" and press Enter: "); err != nil {
 		return false, err
 	}
 	var answer []byte

@@ -159,11 +159,7 @@ func (app application) focusElsewhere(entry bindingEntry) *output.Failure {
 func (app application) askToActivate(name core.Name, stderr io.Writer) (bool, *output.Failure) {
 	text := fmt.Sprintf("%s is not the active pane of its tmux window. To show it here, that pane becomes the active one for everybody who looks at this window.\n"+
 		"Or go to it in a terminal with: %s focus -- %s\n%s", name, flavor.Binary, core.CommandWord(string(name)), ptyprotocol.ActivateQuestion)
-	// What was typed before the question is not its answer.
-	if err := process.DropTerminalInput(app.stdin); err != nil {
-		return false, bindingFailure("INPUT_ERROR", "Could not ask at this terminal. Nothing changed.", 1)
-	}
-	if _, err := io.WriteString(stderr, text); err != nil {
+	if err := process.WriteQuestion(app.stdin, stderr, text); err != nil {
 		return false, bindingFailure("OUTPUT_ERROR", "Could not ask at this terminal. Nothing changed.", 1)
 	}
 	agreed, err := readConsentAnswer(app.stdin, false)

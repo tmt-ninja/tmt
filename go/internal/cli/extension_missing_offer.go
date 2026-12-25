@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -87,7 +88,7 @@ func (ui missingExtensionOfferUI) writeQuestion(product, version, size, prefix s
 }
 
 func (ui missingExtensionOfferUI) ask() (bool, error) {
-	if _, err := io.WriteString(ui.stderr, "  Install it now? [Y/n] "); err != nil {
+	if err := process.WriteQuestion(ui.input, ui.stderr, "  Install it now? [Y/n] "); err != nil {
 		return false, err
 	}
 	if buffer, ok := ui.stderr.(interface{ Flush() error }); ok {

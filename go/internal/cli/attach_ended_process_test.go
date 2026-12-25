@@ -189,7 +189,7 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 		_, _, agent := w.builtInProcesses()
 		w.system("/bin/kill", "-TERM", agent)
 		w.until("the program ended", func() bool { _, launcher, _ := w.builtInProcesses(); return launcher == "" })
-		w.say(first, "clear; "+w.tmt+" attach worker")
+		w.afresh(first, w.tmt+" attach worker")
 		w.shows(first, endedQuestion)
 		if strings.Contains(w.screen(first), "keeps running") {
 			t.Fatalf("an ended member is said to run:\n%s", w.screen(first))
@@ -198,7 +198,7 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 		w.shows(first, "resume with: "+flavor.Binary+" resume -- worker")
 
 		// The same in one command, from a pane of another host.
-		w.say(first, "clear; "+w.tmt+" resume worker")
+		w.afresh(first, w.tmt+" resume worker")
 		w.resumed("worker", before, 2)
 		w.answers(first, "again")
 	})
@@ -273,12 +273,12 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 		w.shows(first, "Detached from worker")
 		w.system("/bin/kill", "-STOP", supervisor)
 		defer w.system("/bin/kill", "-CONT", supervisor)
-		w.say(first, "clear; "+w.tmt+" attach worker")
+		w.afresh(first, w.tmt+" attach worker")
 		w.shows(first, "its supervisor, process "+supervisor+", is busy or stopped")
 		w.shows(first, flavor.Binary+" restart -- worker")
 		// A start asks the person before it ends the terminal; outside any host,
 		// resume asks the member's own terminal.
-		w.say(first, "clear; env -u TMUX -u TMUX_PANE "+w.tmt+" resume worker")
+		w.afresh(first, "env -u TMUX -u TMUX_PANE "+w.tmt+" resume worker")
 		w.shows(first, "End it and start worker again? [y/N]")
 		w.say(first, "n")
 		w.shows(first, "Nothing was ended")

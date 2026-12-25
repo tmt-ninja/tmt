@@ -673,11 +673,7 @@ func (app application) askPerson(ctx context.Context, json bool, stderr io.Write
 			!app.caller.isPerson(ctx) {
 			return notAsked
 		}
-		if _, err := io.WriteString(stderr, clistyle.Escape(question)+" [y/N] "); err != nil {
-			return notAsked
-		}
-		// An answer typed before the question was for something else.
-		if err := process.DropTerminalInput(app.stdin); err != nil {
+		if err := process.WriteQuestion(app.stdin, stderr, clistyle.Escape(question)+" [y/N] "); err != nil {
 			return notAsked
 		}
 		if yes, err := readConsentAnswer(app.stdin, false); err != nil || !yes {

@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
@@ -101,7 +102,7 @@ func approveUpgradePlan(ctx context.Context, screen upgradeTerminal, preview upg
 	if !material {
 		return true, true, nil
 	}
-	if _, err := io.WriteString(stderr, "  Upgrade? [Y/n] "); err != nil {
+	if err := process.WriteQuestion(screen.input, stderr, "  Upgrade? [Y/n] "); err != nil {
 		return false, false, err
 	}
 	accepted, err = readConsentAnswer(screen.input, true)

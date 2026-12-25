@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -36,7 +37,7 @@ func (c command) turnOn() error {
 	if accessState(c.root) == "on" {
 		return clistyle.WriteSuccess(c.out, c.terminal(), "Remote is already on")
 	}
-	if _, err := fmt.Fprint(c.stderr, "This lets the TMT GUI and devices you paired connect to this machine again. Turn Remote on? [y/N] "); err != nil {
+	if err := process.WriteQuestion(os.Stdin, c.stderr, "This lets the TMT GUI and devices you paired connect to this machine again. Turn Remote on? [y/N] "); err != nil {
 		return err
 	}
 	line, err := bufio.NewReader(io.LimitReader(os.Stdin, 64)).ReadString('\n')

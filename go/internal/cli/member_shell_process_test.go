@@ -188,7 +188,7 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 	answers(flavor.Binary+" whoami", "0", "worker (saved)")
 
 	for count, command := range []string{flavor.Binary + " resume", flavor.Binary + " run worker claude", flavor.Binary + " resume worker"} {
-		w.say(view, "clear; "+command+"; echo status:$?.")
+		w.afresh(view, command+"; echo status:$?.")
 		started(count + 2)
 		if member := w.member("worker"); member.Pane != place {
 			t.Fatalf("%s left the terminal: %+v", command, member)
@@ -212,7 +212,7 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 	}
 	busy := func() {
 		t.Helper()
-		w.say(view, "clear; sleep 300")
+		w.afresh(view, "sleep 300")
 		w.until("busy", func() bool { return len(check().Running) == 1 })
 	}
 
@@ -224,7 +224,7 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 	other.shows("sleep runs in the shell of worker's terminal and will end.")
 	other.shows("[y/N]")
 	w.server.Run("send-keys", "-t", view, "C-c")
-	w.say(view, "clear; "+flavor.Binary+" resume; echo status:$?.")
+	w.afresh(view, flavor.Binary+" resume; echo status:$?.")
 	started(5)
 	w.until("bound", func() bool {
 		return w.api("terminal.stream", id).Foreground == "" && w.member("worker").RunningDriver == "claude"
