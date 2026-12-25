@@ -33,12 +33,16 @@ type checkWorld struct {
 	bin, tmp string
 	root     string
 	owner    string
-	marks    int
 	anchor   int64 // where the hourly schedule of a defined job starts
-	// One terminal serves every command of a test.
+	askedTerminal
+}
+
+// askedTerminal is one terminal for every command of a test.
+type askedTerminal struct {
 	tty     *os.File
 	input   io.Writer
 	display *focusTerminalOutput
+	marks   int
 }
 
 func newCheckWorld(t *testing.T) *checkWorld {
@@ -73,17 +77,25 @@ func (w *checkWorld) json(status int, args ...string) map[string]any {
 	return view
 }
 
-// terminal runs a command as a person would, types the answer to its question,
-// and returns what the terminal showed.
 func (w *checkWorld) terminal(status int, typed string, args ...string) string {
 	w.Helper()
+	return w.askedTerminal.run(w.T, w.app, status, typed, args...)
+}
+
+// run runs a command as a person would, types the answer to its question,
+// and returns what the terminal showed.
+func (w *askedTerminal) run(t *testing.T, app application, status int, typed string, args ...string) string {
+	t.Helper()
 	from := len(w.display.String())
-	app := w.app
 	app.stdin = w.tty
 	// A question takes only an answer that is typed after it.
 	ended, answered := make(chan struct{}), make(chan error, 1)
 	go func() {
-		for !strings.HasSuffix(w.display.String()[from:], " and press Enter: ") {
+		for {
+			shown := w.display.String()[from:]
+			if strings.HasSuffix(shown, " and press Enter: ") || strings.HasSuffix(shown, " [y/N] ") {
+				break
+			}
 			select {
 			case <-ended:
 				answered <- nil
@@ -94,24 +106,24 @@ func (w *checkWorld) terminal(status int, typed string, args ...string) string {
 		_, err := io.WriteString(w.input, typed)
 		answered <- err
 	}()
-	code := app.run(w.Context(), args, w.tty, w.tty)
+	code := app.run(t.Context(), args, w.tty, w.tty)
 	close(ended)
 	if err := <-answered; err != nil {
-		w.Fatal(err)
+		t.Fatal(err)
 	}
 	// A marker behind the output shows that all of it has arrived.
 	w.marks++
 	mark := fmt.Sprintf("[end %d]", w.marks)
 	if _, err := io.WriteString(w.tty, mark); err != nil {
-		w.Fatal(err)
+		t.Fatal(err)
 	}
 	var shown string
-	waitForPrivateFake(w.T, w.Context(), func() (done bool, err error) {
+	waitForPrivateFake(t, t.Context(), func() (done bool, err error) {
 		shown, _, done = strings.Cut(w.display.String()[from:], mark)
 		return done, nil
 	})
 	if code != status {
-		w.Fatalf("%v: exit %d, want %d\n%s", args, code, status, shown)
+		t.Fatalf("%v: exit %d, want %d\n%s", args, code, status, shown)
 	}
 	return shown
 }
@@ -172,7 +184,7 @@ func TestOnlyAPersonInATerminalApprovesACheck(t *testing.T) {
 	refused(w.json(5, "orch", "job", "approve", "j1"))
 	refused(w.json(5, "orch", "job", "budget", "--daily-usd", "1"))
 	w.as(callerProviderChain)
-	contains(t, w.terminal(5, "y\n", "orch", "job", "approve", "j1"), "Only the user can do this")
+	contains(t, w.terminal(5, "", "orch", "job", "approve", "j1"), "Only the user can do this")
 	contains(t, w.terminal(5, "", "orch", "job", "revoke", "j1"), "Only the user can do this")
 	w.as(callerShellChain)
 
@@ -180,8 +192,7 @@ func TestOnlyAPersonInATerminalApprovesACheck(t *testing.T) {
 	if code := unapproved["result"].(map[string]any)["error"].(map[string]any)["code"]; code != "unapproved" {
 		t.Fatalf("unapproved run = %v", unapproved)
 	}
-	// The refused call above never read its "y": it must not approve this one.
-	contains(t, w.terminal(0, "", "orch", "job", "approve", "j1"), "Not approved")
+	contains(t, w.terminal(0, "y\n", "orch", "job", "approve", "j1"), "Not approved")
 	w.json(1, "orch", "job", "send", "j1", "--yes")
 
 	shown := w.terminal(0, "j1\n", "orch", "job", "approve", "j1")

@@ -5,8 +5,6 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,13 +22,10 @@ import (
 // can start a real provider or use an account.
 type evaluatorWorld struct {
 	*testing.T
-	app     application
-	root    string
-	bin     string
-	marks   int
-	tty     *os.File // one terminal serves every command of a test
-	input   io.Writer
-	display *focusTerminalOutput
+	app  application
+	root string
+	bin  string
+	askedTerminal
 }
 
 func newEvaluatorWorld(t *testing.T) *evaluatorWorld {
@@ -68,32 +63,9 @@ func (w *evaluatorWorld) list() (view evaluatorListReport) {
 	return view
 }
 
-// terminal runs a command as a person would, with typed input, and returns
-// what the terminal showed.
 func (w *evaluatorWorld) terminal(status int, typed string, args ...string) string {
 	w.Helper()
-	from := len(w.display.String())
-	if _, err := io.WriteString(w.input, typed); err != nil {
-		w.Fatal(err)
-	}
-	app := w.app
-	app.stdin = w.tty
-	code := app.run(w.Context(), args, w.tty, w.tty)
-	// A marker behind the output shows that all of it has arrived.
-	w.marks++
-	mark := fmt.Sprintf("[end %d]", w.marks)
-	if _, err := io.WriteString(w.tty, mark); err != nil {
-		w.Fatal(err)
-	}
-	var shown string
-	waitForPrivateFake(w.T, w.Context(), func() (done bool, err error) {
-		shown, _, done = strings.Cut(w.display.String()[from:], mark)
-		return done, nil
-	})
-	if code != status {
-		w.Fatalf("%v: exit %d, want %d\n%s", args, code, status, shown)
-	}
-	return shown
+	return w.askedTerminal.run(w.T, w.app, status, typed, args...)
 }
 
 func (w *evaluatorWorld) shows(text string, wants ...string) {
