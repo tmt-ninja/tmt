@@ -1,5 +1,6 @@
 import type { VerifiedAsks } from './ask-records.js';
 import type { RetainedFold } from './connection.js';
+import type { OwnerRead } from './owner-activity.js';
 import type { PageChannel } from './page-channel.js';
 import type { PageView } from './transport.js';
 
@@ -10,6 +11,12 @@ const HELD_PER_BYTE = 32;
 /** For all of them together. */
 const KEPT_BYTES = 128 * 1024 * 1024;
 
+/** What a part of the page found out for itself last. The part writes it here, and a return starts from
+ * it until that part has asked again (#9038). */
+export interface LastKnown {
+  owner?: OwnerRead;
+}
+
 /** All a page that is left goes on from: its applied updates, and where it stood in the page store. */
 export interface KeptPage {
   readonly state: RetainedFold;
@@ -17,6 +24,7 @@ export interface KeptPage {
   /** The asks whose signatures were verified; each is known by its own bytes. */
   readonly asks: VerifiedAsks;
   readonly shown: ShownPart;
+  readonly last: LastKnown;
 }
 
 /** What the page showed beside its document, which a return shows again until its own answers come. */

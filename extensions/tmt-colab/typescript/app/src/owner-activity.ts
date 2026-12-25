@@ -12,6 +12,13 @@ export interface OwnerActivity {
   name?: string;
 }
 
+/** The last read of an owner's state, and when. */
+export interface OwnerRead {
+  owner: string;
+  state: OwnerActivity | undefined;
+  at: number;
+}
+
 type OwnerRow = Pick<AgentDestination, 'machine' | 'agent' | 'activity'> & { name?: string };
 
 /** The owner's one row, or nothing when no row, or more than one, names it. */
@@ -40,23 +47,25 @@ export function useOwnerActivity(
   binding: Pick<AskBinding, 'observeDestinations'> | undefined,
   owner: CreatorTarget | undefined,
   observation: ActivityObservation | undefined,
+  kept?: { owner?: OwnerRead },
 ): { activity?: OwnerActivity; reading: boolean } {
   const agentId = owner?.agentId;
   const machineId = owner?.machineId;
   const ownerKey = agentId === undefined ? undefined : `${machineId ?? ''}/${agentId}`;
   // The last read lasts across a new binding (a reconnect), so the gate never opens for a round
   // trip while the agent works; a read of another owner is never this owner's.
-  const [last, setRead] = useState<{
-    owner: string;
-    state: OwnerActivity | undefined;
-    at: number;
-  }>();
+  // So does the one a page was left with, until its return has read again.
+  const [last, setLast] = useState(kept?.owner);
   const read = last && last.owner === ownerKey ? last : undefined;
   useEffect(() => {
     if (!binding?.observeDestinations || agentId === undefined || ownerKey === undefined) return;
     let stopped = false;
     let readAt = -Infinity;
     const target = { agentId, machineId };
+    const setRead = (read: OwnerRead) => {
+      if (kept) kept.owner = read;
+      setLast(read);
+    };
     const readNow = () => {
       if (stopped || document.hidden) return;
       readAt = performance.now();
@@ -93,7 +102,7 @@ export function useOwnerActivity(
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', shown);
     };
-  }, [binding, agentId, machineId, ownerKey]);
+  }, [binding, agentId, machineId, ownerKey, kept]);
   // The Ask observation's own read of the same rows, when it is the newer one. It lists the
   // request's agents only, so one without the owner's row says nothing about the owner.
   const row =

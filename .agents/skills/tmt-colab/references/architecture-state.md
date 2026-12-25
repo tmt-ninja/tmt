@@ -414,6 +414,8 @@ epoch or outlived the session is released. The main side checks once whatever it
 skips only what it found unchanged itself, never on the Worker's word. `KeptPage.shown` keeps the
 discussion, status and to-do numbers that were verified when the page was left, so its first frame is
 the page as it was; the new connection's own answers replace them, and a refused resume drops them.
+`KeptPage.last` holds what a part of the page found out itself: the last read of the owner's agent
+state, which the pill's mark starts from (`owner-activity.ts`).
 
 The page on screen stays until the next one takes its place whole; only the tab says that it loads.
 The opening frame (`PageFrame` in `router.tsx`) is for a page whose content is slow, and for a kept

@@ -282,6 +282,20 @@ async function watchScreen(page: Page) {
   });
 }
 
+/** Keeps the screen as the first frame with this block painted it, before anything the next brings. */
+const watchFirstFrame = (page: Page, block: string) =>
+  page.evaluate((id) => {
+    window.firstFrame = new Promise((resolve) => {
+      const look = () => {
+        if (!document.querySelector(`[data-block-id="${id}"]`)) return requestAnimationFrame(look);
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => resolve(window.onScreen());
+        port2.postMessage(null);
+      };
+      requestAnimationFrame(look);
+    });
+  }, block);
+
 /** A page that was left comes back whole: its first frame is the one it settles in, with its comments,
  * their number, its status and its progress. */
 for (const width of [1440, 390])
@@ -347,19 +361,7 @@ for (const width of [1440, 390])
       for (const round of [1, 2]) {
         await show(notes);
         await settled();
-        await page.evaluate((id) => {
-          window.firstFrame = new Promise((resolve) => {
-            const look = () => {
-              if (!document.querySelector(`[data-block-id="${id}"]`))
-                return requestAnimationFrame(look);
-              // After this frame is painted, before anything the next one brings.
-              const { port1, port2 } = new MessageChannel();
-              port1.onmessage = () => resolve(window.onScreen());
-              port2.postMessage(null);
-            };
-            requestAnimationFrame(look);
-          });
-        }, plan.ids[0]!);
+        await watchFirstFrame(page, plan.ids[0]!);
         await show(plan);
         const first = await page.evaluate(() => window.firstFrame);
         const last = await settled();
@@ -370,3 +372,46 @@ for (const width of [1440, 390])
       }
     });
   });
+
+/** The menu pill says what the agent of the page does. A page that comes back says it in its first frame
+ * as it was left, not first what the page before it said. */
+test("a return starts with its own agent's state in the menu pill", async () => {
+  test.setTimeout(120_000);
+  await withWorld(async (world) => {
+    const { door, page, notes } = await threeTabs(world);
+    const { pane } = await world.startAgent('gui-claude');
+    const colab = async (...args: string[]) =>
+      JSON.parse(
+        (
+          await promisify(execFile)(world.binaries.colab, [...args, '--json'], {
+            env: world.env(pane),
+          })
+        ).stdout,
+      );
+    const owned = await colab('page', 'create', '--title', 'Owned', '--no-open', '--structured');
+    const id = randomUUID();
+    const file = join(world.root, 'owned.json');
+    writeFileSync(file, JSON.stringify([{ op: 'insert', id, type: 'paragraph', text: 'Mine.' }]));
+    await colab('block', 'batch', owned.pageId, '--file', file);
+
+    const url = new URL(owned.path, door.origin);
+    url.searchParams.set('tabs', `-,${notes.pageId}`);
+    await page.goto(url.href);
+    const mark = page.locator('.tmt-ui-shell-open:visible .tmt-ui-shell-open-state');
+    await expect(mark).toHaveAttribute('title', /^gui-claude is /);
+    await page.evaluate(() => {
+      window.onScreen = () => [
+        document.querySelector('.tmt-ui-shell-open-state')!.getAttribute('title')!,
+      ];
+    });
+    const left = await screen(page);
+    const tab = (pageId: string) => page.locator(`[data-document-tab="${pageId}"]`);
+    // Nobody's page is in between: its mark must not go on, on either side.
+    await tab(notes.pageId).click();
+    await expect(page.locator(`[data-block-id="${notes.ids[0]}"]`)).toBeVisible();
+    await expect(mark).toHaveAttribute('title', '');
+    await watchFirstFrame(page, id);
+    await tab(owned.pageId).click();
+    expect(await page.evaluate(() => window.firstFrame)).toEqual(left);
+  });
+});
