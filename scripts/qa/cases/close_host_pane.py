@@ -1,8 +1,8 @@
-"""QA-196: a close or delete of a member never ends a person's program in its pane without a question: Rex and Herdr.
+"""QA-196: a close or delete of a member never ends a person's program in its pane without a question: Rex, Herdr and tmux.
 
 Needs Rex or Herdr on this computer; the server is the case's own, as in QA-130. QA_CLI is the folder of
-an unpacked tmt-cli archive. TMT opens and closes panes in Rex only: a Herdr pane has to stay."""
-import json, os, re, shutil, signal, subprocess, sys, time
+an unpacked tmt-cli archive. TMT closes panes in Rex only: a Herdr or tmux pane has to stay."""
+import json, os, re, shlex, shutil, signal, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from rex_world import RexWorld, W, NotTested, until
 from member_states import dialog, reached
@@ -13,6 +13,11 @@ PROGRAM = 'recorder'  # Writes down each line that it reads, so that its record 
 
 def programs(w):
     return [a['pid'] for a in w.agents() if a['provider'] == PROGRAM]
+
+
+def agents(w):
+    """Without the store: while no TMT program has it open, a suspended agent's record cannot be read."""
+    return [a['pid'] for a in w.agents() if a['provider'] != PROGRAM]
 
 
 class Rex(RexWorld):
@@ -37,6 +42,27 @@ class Rex(RexWorld):
 
     def there(self):
         return self.opened in self.rex('block', 'ls', '--json')
+
+
+class Tmux(W.World):
+    """A pane from TMT's own template in the world's own tmux server."""
+    def begin(self):
+        self.pane()  # Another window keeps the session.
+        self.private()
+
+    def open(self):
+        hosts = json.loads(self.ask(self.pane(), 'tmt host templates --json')[1])['hosts']
+        argv = next(h['launch']['argv'] for h in hosts if h['host'] == 'tmux')
+        code, out = self.ask(self.pane(), shlex.join({'{session}': 'team', '{command}': 'tmt run --save worker claude'}.get(x, x) for x in argv))
+        self.opened = out.strip()
+        if code or not self.tmux('show-options', '-p', '-v', '-t', self.opened, '@tmt.opened'):
+            raise NotTested(f'TMT marked no pane as its own: {out}')
+
+    def line(self, text):
+        self.type(self.opened, text)
+
+    def there(self):
+        return self.opened in self.tmux('list-panes', '-a', '-F', '#{pane_id}').split()
 
 
 class Herdr(Rex):
@@ -154,17 +180,31 @@ def nothing(w):
     w.check(code == 0 and reached('the pane to close', lambda: not w.there(), 10), 'without a program it closes the first time', out)
 
 
-def herdr(w):
-    member(w)
+def kept(w, suspended=False):
+    """Where TMT closes no pane: nothing to ask, and the program stays through both."""
+    member(w, program=not suspended)
+    if suspended:
+        w.line('tmt resume worker')
+        until('worker to come back', lambda: w.agent('worker'), 20)
+        time.sleep(1.5)
+        w.tmux('send-keys', '-t', w.opened, 'C-z')
+        time.sleep(1)
+        w.line(f'{w.bin}/{PROGRAM}')
+        until('the program beside the suspended agent', lambda: programs(w) and agents(w))
+    code, out = w.tmt('stop', 'worker', '--close')
+    w.check(code == 1 and 'pane was left open' in out, 'tmt stop --close says that the pane stays', (code, out))
+    w.check(not agents(w), 'no agent of the member is left', agents(w))
+    stays(w, 'after tmt stop --close')
     w.squad('qa', 'worker')
     view = W.Board(w, 'worker', rows=46, cols=170)
     ask(view)
     w.check(reached('the delete', lambda: deleted(w, 'worker'), 20), 'the member is deleted the first time', dialog(view))
     w.check(reached('the word', lambda: 'its pane is still open' in view.text(), 5), 'the board says that the pane stays', view.footer())
-    stays(w, 'in Herdr')
+    stays(w, 'after the delete')
 
 
-VARIANTS = {'board': (Rex, board), 'person': (Rex, person), 'script': (Rex, script), 'nothing': (Rex, nothing), 'herdr': (Herdr, herdr)}
+VARIANTS = {'board': (Rex, board), 'person': (Rex, person), 'script': (Rex, script), 'nothing': (Rex, nothing),
+            'herdr': (Herdr, kept), 'tmux': (Tmux, kept), 'tmux-suspended': (Tmux, lambda w: kept(w, suspended=True))}
 
 
 if __name__ == '__main__':

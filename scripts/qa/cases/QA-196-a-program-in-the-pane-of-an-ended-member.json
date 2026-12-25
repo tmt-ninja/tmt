@@ -8,7 +8,7 @@
     9084
   ],
   "start": [
-    "A member in a pane that TMT opened on a private Rex server, or in a pane of a private Herdr server. Its agent has ended, and a person started a program in that pane.",
+    "A member in a pane that TMT opened on a private Rex or tmux server, or in a pane of a private Herdr server. Its agent has ended, or in tmux is suspended, and a person started a program in that pane.",
     "Fake provider that reports through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
   ],
   "steps": [
@@ -16,14 +16,14 @@
     "Run `tmt stop --close` in a terminal, and answer y.",
     "Run it without a terminal, and with `--json`.",
     "Run it when no program is in the pane.",
-    "Delete a member in Herdr on the board."
+    "In Herdr and in tmux run `tmt stop --close`, then delete the member on the board."
   ],
   "expect": [
     "Before anything ends, the question names the program; pane and program still work, by the program's own record.",
     "The yes ends the program, closes the pane and, on the board, deletes the member.",
     "Without a terminal the command refuses with exit 5 and names the command for the person.",
     "Without a program the pane closes the first time, without a question.",
-    "In Herdr the member is deleted, the pane and the program stay, and the board says so."
+    "In Herdr and tmux the member is deleted, the pane and the program stay, and both answers say so."
   ],
   "symptom": [
     "\"Deleted worker\", and the pane with the person's program is gone."
@@ -31,12 +31,12 @@
   "control": "A pane proves that it is private before a member starts, and the program runs before the delete.",
   "proof": {
     "fails_on": [
-      "main at d00a0dcfbc for board, person and script"
+      "the published 5.0.0-alpha.954 for board, person and script"
     ],
     "passes_on": [
       "the change of #9221 for all"
     ],
-    "by": "tui-claude-22, 1 run of each"
+    "by": "tui-claude-22, macOS, 1 run of each"
   },
   "needs": {
     "platform": [
@@ -78,6 +78,16 @@
       "name": "herdr",
       "runs": 3,
       "what": "a Herdr pane, which TMT never closes"
+    },
+    {
+      "name": "tmux",
+      "runs": 3,
+      "what": "a tmux pane that TMT opened, which it does not close"
+    },
+    {
+      "name": "tmux-suspended",
+      "runs": 3,
+      "what": "the same beside a suspended agent"
     }
   ],
   "automated_by": "TestStopAsksBeforeItClosesAHostPaneOverAProgram covers the stop with a stand-in driver, not a real host or the board"
