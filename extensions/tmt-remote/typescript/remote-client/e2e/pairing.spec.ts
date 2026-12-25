@@ -937,19 +937,37 @@ async function watchPairing(page: Page) {
   };
 }
 
-/** Raw click deliberately avoids Playwright's enabled-control auto-wait. */
+/** Somebody who types before the form is there reaches no field and sends nothing. */
 async function earlyPairingAttempt(page: Page) {
-  await page.locator('#name').fill('Readiness browser');
-  const box = await page.getByRole('button', { name: 'Pair', exact: true }).boundingBox();
-  if (!box) throw new Error('No pairing control.');
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  // Native submission in the broken page can leave navigation pending; do not auto-wait it.
+  await expect(page.locator('#pair')).toBeHidden();
+  await page.keyboard.press('Tab');
   await page.evaluate(() => document.getElementById('name')!.focus());
+  await page.keyboard.type('early');
   await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => document.activeElement?.closest('#pair') ?? null)).toBeNull();
 }
 
-for (const phase of ['SDK import', 'offer response']) {
-  test(`pairing stays unavailable during ${phase} and preserves the deliberate attempt`, async () => {
+/** Hold the look for an earlier pairing back until the page dispatches `release-lookup`. */
+function holdLookup() {
+  const open = IDBFactory.prototype.open;
+  const released = new Promise((resolve) =>
+    addEventListener('release-lookup', resolve, { once: true }),
+  );
+  IDBFactory.prototype.open = function (...args) {
+    const opening = open.apply(this, args);
+    Object.defineProperty(opening, 'onsuccess', {
+      set: (done: () => void) =>
+        opening.addEventListener('success', () => {
+          document.documentElement.dataset.lookup = 'held';
+          void released.then(done);
+        }),
+    });
+    return opening;
+  };
+}
+
+for (const phase of ['SDK import', 'earlier pairing', 'offer response']) {
+  test(`the pairing form waits for the ${phase} and keeps every letter typed in it`, async () => {
     pair = spawn(BINARY, ['pair', '--json'], { env });
     const events = lines(pair);
     const offer = await events.next();
@@ -958,14 +976,16 @@ for (const phase of ['SDK import', 'offer response']) {
     const observed = await watchPairing(page);
     const gate = routeBarrier();
     const firstPost = routeBarrier();
-    await page.route(
-      phase === 'SDK import' ? '**/sdk/remote-v1.js' : '**/sdk/pair-offer',
-      async (route) => {
-        gate.arrive();
-        await gate.held;
-        await route.continue();
-      },
-    );
+    if (phase === 'earlier pairing') await page.addInitScript(holdLookup);
+    else
+      await page.route(
+        phase === 'SDK import' ? '**/sdk/remote-v1.js' : '**/sdk/pair-offer',
+        async (route) => {
+          gate.arrive();
+          await gate.held;
+          await route.continue();
+        },
+      );
     await page.route('**/r/*/pair', async (route) => {
       if (observed.posts.length === 1) {
         firstPost.arrive();
@@ -975,20 +995,31 @@ for (const phase of ['SDK import', 'offer response']) {
     });
     try {
       await page.goto(offer.link as string, { waitUntil: 'domcontentloaded' });
-      await gate.reached;
+      if (phase === 'earlier pairing')
+        await expect(page.locator('html')).toHaveAttribute('data-lookup', 'held');
+      else await gate.reached;
       await earlyPairingAttempt(page);
-      await expect(page.getByRole('button', { name: 'Pair', exact: true })).toBeDisabled();
-      await expect(page.locator('#pair')).toBeVisible();
-      await expect(page.locator('#name')).toHaveValue('Readiness browser');
+      if (phase !== 'SDK import')
+        await expect(page.locator('#status')).toHaveText(
+          'Checking this browser and the pairing link…',
+        );
       expect(page.url()).toBe(`${origin}/remote/pair`);
       expect(observed.posts).toEqual([]);
       expect(await observed.violations()).toEqual([]);
       await captureState(
         page,
-        `pair-initializing-${phase === 'SDK import' ? 'sdk' : 'offer'}`,
-        'Disabled Pair, retained name, visible reason, shared header',
+        `pair-initializing-${phase.split(' ')[0]!.toLowerCase()}`,
+        'No form yet, visible reason, shared header',
       );
       gate.release();
+      if (phase === 'earlier pairing')
+        await page.evaluate(() => dispatchEvent(new Event('release-lookup')));
+      await expect(page.locator('#pair')).toBeVisible();
+      await expect(page.locator('#name')).toHaveValue('Browser');
+      await page.locator('#name').selectText();
+      await page.keyboard.type('Readiness browser');
+      await expect(page.locator('#name')).toBeFocused();
+      await expect(page.locator('#name')).toHaveValue('Readiness browser');
       await expect(page.getByRole('button', { name: 'Pair', exact: true })).toBeEnabled();
       await captureState(page, 'pair-ready', 'Ready label, field association, enabled action');
       await page.locator('#name').focus();

@@ -16,7 +16,8 @@ Only a genuinely absent or verified revoked/expired pairing permits enrollment. 
 A same-document fragment change restarts capture/erasure and cancels the previous page attempt. Browser fixtures cover erasure before SDK loading, first enrollment,
 returning-browser cancellation, another profile's replay refusal and code-free Back/Forward.
 
-Manual initialization keeps Pair disabled until the descriptor and submit listener are ready.
+The form is served hidden. Manual pairing shows it once, when no earlier pairing exists and the
+descriptor and submit listener are ready, so typing never loses its focus or letters.
 Its keyboard flow keeps the named comparison region, explicit word confirmation, retained key,
 non-stolen focus and Return to Remote behavior. Failed setup never enables enrollment. Existing
 manual/foreign-origin/expiry/proof controls remain.

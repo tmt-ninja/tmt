@@ -13273,6 +13273,7 @@ async function pairingPage(link) {
 	const button = form.querySelector("button");
 	button.disabled = true;
 	form.hidden = true;
+	showState(status, "waiting", "Checking this browser and the pairing link…");
 	try {
 		const existing = await existingPairing(lifetime.signal);
 		if (existing) {
@@ -13293,11 +13294,6 @@ async function pairingPage(link) {
 			return;
 		}
 	}
-	if (network) {
-		const name = element("name");
-		if (name.value === name.defaultValue) name.value = deviceNameSuggestion(navigator.userAgent);
-	}
-	form.hidden = false;
 	let parsed;
 	try {
 		parsed = await resolveLink(link, (url, init) => fetch(url, {
@@ -13307,7 +13303,6 @@ async function pairingPage(link) {
 		if (lifetime.signal.aborted) return;
 	} catch {
 		if (lifetime.signal.aborted) return;
-		form.hidden = true;
 		showState(status, "blocked", network ? "This invitation is unavailable. Ask the owner for a new link." : "This pairing link is unavailable. Run tmt remote pair again for a new link.");
 		return;
 	}
@@ -13323,6 +13318,10 @@ async function pairingPage(link) {
 			showState(status, "blocked", error instanceof ReopenSessionError ? pairingRecovery(error) : network ? "This invitation did not complete. Ask the owner for a new link." : "Pairing did not complete. Run tmt remote pair again for a new link.");
 		});
 	}, { signal: lifetime.signal });
+	if (network) {
+		const name = element("name");
+		if (name.value === name.defaultValue) name.value = deviceNameSuggestion(navigator.userAgent);
+	}
 	form.hidden = false;
 	showState(status, "waiting", network ? "Name this browser and choose Pair to accept the invitation." : "Name this browser and choose Pair to request terminal confirmation.");
 	element("state-label").textContent = "Ready to pair";
