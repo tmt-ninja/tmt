@@ -182,7 +182,7 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
   before entries that the board holds. From the first entry that both hold, the page of Core counts.
 - What the board knows from before the loaded page waits for the older page that has its place.
   Messages that still wait for delivery and open questions stay in view. An older page never moves the
-  text in view.
+  text in view, except after Home, which goes on to the top of that page.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
 conversation stream and canonical response bodies together. `conversation::committed`

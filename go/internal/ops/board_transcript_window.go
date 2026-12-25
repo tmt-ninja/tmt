@@ -33,10 +33,15 @@ type transcriptViewport struct {
 	delta    int
 	// rows is how many rows the last frame showed from row on.
 	rows int
+	// top: the reader went to the very top, and goes on into an older page.
+	top bool
 }
 
 func (v *transcriptViewport) selectRow(r *renderedTranscript, row int) {
-	*v = transcriptViewport{rendered: r, row: row, rows: v.rows}
+	*v = transcriptViewport{rendered: r, row: row, rows: v.rows, top: v.top && row == 0}
+	if v.top {
+		return
+	}
 	if start := r.paneStart; start != nil && row < *start && *start < row+v.rows && r.anchors[*start] != "" {
 		// An older page comes in between what stands above the stream and it.
 		v.key, v.delta = r.anchors[*start], row-*start
@@ -45,7 +50,13 @@ func (v *transcriptViewport) selectRow(r *renderedTranscript, row int) {
 	for i := min(row, len(r.anchors)-1); i >= 0; i-- {
 		if key := r.anchors[i]; key != "" {
 			v.key, v.delta = key, row-i
-			break
+			return
+		}
+	}
+	for i := row + 1; i < min(row+v.rows, len(r.anchors)); i++ {
+		if key := r.anchors[i]; key != "" {
+			v.key, v.delta = key, row-i
+			return
 		}
 	}
 }
@@ -59,11 +70,10 @@ func (v transcriptViewport) restore(r *renderedTranscript, fallback int) int {
 }
 
 // place is where the first row in view is in r: by the header above it, else
-// by the first header in view that r still has. The very top has no header
-// above it and stays the top, so that Home goes on into an older page.
+// by the first header in view that r still has.
 func (v transcriptViewport) place(r *renderedTranscript) (int, bool) {
 	if start, ok := r.starts[v.key]; ok {
-		return start + v.delta, true
+		return max(start+v.delta, 0), true
 	}
 	if v.key == "" {
 		return v.row, false

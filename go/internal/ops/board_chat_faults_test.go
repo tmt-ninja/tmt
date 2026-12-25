@@ -111,6 +111,27 @@ func TestChatPassesNoMessageOnTheWayUp(t *testing.T) {
 	}
 }
 
+// Home goes on into the older page, one page for each press.
+func TestHomeGoesOnIntoTheOlderPage(t *testing.T) {
+	for _, only := range []bool{false, true} {
+		c := newPagedChat(t, only)
+		for _, first := range []string{"m050", "m025", "m000"} {
+			c.app.scrollPane(PaneReplies, scrollStep{top: true})
+			c.draw()
+			plan := c.app.paneOutputPlan()
+			if plan == nil || plan.before == nil {
+				t.Fatalf("filter %t: Home asked for no page before %s", only, first)
+			}
+			c.from -= 50
+			c.admit(*plan, joinTimeline(c.page(), cloneTimeline(plan.held.timeline)))
+			c.draw()
+			if _, here := c.rows["question-"+first]; !here {
+				t.Fatalf("filter %t: want %s:\n%s", only, first, strings.Join(c.screen, "\n"))
+			}
+		}
+	}
+}
+
 // Core shows a message once the agent has it, at the place it took when it
 // was on its way. By then the board can hold what came after it.
 func TestChatTakesAMessageThatComesInBeforeOthers(t *testing.T) {
