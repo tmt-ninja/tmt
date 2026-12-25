@@ -1379,7 +1379,7 @@ func (p bindingPresence) mark() clistyle.Mark {
 	if p.session.Activity.State == "paused" {
 		return clistyle.MarkPaused
 	}
-	if p.starting || (p.binding != nil && p.binding.Session.RuntimeState == "running") || !bindingShell(p.pane.Command) {
+	if p.starting || (p.binding != nil && p.binding.Session.RuntimeState == "running") || !core.ShellCommand(p.pane.Command) {
 		return clistyle.MarkRunning
 	}
 	return clistyle.MarkIdle
@@ -1501,10 +1501,6 @@ func paneTargetReport(target string, identity *identityDocument, pane *bindingPa
 		}
 		return clistyle.WriteHint(w, term, fmt.Sprintf(flavor.Binary+" add %s <name>", pane.ID))
 	}}
-}
-
-func bindingShell(command string) bool {
-	return slices.Contains([]string{"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "nu"}, strings.TrimPrefix(command, "-"))
 }
 
 // callerRuntimeState is whoami's sessionState for the caller's binding:

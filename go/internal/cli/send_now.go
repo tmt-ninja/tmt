@@ -74,6 +74,10 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 			core.DirectNotice{RecipientID: named.ID, RequestID: id, PaneInMode: true}, app.requestDiagnostics) {
 			return sendNowUntyped(id, "PANE_IN_MODE")
 		}
+		if errors.Is(runtime.RefuseShell(ctx, current.PanePID), runtime.ErrShellInFront) && app.holdDirectNotice(ctx, root, target,
+			core.DirectNotice{RecipientID: named.ID, RequestID: id, PaneInMode: true}, nil) {
+			return sendNowBehindShell(ctx, id, *named, *current)
+		}
 	}
 	window := piReceiptWindow(ctx, root, current)
 	query := core.ReleasedWakeQuery{RequestID: id, RecipientID: release.RecipientID, ReceiptDeadlineMs: window}
@@ -214,12 +218,15 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 			delivered, err = app.live.deliverOutcome(sendCtx, root, target,
 				ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: submit})
 		case "pty":
-			delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay)
+			delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay, false)
 		default:
-			delivered, err = sendNowExternalInput(sendCtx, root, runner, *recipient, *binding, delivery.PaneInputText(frame), delay)
+			delivered, err = sendNowExternalInput(sendCtx, root, runner, *recipient, *binding, delivery.PaneInputText(frame), delay, false)
 		}
 	}
 	report, outcome = sendNowDeliveryResult(id, delivered, err)
+	if delivered == ports.DeliveryNotStarted && errors.Is(err, runtime.ErrShellInFront) {
+		report = sendNowBehindShell(ctx, id, *recipient, *binding)
+	}
 	return report
 }
 
@@ -375,9 +382,9 @@ func sendNowExternalProbe(ctx context.Context, root home.Root, runner ports.Proc
 }
 
 func sendNowExternalInput(ctx context.Context, root home.Root, runner ports.Process, recipient core.Identity, binding core.Binding,
-	text string, delay time.Duration,
+	text string, delay time.Duration, asWritten bool,
 ) (ports.DeliveryOutcome, error) {
-	return host.SendExternal(ctx, root, runner, recipient, binding, text, delay, func(ctx context.Context) bool {
+	return host.SendExternal(ctx, root, runner, recipient, binding, text, delay, asWritten, func(ctx context.Context) bool {
 		return sendNowRuntimeReady(ctx, binding)
 	})
 }
@@ -481,6 +488,13 @@ const (
 	pausedStep = "On the board, open the member's terminal and choose Resume."
 	endedStep  = "On the board, open the member's terminal. If a shell is running, exit it first. Choose Resume."
 )
+
+func sendNowBehindShell(ctx context.Context, id core.RequestID, recipient core.Identity, binding core.Binding) *output.Failure {
+	code, reason, step := behindShell(ctx, string(recipient.Name), &binding)
+	failure := bindingFailure(code, "Could not send now. "+reason+". Nothing was typed; the message stays in its inbox.", 1)
+	failure.Suggestion = fmt.Sprintf("%s Then retry '"+flavor.Binary+" send-now %s'.", step, id)
+	return failure
+}
 
 func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 	message := ""

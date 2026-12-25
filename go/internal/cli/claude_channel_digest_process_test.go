@@ -37,8 +37,11 @@ func (s *claudeTurn) emit(event, prompt string) string {
 }
 
 func (c *claudeWorld) turn(name string, channel, native, observer bool) *claudeTurn {
+	return c.turnIn(c.nativeSeat(), name, channel, native, observer)
+}
+
+func (c *claudeWorld) turnIn(s *claudeSeat, name string, channel, native, observer bool) *claudeTurn {
 	t := c.t
-	s := c.nativeSeat()
 	session := newUUID()
 	initial := ""
 	if name == "ReportingClaude" {

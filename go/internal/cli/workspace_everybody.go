@@ -283,7 +283,7 @@ func memberRuns(row bindingPresence) bool {
 	case row.binding.Server.Host == "pty": // Its pane does not say what runs in it.
 		return session.Runtime != nil && !gone
 	}
-	return row.pane == nil || !bindingShell(row.pane.Command)
+	return row.pane == nil || !core.ShellCommand(row.pane.Command)
 }
 
 // neverRan is a name that no agent ever had.

@@ -514,7 +514,7 @@ func stopAgentOutcome(t *testing.T, rt apiRuntime, bin string, closing bool, uui
 	if err != nil {
 		t.Fatalf("%s pane evidence: %v", rt.name, err)
 	}
-	if _, err := pty.DeliverPane(ctx, home.Root{Dir: root}, evidence, "startup", 50*time.Millisecond); err != nil {
+	if _, err := pty.DeliverPane(ctx, home.Root{Dir: root}, evidence, "startup", 50*time.Millisecond, false); err != nil {
 		t.Fatalf("%s startup step: %v", rt.name, err)
 	}
 	var remembered string

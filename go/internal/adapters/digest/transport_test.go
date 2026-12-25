@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 type digestPasteHost struct {
@@ -124,11 +125,12 @@ func TestExternalDigestIdleKeepsActivePaneWithoutSampledStart(t *testing.T) {
 	}
 
 	const start = "Mon Jan 2 15:04:05 2006"
+	program := clitest.PaneProgram(t)
 	identity := core.Identity{ID: "9cb70dcb-d0ec-45aa-af4c-333177c98943", Name: "Worker", CanonicalName: "worker"}
 	binding := core.Binding{
 		ID: "c094d147-ccf4-40df-b8b6-32a0d28a9ab1", IdentityID: identity.ID,
 		Server: core.ServerEvidence{Host: "fixture", ID: "f1f1f1f1-0000-4000-8000-000000000004", Socket: filepath.Join(root.Dir, "driver.sock"), PID: 39, StartTime: "ps-v1:" + start},
-		PaneID: "fixture_1", PanePID: 40, PaneIncarnation: new("ps-v1:" + start),
+		PaneID: "fixture_1", PanePID: uint64(program), PaneIncarnation: new("ps-v1:" + start),
 		Session: core.BindingSessionState{RuntimeState: "running", ProviderSessionID: new("thread"),
 			Runtime: &core.ProcessIncarnation{PID: 42, StartIdentity: "ps-v1:" + start}},
 	}
@@ -160,7 +162,7 @@ func TestExternalDigestIdleKeepsActivePaneWithoutSampledStart(t *testing.T) {
 				case "/usr/bin/env":
 					switch spec.Args[len(spec.Args)-1] {
 					case "snapshot":
-						answer = fmt.Sprintf(`{"ok":{"panes":[{"id":"fixture_1","target":null,"cwd":null,"command":"agy","panePid":40,"suggestedName":null,"marker":%s}]}}`, pane)
+						answer = fmt.Sprintf(`{"ok":{"panes":[{"id":"fixture_1","target":null,"cwd":null,"command":"agy","panePid":%d,"suggestedName":null,"marker":%s}]}}`, program, pane)
 					case "prompt":
 						var request struct {
 							Socket string `json:"socket"`
@@ -178,14 +180,14 @@ func TestExternalDigestIdleKeepsActivePaneWithoutSampledStart(t *testing.T) {
 					}
 				case "/bin/ps":
 					switch spec.Args[1] {
-					case "39,40":
+					case fmt.Sprintf("39,%d", program):
 						batches++
 						answer = "39 " + start + " S\n"
 						if tc.startConflict {
-							answer += "40 Mon Jan 2 15:04:06 2006 S\n"
+							answer += fmt.Sprintf("%d Mon Jan 2 15:04:06 2006 S\n", program)
 						} else if batches == 3 {
 							// The independent final sender gets a fresh sample.
-							answer += "40 " + start + " S\n"
+							answer += fmt.Sprintf("%d %s S\n", program, start)
 						}
 					case "42":
 						runtimeReads++

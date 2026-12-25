@@ -20,7 +20,7 @@ var memberKeys = map[string]string{"Up": "\x1b[A", "Down": "\x1b[B", "Tab": "\t"
 // SendMemberKeys types keys on the exact live built-in terminal, as a person
 // attached to it would. It never resizes the terminal.
 func SendMemberKeys(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, keys []ports.KeyStep) error {
-	client, err := openMemberInput(ctx, root, identity, binding)
+	client, err := openMemberInput(ctx, root, identity, binding, false)
 	if err != nil {
 		return err
 	}

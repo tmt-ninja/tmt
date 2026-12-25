@@ -360,7 +360,7 @@ func (app application) deliverPTYNotice(ctx context.Context, root home.Root, tar
 	if !app.noticeTargetMatches(ctx, target) {
 		return ports.DeliveryNotStarted, nil
 	}
-	return pty.DeliverMember(ctx, root, target.Identity, *binding, delivery.PaneInputText(input.Text), input.BeforeSubmit)
+	return pty.DeliverMember(ctx, root, target.Identity, *binding, delivery.PaneInputText(input.Text), input.BeforeSubmit, false)
 }
 
 func (app application) pasteNoticeVia(ctx context.Context, root home.Root, target delivery.PasteTarget, text string,

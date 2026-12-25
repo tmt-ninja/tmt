@@ -330,9 +330,9 @@ func (app application) flushIdleDigest(ctx context.Context, root home.Root, iden
 				return app.live.deliverOutcome(ctx, root, delivery.PasteTarget{Identity: identity, Binding: &binding, Pane: pane},
 					ports.DeliveryInput{Text: text, BeforeSubmit: delay})
 			case "pty":
-				return pty.DeliverMember(ctx, root, identity, binding, text, delay)
+				return pty.DeliverMember(ctx, root, identity, binding, text, delay, false)
 			default:
-				return host.SendExternal(ctx, root, process.Runner{}, identity, binding, text, delay, nil)
+				return host.SendExternal(ctx, root, process.Runner{}, identity, binding, text, delay, false, nil)
 			}
 		}
 		send := func(ctx context.Context, text string) (ports.DeliveryOutcome, bool, error) {

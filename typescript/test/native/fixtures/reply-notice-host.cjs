@@ -18,11 +18,15 @@ const known = [
   'paste-buffer',
   'send-keys',
   'delete-buffer',
+  'display-message',
 ];
 const command = args.find((arg) => known.includes(arg));
 fs.appendFileSync(path.join(root, 'host-commands.jsonl'), JSON.stringify(args) + '\n');
 if (command === 'list-panes') {
   console.log(fs.readFileSync(path.join(root, 'endpoint'), 'utf8'));
+} else if (command === 'display-message') {
+  if (args.at(-1) !== '#{pane_pid}') process.exit(97);
+  console.log(fs.readFileSync(path.join(root, 'pane'), 'utf8'));
 } else if (command === 'list-clients') {
   const pending = fs.readFileSync(path.join(root, 'typing'), 'utf8') === 'pending';
   const activity = pending ? Math.floor(Date.now() / 1000) : 1;

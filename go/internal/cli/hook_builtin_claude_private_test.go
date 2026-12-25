@@ -108,7 +108,7 @@ func builtinClaudeHooksOutcome(t *testing.T, ctx context.Context, runtimeName, e
 		var paneID string
 		query(ctx, `SELECT pane_id FROM bindings`, &paneID)
 		if pane, err := pty.ObservePane(ctx, root, paneID); err == nil {
-			_, _ = pty.DeliverPane(ctx, root, pane, text, 50*time.Millisecond)
+			_, _ = pty.DeliverPane(ctx, root, pane, text, 50*time.Millisecond, false)
 		}
 	}
 	ended := func(ctx context.Context) bool {

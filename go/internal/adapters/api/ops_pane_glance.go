@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -222,6 +223,8 @@ func (s *requestSession) respondOpsPaneChoose(ctx context.Context, request Reque
 func (p *opsPaneSeat) finish(ctx context.Context, settle func() bool, state string, keys []ports.KeyStep) (any, *Fault) {
 	if err := p.send(ctx, keys); errors.Is(err, tmux.ErrPaneInMode) {
 		return nil, formPaneInMode()
+	} else if errors.Is(err, runtime.ErrShellInFront) {
+		return nil, formDeliveryUnsupported("Not answered: a shell is in front in its terminal.")
 	} else if err != nil {
 		return nil, formUncertain()
 	}

@@ -59,14 +59,10 @@ func TestExternalHostPaneReadsMatchNative(t *testing.T) {
 	sleeper := func() runtime.Incarnation {
 		t.Helper()
 		// A plain stand-in process for the host server and panes, not a tmt binary.
-		cmd := exec.CommandContext(ctx, "/bin/sleep", "120")
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		pid := clitest.PaneProgram(t)
 		var observed runtime.Incarnation
 		waitForPrivateFake(t, ctx, func() (bool, error) {
-			found, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, cmd.Process.Pid)
+			found, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
 			observed = found.Incarnation
 			return err == nil && observed.Valid(), err
 		})

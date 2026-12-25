@@ -281,9 +281,15 @@ func receiveDelivery(input io.Reader) ([]string, error) {
 		if len(line) != 0 {
 			line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 			lines = append(lines, line)
-			if strings.HasPrefix(line, "<tmt-request ") && strings.HasSuffix(line, "</tmt-request>") ||
-				strings.HasPrefix(line, "Reply with the command above (add --quiet if you only confirm); chat output does not answer it.") ||
+			if strings.HasPrefix(line, "<tmt-request ") && strings.HasSuffix(line, "</tmt-request>") {
+				return lines, nil
+			}
+			if strings.HasPrefix(line, "Reply with the command above (add --quiet if you only confirm); chat output does not answer it.") ||
 				strings.HasPrefix(line, "Answer each request with its own reply command above (add --quiet if you only confirm); chat output does not answer it.") {
+				// The text ends its own line. An agent stays for the Enter after it.
+				if _, err := reader.ReadString('\n'); err != nil && !errors.Is(err, io.EOF) {
+					return nil, err
+				}
 				return lines, nil
 			}
 		}

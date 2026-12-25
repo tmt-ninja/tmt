@@ -110,7 +110,7 @@ func builtinCodexHooksOutcome(t *testing.T, ctx context.Context, runtimeName, ex
 		var paneID string
 		query(ctx, `SELECT pane_id FROM bindings`, &paneID)
 		if pane, err := pty.ObservePane(ctx, root, paneID); err == nil {
-			_, _ = pty.DeliverPane(ctx, root, pane, text, 50*time.Millisecond)
+			_, _ = pty.DeliverPane(ctx, root, pane, text, 50*time.Millisecond, false)
 		}
 	}
 	// row is the member's runtime state, last transition, provider thread

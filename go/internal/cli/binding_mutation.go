@@ -338,6 +338,7 @@ func bindingSuccess(entry bindingEntry) bindingReport {
 	if entry.identityCreated {
 		created = entry.identity
 	}
+	shellOnly := runtime.CallerAtPrompt(entry.binding.PanePID) || errors.Is(runtime.RefuseShell(context.Background(), entry.binding.PanePID), runtime.ErrShellInFront)
 	return bindingReport{
 		created: created,
 		bound:   entry.binding, completion: &bindCompletion{}, complete: document,
@@ -345,7 +346,11 @@ func bindingSuccess(entry bindingEntry) bindingReport {
 		badge:    &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
 		document: document(bindCompletion{}),
 		render: func(w io.Writer) error {
-			return success(w, fmt.Sprintf("Bound %s identity '%s' on pane %s", entry.identity.Lifetime, entry.identity.Name, entry.binding.PaneID))
+			err := success(w, fmt.Sprintf("Bound %s identity '%s' on pane %s", entry.identity.Lifetime, entry.identity.Name, entry.binding.PaneID))
+			if err == nil && shellOnly {
+				_, err = fmt.Fprintln(w, "  Only a shell runs there. Until an agent does, messages are not typed but wait in the inbox.")
+			}
+			return err
 		},
 	}
 }

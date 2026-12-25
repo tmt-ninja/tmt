@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -24,7 +25,7 @@ var (
 // PromptExternal sends one typed prompt after proving the binding and its
 // channel fence. Only ErrExternalPromptUnsupported permits raw fallback.
 func PromptExternal(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity, binding core.Binding,
-	text string,
+	text string, asWritten bool,
 ) (ports.DeliveryOutcome, error) {
 	driver, err := prepareExternalDelivery(ctx, root, runner, identity, binding)
 	if err != nil {
@@ -35,6 +36,9 @@ func PromptExternal(ctx context.Context, root home.Root, runner ports.Process, i
 	}
 	if !driver.supports(driverprotocol.OpPrompt) {
 		return ports.DeliveryNotStarted, ErrExternalPromptUnsupported
+	}
+	if err := runtime.RefuseShell(ctx, binding.PanePID); !asWritten && err != nil {
+		return ports.DeliveryNotStarted, err
 	}
 	err = driver.deliver(ctx, driverprotocol.OpPrompt, driverprotocol.PromptRequest{
 		Socket: binding.Server.Socket, PaneID: binding.PaneID, Text: text,
@@ -62,7 +66,7 @@ func PromptExternal(ctx context.Context, root home.Root, runner ports.Process, i
 // DeliverExternal pastes then submits exactly once through the approved host.
 // A failure after a possible paste is uncertain, including cancellation.
 func DeliverExternal(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity, binding core.Binding,
-	text string, beforeSubmit time.Duration,
+	text string, beforeSubmit time.Duration, asWritten bool,
 ) (ports.DeliveryOutcome, error) {
 	driver, err := prepareExternalDelivery(ctx, root, runner, identity, binding)
 	if err != nil {
@@ -71,7 +75,7 @@ func DeliverExternal(ctx context.Context, root home.Root, runner ports.Process, 
 	if !driver.supports(driverprotocol.OpInput) {
 		return ports.DeliveryNotStarted, ErrDriverUnavailable
 	}
-	return driver.inputStaged(ctx, binding.Server.Socket, binding.PaneID, text, beforeSubmit, func() error {
+	return driver.inputStaged(ctx, binding.Server.Socket, binding.PaneID, text, beforeSubmit, shellCheck(ctx, binding.PanePID, asWritten), func() error {
 		return driver.verifyDelivery(ctx, root, identity, binding)
 	})
 }
@@ -82,19 +86,19 @@ func DeliverExternal(ctx context.Context, root home.Root, runner ports.Process, 
 // or finds no agent. ready, when set, rechecks the recipient before each
 // attempt; false sends nothing.
 func SendExternal(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity, binding core.Binding,
-	text string, beforeSubmit time.Duration, ready func(context.Context) bool,
+	text string, beforeSubmit time.Duration, asWritten bool, ready func(context.Context) bool,
 ) (ports.DeliveryOutcome, error) {
 	if ready != nil && !ready(ctx) {
 		return ports.DeliveryNotStarted, nil
 	}
-	outcome, err := PromptExternal(ctx, root, runner, identity, binding, text)
+	outcome, err := PromptExternal(ctx, root, runner, identity, binding, text, asWritten)
 	if outcome != ports.DeliveryNotStarted || !errors.Is(err, ErrExternalPromptUnsupported) {
 		return outcome, err
 	}
 	if ready != nil && !ready(ctx) {
 		return ports.DeliveryNotStarted, nil
 	}
-	return DeliverExternal(ctx, root, runner, identity, binding, text, beforeSubmit)
+	return DeliverExternal(ctx, root, runner, identity, binding, text, beforeSubmit, asWritten)
 }
 
 // InputExternalPane is native Host::send on an external host for a Pane
@@ -102,7 +106,7 @@ func SendExternal(ctx context.Context, root home.Root, runner ports.Process, ide
 // before preparation, so no marker or identity is verified here. A driver
 // that is not approved or offers no input sends nothing.
 func InputExternalPane(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence, paneID string,
-	text string, beforeSubmit time.Duration,
+	panePID uint64, text string, beforeSubmit time.Duration, asWritten bool,
 ) (ports.DeliveryOutcome, error) {
 	driver, _, err := externalDriverFor(ctx, root, runner, server.Host)
 	if err != nil {
@@ -111,16 +115,30 @@ func InputExternalPane(ctx context.Context, root home.Root, runner ports.Process
 	if driver == nil || !driver.supports(driverprotocol.OpInput) || !driver.grammar.IsPaneID(paneID) {
 		return ports.DeliveryNotStarted, ErrDriverUnavailable
 	}
-	return driver.inputStaged(ctx, server.Socket, paneID, text, beforeSubmit, nil)
+	return driver.inputStaged(ctx, server.Socket, paneID, text, beforeSubmit, shellCheck(ctx, panePID, asWritten), nil)
+}
+
+// shellCheck refuses a shell in front, unless a person's own text goes there.
+func shellCheck(ctx context.Context, panePID uint64, asWritten bool) func() error {
+	return func() error {
+		if asWritten {
+			return nil
+		}
+		return runtime.RefuseShell(ctx, panePID)
+	}
 }
 
 // inputStaged is native input_at: paste without Enter, wait, then Enter
 // alone. A paste refused as unsupported, not_found or bad_request, or one
 // that never ran, sent nothing; any failure after a possible paste is
-// uncertain. beforeEnter, when set, re-verifies the recipient first.
+// uncertain. beforeText runs before the paste and again last before the Enter;
+// beforeEnter, when set, re-verifies the recipient first.
 func (d *externalDriver) inputStaged(ctx context.Context, socket, paneID, text string, beforeSubmit time.Duration,
-	beforeEnter func() error,
+	beforeText, beforeEnter func() error,
 ) (ports.DeliveryOutcome, error) {
+	if err := beforeText(); err != nil {
+		return ports.DeliveryNotStarted, err
+	}
 	request := driverprotocol.InputRequest{Socket: socket, PaneID: paneID, Text: text}
 	if err := d.deliver(ctx, driverprotocol.OpInput, request); err != nil {
 		if driverInputDidNotStart(err) {
@@ -143,6 +161,9 @@ func (d *externalDriver) inputStaged(ctx context.Context, socket, paneID, text s
 		if err := beforeEnter(); err != nil {
 			return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 		}
+	}
+	if err := beforeText(); err != nil {
+		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 	}
 	request.Text, request.Enter = "", true
 	if err := d.deliver(ctx, driverprotocol.OpInput, request); err != nil {

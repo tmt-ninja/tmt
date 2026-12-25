@@ -198,7 +198,7 @@ func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, root
 			return
 		}
 		if pane, err := pty.ObservePane(ctx, root, paneID); err == nil {
-			_, _ = pty.DeliverPane(ctx, root, pane, "exit", 50*time.Millisecond)
+			_, _ = pty.DeliverPane(ctx, root, pane, "exit", 50*time.Millisecond, true)
 		}
 	}
 	waitEnded := func(ctx context.Context) bool {
@@ -320,7 +320,7 @@ func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, root
 	if strings.Contains(mode, "-session-") {
 		pane, err := pty.ObservePane(ctx, root, recorded.PaneID)
 		if err == nil {
-			_, err = pty.DeliverPane(ctx, root, pane, "startup", 50*time.Millisecond)
+			_, err = pty.DeliverPane(ctx, root, pane, "startup", 50*time.Millisecond, false)
 		}
 		if err != nil {
 			t.Fatalf("%s %s: report the session: %v", filepath.Base(executable), mode, err)

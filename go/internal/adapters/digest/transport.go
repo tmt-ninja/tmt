@@ -174,14 +174,14 @@ func nonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(
 				return outcome, started, err
 			}
 			if binding.Server.Host == "pty" {
-				outcome, err := pty.DeliverMember(ctx, root, identity, binding, text, delay)
+				outcome, err := pty.DeliverMember(ctx, root, identity, binding, text, delay, false)
 				return outcome, false, err
 			}
 			// SendExternal calls ready before the prompt and again only when
 			// the prompt definitely sent nothing. LaunchGuard checked the first.
 			first := true
 			var recheckErr error
-			outcome, err = host.SendExternal(ctx, root, runner, identity, binding, text, delay, func(ctx context.Context) bool {
+			outcome, err = host.SendExternal(ctx, root, runner, identity, binding, text, delay, false, func(ctx context.Context) bool {
 				if first {
 					first = false
 					return true
