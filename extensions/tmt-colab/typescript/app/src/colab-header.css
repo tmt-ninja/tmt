@@ -460,6 +460,11 @@ button.colab-work-number:focus-visible {
   display: none;
 }
 @media (max-width: 479px) {
+  /* Let the reconnecting label use the space before the controls. The pill, tabs and
+     actions stay anchored while the label replaces the title. */
+  .tmt-ui-topbar:has(.colab-topbar-phone-title) {
+    column-gap: var(--tmt-ui-space-xs);
+  }
   .tmt-ui-topbar-title:has(.colab-topbar-phone-title) .tmt-ui-topbar-title-current {
     display: none;
   }
