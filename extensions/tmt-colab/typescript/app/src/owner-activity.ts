@@ -54,9 +54,9 @@ export function useOwnerActivity(
   const ownerKey = agentId === undefined ? undefined : `${machineId ?? ''}/${agentId}`;
   // The last read lasts across a new binding (a reconnect), so the gate never opens for a round
   // trip while the agent works; a read of another owner is never this owner's.
-  // So does the one a page was left with, until its return has read again.
-  const [last, setLast] = useState(kept?.owner);
-  const read = last && last.owner === ownerKey ? last : undefined;
+  // A page that comes back has the one it was left with, until it has read again.
+  const [last, setLast] = useState<OwnerRead>();
+  const read = [last, kept?.owner].find((one) => one?.owner === ownerKey);
   useEffect(() => {
     if (!binding?.observeDestinations || agentId === undefined || ownerKey === undefined) return;
     let stopped = false;

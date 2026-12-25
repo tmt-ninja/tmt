@@ -194,6 +194,21 @@ for (const [why, says] of [
     });
   });
 
+/** Presses a tab: in the row, or on a phone in the list. Right after the window got narrow the row is
+ * still there for a moment, so the width says which, not what is on the screen. */
+async function press(
+  page: Page,
+  width: number,
+  { pageId, title }: { pageId: string; title: string },
+) {
+  if (width > 760) return page.locator(`[data-document-tab="${pageId}"]`).click();
+  await page.getByRole('button', { name: '3 tabs', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: '3 tabs' })
+    .getByRole('button', { name: title, exact: true })
+    .click();
+}
+
 /** A first visit whose content is slow shows a ring, and the head of a page of blocks where it stays:
  * the text comes under it. Of another page the place is not known, so its head comes with it. */
 for (const width of [1440, 390])
@@ -205,15 +220,7 @@ for (const width of [1440, 390])
       await page.setViewportSize({ width, height: 900 });
       for (const { pageId, title } of [notes, article]) {
         const held = await hold();
-        const tab = page.locator(`[data-document-tab="${pageId}"]`);
-        if (await tab.isVisible()) await tab.click();
-        else {
-          await page.getByRole('button', { name: '3 tabs', exact: true }).click();
-          await page
-            .getByRole('dialog', { name: '3 tabs' })
-            .getByRole('button', { name: title, exact: true })
-            .click();
-        }
+        await press(page, width, { pageId, title });
         const waiting = page.locator('[data-page-frame]');
         await expect(waiting.getByRole('status', { name: 'Opening page' })).toBeVisible();
         // The words themselves: the owner's title is a button, with room around its words.
@@ -329,15 +336,7 @@ for (const width of [1440, 390])
       await commentsClose(page, 'discussion').click();
       await page.setViewportSize({ width, height: 900 });
       const show = async ({ pageId, title, ids }: typeof plan) => {
-        const tab = page.locator(`[data-document-tab="${pageId}"]`);
-        if (await tab.isVisible()) await tab.click();
-        else {
-          await page.getByRole('button', { name: '3 tabs', exact: true }).click();
-          await page
-            .getByRole('dialog', { name: '3 tabs' })
-            .getByRole('button', { name: title, exact: true })
-            .click();
-        }
+        await press(page, width, { pageId, title });
         await expect(page.locator(`[data-block-id="${ids[0]}"]`)).toBeVisible();
         await live();
       };
@@ -378,40 +377,46 @@ for (const width of [1440, 390])
 test("a return starts with its own agent's state in the menu pill", async () => {
   test.setTimeout(120_000);
   await withWorld(async (world) => {
-    const { door, page, notes } = await threeTabs(world);
-    const { pane } = await world.startAgent('gui-claude');
-    const colab = async (...args: string[]) =>
-      JSON.parse(
-        (
-          await promisify(execFile)(world.binaries.colab, [...args, '--json'], {
-            env: world.env(pane),
-          })
-        ).stdout,
-      );
-    const owned = await colab('page', 'create', '--title', 'Owned', '--no-open', '--structured');
-    const id = randomUUID();
-    const file = join(world.root, 'owned.json');
-    writeFileSync(file, JSON.stringify([{ op: 'insert', id, type: 'paragraph', text: 'Mine.' }]));
-    await colab('block', 'batch', owned.pageId, '--file', file);
+    const { door, page } = await threeTabs(world);
+    const owned = async (agent: string) => {
+      const { pane } = await world.startAgent(agent);
+      const colab = async (...args: string[]) =>
+        JSON.parse(
+          (
+            await promisify(execFile)(world.binaries.colab, [...args, '--json'], {
+              env: world.env(pane),
+            })
+          ).stdout,
+        );
+      const made = await colab('page', 'create', '--title', agent, '--no-open', '--structured');
+      const id = randomUUID();
+      const file = join(world.root, `${agent}.json`);
+      writeFileSync(file, JSON.stringify([{ op: 'insert', id, type: 'paragraph', text: agent }]));
+      await colab('block', 'batch', made.pageId, '--file', file);
+      return { id, path: made.path as string, pageId: made.pageId as string };
+    };
+    const one = await owned('gui-claude');
+    const other = await owned('gui-codex');
 
-    const url = new URL(owned.path, door.origin);
-    url.searchParams.set('tabs', `-,${notes.pageId}`);
+    const url = new URL(one.path, door.origin);
+    url.searchParams.set('tabs', `-,${other.pageId}`);
     await page.goto(url.href);
     const mark = page.locator('.tmt-ui-shell-open:visible .tmt-ui-shell-open-state');
     await expect(mark).toHaveAttribute('title', /^gui-claude is /);
     await page.evaluate(() => {
-      window.onScreen = () => [
-        document.querySelector('.tmt-ui-shell-open-state')!.getAttribute('title')!,
-      ];
+      window.onScreen = () =>
+        [...document.querySelectorAll('.tmt-ui-shell-open')]
+          .filter((pill) => pill.getClientRects().length > 0)
+          .map((pill) => pill.querySelector('.tmt-ui-shell-open-state')!.getAttribute('title')!);
     });
     const left = await screen(page);
+    expect(left).toEqual([expect.stringMatching(/^gui-claude is /)]);
     const tab = (pageId: string) => page.locator(`[data-document-tab="${pageId}"]`);
-    // Nobody's page is in between: its mark must not go on, on either side.
-    await tab(notes.pageId).click();
-    await expect(page.locator(`[data-block-id="${notes.ids[0]}"]`)).toBeVisible();
-    await expect(mark).toHaveAttribute('title', '');
-    await watchFirstFrame(page, id);
-    await tab(owned.pageId).click();
+    await tab(other.pageId).click();
+    await expect(page.locator(`[data-block-id="${other.id}"]`)).toBeVisible();
+    await expect(mark).toHaveAttribute('title', /^gui-codex is /);
+    await watchFirstFrame(page, one.id);
+    await tab(one.pageId).click();
     expect(await page.evaluate(() => window.firstFrame)).toEqual(left);
   });
 });
