@@ -410,7 +410,13 @@ resumes as after a lost connection, so it reads only what changed. Kept state gr
 connection proves owner, epoch and stream positions first, and `ResumeRejected` reads the page once from the
 start. Its measured memory is the only limit, and a page that left the verified list, changed its
 epoch or outlived the session is released. The main side checks once whatever it draws or stores; it
-skips only what it found unchanged itself, never on the Worker's word.
+skips only what it found unchanged itself, never on the Worker's word. `KeptPage.shown` keeps the
+discussion, status and to-do numbers that were verified when the page was left, so its first frame is
+the page as it was; the new connection's own answers replace them, and a refused resume drops them.
+
+The page on screen stays until the next one takes its place whole; only the tab says that it loads.
+The opening frame (`PageFrame` in `router.tsx`) is for a page the window does not hold and whose
+content is slow. It shows the page's head only where the list says it is a page of blocks.
 
 What the reader left on a page is separate from that state and has one owner, `leftPages`
 (`left-pages.ts`): the scroll place, an HTML frame's height, the open discussion, and the selected

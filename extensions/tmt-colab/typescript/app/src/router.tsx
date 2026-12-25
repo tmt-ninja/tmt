@@ -1156,10 +1156,11 @@ function markOpen(name: string, from?: string) {
   if (from) performance.measure(`${name} (from ${from})`, from, name);
 }
 /**
- * What the reader sees while a page loads: the real header with the title the list already held (the
- * space home loaded; else the neutral word), the page's own head and one ring where its text comes. It mounts no
- * renderer, frame or page action and fetches nothing. The open has no deadline: the spinner stays
- * while the open progresses and gives way only to the router's error state when it really fails.
+ * What the reader sees while a slow page loads: the real header with the title the list already held
+ * (the space home loaded; else the neutral word), the page's own head and one ring where its text
+ * comes. It mounts no renderer, frame or page action and fetches nothing. The open has no deadline:
+ * the ring stays while the open progresses and gives way only to the router's error state when it
+ * really fails.
  */
 /** Set while the opening frame is drawn: the shell then names the page being opened (#5911). */
 const OpeningFrame = createContext<(shown: boolean) => void>(() => {});
