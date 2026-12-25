@@ -252,7 +252,9 @@ function discussion(fail: ReadonlySet<string> = new Set()) {
 }
 type Prepared = Parameters<AskBinding['prepare']>[0];
 function asker(
-  outcome: (recipient: string) => 'adopted' | 'unadopted' | 'uncertain' | 'noprepare',
+  outcome: (
+    recipient: string,
+  ) => 'adopted' | 'unconfirmed' | 'unadopted' | 'uncertain' | 'noprepare',
 ) {
   const prepared: Prepared[] = [];
   const binding = {
@@ -264,15 +266,17 @@ function asker(
       const result = outcome(input.destination.agentName);
       if (result === 'noprepare') throw new Error('not prepared');
       return {
-        preview: {},
+        preview: { view: { operationId: id(90) } },
         available: true,
         state: { state: 'preview' },
         send: async () =>
           result === 'adopted'
             ? { state: 'accepted', adopted: true }
-            : result === 'unadopted'
-              ? { state: 'failed', adopted: false }
-              : { state: 'uncertain' },
+            : result === 'unconfirmed'
+              ? { state: 'uncertain', adopted: true }
+              : result === 'unadopted'
+                ? { state: 'failed', adopted: false }
+                : { state: 'uncertain' },
       };
     },
   };
@@ -282,6 +286,18 @@ const recipients = (...names: string[]): AgentDestination[] =>
   names.map((name, index) => ({ ...destination(), agent: id(40 + index), agentName: name }));
 const group = page.groups[0];
 const base = { group, title: 'Doc', url: 'https://example.test/x/colab/' };
+
+it('an Ask that went out without a confirmation is no failure, and its agent stays named (#9404)', async () => {
+  const { binding } = discussion();
+  const { binding: ask } = asker((name) => (name === 'alpha' ? 'adopted' : 'unconfirmed'));
+  const to = recipients('alpha', 'beta');
+  const result = await sendAnswers(
+    { discussion: binding, ask },
+    { ...base, answers: answers(threads()).slice(0, 1), recipients: to },
+    [],
+  );
+  expect(result).toMatchObject({ failures: [], unconfirmed: [{ agent: to[1].agent }] });
+});
 
 it('asks once through the binding a reconnect left, after that one read its directory', async () => {
   const { binding: discussionBinding } = discussion();

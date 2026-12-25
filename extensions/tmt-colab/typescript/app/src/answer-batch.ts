@@ -138,6 +138,8 @@ export type AnswerBatchResult =
       canonical?: { question: string; context: CommentContext };
       /** One per recipient whose Ask failed or is uncertain; its input retries the same Ask. */
       failures: MessageSendFailure[];
+      /** Whose Ask went out and may not have arrived: its record can be asked again (#9404). */
+      unconfirmed?: { machine: string; agent: string }[];
     };
 
 /** Whether the Ask of these answers stays under the Ask size cap, before anything is published. */
@@ -217,14 +219,25 @@ export async function sendAnswers(
   const canonical = { question: first.answer.question.id, context: first.context };
   if (!recipients.length) return { answers: states, canonical, failures: [] };
   const common = { title: input.title, url: input.url };
+  const unconfirmed: { machine: string; agent: string }[] = [];
+  const settled: Parameters<typeof sendCommentAsks>[5] = (_operation, outcome, recipient) => {
+    if (outcome.adopted === true && outcome.state === 'uncertain') unconfirmed.push(recipient);
+  };
   const failures =
     recorded.length === 1
-      ? await sendCommentAsks(bindings.ask, first.context, recipients, {
-          ...common,
-          quote: first.answer.selector.exact,
-          comment: first.answer.body,
-          conversation: earlier[first.conversation],
-        })
+      ? await sendCommentAsks(
+          bindings.ask,
+          first.context,
+          recipients,
+          {
+            ...common,
+            quote: first.answer.selector.exact,
+            comment: first.answer.body,
+            conversation: earlier[first.conversation],
+          },
+          undefined,
+          settled,
+        )
       : await sendCommentAsks(
           bindings.ask,
           first.context,
@@ -241,6 +254,7 @@ export async function sendAnswers(
               context,
             })),
           },
+          settled,
         );
-  return { answers: states, canonical, failures };
+  return { answers: states, canonical, failures, ...(unconfirmed.length && { unconfirmed }) };
 }

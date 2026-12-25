@@ -1128,6 +1128,9 @@ export const text = {
   askHeld: 'Waiting for approval on your machine.',
   askAccepted: 'Accepted; awaiting the agent’s reply.',
   askUncertain: 'Delivery is uncertain. The work may have been delivered. Do not resend.',
+  /** While the same Ask can go out again: the machine takes one operation once (#9404). */
+  askUncertainAgain:
+    'The agent may or may not have it. Asking again is safe: it arrives only once.',
   askRefused:
     'Your machine refused this message and gave no reason. Look at the agent’s work before you send it again.',
   askCancelled: 'The send was cancelled.',

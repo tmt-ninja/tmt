@@ -103,6 +103,7 @@ function client(replacement = false): AskBinding {
     async recheck() {
       ledgerActions++;
     },
+    async resend() {},
     async sendNow() {
       ledgerActions++;
     },

@@ -66,7 +66,7 @@ test('Chat retains drafts across close and live edits; only trusted Enter freeze
   await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
   await expect(page.getByTestId('annotation-row')).toHaveCount(0);
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
-  await run(page, 'syncRecords');
+  await run(page, 'syncOldRecords');
   await expect(
     page.locator('[data-turn-role="user"] .tmt-chat-bubble-body > .markdown-body', {
       hasText: '<script>',
@@ -202,7 +202,7 @@ test('read refusals show ephemeral copy without changing the admitted operation 
   page,
 }) => {
   await mount(page);
-  await run(page, 'syncRecords');
+  await run(page, 'syncOldRecords');
   for (const [code, copy] of [
     ['REMOTE_INPUT_TOO_LARGE', 'Remote rejected the message size. Write a shorter message.'],
     ['REMOTE_STATE_UNAVAILABLE', 'Remote cannot read this operation yet. Check again later.'],
@@ -227,7 +227,7 @@ test('an action error stays through a refresh of the same records and clears whe
   page,
 }) => {
   await mount(page);
-  await run(page, 'syncRecords');
+  await run(page, 'syncOldRecords');
   await run(page, 'refuseRead', 'REMOTE_CORE_UNAVAILABLE');
   await page.getByRole('button', { name: 'Check again' }).click();
   const alert = page.locator('.ask-panel [role=alert]');
@@ -241,7 +241,7 @@ test('an action error stays through a refresh of the same records and clears whe
   const issuedAt = async () => Date.parse((await issued.getAttribute('datetime')) ?? '');
   const before = await issuedAt();
   expect(Number.isFinite(before)).toBe(true);
-  await run(page, 'syncRecords');
+  await run(page, 'syncOldRecords');
   await expect.poll(issuedAt).toBeGreaterThan(before);
   await expect(alert).toContainText('The agent service is unavailable.');
   // The ask itself moved on: its old error no longer describes it.

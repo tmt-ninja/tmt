@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import type { AskAgainInput, AskAgainRetry } from './ask-again.js';
-import type { AskBinding } from './ask-panel.js';
+import type { AskBinding, PageAsk } from './ask-panel.js';
 import type { PreviewAttempt } from './ask-preview.js';
 import type { AgentDestination } from './live-ask.js';
 import type { AnswerBatchContext, CommentContext } from './thread-store.js';
@@ -12,6 +12,8 @@ export type MessageSendFailure = {
   stage?: 'prepare' | 'admission';
   recipient: { machine: string; agent: string };
   input: AskAgainInput;
+  /** The unconfirmed Ask itself, which can go out again as the same operation. */
+  record?: PageAsk;
 };
 
 export const ThreadSendFailureContext = createContext<{

@@ -1798,6 +1798,77 @@ test('an answer stored before its agent was asked says so after a reload, and on
   });
 });
 
+for (const arrived of [false, true])
+  test(`an answer whose delivery nobody could confirm is asked again once, ${arrived ? 'though it had arrived' : 'as it never arrived'} (#9404)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agent = await world.startAgent('maybe-agent');
+      const reader = await pairBrowser(world, 'ask-again-once', { talk: true });
+      const question = '10000000-0000-4000-8000-000000000102';
+      const created = createPage(
+        world,
+        'Told once',
+        `<h1>Told once</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+        agent.pane,
+        [{ id: question }],
+      );
+      const page = await openPage(door, reader, created);
+      const told = () =>
+        agent
+          .received()
+          .filter(({ message }) => String(message).includes('Answer to “Keep the heading?”'));
+      // The line breaks as the Ask goes out, and nothing can be read of it until the person acts.
+      let broken = true;
+      let lost = 0;
+      await page.route('**/append', async (route) => {
+        const request = route.request();
+        const operation =
+          request.method() === 'POST'
+            ? (request.postDataJSON() as { operation: string }).operation
+            : '';
+        if (!broken || !['dispatch.create', 'operation.show'].includes(operation))
+          return route.continue();
+        if (operation === 'dispatch.create') {
+          if (arrived) await route.fetch();
+          lost++;
+        }
+        await route.abort('connectionfailed').catch(() => {});
+      });
+      const group = page.locator('[data-question-group]');
+      await group.getByLabel('Yes', { exact: true }).check();
+      await group.getByRole('button', { name: /^Send answer/ }).click();
+      await expect.poll(() => lost, { timeout: 15_000 }).toBe(1);
+      page.on('dialog', (dialog) => void dialog.accept());
+      await page.reload();
+      const notice = group.getByTestId('recipient-failure');
+      await expect(notice).toContainText(`${agent.name} · ${text.askUnconfirmed}`, {
+        timeout: 20_000,
+      });
+      const again = notice.getByRole('button', { name: text.askAgain, exact: true });
+      await expect(again).toBeEnabled();
+      // Nothing goes by itself.
+      expect(told()).toHaveLength(arrived ? 1 : 0);
+      broken = false;
+      await again.click();
+      await expect(notice).toHaveCount(0, { timeout: 20_000 });
+      await expect(group.locator('.question-line').first()).toHaveAttribute(
+        'data-state',
+        'answered',
+      );
+      await expect.poll(() => told().length, { timeout: 20_000 }).toBe(1);
+      await page.reload();
+      await expect(group.locator('.question-line').first()).toHaveAttribute(
+        'data-state',
+        'answered',
+        { timeout: 20_000 },
+      );
+      expect(told()).toHaveLength(1);
+      expect(
+        JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])).threads,
+      ).toHaveLength(1);
+    });
+  });
+
 test('a lost receipt does not publish another Chat copy after reload', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
