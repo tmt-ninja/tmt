@@ -1539,7 +1539,7 @@ IDs are never reused. A removed case leaves a gap.
   `acceptance/discussion.spec.ts` and `test/chat-rows.test.ts`.
 - **Origin:** #9369
 
-### QA-102 Type lines while an agent deletes the line above them
+### QA-400 Type lines while an agent deletes the line above them
 
 - **Kind:** functional
 - **Severity:** critical
