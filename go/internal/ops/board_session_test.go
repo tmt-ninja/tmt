@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -373,5 +374,18 @@ func TestActivityWindowAndEstimateUseTheSelectedData(t *testing.T) {
 	a.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
 	if a.digestWindow != DigestWeek || a.activityData.selected != -1 || a.menu != nil {
 		t.Fatal("window choice did not reset selection")
+	}
+}
+
+// Every clock time on the board is that of the person's computer.
+func TestBoardShowsTheTimeOfItsComputer(t *testing.T) {
+	core := homeTMT(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	board, err := OpenBoard(core, BoardOptions{Squads: []string{"product"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zone := board.app.zone(); zone != time.Local {
+		t.Fatalf("the board reads its times in %v", zone)
 	}
 }

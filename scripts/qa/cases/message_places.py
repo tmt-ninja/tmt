@@ -124,6 +124,10 @@ def late(w):
     marks = [m for m in MARK.findall(re.sub(r'answers .*', '', shown)) if m in ('mine-first', 'mine-second')]
     w.check(marks[:2] == ['mine-first', 'mine-second'], 'the first message stays where it was sent', shown)
     w.check('answers yours of' in shown, 'its answer, at the end, says which message it answers', shown)
+    said = re.search(r'answers yours of (\d\d):(\d\d)', shown)
+    now = time.localtime()
+    passed = (now.tm_hour * 60 + now.tm_min - int(said[1]) * 60 - int(said[2])) % 1440 if said else None
+    w.check(passed is not None and passed <= 10, 'the time of that message is in the zone of this computer', shown)
 
 
 if __name__ == '__main__':

@@ -212,6 +212,7 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 		popup:        options.Popup,
 		shell:        invoke.LoginShell(),
 		nowMS:        nowMS(),
+		localZone:    time.Local,
 	}
 	app.look = studioLook(app.look)
 	// A real session lists built-in members' terminals and reads the
