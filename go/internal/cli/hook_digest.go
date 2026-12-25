@@ -268,7 +268,7 @@ func (app application) observeIndependentClaudeStop(ctx context.Context, root ho
 		if !ok {
 			return hookReport{}
 		}
-		current = admitIndependentHookKey(ctx, store, current, runtime, core.DriverClaude, stop.Session, read)
+		current = admitIndependentHookKey(ctx, root, store, current, runtime, core.DriverClaude, stop.Session, read)
 		if current == nil || !hookCommitAllowed(ctx) {
 			return hookReport{}
 		}

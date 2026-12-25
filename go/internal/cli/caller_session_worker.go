@@ -151,7 +151,7 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 	}
 	if canAdmitInitialHookKey(current) {
 		// core-codex's shared first-key admission of the proved key.
-		current = admitIndependentHookKey(ctx, store, current, incarnation, harness, session, read)
+		current = admitIndependentHookKey(ctx, root, store, current, incarnation, harness, session, read)
 		if current == nil {
 			return "stale-commit"
 		}
@@ -166,6 +166,7 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 	if harness == core.DriverCodex {
 		mode = core.ResumeRuntimeEmbedded
 	}
+	keep := startedOptions(ctx, root, harness, incarnation, binding)
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
@@ -173,7 +174,7 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 			Expected: binding, Fence: current.Fence, Next: next, Driver: harness, Mode: mode,
 			ProviderSession: session, ObservedAtMs: hookNowMs(),
 		})
-		return err
+		return keep(tx, committed, err)
 	})
 	switch {
 	case errors.Is(err, errHookCommitBudget):
@@ -185,7 +186,6 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 	}
 	app.refreshHookPaneBadge(ctx, root, binding)
 	noteHookWorkspace(ctx, binding.Server)
-	learnOptionsOf(ctx, root, store, binding.IdentityID)
 	return ""
 }
 

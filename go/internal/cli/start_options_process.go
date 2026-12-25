@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // processStartOptions reads the start options of a running agent from its own
@@ -24,6 +25,36 @@ func processStartOptions(ctx context.Context, root home.Root, driver core.Driver
 		return core.StartOptions{}, false
 	}
 	return startOptionsOf(root, driver, argv, folder)
+}
+
+// startedOptions reads them from an agent that TMT did not start itself, before
+// its session is recorded: the agent is proven to run now, and can be gone
+// right after. The answer keeps them in the transaction that records the
+// session, so there is no recorded session whose options were missed.
+func startedOptions(ctx context.Context, root home.Root, driver core.DriverName, agent core.ProcessIncarnation, binding core.Binding,
+) func(tx ports.StoreTx, recorded bool, err error) error {
+	launched := processAlive(ctx, binding.Session.LaunchOwner)
+	found, ok := processStartOptions(ctx, root, driver, agent)
+	if ok {
+		_, err := found.Document()
+		ok = err == nil // too long to keep, so not known
+	}
+	return func(tx ports.StoreTx, recorded bool, err error) error {
+		if err != nil || !recorded || !ok {
+			return err
+		}
+		stored, err := tx.Bindings().ReadStartOptions(binding.IdentityID, driver)
+		if err != nil || stored.Options != nil && (launched || !learnsFrom(driver, *stored.Options, found)) {
+			return err
+		}
+		return tx.Bindings().RecordStartOptions(binding.IdentityID, driver, found)
+	}
+}
+
+// learnsFrom reports that a running agent has other options than the record.
+func learnsFrom(driver core.DriverName, record, found core.StartOptions) bool {
+	return !sameKept(driver, record, found) ||
+		slices.ContainsFunc(found.Names, func(name string) bool { return !slices.Contains(record.Names, name) })
 }
 
 func startOptionsOf(root home.Root, driver core.DriverName, argv []string, folder string) (core.StartOptions, bool) {
