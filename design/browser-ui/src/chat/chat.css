@@ -55,7 +55,7 @@
 }
 /* A body's blocks are the page's block parts, which bring their own type, lists and code; the
    bubble only spaces them, as a page does. A code box in a message is on the sheet surface. */
-.tmt-chat-bubble-body > * + * {
+.tmt-chat-bubble-body > :where(:not(:first-child)) {
   margin-block-start: var(--tmt-ui-space-s);
 }
 .tmt-chat-bubble-body .tmt-block-code-body {

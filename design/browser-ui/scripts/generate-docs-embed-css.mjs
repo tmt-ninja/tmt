@@ -32,10 +32,18 @@ const sources = [
   // Last, so the hosted overrides win over the site's own rules.
   '../docs/hosted.css',
 ];
+/** An author page may start with its own `<style>`, `<script>` or `<meta>`; the docs never do. In the
+ * app a rule for any element after one makes each insertion compute the whole page (#9243). */
+function withoutPageHead(css) {
+  const after = ',style+*,script+*,meta+*';
+  if (css.split(after).length !== 2)
+    throw new Error('editorial.css must name what follows a leading element exactly once');
+  return css.replace(after, '');
+}
 const parts = await Promise.all(
   sources.map(async (source) => {
     const css = await readFile(new URL(source, import.meta.url), 'utf8');
-    return `/* ${source.slice(3)} */\n${scopeCss(css, SCOPE)}`;
+    return `/* ${source.slice(3)} */\n${scopeCss(source.endsWith('/editorial.css') ? withoutPageHead(css) : css, SCOPE)}`;
   }),
 );
 // The authored page omits app-only shell rules. Design previews opt into the real app shell

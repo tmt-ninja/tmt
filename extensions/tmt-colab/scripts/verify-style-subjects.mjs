@@ -1,7 +1,9 @@
-// Checks that no built rule asks `:has()` and then styles elements it does not name (#9083). For
-// `.bar:has(.tabs) > *` the browser cannot tell which elements an insertion may concern, so each
-// insertion anywhere computes the style of the whole page. One such rule is enough.
-// Usage: node verify-has-subjects.mjs <app dist directory>
+// Checks that no built rule asks `:has()` (#9083) or looks at the element before (#9243) and then
+// styles elements it does not name. For `.bar:has(.tabs) > *` and `.body > * + *` the browser cannot
+// tell which elements an insertion may concern, so each insertion anywhere computes the style of
+// everything after it, up to the whole page. One such rule is enough. `:not(:first-child)` spaces
+// the elements of a body without that.
+// Usage: node verify-style-subjects.mjs <app dist directory>
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,10 +41,12 @@ function split(text, separates) {
 /** The compounds of one selector, without the combinators between them. */
 const compounds = (selector) => split(selector, (one) => /[\s>+~]/.test(one)).filter(Boolean);
 
-/** Whether `selector` styles an element it does not name, and whether it asks `:has()` before. */
+/** Whether `selector` styles an element it names, and whether it asks `:has()` before or reaches the
+ * element from the one beside it. */
 function subject(selector) {
   const parts = compounds(selector);
   const last = parts.pop() ?? '';
+  const beside = /[+~]\s*$/.test(selector.trimEnd().slice(0, -last.length || undefined));
   const branches = [...last.matchAll(/:(?:is|where|-webkit-any)\(/g)].flatMap((match) => {
     const open = match.index + match[0].length - 1;
     return [split(last.slice(open + 1, skip(last, open) - 1), (one) => one === ',').map(subject)];
@@ -60,11 +64,12 @@ function subject(selector) {
   const single = /:(?:root|host|scope)\b/.test(last);
   const named = single || /[^*|]/.test(own) || branches.some((of) => of.every((one) => one.named));
   const asks = parts.some((part) => part.includes(':has('));
-  return { named, asks: asks || branches.some((of) => of.some((one) => !one.named && one.asks)) };
+  const inside = branches.some((of) => of.some((one) => !one.named && one.wide));
+  return { named, wide: beside || asks || inside };
 }
 
-/** Every selector in `css` that asks `:has()` and styles something below or beside it unnamed. */
-export function unnamedHasSubjects(css) {
+/** Every selector in `css` that makes an insertion compute more than what it names. */
+export function unnamedSubjects(css) {
   const found = [];
   const walk = (text, parent) => {
     let prelude = '';
@@ -83,8 +88,8 @@ export function unnamedHasSubjects(css) {
             return one.includes('&') ? one.replaceAll('&', `:is(${parent})`) : `:is(${parent}) ${one}`;
           });
           for (const one of whole) {
-            const { named, asks } = subject(one);
-            if (asks && !named) found.push(one);
+            const { named, wide } = subject(one);
+            if (wide && !named) found.push(one);
           }
           walk(body, whole.join(','));
         }
@@ -99,7 +104,7 @@ export function unnamedHasSubjects(css) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [directory] = process.argv.slice(2);
-  if (!directory) throw new Error('usage: verify-has-subjects.mjs <dist directory>');
+  if (!directory) throw new Error('usage: verify-style-subjects.mjs <dist directory>');
   const assets = join(directory, 'assets');
   const files = readdirSync(assets).filter((name) => name.endsWith('.css'));
   if (!files.length) throw new Error(`No stylesheet in ${assets}.`);
@@ -107,11 +112,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const found = files.flatMap((name) => {
     const css = readFileSync(join(assets, name), 'utf8');
     asking += css.split(':has(').length - 1;
-    return unnamedHasSubjects(css).map((selector) => `${name}: ${selector}`);
+    return unnamedSubjects(css).map((selector) => `${name}: ${selector}`);
   });
   if (found.length)
     throw new Error(
-      `These rules ask :has() and style elements they do not name, so each insertion computes the whole page. Name what they style:\n${found.join('\n')}`,
+      `These rules ask :has() or look at the element before, and style elements they do not name, so each insertion computes the whole page. Name what they style, or space elements with :not(:first-child):\n${found.join('\n')}`,
     );
-  console.log(`:has() subjects ok: ${asking} in ${files.length} stylesheets`);
+  console.log(`style subjects ok: ${asking} :has() in ${files.length} stylesheets`);
 }
