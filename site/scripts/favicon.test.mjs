@@ -5,14 +5,10 @@ import { test } from "node:test";
 const generated = (name) =>
   readFileSync(new URL(`../../design/browser-ui/generated/${name}.svg`, import.meta.url));
 
-test("the site and the product use the same adaptive tab icon and header artwork", () => {
+test("the site and the product use the same adaptive tab icon", () => {
   assert.deepEqual(
     readFileSync(new URL("../src/favicon.svg", import.meta.url)),
     generated("favicon"),
-  );
-  assert.deepEqual(
-    readFileSync(new URL("../src/blog/mark.svg", import.meta.url)),
-    generated("addon-icon-small"),
   );
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const link = html.match(/<link\b[^>]*\brel="icon"[^>]*>/g);

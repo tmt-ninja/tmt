@@ -66,13 +66,7 @@ test("the origin is the caller's; a local run without one gets a neutral default
 test("generation renders articles; production removes demo inputs without touching approved sources", async () => {
   const root = await mkdtemp(join(tmpdir(), "tmt-blog-build-"));
   try {
-    for (const path of [
-      "src/blog",
-      "src/favicon.svg",
-      "src/shared",
-      "src/posts",
-      "scripts/fixtures/blog",
-    ])
+    for (const path of ["src/blog", "src/shared", "src/posts", "scripts/fixtures/blog"])
       await cp(path, join(root, path), { recursive: true });
     const demo = await generate({ root, demo: true, base: "/nested/" });
     const html = await readFile(
@@ -177,7 +171,7 @@ test("older stories fill shelves of six, one object each, and only the first she
 test("generation validates the actual root's committed stats before writing output", async () => {
   const root = await mkdtemp(join(tmpdir(), "tmt-blog-stats-"));
   try {
-    for (const path of ["src/blog", "src/favicon.svg", "src/shared", "src/posts"])
+    for (const path of ["src/blog", "src/shared", "src/posts"])
       await cp(path, join(root, path), { recursive: true });
     const path = join(root, "src/blog/stats.json");
     const snapshot = JSON.parse(await readFile(path, "utf8"));

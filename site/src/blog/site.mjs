@@ -237,7 +237,7 @@ export function layout({
 ${share}
 ${demo ? '<meta name="robots" content="noindex,nofollow">' : `${fallback ? '<meta name="robots" content="noindex,follow">' : ""}${canonical}${alternateLinks}${defaultAlternate}`}
 <link vite-ignore rel="alternate" type="application/rss+xml" title="${e(site.title)}" href="${e(languageIndex)}feed.xml">
-<link vite-ignore rel="icon" href="${e(location.base)}favicon.svg" type="image/svg+xml">
+<link vite-ignore rel="icon" href="${e(location.base)}favicon.png" type="image/png">
 <link vite-ignore rel="apple-touch-icon" href="${e(location.base)}favicon.png">
 <link rel="stylesheet" href="/src/blog/${kind === "topic" ? "journal" : kind}.css">
 ${film ? `<template id="film">${film}</template>` : ""}${motion ? `<script type="module" src="/src/blog/motion/${motion}.js"></script>` : ""}
