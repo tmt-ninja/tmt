@@ -86,12 +86,17 @@ func (app application) attachEntry(ctx context.Context, root home.Root, entry bi
 		return ended.ExitStatus(), true
 	}
 	for {
+		connection, state, current, failure := app.openAttachment(ctx, root, entry, stderr)
 		if ended != nil {
+			// A move records the new place before it closes the old terminal. So
+			// only a look after the opening can tell a move from an end (#9361).
 			if status, left := moved(); left {
+				if failure == nil {
+					_ = connection.Close()
+				}
 				return status
 			}
 		}
-		connection, state, current, failure := app.openAttachment(ctx, root, entry, stderr)
 		if failure != nil {
 			if ended != nil {
 				// The terminal closed with its program, as stop --close asks.
