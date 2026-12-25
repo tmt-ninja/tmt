@@ -27,12 +27,13 @@
   "control": "A pane proves that it is private before a member starts.",
   "proof": {
     "fails_on": [
-      "5.0.0-alpha.930 (759fc7ef2e) for close-claude, marks-lost and marks-damaged"
+      "5.0.0-alpha.954 (b94dec14c6) for marks-lost and marks-damaged",
+      "5.0.0-alpha.930 (759fc7ef2e) also for close-claude"
     ],
     "passes_on": [
-      "5.0.0-alpha.930 (759fc7ef2e) for the other five"
+      "5.0.0-alpha.954 (b94dec14c6) for the other six"
     ],
-    "by": "qa-claude-2, 3 runs of each"
+    "by": "qa-claude-2 on .930 and qa-claude on .954, 3 runs of each"
   },
   "needs": {
     "platform": [
@@ -73,10 +74,7 @@
     {
       "name": "close-claude",
       "runs": 3,
-      "what": "stop --close, Claude",
-      "open": [
-        8858
-      ]
+      "what": "stop --close, Claude"
     },
     {
       "name": "close-codex",

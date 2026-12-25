@@ -1,0 +1,92 @@
+{
+  "id": "QA-197",
+  "title": "The answer to a menu of an ended agent goes to no shell",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    9248
+  ],
+  "start": [
+    "A member in a built-in terminal or a tmux pane, with a menu on its screen that the board can answer."
+  ],
+  "steps": [
+    "Answer the menu from the board: move to the last option, type a text, Enter.",
+    "The same when the program was killed and its menu still stands on the screen, when it ends at the first key, and when it ends while the text is typed."
+  ],
+  "expect": [
+    "A program with an open menu gets the whole answer.",
+    "A shell gets no Enter, and once it is in front no further key.",
+    "The board says that the answer was not given or is uncertain, never that it was given."
+  ],
+  "symptom": [
+    "The answer runs in the shell that the ended program left."
+  ],
+  "control": "A program that keeps its menu open gets each key and the text; the text would make a file in the private world if a shell ran it.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.953 for gone-* and ends-text-*"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.959 (2ab3b22587) for all, 3 runs of each"
+    ],
+    "by": "qa-claude, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 400,
+  "run": "menu_then_shell.py",
+  "variants": [
+    {
+      "name": "menu-built-in",
+      "runs": 3,
+      "what": "built-in terminal: the program keeps its menu open and takes the answer"
+    },
+    {
+      "name": "gone-built-in",
+      "runs": 3,
+      "what": "built-in terminal: the program was killed, its menu still stands on the screen"
+    },
+    {
+      "name": "ends-text-built-in",
+      "runs": 3,
+      "what": "built-in terminal: the program ends while the text is typed"
+    },
+    {
+      "name": "ends-move-built-in",
+      "runs": 3,
+      "what": "built-in terminal: the program ends at the first key"
+    },
+    {
+      "name": "menu-tmux",
+      "runs": 3,
+      "what": "tmux pane: the program keeps its menu open and takes the answer"
+    },
+    {
+      "name": "gone-tmux",
+      "runs": 3,
+      "what": "tmux pane: the program was killed, its menu still stands on the screen"
+    },
+    {
+      "name": "ends-text-tmux",
+      "runs": 3,
+      "what": "tmux pane: the program ends while the text is typed"
+    },
+    {
+      "name": "ends-move-tmux",
+      "runs": 3,
+      "what": "tmux pane: the program ends at the first key"
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what happens in a real terminal. Not covered here: Herdr, Rex, fish, and an agent that ends between the check and the typing"
+}

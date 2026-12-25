@@ -30,7 +30,8 @@
       "5.0.0-alpha.941 (907deebff5) for the variant"
     ],
     "passes_on": [
-      "the same for none"
+      "the same for none",
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -53,66 +54,42 @@
     {
       "name": "z-on-tmux",
       "runs": 3,
-      "what": "the board is outside tmux",
-      "open": [
-        9084
-      ]
+      "what": "the board is outside tmux"
     },
     {
       "name": "z-in-split-keys",
       "runs": 3,
-      "what": "a split window, keyboard alone",
-      "open": [
-        9099
-      ]
+      "what": "a split window, keyboard alone"
     },
     {
       "name": "attach-typed-ahead",
       "runs": 3,
-      "what": "`tmt attach` for a split window, and y was typed before its question",
-      "open": [
-        9099
-      ]
+      "what": "`tmt attach` for a split window, and y was typed before its question"
     },
     {
       "name": "z-in-split-mouse",
       "runs": 3,
-      "what": "a split window, answered by mouse",
-      "open": [
-        9099
-      ]
+      "what": "a split window, answered by mouse"
     },
     {
       "name": "session-closed-before",
       "runs": 3,
-      "what": "the person closes the own session of the member while the board shows it; the workspace was saved before",
-      "open": [
-        9099
-      ]
+      "what": "the person closes the own session of the member while the board shows it; the workspace was saved before"
     },
     {
       "name": "session-closed-during",
       "runs": 3,
-      "what": "the same, saved while the board shows it",
-      "open": [
-        9099
-      ]
+      "what": "the same, saved while the board shows it"
     },
     {
       "name": "session-closed-after",
       "runs": 3,
-      "what": "the same, saved after the view ended",
-      "open": [
-        9099
-      ]
+      "what": "the same, saved after the view ended"
     },
     {
       "name": "session-closed-two",
       "runs": 3,
-      "what": "the same, with two boards that show it",
-      "open": [
-        9099
-      ]
+      "what": "the same, with two boards that show it"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"

@@ -29,7 +29,8 @@
       "a69b28b118"
     ],
     "passes_on": [
-      "0b7b1f157b"
+      "0b7b1f157b",
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each, also with tmux 3.6a"
     ],
     "by": "qa-claude, macOS: on tmux 3.6a the first version ended the whole server in 3 of 12 runs and 2 more were not tested; the repair passes 18 of 18 on 3.6a and 6 of 6 on 3.8"
   },
@@ -52,50 +53,32 @@
     {
       "name": "key",
       "runs": 3,
-      "what": "the board's key, eight times",
-      "open": [
-        9099
-      ]
+      "what": "the board's key, eight times"
     },
     {
       "name": "detach",
       "runs": 3,
-      "what": "detach with the tmux prefix, eight times",
-      "open": [
-        9099
-      ]
+      "what": "detach with the tmux prefix, eight times"
     },
     {
       "name": "board-closed",
       "runs": 3,
-      "what": "the board is ended",
-      "open": [
-        9099
-      ]
+      "what": "the board is ended"
     },
     {
       "name": "board-killed",
       "runs": 3,
-      "what": "kill -9 of the board",
-      "open": [
-        9099
-      ]
+      "what": "kill -9 of the board"
     },
     {
       "name": "terminal-closed",
       "runs": 3,
-      "what": "the board's terminal window is closed",
-      "open": [
-        9099
-      ]
+      "what": "the board's terminal window is closed"
     },
     {
       "name": "own-session-closed",
       "runs": 3,
-      "what": "the member's own tmux session is closed first",
-      "open": [
-        9099
-      ]
+      "what": "the member's own tmux session is closed first"
     }
   ],
   "automated_by": "TestNoServerEndsWithAView and TestTheLastSessionOfAPaneOutlivesItsView; this is what a person sees and does on a published version. Not covered here: a real Claude or Codex"

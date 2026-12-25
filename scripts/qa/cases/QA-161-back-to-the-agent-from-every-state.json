@@ -28,7 +28,8 @@
     ],
     "passes_on": [
       "5.0.0-alpha.953 (f0543ec15e) for all but paused-tmux with fg, one run of each",
-      "c4fe889f86 of #9131 for all, also upgraded from 5.0.0-alpha.951 and with an option"
+      "c4fe889f86 of #9131 for all, also upgraded from 5.0.0-alpha.951 and with an option",
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
     ],
     "by": "qa-claude, 1 to 3 runs of each"
   },
@@ -111,18 +112,12 @@
     {
       "name": "paused-tmux-mouse",
       "runs": 3,
-      "what": "the agent is suspended, tmux: the mouse opens its terminal, fg is typed there",
-      "open": [
-        9084
-      ]
+      "what": "the agent is suspended, tmux: the mouse opens its terminal, fg is typed there"
     },
     {
       "name": "paused-tmux-keys",
       "runs": 3,
-      "what": "the agent is suspended, tmux: z, then fg, as the bar says",
-      "open": [
-        9084
-      ]
+      "what": "the agent is suspended, tmux: z, then fg, as the bar says"
     },
     {
       "name": "upgraded-ended-keys",

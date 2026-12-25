@@ -26,7 +26,8 @@
       "5.0.0-alpha.941 (907deebff5) for all"
     ],
     "passes_on": [
-      "the same for the control, where there is one"
+      "the same for the control, where there is one",
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -49,18 +50,12 @@
     {
       "name": "gone-open",
       "runs": 3,
-      "what": "z, then Resume",
-      "open": [
-        9084
-      ]
+      "what": "z, then Resume"
     },
     {
       "name": "gone-restart",
       "runs": 3,
-      "what": "e, then Restart",
-      "open": [
-        9084
-      ]
+      "what": "e, then Restart"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"
