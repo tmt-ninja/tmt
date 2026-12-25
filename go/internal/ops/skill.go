@@ -7,6 +7,7 @@ import (
 
 // The extension archive owns the authored skill and the optional playbook
 // stays outside its skill inventory. TestEmbeddedGuidance checks both copies.
+// The references are here only: the command prints them and nothing installs them.
 //
 //go:embed guides
 var guidance embed.FS

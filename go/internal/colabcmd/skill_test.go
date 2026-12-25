@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestSkillPrintsTheBundledSkillAndEveryReferenceWithoutState(t *testing.T) {
-	skills := "../../../extensions/tmt-colab/skills"
+func TestSkillPrintsTheBundledSkillAndEveryGuideWithoutState(t *testing.T) {
+	skills, guides := "../../../extensions/tmt-colab/skills", "../../../extensions/tmt-colab/guides"
 	root := t.TempDir()
 	if err := os.CopyFS(filepath.Join(root, skillRoot), os.DirFS(skills)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(filepath.Join(root, guideRoot), os.DirFS(guides)); err != nil {
 		t.Fatal(err)
 	}
 	bundle := os.DirFS(root)
@@ -27,32 +31,35 @@ func TestSkillPrintsTheBundledSkillAndEveryReferenceWithoutState(t *testing.T) {
 	}
 	want := func(file string) string {
 		t.Helper()
-		raw, err := os.ReadFile(filepath.Join(skills, file))
+		raw, err := os.ReadFile(filepath.Join(root, file))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(raw)
 	}
-	if run("skill") != want("tmt-colab/SKILL.md") {
+	if run("skill") != want("skills/tmt-colab/SKILL.md") {
 		t.Fatal("skill bytes differ")
 	}
-	refs, err := os.ReadDir(filepath.Join(skills, "tmt-colab", "references"))
+	refs, err := os.ReadDir(guides)
 	if err != nil || len(refs) == 0 {
 		t.Fatal("no references", err)
 	}
 	for _, ref := range refs {
 		name := ref.Name()[:len(ref.Name())-len(".md")]
-		if run("skill", name) != want("tmt-colab/references/"+ref.Name()) {
+		if run("skill", name) != want("guides/"+ref.Name()) {
 			t.Fatal("reference differs:", name)
 		}
 	}
-	if run("skill", "tmt-design-system") != want("tmt-design-system/SKILL.md") {
+	if run("skill", "tmt-design-system") != want("skills/tmt-design-system/SKILL.md") {
 		t.Fatal("companion skill differs")
 	}
 	for _, bad := range []string{"missing", "../tmt-colab/SKILL", "tmt-colab"} {
 		var out, errs bytes.Buffer
 		if Run([]string{"skill", bad}, nil, &out, &errs, bundle) == 0 || out.Len() != 0 {
 			t.Fatal("accepted", bad)
+		}
+		if text := errs.String(); !strings.Contains(text, " legacy-html, ") || !strings.HasSuffix(strings.TrimSpace(text), ", tmt-design-system.") {
+			t.Fatalf("the refusal of %q does not name the parts: %q", bad, text)
 		}
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 {

@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const repository = new URL('../../../../../', import.meta.url);
 const generator = 'extensions/tmt-colab/scripts/generate-page-style.mjs';
-const skillFile = 'extensions/tmt-colab/skills/tmt-colab/references/page-style.md';
+const skillFile = 'extensions/tmt-colab/guides/page-style.md';
 const rootSkillFile = 'extensions/tmt-colab/skills/tmt-colab/SKILL.md';
 const tokenFile = 'design/tokens/tokens.json';
 const begin = '<!-- BEGIN generated page style -->';
@@ -42,15 +42,12 @@ it('ships a compact starter that is only glue on the injected design system', ()
   run(new URL(generator, repository).pathname);
   expect(read(skillFile)).toBe(skill);
   expect(Buffer.byteLength(style)).toBeLessThanOrEqual(2_000);
-  // +100 for the one tmt-design-system pointer line (#5921); its guidance lives in that skill.
   expect(Buffer.byteLength(read(rootSkillFile))).toBeLessThanOrEqual(10_400);
   expect(Buffer.byteLength(skill)).toBeLessThanOrEqual(12_000);
   expect(skill.split('\n').length - 1).toBeLessThanOrEqual(500);
   expect(skill).toMatch(
     /^## Block page look\n[\s\S]*?`tmt colab block batch`[\s\S]*?\n## Legacy HTML styling\n/,
   );
-  expect(read(rootSkillFile)).toContain('references/page-style.md');
-  expect(read(rootSkillFile)).toContain('tmt colab skill page-style');
   expect(skill).toContain('Colab already shows the brand, page title and actions.');
   expect(skill).toContain('Do not add a site header,');
   expect(skill).toContain('any sticky or fixed bar.');

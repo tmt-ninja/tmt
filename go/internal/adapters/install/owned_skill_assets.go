@@ -142,6 +142,23 @@ func ownedTargetHolder(assets, target string, owners map[string]skills.OwnerReco
 	return holder, true, nil
 }
 
+// editedOwnedSource returns the owner's store copy behind a link when its files no
+// longer match the digest they were installed with, and "" for every other target.
+func editedOwnedSource(assets, target, owner string, owners map[string]skills.OwnerRecord) string {
+	raw, err := os.Readlink(target)
+	if err != nil {
+		return ""
+	}
+	source, err := resolveExistingAncestors(absoluteFrom(filepath.Dir(target), raw))
+	if err != nil || filepath.Dir(filepath.Dir(source)) != filepath.Join(assets, "owners", owner) || filepath.Base(source) != filepath.Base(target) {
+		return ""
+	}
+	if info, err := os.Lstat(source); err != nil || !info.IsDir() || verifyOwnedSkillSource(assets, source, owners) != "" {
+		return ""
+	}
+	return source
+}
+
 func verifyOwnedSkillSource(assets, source string, owners map[string]skills.OwnerRecord) string {
 	// Native owned_source (owned.rs :226-262) compares resolved paths: the
 	// directory above the owner's with the store's owners directory, and the

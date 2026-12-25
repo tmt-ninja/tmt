@@ -398,7 +398,7 @@ func (r *extensionSkillPublication) human(w io.Writer) error {
 		return nil
 	}
 	// Native published_lines: every line is a success, paths below HOME
-	// read from ~, and a replaced folder names its backup.
+	// read from ~, and a folder that somebody changed or made is named with its kept copy.
 	userHome, _ := processHome()
 	for _, item := range r.published {
 		verb := "Kept current"
@@ -407,7 +407,7 @@ func (r *extensionSkillPublication) human(w io.Writer) error {
 		}
 		line := fmt.Sprintf("%s agent skill %s at %s", verb, item.Name, clistyle.HomePath(item.Target, userHome))
 		if item.Backup != nil {
-			line += fmt.Sprintf(" (previous folder backed up to %s)", clistyle.HomePath(*item.Backup, userHome))
+			line += fmt.Sprintf(" (your changed copy is kept in %s)", clistyle.HomePath(*item.Backup, userHome))
 		}
 		if err := clistyle.WriteSuccess(w, outputTerminal(w), line); err != nil {
 			return err

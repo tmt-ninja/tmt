@@ -20,7 +20,7 @@ one.
 A question made before descriptions still works. `tmt colab question ls PAGE --json` marks it
 `"description":"missing"`; add one with `tmt colab block props PAGE BLOCK --set description=TEXT`.
 
-Copy the question in the [board example](../SKILL.md#make-a-board-from-blocks).
+Copy the question in the [board example](blocks.md#make-a-board-from-blocks).
 
 A block batch registers each question automatically. Answers follow the registry assignee or the page creator.
 Single- and multiple-choice questions provide **Other…** with a text field by default.

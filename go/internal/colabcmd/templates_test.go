@@ -187,7 +187,7 @@ func templateAssets(t *testing.T) fstest.MapFS {
 		}
 		files[name] = &fstest.MapFile{Data: data}
 	}
-	const guide = "skills/tmt-colab/references/page-style.md"
+	const guide = "guides/page-style.md"
 	data, err := os.ReadFile("../../../extensions/tmt-colab/" + guide)
 	if err != nil {
 		t.Fatal(err)

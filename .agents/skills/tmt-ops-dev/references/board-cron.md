@@ -5,7 +5,7 @@ modal list painting and scoped hints. It reaches jobs through `cron_service`, ma
 sends through `cron_clock::send_now`, and clock state through public Core `board.service` on the same worker.
 [data-and-state.md](data-and-state.md#cron) owns storage, actor/revision admission,
 dispatch and the independent clock lifecycle. The shipped Squad skill owns
-[board job controls](../../../../extensions/tmt-ops/skills/tmt-ops/references/cron.md#cron-on-the-board).
+[board job controls](../../../../go/internal/ops/guides/tmt-ops/references/cron.md#cron-on-the-board).
 
 ## Acquisition and placement
 

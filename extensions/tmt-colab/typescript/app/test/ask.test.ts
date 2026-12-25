@@ -107,10 +107,7 @@ it('accepts legacy page-ID inputs but emits a short Ask link', () => {
   const link = message.match(/^Link: (.+)$/m)?.[1];
   expect(link).toBeDefined();
   const url = new URL(link!);
-  const skill = readFileSync(
-    new URL('../../../skills/tmt-colab/references/links.md', import.meta.url),
-    'utf8',
-  );
+  const skill = readFileSync(new URL('../../../guides/links.md', import.meta.url), 'utf8');
   const documentedFragment = skill.match(/`(#space=SPACE&path=%2Fpages%2FPAGE)`/)?.[1];
   expect(documentedFragment).toBeDefined();
   expect(url.pathname).toBe(`/p/${selected.page}`);
@@ -132,10 +129,7 @@ it('keeps the shipped skill short-link instructions consistent with delivered As
   const selected = selection();
   const message = FrozenAsk.capture(selected, destination()).view.message;
   const url = new URL(message.match(/^Link: (.+)$/m)![1]);
-  const skill = readFileSync(
-    new URL('../../../skills/tmt-colab/references/links.md', import.meta.url),
-    'utf8',
-  );
+  const skill = readFileSync(new URL('../../../guides/links.md', import.meta.url), 'utf8');
   const documentedPath = skill.match(/`(\/p\/SHORT)`/)?.[1];
   expect(documentedPath).toBeDefined();
   expect(url.pathname).toBe(documentedPath!.replace('SHORT', selected.shortId!));
@@ -157,11 +151,11 @@ it('keeps the shipped skill short-link instructions consistent with delivered As
     'if deleted or missing, report that instead of guessing a different page',
   );
 });
-it('names only error codes the contract defines in the shipped skill and its editing reference', () => {
+it('names only error codes the contract defines in the editing guide', () => {
   // Read here, not in the native CLI test, so native CI does not depend on the contract (#3282).
   const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
   const contract = read('contracts/colab-v1.md');
-  for (const file of ['skills/tmt-colab/SKILL.md', 'skills/tmt-colab/references/editing.md']) {
+  for (const file of ['guides/editing.md']) {
     const codes = read(file)
       .split(/[^A-Za-z0-9_-]/)
       .filter((token) => token.length > 2 && token.startsWith('COLAB_'));

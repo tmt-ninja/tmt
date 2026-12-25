@@ -32,8 +32,9 @@ stage=$(mktemp -d ./cmd/.colab-build.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 cp cmd/tmt-colab/main.go "$stage/"
 cp -R "$app" "$stage/app"
-# The skill and its references print from the executable, as the archive installs them.
+# The skill and its guides print from the executable. The archive installs only the skill.
 cp -R ../extensions/tmt-colab/skills "$stage/skills"
+cp -R ../extensions/tmt-colab/guides "$stage/guides"
 cp ../design/systems/tmt-gui/generated/bundle.json "$stage/design.json"
 ui=../design/browser-ui/generated
 src=../extensions/tmt-colab/typescript/app/src
@@ -50,7 +51,7 @@ package main
 
 import "embed"
 
-//go:embed all:app chrome.css brand.svg skills design.json
+//go:embed all:app chrome.css brand.svg skills guides design.json
 var files embed.FS
 
 func init() { app = files }

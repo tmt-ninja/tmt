@@ -43,7 +43,7 @@ const starter = `<style>
 `;
 const begin = '<!-- BEGIN generated page style -->';
 const end = '<!-- END generated page style -->';
-const output = new URL('../skills/tmt-colab/references/page-style.md', import.meta.url);
+const output = new URL('../guides/page-style.md', import.meta.url);
 const skill = await readFile(output, 'utf8');
 const start = skill.indexOf(begin);
 const finish = skill.indexOf(end);
@@ -53,7 +53,7 @@ if (
   skill.indexOf(begin, start + begin.length) !== -1 ||
   skill.indexOf(end, finish + end.length) !== -1
 )
-  throw new Error('Expected one ordered generated page style region in references/page-style.md');
+  throw new Error('Expected one ordered generated page style region in guides/page-style.md');
 const generated = `${begin}\n\n\`\`\`html\n${starter}\`\`\`\n\n${end}`;
 const updated = skill.slice(0, start) + generated + skill.slice(finish + end.length);
 if (

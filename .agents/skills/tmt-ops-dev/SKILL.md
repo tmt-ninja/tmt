@@ -98,8 +98,8 @@ reported as saved. See [refresh and stale labels](references/refresh-and-meter.m
 - [references/development.md](references/development.md): build, test and verification commands.
 
 [ARCHITECTURE](../../../ARCHITECTURE.md#ops-extension) owns the seam, dependency direction and
-public-contract index. The user-facing row and config reference is the embedded lead skill
-(`extensions/tmt-ops/skills/tmt-ops/SKILL.md`); do not copy its field lists, state-pattern
+public-contract index. The user-facing row and config reference is in
+`go/internal/ops/guides/tmt-ops/references`; do not copy its field lists, state-pattern
 grammar or key tables into the references below.
 
 ## Reference files

@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 type Sample = { name: string; source: string; layout: 'column' | 'full'; capture?: string };
 
-export const references: Sample[] = ['layout', 'components'].flatMap((name) => {
-  const text = readFileSync(
-    new URL(`../../../skills/tmt-colab/references/${name}.md`, import.meta.url),
-    'utf8',
-  );
+// CI picks this spec for a changed guide by these literal paths.
+const guides = { layout: '../../../guides/layout.md', components: '../../../guides/components.md' };
+
+export const references: Sample[] = Object.entries(guides).flatMap(([name, file]) => {
+  const text = readFileSync(new URL(file, import.meta.url), 'utf8');
   return text
     .split('```html\n')
     .slice(1)
@@ -19,10 +19,7 @@ export const references: Sample[] = ['layout', 'components'].flatMap((name) => {
 // A template names its layout on its first line; `page create --template` sets that layout, puts
 // the page-style starter (without its body frame rule) where `{{style}}` stands and a fresh UUID
 // where each `{{uuid:NAME}}` stands. These frozen fixture inputs preserve that markup coverage.
-const pageStyle = readFileSync(
-  new URL('../../../skills/tmt-colab/references/page-style.md', import.meta.url),
-  'utf8',
-);
+const pageStyle = readFileSync(new URL('../../../guides/page-style.md', import.meta.url), 'utf8');
 const baseStyle = pageStyle
   .split('<!-- BEGIN generated page style -->')[1]
   .split('```html\n')[1]

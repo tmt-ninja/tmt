@@ -1389,8 +1389,15 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 				if err != nil || len(stages) != 0 {
 					t.Fatalf("skill publisher left staging entries: %v (%v)", stages, err)
 				}
-				if _, err := os.Lstat(filepath.Join(filepath.Dir(filepath.Dir(target)), ".tmt-skill-backups")); !os.IsNotExist(err) {
-					t.Fatalf("release publication backed up a target: %v", err)
+				// Only a real folder holds somebody's files; a link is replaced and its destination stays.
+				kept, err := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(target)), ".tmt-skill-backups", "*"))
+				if err != nil || (len(kept) == 1) != (test == "unmanaged directory") || len(kept) > 1 {
+					t.Fatalf("kept copies = %v (%v)", kept, err)
+				}
+				for _, folder := range kept {
+					if data, err := os.ReadFile(filepath.Join(folder, "retired.txt")); err != nil || string(data) != "previous directory" {
+						t.Fatalf("kept copy holds %q (%v)", data, err)
+					}
 				}
 			}
 			skill := filepath.Join(env["HOME"], ".agents", "skills", "ops-test")
@@ -1433,7 +1440,8 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 			}
 
 			if report.Skills.Status != "current" || report.Skills.Warning != nil || len(report.Skills.Published) != 1 ||
-				!report.Skills.Published[0].Changed || report.Skills.Published[0].Target != skill || report.Skills.Published[0].Backup != nil {
+				!report.Skills.Published[0].Changed || report.Skills.Published[0].Target != skill ||
+				(report.Skills.Published[0].Backup != nil) != (test == "unmanaged directory") {
 				t.Fatalf("published skill report = %s", &stdout)
 			}
 			checkPublished(t, world, global, skill)
@@ -1445,6 +1453,7 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 				report.Changed || report.Skills.Status != "current" || len(report.Skills.Published) != 1 || report.Skills.Published[0].Changed {
 				t.Fatalf("repair replay = %d %s %s", code, &stdout, &stderr)
 			}
+			checkPublished(t, world, global, skill)
 		})
 	}
 }

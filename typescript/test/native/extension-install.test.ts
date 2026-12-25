@@ -1262,7 +1262,7 @@ describe('tmt extension install surface', () => {
       expect(updated.status, updated.stdout + updated.stderr).toBe(0);
       for (const item of published)
         expect(readFileSync(path.join(item.target, 'SKILL.md'), 'utf8')).toBe(updatedBytes);
-      // The published name replaces any real directory without byte or ownership checks.
+      // The release takes the name, and a real directory there is kept and named.
       const conflict = published[0]!.target;
       unlinkSync(conflict);
       mkdirSync(conflict);
@@ -1274,6 +1274,17 @@ describe('tmt extension install surface', () => {
       const replaced = await install(sharedArtifacts.colabCanonicalV3);
       expect(replaced.status, replaced.stdout + replaced.stderr).toBe(0);
       expect(readFileSync(path.join(conflict, 'SKILL.md'), 'utf8')).toBe(canonical);
+      const { backup } = (
+        parseWholeStdout(replaced) as {
+          skills: { published: Array<{ target: string; backup: string | null }> };
+        }
+      ).skills.published.find((item) => item.target === conflict)!;
+      expect(path.dirname(backup!)).toBe(
+        path.join(path.dirname(path.dirname(conflict)), '.tmt-skill-backups')
+      );
+      expect(readFileSync(path.join(backup!, 'SKILL.md'), 'utf8')).toBe(
+        'User-owned Colab instructions.\n'
+      );
       expect(readFileSync(path.join(personal, 'SKILL.md'), 'utf8')).toBe('Personal instructions.');
       unlinkSync(conflict);
       symlinkSync(personal, conflict);
@@ -1282,8 +1293,8 @@ describe('tmt extension install surface', () => {
       expect(readFileSync(path.join(conflict, 'SKILL.md'), 'utf8')).toBe(updatedBytes);
       expect(readFileSync(path.join(personal, 'SKILL.md'), 'utf8')).toBe('Personal instructions.');
       expect(
-        existsSync(path.join(path.dirname(path.dirname(conflict)), '.tmt-skill-backups'))
-      ).toBe(false);
+        readdirSync(path.join(path.dirname(path.dirname(conflict)), '.tmt-skill-backups'))
+      ).toEqual([path.basename(backup!)]);
       expect(readlinkSync(path.join(prefix, 'bin/tmt-colab'))).toBe(
         '../lib/tmt-colab/current/tmt-colab'
       );
