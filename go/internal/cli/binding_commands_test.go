@@ -113,11 +113,16 @@ func TestWhoamiHintsForClaudeBackgroundWithoutPane(t *testing.T) {
 				return "", false
 			}}}
 			code := app.run(t.Context(), []string{"whoami", "--json"}, &stdout, &stderr)
+			// A background session may belong to a member's pane, so TMT does not say otherwise.
+			message := "This terminal belongs to no member."
+			if tc.present {
+				message = "Not running inside a resolvable tmux pane."
+			}
 			var result struct {
 				Error struct{ Code, Message string }
 			}
 			if code != 3 || json.Unmarshal(stdout.Bytes(), &result) != nil ||
-				result.Error.Code != "PANE_NOT_FOUND" || result.Error.Message != "Not running inside a resolvable tmux pane." {
+				result.Error.Code != "PANE_NOT_FOUND" || result.Error.Message != message {
 				t.Fatalf("whoami exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 			}
 			want := ""
