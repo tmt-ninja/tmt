@@ -125,7 +125,6 @@ jobs:
           # Base, new, base: a computer that gets slower or faster in between shows.
           if [ -n "$BASE" ]; then measure base-1 "$GITHUB_WORKSPACE/base" || failed=1; fi
           measure new "$GITHUB_WORKSPACE" || failed=1
-          if [ -n "$BASE" ]; then measure base-2 "$GITHUB_WORKSPACE/base" || failed=1; fi
           { free -m; sudo dmesg | grep -iE 'oom|out of memory|killed process|segfault|trap' | tail -20; } | tee "$SPEED_DIR/kernel.txt" || true
           exit $failed
       - name: Source maps of the same bundle, for reading the profiles

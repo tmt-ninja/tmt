@@ -2,7 +2,8 @@
 import { expect, test } from '@playwright/test';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { startDoor, pairBrowser } from './harness/browser.js';
 import { freePort } from './harness/ask.js';
@@ -95,6 +96,11 @@ test('what holds while the rest is drawn', async () => {
             requestAnimationFrame(function read() {
               const blocks = document.querySelectorAll('[data-block-id]');
               if (blocks[0]?.textContent.startsWith(name + ' ')) {
+                // After a jump the block that is in the window then is the one that must stay.
+                if ((act === 'up' || act === 'down') && log.frames.length === 4) {
+                  watched = undefined;
+                  log.from = 4;
+                }
                 const mid = [...blocks].find(
                   (x) => x.getBoundingClientRect().top > innerHeight / 3,
                 );
@@ -133,7 +139,11 @@ test('what holds while the rest is drawn', async () => {
         await whole(target);
         await page.waitForTimeout(500);
         const frames = await page.evaluate(() => window.log.frames);
-        const tops = frames.map((f) => f[2]).filter((t) => t !== null);
+        const from = await page.evaluate(() => window.log.from ?? 0);
+        const tops = frames
+          .slice(from)
+          .map((f) => f[2])
+          .filter((t) => t !== null);
         const heights = frames.map((f) => f[3]);
         say(name, {
           firstBlocks: frames[0][1],
@@ -243,6 +253,45 @@ test('what holds while the rest is drawn', async () => {
               cli('block', 'delete', target.id, block.id);
           }
           return found;
+        },
+      );
+      await visit(
+        `return, an agent writes while blocks wait ${round}`,
+        undefined,
+        async (page, target, whole, press) => {
+          const later = (...args) =>
+            promisify(execFile)(world.binaries.colab, [...args, '--json'], { env: person });
+          const at = [30 + round, 298];
+          const [far, close] = at.map((n) => target.ids[n]);
+          await press;
+          await page.waitForFunction(() => window.log.frames.length > 0);
+          const mark = `late${round}x`;
+          const writes = at.map((n) =>
+            later(
+              'block',
+              'text',
+              target.id,
+              target.ids[n],
+              '--find',
+              `LargeA ${n}.`,
+              '--replace',
+              `LargeA ${n}. ${mark}`,
+            ),
+          );
+          const waited = await page.evaluate(
+            () => document.querySelectorAll('[data-block-id]').length,
+          );
+          await Promise.all(writes);
+          const landed = await page.evaluate(
+            () => document.querySelectorAll('[data-block-id]').length,
+          );
+          const seen = (id) =>
+            page
+              .locator(`[data-block-id="${id}"]`)
+              .evaluate((node, mark) => node.textContent.split(mark).length - 1, mark);
+          await expect.poll(() => seen(far), { timeout: 20_000 }).toBe(1);
+          await expect.poll(() => seen(close), { timeout: 20_000 }).toBe(1);
+          return { blocksWhenSent: waited, blocksWhenStored: landed };
         },
       );
     }
