@@ -5792,8 +5792,10 @@ Other people's conversations and this device's own comments do not raise the mar
 
 Each asking device uses one designated null-anchor discussion thread in the existing
 page/epoch own stream: `threadId` equals its writer device UUID. Creation batches the
-thread and opening comment atomically under the existing writer lock; a duplicate
-creation refuses. Subsequent turns reply to that thread through the existing writer.
+thread and opening comment atomically under the existing writer lock. A second first
+turn, from another tab, becomes the next comment of the thread that stands (#9350); when the
+writer refuses its thread record because the other tab's is stored but not read yet, it waits up to
+five seconds for it. Subsequent turns reply to that thread through the existing writer.
 There is no new store or record kind. Ordinary Comments excludes designated
 Chat threads; Chat shows every device's page-visible Chat history, while each input
 continues only its asking device's thread. Chat offers deletion of individual messages,

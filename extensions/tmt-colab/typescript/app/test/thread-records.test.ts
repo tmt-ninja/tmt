@@ -15,6 +15,7 @@ import { type ThreadStatusRecord } from '../src/thread-status.js';
 import { relativeTime } from '../src/display-time.js';
 import { attachment, strictJson, text as bytesOf } from '@tmt/colab-client';
 import corpus from '../../../contracts/vectors/attachment-v1.json';
+import { OwnRecordConflict } from '../src/own-publication.js';
 import { ThreadStore, attachmentBlock, commentForAsk } from '../src/thread-store.js';
 import { projectConversations, renderConversationsMarkdown } from '../src/conversations.js';
 import {
@@ -254,6 +255,7 @@ function storeFixture(
     admitted?(): void;
     blockAnchors?(): boolean;
     currentQuestionForm?(id: string): string;
+    refuse?(records: OwnRecord[]): void;
   } = {},
 ) {
   let connections = 0;
@@ -304,6 +306,7 @@ function storeFixture(
     },
     publish: async (records) => {
       if (failed || (failures > 0 && failures--)) throw new Error('Publication failed');
+      options.refuse?.(records);
       batches.push(structuredClone(records));
       for (const r of records) {
         own[device] ??= roots();
@@ -612,7 +615,46 @@ it('refuses a follow-up if its captured anchor revision changed before publicati
   expect(f.own).toEqual(before);
 });
 
-it('Chat creates one atomic null-anchor thread per writer and page, survives projection reads and refuses duplicate creation', async () => {
+it('a first Chat turn waits for the thread that another tab recorded and follows it (#9350)', async () => {
+  const other = storeFixture();
+  await other.store.createChat('From the other tab');
+  let refused = 0;
+  const f = storeFixture({
+    refuse(records) {
+      // The writer refuses the whole batch: the key is taken, and its thread is not here yet.
+      if (refused++ || !records.some((r) => r.root === 'threads')) return;
+      setTimeout(() => Object.assign(f.own, structuredClone(other.own)), 120);
+      throw new OwnRecordConflict();
+    },
+  });
+  await f.store.createChat('From this tab');
+  expect(f.batches.map((batch) => batch.map((r) => r.root))).toEqual([['messages']]);
+  const [thread] = readThreads(
+    f.own,
+    fixture.scope,
+    () => new Uint8Array(32),
+    () => true,
+  );
+  expect(thread!.comments.map((comment) => comment.body)).toEqual([
+    'From the other tab',
+    'From this tab',
+  ]);
+});
+
+it('a first Chat turn stays refused when the thread it met never arrives (#9350)', async () => {
+  let clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000));
+  const f = storeFixture({
+    refuse() {
+      throw new OwnRecordConflict();
+    },
+  });
+  await expect(f.store.createChat('Text')).rejects.toBeInstanceOf(OwnRecordConflict);
+  expect(f.batches).toEqual([]);
+  now.mockRestore();
+});
+
+it('Chat creates one atomic null-anchor thread per writer and page, survives projection reads and takes a second first turn as the next one (#9350)', async () => {
   const f = storeFixture();
   const origin = await f.store.createChat('@agent Hello');
   expect(origin.thread).toEqual({ writer: a, id: a });
@@ -624,12 +666,18 @@ it('Chat creates one atomic null-anchor thread per writer and page, survives pro
   );
   expect(threads[0]).toMatchObject({ anchor: null, comments: [{ body: '@agent Hello' }] });
   expect(threads.filter(isChatThread)).toHaveLength(1);
-  const duplicate = await Promise.allSettled([
-    f.store.createChat('Duplicate'),
-    f.store.createChat('Duplicate again'),
+  const [second, third] = await Promise.all([
+    f.store.createChat('From another tab'),
+    f.store.createChat('From a third tab'),
   ]);
-  expect(duplicate.every((outcome) => outcome.status === 'rejected')).toBe(true);
-  expect(f.batches).toHaveLength(1);
+  for (const sent of [second, third])
+    expect(sent).toMatchObject({ thread: origin.thread, threadRevision: '1' });
+  // The opening batch alone holds a thread record.
+  expect(f.batches.map((batch) => batch.map((r) => r.root))).toEqual([
+    ['threads', 'messages'],
+    ['messages'],
+    ['messages'],
+  ]);
   await f.store.reply(origin.thread, 'Follow-up', '1');
   await f.store.create('Page-level comment', null);
   f.device(b);
@@ -651,7 +699,7 @@ it('Chat creates one atomic null-anchor thread per writer and page, survives pro
     threads
       .find((thread) => thread.ref.writer === a && isChatThread(thread))!
       .comments.map((comment) => comment.body),
-  ).toEqual(['@agent Hello', 'Follow-up']);
+  ).toEqual(['@agent Hello', 'From another tab', 'From a third tab', 'Follow-up']);
   expect(
     readThreads(
       f.own,

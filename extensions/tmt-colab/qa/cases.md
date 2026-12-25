@@ -1496,3 +1496,20 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "every key takes its turn" in `acceptance/keys-in-order.spec.ts` (23 orders of keys), and
   `e2e/block-keys-order.spec.ts` (refusals, a reconnect and random keys).
 - **Origin:** #9308
+
+### QA-096 Send the first Chat message of a page from two tabs at once
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page whose Chat has no message of yours in two tabs of the same browser. Open Chat in both.
+  2. Send a message in the first tab and, before it is recorded, another one in the second. A slow
+     connection and a photo of about 3 MB in the first message give the time for it.
+  3. Reload both tabs.
+- **Expected:** Both messages stand in Chat, in both tabs, before and after the reload. Neither says "Not
+  sent."
+- **Reproduce:** On a version without the fix, the second message says "✕ Not sent. (ref S12)".
+- **Verify:** 10 rounds out of 10.
+- **Automated by:** "the first Chat messages of two tabs, sent at once" in
+  `acceptance/discussion.spec.ts`.
+- **Origin:** #9350
