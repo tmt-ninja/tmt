@@ -55,6 +55,59 @@ func fitPair(from, to string, width int) (string, string) {
 	return short(from, cells), short(to, width-cells)
 }
 
+// headerNameCells is what a header leaves of a longer name.
+const headerNameCells = 16
+
+// shortStamp drops the first parts of a stamp while they take the room of the
+// two names. The last part, the age, stays.
+func shortStamp(stamp, from, to string, width int) string {
+	for {
+		names := width - clistyle.DisplayWidth(stamp) - 6
+		left, right := fitPair(from, to, names)
+		enough := func(short, name string) bool {
+			return clistyle.DisplayWidth(short) >= min(clistyle.DisplayWidth(name), headerNameCells)
+		}
+		_, rest, more := strings.Cut(stamp, " · ")
+		if !more || enough(left, from) && enough(right, to) {
+			return stamp
+		}
+		stamp = rest
+	}
+}
+
+// stateRows are a state line's rows. A text that only explains takes one row,
+// up to the last of its parts that fits. Any other wraps, because it can say
+// what to do next.
+func stateRows(line tui.Line, explains bool, width int) []tui.Line {
+	text := lineText(line)
+	if !explains || clistyle.DisplayWidth(text) <= width {
+		return wrapStyled(line, width)
+	}
+	end := 0
+	for _, part := range []string{": ", ", "} {
+		for at := 0; ; {
+			next := strings.Index(text[at:], part)
+			if next < 0 || clistyle.DisplayWidth(text[:at+next]) > width {
+				break
+			}
+			end, at = max(end, at+next), at+next+len(part)
+		}
+	}
+	if end == 0 {
+		return wrapStyled(line, width)
+	}
+	short := tui.Line{Style: line.Style}
+	for _, span := range line.Spans {
+		if end <= 0 {
+			break
+		}
+		span.Content = span.Content[:min(len(span.Content), end)]
+		end -= len(span.Content)
+		short.Spans = append(short.Spans, span)
+	}
+	return []tui.Line{short}
+}
+
 // exchangeHeader is " sender → recipient ... stamp ".
 func exchangeHeader(sender exchangeSender, recipient, stamp string, readOnly bool, width int, look Look) tui.Line {
 	if width == 0 {
@@ -64,6 +117,7 @@ func exchangeHeader(sender exchangeSender, recipient, stamp string, readOnly boo
 	if readOnly {
 		stamp += " · read-only"
 	}
+	stamp = shortStamp(stamp, singleLine(sender.name), singleLine(recipient), width)
 	if clistyle.DisplayWidth(stamp)+7 > width && readOnly {
 		stamp = "read-only"
 	}

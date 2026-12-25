@@ -62,7 +62,7 @@ func (v *transcriptViewport) selectRow(r *renderedTranscript, row int) {
 }
 
 func (v transcriptViewport) restore(r *renderedTranscript, fallback int) int {
-	if v.rendered == nil {
+	if v.rendered == nil && v.key == "" {
 		return fallback
 	}
 	row, _ := v.place(r)
@@ -75,7 +75,7 @@ func (v transcriptViewport) place(r *renderedTranscript) (int, bool) {
 	if start, ok := r.starts[v.key]; ok {
 		return max(start+v.delta, 0), true
 	}
-	if v.key == "" {
+	if v.key == "" || v.rendered == nil {
 		return v.row, false
 	}
 	for i := v.row + 1; i < min(v.row+v.rows, len(v.rendered.anchors)); i++ {

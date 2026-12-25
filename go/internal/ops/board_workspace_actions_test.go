@@ -281,6 +281,13 @@ func TestWorkspaceNavigationPageAndEvidence(t *testing.T) {
 		t.Fatalf("page down got %d want %d", a.selectedIndex(), start+step)
 	}
 	draw()
+	// With the chat of a member open, a page belongs to the chat.
+	pressKey(a, tui.KeyPageUp, 0)
+	if a.selectedIndex() != start+step {
+		t.Fatal("page up left the member")
+	}
+	a.rightTab = RightMeasure
+	draw()
 	pressKey(a, tui.KeyPageUp, 0)
 	if a.selectedIndex() != start {
 		t.Fatal("page up failed")

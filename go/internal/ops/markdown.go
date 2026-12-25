@@ -1027,6 +1027,69 @@ func spansBytes(spans []tui.Span) int {
 	return size
 }
 
+// closingSigns are the full-width marks that never start a row.
+const closingSigns = "、。，．：；！？）］｝〕】〉》」』〗〙”"
+
+// closingMarks is the length of the closing marks that text starts with. Those
+// of ASCII count only when nothing else follows: ".txt" is no end of a word.
+func closingMarks(text string) int {
+	rest := strings.TrimLeft(text, closingSigns)
+	if strings.Trim(rest, closingSigns+",.;:!?)]}’") == "" {
+		return len(text)
+	}
+	return len(text) - len(rest)
+}
+
+// wrapWord is a piece of text that a row takes whole when it can. part is the
+// styled part that it is from; marks says that it is only closing marks, right
+// behind the word before.
+type wrapWord struct {
+	mdPart
+	part  int
+	marks bool
+}
+
+// wrapWords cuts parts at spaces, and behind closing marks at the start of a
+// part, which belong to the word before.
+func wrapWords(parts []mdPart) []wrapWord {
+	var words []wrapWord
+	glued := false
+	for index, part := range parts {
+		if part.atomic() {
+			words, glued = append(words, wrapWord{part, index, false}), true
+			continue
+		}
+		for _, word := range strings.SplitAfter(part.text, " ") {
+			if word == "" {
+				continue
+			}
+			if marks := closingMarks(strings.TrimRight(word, " ")); glued && marks > 0 {
+				if strings.TrimRight(word[marks:], " ") == "" {
+					marks = len(word)
+				}
+				words = append(words, wrapWord{newPart(word[:marks], part.style, part.source, part.member, part.occurrence), index, true})
+				word = word[marks:]
+			}
+			if word != "" {
+				words = append(words, wrapWord{newPart(word, part.style, part.source, part.member, part.occurrence), index, false})
+			}
+			glued = !strings.HasSuffix(words[len(words)-1].text, " ")
+		}
+	}
+	return words
+}
+
+// marksAfter is the cells of the closing marks right behind a character, with
+// rest as what its word still holds.
+func marksAfter(words []wrapWord, index int, rest string) int {
+	marks := closingMarks(rest)
+	cells := charCells(rest[:marks])
+	if marks == len(rest) && index+1 < len(words) && words[index+1].marks {
+		cells += charCells(strings.TrimRight(words[index+1].text, " "))
+	}
+	return cells
+}
+
 // wrapBlock is greedy word wrap over styled parts: continuation rows take
 // the hanging indent, and a word longer than a row splits between characters.
 func wrapBlock(block mdBlock, width int) []wrappedRow {
@@ -1068,32 +1131,22 @@ func wrapBlock(block mdBlock, width int) []wrappedRow {
 	start := used
 	sourceLine := block.sourceLine
 	indent := strings.Repeat("▎ ", block.quoteDepth) + strings.Repeat(" ", max(block.indent-block.quoteDepth*2, 0))
-	var words []mdPart
-	for _, part := range block.parts {
-		if part.atomic() {
-			words = append(words, part)
-			continue
-		}
-		for _, word := range strings.SplitAfter(part.text, " ") {
-			if word == "" {
-				continue
-			}
-			words = append(words, newPart(word, part.style, part.source, part.member, part.occurrence))
-		}
-	}
+	words := wrapWords(block.parts)
+	rowStart := used
 	newRow := func(source int) {
 		rows = append(rows, wrappedRow{line: tui.LineFromSpans(line...), source: sourceLine, links: links})
 		line, links = nil, nil
 		sourceLine = source
 		line = append(line, tui.StyledSpan(indent, block.prefixStyle))
-		used = block.indent
+		used, rowStart = block.indent, block.indent
 	}
-	for _, part := range words {
+	for index, word := range words {
+		part := word.mdPart
 		if part.atomic() {
 			caption := fitCaption(part.text, max(width-block.indent, 1))
 			used = spansWidth(line)
 			captionWidth := clistyle.DisplayWidth(caption)
-			if used > start && used+captionWidth > width {
+			if used > start && used+captionWidth+marksAfter(words, index, "") > width {
 				newRow(part.source)
 			}
 			shown := spansBytes(line)
@@ -1106,21 +1159,28 @@ func wrapBlock(block mdBlock, width int) []wrappedRow {
 			used += captionWidth
 			continue
 		}
-		word := part.text
-		body := strings.TrimRight(word, " ")
-		if used > start && used+charCells(body) > width {
+		body := strings.TrimRight(part.text, " ")
+		if used > start && !word.marks && used+charCells(body)+marksAfter(words, index, "") > width {
 			if last := len(line) - 1; last >= 0 && line[last].Content == " " {
 				line[last].Style = line[last].Style.WithoutModifier(tui.ModifierUnderlined)
 			}
 			newRow(part.source)
 		}
 		var piece strings.Builder
-		for _, character := range body {
+		for at, character := range body {
+			after := 0
+			if used > rowStart && closingMarks(string(character)) == 0 {
+				_, size := utf8.DecodeRuneInString(body[at:])
+				after = marksAfter(words, index, body[at+size:])
+			}
 			if charWidth(character) > max(width-block.indent, 0) {
 				character = '…'
 			}
 			size := charWidth(character)
-			if used+size > width {
+			if block.indent+size+after > width {
+				after = 0 // no row has room for all of them
+			}
+			if used+size+after > width {
 				line = append(line, tui.StyledSpan(piece.String(), part.style))
 				piece.Reset()
 				newRow(part.source)
@@ -1136,7 +1196,7 @@ func wrapBlock(block mdBlock, width int) []wrappedRow {
 			used += size
 		}
 		line = append(line, tui.StyledSpan(piece.String(), part.style))
-		if strings.HasSuffix(word, " ") && used < width {
+		if strings.HasSuffix(part.text, " ") && used < width {
 			if part.member != nil {
 				links = append(links, paintedLink{column: used, width: 1, target: *part.member, occurrence: part.occurrence})
 			}

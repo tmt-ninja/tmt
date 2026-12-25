@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
@@ -484,7 +485,9 @@ func wrapParts(parts []mdPart, width int) [][]mdPart {
 		}
 		*line = append(*line, piece{part, text})
 	}
-	for index, part := range parts {
+	words := wrapWords(parts)
+	for at, word := range words {
+		index, part := word.part, word.mdPart
 		if part.atomic() {
 			caption := fitCaption(part.text, width)
 			used = 0
@@ -492,7 +495,7 @@ func wrapParts(parts []mdPart, width int) [][]mdPart {
 				used += clistyle.DisplayWidth(shown.text)
 			}
 			captionWidth := clistyle.DisplayWidth(caption)
-			if used > 0 && used+captionWidth > width {
+			if used > 0 && used+captionWidth+marksAfter(words, at, "") > width {
 				lines = append(lines, nil)
 				used = 0
 			}
@@ -500,31 +503,34 @@ func wrapParts(parts []mdPart, width int) [][]mdPart {
 			used += captionWidth
 			continue
 		}
-		for _, word := range strings.SplitAfter(part.text, " ") {
-			if word == "" {
-				continue
+		body := strings.TrimRight(part.text, " ")
+		if used > 0 && !word.marks && used+charCells(body)+marksAfter(words, at, "") > width {
+			lines = append(lines, nil)
+			used = 0
+		}
+		for offset, character := range body {
+			after := 0
+			if closingMarks(string(character)) == 0 {
+				_, size := utf8.DecodeRuneInString(body[offset:])
+				after = marksAfter(words, at, body[offset+size:])
 			}
-			body := strings.TrimRight(word, " ")
-			if used > 0 && used+charCells(body) > width {
+			if charWidth(character) > width {
+				character = '…'
+			}
+			size := charWidth(character)
+			if size+after > width {
+				after = 0 // no row has room for all of them
+			}
+			if used > 0 && used+size+after > width {
 				lines = append(lines, nil)
 				used = 0
 			}
-			for _, character := range body {
-				if charWidth(character) > width {
-					character = '…'
-				}
-				size := charWidth(character)
-				if used > 0 && used+size > width {
-					lines = append(lines, nil)
-					used = 0
-				}
-				add(index, string(character))
-				used += size
-			}
-			if strings.HasSuffix(word, " ") && used > 0 && used < width {
-				add(index, " ")
-				used++
-			}
+			add(index, string(character))
+			used += size
+		}
+		if strings.HasSuffix(part.text, " ") && used > 0 && used < width {
+			add(index, " ")
+			used++
 		}
 	}
 	out := make([][]mdPart, len(lines))
