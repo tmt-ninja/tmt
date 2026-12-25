@@ -156,7 +156,9 @@ export const DRAFTS_PER_PAGE = 32;
 const TARGET_BYTES = 64 * 1024;
 /** Bounds one page's decrypted record, which is always read and written whole. */
 const RECORD_BYTES = 3 * 1024 * 1024;
-const WRITE_DELAY_MS = 400;
+/** A write reads, opens and seals the page's whole record. The next one waits ten times as long as the
+ * last one took, so that typing beside a large record stays quick, and never longer than this. */
+const WRITE_PAUSE_MAX_MS = 400;
 /** Record names read at once when an earlier pairing's drafts are looked for. */
 const SCAN = 256;
 
@@ -276,6 +278,15 @@ function encodeRecord(drafts: ReadonlyMap<string, StoredDraft>): Uint8Array<Arra
 const fits = (drafts: ReadonlyMap<string, StoredDraft>) =>
   drafts.size <= DRAFTS_PER_PAGE && encodeRecord(drafts).length <= RECORD_BYTES;
 
+/** The draft's key of the place that a recovery copy was sent to. */
+function placeOf(key: string, { destination }: StoredDraft): string | undefined {
+  if (key.startsWith('unconfirmed:chat:')) return 'chat';
+  if (!key.startsWith('unconfirmed:comment:') || !destination) return undefined;
+  return 'writer' in destination
+    ? `${destination.writer}:${destination.id}`
+    : JSON.stringify(destination);
+}
+
 /** The newest drafts that fit the per-page count and byte bounds. */
 function bounded(drafts: Map<string, StoredDraft>): Map<string, StoredDraft> {
   while (
@@ -328,6 +339,11 @@ export class LocalDraftStore implements DraftStore {
       return await navigator.locks.request(`colab-drafts:${this.#record(page)}`, async () => {
         const drafts = await this.#read(page);
         for (const [target, edit] of changes) {
+          // A recorded message's words leave their box with its copy, in one write: a page that goes
+          // between the two would put a sent message back into the box.
+          const copy = edit === null ? drafts.get(target) : undefined;
+          const place = copy && placeOf(target, copy);
+          if (place !== undefined && drafts.get(place)?.value === copy!.value) drafts.delete(place);
           // An update moves to the newest position so the oldest is the one dropped.
           drafts.delete(target);
           if (edit !== null)
@@ -454,9 +470,19 @@ export class LocalDraftStore implements DraftStore {
   }
 }
 
+/** Drafts that a Send had copied when the page went, and not yet taken out of their box. The copy
+ * stands for the message, so the same words are not offered twice. */
+export function copiedDrafts(drafts: ReadonlyMap<string, StoredDraft>): string[] {
+  return [...drafts].flatMap(([key, copy]) => {
+    const place = placeOf(key, copy);
+    return place !== undefined && drafts.get(place)?.value === copy.value ? [place] : [];
+  });
+}
+
 /**
- * One page's coalesced writes. `set` records the latest value per target; `flush` stores
- * them. A failed flush keeps the changes queued so a later one retries, never claiming
+ * One page's coalesced writes. `set` stores the latest value per target at once, or as soon as the
+ * write before it allows: a page can go right after the last key. `flush` stores without a pause.
+ * A failed flush keeps the changes queued so a later one retries, never claiming
  * durability it did not confirm.
  */
 export class DraftSession {
@@ -464,6 +490,7 @@ export class DraftSession {
   /** Targets stored or queued for storage, so clearing an unsaved draft costs no write. */
   #present = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #next = 0;
   #chain: Promise<unknown> = Promise.resolve();
   #closed = false;
   constructor(
@@ -474,7 +501,14 @@ export class DraftSession {
   async load() {
     const saved = await this.store.load(this.page);
     for (const target of saved?.keys() ?? []) this.#present.add(target);
-    return saved;
+    const copied = saved ? copiedDrafts(saved) : [];
+    if (!saved || !copied.length) return saved;
+    const left = new Map(saved);
+    for (const target of copied) {
+      left.delete(target);
+      if (!this.#pending.has(target)) this.set(target, null);
+    }
+    return left;
   }
   /** What an earlier pairing kept for this page, now this pairing's own. `owner` is the session in
    * which this device is proven to be the space owner's; without one nothing is even looked for. */
@@ -505,16 +539,22 @@ export class DraftSession {
       void this.flush();
       return;
     }
-    clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => void this.flush(), WRITE_DELAY_MS);
+    this.#timer ??= setTimeout(
+      () => void this.flush(),
+      Math.max(0, this.#next - performance.now()),
+    );
   }
   flush(): Promise<void> {
     clearTimeout(this.#timer);
+    this.#timer = undefined;
     this.#chain = this.#chain.then(async () => {
       if (!this.#pending.size) return;
       const batch = this.#pending;
       this.#pending = new Map();
+      const started = performance.now();
       const durable = await this.store.apply(this.page, batch);
+      const ended = performance.now();
+      this.#next = ended + Math.min((ended - started) * 10, WRITE_PAUSE_MAX_MS);
       if (!durable) {
         // Anything typed since the failed attempt is newer than the batch.
         for (const [target, edit] of batch)

@@ -1272,3 +1272,64 @@ it('keeps what a visitor typed for the next tab until it reaches the page', asyn
   await none.store.load('page');
   expect(none.unsent()).toEqual([]);
 });
+
+it('stores words at once, and waits longer between writes that take long', async () => {
+  vi.useFakeTimers();
+  let takes = 0;
+  const apply = vi.fn(async () => {
+    if (takes) await new Promise((resolve) => setTimeout(resolve, takes));
+    return true;
+  });
+  const session = new DraftSession({ load: async () => new Map(), apply }, 'page', () => {});
+  session.set('chat', edit('a'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(apply).toHaveBeenCalledTimes(1);
+  takes = 20;
+  session.set('chat', edit('ab'));
+  await vi.advanceTimersByTimeAsync(20);
+  expect(apply).toHaveBeenCalledTimes(2);
+  // Later keys do not put the write off.
+  for (let at = 0; at < 199; at++) {
+    session.set('chat', edit(`abc${at}`));
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect(apply).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(apply).toHaveBeenCalledTimes(3);
+  takes = 5000;
+  session.set('chat', edit('long'));
+  await vi.advanceTimersByTimeAsync(5220);
+  const slow = apply.mock.calls.length;
+  session.set('chat', edit('longer'));
+  await vi.advanceTimersByTimeAsync(400);
+  expect(apply).toHaveBeenCalledTimes(slow + 1);
+});
+
+it('offers the words of an interrupted send once, and takes them out of the box with their copy', async () => {
+  const quote = { exact: 'Quote', prefix: '', suffix: '' };
+  const words = async () => [...(await store().load('page'))!.keys()].sort();
+  const pending = pendingMessageStore(store(), 'page');
+  const chat = await pending.retain('chat', edit('Hello'));
+  const comment = await pending.retain('comment', edit('Note'), quote);
+  await store().apply(
+    'page',
+    new Map([
+      ['chat', edit('Hello')],
+      [JSON.stringify(quote), edit('Note')],
+      ['writer:thread', edit('Note')],
+    ]),
+  );
+  // The page went before the box was emptied.
+  const session = new DraftSession(store(), 'page', () => {});
+  expect([...(await session.load())!.keys()].sort()).toEqual([chat, comment, 'writer:thread']);
+  await session.flush();
+  expect(await words()).toEqual([chat, comment, 'writer:thread']);
+  // Recorded: the copy goes, and the same words in the box with it. Newer words stay.
+  await store().apply('page', new Map([['chat', edit('Hello')]]));
+  await pending.clear(chat!);
+  expect(await words()).toEqual([comment, 'writer:thread']);
+  const next = await pending.retain('chat', edit('Hello'));
+  await store().apply('page', new Map([['chat', edit('Something new')]]));
+  await pending.clear(next!);
+  expect((await store().load('page'))!.get('chat')).toEqual(edit('Something new'));
+});

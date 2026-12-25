@@ -29,7 +29,7 @@ import { PageEnvironmentProvider, usePageEnvironment } from '../src/page-environ
 import { createAppRouter } from '../src/router.js';
 import { rememberPages } from '../src/quick-switcher-source.js';
 import { RemotePresence } from '../src/remote-presence.js';
-import type { DraftStore } from '../src/draft-store.js';
+import { LocalDraftStore, type DraftStore } from '../src/draft-store.js';
 import type { ComposerEdit } from '../src/components/message-composer-edit.js';
 import type { AgentDestination } from '../src/live-ask.js';
 import { ManagementError, type ManagementPort } from '../src/management.js';
@@ -349,7 +349,8 @@ export async function mount(
     restoreResolvedThread?: boolean;
     /** Hold only notification completion, after the ordinary record and status are admitted. */
     holdStatusNotice?: boolean;
-    drafts?: 'session' | 'failing' | 'split';
+    /** `sealed` is the store of the shipped app. */
+    drafts?: 'session' | 'failing' | 'split' | 'sealed';
     /** A Remote that offers terminal sends (#7184): the owner's own browser, or `false` for any
      * other device, whose capabilities do not list them. */
     terminalSends?: boolean;
@@ -1220,6 +1221,8 @@ export async function mount(
         replyGate.fail = false;
         throw new Error('Chat message refused');
       }
+      // The record outlives a reload where the drafts do.
+      if (options.drafts === 'sealed') localStorage.setItem('test:chat-recorded', body);
       return createThread(body, null, id(4), attach);
     },
     async reply(ref, body, _expected, attach, questionId) {
@@ -1562,7 +1565,12 @@ export async function mount(
   const transport: PageTransport = {
     ...(options.terminalSends !== undefined ? { orderAgents: terminalSendRemote } : {}),
     management: options.management ?? projectPort,
-    drafts: options.drafts ? sessionDrafts(options.drafts, draftRead) : undefined,
+    drafts:
+      options.drafts === 'sealed'
+        ? new LocalDraftStore('fixture', 'device')
+        : options.drafts
+          ? sessionDrafts(options.drafts, draftRead)
+          : undefined,
     async spaceHome(signal) {
       spaceHomeReads++;
       if (options.projects?.slowRead && spaceHomeReads === 1) {
