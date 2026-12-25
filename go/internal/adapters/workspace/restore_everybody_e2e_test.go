@@ -24,8 +24,10 @@ type restoredEverybody struct {
 	Status  string
 	Members []restoredMember // of the built-in host, when that comes first
 	Revival []restoredMember // of a tmux server, when that comes first
+	Panes   []restoredMember // opened in a host that did not save them, when that comes first
 	Others  []struct {
 		Status  string
+		Panes   []restoredMember
 		Members []restoredMember
 		Revival []restoredMember
 	}
@@ -43,9 +45,9 @@ type restoredEverybody struct {
 }
 
 func (r restoredEverybody) rows() []restoredMember {
-	rows := slices.Concat(r.Members, r.Revival)
+	rows := slices.Concat(r.Members, r.Revival, r.Panes)
 	for _, other := range r.Others {
-		rows = append(append(rows, other.Members...), other.Revival...)
+		rows = slices.Concat(rows, other.Members, other.Revival, other.Panes)
 	}
 	return rows
 }

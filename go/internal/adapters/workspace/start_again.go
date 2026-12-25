@@ -18,10 +18,11 @@ func failedStartEnded(ctx context.Context, remembered *core.ResumeSession, bindi
 	return remembered != nil && remembered.StaleAtMs != nil && remembered.PendingAtMs == nil && agentGone(ctx, binding)
 }
 
-// agentGone proves that the recorded agent does not live.
+// agentGone proves that the recorded agent does not live. Without a record of
+// an agent there is nothing to prove it with.
 func agentGone(ctx context.Context, binding *core.Binding) bool {
 	if binding == nil {
-		return true
+		return false
 	}
 	agent := binding.Session.Runtime
 	if agent == nil {
@@ -46,10 +47,7 @@ func startFailedAgain(ctx context.Context, rows []preparedRevival, records []Pre
 		if index >= 0 && failedStartEnded(ctx, records[index].Remembered, records[index].Binding) {
 			row.prepareCommand(executable)
 			if len(row.argv) != 0 {
-				row.again = true
-				if binding := records[index].Binding; binding != nil {
-					row.agent = binding.Session.Runtime
-				}
+				row.again, row.agent = true, records[index].Binding.Session.Runtime
 			}
 		}
 	}
@@ -68,10 +66,7 @@ func stillOver(ctx context.Context, root home.Root, id core.IdentityID, before *
 	if remembered == nil || remembered.PendingAtMs != nil || !agentGone(ctx, binding) {
 		return false
 	}
-	var agent *core.ProcessIncarnation
-	if binding != nil {
-		agent = binding.Session.Runtime
-	}
+	agent := binding.Session.Runtime
 	if (agent == nil) != (before == nil) || agent != nil && *agent != *before {
 		return false
 	}
