@@ -180,11 +180,14 @@ export function mountFramedMockup({
   size,
   theme,
   content = 'card',
+  screens,
 }: {
   column?: number;
   size?: 'auto' | number;
   theme?: 'light' | 'dark' | 'both';
   content?: keyof typeof framedContents;
+  /** That many screens of the content, one at a time. */
+  screens?: number;
 }) {
   const host = document.createElement('main');
   document.body.replaceChildren(host);
@@ -196,7 +199,17 @@ export function mountFramedMockup({
         <p>Before the mockup.</p>
       </Block>
       <Block kind="mockup" label="Mockup block">
-        <MockupBlock system="tmt-gui" version="0.1.0" size={size} theme={theme}>
+        <MockupBlock
+          system="tmt-gui"
+          version="0.1.0"
+          size={size}
+          theme={theme}
+          screens={
+            screens
+              ? Array.from({ length: screens }, (_, n) => ({ label: `Screen ${n + 1}` }))
+              : undefined
+          }
+        >
           {framedContents[content]}
         </MockupBlock>
       </Block>

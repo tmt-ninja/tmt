@@ -5773,6 +5773,61 @@ test('paged mockups fill the well and retain each visited frame through full scr
   await expect(mock.locator('iframe[data-kept="yes"]')).toHaveCount(2);
 });
 
+for (const width of [1440, 390])
+  test(`a mockup screen keeps its size however one comes back to it at ${width} (#9336)`, async ({
+    page,
+  }) => {
+    await servePageRuntime(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(fixturePage);
+    await mountMockup(page, {
+      screens: ['One', 'Two', 'Three'].map((label) => ({
+        markup: `<main><h1>${label}</h1><button>Go on</button></main>`,
+        label,
+      })),
+    });
+    await page.evaluate(() => window.releaseMockup());
+    const mock = page.locator('[data-block-id="mock"]').first();
+    await mock.scrollIntoViewIfNeeded();
+    const main = (index: number) =>
+      page.locator(`[data-screen="${index}"]`).frameLocator('iframe').locator('main');
+    const wide = async (index: number) => {
+      await expect(main(index)).toBeVisible();
+      return Math.round((await main(index).boundingBox())!.width);
+    };
+    const go = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    const first = await wide(0);
+    // Its natural width, not the column's.
+    expect(first).toBeLessThan(200);
+    const back = async () => {
+      await expect(main(0)).toBeVisible();
+      // The frame measures again when it shows.
+      await page.waitForTimeout(300);
+      expect(await wide(0)).toBe(first);
+    };
+    await go('Next screen');
+    const second = await wide(1);
+    await go('Previous screen');
+    await back();
+    // Full screen on another screen, while the first is hidden.
+    await go('Next screen');
+    await go('Full screen');
+    expect(await wide(1)).toBe(second);
+    await go('Close full screen');
+    await go('Next screen');
+    await wide(2);
+    await go('Previous screen');
+    expect(await wide(1)).toBe(second);
+    await go('Previous screen');
+    await back();
+    // And paged inside the full screen.
+    await go('Full screen');
+    await go('Next screen');
+    await go('Previous screen');
+    await go('Close full screen');
+    await back();
+  });
+
 test('legacy mockup pages keep long and absent labels usable without a strip', async ({ page }) => {
   await servePageRuntime(page);
   await page.setViewportSize({ width: 390, height: 820 });

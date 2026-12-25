@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./shell-current-menu.css": "./src/shell-current-menu.css",
+    "./busy-steps.css": "./src/busy-steps.css",
     "./static.css": "./generated/static.css",
     "./editorial.css": "./generated/editorial.css",
     "./work-order": "./src/work-order.tsx",

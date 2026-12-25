@@ -7,6 +7,7 @@ type Framed = {
   size?: 'auto' | number;
   theme?: 'light' | 'dark' | 'both';
   content?: 'card' | 'full' | 'flex' | 'grid' | 'wide' | 'scoped' | 'dialog' | 'tall';
+  screens?: number;
 };
 async function framed(page: Page, options: Framed) {
   await page.goto('/');
@@ -157,6 +158,23 @@ test('Auto draws a card at its natural size, centred, and as tall as it is (#724
   expect(fit.content).toBe(80);
   expect(fit.transform).toBe('none');
   await expect(page.getByLabel(/^Scaled/)).toHaveCount(0);
+});
+
+test('a screen keeps its natural size after another one was shown (#9336)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await framed(page, { content: 'card', screens: 3 });
+  const probe = page.locator('[data-screen="0"] [data-probe]');
+  const before = await probe.boundingBox();
+  expect(before!.width).toBe(200);
+  await page.getByRole('button', { name: 'Next screen' }).click();
+  await expect(probe).toBeHidden();
+  await page.getByRole('button', { name: 'Previous screen' }).click();
+  await expect(probe).toBeVisible();
+  // A measure comes with the show; two frames are past it.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(await probe.boundingBox()).toEqual(before);
 });
 
 for (const content of ['full', 'flex', 'grid'] as const)

@@ -6,6 +6,9 @@ export function pageLoading(): HTMLElement {
   row.className = 'tmt-page-loading';
   row.setAttribute('role', 'status');
   row.setAttribute('aria-label', 'Loading');
-  row.append(createBusyMark(document));
+  const mark = createBusyMark(document);
+  // The ring that the shell shows first (#9336).
+  mark.className += ' tmt-ui-busy-steps';
+  row.append(mark);
   return row;
 }

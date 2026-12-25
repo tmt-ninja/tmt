@@ -1276,7 +1276,9 @@ test.describe('a module entry', () => {
     const loading = page.locator('.tmt-ui-shell-main + .tmt-ui-shell-loading');
     await expect(loading).toBeVisible();
     await expect(loading).toHaveAttribute('role', 'status');
-    await expect(loading.locator('.tmt-ui-busy-mark svg')).toBeVisible();
+    // The stepped ring, and not the arc under it (#9336).
+    await expect(loading.locator('.tmt-ui-busy-mark')).toBeVisible();
+    await expect(loading.locator('.tmt-ui-busy-mark svg')).toBeHidden();
     release();
     await page.waitForFunction(() => 'fillStub' in window);
     // Mounted but still empty: the mark stays until the module paints.

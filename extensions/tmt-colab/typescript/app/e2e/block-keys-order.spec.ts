@@ -72,11 +72,14 @@ for (const width of [1440, 390]) {
 
     test('a refused Enter gives the text of all its lines back', async ({ page }) => {
       await open(page, width);
+      // The answer waits until all is typed: an Enter after it would make a line of its own.
+      await page.evaluate(() => window.holdServe(true));
       await page.evaluate(() => window.refuseBatch('missing'));
       await page.keyboard.press('Enter');
       await page.keyboard.type('three');
       await page.keyboard.press('Enter');
       await page.keyboard.type('four');
+      await page.evaluate(() => window.holdServe(false));
       await expect.poll(() => drawn(page, 1)).toEqual(['Ship the stack.threefour']);
       await page.keyboard.type('!');
       await expect
