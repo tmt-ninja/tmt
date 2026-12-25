@@ -146,11 +146,9 @@ test('a finger, and a click without a pointer, reach the comment of any block', 
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     const tap = async (at: ReturnType<typeof block>) => {
       const box = (await at.boundingBox())!;
-      await touch.send('Input.synthesizeTapGesture', {
-        x: box.x + Math.min(30, box.width / 2),
-        y: box.y + box.height / 2,
-        gestureSourceType: 'touch',
-      });
+      const point = { x: box.x + Math.min(30, box.width / 2), y: box.y + box.height / 2 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     };
     const draft = page.getByRole('dialog', { name: 'Annotate selection' });
     const discard = async () => {
@@ -193,7 +191,8 @@ test('the comment button keeps up with a pointer that runs down the page', async
     const { page, ids, block } = await longPage(world);
     await block(0).hover();
     const top = (await block(0).boundingBox())!;
-    const bottom = (await block(20).boundingBox())!;
+    const bottom = (await block(15).boundingBox())!;
+    expect(bottom.y + bottom.height, 'the way stays in the window').toBeLessThan(900);
     // Every frame: where the pointer is, and each button that shows with its place on its block.
     await page.evaluate(() => {
       const frames: { at?: string; shown: { id: string; x: number; y: number }[] }[] = [];
@@ -228,7 +227,7 @@ test('the comment button keeps up with a pointer that runs down the page', async
       requestAnimationFrame(look);
       Object.assign(window, { buttonFrames: frames });
     });
-    // 20 blocks in about 40 frames, there and back.
+    // 15 blocks down and back, a step of 10 px for each move.
     for (const y of [bottom.y + 5, top.y + 5]) await page.mouse.move(top.x + 40, y, { steps: 60 });
     await page.waitForTimeout(200);
     const frames = await page.evaluate(
