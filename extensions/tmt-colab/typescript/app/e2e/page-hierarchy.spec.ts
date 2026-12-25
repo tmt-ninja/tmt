@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { text } from '../src/strings.js';
 import { moreAction } from '../test/page-actions.js';
 import { capturePath, reviewScreenshot } from './captures.js';
 
@@ -1012,6 +1013,53 @@ test('a phone keeps the status under the title and projects in More', async ({ p
     'aria-checked',
     'true',
   );
+});
+
+test('a phone draws no gap after the status, and no status word moves another line (#9406)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page, 'work-fields');
+  const meta = page.locator('.page-mobile-title:visible .page-meta-line');
+  await expect(meta.locator('.page-meta-count')).toHaveText('2/4');
+  const words = [text.workBand.checkingStatus, ...Object.values(text.workBand.computedState)];
+  for (const width of [390, 360, 500, 640])
+    for (const owner of ['gui-3', 'a-planning-agent-with-a-very-long-name-of-its-own-2']) {
+      await page.setViewportSize({ width, height: 844 });
+      await meta.locator('.page-meta-owner strong').evaluate((node, name) => {
+        node.textContent = name;
+      }, owner);
+      const places = [];
+      for (const word of words)
+        places.push(
+          await meta.evaluate((line, word) => {
+            line.querySelector('.page-meta-state-label')!.textContent = word;
+            const box = (node: Element) => {
+              const { x, y, width, height } = node.getBoundingClientRect();
+              return { x, y, width, height };
+            };
+            const state = line.querySelector('.page-meta-state')!;
+            const others = [...line.children].filter((item) => !item.contains(state));
+            const owner = line.querySelector('.page-meta-owner')!;
+            const count = line.querySelector('.page-meta-count')!;
+            return {
+              line: box(line),
+              others: others.map(box),
+              below: others.every((item) => box(item).y >= box(state).y + box(state).height),
+              owner: box(owner),
+              beside:
+                box(count).y > box(owner).y && box(count).y < box(owner).y + box(owner).height,
+            };
+          }, word),
+        );
+      expect(places[0]!.below).toBe(true);
+      expect(places[0]!.others.length).toBeGreaterThanOrEqual(3);
+      for (const place of places) expect(place).toEqual(places[0]);
+      // An owner of any length is one line, beside the count.
+      expect(places[0]!.owner.height).toBe(width <= 500 ? 36 : 24);
+      expect(places[0]!.beside).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
 });
 
 test('#7570 Related keeps its ordered full list and keyboard navigation at each width', async ({

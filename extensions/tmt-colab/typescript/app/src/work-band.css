@@ -437,7 +437,7 @@ a.work-row-title:hover {
 .page-meta-line {
   /* Each item carries the dot before it, and the line starts one dot early and clips it there: a
      dot shows only between two items on the same line, never at the start of one (#7305). The
-     clip leaves the other sides open, and 3px at the start, for focus rings. */
+     clip leaves the other sides open, and all but the dot at the start, for focus rings. */
   --page-meta-dot: 4px;
   --page-meta-lead: calc(var(--page-meta-dot) + 6px);
   display: flex;
@@ -448,7 +448,7 @@ a.work-row-title:hover {
   min-height: 24px;
   margin: 0 0 var(--tmt-ui-space-s);
   margin-inline-start: calc(-1 * var(--page-meta-lead));
-  clip-path: inset(-8px -8px -8px calc(var(--page-meta-lead) - 3px));
+  clip-path: inset(-8px -8px -8px var(--page-meta-dot));
   color: var(--tmt-ui-color-secondary);
   font-size: 13px;
   line-height: 1.4;
@@ -495,11 +495,15 @@ a.work-row-title:hover {
     opacity: 0;
   }
 }
-/* A phone's line wraps: the words for a status of any length share one wrap point, so the
-   page below does not move when the state arrives. A wider line has no gap after a short state. */
+/* A phone's line wraps: the state has its row to itself, so a state of any length moves neither
+   what follows it nor the page below, and its free room is at the row's end. */
 @media (max-width: 640px) {
-  .page-meta-state {
-    min-inline-size: 8.5em;
+  .page-meta-item:has(.page-meta-state) {
+    flex: 1 0 100%;
+  }
+  /* A long name leaves room for the count beside it. */
+  .page-meta-owner strong {
+    max-inline-size: 14em;
   }
 }
 /* The picker already presents two chips and a remainder count. Keep that
@@ -549,10 +553,24 @@ a.work-row-title:hover {
   border: 1px dashed var(--tmt-ui-color-edge);
   border-radius: var(--tmt-ui-radius-pill);
 }
+/* The owner's words, not its button's edge, stand in line with the row above and the dots. */
+.page-meta-owner {
+  margin-inline: -4px;
+  max-inline-size: calc(100% + 8px);
+  white-space: nowrap;
+}
+.page-meta-item > [data-tmt-ui] {
+  min-inline-size: 0;
+}
+.page-meta-owner svg {
+  flex: none;
+}
 .page-meta-owner strong {
+  min-inline-size: 0;
+  overflow: hidden;
   color: var(--tmt-ui-color-text);
   font-weight: 500;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 .page-meta-owner:hover,
 .page-meta-add:hover,
@@ -632,7 +650,9 @@ a.work-row-title:hover {
     width: 100%;
     padding-inline-start: var(--page-meta-lead);
   }
+  /* The item right above the labels is as high as the owner, whichever it is. */
   .page-meta-owner,
+  .page-meta-item:has(+ .page-meta-tags),
   .page-meta-tags .page-meta-add {
     min-height: 36px;
   }
