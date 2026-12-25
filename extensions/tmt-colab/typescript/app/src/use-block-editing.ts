@@ -631,7 +631,7 @@ const keptNotice = (stay: number, lost: readonly LostKind[]) =>
     .join(' ') || undefined;
 
 /** Typed text only (a block's or a cell's): what waits while the page reconnects (#6795). */
-export function heldText(ops: readonly BlockOp[]): boolean {
+function heldText(ops: readonly BlockOp[]): boolean {
   return (
     ops.length > 0 &&
     ops.every(
@@ -1780,6 +1780,8 @@ export function useBlockEditing(
       for (const part of parts) cameFrom.current.delete(part);
       if (parts.length) current.put(text);
       recovery?.remember(current.id, undefined, current.base, current.text);
+      // Their text is kept with this one now: offered as well, it would stand twice (#9375).
+      for (const part of parts) void recovery?.forget(part.id, undefined);
       if (here >= 0) {
         arriving.current = undefined;
         openNow(current, [...head].length + caret.current, current.text);

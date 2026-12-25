@@ -65,6 +65,7 @@ import {
   SaveRefused,
   SaveTooLarge,
   settled,
+  unfinished,
   settledAgainst,
   type BlocksResult,
   type SaveResult,
@@ -1664,21 +1665,31 @@ export class Live implements PageBinding {
     attachments?: attachment.DocumentChange,
   ): Promise<BlocksOutcome> {
     if (this.#closed || this.#error) throw new Error('Page editing unavailable');
-    await this.texts.joined();
-    if (this.#closed || this.#error) throw new Error('Page editing unavailable');
+    let c = await this.#joined();
     if (this.texts.page && (!attachments || attachment.emptyDocumentChange(attachments))) {
       await this.texts.change(ops);
       if (this.canWork()) this.#retryTodoNumbers();
       return { droppedHunks: [], seq: this.texts.order };
     }
-    const c = await this.#current;
     const operationId = crypto.randomUUID();
     let result: BlocksResult;
-    try {
-      result = await c.blocks(operationId, ops, attachments);
-    } catch (error) {
-      if (error instanceof SaveNotApplied || !(error instanceof Error) || c.active) throw error;
-      result = await this.#settleLost(c, operationId);
+    // A cut can take the change on its way, its answer, or the answer to what became of it. The page
+    // asks on its next connection, and sends the change again if it never arrived, under the same ID:
+    // the serve applies an ID once (#9375).
+    for (let asks = false; ;) {
+      try {
+        result = await (asks ? c.saveStatus(operationId) : c.blocks(operationId, ops, attachments));
+        if (!asks || (result.state !== 'absent' && !unfinished(result))) break;
+        if (result.state === 'absent') asks = false;
+        else await new Promise((resolve) => setTimeout(resolve, 100));
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        const sent: boolean = asks || !(error instanceof SaveNotApplied);
+        const next = c.active ? undefined : await this.#opensAgain(c);
+        if (!next) throw asks || (sent && !c.active) ? new SaveOutcomeUnknown(operationId) : error;
+        asks = sent;
+        c = next;
+      }
     }
     settled(result);
     // A serve that names what the batch applied through (#6735) ends the wait when this tab holds
@@ -1930,6 +1941,27 @@ export class Live implements PageBinding {
       throw new SaveOutcomeUnknown(operationId);
     }
   }
+  /** The page's connection once the tab has joined its page there, also when a cut comes first. */
+  async #joined(): Promise<Connection> {
+    for (;;) {
+      const c = await this.#opensAgain();
+      if (!c) throw new Error('Page editing unavailable');
+      await this.texts.joined();
+      if (c === this.#connection && c.active) return c;
+    }
+  }
+  /** The next connection of the page, however long it takes; none when the page is closed, or stopped
+   * for a reason that it cannot mend itself. After a cut it opens again (`reconnect`), and its error
+   * is gone then. */
+  async #opensAgain(lost?: Connection): Promise<Connection | undefined> {
+    while (!this.#closed && (!this.#error || this.#error instanceof RecoveryRequiredError)) {
+      // Not `#current`: one that is given up for another opening never ends.
+      const next = this.#connection;
+      if (next && next !== lost && next.active && !this.#opening?.pending) return next;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return undefined;
+  }
   /** The connection Live reopens after `lost` failed, once it is caught up. */
   async #reopened(lost: Connection, deadline = Date.now() + SAVE_REOPEN_MS): Promise<Connection> {
     while (!this.#closed && !this.#error && Date.now() < deadline) {
@@ -1989,8 +2021,10 @@ export class Live implements PageBinding {
         continue;
       }
       // One catch-up, never a loop: the caught-up connection holds the commit or it is reported.
-      const next = await this.#settled();
+      const next = await this.#settled().catch(() => undefined);
       if (this.#closed || this.#error) return;
+      // Cut again: what the page took is not in doubt for that.
+      if (!next) continue;
       if (next.objects.head(through.streamId).seq < through.seq)
         throw new SaveOutcomeUnknown(operationId);
       return;

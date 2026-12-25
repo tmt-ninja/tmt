@@ -3204,6 +3204,38 @@ it('a lost reply reopens the page and asks for the operation status exactly once
   }
 });
 
+it('a change of blocks is asked for on each new connection, and goes again if it never arrived (#9375)', async () => {
+  const live = openLive();
+  saves.blocks.mockReset();
+  try {
+    await live.snapshot();
+    const lost = async (connection: { failed(error: Error): void }) => {
+      connection.failed(new Error('Sync disconnected'));
+      throw new Error('Sync disconnected');
+    };
+    const says =
+      (state: SaveResult['state']) => async (_connection: unknown, operationId: string) => ({
+        operationId,
+        state,
+      });
+    saves.blocks.mockImplementationOnce(lost).mockImplementation(says('committed'));
+    saves.status
+      .mockImplementationOnce(lost)
+      .mockImplementationOnce(says('pending'))
+      .mockImplementationOnce(says('absent'));
+    await live.blocks([{ op: 'delete', id: 'a' }]);
+    expect(saves.status).toHaveBeenCalledTimes(3);
+    expect(saves.blocks).toHaveBeenCalledTimes(2);
+    const [first, again] = saves.blocks.mock.calls;
+    expect(again![0]).not.toBe(first![0]);
+    // One change, under one ID, whatever is asked or sent again.
+    expect(again!.slice(1)).toEqual(first!.slice(1));
+    for (const [, operationId] of saves.status.mock.calls) expect(operationId).toBe(first![1]);
+  } finally {
+    live.close();
+  }
+});
+
 it('a lost reply the page never recorded is reported as not applied; a failing status check names the operation', async () => {
   const live = openLive();
   try {
