@@ -202,6 +202,68 @@ test('two browsers type into one paragraph of the page store', async () => {
   );
 });
 
+// Enter takes the half after the caret out of the paragraph. Someone else's letter in that half, which
+// this tab did not hear of yet, must not keep it there too (#9260).
+test('Enter moves the rest of a paragraph once while another person types in it', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['page', 'create', '--title', 'Enter', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      json(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'first|SECOND']);
+      const stored = () =>
+        (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks.map(
+          (block) => block.text?.s,
+        );
+      // While `held` is a list, what the serve tells the first tab waits in it.
+      let held: (() => void)[] | undefined;
+      const open = async (name: string) => {
+        const page = await (await pairBrowser(world, name)).context.newPage();
+        if (name === 'enter-a')
+          await page.routeWebSocket(/\/sync/, (ws) => {
+            const server = ws.connectToServer();
+            ws.onMessage((message) => server.send(message));
+            server.onMessage((message) => {
+              if (held) held.push(() => ws.send(message));
+              else ws.send(message);
+            });
+          });
+        const frames = sent(world, page, name);
+        await page.goto(new URL(path, `${door.address}/`).href);
+        const block = page.locator('[data-block-id]').filter({ hasText: 'first' });
+        await expect(block).toBeVisible();
+        await expect.poll(() => frames('page-join').length).toBeGreaterThan(0);
+        await block.click();
+        await page.keyboard.press(textEnd);
+        return { page, frames, texts: page.locator('[data-block-id]') };
+      };
+      const [a, b] = [await open('enter-a'), await open('enter-b')];
+      for (let left = 6; left > 0; left--) await a.page.keyboard.press('ArrowLeft');
+      for (let left = 3; left > 0; left--) await b.page.keyboard.press('ArrowLeft');
+      held = [];
+      await b.page.keyboard.type('x');
+      await expect.poll(stored).toEqual(['first|SECxOND']);
+      await a.page.keyboard.press('Enter');
+      await expect.poll(() => a.frames('page-change').length).toBe(1);
+      await expect.poll(() => stored().length).toBe(2);
+      const tell = held;
+      held = undefined;
+      for (const message of tell) message();
+      const both = ['first|x', 'SECOND'];
+      expect(stored()).toEqual(both);
+      for (const { texts } of [a, b]) await expect(texts).toHaveText(both);
+    },
+    undefined,
+    { pageStore: true },
+  );
+});
+
 // Every letter typed here is another one, so a lost or doubled letter shows wherever it lands. The
 // carets move at random, words start and end at random times, and one of the two browsers can no
 // longer write to its own store. Colab restarts in the middle.

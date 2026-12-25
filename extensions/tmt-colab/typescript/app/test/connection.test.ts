@@ -1588,11 +1588,9 @@ it('shows a page of the page store instead of the signed content, and sends its 
   const op = { op: 'text', id: block, set: 'one!', base: 'one' } as const;
   const landed = channel.change([op]);
   const [{ change }] = sentFrames(first.socket, 'page-change');
-  expect(change).toEqual({
-    number: 1,
-    base: 7,
-    ops: [{ edit: { kind: 'blocks', action: 'block.batch', body: { ops: [op] } } }],
-  });
+  // A new text goes out as exactly what it changes (#9260).
+  const text8 = { id: block, text: [{ k: 3 }, { i: '!' }] };
+  expect(change).toEqual({ number: 1, base: 7, ops: [text8] });
 
   // The connection ends before the answer. On the next one the page goes on from where it was, and
   // the serve already has the change.
@@ -1607,7 +1605,6 @@ it('shows a page of the page store instead of the signed content, and sends its 
     fresh: false,
     from: '7',
   });
-  const text8 = { id: block, text: [{ k: 3 }, { i: '!' }] };
   second.socket.receive(
     pageFrame('page-joined', {
       stored: true,

@@ -2173,7 +2173,10 @@ each. A tab ends the connection on a change that does not follow the last one, a
 
 - **Typing** shows at once. After 300 ms without a key, or one second of typing, it goes out as exactly
   what changed. What others change meanwhile moves it, and the caret, by the rules below; nothing is
-  merged from whole texts. Letters that are still being composed are not redrawn. Any other edit of blocks goes out as the same batch as before.
+  merged from whole texts. Letters that are still being composed are not redrawn. Any other edit of blocks goes out as the same batch as before,
+  but a new text in it, as Enter and a paste write one, goes out as exactly what it changes (#9260). Merged as a
+  whole, the half that Enter takes out would stay where someone types in it, and be in the new block too.
+  The serve still merges a text when the tab no longer knows what it was made from, or 33 and more in one edit.
 - **A large change** is still one change: one number, one revision, all or nothing, one Undo. If it does
   not fit in one frame, its JSON goes out in parts of exactly 32 KiB and a smaller last one, in order.
   `changeBytes` is the most that the serve takes that way. A serve that does not say it takes a change
@@ -2188,8 +2191,8 @@ each. A tab ends the connection on a change that does not follow the last one, a
   together. A change without an answer for 30 seconds ends the connection.
 - **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
   was typed and is not in it is merged once, as a [block's text](#structured-pages-6004) is.
-  A change of blocks that was not stored, such as a paste, goes out again then, and a text typed with it
-  goes out whole. A tab that the serve forgot cannot
+  A change of blocks that was not stored, such as a paste, goes out again then, and a text changed with it
+  goes out as that change, moved by what differs. A tab that the serve forgot cannot
   know what was stored, and sends nothing again.
 - **Who may join:** a device that may write the page, checked again whenever a change is stored. Removing
   a device ends its connections and refuses a change on its way. A link reader gets the page and sends
