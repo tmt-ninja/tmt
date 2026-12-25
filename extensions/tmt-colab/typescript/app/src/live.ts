@@ -1,3 +1,4 @@
+import { endTypingPause, typingPause } from './typing-pause.js';
 import { waitReadmitDelay } from './readmit.js';
 import { recoveryDiagnostics } from './recovery-diagnostics.js';
 import {
@@ -350,7 +351,7 @@ export class Live implements PageBinding {
       connection: () => this.#current,
       settled: async () => {
         const connection = await this.#settled();
-        await this.#views;
+        await this.#latestView();
         requireValue(
           !this.#closed &&
             !this.#error &&
@@ -947,11 +948,19 @@ export class Live implements PageBinding {
     };
     this.#publish();
   }
+  /** The view of everything received so far, which then waits for no pause in typing. */
+  #latestView(): Promise<void> {
+    endTypingPause();
+    return this.#views;
+  }
   async #publishViews(): Promise<void> {
     try {
       // At most one active and one latest pending snapshot: slow crypto never
       // builds an unbounded queue of detached own documents.
       while (this.#pendingView && !this.#closed) {
+        // The page is shown already: what others change on it gives way to typing.
+        if (this.#discussionVerified) await typingPause();
+        if (this.#closed) break;
         const { value, admission, open } = this.#pendingView;
         this.#pendingView = null;
         const connection = open.connection;
@@ -1167,7 +1176,7 @@ export class Live implements PageBinding {
     await this.#current;
     // The first open does not wait for verification: the document shows, and the threads and asks
     // follow through the binding. A page already verified waits for its latest view as before.
-    if (this.#discussionVerified) await this.#views;
+    if (this.#discussionVerified) await this.#latestView();
     await this.#progressReads.settled();
     this.signal?.throwIfAborted();
     const { page } = this;
@@ -1335,7 +1344,7 @@ export class Live implements PageBinding {
         const open = this.#opening!;
         try {
           await this.#current;
-          await this.#views;
+          await this.#latestView();
           if (!this.#owns(open) || this.#error !== stopped) return false;
           // #block retired the old writer. Its existing lock/staging owner keeps
           // exact pending envelopes; replacement itself submits nothing.
