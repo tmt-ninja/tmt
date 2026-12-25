@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "product": "cli",
   "channel": "alpha",
-  "version": "5.0.0-alpha.972",
-  "tag": "v5.0.0-alpha.972",
-  "sequence": 110,
+  "version": "5.0.0-alpha.973",
+  "tag": "v5.0.0-alpha.973",
+  "sequence": 111,
   "record": {
-    "url": "https://github.com/tmt-ninja/tmt/releases/download/v5.0.0-alpha.972/tmt-release-record.json",
+    "url": "https://github.com/tmt-ninja/tmt/releases/download/v5.0.0-alpha.973/tmt-release-record.json",
     "size": 1259,
-    "sha256": "1ed4c96919131da2fc3fd9e1d83b020606dbe8c276ee38c407400bb23bc0c3fb"
+    "sha256": "42d71a8d55060a8a0d789621083f3599a50d5ff4231bef30dbad9c787ca45d13"
   }
 }
