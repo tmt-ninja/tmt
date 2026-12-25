@@ -976,7 +976,12 @@ export function StructuredPage(props: StructuredPageProps) {
         onCopy={pageClipboard}
         onCut={pageClipboard}
         onPaste={pageClipboard}
-        onFocus={commentStopAt}
+        // A press moves the focus before it is let go. Drawing then would bring what the pointer
+        // shows, such as the block's handle, between the two and take the click: `onClick` tells
+        // where the press was.
+        onFocus={(event) => {
+          if (!event.currentTarget.matches(':active')) commentStopAt(event);
+        }}
         onClick={commentStopAt}
         // The handle follows the last block the pointer entered and stays when the pointer leaves
         // it (toward the handle, or into the space between blocks); only entering another block
