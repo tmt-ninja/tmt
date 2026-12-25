@@ -410,6 +410,7 @@ export function mount(
         };
       },
       async recheck() {},
+      async resend() {},
       async sendNow() {},
       async abandon() {},
     });

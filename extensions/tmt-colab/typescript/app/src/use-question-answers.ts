@@ -632,7 +632,11 @@ export function useQuestionAnswers({
   const left = (state: Handover) => {
     const found = new Map<
       string,
-      { agent: HandoverNote['agents'][number]; answers: ReturnType<typeof storedAnswer>[] }
+      {
+        agent: HandoverNote['agents'][number];
+        record?: PageAsk;
+        answers: ReturnType<typeof storedAnswer>[];
+      }
     >();
     for (const { question, thread, answer, open } of rows) {
       if (!scopeMembers.some((member) => member.id === question.id)) continue;
@@ -646,18 +650,19 @@ export function useQuestionAnswers({
         )
           continue;
         const key = record?.operationId ?? recipientId(agent);
-        const entry = found.get(key) ?? { agent, answers: [] };
+        const entry = found.get(key) ?? { agent, record, answers: [] };
         entry.answers.push(storedAnswer(question.id, thread!, answer!));
         found.set(key, entry);
       }
     }
-    return [...found.values()].map(({ agent, answers }): MessageSendFailure => ({
+    return [...found.values()].map(({ agent, record, answers }): MessageSendFailure => ({
       agent: agent.agentName,
       message: answers[0].context.message.id,
       uncertain: state === 'unconfirmed',
       stage: state === 'missing' ? 'prepare' : undefined,
       recipient: { machine: agent.machine, agent: agent.agent },
       input: askInput(answers),
+      record,
     }));
   };
   const undelivered = [...failed, ...left('missing'), ...left('unconfirmed')];
