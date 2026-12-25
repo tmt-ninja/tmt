@@ -91,12 +91,18 @@ test('the page has one comment button: at the pointer, and where Tab and the arr
       await expect(slots).toHaveCount(1);
     }
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toBeVisible();
+    const draft = page.getByRole('dialog', { name: 'Annotate selection' });
+    await expect(draft).toBeVisible();
+    // Escape gives the focus back to the block, and Tab goes on to its button.
+    await page.keyboard.press('Escape');
+    await expect(draft).toHaveCount(0);
+    await expect(block(inside)).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(button(inside)).toBeFocused();
 
     // The end of the page is the end: the button stays.
-    await page.keyboard.press('Escape');
-    await button(inside).focus();
     await page.keyboard.press('ArrowUp');
+    await expect(button(card)).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(button(first)).toBeFocused();
     await page.keyboard.press('ArrowUp');
