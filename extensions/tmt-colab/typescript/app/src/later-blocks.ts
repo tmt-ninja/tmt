@@ -224,9 +224,17 @@ export function useLaterBlocks(
       if (event.metaKey || event.ctrlKey || /^(End|Home|Page|Arrow|Tab)/.test(event.key))
         completePage();
     };
+    // The browser's own menus lie outside the page: its Find and its Print see every block.
+    const page = document.documentElement;
+    page.addEventListener('pointerleave', completePage);
+    addEventListener('beforeprint', completePage);
+    addEventListener('blur', completePage);
     addEventListener('keydown', key, true);
     addEventListener('scroll', near, { passive: true });
     return () => {
+      page.removeEventListener('pointerleave', completePage);
+      removeEventListener('beforeprint', completePage);
+      removeEventListener('blur', completePage);
       removeEventListener('keydown', key, true);
       removeEventListener('scroll', near);
     };

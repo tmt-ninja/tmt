@@ -240,6 +240,24 @@ test('a jump right after the page comes ends where it ends on the whole page', a
         expect(Math.abs((await top(target)) - settled), 'where it stays').toBeLessThanOrEqual(1);
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
       });
+    for (const [what, act] of [
+      ['the pointer leaves the page', () => page.mouse.move(400, -10)],
+      ['the key for Find', () => page.keyboard.press('ControlOrMeta+f')],
+    ] as const)
+      await test.step(`${what}: all blocks are there to be found`, async () => {
+        await page.mouse.move(400, 400);
+        await press(notes);
+        await whole(notes.ids.at(-1)!, SIZE);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        await press(plan);
+        await page.mouse.move(400, 400);
+        await expect(block(0)).toBeAttached();
+        const later = page.locator('.tmt-block-later');
+        expect(await later.count()).toBeGreaterThan(0);
+        await act();
+        expect(await later.count()).toBe(0);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      });
     for (const [what, go] of [
       ['a reload', () => page.reload()],
       [
