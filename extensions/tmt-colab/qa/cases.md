@@ -342,6 +342,7 @@ IDs are never reused. A removed case leaves a gap.
      a question under it and a footer with a line and words. Press the buttons ten times.
   2. Answer the question. Press the buttons ten times again, with the answer folded and opened.
   3. Go to another browser tab, come back and press a button.
+     Let one button make the picture 600 px taller in a movement of one second, and press it.
   4. Repeat at 390 px, and with a review and a reading in place of the question.
 - **Expected:** After each press the card stands in the empty space that the page keeps for it. It
   never lies on the line, the words or the picture, and no empty space is left beside it.

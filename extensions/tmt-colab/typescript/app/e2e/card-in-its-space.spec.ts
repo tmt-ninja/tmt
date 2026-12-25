@@ -276,6 +276,101 @@ test('a page that never rests costs one report for each drawn frame, and no more
     if (name !== 'InlineSlotBox') expect(count - (before[name] ?? 0), name).toBeLessThanOrEqual(1);
 });
 
+const scrollMode = (page: Page) =>
+  page.locator('#ask-page-fixture iframe').getAttribute('data-scroll-mode');
+const moving = (seconds: number) =>
+  html(
+    `<main class="wrap"><div id="art" style="height:60px;transition:height ${seconds}s"></div><p class="before">Words.</p>${ask(90)}${foot}${'<p>More words.</p>'.repeat(30)}</main>`,
+  );
+for (const width of [1440, 390])
+  test(`a page that grows by its own movement keeps its card at ${width} (#9255)`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 900 });
+    for (const seconds of [0.3, 0.4, 0.7, 1, 2])
+      await test.step(`${seconds} s`, async () => {
+        await resetAskPage(page);
+        await run(page, 'mount', {});
+        await run(page, 'change', moving(seconds));
+        await together(page, 'first');
+        // The longest time in which the frame did not follow its growing page.
+        await page.locator('#ask-page-fixture iframe').evaluate((frame) => {
+          const seen = window as typeof window & { still: number };
+          seen.still = 0;
+          let last = 0;
+          new ResizeObserver(() => {
+            const now = performance.now();
+            if (last) seen.still = Math.max(seen.still, now - last);
+            last = now;
+          }).observe(frame);
+        });
+        await script(page, `art.style.height='860px'`);
+        await expect
+          .poll(() =>
+            page
+              .frameLocator('#ask-page-fixture iframe')
+              .locator('#art')
+              .evaluate((art) => art.clientHeight),
+          )
+          .toBe(860);
+        await together(page, 'after the movement');
+        expect(await scrollMode(page)).toBe('window');
+        const still = await page.evaluate(() => Reflect.get(window, 'still') as number);
+        test.info().annotations.push({
+          type: 'longest-standstill',
+          description: `${seconds} s: ${Math.round(still)} ms`,
+        });
+        expect(still, 'the frame goes along with its page').toBeLessThan(400);
+        await expect
+          .poll(() =>
+            page
+              .frameLocator('#ask-page-fixture iframe')
+              .locator('html')
+              .evaluate((root) => root.scrollHeight - root.clientHeight),
+          )
+          .toBeLessThanOrEqual(1);
+      });
+  });
+
+test('a page that grows by eight presses in a row keeps its card', async ({ page }) => {
+  await page.goto(fixturePage);
+  await run(page, 'mount', {});
+  await run(page, 'change', moving(0));
+  await together(page, 'first');
+  for (let height = 120; height <= 540; height += 60) {
+    await script(page, `art.style.height='${height}px'`);
+    await page.waitForTimeout(200);
+  }
+  await together(page, 'after the presses');
+  expect(await scrollMode(page)).toBe('window');
+});
+
+for (const [name, css] of [
+  ['at once', ''],
+  ['with a transition', 'transition:height .3s;'],
+])
+  test(`a page whose height follows the window ${name} gets its own scrolling`, async ({
+    page,
+  }) => {
+    await page.goto(fixturePage);
+    await run(page, 'mount', {});
+    await run(
+      page,
+      'change',
+      html(
+        `<main class="wrap"><div style="${css}height:calc(100vh + 120px)"></div>${ask(90)}</main>`,
+      ),
+    );
+    // One that moves toward the window's height looks like a movement at first, and has 10 s.
+    await expect.poll(() => scrollMode(page), { timeout: 20_000 }).toBe('frame');
+    const height = async () =>
+      (await page.locator('#ask-page-fixture iframe').boundingBox())!.height;
+    const taken = await height();
+    await page.waitForTimeout(500);
+    expect(await height()).toBe(taken);
+  });
+
 test('a card far below the window is in its space when the reader comes to it', async ({
   page,
 }) => {
