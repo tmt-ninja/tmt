@@ -138,7 +138,7 @@ func TestAMemberCannotMakeItselfLead(t *testing.T) {
 	f.put("refuse", `{"error":{"code":"ORCH_NOT_PERMITTED","message":"refused"}}`)
 	outcome, err := f.setLead("two", ConsentGiven, "")
 	message, hint := leadFailure(t, outcome, err)
-	if message != "Not changed: two cannot make itself the lead of a. Only a current lead (one) or the user can, in their own terminal" || hint != leadTwoCommand {
+	if message != "Not changed: two cannot make itself lead. Only a current lead (one) or the user can" || hint != leadTwoCommand {
 		t.Fatalf("%q %q", message, hint)
 	}
 	if Encode(Path(outcome.Document, "lead", "name")) != `"one"` || Encode(Path(outcome.Document, "coreLeads", "error", "code")) != `"ORCH_NOT_PERMITTED"` ||

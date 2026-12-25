@@ -48,6 +48,12 @@ func (i Incarnation) Valid() bool {
 	return validPID(i.PID) && found && validStart(fields) && strings.Join(fields, " ") == stamp
 }
 
+// HoldsTerminal says whether pid, which the caller saw suspended, still has its
+// terminal. Then no shell reads what is typed there, and fg does not help.
+func HoldsTerminal(pid uint64) bool {
+	return pid <= math.MaxInt32 && sys.HoldsTerminal(int(pid))
+}
+
 type State uint8
 
 const (

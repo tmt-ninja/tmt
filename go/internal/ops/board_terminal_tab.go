@@ -39,8 +39,9 @@ type memberTerm struct {
 	// gone: the supervisor ended too and holds nothing.
 	gone bool
 	// tmux: a tmux client of the board's own shows the pane. suspended: its
-	// agent is paused there, which only its shell can end.
-	tmux, suspended bool
+	// agent is paused there, which only its shell can end. held: a signal paused
+	// it, no shell has the terminal, and only a restart helps.
+	tmux, suspended, held bool
 }
 
 type locatedKind int

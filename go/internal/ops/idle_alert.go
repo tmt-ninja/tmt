@@ -86,6 +86,8 @@ type ObservedActivity struct {
 	Phase   Phase
 	SinceMS *uint64
 	LastMS  *uint64
+	// HoldsTerminal: fg does not help a paused agent, as no shell has its pane.
+	HoldsTerminal bool
 }
 
 const maxSafeMS = 1<<53 - 1
@@ -113,6 +115,7 @@ func ObservedActivityOf(row any) ObservedActivity {
 		activity.Phase = PhaseIdle
 	case state == "paused":
 		activity.Phase = PhasePaused
+		activity.HoldsTerminal = Path(document, "holdsTerminal") == true
 	case Path(row, "presence") == "offline" && Path(row, "resume", "session") != nil:
 		// Its terminal is gone, and its conversation can be resumed.
 		activity.Phase = PhaseEnded

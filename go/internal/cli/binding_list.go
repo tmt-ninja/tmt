@@ -60,6 +60,9 @@ type bindingActivityDocument struct {
 	SinceMs        *uint64        `json:"sinceMs"`
 	LastActivityMs *uint64        `json:"lastActivityMs"`
 	Providers      map[string]any `json:"providers"`
+	// HoldsTerminal: a signal from outside stopped the agent, so no shell reads
+	// what is typed in its pane, and fg does nothing there.
+	HoldsTerminal bool `json:"holdsTerminal,omitempty"`
 }
 
 type bindingSessionDocument struct {
@@ -274,7 +277,11 @@ func bindingResumeJSON(display *core.RuntimeDisplay) *bindingResumeDocument {
 }
 
 func (b bindingCLI) withRuntimeDisplay(ctx context.Context, row bindingPresence, display *core.RuntimeDisplay) bindingPresence {
-	return projectBindingRuntime(row, display, b.observeListedRuntime(ctx, row))
+	row = projectBindingRuntime(row, display, b.observeListedRuntime(ctx, row))
+	if row.session.Activity.State == "paused" && row.binding.Server.Host != "pty" {
+		row.session.Activity.HoldsTerminal = runtime.HoldsTerminal(row.binding.Session.Runtime.PID)
+	}
+	return row
 }
 
 func (b bindingCLI) launcherLives(ctx context.Context, owner *core.ProcessIncarnation) bool {
@@ -1334,6 +1341,9 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		if mark == clistyle.MarkPaused && p.binding != nil && p.binding.Server.Host != "pty" {
 			// Its shell has the terminal, so only the person can let it go on.
 			action = flavor.Binary + " focus " + word + ", then fg"
+			if p.session.Activity.HoldsTerminal {
+				action = flavor.Binary + " restart " + word
+			}
 		}
 		table.AddAction(action, cells...)
 	case mark == clistyle.MarkIdle:

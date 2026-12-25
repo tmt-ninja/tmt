@@ -190,7 +190,8 @@ confirms removing a saved identity and never overrides this check.
 
 `{{binary}} ls` shows an agent that was suspended with Ctrl-Z as `paused`. In a built-in terminal
 `{{binary}} resume <name>` lets it go on. In any other pane its shell has the terminal: go there and
-type `fg`. TMT sends that pane no signal and types nothing.
+type `fg`. TMT sends that pane no signal and types nothing. An agent that a signal from outside
+stopped still has the terminal, so `fg` does not help: use `tmt restart <name>`, which `tmt ls` names.
 
 To switch the agent behind the same identity, run
 `{{binary}} resume <name> --driver claude --model claude-sonnet-5-5` (or `--driver codex`).

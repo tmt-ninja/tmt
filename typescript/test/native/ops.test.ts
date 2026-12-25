@@ -2347,7 +2347,7 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
       const refused = await asking(own, as('worker'));
       expect(refused.status).toBe(1);
       expect(refused.stderr).toContain(
-        'Not changed: worker cannot make itself the lead of product. Only a current lead (Sol) or the user can, in their own terminal\nhint: tmt ops squad lead worker --squad product --yes\n'
+        'Not changed: worker cannot make itself lead. Only a current lead (Sol) or the user can\nhint: tmt ops squad lead worker --squad product --yes\n'
       );
       const refusedJson = await asking([...own, '--json'], as('worker'));
       expect(refusedJson.status).toBe(1);

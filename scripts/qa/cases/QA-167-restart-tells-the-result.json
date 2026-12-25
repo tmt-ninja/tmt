@@ -88,6 +88,11 @@
       "open": [
         9084
       ]
+    },
+    {
+      "name": "signalled-tmux",
+      "runs": 3,
+      "what": "stopped by a signal from outside, tmux: `tmt ls` and `tmt resume` name the restart, not `fg`"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"

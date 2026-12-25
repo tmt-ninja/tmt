@@ -342,6 +342,8 @@ func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
 		resume := "Continue (not paused now)"
 		if term.paused {
 			resume = "Continue"
+		} else if term.suspended && term.held {
+			resume = "Continue (stopped from outside: restart it)"
 		} else if term.suspended {
 			resume = "Continue: type fg in the terminal"
 		}

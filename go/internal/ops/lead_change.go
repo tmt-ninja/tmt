@@ -129,7 +129,7 @@ func (p *leadPlan) refused(core *Core, err *SquadError) *SquadError {
 	case p.action != "":
 		what = actor.Name + " cannot " + p.action
 	case len(p.want) == 1 && p.want[0].id == actor.ID:
-		what = actor.Name + " cannot make itself the lead of " + p.squad.Name
+		what = actor.Name + " cannot make itself lead"
 	}
 	marked := resolvedIDs(p.now)
 	if slices.Contains(marked, actor.ID) {
@@ -154,11 +154,11 @@ func (p *leadPlan) refused(core *Core, err *SquadError) *SquadError {
 	if len(here) > 3 {
 		here = append(here[:3:3], "…")
 	}
-	who := "the user"
+	who := "the user can, in their own terminal"
 	if len(here) > 0 {
-		who = "a current lead (" + strings.Join(here, ", ") + ") or the user"
+		who = "a current lead (" + strings.Join(here, ", ") + ") or the user can"
 	}
-	return hintedError(err.Code, "Not changed: "+what+". Only "+who+" can, in their own terminal", ": ", p.command)
+	return hintedError(err.Code, "Not changed: "+what+". Only "+who, ": ", p.command)
 }
 
 // othersMove reports rights that change for agents this change does not name.

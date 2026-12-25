@@ -385,7 +385,7 @@ func (a *boardApp) finishedCloseMember(request closeRequest, outcome closeOutcom
 		notice := &boardNotice{text: "Deleted " + request.expectedName}
 		switch {
 		case outcome.agent != nil:
-			notice = &boardNotice{wide: true, text: "Removed " + request.expectedName + ". " + stillRuns("Its agent", outcome.agent, request.programs) + "."}
+			notice = &boardNotice{text: "Removed " + request.expectedName + ". " + stillRuns("Its agent", outcome.agent, request.programs) + "."}
 		case outcome.paneReason != nil:
 			notice.text += " · its pane is still open"
 		}

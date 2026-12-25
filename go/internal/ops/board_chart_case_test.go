@@ -898,7 +898,7 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 			if scene == "leads-publication-denied" {
 				// Core refuses at the first check, before any second question.
 				app.form.operation = &workspaceChange{membership: &workspaceOperation{kind: "lead", room: &room, member: ptr(sceneMember)}}
-				code, message = "ORCH_NOT_PERMITTED", "Not changed: worker cannot make itself the lead of product. Only a current lead (external-lead) or the user can, in their own terminal: tmt ops squad lead worker --squad product --yes"
+				code, message = "ORCH_NOT_PERMITTED", "Not changed: worker cannot make itself lead. Only a current lead (external-lead) or the user can: tmt ops squad lead worker --squad product --yes"
 			}
 			failed, _ := Decode([]byte(`{"squad":"product","lead":null,"replaced":[],"changed":false,"coreLeads":{"status":"failed","error":{"code":"` + code + `","message":"` + message + `"},"message":"` + message + `"}}`))
 			app.finishedWorkspace(failed, false, nil)
