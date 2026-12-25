@@ -32,7 +32,8 @@
       "5.0.0-alpha.941 (907deebff5) for all"
     ],
     "passes_on": [
-      "the same for the control, where there is one"
+      "the same for the control, where there is one",
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -55,18 +56,12 @@
     {
       "name": "signin-stop",
       "runs": 3,
-      "what": "`tmt stop`",
-      "open": [
-        9084
-      ]
+      "what": "`tmt stop`"
     },
     {
       "name": "signin-delete",
       "runs": 3,
-      "what": "`tmt stop`, then `tmt rm`",
-      "open": [
-        9084
-      ]
+      "what": "`tmt stop`, then `tmt rm`"
     },
     {
       "name": "signin-restart",
@@ -79,34 +74,22 @@
     {
       "name": "signin-open",
       "runs": 3,
-      "what": "the row and z at a sign-in",
-      "open": [
-        9099
-      ]
+      "what": "the row and z at a sign-in"
     },
     {
       "name": "signin-open-tmux",
       "runs": 3,
-      "what": "the same in tmux",
-      "open": [
-        9099
-      ]
+      "what": "the same in tmux"
     },
     {
       "name": "trust-open",
       "runs": 3,
-      "what": "the row and z at the trust question",
-      "open": [
-        9099
-      ]
+      "what": "the row and z at the trust question"
     },
     {
       "name": "trust-open-tmux",
       "runs": 3,
-      "what": "the same in tmux",
-      "open": [
-        9099
-      ]
+      "what": "the same in tmux"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"

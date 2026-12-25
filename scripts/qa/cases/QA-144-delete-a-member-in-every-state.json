@@ -32,7 +32,8 @@
       "5.0.0-alpha.940 (e473817152) for stays-*, paused-*, plain-shell"
     ],
     "passes_on": [
-      "the same for the others"
+      "the same for the others",
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -65,18 +66,12 @@
     {
       "name": "stays-built-in",
       "runs": 3,
-      "what": "the agent goes on after /exit, in the built-in terminal",
-      "open": [
-        9085
-      ]
+      "what": "the agent goes on after /exit, in the built-in terminal"
     },
     {
       "name": "paused-built-in",
       "runs": 3,
-      "what": "the agent is suspended, in the built-in terminal",
-      "open": [
-        9085
-      ]
+      "what": "the agent is suspended, in the built-in terminal"
     },
     {
       "name": "ended-built-in",
@@ -101,18 +96,12 @@
     {
       "name": "stays-tmux",
       "runs": 3,
-      "what": "the agent goes on after /exit, in tmux",
-      "open": [
-        9085
-      ]
+      "what": "the agent goes on after /exit, in tmux"
     },
     {
       "name": "paused-tmux",
       "runs": 3,
-      "what": "the agent is suspended, in tmux",
-      "open": [
-        9085
-      ]
+      "what": "the agent is suspended, in tmux"
     },
     {
       "name": "ended-tmux",
@@ -132,58 +121,37 @@
     {
       "name": "program",
       "runs": 3,
-      "what": "a program runs in that shell",
-      "open": [
-        9085
-      ]
+      "what": "a program runs in that shell"
     },
     {
       "name": "program-no",
       "runs": 3,
-      "what": "a program runs in the shell of the member, and the question gets Cancel",
-      "open": [
-        9085
-      ]
+      "what": "a program runs in the shell of the member, and the question gets Cancel"
     },
     {
       "name": "silent-built-in",
       "runs": 3,
-      "what": "the terminal does not answer any more",
-      "open": [
-        9085
-      ]
+      "what": "the terminal does not answer any more"
     },
     {
       "name": "silent-program",
       "runs": 3,
-      "what": "the same while a program runs in its shell",
-      "open": [
-        9085
-      ]
+      "what": "the same while a program runs in its shell"
     },
     {
       "name": "silent-close",
       "runs": 3,
-      "what": "the choice there to close the terminal",
-      "open": [
-        9085
-      ]
+      "what": "the choice there to close the terminal"
     },
     {
       "name": "commands",
       "runs": 3,
-      "what": "tmt rm and tmt stop, by a script and by a person, while a program runs in the shell",
-      "open": [
-        9085
-      ]
+      "what": "tmt rm and tmt stop, by a script and by a person, while a program runs in the shell"
     },
     {
       "name": "plain-shell",
       "runs": 3,
-      "what": "a member without an agent",
-      "open": [
-        9085
-      ]
+      "what": "a member without an agent"
     },
     {
       "name": "twenty-built-in",
@@ -198,34 +166,22 @@
     {
       "name": "ctrlz-built-in",
       "runs": 3,
-      "what": "suspended by Ctrl-Z, in the built-in terminal",
-      "open": [
-        9085
-      ]
+      "what": "suspended by Ctrl-Z, in the built-in terminal"
     },
     {
       "name": "ctrlz-tmux",
       "runs": 3,
-      "what": "suspended by Ctrl-Z, in tmux",
-      "open": [
-        9085
-      ]
+      "what": "suspended by Ctrl-Z, in tmux"
     },
     {
       "name": "slow-built-in",
       "runs": 3,
-      "what": "an agent that ends after 25 s, in the built-in terminal",
-      "open": [
-        9085
-      ]
+      "what": "an agent that ends after 25 s, in the built-in terminal"
     },
     {
       "name": "slow-tmux",
       "runs": 3,
-      "what": "an agent that ends after 25 s, in tmux",
-      "open": [
-        9085
-      ]
+      "what": "an agent that ends after 25 s, in tmux"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, and Rex, which QA-130 has"

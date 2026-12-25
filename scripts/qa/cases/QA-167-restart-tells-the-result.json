@@ -24,7 +24,8 @@
       "5.0.0-alpha.941 (907deebff5) for all but restart-idle"
     ],
     "passes_on": [
-      "the same for restart-idle"
+      "the same for restart-idle",
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -52,18 +53,12 @@
     {
       "name": "restart-shell",
       "runs": 3,
-      "what": "a shell is open",
-      "open": [
-        9084
-      ]
+      "what": "a shell is open"
     },
     {
       "name": "restart-silent",
       "runs": 3,
-      "what": "the process of the terminal does not answer",
-      "open": [
-        9084
-      ]
+      "what": "the process of the terminal does not answer"
     },
     {
       "name": "restart-forgotten",
@@ -76,10 +71,7 @@
     {
       "name": "restart-paused",
       "runs": 3,
-      "what": "paused, built-in terminal",
-      "open": [
-        9084
-      ]
+      "what": "paused, built-in terminal"
     },
     {
       "name": "restart-paused-tmux",

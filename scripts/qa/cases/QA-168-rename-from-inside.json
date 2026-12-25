@@ -24,7 +24,8 @@
       "5.0.0-alpha.941 (907deebff5) for all but rename-mv"
     ],
     "passes_on": [
-      "the same for rename-mv"
+      "the same for rename-mv",
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -47,18 +48,12 @@
     {
       "name": "rename-agent",
       "runs": 3,
-      "what": "the agent does it",
-      "open": [
-        9084
-      ]
+      "what": "the agent does it"
     },
     {
       "name": "rename-shell",
       "runs": 3,
-      "what": "the person does it in a plain-shell member",
-      "open": [
-        9084
-      ]
+      "what": "the person does it in a plain-shell member"
     },
     {
       "name": "rename-tmux",
