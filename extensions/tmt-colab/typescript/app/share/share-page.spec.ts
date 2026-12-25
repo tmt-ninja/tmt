@@ -15,7 +15,7 @@ import {
 } from './service.js';
 import { slowLine, typedLines, typeLines } from '../acceptance/harness/slow-line.js';
 
-const [INTRO, SECOND, HTML] = [randomUUID(), randomUUID(), randomUUID()];
+const [INTRO, SECOND, HTML, PLAIN] = Array.from({ length: 4 }, () => randomUUID());
 /** Code on the page that looks for the address in every place a frame can name. */
 const SPY = `<pre id="found">looking</pre><script>
   const places = { own: () => location.href, base: () => document.baseURI,
@@ -62,6 +62,8 @@ class Published extends Service {
           [INTRO]: block('B', 'paragraph', { text: { s: 'Start.', marks: [] } }),
           [SECOND]: block('C', 'paragraph', { text: { s: 'More.', marks: [] } }),
           [HTML]: block('D', 'mockup', { props: { markup: SPY } }),
+          // Without code of its own it is drawn by the other, slimmer renderer.
+          [PLAIN]: block('E', 'mockup', { props: { markup: '<p id="plain">Plain.</p>' } }),
         },
         addresses: [edit.given, view.given],
       }),
@@ -330,7 +332,7 @@ test('an ended link closes the page at once, and the other one goes on', async (
   const { edit, view } = await service.publish();
   const [sam, reader] = await Promise.all([visitor(browser, edit.url), visitor(browser, view.url)]);
   await expect(block(reader, INTRO)).toContainText('Start.');
-  await service.owner('DELETE', `addresses/${view.given.id}`);
+  await service.owner('DELETE', `pages/${service.page}/addresses/${view.given.id}`);
   await expect(reader.getByRole('heading', { name: 'This link has ended' })).toBeVisible();
   await expect(reader.getByText('Start.')).toHaveCount(0);
   await reader.reload();
@@ -344,6 +346,17 @@ test('the secret is in no request, and code on the page cannot read it', async (
   const { edit } = await service.publish();
   const secret = new URL(edit.url).hash.slice(1);
   const context = await browser.newContext();
+  // All that a frame is sent, by the window or through a channel.
+  await context.addInitScript(() => {
+    const sent: string[] = [];
+    Object.assign(window, { sent });
+    addEventListener('message', (event) => sent.push(JSON.stringify(event.data)), true);
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...given: unknown[]) {
+      sent.push(JSON.stringify(given[0]));
+      return Reflect.apply(post, this, given);
+    } as typeof post;
+  });
   const page = await context.newPage();
   const asked: string[] = [];
   page.on('request', (request) =>
@@ -355,6 +368,28 @@ test('the secret is in no request, and code on the page cannot read it', async (
   expect(await found.textContent()).toContain('parent refused');
   expect(await found.textContent()).not.toContain(secret);
   expect(page.url()).toBe(edit.url);
+  await expect(block(page, PLAIN).frameLocator('iframe').locator('#plain')).toHaveText('Plain.');
+  const frames = page.frames().filter((frame) => frame !== page.mainFrame());
+  const renderers = frames.map((frame) => new URL(frame.url()).pathname.split('/').at(-1));
+  expect(renderers.sort()).toEqual(['mockup-renderer.html', 'renderer.html']);
+  for (const frame of page.frames()) {
+    const knows = await frame.evaluate(() => ({
+      sent: (window as unknown as { sent: string[] }).sent,
+      own: [location.href, document.baseURI, document.referrer, name, origin].join(' '),
+      parent: (() => {
+        try {
+          return parent === window ? 'itself' : parent.location.href;
+        } catch {
+          return 'refused';
+        }
+      })(),
+    }));
+    expect(knows.sent.length).toBeGreaterThan(0);
+    for (const part of [secret, service.page]) expect(knows.sent.join(' ')).not.toContain(part);
+    if (frame === page.mainFrame()) continue;
+    expect(knows.parent).toBe('refused');
+    for (const part of [secret, service.page]) expect(knows.own).not.toContain(part);
+  }
   // Playwright gives a request's URL with its fragment; a server never gets that part.
   const sent = asked.map((url) => url.split('#')[0]);
   expect(sent.length).toBeGreaterThan(2);

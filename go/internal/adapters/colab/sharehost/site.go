@@ -75,11 +75,13 @@ func (s Site) config() object {
 		"logpush":            false,
 		"observability": object{
 			"enabled": false,
-			"logs":    object{"enabled": false, "invocation_logs": false},
-			"traces":  object{"enabled": false},
+			"logs":    object{"enabled": false, "invocation_logs": false, "persist": false, "destinations": []string{}},
+			"traces":  object{"enabled": false, "persist": false, "destinations": []string{}},
 		},
-		"vars":   object{"HOST": s.Host, "CLOSED": closed},
-		"assets": object{"directory": appFiles, "binding": "ASSETS", "run_worker_first": true, "html_handling": "none"},
+		"tail_consumers":           []string{},
+		"streaming_tail_consumers": []string{},
+		"vars":                     object{"HOST": s.Host, "CLOSED": closed},
+		"assets":                   object{"directory": appFiles, "binding": "ASSETS", "run_worker_first": true, "html_handling": "none"},
 		"durable_objects": object{
 			"bindings":             []object{{"name": "PAGE", "class_name": "Page"}, {"name": "INDEX", "class_name": "Index"}},
 			"code_update_strategy": object{"mode": update},

@@ -257,21 +257,30 @@ func (w Workspace) Open(ctx context.Context, p Page, a Address) error {
 	return w.tell(ctx, http.MethodPost, "pages/"+p.Remote+"/addresses", given(a))
 }
 
+// notNow treats a used-up day as no answer where a share ends or comes home:
+// what was asked is not known to be done, and has to be asked again.
+func notNow(err error) error {
+	if refused := (*Refused)(nil); errors.As(err, &refused) && refused.Code == "SHARE_DAILY_LIMIT" {
+		return fmt.Errorf("%w: its day is used up", ErrUnreachable)
+	}
+	return err
+}
+
 // End ends one address. Asked again, it changes nothing.
 func (w Workspace) End(ctx context.Context, p Page, address string) error {
-	return w.tell(ctx, http.MethodDelete, "pages/"+p.Remote+"/addresses/"+address, nil)
+	return notNow(w.tell(ctx, http.MethodDelete, "pages/"+p.Remote+"/addresses/"+address, nil))
 }
 
 // EndAll ends every address of a page, so that nobody writes there any more.
 func (w Workspace) EndAll(ctx context.Context, p Page) error {
-	return w.tell(ctx, http.MethodDelete, "pages/"+p.Remote+"/addresses", nil)
+	return notNow(w.tell(ctx, http.MethodDelete, "pages/"+p.Remote+"/addresses", nil))
 }
 
 // Fetch reads a page. Its files come without their bytes.
 func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
 	raw, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote, "", nil, publish, homeBytes)
 	if err != nil {
-		return nil, err
+		return nil, notNow(err)
 	}
 	var home Home
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -294,11 +303,11 @@ func (w Workspace) Download(ctx context.Context, p Page, f File) ([]byte, error)
 	if err == nil && (uint64(len(data)) != f.Bytes || (w.Hosted || f.SHA256 != "") && f.SHA256 != hex.EncodeToString(sum[:])) {
 		err = fmt.Errorf("%w: a file came in part or changed", ErrUnreachable)
 	}
-	return data, err
+	return data, notNow(err)
 }
 
 // Drop takes a page out of the service, also one that is out already. The service
 // refuses while an address is open.
 func (w Workspace) Drop(ctx context.Context, p Page) error {
-	return w.tell(ctx, http.MethodDelete, "pages/"+p.Remote, nil)
+	return notNow(w.tell(ctx, http.MethodDelete, "pages/"+p.Remote, nil))
 }

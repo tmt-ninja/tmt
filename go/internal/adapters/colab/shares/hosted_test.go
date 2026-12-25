@@ -2,6 +2,7 @@ package shares
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -186,7 +187,33 @@ func TestARefusalSaysWhenToAskAgain(t *testing.T) {
 		_, _ = io.WriteString(w, `{"code":"SHARE_DAILY_LIMIT"}`)
 	})
 	var refused *Refused
-	if err := w.EndAll(t.Context(), Page{Remote: remotePage}); !errors.As(err, &refused) || time.Until(refused.Until).Round(time.Minute) != time.Hour {
+	p := Page{Remote: remotePage}
+	if err := w.Open(t.Context(), p, NewAddress(Browser, true, "")); !errors.As(err, &refused) || time.Until(refused.Until).Round(time.Minute) != time.Hour {
 		t.Fatal(err)
+	}
+	// What ends or comes home is not refused for good: nobody knows what was done.
+	for name, ask := range map[string]func() error{
+		"end":      func() error { return w.End(t.Context(), p, remotePage) },
+		"end all":  func() error { return w.EndAll(t.Context(), p) },
+		"fetch":    func() error { _, err := w.Fetch(t.Context(), p); return err },
+		"download": func() error { _, err := w.Download(t.Context(), p, File{ID: remotePage}); return err },
+		"drop":     func() error { return w.Drop(t.Context(), p) },
+	} {
+		if err := ask(); !errors.Is(err, ErrUnreachable) || errors.Is(err, ErrDaily) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestEverySecretIsItsOwn(t *testing.T) {
+	seen := map[string]bool{}
+	for range 200 {
+		for _, text := range []string{NewKey(), NewAddress(Browser, true, "").Secret, NewAddress(MCP, true, "Robin").Secret} {
+			raw, err := base64.RawURLEncoding.DecodeString(text)
+			if err != nil || len(raw) != 32 || seen[text] {
+				t.Fatalf("not 256 bits of its own: %d bytes, %v", len(raw), err)
+			}
+			seen[text] = true
+		}
 	}
 }
