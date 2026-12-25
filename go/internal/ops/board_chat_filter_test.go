@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // A message that Core never tied to its turn has no place in the stream. The
@@ -105,6 +107,66 @@ func TestChatFilterLeavesNoEmptyArea(t *testing.T) {
 			session := f.app.conversation.sessions[*f.app.conversation.active]
 			if spare := session.rendered.spare; spare > 2 {
 				t.Errorf("%d empty rows stay at the end:\n%s", spare, strings.Join(f.screen, "\n"))
+			}
+		})
+	}
+}
+
+// The person wrote first, and then other agents wrote more than a page. The
+// newest page has nothing to show with the filter, so the board reads on.
+func TestChatFilterReadsOnWhenNothingOfTheFirstPageIsShown(t *testing.T) {
+	const own, others, limit = 12, 60, 50
+	for _, answered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("others answered %t", answered), func(t *testing.T) {
+			f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+			var entries, responses []any
+			ends := []int{0} // how many responses the first entries have
+			for n := range own + others {
+				batch, sender, name := fmt.Sprintf("m%02d", n), timelineOther, "core-1"
+				if n < own {
+					sender, name = timelineViewer, "Ben"
+				}
+				f.entries, f.responses = nil, nil
+				f.entries = append(f.entries, f.input(batch, batch, sender, name, "question-"+batch))
+				if n < own || answered {
+					f.answer(batch, "the answer-"+batch)
+				}
+				entries, responses = append(entries, f.entries...), append(responses, f.responses...)
+				for len(ends) < len(entries) {
+					ends = append(ends, len(responses)-len(f.responses))
+				}
+				ends = append(ends, len(responses))
+			}
+			page := func(end int) *Object {
+				start := max(0, end-limit)
+				document := Obj("identityId", sceneMember, "entries", entries[start:end], "responses", responses[ends[start]:ends[end]],
+					"coverage", Obj("olderDropped", false), "capture", Obj("enabled", true))
+				if start > 0 {
+					document.Set("nextBefore", fmt.Sprintf("ce_%d", start+1))
+				}
+				return document
+			}
+			for _, session := range f.app.conversation.sessions {
+				session.sent, session.paneOutput, session.paneFresh = nil, paneObservation{}, false
+			}
+			end := len(entries)
+			applyTimeline(t, f.app, page(end))
+			f.draw()
+			f.app.key(tui.KeyEvent{Code: tui.CharKey('o'), Modifiers: tui.KeyModControl})
+			for f.draw(); end > limit; f.draw() {
+				if screen := strings.Join(f.screen, "\n"); !strings.Contains(screen, "Reading older messages…") {
+					t.Fatalf("%d entries left, and the board says nothing:\n%s", end-limit, screen)
+				}
+				plan := f.app.paneOutputPlan()
+				if plan == nil || plan.before == nil {
+					t.Fatalf("%d entries left, and the board asks for none", end-limit)
+				}
+				end -= limit
+				older := parseTimeline(sceneMember, page(end))
+				f.app.applyAnswerRead(*plan, paneObservation{kind: observationObserved, page: timelineObservation(joinTimeline(older, cloneTimeline(plan.held.timeline)))})
+			}
+			if _, here := f.rows[fmt.Sprintf("question-m%02d", own-1)]; !here {
+				t.Errorf("the person's last message is not there:\n%s", strings.Join(f.screen, "\n"))
 			}
 		})
 	}
