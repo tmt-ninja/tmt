@@ -62,6 +62,14 @@ export class Page extends LivePage {
  for(let i=0;i<700;i++)admit("first");
  return Response.json([counts.count,admit("second")]);
  }
+ // Both owner requests must reach the same object before either proceeds.
+ if(req.headers.has("X-Trial-Overlap")){
+ if(this.release)this.release();
+ else await new Promise((resolve,reject)=>{
+ const timer=setTimeout(()=>reject(Error("Missing second request")),5000);
+ this.release=()=>{clearTimeout(timer);delete this.release;resolve()};
+ });
+ }
  if(req.headers.has("X-Trial-Schema")){
  const storage=this.ctx.storage;
  return Response.json({tables:storage.sql.exec("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE '_cf_%'").toArray(),balance:storage.kv.get("balance")??null,alarm:await storage.getAlarm()});

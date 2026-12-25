@@ -324,6 +324,48 @@ try {
   await start();
   await check(409, path, 'POST', admin, JSON.stringify(page));
   assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, []);
+  for (const cold of [true, false]) {
+    const target = randomUUID(),
+      ownerPath = '/owner/pages/' + target;
+    const first = grant(secret),
+      second = grant(other);
+    await check(
+      204,
+      ownerPath,
+      'POST',
+      admin,
+      JSON.stringify({
+        title: 'Overlap',
+        blocks: { [block]: page.blocks[block] },
+        addresses: [first, second],
+        files: [],
+      })
+    );
+    const clients = [];
+    if (cold) await start();
+    else for (const token of [secret, other]) clients.push(await tab(server.base, target, token));
+    const paths = [ownerPath + '/addresses', ownerPath + '/addresses/' + first.id];
+    if (cold) paths.reverse();
+    await Promise.all(
+      paths.map((url) => check(204, url, 'DELETE', { ...admin, 'X-Trial-Overlap': '1' }))
+    );
+    for (const client of clients)
+      assert.equal(
+        await Promise.race([
+          client.ended,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(Error('Close timeout')), 3000).unref()
+          ),
+        ]),
+        1008
+      );
+    await start();
+    for (const token of [secret, other])
+      await check(401, '/api/guest/' + target, 'GET', access(token));
+    const listing = await check(200, '/owner/pages', 'GET', admin);
+    assert.deepEqual(listing.pages.find((p) => p.page === target).addresses, []);
+    await check(204, ownerPath, 'DELETE', admin);
+  }
   console.log('Hosted sharing smoke passed');
 } finally {
   if (server) await server.stop();
