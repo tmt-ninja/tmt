@@ -2403,6 +2403,71 @@
               requestId: slotRequestId,
               slots: positions,
             });
+            watchPlaces(
+              new Set(
+                prepared
+                  .flatMap(({ marker, panel, spacer, before }) => [marker, panel, spacer, before])
+                  .filter(Boolean),
+              ),
+            );
+          }
+          // The parent draws a card at the place that was reported for its spacer, so a place must not
+          // get old (#9245). Each report watches the places it names: the next one goes out in the frame
+          // in which one of them moves, whatever moved it. An observer whose root is exactly a spacer's
+          // box sees each move of it, also one that changes neither the DOM nor the size of the page.
+          const PlaceObserver = IntersectionObserver;
+          const places = new Map();
+          const placeSizes = new ResizeObserver(placesMoved);
+          const placeOf = (node) => {
+            const { left, top, right, bottom } = node.getBoundingClientRect();
+            const view = document.scrollingElement ?? document.documentElement;
+            return [left, top, right, bottom, view.clientWidth, view.clientHeight];
+          };
+          function placesMoved() {
+            for (const [node, { at }] of places)
+              if (placeOf(node).some((value, index) => value !== at[index])) {
+                resolveSlots();
+                return true;
+              }
+            return false;
+          }
+          function watchPlace(node, at, threshold = 1) {
+            places.get(node)?.observer.disconnect();
+            const [left, top, right, bottom, width, height] = at;
+            let first = true;
+            const observer = new PlaceObserver(
+              ([{ intersectionRatio: ratio }]) => {
+                const again = first && ratio < 1 && threshold === 1;
+                first = false;
+                // Part of it is cut off by what holds it: that part is what may change.
+                if (!placesMoved() && again)
+                  watchPlace(node, at, [ratio, Math.min(1, ratio + 0.001)]);
+              },
+              {
+                root: document,
+                rootMargin: [top, width - right, height - bottom, left]
+                  .map((inset) => `${-Math.floor(inset)}px`)
+                  .join(' '),
+                threshold,
+              },
+            );
+            places.set(node, { at, observer });
+            observer.observe(node);
+          }
+          function watchPlaces(nodes) {
+            for (const [node, { observer }] of places)
+              if (!nodes.has(node)) {
+                observer.disconnect();
+                placeSizes.unobserve(node);
+                places.delete(node);
+              }
+            for (const node of nodes) {
+              const at = placeOf(node);
+              const known = places.get(node);
+              if (!known) placeSizes.observe(node);
+              else if (known.at.every((value, index) => value === at[index])) continue;
+              watchPlace(node, at);
+            }
           }
           // `lockQuotes`: the visible text of each lock's source passage; undefined until a pass reads it.
           let lockRequestId = '',
@@ -3939,6 +4004,7 @@
             addEventListener('scroll', selectionMoved, { passive: true });
             addEventListener('scroll', scheduleLocks, { passive: true });
             addEventListener('resize', schedule);
+            addEventListener('resize', placesMoved);
             addEventListener('resize', scheduleOutline);
             addEventListener('scroll', scheduleOutline, { passive: true });
           }
@@ -4096,6 +4162,9 @@
               removeEventListener('scroll', scheduleLocks);
               CSS.highlights?.delete('colab-edit-locks');
               removeEventListener('resize', schedule);
+              removeEventListener('resize', placesMoved);
+              placeSizes.disconnect();
+              for (const { observer } of places.values()) observer.disconnect();
               removeEventListener('resize', scheduleHeight);
               removeEventListener('resize', scheduleOutline);
               removeEventListener('scroll', scheduleOutline);

@@ -635,7 +635,6 @@ export async function mountRenderer(
   let questionGroups: QuestionRenderGroup[] = [];
   let slotRequestId = '';
   let slotHeights: InlineSlot[] = [];
-  let slotRounds = 0;
   let slotPositions = '';
   let lastSlots: AnchorPosition[] = [];
   // A measurement that named a chip group the frame has not been told yet; the questions request
@@ -724,7 +723,6 @@ export async function mountRenderer(
   };
   const resize = () => {
     if (stopped) return;
-    slotRounds = 0;
     // A former valid width cannot remain admitted after the viewport narrows.
     // The same ordered slot reply will reattach it with current authored bounds.
     const fitting = lastSlots.filter(
@@ -1533,13 +1531,20 @@ export async function mountRenderer(
                   typeof slot.width !== 'number' ||
                   !Number.isFinite(slot.width) ||
                   slot.width <= 0 ||
-                  slot.width > MAX_RENDER_HEIGHT ||
-                  slot.left + slot.width > frame.clientWidth ||
-                  frame.getBoundingClientRect().left + slot.left < 0 ||
-                  frame.getBoundingClientRect().left + slot.left + slot.width > innerWidth))))
+                  slot.width > MAX_RENDER_HEIGHT))))
         )
           return;
         seen.add(slot.id);
+        if (!hidden && (answer || chip)) {
+          // A card that does not fit has no place now. Its last one is over other content.
+          const left = frame.getBoundingClientRect().left + slot.left;
+          if (
+            slot.left + slot.width > frame.clientWidth ||
+            left < 0 ||
+            left + slot.width > innerWidth
+          )
+            continue;
+        }
         if (hidden) {
           next.push({ id: slot.id, top: 0, hidden: true });
           continue;
@@ -1569,7 +1574,7 @@ export async function mountRenderer(
             : {}),
         });
       }
-      // A disappeared slot is detached even after the convergence budget is used.
+      // A disappeared slot is detached.
       if (next.length === 0) {
         lastSlots = [];
         // A slot may return at its old coordinates within the same request (#8379).
@@ -1579,17 +1584,7 @@ export async function mountRenderer(
       }
       const serialized = JSON.stringify(next);
       if (serialized === slotPositions) return;
-      // Disclosure visibility is a new placement trigger, even after geometry converged.
-      if (
-        next.some((slot) => slot.hidden !== lastSlots.find((last) => last.id === slot.id)?.hidden)
-      )
-        slotRounds = 0;
-      if (slotRounds >= 3) {
-        lastSlots = lastSlots.filter((slot) => seen.has(slot.id));
-        options.onSlots?.(lastSlots);
-        return;
-      }
-      slotRounds++;
+      // The newest place counts, however often the page moves (#9245).
       slotPositions = serialized;
       lastSlots = next;
       options.onSlots?.(next);
@@ -1899,10 +1894,7 @@ export async function mountRenderer(
         )
         .map((group) => group.id),
     );
-    if (moved.size) {
-      slotRounds = 0;
-      slotPositions = '';
-    }
+    if (moved.size) slotPositions = '';
     questionGroups = groups.map(({ id, title, questions, active, form }) => ({
       id,
       title,
@@ -1995,7 +1987,6 @@ export async function mountRenderer(
     if (JSON.stringify(heights) !== JSON.stringify(slotHeights)) growthReports = 0;
     slotHeights = heights;
     slotRequestId = crypto.randomUUID();
-    slotRounds = 0;
     slotPositions = '';
     // Height changes retain admitted placement and focused controls until the
     // renderer confirms a slot vanished. A request alone is not detachment.
