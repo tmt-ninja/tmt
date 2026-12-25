@@ -57,6 +57,8 @@ def in_pane(w, state, shell):
         w.ask(pane, 'true')
         w.type(pane, 'tmt this --save worker')
         until('the binding', lambda: 'worker' in w.must('ls'))
+        until('its answer', lambda: 'Bound' in w.screen(pane))  # Before the screen is remembered.
+        time.sleep(1)
         return Shell(w, 'worker', pane)
     pane, first = begun(w, state, shell)
     w.must('talk', 'worker', 'first turn', '--detach', '--no-reply')
