@@ -349,6 +349,8 @@ IDs are never reused. A removed case leaves a gap.
   13. With blocks selected press Escape, then Down and Enter.
   14. With Zhuyin or Pinyin, select three blocks and type a word from its first key, then undo once.
       Repeat, but press Escape in the middle of the word.
+  15. While an agent adds blocks to the page every second, type one letter and press Down, block by
+      block to the last one, then the same with Up. Go twice, at a normal speed and as fast as you can.
 - **Expected:** Each press moves the caret one drawn line or to the next block, near the same
   horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
   word is composed the arrows belong to the input method. Letters are selected inside one block and
@@ -366,7 +368,8 @@ IDs are never reused. A removed case leaves a gap.
   says so and names the table; one undo restores the page. In step 13 the keys go on from the last
   block. In step 14 the word takes the place of the blocks, with every key in it; after Escape the
   blocks are there again, still selected. A guest's change that would remove the question is refused
-  with the reason and changes nothing.
+  with the reason and changes nothing. In step 15 every letter is in its block once, the caret is
+  never gone, and the arrows never scroll the page instead.
 
 ### QA-010 Recover from a refused Chat send
 

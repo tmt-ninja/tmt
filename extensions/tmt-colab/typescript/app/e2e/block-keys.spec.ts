@@ -1074,3 +1074,40 @@ test('the text of a numbered to-do does not move when the caret enters it', asyn
   expect(Math.abs(typing.left - rest.left)).toBeLessThan(1.5);
   expect(Math.abs(typing.top - rest.top)).toBeLessThan(1);
 });
+
+// The page's next view and the step to the next block in one moment: the block's new editor is
+// drawn a second time before its caret is in the page.
+test('an arrow key keeps the caret when the page changes in the same moment (#9228)', async ({
+  page,
+}) => {
+  await mount(page);
+  const way = ['short', 'blank', 'blank2', 'item', 'task', 'inside'];
+  const steps = [...way.slice(1), ...way.slice(0, -1).reverse()];
+  await block(page, 'short').getByText('Hi').click();
+  for (const [n, next] of [...steps, ...steps].entries()) {
+    const letter = String.fromCodePoint(0x4e00 + n);
+    await page.keyboard.type(letter);
+    await page.evaluate(
+      ([n, key]) => {
+        const after = window.serveOrder().at(-1)!;
+        window.agentBatch([
+          {
+            op: 'insert',
+            id: crypto.randomUUID(),
+            type: 'paragraph',
+            parent: 'root',
+            after,
+            text: `Agent ${n}`,
+          },
+        ]);
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+        );
+      },
+      [n, n % 10 < 5 ? 'ArrowDown' : 'ArrowUp'] as const,
+    );
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await at(page), `the caret after step ${n}`).toBe(next);
+    expect(await page.evaluate(() => document.body.textContent)).toContain(letter);
+  }
+});
