@@ -27,6 +27,7 @@ func TestGrammarRecognizesAliasesAndDataBoundaries(t *testing.T) {
 		{args: []string{"x", "--identity", "worker", "list"}, path: []string{"x", "ls"}, option: "identity", value: "worker"},
 		{args: []string{"reply", "req", "--receipt", "token", "--message=--json"}, path: []string{"reply"}, operands: []string{"req"}, option: "message", value: "--json"},
 		{args: []string{"talk", "peer", "--", "--help"}, path: []string{"talk"}, operands: []string{"peer", "--help"}},
+		{args: []string{"run", "--json", "--host", "rex", "--session", "Team", "worker", "claude", "--session", "provider", "--session-id=x"}, path: []string{"run"}, operands: []string{"worker", "claude", "--session", "provider", "--session-id=x"}, option: "session", value: "Team", json: true},
 		{args: []string{"run", "-s", "worker", "fake-provider", "--json", "--help", "--"}, path: []string{"run"}, operands: []string{"worker", "fake-provider", "--json", "--help", "--"}, option: "save"},
 	}
 	for _, tt := range tests {
@@ -61,6 +62,11 @@ func TestGrammarRejectsInvalidOptionsBeforeExecution(t *testing.T) {
 		{args: []string{"talk", "peer", "hi", "--detach", "--timeout", "1s"}, want: []string{"--detach", "--timeout"}, code: "USAGE_ERROR"},
 		{args: []string{"x", "--limit", "2", "listen"}, want: []string{"limit", "listen"}, code: "USAGE_ERROR"},
 		{args: []string{"reply", "req", "--receipt", "token", "--message=", "--stdin"}, want: []string{"exactly one"}, code: "USAGE_ERROR"},
+		{args: []string{"run", "--session", "Team", "worker", "claude"}, want: []string{"--host tmux", "--host rex"}, code: "USAGE_ERROR"},
+		{args: []string{"run", "--host", "pty", "--session", "Team", "worker", "claude"}, want: []string{"without --session"}, code: "USAGE_ERROR"},
+		{args: []string{"run", "--host", "herdr", "--session", "Team", "worker", "claude"}, want: []string{"Herdr pane"}, code: "USAGE_ERROR"},
+		{args: []string{"run", "--host", "tmux", "--session", "a.b", "worker", "claude"}, want: []string{"another name"}, code: "USAGE_ERROR"},
+		{args: []string{"run", "--host", "tmux", "--session", "a:b", "worker", "claude"}, want: []string{"another name"}, code: "USAGE_ERROR"},
 		{args: []string{"run", "--json", "worker"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
 		{args: []string{"role", "show", "--timeout", "1s"}, want: []string{"Usage: " + flavor.Binary + " role show [OPTIONS]", "Try `" + flavor.Binary + " help role show`"}, code: "USAGE_ERROR"},
 		{args: []string{"role", "show", "--timeout", "1s", "--json"}, want: []string{"Usage: " + flavor.Binary + " role show [OPTIONS]", "Try `" + flavor.Binary + " help role show`"}, code: "USAGE_ERROR", json: true},

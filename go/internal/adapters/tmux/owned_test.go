@@ -64,6 +64,16 @@ func TestCloseOwnedPanePrivateServer(t *testing.T) {
 	}
 	server.Run("set-option", "-p", "-t", original.PaneID, nativeOpened, "1")
 	check(client, userPane, PaneKept)
+	if err := client.ConfirmSessionLaunch(ctx, userPane, agent); err == nil {
+		t.Fatal("claimed an unmarked pane")
+	}
+	server.Run("set-option", "-p", "-t", original.PaneID, openedOption, "1")
+	changed := userPane
+	changed.ID = "different-binding"
+	if err := client.ConfirmSessionLaunch(ctx, changed, agent); err == nil {
+		t.Fatal("claimed a pane after its binding changed")
+	}
+	check(client, userPane, PaneKept)
 	origin := strings.TrimSuffix(server.Run("show-options", "-p", "-t", owned.PaneID, "-v", openedOption), "\n")
 	server.Run("set-option", "-p", "-t", original.PaneID, openedOption, origin)
 	check(client, userPane, PaneKept)

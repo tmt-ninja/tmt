@@ -77,6 +77,16 @@ preference intact.
 Bare `tmt run <name>` launches the remembered registered executable through PATH
 with the start options kept for it; without one, supply an explicit command.
 
+Use `tmt run --save --host tmux --session team worker claude` from a script or
+any terminal to open a new pane without moving focus. The host must already be
+running. Use `--host rex` for an approved Rex driver. The session is created if
+missing. The pane starts in the current folder. tmux names the window after
+the member and does not accept dots or colons in the session name.
+Put `--json` before the member for a script. The reply names the member, host,
+session and pane. Exit 1 with `unconfirmed` leaves the pane open. Inspect it
+and run `tmt check worker` before trying again. Herdr needs a launch from
+inside its own pane. The built-in host has no sessions.
+
 Outside tmux, Herdr and Rex, `tmt run` and named `tmt resume` create a built-in-host
 member. They report the actual name, host and pane after managed startup is
 confirmed. From an interactive terminal both then attach to the member. When stdin or

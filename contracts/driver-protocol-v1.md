@@ -1038,6 +1038,22 @@ and prints one line saying so; a first-party driver the user removed with
 
 ## Launch templates
 
+`tmt run --host HOST --session NAME MEMBER PROVIDER [ARGS...]` uses the host
+template from any terminal or script. It checks the original caller's launch
+options before opening one pane in the current directory without taking focus.
+The host must already be running. The template creates a missing session.
+tmux uses the caller's server or its default and names the window after the
+member. Rex keeps its own window name. Herdr has no launch template and the
+built-in host has no sessions. Options after the provider belong to it.
+
+With `--json` before the member, the result has `member`, `host`, `session`,
+`pane`, `status` and `message`. A member confirmed running in the opened pane
+returns `started` and exit 0. Otherwise a known pane stays open, with
+`unconfirmed`, exit 1 and a `tmt check` suggestion. TMT never retries the open.
+For tmux, the opener records the launch origin only after matching the new
+pane, server, process and member binding. The normal `stop --close` checks
+still apply, including keeping the last window of a tmux session open.
+
 `tmt host templates [--json]` reads, per host, the template its `launch`
 capability describes. It is read-only: it needs no caller pane and creates no
 pane or session. It lists tmux first, then the built-in `pty` host, then each

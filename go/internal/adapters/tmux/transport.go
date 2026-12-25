@@ -137,11 +137,27 @@ func waitForSubmit(ctx context.Context, delay time.Duration) error {
 // LaunchTemplateScript is the native tmux template executed by callers of
 // host templates. The opened option is intent evidence; guarded close still
 // requires the separate process-bound launch record.
-const LaunchTemplateScript = `[ -n "$1" ] && [ -n "$2" ] || { echo 'tmt-launch: a session and a command are required' >&2; exit 2; }; ` +
+const LaunchTemplateScript = launchPrefix + `$1` + launchWindow + `$1` + launchSuffix
+
+const launchPrefix = `[ -n "$1" ] && [ -n "$2" ] || { echo 'tmt-launch: a session and a command are required' >&2; exit 2; }; ` +
 	`w='trap : INT TERM; sh -c "$1"; trap - INT TERM; s="${SHELL:-/bin/sh}"; [ -x "$s" ] || s=/bin/sh; exec "$s" -l'; ` +
-	`if tmux has-session -t "=$1" 2>/dev/null; then p=$(tmux new-window -d -P -F '#{pane_id}' -t "=$1:" -- sh -c "$w" tmt-pane "$2"); ` +
-	`else p=$(tmux new-session -d -P -F '#{pane_id}' -s "$1" -- sh -c "$w" tmt-pane "$2"); fi ` +
+	`if tmux has-session -t "=`
+const launchWindow = `" 2>/dev/null; then p=$(tmux new-window -d -P -F '#{pane_id}' -t "=$1:" -- sh -c "$w" tmt-pane "$2"); ` +
+	`else p=$(tmux new-session -d -P -F '#{pane_id}' -s "`
+const launchSuffix = `" -- sh -c "$w" tmt-pane "$2"); fi ` +
 	`&& tmux set-option -p -t "$p" ` + openedOption + ` 1 && printf '%s\n' "$p"`
+
+// SessionLaunch uses the published launch template on an existing server
+// only. Pin every command, including new-session, even if the server exits
+// between discovery and opening. The window name remains a separate word.
+func SessionLaunch(socket, name string) []string {
+	const pinned = `socket=$3; tmux() { command tmux -N -S "$socket" "$@"; }; `
+	// Only the arguments that end with the session need tmux escaping.
+	const escaped = `s=$1; case "$s" in *';') s="${s%;}\\;";; esac; `
+	const script = pinned + escaped + launchPrefix + `$s` + launchWindow + `$s` + launchSuffix
+	return []string{"sh", "-c", script + ` && tmux rename-window -t "$p" -- "${4#name=}"`,
+		"tmt-launch", "{session}", "{command}", socket, "name=" + tmuxArg(name)}
+}
 
 // Launch opens a detached window in the exact session on the selected
 // socket, or creates that session with the command as its first window.

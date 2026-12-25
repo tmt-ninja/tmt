@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
@@ -352,10 +353,10 @@ func parse(args []string) (invocation, *output.Failure) {
 	if parsed.json && slices.Equal(parsed.path, []string{"resume"}) {
 		return fail("USAGE_ERROR", "Unknown option or argument 'json' for resume.\nUsage: "+flavor.Binary+" resume [OPTIONS] [name]\nTry `"+flavor.Binary+" help resume` for supported options.")
 	}
-	if parsed.json && command.name == "run" && parsed.has("resume") {
+	if parsed.json && command.name == "run" && parsed.has("resume") && !parsed.has("session") {
 		return fail("USAGE_ERROR", "Unknown option or argument 'json' for run.\nUsage: "+flavor.Binary+" run [OPTIONS] <AGENT [ARGS...] | NAME [COMMAND...]>...\nTry `"+flavor.Binary+" help run` for supported options.")
 	}
-	if parsed.json && command.humanOnly && !(command.name == "run" && parsed.has("dry-run")) {
+	if parsed.json && command.humanOnly && !(command.name == "run" && (parsed.has("dry-run") || parsed.has("session"))) {
 		return fail("JSON_UNSUPPORTED", "This command does not support --json.")
 	}
 	return parsed, nil
@@ -642,6 +643,23 @@ func validateOperands(parsed invocation) string {
 }
 
 func validateRunOperands(inv invocation) string {
+	if session, ok := inv.options["session"]; ok {
+		switch inv.options["host"] {
+		case "":
+			return "Name the host with --host tmux or --host rex."
+		case "pty":
+			return "The built-in host has no sessions. Run the same command without --session."
+		case "herdr":
+			return "Herdr cannot open a pane with a command yet. Run inside a Herdr pane without --session, or use another host."
+		case "tmux":
+			if strings.ContainsAny(session, ".:") {
+				return "tmux changes session names containing . or :. Choose another name."
+			}
+		}
+		if strings.TrimSpace(session) == "" || !utf8.ValidString(session) || strings.ContainsFunc(session, unicode.IsControl) {
+			return "Use a nonempty session name without control characters."
+		}
+	}
 	name := inv.operands[0]
 	if !utf8.ValidString(name) {
 		return "Identity name must be valid UTF-8."

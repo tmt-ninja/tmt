@@ -7,6 +7,7 @@ package rex
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -438,6 +441,169 @@ func TestLiveOnePublisherWins(t *testing.T) {
 	if won != 1 {
 		t.Fatalf("%d publishers bound the pane", won)
 	}
+}
+
+func TestLiveRunInRexSession(t *testing.T) {
+	bin := t.TempDir()
+	exe := filepath.Join(bin, "tmt")
+	if err := clitest.LinkBuild(t.Context(), exe, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	server := clitest.StartHostTmux(t, bin)
+	path := os.Getenv("PATH")
+	r := startRex(t)
+	t.Setenv("PATH", filepath.Dir(r.command)+":"+path)
+	// Both the template and the driver use the private server. Its panes
+	// have a clean PATH, so give the driver the same private client there.
+	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
+	trace := filepath.Join(bin, "driver-ops")
+	defer func() {
+		if t.Failed() {
+			ops, err := os.ReadFile(trace)
+			t.Logf("private Rex driver operations on %s: %s (%v)", r.socket, strings.Join(strings.Fields(string(ops)), ", "), err)
+		}
+	}()
+	driver := filepath.Join(bin, "tmt-driver-rex")
+	for file, script := range map[string]string{
+		filepath.Join(bin, "rex"): "client=" + quote(r.command) + "\nserver=" + quote(serverURL(r.socket)) + `
+case " $* " in
+  *" --server $server "*) exec "$client" "$@" ;;
+  *" --server "*) exit 97 ;;
+  *) exec "$client" --server "$server" "$@" ;;
+esac`,
+		driver: "printf '%s\\n' \"$3\" >> " + quote(trace) + "\nexport PATH=" + quote(bin+":/usr/bin:/bin") + "\nexport REX_SERVER=" + quote(serverURL(r.socket)) + "\nexec " + quote(exe) + " \"$@\"",
+	} {
+		if err := os.WriteFile(file, []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(clitest.HostGuardEnv(), "HOME="+r.home, "TMT_HOME="+state, "PATH="+bin+":/usr/bin:/bin")
+	run := func(status int, args ...string) []byte {
+		t.Helper()
+		got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: exe, Args: args, Dir: r.home, Env: env,
+			Timeout: 50 * time.Second, MaxOut: 64 << 10})
+		if err != nil || got.ExitCode != status || got.Truncated {
+			var opened struct{ Pane string }
+			if json.Unmarshal(got.Stdout, &opened) == nil && opened.Pane != "" {
+				screen, failure := newDriver(process.Runner{}, "0.0.0-test").Capture(request(driverprotocol.CaptureRequest{Socket: r.socket, PaneID: opened.Pane}))
+				t.Logf("private pane: %q (%v)", screen.Text, failure)
+			}
+			t.Fatalf("%q: exit %d (%v): %s%s", args, got.ExitCode, err, got.Stdout, got.Stderr)
+		}
+		return got.Stdout
+	}
+	// Each launcher can still publish a snapshot after its child exits.
+	// Close only our own panes and observe both processes before removing state.
+	stop := func(name string) {
+		t.Helper()
+		record, err := os.ReadFile(filepath.Join(r.home, name+".pids"))
+		var child, launcher int
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Sscan(string(record), &child, &launcher); err != nil {
+			t.Fatal(err)
+		}
+		pids := []int{child, launcher}
+		starts, ok := sys.ReadProcessStarts(t.Context(), pids)
+		if !ok || len(starts) != 2 || starts[0].Parent != launcher || starts[1].State == 'X' || starts[1].State == 'Z' {
+			t.Fatalf("missing live child and launcher for %s: %v", name, starts)
+		}
+		out := run(0, "stop", name, "--close", "--json")
+		var stopped struct{ Outcome, Pane string }
+		if json.Unmarshal(out, &stopped) != nil || stopped.Outcome != "stopped" || stopped.Pane != "closed" {
+			t.Fatalf("stop %s: %s", name, out)
+		}
+		r.wait(name+" and its launcher to exit", func() bool {
+			now, ok := sys.ReadProcessStarts(t.Context(), pids)
+			if !ok || len(now) != len(starts) {
+				return false
+			}
+			for i, observed := range now {
+				if observed.State != 'X' && observed.SameStart(starts[i]) {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	// The program reports its own PID and parent before blocking on input. Verify them
+	// through the OS independently of the store the CLI uses for stop.
+	const program = `printf '%s %s\n' "$$" "$PPID" > "$1" && read -r line`
+	args := []string{"run", "--json", "--host", "rex", "--session", "Team", "--save", "Worker",
+		"/bin/sh", "-c", program, "fixture", filepath.Join(r.home, "Worker.pids")}
+	if out := run(3, args...); !bytes.Contains(out, []byte("driver install rex")) {
+		t.Fatalf("unapproved: %s", out)
+	}
+	run(0, "driver", "install", driver, "--yes", "--json")
+	// Verify the installed driver's view after the guard session closes.
+	// The actual start below is issued exactly once, even on a slow host.
+	r.wait("the approved driver to see the private Rex server", func() bool {
+		data := run(0, "discover", "--host", "rex", "--json")
+		var seen struct {
+			Sources []struct{ Host, Socket, Status string }
+		}
+		if err := json.Unmarshal(data, &seen); err != nil || len(seen.Sources) != 1 || seen.Sources[0].Host != "rex" {
+			t.Fatalf("unexpected discovery: %s (%v)", data, err)
+		}
+		source := seen.Sources[0]
+		if source.Status != "ok" {
+			t.Logf("private driver not ready: %s", data)
+			return false
+		}
+		if source.Socket != r.socket {
+			t.Fatalf("unexpected Rex socket %q", source.Socket)
+		}
+		return true
+	})
+	out := run(0, args...)
+	var report struct{ Member, Host, Session, Pane, Status string }
+	if err := json.Unmarshal(out, &report); err != nil || report.Member != "Worker" || report.Host != "rex" ||
+		report.Session != "Team" || report.Status != "started" {
+		t.Fatalf("run: %s (%v)", out, err)
+	}
+	defer stop("Worker")
+	live := r.panes()
+	pane := live.seen(report.Pane)
+	want, err := filepath.EvalSymlinks(r.home)
+	if err != nil || pane.ID != report.Pane || pane.Cwd == nil || *pane.Cwd != want && *pane.Cwd != r.home {
+		t.Fatalf("wrong pane or folder for %s: %+v, %v", out, pane, err)
+	}
+
+	// Run the same script from a terminal in each host. Only the fixture
+	// setup selects a socket. The script itself just names the other host.
+	cross := func(host, name string) string {
+		t.Helper()
+		file := filepath.Join(r.home, name+".json")
+		script := `"$1" run --host "$2" --session Team --save --json "$3" /bin/sh -c "$5" fixture "$6" > "$4.tmp" 2>&1; mv "$4.tmp" "$4"`
+		argv := []string{"/bin/sh", "-c", script, "launch", exe, host, name, file, program, filepath.Join(r.home, name+".pids")}
+		if host == "rex" {
+			params := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
+			server.Run(append(append(params, "--"), argv...)...)
+		} else {
+			launch := []string{"/usr/bin/env", "TMT_HOME=" + state, "PATH=" + bin + ":/usr/bin:/bin",
+				"TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(server.Socket))}
+			r.pane("Team", append(launch, argv...)...)
+		}
+		r.wait(name+" launch", func() bool { _, err := os.Stat(file); return err == nil })
+		data, err := os.ReadFile(file)
+		if err != nil || json.Unmarshal(data, &report) != nil || report.Member != name ||
+			report.Host != host || report.Session != "Team" || report.Status != "started" || report.Pane == "" {
+			t.Fatalf("cross-host launch: %s (%v)", data, err)
+		}
+		return report.Pane
+	}
+	if id := cross("rex", "FromTmux"); id == pane.ID || live.seen(id).ID != id {
+		t.Fatalf("missing second Rex pane %s", id)
+	}
+	defer stop("FromTmux")
+	// Keep the session alive when its launched window closes.
+	server.Run("rename-session", "-t", "=t", "Team")
+	if id := cross("tmux", "FromRex"); strings.TrimSpace(server.Run("display-message", "-p", "-t", id, "#{session_name}:#{window_name}")) != "Team:FromRex" {
+		t.Fatalf("wrong tmux pane %s", id)
+	}
+	stop("FromRex")
 }
 
 func TestLiveLaunchOpensAPaneThatCloses(t *testing.T) {
