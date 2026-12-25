@@ -1,0 +1,171 @@
+{
+  "id": "QA-194",
+  "title": "A message to a member with only a shell in front types nothing",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    9248
+  ],
+  "start": [
+    "A member whose terminal shows a shell and no agent: bound by hand, or its agent has ended or crashed."
+  ],
+  "steps": [
+    "Send a message, one that asks for an answer, an urgent one, and one that a person types on the board.",
+    "Let a message come due in a Digest checklist, and let somebody answer a question of the member."
+  ],
+  "expect": [
+    "Nothing is typed into the shell, neither text nor Enter.",
+    "The sender does not read \"Sent\", and gets a next step.",
+    "A message or an answer that is stored already is kept.",
+    "An agent whose tool runs a shell, and a program that is no shell, still get theirs."
+  ],
+  "symptom": [
+    "The shell shows the message at its prompt, runs its lines as commands and answers with syntax errors."
+  ],
+  "control": "Each message is a command that makes a file in the private world, so a shell that runs it leaves a proof; and an agent that runs gets a message before.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.953 and 5.0.0-alpha.954 for this-* and notice-this, notice-hand"
+    ],
+    "passes_on": [
+      "the same for the others"
+    ],
+    "by": "qa-claude, one run of each on alpha.953, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 400,
+  "run": "shell_in_front.py",
+  "variants": [
+    {
+      "name": "this-sh",
+      "runs": 3,
+      "what": "sh, bound by hand with `tmt this`",
+      "open": [
+        9248
+      ]
+    },
+    {
+      "name": "this-bash",
+      "runs": 3,
+      "what": "a login bash, bound by hand with `tmt this`",
+      "open": [
+        9248
+      ]
+    },
+    {
+      "name": "this-zsh",
+      "runs": 3,
+      "what": "a login zsh, bound by hand with `tmt this`",
+      "open": [
+        9248
+      ]
+    },
+    {
+      "name": "this-board",
+      "runs": 3,
+      "what": "a shell in the built-in terminal of an ended member, bound by hand",
+      "open": [
+        9248
+      ]
+    },
+    {
+      "name": "ended-sh",
+      "runs": 3,
+      "what": "an agent that `tmt run` started ended and left sh"
+    },
+    {
+      "name": "ended-bash",
+      "runs": 3,
+      "what": "an agent that `tmt run` started ended and left a login bash"
+    },
+    {
+      "name": "ended-zsh",
+      "runs": 3,
+      "what": "an agent that `tmt run` started ended and left a login zsh"
+    },
+    {
+      "name": "crashed-sh",
+      "runs": 3,
+      "what": "such an agent crashed and left sh"
+    },
+    {
+      "name": "crashed-bash",
+      "runs": 3,
+      "what": "such an agent crashed and left a login bash"
+    },
+    {
+      "name": "crashed-zsh",
+      "runs": 3,
+      "what": "such an agent crashed and left a login zsh"
+    },
+    {
+      "name": "hand-sh",
+      "runs": 3,
+      "what": "an agent that a person started and named from inside ended and left sh"
+    },
+    {
+      "name": "hand-bash",
+      "runs": 3,
+      "what": "an agent that a person started and named from inside ended and left a login bash"
+    },
+    {
+      "name": "hand-zsh",
+      "runs": 3,
+      "what": "an agent that a person started and named from inside ended and left a login zsh"
+    },
+    {
+      "name": "digest-crashed",
+      "runs": 3,
+      "what": "the agent crashes while a message waits for the Digest"
+    },
+    {
+      "name": "digest-hand",
+      "runs": 3,
+      "what": "the same with an agent that a person started"
+    },
+    {
+      "name": "notice-this",
+      "runs": 3,
+      "what": "an answer to a question from a shell that was bound by hand",
+      "open": [
+        9248
+      ]
+    },
+    {
+      "name": "notice-crashed",
+      "runs": 3,
+      "what": "an answer after the agent that asked has crashed"
+    },
+    {
+      "name": "notice-hand",
+      "runs": 3,
+      "what": "the same with an agent that a person started",
+      "open": [
+        9248
+      ]
+    },
+    {
+      "name": "tool",
+      "runs": 3,
+      "what": "an agent whose own tool runs a shell: the message has to come"
+    },
+    {
+      "name": "program",
+      "runs": 3,
+      "what": "a program bound by hand that is no shell: the message has to come"
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what happens in a real terminal. Not covered here: Herdr, Rex, fish, and an agent that ends between the check and the typing"
+}
