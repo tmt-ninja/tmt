@@ -1652,6 +1652,8 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			return bindingRejected(err)
 		}
 		left = pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
+	} else {
+		left = b.extraTerminals(ctx, identity.ID, false)
 	}
 	pane, paneReason := "", ""
 	if shell.unproven {
@@ -1675,7 +1677,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		}{true, identityJSON(&identity), left, pane, paneReason, still}, render: func(w io.Writer) error {
 			if agent != nil {
 				return errors.Join(success(w, fmt.Sprintf("%s was removed. %s; TMT no longer controls it.", identity.Name, stillRuns(agent, shell.programs))),
-					warnStillListed(w, identity.Name, still))
+					warnTerminalsGoOn(w, left), warnStillListed(w, identity.Name, still))
 			}
 			if err := success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name)); err != nil {
 				return err

@@ -59,7 +59,7 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	refused := "rm=5 error: Member's agent is still running"
 	want := map[string]string{"plain-ended": removed, "claude-ended": removed,
 		"plain-running": refused, "claude-running": refused, "claude-marker-cleared-ended": "socket=kept"}
-	if left := results["go"]["claude-marker-cleared-ended"]; !strings.Contains(left, "rm=0 ") || !strings.Contains(left, "Its terminal stays open: TMT cannot prove that it is still Member's.") {
+	if left := results["go"]["claude-marker-cleared-ended"]; !strings.Contains(left, "rm=0 ") || !strings.Contains(left, "Its terminal stays open: TMT cannot prove that it is still Member's identities=") {
 		t.Fatalf("Go rm --force of a member whose terminal does not name it = %s", left)
 	}
 	for _, mode := range modes {

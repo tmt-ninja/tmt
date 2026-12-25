@@ -77,6 +77,14 @@ func warnRunningTerminals(w io.Writer, left []string) error {
 	return warn(w, fmt.Sprintf("its terminals %s were still running; each ends once its member is gone", strings.Join(left, ", ")))
 }
 
+// warnTerminalsGoOn is for a remove that stopped nothing.
+func warnTerminalsGoOn(w io.Writer, left []string) error {
+	if len(left) == 0 {
+		return nil
+	}
+	return warn(w, fmt.Sprintf("its terminals %s still run too; each ends once the terminal of its agent is gone", strings.Join(left, ", ")))
+}
+
 func (app application) runStop(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
 	if app.store == nil {
 		store, err := storage.Open(ctx, root)

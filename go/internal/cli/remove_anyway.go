@@ -30,6 +30,7 @@ func removeAnywayAPI(ctx context.Context, binder bindingCLI, identity core.Ident
 		return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agent}
 	}
 	result.Outcome, result.StillListed = "removed", takeOut(ctx, binder.root, identity.ID, identity.Name)
+	result.TerminalsLeft = binder.extraTerminals(ctx, identity.ID, asked.Close)
 	if !asked.Close {
 		result.Agent = agent
 	}
@@ -70,6 +71,19 @@ func (b bindingCLI) removeAnyway(ctx context.Context, identity core.Identity, as
 		_, _ = b.clearHostMarker(ctx, *binding, identity)
 	}
 	return agent, nil
+}
+
+// extraTerminals are the member's extra terminals that still run after an
+// anyway. It ends them only when the person had the member's own terminal closed.
+func (b bindingCLI) extraTerminals(ctx context.Context, id core.IdentityID, closed bool) []string {
+	if closed {
+		return pty.CloseOwnedAuxiliaries(ctx, b.root, id)
+	}
+	var left []string
+	for _, terminal := range pty.ListAuxiliary(ctx, b.root, []core.IdentityID{id})[id] {
+		left = append(left, terminal.ID)
+	}
+	return left
 }
 
 // askedAbout is the member's binding while it still has the agent of the
@@ -195,8 +209,9 @@ func stillRuns(agent *api.IdentityAgent, programs []string) string {
 }
 
 // askShellPrograms asks once about those programs. They end with a terminal that
-// answers; behind one that does not they go on, and the remove is an anyway,
-// which it carries out and answers with agent.
+// answers. Behind one that does not they go on, and nobody knows what runs when
+// it could not be read: then the remove is an anyway, which it carries out and
+// answers with agent.
 func (b bindingCLI) askShellPrograms(ctx context.Context, identity core.Identity, binding core.Binding, active bool) (agent *api.IdentityAgent, left shellLeft, refusal *output.Failure) {
 	yes := &stopAPIFence{}
 	check := func() *output.Failure {
@@ -206,22 +221,26 @@ func (b bindingCLI) askShellPrograms(ctx context.Context, identity core.Identity
 		}
 		return yes.mayEnd(identity.Name, left.programs, left.seen, err)
 	}
-	if refusal = check(); refusal == nil || len(left.programs) == 0 {
-		return nil, left, refusal
+	if refusal = check(); refusal == nil {
+		return nil, left, nil
 	}
+	ends := active && len(left.programs) != 0
 	answer, question := notAsked, shellQuestion(left.programs, identity.Name)
-	if !active {
+	if !ends {
 		question = fmt.Sprintf("%s Delete %s anyway? That stops nothing.", refusal.Message, identity.Name)
 	}
 	if b.ask != nil {
 		answer = b.ask(question)
 	}
 	switch {
-	case answer == saidYes && active:
+	case answer == saidYes && ends:
 		refusal = check()
 	case answer == saidYes:
 		known := agentOf(binding)
 		agent, refusal = b.removeAnyway(ctx, identity, api.IdentityAnyway{BindingID: known.BindingID, Process: known.Process, ProcessStart: known.ProcessStart})
+		if len(left.programs) == 0 {
+			left.programs = []string{"Its programs"} // What they are could not be read.
+		}
 	case answer == notAsked:
 		refusal.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
 	}

@@ -989,7 +989,8 @@ is `TERMINAL_OPEN_FAILED`. Its supervisor checks every second that the owner's P
 exists, and compares its start time when it opens and every 30 s, so a reused PID is gone
 too; it closes itself when the owner is gone. A check that cannot observe the owner keeps the
 terminal. `identity.stop` with `close`, `identity.remove` and `tmt rm`
-also close all of the member's terminals at once within one 5 s bound. That close is
+also close all of the member's terminals at once within one 5 s bound. A remove with `anyway`
+stops nothing and leaves them running, unless `anyway.close` is true; `terminalsLeft` then names them. That close is
 advisory: the member action stands, and its answer adds `terminalsLeft`, the ids still
 running, only when some are. The stream on a terminal's `socket` is
 [terminal stream v1](terminal-stream-v1.md) with the member stream's access rules.
@@ -1277,6 +1278,7 @@ calls, not one transaction: what keeps the guarantee is the remove's own recheck
 | remove       | `removed`, with `identityId` and `name`                                                                                                             | —               | —                 | done                                                                                                       |
 | remove       | `AGENT_RUNNING`                                                                                                                                     | —               | alive or unproven | stop first; else a person may use `anyway`                                                                 |
 | remove       | `RUNTIME_CONFLICT` with `programs`: they run in a shell that the remove would close                                                                 | —               | not running       | a person agrees with `seen` in a stop that also removes                                                    |
+| remove       | `PROCESS_ERROR` with `agent`: what runs in the member's shell could not be read                                                                     | —               | not running       | a person may use `anyway`                                                                                  |
 | remove       | `IDENTITY_CONFLICT`: the binding changed beyond the same launch’s exit                                                                              | —               | unknown           | refresh                                                                                                    |
 | remove       | `MEMBER_STARTING`: `anyway` during a start or restart                                                                                               | —               | starting          | once the start has ended                                                                                   |
 | stop, remove | `HUMAN_REQUIRED`: `now` or `anyway`, not from a person                                                                                              | false or absent | unchanged         | the person decides                                                                                         |

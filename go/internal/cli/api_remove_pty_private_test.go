@@ -237,7 +237,7 @@ func behindASilentTerminal(t *testing.T, ctx context.Context, root home.Root,
 		!strings.Contains(out, `"programs":["`+program+`"]`) || !strings.Contains(out, `"agent":{`) {
 		t.Fatalf("a delete behind a silent terminal = %s", out)
 	}
-	if status, out := runInput(ctx, nil, "rm", "Member", "--force"); status != 5 || !strings.Contains(out, words) {
+	if status, out := runInput(ctx, nil, "rm", "Member", "--force"); status != 5 || !strings.Contains(out, strings.TrimSuffix(words, ".")) {
 		t.Fatalf("rm behind a silent terminal = %d, %s", status, out)
 	}
 }

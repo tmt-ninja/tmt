@@ -15,7 +15,8 @@ func deletingTMT(t *testing.T) (core *Core, answer func(string), requests func()
 	t.Helper()
 	dir := t.TempDir()
 	core = fakeTMT(t, `request=$(cat); case "$request" in *'"check":true'*)
-	printf '%s\n' "$request" >> '`+dir+`/looks'; cat '`+dir+`/look'; exit 0 ;; esac
+	printf '%s\n' "$request" >> '`+dir+`/looks'; cat '`+dir+`/look'
+	case "$(cat '`+dir+`/look')" in '{"error"'*) exit 1 ;; esac; exit 0 ;; esac
 printf '%s\n' "$request" >> '`+dir+`/requests'; cat '`+dir+`/answer'
 case "$(cat '`+dir+`/answer')" in '{"error"'*) exit 1 ;; esac`)
 	write := func(name, text string) {
@@ -23,8 +24,19 @@ case "$(cat '`+dir+`/answer')" in '{"error"'*) exit 1 ;; esac`)
 			t.Fatal(err)
 		}
 	}
-	write("look", `{"outcome":"running","identityId":"`+sceneMember+`","name":"worker","agent":{"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242,"processStart":"s1"}}`)
-	return core, func(text string) { write("answer", text); write("requests", "") },
+	const look = `{"outcome":"running","identityId":"` + sceneMember + `","name":"worker","agent":{"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242,"processStart":"s1"}}`
+	return core, func(text string) {
+			write("answer", text)
+			write("requests", "")
+			switch {
+			case strings.Contains(text, "API_INPUT_INVALID"): // An older Core does not know the look.
+				write("look", text)
+			case strings.Contains(text, "could not be read"):
+				write("look", `{"outcome":"already-ended","identityId":"`+sceneMember+`","name":"worker"}`)
+			default:
+				write("look", look)
+			}
+		},
 		func() string { raw, _ := os.ReadFile(filepath.Join(dir, "requests")); return string(raw) }
 }
 
@@ -158,6 +170,33 @@ func TestDeletingAMember(t *testing.T) {
 		}
 		answer(removed)
 		choose(t, app, text, "Try again")
+		runJobs(t, app, core)
+		if app.notice == nil || app.notice.text != "Deleted worker" {
+			t.Fatalf("notice %+v", app.notice)
+		}
+	})
+	t.Run("an older Core: the update by its command, then it works", func(t *testing.T) {
+		app, core, answer, requests, text := begin(t, `{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}`)
+		runJobs(t, app, core)
+		if screen := text(); !strings.Contains(screen, "tmt is too old for this delete. Run: tmt upgrade --channel alpha") ||
+			strings.Contains(screen, "does not know whether") || requests() != "" {
+			t.Fatalf("older Core:\n%s", screen)
+		}
+		answer(removed)
+		choose(t, app, text, "Try again")
+		runJobs(t, app, core)
+		if app.notice == nil || app.notice.text != "Deleted worker" {
+			t.Fatalf("notice %+v", app.notice)
+		}
+	})
+	t.Run("a shell that cannot be read has no agent to stop", func(t *testing.T) {
+		app, core, answer, _, text := begin(t, `{"error":{"code":"PROCESS_ERROR","message":"What runs in worker's shell could not be read.","signalled":false,`+strings.Replace(agent, `"tmux"`, `"pty"`, 1)+`}}`)
+		runJobs(t, app, core)
+		if screen := text(); !strings.Contains(screen, "could not be read") || strings.Contains(screen, "Stop it now") || !strings.Contains(screen, "Delete and close the terminal") {
+			t.Fatalf("unread:\n%s", screen)
+		}
+		answer(removed)
+		choose(t, app, text, "Delete anyway")
 		runJobs(t, app, core)
 		if app.notice == nil || app.notice.text != "Deleted worker" {
 			t.Fatalf("notice %+v", app.notice)

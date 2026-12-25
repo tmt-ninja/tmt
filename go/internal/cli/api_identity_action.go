@@ -299,7 +299,11 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 		if active || err != nil { // The remove closes a terminal that answers.
 			yes := &stopAPIFence{seen: seen}
 			if failure := yes.mayEnd(identity.Name, left.programs, left.seen, err); failure != nil {
-				return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Programs: yes.programs, Seen: yes.seen}
+				fault := &api.Fault{Code: failure.Code, Message: failure.Message, Programs: yes.programs, Seen: yes.seen}
+				if err != nil { // Only an anyway can go on.
+					fault.Agent = agentOf(*binding)
+				}
+				return nil, fault
 			}
 		}
 	}

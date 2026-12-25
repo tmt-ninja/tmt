@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,15 +12,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -30,6 +35,12 @@ func TestDeleteAnyway(t *testing.T) {
 	server := tmuxtest.Start(t)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	short, err := os.MkdirTemp("/tmp", "a-") // The socket of an extra terminal needs a short path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	t.Setenv("TMPDIR", short)
 	root, store := bindingCommandWorld(t)
 	for key, value := range map[string]string{"HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir(), flavor.EnvHome: root.Dir, "TMUX": "", "TMUX_PANE": ""} {
 		t.Setenv(key, value)
@@ -43,24 +54,29 @@ func TestDeleteAnyway(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	if report := cli.run(ctx, add); report.ExitStatus() != 0 {
-		t.Fatal(report.JSON())
-	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	program, self := proofProgram(t, observer), proofProcess(t, observer, os.Getpid())
-	entry, err := cli.findEntry(ctx, "Worker")
-	if err != nil {
-		t.Fatal(err)
-	}
+	var entry bindingEntry
 	var binding *core.Binding
-	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+	join := func() {
+		t.Helper()
+		if report := cli.run(ctx, add); report.ExitStatus() != 0 {
+			t.Fatal(report.JSON())
+		}
 		var err error
-		binding, err = tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: *entry.binding, Owner: *self,
-			Runtime: *program, PlainProgram: new("sleep"), Outcome: ports.PlainRunning, ObservedAtMs: cli.now()})
-		return err
-	}); err != nil || binding == nil {
-		t.Fatalf("admission: %v", err)
+		if entry, err = cli.findEntry(ctx, "Worker"); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Write(ctx, func(tx ports.StoreTx) error {
+			var err error
+			binding, err = tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: *entry.binding, Owner: *self,
+				Runtime: *program, PlainProgram: new("sleep"), Outcome: ports.PlainRunning, ObservedAtMs: cli.now()})
+			return err
+		}); err != nil || binding == nil {
+			t.Fatalf("admission: %v", err)
+		}
 	}
+	join()
 	operation := func(next *core.MemberOperation) {
 		t.Helper()
 		if err := store.Write(ctx, func(tx ports.StoreTx) error { return writeOperation(tx, entry.identity.ID, next) }); err != nil {
@@ -153,7 +169,11 @@ func TestDeleteAnyway(t *testing.T) {
 		t.Fatalf("question %q", question)
 	}
 
+	extra := serveExtraTerminal(t, root, entry.identity.ID, "term_3100477f93aa4621ba06dc93221d0246")
 	removed := call(person, "identity.remove", anyway(*program))
+	if terminals, _ := removed["terminalsLeft"].([]any); len(terminals) != 1 || terminals[0] != extra {
+		t.Fatalf("the answer does not name the extra terminal: %v", removed)
+	}
 	if left, _ = removed["agent"].(map[string]any); removed["outcome"] != "removed" || left["process"] != float64(program.PID) {
 		t.Fatalf("delete anyway: %v", removed)
 	}
@@ -177,6 +197,47 @@ func TestDeleteAnyway(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+
+	// tmt rm carries out a yes the same way.
+	join()
+	extra = serveExtraTerminal(t, root, entry.identity.ID, "term_3100477f93aa4621ba06dc93221d0247")
+	cli.ask = func(string) personAnswer { return saidYes }
+	report := cli.remove(ctx, "Worker", true)
+	var said bytes.Buffer
+	if err := report.Human(&said); err != nil {
+		t.Fatal(err)
+	}
+	if document := bindingTestJSON(t, report); fmt.Sprint(document["terminalsLeft"]) != "["+extra+"]" || !strings.Contains(said.String(), extra+" still run too") {
+		t.Fatalf("rm anyway: %v, %s", document, said.String())
+	}
+	if left := pty.ListAuxiliary(ctx, root, []core.IdentityID{entry.identity.ID})[entry.identity.ID]; len(left) != 1 {
+		t.Fatalf("the extra terminal did not go on: %v", left)
+	}
+}
+
+// serveExtraTerminal gives the member an extra terminal, until the test ends.
+func serveExtraTerminal(t *testing.T, root home.Root, member core.IdentityID, id string) string {
+	t.Helper()
+	observed, err := runtime.Observer{Process: process.Runner{}}.Observe(t.Context(), os.Getpid())
+	if err != nil || observed.State != runtime.Alive {
+		t.Fatalf("owner: %+v, %v", observed, err)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- pty.ServeAuxiliary(ctx, root, id, ptyprotocol.Size{Cols: 80, Rows: 24},
+			ports.ProcessSpec{Path: "/bin/bash", Dir: root.Dir, Args: []string{"--noprofile", "--norc", "-c", "read line"}},
+			pty.AuxiliaryOwner{Identity: member, Member: observed.Incarnation, CreatedMs: 42},
+			func(uint32) error { close(ready); return nil })
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		stop()
+		t.Fatalf("extra terminal: %v", err)
+	}
+	t.Cleanup(func() { stop(); <-done })
+	return id
 }
 
 // Whoever lists members between the close of the terminal and the remove drops

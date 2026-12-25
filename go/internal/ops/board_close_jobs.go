@@ -222,9 +222,10 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 		if request.act == actCloseTerminal && err.Code == "AGENT_RUNNING" && len(err.Programs) == 0 {
 			err.Programs = request.programs // The terminal did not close: they still run.
 		}
-		outcome := closeOutcome{kind: "refused", err: err, agent: readCloseAgent(err.Agent), proven: err.Code == "PROCESS_ERROR"}
+		outcome := closeOutcome{kind: "refused", err: err, agent: readCloseAgent(err.Agent),
+			proven: err.Code == "PROCESS_ERROR" && agent != nil} // Nothing to stop when no agent ran.
 		switch err.Code {
-		case "PROCESS_ERROR", "RUNTIME_CONFLICT", "RESUME_UNAVAILABLE", "RESUME_UNSUPPORTED", "AGENT_RUNNING", "MEMBER_STARTING", "HUMAN_REQUIRED":
+		case "PROCESS_ERROR", "RUNTIME_CONFLICT", "RESUME_UNAVAILABLE", "RESUME_UNSUPPORTED", "AGENT_RUNNING", "MEMBER_STARTING", "HUMAN_REQUIRED", "SQUAD_CORE_TOO_OLD":
 		default:
 			outcome.unknown = true
 		}
@@ -247,6 +248,9 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 		value, err := core.API(operation, look)
 		var outcome closeOutcome
 		switch {
+		case err != nil && err.Code == "API_INPUT_INVALID":
+			// This Core does not know the look, so no try can work before an update.
+			outcome = refused(hintedError("SQUAD_CORE_TOO_OLD", "tmt is too old for this delete.", " ", "Run: tmt upgrade --channel alpha"), nil)
 		case err != nil:
 			outcome = refused(err, nil)
 		case changed(value):
