@@ -6950,25 +6950,23 @@ tmt-tui-frame,
   background: var(--tmt-ui-color-text);
 }
 
-.tmt-ui-shell-pill-agent {
+.tmt-ui-shell-open-state {
+  position: relative;
   flex: none;
   display: flex;
-  align-items: center;
-  padding-inline-start: var(--tmt-ui-space-s);
-  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-}
-.tmt-ui-shell-pill-agent .tmt-ui-state-mark {
-  inline-size: var(--tmt-ui-space-s);
-  block-size: var(--tmt-ui-space-s);
-}
-.tmt-ui-shell-pill-agent .tmt-ui-busy-mark {
-  inline-size: 12px;
-  block-size: 12px;
-  color: var(--tmt-ui-color-working);
-}
-.tmt-ui-shell-pill-agent:not([data-state='working']) .tmt-ui-busy-mark,
-.tmt-ui-shell-pill-agent[data-state='working'] .tmt-ui-state-mark {
-  display: none;
+  & > .tmt-ui-busy-mark {
+    position: absolute;
+    inset: -3px;
+    width: 13px;
+    height: 13px;
+    color: var(--tmt-ui-color-working);
+  }
+  &[data-working] > .tmt-ui-shell-open-dot {
+    visibility: hidden;
+  }
+  &:not([data-working]) > .tmt-ui-busy-mark {
+    display: none;
+  }
 }
 .tmt-ui-shell-pill-identity [hidden] {
   display: none;

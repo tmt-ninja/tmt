@@ -126,7 +126,8 @@ export const held = () => bindings.filter((binding) => binding.deref()).length;
 
 /** `unread` is a page whose title the list has not read yet. A page's load takes `wait` and the
  * list's `listWait` milliseconds; `many` adds the pages of a window with twenty tabs, and `large` gives
- * the first and third page 45 blocks or paragraphs and 131 threads, about 1.85 MB of comments. */
+ * the first and third page 45 blocks or paragraphs and 131 threads, about 1.85 MB of comments. A page
+ * in `agents`, by its number, has an owner agent in that state, which each visit reads anew. */
 export function mountTabs(
   url: string,
   unread?: string,
@@ -138,6 +139,7 @@ export function mountTabs(
     large = false,
     sheet,
     comments = true,
+    agents = {},
   }: {
     wait?: number;
     listWait?: number;
@@ -147,8 +149,11 @@ export function mountTabs(
     /** The first page is this HTML page with a design of its own. */
     sheet?: SheetPage;
     comments?: boolean;
+    agents?: Record<number, 'working' | 'idle' | 'unknown' | 'ended'>;
   } = {},
 ) {
+  const agentOf = (pageId: string) =>
+    Object.entries(agents).find(([number]) => id(Number(number)) === pageId);
   const pages = many ? [...listed, ...crowd] : listed;
   root?.unmount();
   document.getElementById('tabs-fixture')?.remove();
@@ -209,9 +214,32 @@ export function mountTabs(
     live = [...live, name];
     let subscribers = 0;
     const close = () => void (live = live.filter((held) => held !== name));
+    const agent = agentOf(pageId);
     const page = {
       ...snapshot,
+      ...(agent ? { creationRecipient: { machineId: id(8), agentId: id(9) } } : {}),
       binding: {
+        ...(agent
+          ? {
+              ask: {
+                observeDestinations: async () => {
+                  await new Promise((done) => setTimeout(done, 120));
+                  return {
+                    kind: 'ready',
+                    checkedAt: Date.now(),
+                    destinations: [
+                      {
+                        machine: id(8),
+                        agent: id(9),
+                        agentName: `Agent ${agent[0]}`,
+                        activity: { state: agent[1], sinceMs: 0 },
+                      },
+                    ],
+                  };
+                },
+              },
+            }
+          : {}),
         // As a live page does, the connection closes with its last subscriber.
         subscribe: (publish: (view: PageView) => void) => {
           subscribers += 1;

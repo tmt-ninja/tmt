@@ -188,8 +188,8 @@ export function ColabHeader({
   /** A mounted block page: its identity joins the pill once its own heading scrolls away. */
   structuredPage?: boolean;
   pillSummary?: ShellPillSummary;
-  /** The page owner's agent state in the pill, at rest and joined (#7157). */
-  pillAgent?: ShellPillAgent;
+  /** The page owner's agent state for the pill's mark (#7157), or that it is still being read. */
+  pillAgent?: ShellPillAgent | 'reading';
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
   const deviceName = remote?.deviceName?.trim();

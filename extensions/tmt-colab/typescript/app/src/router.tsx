@@ -1185,6 +1185,7 @@ function PageFrame() {
         remoteMenu={false}
         title={title || text.loading}
         remote={{ deviceName: transport.backendName }}
+        pillAgent="reading"
       />
       <div className="page-opening">
         <span role="status" aria-label={text.openingPage} className="page-opening-mark">
@@ -2662,7 +2663,7 @@ function OpenPage({
     if (!tidyOffered) closeIf('tidy');
   }, [tidyOffered, closeIf]);
   // One owner busy state for every action that asks the page's agent (#7157): restrictive only.
-  const ownerActivity = useOwnerActivity(
+  const { activity: ownerActivity, reading: ownerReading } = useOwnerActivity(
     liveError || archived ? undefined : pageBinding?.ask,
     pageCreator,
     view.agentActivity,
@@ -4148,7 +4149,9 @@ function OpenPage({
           pillAgent={
             ownerActivity
               ? { name: ownerName ?? text.pageAgent, state: ownerActivity.state }
-              : undefined
+              : ownerReading || (discussionPending && !liveError && !archived)
+                ? 'reading'
+                : undefined
           }
           pillSummary={
             barStatus ? { status: pageStatusIdentity(ownFacts), progress: pageTodos } : undefined
