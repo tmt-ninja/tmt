@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall/js"
@@ -83,7 +84,7 @@ func (t *turn) owner(op string) error {
 	switch op {
 	case "expire":
 		return t.store.Expire(t, uint64(time.Now().UnixMilli()))
-	case "stage":
+	case "room", "stage":
 		var sizes []uint64
 		if json.Unmarshal([]byte(t.text("sizes")), &sizes) != nil {
 			return sharepage.ErrInvalid
@@ -91,6 +92,16 @@ func (t *turn) owner(op string) error {
 		limit := uint64(pagefile.PageBytes)
 		if t.in.Get("guest").Bool() {
 			limit = sharepage.FilesBytes
+		}
+		if op == "room" {
+			// No other transfer can start on this page until this one ends.
+			// Search the native store's rounded accounting for the last byte.
+			n := sort.Search(colabmodel.AttachmentPlaintextBytes, func(i int) bool {
+				fits, err := pagefile.Room(nil, limit, append(sizes, uint64(i+1))...)
+				return err != nil || !fits
+			})
+			t.out["bytes"] = n
+			return nil
 		}
 		if fits, err := pagefile.Room(nil, limit, sizes...); err != nil || !fits {
 			return sharepage.ErrFiles

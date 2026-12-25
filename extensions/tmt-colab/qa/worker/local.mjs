@@ -58,6 +58,31 @@ export class Page extends LivePage {
  for(let i=0;i<700;i++)admit("first");
  return Response.json([counts.count,admit("second")]);
  }
+ const room=req.headers.get("X-Trial-Room");
+ if(room){
+ const sql=this.ctx.storage.sql;
+ if(room==="count"){
+ for(let i=1;i<128;i++)sql.exec("INSERT INTO uploads(id,size) VALUES(?,1)",String(i));
+ }else sql.exec("UPDATE uploads SET size=?",(64<<20)-24576-(512<<10));
+ if(room==="stream"){
+ req=new Request(req);
+ req.headers.delete("Content-Length");
+ }
+ const acquire=req.body.getReader.bind(req.body);
+ let reads=0,peak=0;
+ req.body.getReader=options=>{
+ const reader=acquire(options);
+ const read=reader.readAtLeast.bind(reader);
+ reader.readAtLeast=(...args)=>{
+ reads++;
+ peak=Math.max(peak,sql.exec("SELECT count(*) AS n FROM chunks").one().n);
+ return read(...args);
+ };
+ return reader;
+ };
+ const result=await super.fetch(req);
+ return Response.json({status:result.status,reads,peak,chunks:sql.exec("SELECT count(*) AS n FROM chunks").one().n});
+ }
  if(req.headers.has("X-Trial-Expire")){
  this.ctx.storage.sql.exec("UPDATE publication SET expires=1 WHERE receipt IS NULL");
  await super.alarm();
