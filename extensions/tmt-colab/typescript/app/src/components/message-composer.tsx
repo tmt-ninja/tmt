@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import {
   $createTextNode,
@@ -35,11 +35,7 @@ import {
 import { RichInputChipView, RichInputCore, RICH_INPUT_RESET_TAG } from '@tmt/browser-ui/rich-input';
 import { RichInputControl } from '@tmt/browser-ui/rich-input-control';
 import type { ComposerEdit } from './message-composer-edit.js';
-import {
-  blockReference,
-  crossTopicPage,
-  ReplyBlockReferenceContext,
-} from '../reply-block-references.js';
+import { blockReference, crossTopicPage, useReplyBlockScope } from '../reply-block-references.js';
 import { BlockTree } from '../block-tree.js';
 import { topicMentionEntries } from '../block-mention.js';
 import { topicQuery } from '../topics.js';
@@ -48,7 +44,7 @@ import './message-composer.css';
 
 /** One plaintext editing boundary; the parent owns draft, recipients, admission and effects. */
 export function MessageComposer(props: MessageComposerProps) {
-  const scope = useContext(ReplyBlockReferenceContext);
+  const scope = useReplyBlockScope();
   const document = useMemo(
     () => ({
       ...messageDocument,
@@ -80,7 +76,7 @@ type ComposerQuery = NonNullable<ReturnType<typeof mentionQuery>> & { topic?: tr
 
 function MessageField(props: MessageComposerProps) {
   const [editor] = useLexicalComposerContext();
-  const blockScope = useContext(ReplyBlockReferenceContext);
+  const blockScope = useReplyBlockScope();
   useCitedTopicPages(props.edit.value, blockScope);
   const latestBlockScope = useRef(blockScope);
   latestBlockScope.current = blockScope;

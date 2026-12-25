@@ -49,6 +49,7 @@ import type { BlockRecord } from './block-model.js';
 import {
   blockLabel,
   ReplyBlockReferenceContext,
+  useReplyBlockSource,
   ReplyPageReferenceContext,
   useCrossPageTopics,
 } from './reply-block-references.js';
@@ -3518,6 +3519,7 @@ function OpenPage({
     readOtherTopics,
     routing,
   ]);
+  const replyBlocks = useReplyBlockSource(replyBlockScope);
   // #7354: the pages a Chat or comment citation may name, on every page kind: the list the space
   // home last loaded, and this page by its current title and icon. Any other ID stays text.
   const listedPages = useSyncExternalStore(onRememberedPages, () =>
@@ -5830,7 +5832,7 @@ function OpenPage({
                   }
                 >
                   <ReplyPageReferenceContext value={replyPageScope}>
-                    <ReplyBlockReferenceContext value={replyBlockScope}>
+                    <ReplyBlockReferenceContext value={replyBlocks}>
                       <ThreadSendFailureProvider
                         key={snapshot.id}
                         store={pageSendFailures(transport, snapshot.id)}

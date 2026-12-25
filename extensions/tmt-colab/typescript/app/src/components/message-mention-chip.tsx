@@ -7,7 +7,7 @@ import type { AgentDestination } from '../live-ask.js';
 import { text } from '../strings.js';
 import type { RecipientKey } from './message-composer-edit.js';
 import { recipientMatches } from '../message-recipient.js';
-import { blockReference, ReplyBlockReferenceContext } from '../reply-block-references.js';
+import { blockReference, useReplyBlockScope } from '../reply-block-references.js';
 import { BlockReferenceChip } from './reply-text.js';
 
 /** Presentation follows this composer's current directory; node identity keeps routing UUIDs. */
@@ -31,14 +31,14 @@ export function MessageMentionView(chip: RichInputChipViewProps) {
 }
 
 function MessageBlockCitation({ chip }: { chip: RichInputChipViewProps }) {
-  const scope = useContext(ReplyBlockReferenceContext);
+  const scope = useReplyBlockScope();
   const { disabled } = useContext(MessageMentionContext);
   const reference = scope && blockReference(chip.text, scope);
   if (!scope || !reference) return <span>{chip.text}</span>;
   return (
     <BlockReferenceChip
       reference={reference}
-      scope={scope}
+      scope={() => scope}
       remove={chip.remove}
       removeDisabled={disabled}
     />
