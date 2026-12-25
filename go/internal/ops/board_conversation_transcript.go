@@ -59,6 +59,7 @@ func (a *boardApp) paneOutputPlan() *answerRead {
 			read.before = read.held.cursor()
 		}
 		read.rebuild = session.paneRebuild
+		read.far = nowMS() >= session.far.atMS+farReadMS
 	}
 	return read
 }
@@ -102,6 +103,11 @@ func (a *boardApp) applyAnswerRead(read answerRead, observation paneObservation)
 	}
 	session.stale = session.stale || changed
 	session.paneFresh = true
+	if read.before == nil && !failed {
+		if session.far.owed = !read.far; read.far {
+			session.far.atMS = nowMS()
+		}
+	}
 	session.inputsRead()
 	if view := a.working.views[read.key.agent]; view != nil {
 		a.workingDraft(read.key.agent, view) // the next turn's, once this one has its answer

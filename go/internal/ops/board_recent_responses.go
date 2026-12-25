@@ -279,7 +279,6 @@ func timelineBodyOf(value *Object) (*timelineBody, bool) {
 	return nil, false
 }
 
-// parseTimeline reads one conversation.timeline page.
 // messageOf is an input's message with what became of it.
 func messageOf(value *Object, request string, body *timelineBody) *Object {
 	if _, ok := U64(value.Get("sentAtMs")); !ok {
@@ -304,6 +303,7 @@ func (p *timelinePage) sentBy(sender string) []*Object {
 	return sends
 }
 
+// parseTimeline reads one conversation.timeline page.
 func parseTimeline(identity string, value any) *timelinePage {
 	object, _ := value.(*Object)
 	values, ok := Arr(object.Get("entries"))

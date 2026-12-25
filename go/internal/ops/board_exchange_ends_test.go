@@ -337,7 +337,26 @@ func TestWaitingMessageBeforeTheNewestPageIsReadAgain(t *testing.T) {
 	if held := session.paneOutput.page.timeline; len(held.entries) != 81 || !held.entries[0].waits() {
 		t.Fatalf("%d entries", len(held.entries))
 	}
+	// Each change reads the newest page alone, however long the message waits.
+	for range 5 {
+		frozenNowMS += 1000
+		reads = 0
+		if f.tellFrom(core); reads != 1 {
+			t.Fatalf("%d reads for a change", reads)
+		}
+	}
 	f.replaceEntry(old, taken(old, "late", stateDelivered))
+	f.tellFrom(core)
+	f.draw()
+	if f.app.rowDetails.sentStale || !session.paneOutput.page.timeline.entries[0].waits() {
+		t.Fatal("the far page is read again too soon")
+	}
+	// The read that is owed comes by itself, once.
+	frozenNowMS += farReadMS
+	f.draw()
+	if !f.app.rowDetails.sentStale {
+		t.Fatal("the far page is not read again")
+	}
 	reads = 0
 	f.tellFrom(core)
 	if held := session.paneOutput.page.timeline; len(held.entries) != 81 || held.entries[0].waits() || reads != 2 {
@@ -347,6 +366,11 @@ func TestWaitingMessageBeforeTheNewestPageIsReadAgain(t *testing.T) {
 	f.tellFrom(core)
 	if reads != 1 {
 		t.Fatalf("%d reads when nothing waits", reads)
+	}
+	frozenNowMS += farReadMS
+	f.app.rowDetails.sentStale = false
+	if f.draw(); f.app.rowDetails.sentStale {
+		t.Fatal("a read is asked for though nothing waits further up")
 	}
 }
 

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 	"strings"
@@ -99,26 +100,28 @@ func (s *Storage) ReadResponseTimeline(ctx context.Context, q ResponseTimelineQu
 		if err != nil {
 			return err
 		}
-		delivery := deliveryProjector{r: r, now: q.NowMs}
-		if q.IncludeWaiting {
-			if delivery.calendar, err = readDigestCalendar(r.one(digestCalendarSelection)); err != nil {
-				return err
-			}
-		}
 		if uint64(len(rows)) > q.Limit {
 			rows = rows[:q.Limit]
 			page.NextBefore = new(rows[len(rows)-1].Sequence)
 		}
 		slices.Reverse(rows)
+		var messages map[core.RequestID]*ResponseTimelineMessage
+		if q.IncludeWaiting {
+			delivery := deliveryProjector{r: r, now: q.NowMs}
+			if delivery.calendar, err = readDigestCalendar(r.one(digestCalendarSelection)); err != nil {
+				return err
+			}
+			if messages, err = readTimelineMessages(&delivery, rows); err != nil {
+				return err
+			}
+		}
 		for _, row := range rows {
 			entry, response, err := hydrateTimelineEntry(r, q, row)
 			if err != nil {
 				return err
 			}
-			if q.IncludeWaiting && entry.Kind == "input" && row.source == "incoming" {
-				if entry.Message, err = readTimelineMessage(&delivery, *entry.RequestID); err != nil {
-					return err
-				}
+			if entry.Kind == "input" && row.source == "incoming" {
+				entry.Message = messages[*entry.RequestID]
 			}
 			page.Entries = append(page.Entries, entry)
 			if response != nil {
@@ -218,18 +221,58 @@ func readTimelineInput(r records, id core.RequestID, source string, now uint64) 
 	return &sender, body, err
 }
 
-func readTimelineMessage(d *deliveryProjector, id core.RequestID) (*ResponseTimelineMessage, error) {
-	attempt, err := d.r.Requests().FindByID(id)
-	if err != nil || attempt == nil || d.now >= attempt.RetentionExpiresAtMs {
+// readTimelineMessages reads a page's messages together, in two reads for
+// the page and then only what each of them has.
+func readTimelineMessages(d *deliveryProjector, keys []responseTimelineKey) (map[core.RequestID]*ResponseTimelineMessage, error) {
+	var ids []core.RequestID
+	for _, key := range keys {
+		if key.Kind == "input" && key.source == "incoming" && key.RequestID != nil {
+			ids = append(ids, *key.RequestID)
+		}
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	message := ResponseTimelineMessage{SentAtMs: attempt.PreparedAtMs}
-	if message.State, err = d.project(*attempt); err != nil {
+	attempts, err := scanRows(d.r, "SELECT "+attemptColumns+` FROM request_attempts
+		WHERE request_id IN (SELECT value FROM json_each(?1)) AND retention_expires_at_ms>?2`,
+		func(row scanner) (*core.RequestAttempt, error) { return readAttempt(row) }, string(encoded), d.now)
+	if err != nil {
 		return nil, err
 	}
-	err = d.r.one("SELECT "+keepReplyStateSQL("?2", "(?2-?3)")+" FROM request_attempts a"+historyResponseJoinSQL+
-		" WHERE a.request_id=?1", id, d.now, core.ResponseAcceptanceWindowMs).Scan(&message.KeepReply)
-	return &message, err
+	messages := make(map[core.RequestID]*ResponseTimelineMessage, len(attempts))
+	for _, attempt := range attempts {
+		messages[attempt.RequestID] = &ResponseTimelineMessage{SentAtMs: attempt.PreparedAtMs}
+	}
+	d.page = make(map[core.RequestID]deliveryRows, len(attempts))
+	if _, err := scanRows(d.r, `SELECT a.request_id,a.wake_state,a.receipt_deadline_ms,
+			EXISTS(SELECT 1 FROM request_passthrough p WHERE p.request_id=a.request_id),
+			EXISTS(SELECT 1 FROM request_turns t WHERE t.request_id=a.request_id),
+			EXISTS(SELECT 1 FROM orchestration_talk_holds h WHERE h.request_id=a.request_id),
+			EXISTS(SELECT 1 FROM focus_items i WHERE i.identity_id=a.recipient_identity_id AND i.request_id=a.request_id AND i.source='incoming'),
+			`+keepReplyStateSQL("?2", "(?2-?3)")+" FROM request_attempts a"+historyResponseJoinSQL+`
+		WHERE a.request_id IN (SELECT value FROM json_each(?1)) AND a.retention_expires_at_ms>?2`,
+		func(row scanner) (struct{}, error) {
+			var id core.RequestID
+			var rows deliveryRows
+			var keep string
+			if err := row.Scan(&id, &rows.wake.state, &rows.wake.deadline, &rows.passthrough, &rows.turn, &rows.talkHeld, &rows.held, &keep); err != nil {
+				return struct{}{}, err
+			}
+			if !rows.wake.state.Valid() || messages[id] == nil {
+				return struct{}{}, requestState()
+			}
+			d.page[id], messages[id].KeepReply = rows, keep
+			return struct{}{}, nil
+		}, string(encoded), d.now, core.ResponseAcceptanceWindowMs); err != nil {
+		return nil, err
+	}
+	for _, attempt := range attempts {
+		if messages[attempt.RequestID].State, err = d.project(*attempt); err != nil {
+			return nil, err
+		}
+	}
+	return messages, nil
 }
 
 func readTimelineReply(r records, id core.RequestID, now uint64) (*ResponseTimelineBody, error) {

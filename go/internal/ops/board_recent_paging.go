@@ -24,8 +24,9 @@ type answerRead struct {
 	before  *recentCursor
 	held    *recentPage
 	rebuild bool
-	// messages asks for the messages that wait, too.
-	messages bool
+	// messages asks for the messages that wait, too; far reads back to the
+	// oldest held one of them.
+	messages, far bool
 }
 
 func cursorsEqual(a, b *recentCursor) bool {
@@ -246,7 +247,7 @@ func (r answerRead) acquireTimeline(call apiCall) *recentPage {
 						break
 					}
 				}
-				if from > 0 && turn < 19 && page.nextBefore != nil && slices.ContainsFunc(held.entries[:from], timelineEntry.waits) {
+				if r.far && from > 0 && turn < 19 && page.nextBefore != nil && slices.ContainsFunc(held.entries[:from], timelineEntry.waits) {
 					// What waited further up can have gone on since.
 					if page = older(read, page, cursors); page == nil {
 						return nil

@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -235,5 +236,65 @@ func TestWaitingMessageMigration(t *testing.T) {
 	}
 	if err := migrateThrough(t.Context(), conn, 119); err != nil || read() != want {
 		t.Fatalf("a second start changed it: %v %s", err, read())
+	}
+}
+
+// A page reads its messages together; each one reads as it does alone.
+func TestPageTellsOfEachMessageWhatItTellsAlone(t *testing.T) {
+	w := newTurnWorld(t)
+	w.send("answered", "one", false)
+	w.final("the answer")
+	w.send("silent", "two", false)
+	w.prompt("typed by hand")
+	for _, id := range []core.RequestID{"held", "talk", "waits", "unsent", "typed", "uncertain"} {
+		w.enqueue(id, "message "+string(id))
+	}
+	w.wake("unsent", core.WakeUnavailable)
+	w.wake("typed", core.WakeSent)
+	w.wake("uncertain", core.WakeUncertain)
+	editResumeFixture(t, w.store, "INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms) VALUES(?,'held','fyi','incoming',10100)", bindingOwnerID)
+	editResumeFixture(t, w.store, "INSERT INTO orchestration_talk_holds(request_id,from_id,to_id,held_ms) VALUES('talk',?,?,10100)",
+		*passthroughFixtureInput().Originator.IdentityID, bindingOwnerID)
+	states := map[string]bool{}
+	for _, later := range []int64{0, 5 * 60_000, 2 * core.RetentionDayMs} {
+		now := uint64(w.clock.ms + later)
+		page, err := w.store.ReadResponseTimeline(t.Context(), ResponseTimelineQuery{IdentityID: bindingOwnerID, Limit: 50, NowMs: now, IncludeWaiting: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := 0
+		if err := w.store.transact(t.Context(), true, func(r records) error {
+			for _, entry := range page.Entries {
+				if entry.Kind != "input" {
+					continue
+				}
+				seen++
+				attempt, err := r.Requests().FindByID(*entry.RequestID)
+				if err != nil {
+					return err
+				}
+				alone := deliveryProjector{r: r, now: now}
+				if alone.calendar, err = readDigestCalendar(r.one(digestCalendarSelection)); err != nil {
+					return err
+				}
+				want, err := alone.project(*attempt)
+				if err != nil {
+					return err
+				}
+				if !reflect.DeepEqual(entry.Message.State, want) || entry.Message.SentAtMs != attempt.PreparedAtMs {
+					t.Errorf("%s after %d ms: %+v, alone %+v", *entry.RequestID, later, entry.Message.State, want)
+				}
+				states[string(want.Reason)] = true
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if seen != 8 {
+			t.Fatalf("%d messages", seen)
+		}
+	}
+	if len(states) < 6 {
+		t.Fatalf("the messages have too few states to compare: %v", states)
 	}
 }

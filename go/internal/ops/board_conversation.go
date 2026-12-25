@@ -240,6 +240,7 @@ type convSession struct {
 	paneOutput     paneObservation
 	paneFresh      bool
 	silent         silentRead
+	far            farRead
 	olderDemand    bool
 	// filling: the filter left room in the pane, so older messages are read.
 	filling bool
@@ -894,6 +895,10 @@ func (a *boardApp) pressSendNow() {
 	me := *a.view.me
 	a.conversation.sendNowHit = nil
 	a.conversation.sendNowPending = true
+	var session *convSession
+	if active := a.conversation.active; active != nil {
+		session = a.conversation.sessions[*active]
+	}
 	a.submit("Sending now…", func(core *Core) func(*boardApp) {
 		var details []any
 		message, left := "", len(hit.requests)
@@ -922,6 +927,9 @@ func (a *boardApp) pressSendNow() {
 				a.observeSent(hit.requests[index], detail)
 			}
 			a.rowDetails.sentStale = true
+			if session != nil {
+				session.far.atMS = 0 // what was sent can stand far up
+			}
 			a.say(message)
 		}
 	})

@@ -598,6 +598,7 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 	}
 	now, working := nowMS(), &workingView{}
 	a.readSilentSends(now, session, id)
+	a.readFarSends(now, session)
 	if session != nil && session.working != nil && session.working.available {
 		working = session.working
 	}
@@ -678,6 +679,33 @@ const (
 
 // silentRead is the last read that readSilentSends asked for.
 type silentRead struct{ since, step uint64 }
+
+// A message can wait for days, above pages of later ones. A change in Core
+// reads the newest page only; what became of a message further up is read at
+// most once in this time.
+const farReadMS = 10 * 1000
+
+// farRead is when a read last went back that far, and whether one since did
+// not.
+type farRead struct {
+	atMS uint64
+	owed bool
+}
+
+// readFarSends asks for the read that is owed, when its time has come.
+func (a *boardApp) readFarSends(now uint64, s *convSession) {
+	if s == nil || !s.far.owed || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+		return
+	}
+	entries := s.paneOutput.page.timeline.entries
+	if !slices.ContainsFunc(entries[:max(0, len(entries)-recentMaxItems)], timelineEntry.waits) {
+		return
+	}
+	due := s.far.atMS + farReadMS
+	if a.clock.changesAt(due); now >= due {
+		s.far.owed, a.rowDetails.sentStale = false, true
+	}
+}
 
 // readSilentSends asks for the delivery states again while an idle agent stays
 // silent: they change with the time alone, and no change in Core tells of it.
