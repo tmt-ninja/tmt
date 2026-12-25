@@ -358,7 +358,7 @@ IDs are never reused. A removed case leaves a gap.
   `structured-page.spec.ts`, and "a link grows only from inside" in `block-marks.test.ts`.
 - **Origin:** #9262
 
-### QA-087 Type on right after a format key
+### QA-087 Type fast, on a slow connection and a busy computer
 
 - **Kind:** functional
 - **Severity:** medium
@@ -368,14 +368,18 @@ IDs are never reused. A removed case leaves a gap.
   2. Select another word, press the key for bold, press End and type a few words at once.
   3. Do the same with a link added by Cmd/Ctrl+K, and with an input method.
   4. Watch the paragraph all the time. Reload at the end.
+  5. While the computer is busy, click at the start of a paragraph below a heading. Press End and
+     right after it Backspace twice. Do the same with End, Left, Backspace.
 - **Expected:** Bold words and links stay as they are the whole time. The new letters do not change
-  their look when they are saved. The reload shows the same.
-- **Reproduce:** On a version without the fix, all marks of the paragraph go for about a third of a
+  their look when they are saved. The reload shows the same. In step 5 the letters at the caret go,
+  and the heading stays as it is.
+- **Reproduce:** On a version without the fix, step 5 takes away no letter and joins the paragraph
+  with the heading. All marks of the paragraph go for about a third of a
   second when the answer to the format key comes, and then come back.
 - **Verify:** 3 rounds out of 3.
-- **Automated by:** "bold and links stay in sight while letters are typed ahead of their save" in
-  `structured-page.spec.ts`.
-- **Origin:** #9291
+- **Automated by:** "bold and links stay in sight while letters are typed ahead of their save" and
+  "that waited in line act where the caret is" in `structured-page.spec.ts`.
+- **Origin:** #9291, #9293
 
 ### QA-076 Read a page's status while an agent changes it
 

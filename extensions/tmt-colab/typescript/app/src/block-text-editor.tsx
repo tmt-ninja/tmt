@@ -11,6 +11,7 @@ import {
   RootNode,
   $createParagraphNode,
   $createRangeSelection,
+  $createRangeSelectionFromDom,
   $createTextNode,
   $getRoot,
   $getSelection,
@@ -23,6 +24,7 @@ import {
   COMPOSITION_START_COMMAND,
   defineExtension,
   HISTORY_MERGE_TAG,
+  KEY_DOWN_COMMAND,
   mergeRegister,
   PASTE_COMMAND,
   SKIP_DOM_SELECTION_TAG,
@@ -217,6 +219,30 @@ const $leaveLink = () => {
         .replace(LINK_STYLE, '')
         .replace(/^; |; $|(?<=; ); /, ''),
     );
+  return false;
+};
+
+/** Gives Lexical the page's selection before it handles a key. It learns of a moved caret from
+ * `selectionchange`, which comes after the keys that waited in line with the one that moved it: it
+ * would act at the old place, and put the caret back there (#9293). */
+const $takeSelection = (editor: LexicalEditor) => {
+  const root = editor.getRootElement();
+  const drawn = root?.ownerDocument.getSelection();
+  if (!root || !drawn || !root.contains(drawn.anchorNode) || !root.contains(drawn.focusNode))
+    return false;
+  const taken = $createRangeSelectionFromDom(drawn, editor);
+  const known = $getSelection();
+  if (
+    !taken ||
+    ($isRangeSelection(known) && known.anchor.is(taken.anchor) && known.focus.is(taken.focus))
+  )
+    return false;
+  const node = taken.anchor.getNode();
+  if ($isTextNode(node)) {
+    taken.format = node.getFormat();
+    taken.setStyle(node.getStyle());
+  }
+  $setSelection(taken);
   return false;
 };
 
@@ -469,6 +495,11 @@ function Editor({
   useLayoutEffect(
     () =>
       mergeRegister(
+        editor.registerCommand(
+          KEY_DOWN_COMMAND,
+          (_, at) => $takeSelection(at),
+          COMMAND_PRIORITY_CRITICAL,
+        ),
         editor.registerCommand(BEFORE_INPUT_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
         editor.registerCommand(COMPOSITION_START_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
         editor.registerCommand(PASTE_COMMAND, $leaveLink, COMMAND_PRIORITY_CRITICAL),
