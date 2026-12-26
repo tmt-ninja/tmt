@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 )
 
 // serve is `codex app-server` with one client on its pipes: the same turns
@@ -115,7 +115,7 @@ func (a *agent) serve(args []string) error {
 			if strings.Contains(text, "please run") {
 				// Codex gives each command a process group of its own.
 				command := exec.Command("/bin/sleep", "300")
-				sys.OwnProcessGroup(command)
+				process.OwnProcessGroup(command)
 				if err := command.Start(); err != nil {
 					return err
 				}
