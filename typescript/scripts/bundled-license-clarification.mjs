@@ -55,7 +55,7 @@ export const licensePins = Object.freeze([
     sha256: '50c0de64f5cd5e39859b43f7eca7f5843fb3c3d5ac7e34a453e27419ad51e08c',
   }),
   // fuzzy 0.1.3 ships LICENSE-MIT, but its package.json names it in the older `licenses` list only.
-  // This is that shipped file, byte for byte. Requested on #9466 (pull request #9511).
+  // This is that shipped file, byte for byte. Approved by tmt-infra-lead on #9511 (issuecomment-8090373688).
   Object.freeze({
     name: 'fuzzy',
     version: '0.1.3',
@@ -68,7 +68,7 @@ export const licensePins = Object.freeze([
     sha256: 'a4aca837172fb1f6188c426e38835202e96bc853e25b7029cc5c933964f8401e',
   }),
   // @excalidraw/excalidraw 0.18.1 declares MIT but ships no LICENSE. This is the repository's own
-  // LICENSE at the tag v0.18.1. Requested on #9466 (pull request #9511).
+  // LICENSE at the tag v0.18.1. Approved by tmt-infra-lead on #9511 (issuecomment-8090373688).
   Object.freeze({
     name: '@excalidraw/excalidraw',
     version: '0.18.1',

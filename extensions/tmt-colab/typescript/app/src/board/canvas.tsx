@@ -22,7 +22,13 @@ import {
 } from './bars.js';
 import { drawable, takeDrawing } from './draw-on.js';
 import { closedKey, isWriting, physicalKey } from './keys.js';
-import { pictureBlob, pictureSize, pictureUrl, smallPicture } from './pictures.js';
+import {
+  pictureBlob,
+  pictureSize,
+  pictureUrl,
+  smallPicture,
+  withoutAddresses,
+} from './pictures.js';
 import { type Item } from './record.js';
 import { afterBoth, drawBoard, editScene, followScene, lineStyle, toneNotes } from './scene.js';
 import {
@@ -725,7 +731,8 @@ export function BoardCanvas({
       }
     }
     if (closedKey(event)) {
-      event.preventDefault();
+      // The browser's own search stays.
+      if (event.code !== 'KeyF') event.preventDefault();
       event.stopPropagation();
       return;
     }
@@ -774,6 +781,21 @@ export function BoardCanvas({
     send({ key: redo ? 'Z' : 'z', code: 'KeyZ', shiftKey: redo, ctrlKey: !mac, metaKey: mac });
     focus();
   };
+  const paste = (clipboardData: DataTransfer) =>
+    surface.current
+      ?.querySelector('.excalidraw-container')
+      ?.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+      );
+  const pasted = useRef('');
+  /** The last pasted text once more, as the component takes it after Shift+Ctrl+V. */
+  const pastePlain = () => {
+    const text = new DataTransfer();
+    text.setData('text/plain', pasted.current);
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    send({ key: 'v', code: 'KeyV', shiftKey: true, ctrlKey: !mac, metaKey: mac });
+    paste(text);
+  };
   // The component's own way for a dropped or pasted picture is no step for Undo.
   const pointer = useRef<readonly [number, number]>(undefined);
   const bring = (file: File) =>
@@ -804,7 +826,16 @@ export function BoardCanvas({
         take(event, event.dataTransfer.files);
       }}
       onPasteCapture={(event) => {
-        if (!isWriting(event.target)) take(event, event.clipboardData.files);
+        if (isWriting(event.target)) return;
+        take(event, event.clipboardData.files);
+        if (event.isPropagationStopped()) return;
+        pasted.current = event.clipboardData.getData('text/plain');
+        const own = withoutAddresses(event.clipboardData);
+        if (!own) return;
+        event.preventDefault();
+        event.stopPropagation();
+        paste(own);
+        onRefused('Copy the picture itself and paste it.');
       }}
     >
       <div className="board-surface">
@@ -817,6 +848,12 @@ export function BoardCanvas({
           validateEmbeddable={false}
           handleKeyboardGlobally={false}
           autoFocus
+          onPaste={(data) => {
+            // It offers charts for a table, whose bars a kept item has no name for. A table is words.
+            if (!data.spreadsheet) return true;
+            pastePlain();
+            return false;
+          }}
           onLinkOpen={(_, event) => event.preventDefault()}
           UIOptions={{
             canvasActions: {

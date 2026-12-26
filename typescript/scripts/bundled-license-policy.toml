@@ -1,2 +1,8 @@
 # License preference order for the bundled browser inventories.
-accepted = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause", "CDLA-Permissive-2.0", "Zlib", "0BSD", "CC0-1.0"]
+accepted = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause", "CDLA-Permissive-2.0", "Zlib", "0BSD"]
+
+# One license for one exact package, each approved where its comment says. The next package with the
+# same license is looked at anew.
+[exceptions]
+# CC0 grants no patent rights. Approved by tmt-infra-lead on #9511 (issuecomment-8090373688).
+"fractional-indexing@3.2.0" = "CC0-1.0"

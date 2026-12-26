@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vite-plus/test';
 import {
   acceptedLicenses,
   assertBundledLicenses,
+  licenseExceptions,
   verifyBundledLicenses,
 } from '../../scripts/bundled-license-policy.mjs';
 import {
@@ -151,7 +152,6 @@ describe('redistributed npm license policy', () => {
       'CDLA-Permissive-2.0',
       'Zlib',
       '0BSD',
-      'CC0-1.0',
     ]);
     const { root } = fixture();
     writeFileSync(
@@ -181,6 +181,33 @@ describe('redistributed npm license policy', () => {
     expect(() => assertBundledLicenses([{ ...entry, identifier }], accepted)).toThrow(
       /Disallowed SPDX license.*@example\/bundled@1.2.3/
     );
+  });
+
+  it('lets one exact package have one more license, and no other', () => {
+    const exceptions = licenseExceptions(source);
+    expect([...exceptions]).toEqual([['fractional-indexing@3.2.0', 'CC0-1.0']]);
+    const one = {
+      ...entry,
+      name: 'fractional-indexing',
+      version: '3.2.0',
+      identifier: 'CC0-1.0',
+    };
+    const check = (changed: object) =>
+      assertBundledLicenses([{ ...one, ...changed }], accepted, exceptions);
+    expect(check({})).toBe(1);
+    expect(() => assertBundledLicenses([one], accepted)).toThrow('Disallowed SPDX license');
+    for (const changed of [
+      { version: '3.2.1' },
+      { name: '@example/other' },
+      { identifier: 'GPL-3.0-only' },
+      { identifier: 'CC0-1.0 AND GPL-3.0-only' },
+    ])
+      expect(() => check(changed)).toThrow('Disallowed SPDX license');
+    expect(() => check({ text: '' })).toThrow('Missing license notice text');
+    const { root } = fixture();
+    const policy = join(root, 'typescript/scripts/bundled-license-policy.toml');
+    writeFileSync(policy, 'accepted = ["MIT"]\n[exceptions]\n"some-package" = "CC0-1.0"\n');
+    expect(() => licenseExceptions(root)).toThrow('names an exact package');
   });
 
   it('evaluates WITH and plus as whole terms, without inheriting base-license approval', () => {

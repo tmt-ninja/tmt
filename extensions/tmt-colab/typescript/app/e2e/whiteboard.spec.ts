@@ -277,6 +277,62 @@ test('its keys pick the tools, also with Zhuyin, and stay out of Chat', async ({
   await expect(board(page)).toHaveCount(0);
 });
 
+test('it asks no host for a picture that was copied by its address, and opens nothing of its own', async ({
+  page,
+}) => {
+  await openPage(page, [1440, 900]);
+  await openChat(page);
+  await openBoard(page);
+  await button(page, 'Select').click();
+  const pastes = (kinds: Record<string, string>) =>
+    page.evaluate((kinds) => {
+      const clipboardData = new DataTransfer();
+      for (const [type, text] of Object.entries(kinds)) clipboardData.setData(type, text);
+      document
+        .querySelector('.board-surface .excalidraw')!
+        .dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+        );
+    }, kinds);
+  await page.locator('.board-surface').hover();
+  await pastes({
+    'text/html': '<p>Before</p><img src="https://pictures.example/a.png"><p>After</p>',
+    'text/plain': 'Before After',
+  });
+  await expect(page.getByText(/^The picture is not on the board/)).toBeVisible();
+  await expect.poll(async () => JSON.stringify(await items(page))).toContain('After');
+  expect(await kinds(page)).not.toContain('picture');
+
+  // What the component would open over the page: its search, menus, pickers, palette and charts.
+  const opened = page.locator(
+    '.excalidraw-modal-container > *, .excalidraw [role=dialog], .excalidraw .sidebar, .excalidraw .popover, .excalidraw .context-menu, [data-radix-popper-content-wrapper]',
+  );
+  await page.keyboard.press('ControlOrMeta+a');
+  for (const key of [
+    'ControlOrMeta+f',
+    's',
+    'g',
+    'Shift+f',
+    'ControlOrMeta+k',
+    'ControlOrMeta+/',
+    'ControlOrMeta+Shift+e',
+    'Alt+/',
+  ]) {
+    await page.keyboard.press(key);
+    await expect(opened.filter({ visible: true }), key).toHaveCount(0);
+  }
+  await page.locator('.board-surface').click({ button: 'right' });
+  await expect(opened.filter({ visible: true })).toHaveCount(0);
+  await pastes({ 'text/plain': 'Month\tSold\nMay\t3\nJune\t5' });
+  // A table comes as words.
+  await expect.poll(async () => JSON.stringify(await items(page))).toContain('June');
+  await expect(opened.filter({ visible: true })).toHaveCount(0);
+  // The keys still reach the board.
+  await page.keyboard.press('2');
+  await expect(page.locator('.board-canvas')).toHaveAttribute('data-tool', 'rectangle');
+  expect(asked.filter((url) => !url.startsWith(new URL(page.url()).origin))).toEqual([]);
+});
+
 test('on a phone the board and Chat change places and nothing is lost', async ({ page }) => {
   await openPage(page, [390, 844]);
   await openChat(page);

@@ -56,3 +56,17 @@ export async function smallPicture(file: Blob): Promise<Blob> {
   }
   return small;
 }
+
+/** What was copied off a page without the addresses of its pictures, or nothing when it has none. The
+ * component would ask their hosts for them, and the board asks nobody. */
+export function withoutAddresses(copied: DataTransfer): DataTransfer | undefined {
+  const page = new DOMParser().parseFromString(copied.getData('text/html'), 'text/html');
+  const pictures = page.querySelectorAll('img');
+  if (!pictures.length) return undefined;
+  for (const picture of pictures) picture.remove();
+  const own = new DataTransfer();
+  for (const type of copied.types)
+    if (type !== 'Files')
+      own.setData(type, type === 'text/html' ? page.body.innerHTML : copied.getData(type));
+  return own;
+}

@@ -26,6 +26,9 @@ it('keeps the keys silent that lead out of the board', () => {
   expect(press('KeyL', { metaKey: true, shiftKey: true })).toBe(true);
   expect(press('KeyH', { shiftKey: true })).toBe(true);
   expect(press('KeyH')).toBe(false);
+  expect(press('KeyF', { shiftKey: true })).toBe(true);
+  expect(press('KeyF')).toBe(false);
+  expect(press('KeyF', { metaKey: true })).toBe(true);
   expect(press('KeyG')).toBe(true);
   expect(press('KeyG', { metaKey: true })).toBe(false);
 });
