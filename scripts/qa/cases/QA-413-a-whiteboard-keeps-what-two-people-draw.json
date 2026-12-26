@@ -1,0 +1,27 @@
+{
+  "id": "QA-413",
+  "title": "A whiteboard keeps what two people draw, also when the connection or the serve goes away",
+  "area": "colab",
+  "severity": "high",
+  "origin": [9466],
+  "start": ["A page of blocks that two people have open, each with the whiteboard of its Chat."],
+  "steps": [
+    "Each draws something. One of them reloads the page.",
+    "Kill the serve. Each draws a box. Start the serve again.",
+    "Cut the connection of one of them. They draw a box, delete it and take that back. Connect again.",
+    "One puts a picture on the board, and the serve is killed and started once more.",
+    "Archive the page, and draw."
+  ],
+  "expect": [
+    "Both boards show the same things, one over the other alike. A new tab shows them too.",
+    "While something is not stored, the board says so, and it stops once it is.",
+    "The other person sees the picture, also after the serve came back.",
+    "On the archived page the board stays as it was and says why it takes nothing."
+  ],
+  "symptom": [
+    "A drawing is gone after a reload or a break, or two people see different boards."
+  ],
+  "control": "One person draws, reloads, and sees it.",
+  "needs": { "platform": ["macos", "linux"], "tools": ["node", "chromium"], "provider": "none" },
+  "automated_by": "extensions/tmt-colab/typescript/app/acceptance/whiteboard-store.spec.ts"
+}
