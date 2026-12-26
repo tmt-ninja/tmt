@@ -212,7 +212,8 @@ registry, release catalog, process runner, archive parser or memory/MCP layer.
 ## Remote extension
 
 `go/cmd/tmt-remote` serves the door and owns `<dataRoot>/remote/`.
-It defaults to loopback. Opt-in `network-https` grants no Core operations and refuses mounted Colab.
+It defaults to loopback. `line` holds its one outgoing connection, to a hosted
+sharing service, and imports nothing of this repository. Opt-in `network-https` grants no Core operations and refuses mounted Colab.
 `extensions/tmt-remote` owns the browser SDK, served assets and protocol fixtures.
 [Channel contract](contracts/remote-channel-v1.md) and [architecture](.agents/skills/tmt-remote/references/architecture.md).
 

@@ -73,7 +73,7 @@ ordinary status and stop, in `control::request_operation`. The optional
 without that restart advice, using the same control request/framing owner. Its exact four-key
 live reply adds `Pairing::machine_id`, already captured by serve; it never opens Store or an offer.
 The existing canonical UUIDv4 validator and origin/prefix rules validate that projection. Ordinary
-live status keeps exactly three keys, and both projections keep the same two-key stopped result.
+live status keeps its three keys and may add `origins` and `sharing`; both projections keep the same two-key stopped result.
 `status --objects --json` is a separate optional four-key running projection of Local channel
 state, from a read-only view of the same service slots. It never triggers setup; stopped output
 is unchanged. Door readiness is independent of channel readiness.
