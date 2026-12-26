@@ -304,6 +304,20 @@ export function keepBoard(
 const DRAWING = new Set<string>(
   'order angle hand groups line fromAt toAt thick size wrap'.split(' '),
 );
+const DRAWN = new Set([
+  ...DRAWING,
+  ...'id kind at text shape color from to file name in'.split(' '),
+]);
+/** The items of a drawing with what `before` has and this version does not know. A later version, or
+ * an agent, wrote it, and it is not ours to take away. */
+export const withUnknown = (
+  items: readonly BoardItem[],
+  before: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+): BoardItem[] =>
+  items.map((item) => {
+    const old = Object.entries(before.get(item.id) ?? {}).filter(([name]) => !DRAWN.has(name));
+    return old.length ? { ...Object.fromEntries(old), ...item } : item;
+  });
 /** The structure that an agent gets: the kept items, and what the pen's marks are about. */
 export function readBoard(
   drawn: readonly Drawn[],

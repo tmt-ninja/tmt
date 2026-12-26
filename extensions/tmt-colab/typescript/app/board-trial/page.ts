@@ -29,7 +29,7 @@ export function trialPage(world: AcceptanceWorld, address: string): string {
   const ops = [
     block(
       'callout',
-      'This is a trial with made-up content. A board stays in this browser only, and it is gone when the trial ends. The agent "designer" is a stand-in: it says what it received and cannot draw.',
+      'This is a trial with made-up content. The boards are gone when the trial ends. The agent "designer" is a stand-in: it says what it received and cannot draw.',
       { tone: 'working', heading: 'A trial of the whiteboard' },
     ),
     block('heading', 'Log in on a phone', { level: 2 }),

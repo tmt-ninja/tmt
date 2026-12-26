@@ -254,6 +254,17 @@
   justify-self: end;
 }
 
+.board-waits {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  left: 50%;
+  margin: 0;
+  translate: -50% 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: 12px;
+  pointer-events: none;
+}
 .board-switch {
   display: none;
 }

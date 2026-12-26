@@ -267,3 +267,44 @@ export function editScene(
   );
   return tie([...loose, ...[...anew.values()].flat()]);
 }
+
+/** The drawing after somebody else changed it: the items that differ are drawn anew and the others
+ * stay the very same elements, also the one that a person is drawing now. */
+export function followScene(
+  elements: readonly ExcalidrawElement[],
+  before: ReadonlyMap<string, BoardItem>,
+  after: ReadonlyMap<string, BoardItem>,
+  busy: ReadonlySet<string> = new Set(),
+): ExcalidrawElement[] {
+  const live = elements.filter((one) => !one.isDeleted);
+  const here = new Set(live.map(({ id }) => id));
+  const differs = [...after.values()].filter(
+    (item) =>
+      !busy.has(item.id) &&
+      (!here.has(item.id) || JSON.stringify(before.get(item.id)) !== JSON.stringify(item)),
+  );
+  const named = new Set(differs.map(({ id }) => id));
+  const gone = new Set([...before.keys()].filter((id) => !after.has(id)));
+  const anew = [...after.values()].filter(
+    (item) =>
+      named.has(item.id) ||
+      // An arrow that is joined at both ends has no place of its own.
+      (joins(item) && !item.at && (named.has(item.from ?? '') || named.has(item.to ?? ''))),
+  );
+  const drawn = new Set(anew.map(({ id }) => id));
+  const owner = (one: ExcalidrawElement) => (one.type === 'text' && one.containerId) || one.id;
+  const all = [
+    ...live.filter((one) => !drawn.has(owner(one)) && !gone.has(owner(one))),
+    ...anew.flatMap((item) => drawItem(item, after, new Set())),
+  ];
+  // From below to above, each thing with its own words over it.
+  const order = new Map(all.map((one) => [one.id, one.index as string | null]));
+  const place = (one: ExcalidrawElement) => order.get(owner(one)) ?? '~';
+  return tie(
+    all.toSorted((a, b) => {
+      const [first, second] = [place(a), place(b)];
+      if (first !== second) return first < second ? -1 : 1;
+      return owner(a) === owner(b) ? Number(owner(a) !== a.id) - Number(owner(b) !== b.id) : 0;
+    }),
+  );
+}

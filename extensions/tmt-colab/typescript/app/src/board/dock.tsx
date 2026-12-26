@@ -5,10 +5,9 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { getTheme, subscribeTheme } from '../theme.js';
 import {
   closeBoard,
-  flush,
   give,
-  keepBoard,
-  loadBoard,
+  keepView,
+  loadView,
   PASSAGE,
   phone,
   putAside,
@@ -17,19 +16,42 @@ import {
   useOpenBoard,
   type FromAgent,
 } from './boards.js';
-import { BoardCanvas, type BoardHandle, type KeptBoard } from './canvas.js';
-import type { Area, BoardItem } from './structure.js';
+import { BoardCanvas, type BoardHandle, type BoardView } from './canvas.js';
+import type { Item, Items } from './record.js';
+import { addLate, closeSession, openSession, type Session } from './session.js';
+import { withUnknown, type Area, type BoardItem } from './structure.js';
+import type { BoardWatcher } from './sync.js';
 
 /** What an agent adds is blue unless it says otherwise, so that a person sees whose it is. */
 const inBlue = (item: BoardItem): BoardItem =>
   item.color || item.kind === 'note' || item.kind === 'picture' ? item : { ...item, color: 'blue' };
+
+/** Why the board does not take a change, for the person who drew it. */
+const WHY: Record<string, string> = {
+  COLAB_THREAD_RESOLVED: 'This comment is resolved. Reopen it to draw on its board.',
+  COLAB_PAGE_ARCHIVED: 'This page is archived, so its boards can only be seen.',
+  COLAB_THREAD_GONE: 'This comment is not there any more.',
+  COLAB_UNAVAILABLE: 'The board cannot be opened now. Close it and try again.',
+};
+interface Loaded {
+  readonly key: string;
+  readonly session: Session;
+  readonly items: readonly BoardItem[];
+  readonly view: BoardView | undefined;
+}
 
 export function BoardDock() {
   const open = useOpenBoard();
   const dark = useSyncExternalStore(subscribeTheme, getTheme) === 'dark';
   const [hand, setHand] = useState(false);
   const [wide, setWide] = useState(false);
-  const [loaded, setLoaded] = useState<{ key: string; board: KeptBoard | undefined }>();
+  const [loaded, setLoaded] = useState<Loaded>();
+  /** The connection is away: the board is not here yet, or what was drawn is not stored yet. */
+  const [slow, setSlow] = useState(false);
+  const [closed, setClosed] = useState(false);
+  const handle = useRef<BoardHandle>(undefined);
+  /** The board as this tab and the serve agreed on it last. */
+  const shown = useRef<Items>(new Map());
   const [ready, setReady] = useState<BoardHandle>();
   const [notice, setNotice] = useState<string>();
   const [agent, setAgent] = useState<{ by: string; count: number; takeBack(): void }>();
@@ -47,15 +69,57 @@ export function BoardDock() {
     setAreas(undefined);
     setAsking(false);
     setNotice(undefined);
-    if (!key) return setLoaded(undefined);
+    setLoaded(undefined);
+    setClosed(false);
+    setSlow(false);
+    if (!key) return;
     let current = true;
-    void loadBoard(key).then(
-      (board) => current && setLoaded({ key, board }),
-      () => current && setLoaded({ key, board: undefined }),
-    );
+    let session: Session | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = (waits: boolean) => {
+      clearTimeout(timer);
+      if (waits) timer = setTimeout(() => current && setSlow(true), 2000);
+      else if (current) setSlow(false);
+    };
+    const watcher: BoardWatcher = {
+      moved: (items) => {
+        // What comes before the drawing is there is drawn once it is.
+        if (!handle.current) return;
+        const before = shown.current;
+        shown.current = items;
+        handle.current.follow(before as never, items as never);
+      },
+      refused: (code, message) => {
+        if (!current) return;
+        setNotice(WHY[code] ?? message ?? 'The board could not take that.');
+        if (code in WHY) setClosed(true);
+      },
+      waiting: wait,
+    };
+    void (async () => {
+      wait(true);
+      const mine = await openSession(key, watcher);
+      if (!current) return closeSession(mine);
+      session = mine;
+      const { channel } = mine;
+      const [view] = await Promise.all([loadView(key), channel.ready()]);
+      if (!current) return;
+      wait(channel.waits);
+      shown.current = channel.items;
+      setLoaded({
+        key,
+        session: mine,
+        items: [...channel.items.values()] as unknown as BoardItem[],
+        view,
+      });
+    })();
     return () => {
       current = false;
-      flush();
+      clearTimeout(timer);
+      // The stroke or the words that nobody finished belong to the board, too.
+      handle.current?.flush();
+      handle.current = undefined;
+      if (session) closeSession(session);
     };
   }, [key]);
   const show = (board: BoardHandle, drawn: FromAgent) => {
@@ -74,7 +138,7 @@ export function BoardDock() {
   // Each request to open, also of a board that is open already, may bring a picture or a place.
   useEffect(() => {
     if (!open || !ready) return;
-    if (open.conversation.passage && !loaded?.board)
+    if (open.conversation.passage && !loaded?.items.length)
       ready.start({ id: PASSAGE, kind: 'words', text: open.conversation.passage });
     for (const drawn of takeFromAgent(open.conversation.key)) {
       try {
@@ -89,7 +153,14 @@ export function BoardDock() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, ready]);
   useEffect(() => {
+    handle.current = ready;
+    const now = loaded?.session.channel.items;
+    if (ready && now && now !== shown.current) {
+      ready.follow(shown.current as never, now as never);
+      shown.current = now;
+    }
     Object.assign(window, { tmtBoard: ready });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
   // It stands at the edge of the conversation, wherever the page's layout puts that. Without an open
   // conversation it takes the window's end.
@@ -227,19 +298,43 @@ export function BoardDock() {
           </button>
         </header>
         <div className="board-body">
-          {loaded?.key === key && (
+          {loaded && loaded.key === key && (
             <BoardCanvas
               key={key}
-              kept={loaded!.board}
+              items={loaded.items}
+              view={loaded.view}
+              pictures={{
+                add: (file) => loaded.session.channel.addFile(file),
+                read: (id) => loaded.session.channel.file(id),
+                storing: (stored) => {
+                  const { pictures } = loaded.session;
+                  pictures.add(stored);
+                  void stored.finally(() => pictures.delete(stored));
+                },
+                late: (items) => addLate(loaded.session, items as unknown as Item[]),
+              }}
+              readonly={closed}
               dark={dark}
               hand={hand}
               onHand={() => setHand(!hand)}
-              onKeep={(board) => {
-                keepBoard(key!, board);
+              onDraw={(items) => {
+                const { channel } = loaded.session;
+                // The first mark makes the board; looking at an empty one does not.
+                if (!channel.items.size && items.every(({ id }) => id === PASSAGE)) return;
+                const next = withUnknown(items, channel.items) as unknown as Item[];
+                channel.draw(new Map(next.map((item) => [item.id, item])));
+                shown.current = channel.items;
               }}
+              onView={(view) => keepView(loaded.key, view)}
+              onRefused={(reason) => setNotice(`The picture is not on the board. ${reason}`)}
               onAreas={setCount}
               onReady={setReady}
             />
+          )}
+          {slow && (
+            <p role="status" className="board-waits">
+              {loaded ? 'Not stored yet: waiting for the connection' : 'Waiting for the connection'}
+            </p>
           )}
           {areas && (
             <div className="board-areas" role="group" aria-label="Areas">

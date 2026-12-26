@@ -150,39 +150,35 @@ test('a stroke lands under the pointer after each way of opening the board', asy
       await settled(page, 2);
     });
 
-    await test.step('A picture that is dropped', async () => {
-      const bytes = readFileSync(
-        path.join(import.meta.dirname, '../board-trial/home.png'),
-      ).toString('base64');
-      const at = (await surface(page).boundingBox())!;
-      await page.evaluate(
-        ({ bytes, clientX, clientY }) => {
-          const data = new DataTransfer();
-          const blob = Uint8Array.from(atob(bytes), (one) => one.charCodeAt(0));
-          data.items.add(new File([blob], 'home.png', { type: 'image/png' }));
-          const over = document.elementFromPoint(clientX, clientY)!;
-          for (const type of ['dragover', 'drop'])
-            over.dispatchEvent(
-              new DragEvent(type, {
-                bubbles: true,
-                cancelable: true,
-                dataTransfer: data,
-                clientX,
-                clientY,
-              }),
-            );
-        },
-        { bytes, clientX: at.x + 450, clientY: at.y + 400 },
-      );
-      await settled(page, 3);
-      const place = (await drawn(page)).at(-1)!.place;
-      under(
-        [place[0]! + place[2]! / 2, place[1]! + place[3]! / 2],
-        [450, 400],
-        'middle of the picture',
-      );
-      await page.keyboard.press('ControlOrMeta+z');
-    });
+    const bytes = readFileSync(path.join(import.meta.dirname, '../board-trial/home.png'));
+    for (const way of ['drop', 'paste'] as const)
+      await test.step(`A picture by ${way}, and back`, async () => {
+        const at = (await surface(page).boundingBox())!;
+        const [clientX, clientY] = [at.x + 450, at.y + 400];
+        await page.mouse.move(clientX, clientY);
+        await page.evaluate(
+          ({ bytes, way, clientX, clientY }) => {
+            const data = new DataTransfer();
+            const blob = Uint8Array.from(atob(bytes), (one) => one.charCodeAt(0));
+            data.items.add(new File([blob], 'home.png', { type: 'image/png' }));
+            const all = { bubbles: true, cancelable: true };
+            document
+              .elementFromPoint(clientX, clientY)!
+              .dispatchEvent(
+                way === 'drop'
+                  ? new DragEvent('drop', { ...all, dataTransfer: data, clientX, clientY })
+                  : new ClipboardEvent('paste', { ...all, clipboardData: data }),
+              );
+          },
+          { bytes: bytes.toString('base64'), way, clientX, clientY },
+        );
+        await settled(page, 3);
+        const [x, y, width, height] = (await drawn(page)).at(-1)!.place as number[];
+        under([x! + width! / 2, y! + height! / 2], [450, 400], 'middle of the picture');
+        // Also once the serve has it.
+        await page.keyboard.press('ControlOrMeta+z');
+        await settled(page, 2);
+      });
 
     await page.reload();
     await expect(mockup).toBeVisible();
