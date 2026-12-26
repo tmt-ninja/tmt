@@ -240,7 +240,7 @@ func (app application) observeRunnerTurn(ctx context.Context, root home.Root, pa
 		return errors.New("Codex and the member reported different conversations. Nothing was replaced.")
 	}
 	if binding.Session.ProviderSessionID == nil {
-		if runtime.ProbeSessionPresence(ctx, core.DriverCodex, conversation, os.LookupEnv) != runtime.SessionPresent {
+		if runtime.ProbeSessionPresence(ctx, core.DriverCodex, conversation, invoke.LookupEnv) != runtime.SessionPresent {
 			if event.Kind == headless.EventTurnStarted {
 				return nil
 			}

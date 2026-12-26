@@ -1211,9 +1211,11 @@ func (w restartWorker) launchedInShell(ctx context.Context, view restartView, bi
 // placeAtRisk says, before anything is stopped, that the member may come back in
 // another pane: its launcher is older than the store, so it cannot take the
 // restart over, and its pane has no free shell for it either. "" when it stays.
+// In the built-in terminal it stays, but the terminals that show it are as old
+// and may leave it.
 func (app application) placeAtRisk(ctx context.Context, view restartView) string {
 	binding := view.binding
-	if binding == nil || binding.Server.Host == "pty" || binding.Session.LaunchOwner == nil ||
+	if binding == nil || binding.Session.LaunchOwner == nil ||
 		!processAlive(ctx, binding.Session.Runtime) || !processAlive(ctx, binding.Session.LaunchOwner) {
 		return ""
 	}
@@ -1228,6 +1230,10 @@ func (app application) placeAtRisk(ctx context.Context, view restartView) string
 	// The token is cut to the second: a launcher that made the store is no older.
 	if err != nil || !parsed || !started.Add(time.Second).Before(at) {
 		return ""
+	}
+	if binding.Server.Host == "pty" {
+		return fmt.Sprintf("%s was started before the last update of %s, so a terminal that shows it now may go back to its shell while %s runs on. Show it there again with: %s attach -- %s",
+			view.identity.Name, flavor.Binary, view.identity.Name, flavor.Binary, core.CommandWord(string(view.identity.Name)))
 	}
 	if binding.Server.Host == "tmux" && app.tmux != nil {
 		if client, err := app.tmux(); err == nil && client.KeepsShell(ctx, *binding, *binding.Session.LaunchOwner) {
