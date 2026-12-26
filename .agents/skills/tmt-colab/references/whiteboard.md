@@ -36,6 +36,9 @@ with the drawing component, loads when somebody opens a board. Do not import
   drop and paste are no step for Undo, so `canvas.tsx` takes both.
 - The board asks no host for anything. What is pasted off a page loses the
   addresses of its pictures first (`withoutAddresses`), and a table comes as words.
+- A paste is fully in the view and beside what lies there (`place.ts`). It stays at
+  the pointer when that place is free, or lies in a box or a picture. The component
+  puts it down first, and `canvas.tsx` moves it before anything is stored.
 - Words that a person writes on a thing hide what somebody else changes on it
   meanwhile. When they are done, only what the person changed goes out.
 - A new font or package of the component needs its license: the build refuses a
@@ -60,5 +63,7 @@ with the drawing component, loads when somebody opens a board. Do not import
   killed serve, a lost connection, a picture and an archived page.
 - `e2e/whiteboard.spec.ts` draws with each tool and compares the items after the
   board was drawn again from them. A new tool or field joins it.
+- `e2e/whiteboard-paste.spec.ts` pastes at each edge, twice at one place and on a
+  full view, at 1440 and 390.
 - `test/board-serve.ts` only stores for the test page. Rules are tested on the Go
   side and with the shared vectors.
