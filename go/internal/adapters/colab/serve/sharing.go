@@ -63,10 +63,7 @@ func (s *Server) sharingCommand(ctx context.Context, body []byte) (any, error) {
 			return nil, colabstore.ErrInvalid
 		}
 		out, err := s.bringHome(ctx, req.Page, in.Workspace)
-		if err != nil && ctx.Err() != nil {
-			err = errUnfinished
-		}
-		return out, sharingRefusal(err)
+		return out, sharingRefusal(goesOn(ctx, err))
 	}
 	// Asked before: what ends meanwhile was at work then.
 	busy := req.Operation == "share.read" && s.sharing.held(req.Page)
@@ -132,19 +129,25 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 			}
 		}
 	}
-	if operation == "share.stop" && !in.KeepLocal && err != nil {
-		var child *invoke.Error
-		// On a busy computer a large page can take a decoder longer than it may.
-		slow := errors.As(err, &child) && child.Kind == invoke.FailureDeadline
-		if slow || ctx.Err() != nil {
-			err = errUnfinished
-		}
+	if operation == "share.stop" && !in.KeepLocal {
+		err = goesOn(ctx, err)
 	}
 	if err != nil {
 		return nil, sharingRefusal(err)
 	}
 	out["share"], err = s.sharingView(ctx, id)
 	return out, sharingRefusal(err)
+}
+
+// goesOn is errUnfinished for a way home that ran out of time, which asks for the
+// next step. On a busy computer a large page can take a decoder longer than it may.
+func goesOn(ctx context.Context, err error) error {
+	var child *invoke.Error
+	slow := errors.As(err, &child) && child.Kind == invoke.FailureDeadline
+	if err != nil && (slow || ctx.Err() != nil) {
+		return errUnfinished
+	}
+	return err
 }
 
 func (in sharingAsk) fits(operation string) bool {

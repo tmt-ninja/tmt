@@ -187,8 +187,8 @@ func TestABusyComputerTakesAPageHomeLaterAsItIs(t *testing.T) {
 		t.Fatal(raw)
 	}
 	must(t, now.owner.Decoder.SetDeadline(time.Nanosecond))
-	if out, err := now.brings(t, p.Remote); err == nil {
-		t.Fatal("no time, and home:", out)
+	if out, err := now.brings(t, p.Remote); !strings.Contains(fmt.Sprintf("%+v", err), "COLAB_SHARE_UNFINISHED") {
+		t.Fatal("no time:", out, err) // which the command answers by going on
 	}
 	must(t, now.owner.Decoder.SetDeadline(heldDeadline))
 	out, err := now.brings(t, p.Remote)
