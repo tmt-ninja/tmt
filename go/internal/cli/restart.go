@@ -1313,12 +1313,12 @@ func restartResume(operation core.MemberOperation, elsewhere bool) []string {
 // watch follows the new agent until it reports itself, ends, or waits for its
 // user for so long that a later read has to settle it.
 func (w restartWorker) watch(ctx context.Context) *output.Failure {
-	arrived, failure := w.await(ctx)
+	arrived, place, failure := w.await(ctx)
 	if arrived != notArrived {
 		_ = w.advance(ctx, func(o *core.MemberOperation) {
 			o.State, o.Reason = core.OperationDone, ""
 			if o.Back {
-				o.State, o.Reason = core.OperationFailed, backMessage("The new place did not work.", string(o.Driver), "The member", arrived)
+				o.State, o.Reason = core.OperationFailed, backMessage("The new place did not work.", string(o.Driver), "The member", place, arrived)
 			}
 		})
 	}
@@ -1340,33 +1340,33 @@ const (
 )
 
 // await is watch without the last word.
-func (w restartWorker) await(ctx context.Context) (arrival, *output.Failure) {
+func (w restartWorker) await(ctx context.Context) (arrival, string, *output.Failure) {
 	started := time.Now()
 	var launchedAt time.Time
 	for time.Since(started) < restartWatchWithin && ctx.Err() == nil {
 		view, err := w.view(ctx)
 		if errors.Is(err, errOperationTaken) {
-			return notArrived, nil
+			return notArrived, "", nil
 		}
 		if err == nil {
 			running, headless := view.replaced(), view.operation.Host == core.HeadlessHost
 			if view.operation.Moves() && view.operation.State != core.OperationNeedsYou && view.operation.Reason != "" {
-				return notArrived, bindingFailure("LAUNCH_FAILED", view.operation.Reason, 1)
+				return notArrived, "", bindingFailure("LAUNCH_FAILED", view.operation.Reason, 1)
 			}
 			switch {
 			case running && launchedAt.IsZero():
 				launchedAt = time.Now()
 			case !running && launchedAt.IsZero() && time.Since(started) > restartLaunchWithin:
-				return notArrived, bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1)
+				return notArrived, "", bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1)
 			}
 			if running && headless && runnerAnswers(ctx, w.root, *view) || running && !headless && view.ready() {
-				return confirmedThere, nil
+				return confirmedThere, view.returnPlace(), nil
 			}
 			if running && !headless && !view.reportsStart() && time.Since(launchedAt) > restartSettled && processAlive(ctx, view.binding.Session.Runtime) {
-				return startedThere, nil
+				return startedThere, view.returnPlace(), nil
 			}
 			if running && !processAlive(ctx, view.binding.Session.Runtime) {
-				return notArrived, bindingFailure("LAUNCH_FAILED", string(view.operation.Driver)+" ended before it was ready.", 1)
+				return notArrived, "", bindingFailure("LAUNCH_FAILED", string(view.operation.Driver)+" ended before it was ready.", 1)
 			}
 			if running && !headless && view.operation.State != core.OperationNeedsYou && time.Since(launchedAt) > restartReadyWithin {
 				_ = w.advance(ctx, func(o *core.MemberOperation) {
@@ -1381,5 +1381,5 @@ func (w restartWorker) await(ctx context.Context) (arrival, *output.Failure) {
 		}
 		waitForTalkTimer(ctx, pause)
 	}
-	return notArrived, nil
+	return notArrived, "", nil
 }

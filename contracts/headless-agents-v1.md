@@ -36,9 +36,10 @@ member to the same place. `tmt ls --json` and `board.members` show it as `headle
 - To headless it is `done` only when the runner's agent has the same conversation. Codex in a terminal
   says nothing before its next turn, so there `done` means that it was started with the conversation
   and stayed.
-- When the start fails, the member starts again where it was and the operation is `failed`. Its
-  `reason` says "is back where it was" only when the agent has confirmed the conversation, and "was
-  started again where it was" otherwise.
+- When the start fails, the member tries to return to its previous host and the operation is
+  `failed`. Its `reason` names the new window and pane on tmux, Rex or Herdr. It says "is back"
+  only when the agent has confirmed the conversation and "was started again" when the agent
+  is running but confirmation needs another turn.
 - A start takes the move on record before it launches an agent, and only one can. One that comes late,
   or after the member began to go back, starts nothing.
 - When a start that has taken the move does not answer and may still come, the operation is `failed` and the member is not
