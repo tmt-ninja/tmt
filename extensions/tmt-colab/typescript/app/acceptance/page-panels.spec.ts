@@ -26,6 +26,12 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       cli('block', 'insert', created.pageId, '--type', 'heading', '--text', heading);
     const { context } = await pairBrowser(world, 'page-panels');
     const page = await context.newPage();
+    const showTheme = async (colorScheme: 'light' | 'dark') => {
+      await page.emulateMedia({ colorScheme });
+      await page.evaluate((theme) => {
+        document.documentElement.dataset.theme = theme;
+      }, colorScheme);
+    };
     const url = door.origin + pageAddress(created);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(url);
@@ -43,10 +49,14 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await expect(header).toBeVisible();
-        await page.screenshot({
-          path: test.info().outputPath(`initial-${width}.png`),
-          animations: 'disabled',
-        });
+        await expect(page.getByTestId('chat-panel')).toBeHidden();
+        for (const theme of ['dark', 'light'] as const) {
+          await showTheme(theme);
+          await page.screenshot({
+            path: test.info().outputPath(`initial-${width}${theme === 'dark' ? '-dark' : ''}.png`),
+            animations: 'disabled',
+          });
+        }
       }
       const keep = header.getByRole('button', { name: 'Pin tab' });
       await expect(keep).toHaveAttribute('aria-pressed', 'false');
@@ -200,10 +210,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       for (const width of [1440, 1280, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         for (const colorScheme of ['light', 'dark'] as const) {
-          await page.emulateMedia({ colorScheme });
-          await page.evaluate((theme) => {
-            document.documentElement.dataset.theme = theme;
-          }, colorScheme);
+          await showTheme(colorScheme);
           await expect(chatHeading).toBeVisible();
           if (width === 390) {
             await expect(page.locator('.tmt-ui-shell-bar')).toBeHidden();
@@ -243,10 +250,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
     });
     await test.step('Reopen an inline reply and verify the saved discussion from another tab', async () => {
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.emulateMedia({ colorScheme: 'light' });
-      await page.evaluate(() => {
-        document.documentElement.dataset.theme = 'light';
-      });
+      await showTheme('light');
       await block.hover();
       await block.getByRole('button', { name: 'Comment on block', exact: true }).click();
       const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
@@ -418,10 +422,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
         path: test.info().outputPath('phone-jump.png'),
         animations: 'disabled',
       });
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await page.evaluate(() => {
-        document.documentElement.dataset.theme = 'dark';
-      });
+      await showTheme('dark');
       await phoneToggle.click();
       await expect(phoneList.locator('[aria-current]')).toContainText('Section 14 ·');
       await expect(phoneList.locator('[aria-current]')).toBeInViewport({ ratio: 0.95 });
