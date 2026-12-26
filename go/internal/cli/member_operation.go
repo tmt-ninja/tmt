@@ -56,6 +56,9 @@ func (o memberOperationDocument) command(name core.Name) string {
 	}
 	if o.FromHost != "" {
 		words = append(words, "--host", o.Host)
+		if !o.whenIdle && o.FromHost == core.HeadlessHost && o.Host == core.BuiltinHost {
+			words = append(words, "--now")
+		}
 	}
 	if o.Fresh {
 		words = append(words, "--new")

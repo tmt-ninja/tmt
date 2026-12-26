@@ -199,7 +199,7 @@ anything else in progress becomes `failed`. The record is a description, never p
 every stop, handoff and launch makes its own checks.
 
 `tmt restart <identity> [--driver <driver>] [--model <model>] [--effort <effort>] [--new]
-[--host headless|pty] [--when-idle] [--json]` records a restart and answers `{"identity": {"id", "name"},
+[--host headless|pty] [--when-idle|--now] [--json]` records a restart and answers `{"identity": {"id", "name"},
 "operation"}`, the operation as recorded. What is known to fail refuses before anything is
 recorded or stopped: a conversation that its provider does not have, or whose file TMT may
 not read (`RESUME_UNAVAILABLE`, `error.reason` `session_missing` or `session_unreadable`),

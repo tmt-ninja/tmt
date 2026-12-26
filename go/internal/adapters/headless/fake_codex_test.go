@@ -68,6 +68,22 @@ func fakeCodex(dir string) {
 		note("turn/started", map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress"}})
 		item("item/completed", map[string]any{"type": "userMessage", "id": "said", "content": []any{map[string]any{"type": "text", "text": text}}})
 		switch word, rest, _ := strings.Cut(text, " "); word {
+		case "notify":
+			var event struct {
+				Method string
+				Params map[string]any
+			}
+			if err := json.Unmarshal([]byte(rest), &event); err != nil {
+				panic(err)
+			}
+			note(event.Method, event.Params)
+		case "plan":
+			item("item/completed", map[string]any{"type": "plan", "id": "plan", "text": "Review it"})
+			end("completed")
+		case "running":
+			item("item/started", map[string]any{"type": "commandExecution", "id": "job", "command": rest})
+		case "url":
+			ask(13, "mcpServer/elicitation/request", map[string]any{"serverName": "trial", "mode": "url", "url": "https://example.invalid"})
 		case "say":
 			note("item/agentMessage/delta", map[string]any{"itemId": "text-1", "delta": rest[:1]})
 			item("item/completed", map[string]any{"type": "agentMessage", "id": "text-1", "text": rest})

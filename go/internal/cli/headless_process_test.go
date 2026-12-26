@@ -58,6 +58,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 			t.Fatalf("a refusal changed the member: %+v", w.records())
 		}
 	}
+	refused("requires a headless member", "--now", "worker")
 	refused("switched off", "worker")
 	refused("keeps the agent", "--new", "worker")
 	refused("keeps the agent", "--model", "other", "worker")
@@ -121,6 +122,42 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	}
 	w.until("the question", func() bool { return len(stream().Questions) == 1 })
 	question := stream().Questions[0]
+	// All four surfaces should agree even before any stream event is read by the board.
+	board := func(op string, input map[string]any) []byte {
+		request, err := json.Marshal(map[string]any{"version": 1, "operation": op, "input": input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.tmt, Args: []string{"api"}, Env: w.env, Dir: w.dir, Stdin: request, Timeout: 20 * time.Second, MaxOut: 1 << 20})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("%s: %v %s%s", op, err, res.Stdout, res.Stderr)
+		}
+		return res.Stdout
+	}
+	id := w.member("worker").ID
+	for _, raw := range [][]byte{[]byte(w.run(0, "ls", "--json")), []byte(w.run(0, "ls", "--json", "worker")), board("board.members", map[string]any{}), board("member.stream", map[string]any{"identityId": id})} {
+		var got struct {
+			Wait       *headless.Wait
+			Identities []struct {
+				ID   string
+				Wait *headless.Wait
+			}
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, member := range got.Identities {
+			if member.ID == id {
+				got.Wait = member.Wait
+			}
+		}
+		if got.Wait == nil || got.Wait.Kind != "approval" || got.Wait.SinceMs != question.OpenedMs || !slices.Contains(got.Wait.Actions, "moveNow") {
+			t.Fatalf("missing wait: %s", raw)
+		}
+	}
+	if got := w.run(0, "ls", "worker"); !strings.Contains(got, "approval") {
+		t.Fatalf("missing wait: %s", got)
+	}
 	if tool := question.Form.Tool; tool == nil || tool.Command == nil || *tool.Command != "touch x" {
 		t.Fatalf("%+v", question)
 	}
@@ -198,6 +235,36 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	}
 	lives("headless", "--host", "headless")
 	lives("pty", "--host", "pty")
+	lives("headless", "--host", "headless")
+	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask again")
+	w.until("another question", func() bool { return len(stream().Questions) == 1 })
+	w.run(0, "restart", "--host", "pty", "worker")
+	waiting := w.settled("worker", "waiting")
+	move := "restart --host pty --now worker"
+	if got := w.run(1, "restart", "--host", "pty", "--now", "--json", "worker"); !strings.Contains(got, "HUMAN_REQUIRED") {
+		t.Fatalf("noninteractive move: %s", got)
+	}
+	person.answers(move, "will not be asked again", "n")
+	person.shows("Nothing changed")
+	if got := w.member("worker"); got.Operation == nil || got.Operation.ID != waiting.Operation.ID || len(stream().Questions) != 1 {
+		t.Fatal("declining changed the waiting move")
+	}
+	starts = len(w.starts())
+	person.answers(move, "running step will end", "y")
+	moved := w.settled("worker", "done", "failed")
+	lastMove := w.starts()[len(w.starts())-1]
+	if moved.Operation.State != "done" || len(w.starts()) != starts+1 || !lastMove.Resumed || lastMove.Session != session || lastMove.Prompt == "headless" {
+		t.Fatalf("move now: %+v %+v", moved.Operation, w.records())
+	}
+	interrupts := 0
+	for _, record := range w.records() {
+		if record.Kind == "interrupt" {
+			interrupts++
+		}
+	}
+	if interrupts != 1 {
+		t.Fatalf("want one interrupt: %+v", w.records())
+	}
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")
 	w.until("the message in the terminal", func() bool {
 		return slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool {

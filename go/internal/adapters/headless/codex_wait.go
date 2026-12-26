@@ -1,0 +1,148 @@
+//go:build darwin || linux
+
+package headless
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"time"
+)
+
+// Codex 0.180.0 uses both unit and externally tagged error variants.
+// A retry alone says nothing about the network.
+func (e *wireError) explain(retry bool) (string, string) {
+	var code string
+	if json.Unmarshal(e.Info, &code) != nil {
+		var tagged map[string]json.RawMessage
+		if json.Unmarshal(e.Info, &tagged) == nil && len(tagged) == 1 {
+			for key := range tagged {
+				code = key
+			}
+		}
+	}
+	switch code {
+	case "contextWindowExceeded":
+		return "contextFull", "Context full. Compact the conversation in a terminal."
+	case "unauthorized":
+		return "signedOut", "Codex needs authentication. Sign in from a terminal."
+	case "sessionBudgetExceeded", "usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded", "rateLimitExceeded":
+		return "usageLimit", "Codex reached a usage limit. Check the limit before retrying."
+	case "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts":
+		if retry {
+			return "network", "Codex lost its connection and is retrying."
+		}
+		return "network", "Codex lost its connection. Check the network and retry."
+	}
+	if retry {
+		return "retrying", "Codex is retrying. " + plain(e.Message)
+	}
+	return "failed", e.Message
+}
+
+type limitWindow struct {
+	Used float64 `json:"usedPercent"`
+}
+
+type codexStatus struct {
+	Thread                                        string `json:"threadId"`
+	Name, Status, FailureReason, Message, Summary string
+	AuthMode                                      json.RawMessage
+	Success                                       *bool
+	RateLimits                                    struct {
+		Primary, Secondary   limitWindow
+		SpendControlReached  bool
+		RateLimitReachedType *string
+		LimitID              string
+	}
+}
+
+// status handles notifications whose error field may be text, unlike a turn error.
+func (c *Codex) status(m wireMessage) {
+	var n codexStatus
+	if json.Unmarshal(m.Params, &n) != nil || c.ofHelper(n.Thread) {
+		return
+	}
+	id, kind, line := "", "", ""
+	switch m.Method {
+	case "mcpServer/startupStatus/updated", "mcpServer/oauthLogin/completed":
+		id = "mcp/" + plain(n.Name)
+		switch {
+		case n.Status == "ready" || n.Success != nil && *n.Success:
+			kind = "resolved"
+		case n.FailureReason == "reauthenticationRequired" || n.Success != nil:
+			kind, line = "mcpSignIn", "Sign in to MCP server "+n.Name+" in a terminal."
+		case n.Status == "failed" || n.Status == "cancelled":
+			kind, line = "mcpFailed", "MCP server "+n.Name+" did not start. Check its settings in a terminal."
+		}
+	case "account/updated", "account/login/completed":
+		id = "account"
+		if string(n.AuthMode) == "null" || n.Success != nil && !*n.Success {
+			kind, line = "signedOut", "Sign in to Codex in a terminal."
+		} else if n.AuthMode != nil || n.Success != nil {
+			kind = "resolved"
+		}
+	case "account/rateLimits/updated":
+		limits := n.RateLimits
+		id = "limit/" + plain(limits.LimitID)
+		if limits.Primary.Used >= 100 || limits.Secondary.Used >= 100 || limits.SpendControlReached || limits.RateLimitReachedType != nil {
+			kind, line = "usageLimit", "Codex reached a usage limit. Check the limit before retrying."
+		} else {
+			kind = "resolved"
+		}
+	case "modelProvider/authRecoveryStarted":
+		id, kind, line = "auth", "retrying", "Codex is renewing its credentials."
+	case "modelProvider/authRecoveryCompleted":
+		id, kind = "auth", "resolved"
+	case "warning", "guardianWarning", "configWarning", "deprecationNotice":
+		kind, line = "notice", n.Message
+		if line == "" {
+			line = n.Summary
+		}
+	}
+	if kind != "" {
+		c.emit(Event{Kind: EventNotice, ID: id, cause: kind, Text: plain(line)})
+	}
+}
+
+// There is no upgrade notification. Compare the installed executable with
+// the one launched, without invoking a replacement.
+func (c *Codex) changedExecutable() bool {
+	if c.installed == nil || time.Now().Before(c.nextCheck) {
+		return false
+	}
+	c.nextCheck = time.Now().Add(5 * time.Second)
+	now, err := os.Stat(c.child.Path)
+	if err != nil || os.SameFile(c.installed, now) && c.installed.ModTime() == now.ModTime() {
+		return false
+	}
+	c.installed = now
+	return true
+}
+
+// A resumed thread can report a wait before any form reaches this runner.
+// Only actual open forms can offer an answer action.
+func (c *Codex) threadStatus(m wireMessage) {
+	var n struct {
+		Thread string `json:"threadId"`
+		Status struct {
+			Type        string
+			ActiveFlags []string
+		}
+	}
+	if json.Unmarshal(m.Params, &n) != nil || c.ofHelper(n.Thread) {
+		return
+	}
+	event := Event{Kind: EventNotice, ID: "thread"}
+	switch {
+	case n.Status.Type == "systemError":
+		event.cause, event.Text = "failed", "Codex reported a system error. Continue in a terminal."
+	case slices.Contains(n.Status.ActiveFlags, "waitingOnApproval"):
+		event.cause, event.Text = "input", "Codex is waiting for approval. Open the request or continue in a terminal."
+	case slices.Contains(n.Status.ActiveFlags, "waitingOnUserInput"):
+		event.cause, event.Text = "input", "Codex is waiting for input. Open the request or continue in a terminal."
+	default:
+		event.cause = "resolved"
+	}
+	c.emit(event)
+}

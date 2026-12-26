@@ -129,6 +129,9 @@ func (a *agent) serve(args []string) error {
 				return err
 			}
 		case "turn/interrupt":
+			if err := a.log("interrupt", turn); err != nil {
+				return err
+			}
 			reply(map[string]string{})
 			if turn != "" {
 				note("turn/completed", map[string]any{"turn": map[string]any{"id": turn, "status": "interrupted"}})

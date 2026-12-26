@@ -60,7 +60,7 @@ const (
 )
 
 type request struct {
-	Do       string           `json:"do"` // send, interrupt, answer, stream, questions, rest
+	Do       string           `json:"do"` // send, interrupt, answer, stream, questions, state, rest
 	Message  *Message         `json:"message,omitempty"`
 	Question string           `json:"question,omitempty"`
 	Answer   *core.FormAnswer `json:"answer,omitempty"`
@@ -88,6 +88,7 @@ type response struct {
 
 // Stream is what happened after a cursor, and how things stand now.
 type Stream struct {
+	Wait *Wait `json:"wait,omitempty"`
 	// Run changes with each runner, whose cursors begin anew.
 	Run          string  `json:"run"`
 	Conversation string  `json:"conversation"`
@@ -133,6 +134,9 @@ type runner struct {
 	begins    time.Time // until then a message that was taken may begin its turn
 	sending   int
 	rests     time.Time // until then nothing new is taken
+	last      reason
+	problems  []reason
+	running   []reason
 	questions []Question
 	changed   chan struct{} // closed and replaced with each event
 
@@ -238,6 +242,9 @@ func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
 				r.noteCommands(ctx)
 			}
 		case <-look:
+			if a, ok := r.Agent.(interface{ changedExecutable() bool }); ok && a.changedExecutable() {
+				r.take(Event{Kind: EventNotice, cause: "updated", ID: "executable", Text: "The installed tool changed. Restart or continue in a terminal.", AtMs: uint64(time.Now().UnixMilli())})
+			}
 			if r.busy() {
 				r.noteCommands(ctx)
 			}
@@ -261,6 +268,14 @@ func (r *runner) noteCommands(ctx context.Context) {
 
 func (r *runner) take(event Event) {
 	r.mu.Lock()
+	if event.cause == "resolved" && r.problemIndex(event.ID) < 0 {
+		r.mu.Unlock()
+		return
+	}
+	if event.cause == "resolved" {
+		event.Text = "The earlier wait has cleared."
+	}
+	r.observe(event)
 	r.cursor++
 	event.Cursor = r.cursor
 	switch event.Kind {
@@ -370,7 +385,7 @@ func (r *runner) stream(ctx context.Context, after uint64, wait time.Duration) *
 	defer timer.Stop()
 	for {
 		r.mu.Lock()
-		stream := &Stream{Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: after,
+		stream := &Stream{Wait: r.wait(), Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: after,
 			Events: []Event{}, Questions: append([]Question{}, r.questions...)}
 		if after > r.cursor {
 			// A cursor of another runner: begin anew.
@@ -472,10 +487,14 @@ func (r *runner) do(ctx context.Context, asked request, peer int) response {
 		return refusal(r.answer(ctx, asked.Question, *asked.Answer))
 	case asked.Do == "rest":
 		return r.rest()
+	case asked.Do == "state":
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return response{Stream: &Stream{Wait: r.wait()}}
 	case asked.Do == "questions":
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return response{Stream: &Stream{Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: r.cursor,
+		return response{Stream: &Stream{Wait: r.wait(), Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: r.cursor,
 			Events: []Event{}, Questions: append([]Question{}, r.questions...)}}
 	case asked.Do == "stream":
 		return response{Stream: r.stream(ctx, asked.After, time.Duration(min(asked.WaitMs, uint64(streamWait.Milliseconds())))*time.Millisecond)}
