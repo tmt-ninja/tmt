@@ -263,6 +263,24 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     inset: 7px 6px auto auto;
     z-index: 4;
   }
+  .tmt-side-rail:has(.page-outline[data-inline-pinned]) [data-id='select'] {
+    position: absolute;
+    inset: 7px 46px auto auto;
+    z-index: 4;
+  }
+  .tmt-side-rail:has([data-id='select']) .page-outline-slot .page-outline-inline-head {
+    padding-inline-end: 88px;
+  }
+  .tmt-side-rail:has([data-id='select']) .outline-position {
+    display: none;
+  }
+  /* Keep the hint clear of More and of the outline, even on a long page. */
+  .tmt-side-rail:has(.page-outline-slot) .tmt-side-rail-callout {
+    position: fixed;
+    inset: auto auto var(--tmt-ui-space-l) 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 2 * var(--tmt-ui-space-l));
+  }
   .tmt-side-rail .page-outline-slot:has(> .page-outline[data-inline-pinned]) {
     width: 100%;
     height: 100%;
@@ -806,7 +824,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   inset: 0;
   pointer-events: none;
 }
-.page-title-row .page-needs-dot {
+.page-title-row .page-needs-dot,
+.page-more-sticky .page-needs-dot {
   inset: 3px 3px auto auto;
   box-shadow: 0 0 0 2px var(--tmt-ui-surface-sheet);
 }
@@ -841,7 +860,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .page-title-row
   .page-header-actions
   :where(.page-tab-pin, .page-share, .tmt-ui-menu > .tmt-ui-icon-action > button),
-.page-chat-heading > button {
+.page-chat-back button {
   height: 34px;
   min-height: 34px;
   display: inline-flex;
@@ -868,7 +887,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   height: 16px;
 }
 .page-title-row .page-header-actions :is(.page-tab-pin, .page-share):hover,
-.page-chat-heading > button:hover {
+.page-chat-back button:hover {
   background: var(--tmt-ui-surface-hover);
 }
 .page-title-row .page-header-actions .page-tab-pin[aria-pressed='true'] {
@@ -876,6 +895,15 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--tmt-ui-surface-sheet);
   border-color: transparent;
 }
+.page-more-reserve {
+  width: 34px;
+}
+.page-more-sticky .tmt-ui-icon-action-control {
+  background: var(--tmt-ui-surface-sheet);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: 50%;
+}
+.page-more-sticky .tmt-side-rail-label,
 .page-title-row .page-header-actions .tmt-side-rail-label {
   display: none;
 }
@@ -905,7 +933,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   min-width: 0;
 }
 .page-chat-heading strong,
-.page-chat-heading span {
+.page-chat-heading > div > span {
   display: block;
   overflow: hidden;
   white-space: nowrap;
@@ -914,7 +942,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .page-chat-heading strong {
   font: 650 14px/1.3 var(--tmt-ui-font-body);
 }
-.page-chat-heading span[data-state]::before {
+.page-chat-heading > div > span[data-state]::before {
   content: '';
   display: inline-block;
   width: 6px;
@@ -924,15 +952,15 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   background: currentColor;
   opacity: 0.55;
 }
-.page-chat-heading span[data-state='working']::before {
+.page-chat-heading > div > span[data-state='working']::before {
   background: var(--tmt-ui-color-success, currentColor);
   opacity: 1;
 }
-.page-chat-heading span {
+.page-chat-heading > div > span {
   color: var(--tmt-ui-color-secondary);
   font-size: 12px;
 }
-.page-chat-heading > button {
+.page-chat-back button {
   width: 34px;
   padding: 0;
   border: 0;
@@ -944,13 +972,16 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--tmt-ui-color-secondary);
   border-radius: 50%;
 }
-.page-chat-heading .page-chat-back:hover {
+.page-chat-heading .page-chat-back button:hover {
   color: var(--tmt-ui-color-text);
 }
 @media (max-width: 760px) {
   .tmt-ui-shell[data-side-rail]:has(.page-title-row > .page-header-actions) {
     --tmt-ui-side-rail-bottom: 0px;
     padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+  .page:has(.page-title-row > .page-header-actions) > .tmt-side-panel[data-above-rail] {
+    --tmt-side-panel-phone-bottom: calc(72px + env(safe-area-inset-bottom));
   }
   .tmt-ui-shell
     :is([data-page-frame], .page:has(.page-title-row > .page-header-actions))
@@ -964,6 +995,20 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
   .tmt-ui-shell
     .page:has(.page-title-row > .page-header-actions)
+    > .tmt-side-rail:has([data-id='select']) {
+    width: 98px;
+  }
+  .tmt-side-rail:has(.page-outline-slot) [data-id='select'] {
+    order: -3;
+  }
+  .tmt-side-rail:has(.page-outline-slot) .tmt-side-rail-callout {
+    left: auto;
+    right: -48px;
+    max-width: calc(100vw - 36px);
+    transform: none;
+  }
+  .tmt-ui-shell
+    .page:has(.page-title-row > .page-header-actions)
     > .tmt-side-rail
     .tmt-side-rail-item {
     align-items: center;
@@ -973,6 +1018,13 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     > .tmt-side-rail
     .tmt-side-rail-label {
     display: none;
+  }
+  .page-more-reserve {
+    width: 42px;
+  }
+  .page-more-sticky .tmt-ui-icon-action-control {
+    width: 42px;
+    height: 42px;
   }
   .page-title-row > .page-header-actions {
     gap: 0;
@@ -1004,7 +1056,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   .page-title-row
     .page-header-actions
     :is(.page-tab-pin, .page-share, .tmt-ui-menu > .tmt-ui-icon-action > button),
-  .page-chat-heading > button,
+  .page-chat-back button,
   .tmt-ui-shell .tmt-side-rail:has(.page-outline-slot) .tmt-ui-icon-action-control {
     width: 42px;
     height: 42px;

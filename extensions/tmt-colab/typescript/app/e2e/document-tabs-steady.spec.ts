@@ -583,7 +583,7 @@ for (const [width, wait] of [
     await shown(page, 1);
     const view = page.locator('#tabs-fixture');
     const panel = view.locator('.tmt-side-panel:not([hidden])');
-    const close = panel.locator('.page-chat-back:visible');
+    const close = panel.locator('.page-chat-back button:visible');
     await expect(panel).toBeVisible();
     await expect(close).toBeEnabled();
     if (width === 390) {
@@ -619,7 +619,7 @@ for (const [width, wait] of [
         return nodes.length === 1 ? nodes[0] : null;
       };
       const read = () => {
-        const button = drawn('.tmt-side-panel:not([hidden]) .page-chat-back');
+        const button = drawn('.tmt-side-panel:not([hidden]) .page-chat-back button');
         const look = button && getComputedStyle(button);
         const line = [
           `panel ${place(drawn('.tmt-side-panel:not([hidden])'))}`,

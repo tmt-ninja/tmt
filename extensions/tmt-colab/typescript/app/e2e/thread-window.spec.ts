@@ -28,18 +28,16 @@ async function openFirstSeeded(page: Page) {
   while (await previous.isEnabled()) await previous.click();
 }
 
-test('the rail opens one discussion directly, with a static position and explicit stepping', async ({
-  page,
-}) => {
+test('More opens one discussion with a static position and explicit stepping', async ({ page }) => {
   const panel = await open(page);
   const railButtons = page.locator('.tmt-side-rail').getByRole('button');
-  await expect(railButtons).toHaveCount(5);
-  // The rail's order (#7026): Chat, Comments, Selection mode, Resources, then the page's More (#7148).
+  await expect(railButtons).toHaveCount(1);
   await expect(railButtons.nth(0)).toHaveAccessibleName('Chat');
-  await expect(railButtons.nth(1)).toHaveAccessibleName('Comments (2)');
-  await expect(railButtons.nth(2)).toHaveAccessibleName('Selection mode');
-  await expect(railButtons.nth(3)).toHaveAccessibleName(/^Resources(?: \(0\))?$/);
-  await expect(railButtons.nth(4)).toHaveAccessibleName('More');
+  await expect(commentsStatus(page)).toHaveAccessibleName('Comments (2)');
+  await expect(await commentsAction(page)).toContainText('2');
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Selection mode' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Resources/ })).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(panel.getByTestId('annotation-row')).toHaveCount(0);
   await expect(panel.getByTestId('comment-thread')).toBeVisible();
   await expect(panel.locator('.discussion-position')).toHaveText('1 / 2');

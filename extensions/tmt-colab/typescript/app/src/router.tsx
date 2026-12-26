@@ -23,7 +23,6 @@ import { PageBarSummary, pageStatusIdentity } from './page-bar-summary.js';
 import { PageOutline, type OutlineAgent } from './page-outline.js';
 import { askTodoProgress } from './ask-todo-line.js';
 import { usePageWorkflow } from './use-page-workflow.js';
-import { AddSubpageDialog } from './work-add-dialog.js';
 import { pageLocation, parentRefusal } from './work-tree.js';
 import { PageOperationDialog } from './page-operation-dialog.js';
 import {
@@ -264,6 +263,7 @@ import type { PageFiles } from './use-block-editing.js';
 import './question-registry-view.css';
 import './metadata-dialogs.css';
 import {
+  AddSubpageDialog,
   ExportPanel,
   ManagePage,
   QuestionsDialog,
@@ -3044,6 +3044,7 @@ function OpenPage({
   );
   // The flat shell takes the block identity only after its heading has scrolled above the bar.
   const [headingInView, setHeadingInView] = useState(true);
+  const [menuSlot, setMenuSlot] = useState<HTMLDivElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   // Any page that scrolls the window passes its content under the bare bar (Ben, 12-02).
   useLayoutEffect(() => {
@@ -3835,11 +3836,12 @@ function OpenPage({
     </div>
   );
   const toggleSelection = () => {
-    if (selectPending) setSelectionMode(true);
+    if (selectPending) setSelectionMode(!selectionRequested);
     else toggleSelectionMode.current();
   };
   const pageActions = design ? undefined : (
     <PageHeaderActions
+      menuSlot={menuSlot}
       tools={
         pageHead
           ? {
@@ -4143,6 +4145,9 @@ function OpenPage({
           }
           actions={
             <>
+              {pageHead && scrolled && !headingInView && (
+                <div className="page-header-actions page-more-sticky" ref={setMenuSlot} />
+              )}
               {view.template && transport.management && !archived && (
                 <span className="page-use-template">
                   <BrowserAction

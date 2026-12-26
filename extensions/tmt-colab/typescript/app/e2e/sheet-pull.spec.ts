@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
-import { chatAction, commentsAction, sidePanelAtRest } from '../test/page-actions.js';
+import { chatAction, commentsAction, sidePanelAtRest, toolAction } from '../test/page-actions.js';
 
 // On a phone the side panel is a sheet over the page. A pull inside it, by finger or wheel, never
 // scrolls the page behind (#9429).
@@ -127,10 +127,7 @@ for (const [name, make] of Object.entries(pulls)) {
     await pageStays(page, pull, await middle(sheet.locator('.conversation-composer')));
 
     await sheet.getByRole('button', { name: 'Close' }).tap();
-    await page
-      .locator('.tmt-side-rail')
-      .getByRole('button', { name: /^Resources/ })
-      .tap();
+    await (await toolAction(page, /^Resources/)).tap();
     await expect(sheet.locator('.tmt-side-panel-title')).toBeVisible();
     await settle(page);
     await pageStays(page, pull, await middle(sheet.locator('.tmt-side-panel-body')));

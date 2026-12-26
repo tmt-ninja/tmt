@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { captureForReview, capturePath } from './captures.js';
 
+import { selectionAction } from '../test/page-actions.js';
+
 const fixture = '/test/reply-notifications-browser.ts';
 const run = (page: Page, method: string, argument?: unknown) =>
   page.evaluate(
@@ -40,14 +42,10 @@ for (const width of [320, 390, 1440])
         const unreadButton = (await action(page).boundingBox())!;
         const dot = (await action(page).locator('.tmt-side-rail-dot').boundingBox())!;
         if (width > 760) {
-          expect(unreadButton.width).toBe(40);
-          expect(unreadButton.height).toBe(40);
+          expect(unreadButton.width).toBe(38);
+          expect(unreadButton.height).toBe(38);
         } else {
-          // A phone's bar button takes its item's whole share of the bar (#7026).
-          const item = (await action(page)
-            .locator('xpath=ancestor::*[contains(@class,"tmt-side-rail-item")][1]')
-            .boundingBox())!;
-          expect(unreadButton.width).toBeCloseTo(item.width, 0);
+          expect(unreadButton).toMatchObject({ width: 42, height: 42 });
         }
         expect(dot.width).toBe(8);
         expect(dot.height).toBe(8);
@@ -72,15 +70,13 @@ for (const width of [320, 390, 1440])
           expect(inset.top).toBeCloseTo(inset.token, 0);
           expect(inset.end).toBeCloseTo(inset.token, 0);
         } else {
-          // On a phone's bar the dot marks the icon's top end corner, as in m6, clear of the name
-          // under it (#7026).
+          // On a phone the dot marks the top end corner of the floating icon.
           const icon = (await action(page)
             .locator('.tmt-ui-icon-action-icon > svg')
             .boundingBox())!;
-          const name = (await action(page).locator('.tmt-side-rail-label').boundingBox())!;
           expect(dot.y).toBeCloseTo(icon.y, 0);
           expect(dot.x + dot.width).toBeCloseTo(icon.x + icon.width, 0);
-          expect(dot.y + dot.height).toBeLessThanOrEqual(name.y);
+          await expect(action(page).locator('.tmt-side-rail-label')).toBeHidden();
         }
         await expect(action(page).locator('.tmt-side-rail-dot')).toHaveCSS('outline-width', '2px');
         await action(page).hover();
@@ -126,8 +122,9 @@ for (const width of [320, 390, 1440])
         await expect(page.getByTestId('chat-panel')).toBeVisible();
         await expect(input).toHaveText('Keep this exact unsent draft.');
         expect(await input.evaluate((node, original) => node === original, editor)).toBe(true);
-        // The dock and page remain interactive; closing Chat preserves its draft.
-        await expect(action(page)).toBeVisible();
+        // The heading replaces the launcher. Closing Chat preserves its draft.
+        await expect(action(page)).toBeHidden();
+        await expect(page.locator('.page-chat-back:visible')).toBeInViewport();
         await page
           .locator('.tmt-side-panel[aria-label="Page panel"]')
           .getByRole('button', { name: 'Close (Esc)', exact: true })
@@ -135,12 +132,12 @@ for (const width of [320, 390, 1440])
         await expect(page.getByTestId('chat-panel')).toBeHidden();
         await expect(action(page)).toBeFocused();
         // Chat stays beside the pressed Selection mode (#6725); opening it leaves the mode.
-        await select.click();
+        await (await selectionAction(page)).click();
         await expect(select).toHaveAttribute('aria-pressed', 'true');
         await expect(action(page)).toBeVisible();
         await action(page).click();
         await expect(page.getByTestId('chat-panel')).toBeVisible();
-        await expect(select).toHaveAttribute('aria-pressed', 'false');
+        await expect(page.locator('.tmt-side-rail [data-id="select"]')).toHaveCount(0);
       });
       test('closed retained history and reading older messages cannot clear a new reply; position survives reload', async ({
         page,
