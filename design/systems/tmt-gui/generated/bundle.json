@@ -3164,7 +3164,7 @@
    "examples": [
     {
      "title": "Work row",
-     "markup": "<tmt-ui-work-row words=\"High\" state=\"working\" number=\"COLAB-143\" label=\"Review the toolbar\" owner=\"gui-3\" time=\"3 min\"></tmt-ui-work-row>"
+     "markup": "<tmt-ui-work-row words=\"High\" state=\"working\" number=\"WEB-143\" label=\"Review the toolbar\" owner=\"gui-3\" time=\"3 min\"></tmt-ui-work-row>"
     }
    ],
    "css": "",
@@ -3402,5 +3402,5 @@
    "code": "return ({ React, ui }) => function StatusLine({ items = '[]' }) {\n  let parsed;\n  try { parsed = JSON.parse(items); } catch { parsed = []; }\n  const safe = Array.isArray(parsed) ? parsed.filter((item) => item && ['working', 'waiting', 'review', 'blocked'].includes(item.tone) && typeof item.label === 'string').slice(0, 20) : [];\n  return React.createElement(ui.BrowserStatusLine, { items: safe });\n};\n"
   }
  ],
- "hash": "sha256-81634979df2ab6fc3aa9d13283851cb4b2fb366e5e2553cc9c446268fd77aaaf"
+ "hash": "sha256-0e2a64a1c783c1e6f095239780f3ae674c741ad1e5b551673de45f0ad6e6bb12"
 }
