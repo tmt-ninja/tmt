@@ -28,7 +28,7 @@ import {
   topicBefore,
 } from '../src/block-ops.js';
 import { extendSelection, selectBlock, selectedIds } from '../src/block-selection.js';
-import { pasted } from '../src/block-paste.js';
+import { flat, pasted } from '../src/block-paste.js';
 import { BlockTree } from '../src/block-tree.js';
 
 // #9479: a topic is a block that holds blocks, and the page still reads and edits as one text.
@@ -230,13 +230,37 @@ it('a copy of a topic holds all of it and has no code or agent yet; an archived 
   expect(duplicateBlock(tree, 'Old', () => 'x')).toEqual([]);
 });
 
+it('a copy keeps the links and formats of all its texts, and takes no code along', () => {
+  const link = { mark: 'link', value: 'https://example.com/', from: 0, to: 3 } as const;
+  const start = page().map((one) =>
+    one.id === 'one' || one.id === 'in1'
+      ? { ...one, marks: [link] }
+      : one.id === 'two'
+        ? { ...one, type: 'heading' as const, props: { level: 2, code: 'T-9999', topic: true } }
+        : one,
+  );
+  const tree = new BlockTree(start);
+  let n = 0;
+  const now = new BlockTree(
+    applyOps(
+      start,
+      duplicateBlock(tree, 'T', () => `n${n++}`),
+    ),
+  );
+  for (const id of ['n1', 'n3']) expect(now.get(id)!.marks).toEqual([link]);
+  expect(now.get('n5')).toMatchObject({ type: 'heading', text: 'two', props: { level: 2 } });
+  expect(now.get('n5')!.props).not.toHaveProperty('code');
+  expect(now.get('n5')!.props).not.toHaveProperty('topic');
+  expect(tree.get('two')!.props.code).toBe('T-9999');
+});
+
 describe('a topic on the clipboard', () => {
   const pictured = () => [
     ...page(),
     block('pic', 'cc', 'T', { type: 'image', text: undefined, props: {} }),
   ];
-  const clip = (tree: BlockTree, chosen: readonly string[]) => {
-    const { html, text } = copiedBlocks(tree, chosen);
+  const clip = (tree: BlockTree, chosen: readonly string[], cut = false) => {
+    const { html, text } = copiedBlocks(tree, chosen, cut);
     return pasted('paragraph', html, text)!.blocks;
   };
   const newIds = () => {
@@ -250,7 +274,7 @@ describe('a topic on the clipboard', () => {
     const whole = allOf(tree, 'T');
     const { take, stay } = cutBlocks(tree, whole);
     expect([take, stay, lostBlocks(tree, take)]).toEqual([whole, [], []]);
-    const blocks = clip(tree, take);
+    const blocks = clip(tree, take, true);
     const cut = deleteBlocks(tree, take);
     history.record(tree, cut);
     const without = applyOps(start, cut);
@@ -300,10 +324,38 @@ describe('a topic on the clipboard', () => {
     expect(ops.some((op) => 'type' in op && op.type === 'topic')).toBe(false);
     expect(duplicateBlock(tree, 'T', newIds())).toEqual([]);
     const without = new BlockTree(after(deleteBlocks(tree, allOf(tree, 'T'))));
-    expect(pasteOver(without, ['end'], blocks, newIds()).ops.map(({ op }) => op)).toEqual([
+    const cut = clip(tree, allOf(tree, 'T'), true);
+    expect(pasteOver(without, ['end'], cut, newIds()).ops.map(({ op }) => op)).toEqual([
       'restore',
       'move',
     ]);
+  });
+  it('copied is a new topic also when somebody deleted the first one meanwhile', () => {
+    const tree = new BlockTree(page());
+    const [copy, cut] = [false, true].map((cut) => clip(tree, allOf(tree, 'T'), cut));
+    // Another person changed it, and deleted it then.
+    const changed = after([
+      { op: 'text', id: 'one', set: 'one more', base: 'one', overlap: 'both' },
+      ...deleteBlocks(tree, allOf(tree, 'T')),
+    ]);
+    const gone = new BlockTree(changed);
+    const copied = new BlockTree(applyOps(changed, pasteOver(gone, ['end'], copy!, newIds()).ops));
+    expect(copied.get('T')!.deleted).toBe(true);
+    expect(copied.get('n0')).toMatchObject({ type: 'topic', text: 'T', props: {} });
+    expect(copied.children('n0').map(({ text }) => text)).toEqual(['one', 'in1', 'in2', 'two']);
+    const back = new BlockTree(applyOps(changed, pasteOver(gone, ['end'], cut!, newIds()).ops));
+    expect(back.get('T')).toMatchObject({ deleted: false, props: { code: 'T-1234', owner: 'o' } });
+    expect(back.get('one')!.text).toBe('one more');
+  });
+  it('cut and pasted in another topic, it says which blocks the clipboard did not hold', () => {
+    const start = pictured();
+    const tree = new BlockTree(start);
+    const blocks = clip(tree, allOf(tree, 'T'), true);
+    const without = new BlockTree(applyOps(start, deleteBlocks(tree, allOf(tree, 'T'))));
+    expect(pasteOver(without, ['s1'], blocks, newIds()).left).toBe(1);
+    expect(pasteOver(without, ['end'], blocks, newIds()).left).toBe(0);
+    // Into a text, where all of it is flat, the count goes along.
+    expect(blocks.map(flat).map(({ topic, left }) => [topic, left])[0]).toEqual([undefined, 1]);
   });
   it('is a heading and its blocks in another topic, and for a part of it', () => {
     const tree = new BlockTree(page());
@@ -570,6 +622,29 @@ describe('undo after another person changed what is around', () => {
       expect(now[at - 1]).toBe(theirs.op === 'delete' ? 'root/above:above' : 'root/T:T');
     }
   });
+});
+
+it('undo of a move out of a topic that is a heading by now puts the block back where it was', () => {
+  const tree = new BlockTree(page());
+  const undone = (id: string, theirs: BlockOp[]) => {
+    const history = new BlockHistory();
+    const out = moveBlock(tree, id, PAGE_PARENT, 0);
+    history.record(tree, out);
+    const now = applyOps(after(out), theirs);
+    return drawn(applyOps(now, history.undo(new BlockTree(now))!)).filter((one) =>
+      one.startsWith('root/'),
+    );
+  };
+  const before = ['root/above:above', 'root/T:T', 'root/one:one', 'root/card:', 'root/two:two'];
+  for (const id of ['one', 'card', 'two'])
+    expect(undone(id, [{ op: 'untopic', id: 'T' }]).slice(0, 5)).toEqual(before);
+  // The one before it left as well: after the nearest one that is there.
+  expect(
+    undone('two', [
+      { op: 'untopic', id: 'T' },
+      { op: 'delete', id: 'card' },
+    ]).slice(0, 4),
+  ).toEqual(['root/above:above', 'root/T:T', 'root/one:one', 'root/two:two']);
 });
 
 describe('a heading that becomes a topic, and back', () => {

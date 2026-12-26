@@ -2452,6 +2452,9 @@ export function useBlockEditing(
       const scalars = [...current.text];
       const rest = scalars.slice(0, range.from).join('') + scalars.slice(range.to).join('');
       const [one] = blocks as [PastedBlock];
+      // What a topic lost on the clipboard, said once the rest of it is in (#9479).
+      const count = blocks.reduce((sum, { left = 0 }) => sum + left, 0);
+      const left = count ? strings.blockDelete.left(count) : undefined;
       // One paragraph's worth is typing, even into an empty paragraph (a linked URL, say): only
       // another type replaces an empty paragraph.
       if (
@@ -2477,6 +2480,7 @@ export function useBlockEditing(
           },
         }));
         history.current.record(before, [...typing, ...marks]);
+        if (left) noticeRef.current(left);
         await out(current, [...typing, ...marks]);
         return;
       }
@@ -2508,7 +2512,8 @@ export function useBlockEditing(
           overlap: 'both',
         };
         if (byteLength(set) <= BLOCK_TEXT_BYTES && !over?.([whole])) {
-          noticeRef.current(strings.blockEdit.pasteAsText(blocks.length));
+          const asText = strings.blockEdit.pasteAsText(blocks.length);
+          noticeRef.current([asText, left].filter(Boolean).join(' '));
           return pasteInto(current, range, [
             { type: 'paragraph', text: plainText(plain), marks: [] },
           ]);
@@ -2520,6 +2525,7 @@ export function useBlockEditing(
         flush();
         return;
       }
+      if (left) noticeRef.current(left);
       history.current.record(before, ops);
       if (focus === current.id) {
         // One block into an empty paragraph, which turned into it in place.
@@ -3678,7 +3684,7 @@ export function useBlockEditing(
           // As in a block: a page outside the page store takes what fits as one block.
           const whole = make([{ type: 'paragraph', text, marks: [] }]);
           if (!whole.tooBig) {
-            made = whole;
+            made = { ...whole, left: made.left };
             asText = strings.blockEdit.pasteAsText(blocks.length);
           }
         }
@@ -3705,7 +3711,7 @@ export function useBlockEditing(
         if (kept) noticeRef.current(kept);
         return true;
       }
-      const copy = copiedBlocks(tree, cut?.take ?? ids);
+      const copy = copiedBlocks(tree, cut?.take ?? ids, !!cut);
       event.clipboardData.setData('text/plain', copy.text);
       event.clipboardData.setData('text/html', copy.html);
       if (cut) {

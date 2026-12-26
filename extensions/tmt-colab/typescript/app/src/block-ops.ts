@@ -144,11 +144,12 @@ function placesOf(tree: BlockTree, id: string): { parent: Parent; index: number 
 }
 
 /** A block's props for its copy: a question's copy is a new question, asked from its first round
- * (#7452), and a topic's copy gets an address and an agent of its own. */
+ * (#7452), and a topic's copy gets an address and an agent of its own. A heading that was a topic
+ * still has its code, which only the serve gives. */
 function copiedProps({ type, props }: BlockRecord): Record<string, unknown> {
   const { round: _round, rounds: _rounds, ...kept } = props;
-  if (type !== 'topic') return kept;
-  const { code: _code, owner: _owner, ...own } = kept;
+  if (type !== 'topic' && type !== 'heading') return kept;
+  const { code: _code, owner: _owner, topic: _topic, ...own } = kept;
   return own;
 }
 
@@ -182,6 +183,7 @@ function copyOf(
       ...inserted,
     },
     ...titled,
+    ...markOps(copy, block.marks, 0, [...(block.text ?? '')].length, 0),
     ...rowCopies(tree, block.id, copy, newId),
   ];
   let last: string | null = null;
@@ -628,12 +630,15 @@ export function placedNow(
     if (op.op !== 'move' || !tree.get(op.id)) return [op];
     const { id, parent, after } = op;
     if (tree.get(parent) && !open(parent)) return [move(id, PAGE_PARENT, outer(parent))];
-    if (after === null || parentOf(after) === parent) return [move(id, parent, after)];
+    // A topic that is a heading by now holds nothing: what was in it follows it, where it stands.
+    const flat = tree.get(parent)?.type === 'heading';
+    const holder = flat ? parentOf(parent)! : parent;
+    if (after !== null && parentOf(after) === holder) return [move(id, holder, after)];
     const order = places.get(parent) ?? [];
     const near = order
-      .slice(0, Math.max(0, order.indexOf(after)))
-      .findLast((one) => one !== id && parentOf(one) === parent);
-    return [move(id, parent, near ?? null)];
+      .slice(0, after === null ? 0 : Math.max(0, order.indexOf(after)))
+      .findLast((one) => one !== id && parentOf(one) === holder);
+    return [move(id, holder, near ?? (flat ? parent : null))];
   });
   // Blocks that went into a topic and out again meanwhile may stand on the other side of one that
   // comes back, so the topics take their places again, in the order they had.

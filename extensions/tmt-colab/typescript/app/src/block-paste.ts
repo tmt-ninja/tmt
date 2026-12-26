@@ -24,8 +24,10 @@ export interface PastedBlock {
   props?: Record<string, unknown>;
   /** It is in the topic before it. */
   inside?: true;
-  /** The topic that was copied, and how many of its blocks the clipboard does not hold (#9479). */
-  topic?: { id: string; left: number };
+  /** The topic that was copied or cut (#9479). */
+  topic?: { id: string; cut: boolean };
+  /** How many of that topic's blocks the clipboard does not hold, also where it is a heading. */
+  left?: number;
 }
 
 /** The blocks that a paste into a text block makes, however many they are, or none: the editor's
@@ -402,7 +404,12 @@ function fromHtml(html: string): PastedBlock[] | undefined {
       const { props: _props, inside: _inside, ...own } = title;
       const left = Number(node.getAttribute('data-tmt-left'));
       blocks.push(
-        { ...own, type: 'topic', topic: { id: topic, left: left > 0 ? left : 0 } },
+        {
+          ...own,
+          type: 'topic',
+          topic: { id: topic, cut: node.hasAttribute('data-tmt-cut') },
+          ...(left > 0 && { left }),
+        },
         ...rest.map((one) => ({ ...flat(one), inside: true as const })),
       );
       return;
@@ -550,7 +557,7 @@ export function insertPasted(
     const last = ids.at(-1) ?? after ?? null;
     const was = block.topic && tree.get(block.topic.id);
     if (block.topic) {
-      if (was?.deleted && was.type === 'topic') {
+      if (block.topic.cut && was?.deleted && was.type === 'topic') {
         whole = true;
         ids.push(was.id);
         return [
@@ -558,9 +565,9 @@ export function insertPasted(
           { op: 'move', id: was.id, parent: PAGE_PARENT, after: last },
         ];
       }
-      left += block.topic.left;
       if (!newTopics.allowed) block = flat(block);
     }
+    left += given.left ?? 0;
     const id = newId();
     const { type, text, marks, props } = block;
     const place = block.inside && topic ? { parent: topic.id, after: topic.last } : undefined;

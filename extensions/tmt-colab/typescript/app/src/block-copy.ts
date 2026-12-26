@@ -146,8 +146,9 @@ export function pasteOver(
   };
 }
 
-/** What `ids` and everything in them put on the clipboard, in page order. */
-export function copiedBlocks(tree: BlockTree, ids: readonly string[]) {
+/** What `ids` and everything in them put on the clipboard, in page order. Only a topic that was `cut`
+ * says so: a paste brings that one back, and makes a new one of a copy (#9479). */
+export function copiedBlocks(tree: BlockTree, ids: readonly string[], cut = false) {
   const text: string[] = [];
   const html: string[] = [];
   const { blocks, titles } = takenBy(tree, ids);
@@ -165,7 +166,9 @@ export function copiedBlocks(tree: BlockTree, ids: readonly string[]) {
       if (!title) {
         topic = block.id;
         const left = allOf(tree, topic).filter((id) => !held(tree.get(id)!)).length;
-        html.push(`<section data-tmt-topic="${topic}"${left ? ` data-tmt-left="${left}"` : ''}>`);
+        html.push(
+          `<section data-tmt-topic="${topic}"${cut ? ' data-tmt-cut' : ''}${left ? ` data-tmt-left="${left}"` : ''}>`,
+        );
       }
       text.push(block.text ?? '');
       html.push(textBlock({ ...block, type: 'heading', props: { level: 2 } }));
