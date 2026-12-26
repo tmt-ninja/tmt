@@ -438,3 +438,46 @@ test('a topic code that names more than one thing asks which, and one that names
     await expect(page.getByText('Page unavailable').first()).toBeVisible();
   });
 });
+
+test('a topic whose code is gone reloads the tab once, and then only when a person asks', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const { context } = await pairBrowser(world, 'here', { talk: true });
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const { pageId } = cli('page', 'create', '--title', 'A page', '--structured', '--no-open');
+    const add = (type: string, words: string): string =>
+      cli('block', 'insert', pageId, '--type', type, '--text', words).blockIds[0];
+    const topic = add('heading', 'Billing');
+    add('paragraph', 'Last words');
+    cli('block', 'topic', pageId, topic);
+
+    const page = await context.newPage();
+    let opened = 0;
+    let missed = 0;
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) opened++;
+    });
+    // Everything else comes, the blocks too: only this file is gone, as after an upgrade.
+    const file = /topic-alone-[^/]*\.js/;
+    await page.route(file, (route) => {
+      missed++;
+      return route.fulfill({ status: 404, body: '' });
+    });
+    const code = `T-${topic.replaceAll('-', '').slice(0, 6).toUpperCase()}`;
+    const address = new URL(`/colab/p/${code}`, `${door.address}/`).href;
+    await page.goto(address);
+    await expect.poll(() => missed, { timeout: 30_000 }).toBe(2);
+    const again = page.getByRole('button', { name: 'Try again' });
+    await expect(again).toBeVisible();
+    // Colab answers each probe, which begin after a second: the tab stays all the same.
+    await page.waitForTimeout(5_000);
+    expect([opened, missed]).toEqual([2, 2]);
+    await expect(again).toBeVisible();
+    expect(page.url()).toBe(address);
+    await page.unroute(file);
+    await again.click();
+    await expect(page.getByText('Last words')).toBeVisible();
+    expect(opened).toBe(3);
+  });
+});

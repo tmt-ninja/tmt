@@ -305,8 +305,8 @@ import {
   selectedWords,
   SelectionAnnotation,
 } from './selection-annotation.js';
-import { codeReloaded, loadBlocks, reloadForCode } from './blocks-code.js';
-import { CodeUnavailableError } from './code-unavailable.js';
+import { loadBlocks } from './blocks-code.js';
+import { CodeUnavailableError, codeReloaded, lateCode, reloadForCode } from './code-unavailable.js';
 import { mountAnswers } from './mount-probe.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
@@ -365,7 +365,7 @@ function Recovering({ view: View }: { view: () => ReactNode }) {
 // normal router loader still owns page/list verification and the resulting route. Every failure
 // that passes is waited out, whichever step of the open it stopped (#8174).
 function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
-  const code = error instanceof CodeUnavailableError;
+  const code = error instanceof CodeUnavailableError ? error : undefined;
   const before = useCallback(
     () =>
       recovered?.pathname === pathname && Date.now() - recovered.at < RECOVERY_SETTLED_MS
@@ -375,7 +375,7 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
   );
   // Decided once for each failure: a card that says so does not go back to waiting.
   const stays = useMemo(() => !code && !!before()?.failures.stays(error), [before, code, error]);
-  const eligible = !stays && (code ? !codeReloaded() : passes(error));
+  const eligible = !stays && (code ? !codeReloaded(code) : passes(error));
   const cancel = useRef<(() => void) | undefined>(undefined);
   const [trying, setTrying] = useState(false);
 
@@ -384,7 +384,7 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
       setTrying(false);
       return;
     }
-    const again = code ? reloadForCode : retry;
+    const again = code ? () => reloadForCode(code) : retry;
     let mount: URL;
     try {
       mount = mountUrl();
@@ -454,7 +454,7 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
     retry() {
       cancel.current?.();
       setTrying(false);
-      if (code) reloadForCode();
+      if (code) reloadForCode(code);
       else if (stays) location.reload();
       else retry();
     },
@@ -1019,12 +1019,6 @@ const SLOW_OPEN_MS = 400;
  * nothing is hidden for it (#9038). When nothing answers it does not come, and nobody may go on
  * reading and typing in the page before under this one's name. */
 const KEPT_OPEN_MS = 2000;
-/** Code that a route needs. When it does not come, the route's failure card waits until Colab answers;
- * the router's own lazy components reload the tab at once, also while nothing answers. */
-const lateCode = <T,>(code: Promise<T>) =>
-  code.catch((error: unknown) => {
-    throw new CodeUnavailableError(error);
-  });
 async function loadPage(context: AppContext, pageId: string, signal: AbortSignal) {
   // Beside the page, as most pages are of blocks. A page says it is Live only with its code here:
   // a Colab that stops in between would take the page away (#8174).
@@ -1116,10 +1110,12 @@ const topicPage = createRoute({
     // An archived topic is a page of its own.
     if (open.archived) throw openShortPage(open.pageId, location);
     const snapshot = await loadPage(context, open.pageId, signal);
-    const { aloneSnapshot } = await lateCode(import('./topic-alone.js')).catch((error: unknown) => {
-      snapshot.binding?.close();
-      throw error;
-    });
+    const { aloneSnapshot } = await lateCode('topic', import('./topic-alone.js')).catch(
+      (error: unknown) => {
+        snapshot.binding?.close();
+        throw error;
+      },
+    );
     const alone = aloneSnapshot(snapshot, open.topicId);
     if (!alone) {
       snapshot.binding?.close();
@@ -1181,7 +1177,7 @@ const shortPage = createRoute({
       page: home.pages.find(({ id }) => id === topic.pageId)?.title ?? text.unknownPageTitle,
     }));
     // Few addresses need a choice, so first paint leaves it out.
-    const { ShortPageChoice: Choice } = await lateCode(loadDialogs());
+    const { ShortPageChoice: Choice } = await lateCode('dialogs', loadDialogs());
     return {
       pages,
       topics: inPages,
