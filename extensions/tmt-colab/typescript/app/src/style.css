@@ -268,6 +268,9 @@ button:where(:not(.tmt-ui-document-tabs *)) {
       .workspace ~ .tmt-side-rail .page-outline[data-inline-pinned]
     ) {
     padding-inline-end: calc(var(--outline-column) + 24px);
+    /* The rail starts 10px beyond the workspace (24px reserved, 14px inset).
+       Keep the rest of the outline gap beyond the document's marker lane. */
+    --colab-outline-clearance: calc(var(--colab-outline-gap) - 10px);
   }
   .tmt-ui-shell[data-side-rail] .workspace ~ .tmt-side-rail:has(.page-outline[data-inline-pinned]) {
     width: var(--outline-column);
@@ -4161,6 +4164,7 @@ button.structured-topic-code:hover {
     );
     --colab-reading-tail: max(
       var(--colab-reading-end),
+      var(--colab-outline-clearance, 0px),
       100% - var(--colab-reading-start) - var(--colab-stage-width)
     );
   }

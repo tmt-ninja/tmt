@@ -1114,6 +1114,12 @@ for (const width of [1440, 1280, 1024, 390]) {
     expect.soft(markedQuote, 'adding a marker preserves the anchored line').toEqual(anchor);
     const markerBox = (await marker.boundingBox())!;
     const fallbackBox = (await fallback.boundingBox())!;
+    if (width === 1280 || width === 1024) {
+      const rail = (await page.locator('.tmt-side-rail').boundingBox())!;
+      expect(markerBox.x - common.end).toBeCloseTo(4, 0);
+      expect(markerBox.width).toBe(24);
+      expect(rail.x - markerBox.x - markerBox.width).toBeGreaterThanOrEqual(40);
+    }
     const quotedRow = (await paragraph.boundingBox())!;
     const fallbackRow = (await fallbackBlock.boundingBox())!;
     expect
@@ -1909,10 +1915,7 @@ async function expectOutlineColumn(page: Page, width: number) {
   expect(box.width).toBeCloseTo(columnWidth - 2, 0);
   expect(box.x + box.width).toBeCloseTo(width - 15, 0);
   const stage = (await page.locator('.structured-page-stage').boundingBox())!;
-  // The marker lane is inside the stage. Keep both the text and its markers clear.
-  const stageEnd = stage.x + stage.width;
-  expect(box.x - (stageEnd - 28)).toBeGreaterThanOrEqual(40);
-  expect(box.x - stageEnd).toBeGreaterThanOrEqual(8);
+  expect(box.x - stage.x - stage.width).toBeGreaterThanOrEqual(40);
   await expect(outline.locator('.page-outline-strip, .page-outline-float')).toHaveCount(0);
   await expect(outline.getByRole('button', { name: 'Collapse outline column' })).toBeVisible();
 }
