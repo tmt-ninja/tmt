@@ -16,6 +16,9 @@ on:
       go:
         description: Go packages under go/, space separated; empty skips the Go job
         default: ''
+      go_parts:
+        description: JSON list of Go jobs, from hosted-test.mjs; internal/cli runs in parts (#9493)
+        default: '["all"]'
       ts:
         description: Tooling test files, space separated, or all; empty skips the TypeScript job
         default: ''
@@ -32,8 +35,12 @@ env:
 
 jobs:
   go:
-    name: Hosted Go tests
+    name: Hosted Go tests${{ matrix.part != 'all' && format(' ({0})', matrix.part) || '' }}
     if: inputs.go != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.go_parts) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -75,6 +82,7 @@ jobs:
       - name: Test the selected packages
         env:
           HOSTED_GO: ${{ inputs.go }}
+          HOSTED_PART: ${{ matrix.part }}
         run: env -u TMUX -u TMUX_PANE node typescript/scripts/hosted-test.mjs run-go
 
   typescript:

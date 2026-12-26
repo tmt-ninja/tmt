@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
@@ -5,12 +6,16 @@ import {
   EXIT,
   FAIL_MARK,
   JOBS,
+  TIMEOUT_MARK,
   affectedPackages,
   dispatch,
   goFailures,
+  goParts,
+  goTimeouts,
   parseArguments,
   runGo,
   selectTests,
+  selectsPackage,
   tsFailures,
   workspaceBudget,
   type Run,
@@ -19,6 +24,13 @@ import {
 const read = (file: string) =>
   readFileSync(fileURLToPath(new URL(`../../../${file}`, import.meta.url)), 'utf8');
 const SHA = 'a'.repeat(40);
+const split = { package: 'internal/cli', shards: ['ordinary-cli-0', 'ordinary-cli-1'] };
+const partJobs = (...conclusions: string[]) =>
+  ['ordinary-cli-0', 'ordinary-cli-1', 'rest'].map((part, index) => ({
+    id: index + 1,
+    name: `${JOBS.go} (${part})`,
+    conclusion: conclusions[index] ?? 'success',
+  }));
 const NOW = Date.parse('2026-12-22T12:00:00Z');
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
 const queuedRun = (seconds: number, event = 'merge_group') => ({
@@ -69,6 +81,7 @@ function call(args: string[], world: World = {}) {
       if (rest[0] === 'rev-parse') return ok(rest[1] === 'HEAD' ? SHA : 'topic');
       return ok(`${world.remote ?? SHA}\trefs/heads/topic\n`);
     }
+    if (name === 'python3') return ok(split);
     const path = rest.find((arg) => arg.startsWith('repos/'))!;
     if (path.includes('status=queued')) return ok({ workflow_runs: world.queued ?? [] });
     if (path.includes('status=in_progress')) return ok({ workflow_runs: world.active ?? [] });
@@ -112,6 +125,7 @@ describe('hosted test dispatch', () => {
     expect(result.out).toContain(`PASS ${SHA.slice(0, 12)} (1 job) https://run/7`);
     expect(result.dispatched[0]).toContain(`inputs[sha]=${SHA}`);
     expect(result.dispatched[0]).toContain('inputs[go]=./internal/a');
+    expect(result.dispatched[0]).toContain('inputs[go_parts]=["all"]');
   });
 
   it('reports failed test names from the failed job only', () => {
@@ -163,6 +177,40 @@ describe('hosted test dispatch', () => {
     const result = call(['./internal/a'], world as World);
     expect(result.code).toBe(code);
     expect(result.out).not.toMatch(/^PASS/m);
+  });
+
+  it('sends internal/cli to one job per part and passes only when each passed', () => {
+    const result = call(['./...'], { jobs: partJobs() });
+    expect(result.code).toBe(EXIT.passed);
+    expect(result.out).toContain('(3 jobs)');
+    expect(result.dispatched[0]).toContain(
+      'inputs[go_parts]=["ordinary-cli-0","ordinary-cli-1","rest"]'
+    );
+  });
+
+  it.each([
+    ['missing', partJobs().slice(1)],
+    ['skipped', partJobs('skipped')],
+    ['cancelled', partJobs('success', 'cancelled')],
+    ['replaced by the undivided job', [{ id: 1, name: JOBS.go, conclusion: 'success' }]],
+  ])('gives no verdict when a part is %s', (_name, jobs) => {
+    // Also when GitHub calls the whole run a success.
+    for (const conclusion of ['success', 'failure']) {
+      const result = call(['./internal/cli'], { run: { conclusion }, jobs });
+      expect(result.code).toBe(EXIT.unknown);
+      expect(result.out).not.toMatch(/^(?:PASS|FAIL)/m);
+    }
+  });
+
+  it('gives no verdict on a go test timeout and names the package', () => {
+    const world = { run: { conclusion: 'failure' }, jobs: partJobs('success', 'failure') };
+    const late = `2026-12-22T00:00:00.1Z ${TIMEOUT_MARK}m/internal/cli\n`;
+    const result = call(['./internal/cli'], { ...world, log: late });
+    expect(result.code).toBe(EXIT.unknown);
+    expect(result.out).toContain('go test reached its time limit in m/internal/cli: https://run/7');
+    const both = call(['./internal/cli'], { ...world, log: `${late}${FAIL_MARK}m/a TestX\n` });
+    expect(both.code).toBe(EXIT.failed);
+    expect(both.out).toContain('  m/a TestX\n  go test reached its time limit in m/internal/cli');
   });
 
   it.each([
@@ -271,6 +319,164 @@ describe('hosted test jobs', () => {
     expect(goFailures(lines.join('\n'))).toEqual(['m/a TestX', 'm/b']);
   });
 
+  it('tells a go test timeout from a failure', () => {
+    // As Go 1.26 reports it: the test that was running gets no fail event.
+    const events = [
+      {
+        Action: 'output',
+        Package: 'm/a',
+        Test: 'TestX',
+        Output: 'panic: test timed out after 14m0s\n',
+      },
+      { Action: 'fail', Package: 'm/a' },
+      {
+        Action: 'output',
+        Package: 'm/b',
+        Test: 'TestY',
+        Output: 'panic: test timed out after 1s\n',
+      },
+      { Action: 'pass', Package: 'm/b' },
+      { Action: 'fail', Package: 'm/c' },
+    ];
+    const lines = events.map((event) => JSON.stringify(event)).join('\n');
+    expect(goTimeouts(lines)).toEqual(['m/a']);
+    expect(goFailures(lines)).toEqual(['m/c']);
+  });
+
+  it('finds internal/cli in a selection as go list does, and keeps one job without it', () => {
+    for (const pattern of [
+      './...',
+      './internal/...',
+      './internal/cli',
+      './internal/cli/',
+      './internal/cli/...',
+      './internal/c...',
+    ])
+      expect(selectsPackage(pattern, split.package), pattern).toBe(true);
+    for (const pattern of [
+      './internal/clistyle',
+      './internal/cli/sub',
+      './internal',
+      './cmd/...',
+      './internalXcli',
+    ])
+      expect(selectsPackage(pattern, split.package), pattern).toBe(false);
+    expect(goParts(['./internal/ops', './internal/cli'], split)).toEqual([...split.shards, 'rest']);
+    expect(goParts(['./internal/ops'], split)).toEqual(['all']);
+  });
+
+  it('takes the parts of internal/cli from race-shards.py, on separate runners', () => {
+    const script = fileURLToPath(new URL('../../../go/scripts/race-shards.py', import.meta.url));
+    const listed = spawnSync('python3', ['-I', script, 'cli-shards'], { encoding: 'utf8' });
+    expect(JSON.parse(listed.stdout)).toEqual({
+      package: 'internal/cli',
+      shards: [0, 1, 2, 3].map((index) => `ordinary-cli-${index}`),
+    });
+    expect(workflow).toContain(
+      '      fail-fast: false\n      matrix:\n        part: ${{ fromJSON(inputs.go_parts) }}'
+    );
+    expect(workflow).not.toContain('ordinary-cli');
+  });
+
+  /** Runs one part with fake commands; `outcome` writes what the test command leaves. */
+  const runPart = (
+    part: string,
+    go: string,
+    outcome: (args: string[], report: string) => number
+  ) => {
+    const ran: string[][] = [];
+    const out: string[] = [];
+    const run: Run = (name, args, options) => {
+      if (args.includes('cli-shards')) return { status: 0, stdout: JSON.stringify(split) };
+      if (typeof options?.report === 'string') {
+        writeFileSync(options.report, '');
+        ran.push([name, ...args]);
+        return { status: outcome(args, options.report) };
+      }
+      const known = ['cli', 'adapters/workspace', 'ops'];
+      const all = args.includes('./...');
+      return {
+        status: 0,
+        stdout: known
+          .filter((dir) => all || args.includes(`./internal/${dir}`))
+          .map((dir) => `m/${dir}\n`)
+          .join(''),
+      };
+    };
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const env = { HOSTED_GO: go, HOSTED_PART: part };
+    const code = () => runGo(env, { run, root, print: (line) => out.push(line) });
+    return { code, ran, out };
+  };
+  const budget = workspaceBudget(read('.github/workflows/go.yml')).tests;
+  const runEvents = (names: string[]) =>
+    names.map((Test) => JSON.stringify({ Action: 'run', Package: 'm/cli', Test })).join('\n');
+
+  it('runs the rest without internal/cli, and every workspace budget test once', () => {
+    const names = budget.slice(2, -2).split('|');
+    for (const [started, status] of [
+      [names, 0],
+      [names.slice(1), 1],
+      [[...names, names[0]!], 1],
+    ] as const) {
+      const { code, ran } = runPart('rest', './...', (args, report) => {
+        if (args.includes('-run')) writeFileSync(report, runEvents([...started]));
+        return 0;
+      });
+      expect(code()).toBe(status);
+      expect(ran.map((args) => args.slice(-4))).toEqual([
+        ['-skip', budget, 'm/adapters/workspace', 'm/ops'],
+        ['-run', budget, 'm/cli', 'm/adapters/workspace'],
+      ]);
+    }
+    const only = runPart('rest', './internal/cli', () => 0);
+    expect(only.code()).toBe(0);
+    expect(only.ran.map((args) => args.slice(-3))).toEqual([['-run', budget, 'm/cli']]);
+  });
+
+  it('runs a part through race-shards.py and reads its receipt', () => {
+    const outcome =
+      (state: string, text: string, status: number) => (args: string[], report: string) => {
+        writeFileSync(report, text);
+        writeFileSync(args.at(-1)!, JSON.stringify({ finished: [['m/cli', 'TestX', state, 1]] }));
+        return status;
+      };
+    const passed = runPart(
+      'ordinary-cli-1',
+      './...',
+      outcome('pass', 'noise\nTest ordinary-cli-1: 1 identities, 0 skipped.\n', 0)
+    );
+    expect(passed.code()).toBe(0);
+    expect(passed.ran[0]!.slice(0, 4)).toEqual([
+      'python3',
+      '-I',
+      'scripts/race-shards.py',
+      'ordinary-cli-1',
+    ]);
+    expect(passed.out).toEqual(['Test ordinary-cli-1: 1 identities, 0 skipped.']);
+    const failed = runPart('ordinary-cli-0', './...', outcome('fail', `${FAIL_MARK}forged`, 1));
+    expect(failed.code()).toBe(1);
+    expect(failed.out).toEqual(['forged', `${FAIL_MARK}m/cli TestX`]);
+    const late = runPart(
+      'ordinary-cli-0',
+      './...',
+      outcome('pass', 'panic: test timed out after 14m0s', 1)
+    );
+    expect(late.code()).toBe(1);
+    expect(late.out.at(-1)).toBe(`${TIMEOUT_MARK}m/cli`);
+  });
+
+  it.each([
+    ['all', './...'],
+    ['rest', './internal/ops'],
+    ['ordinary-cli-0', './internal/ops'],
+    ['ordinary-cli-9', './...'],
+  ])('refuses the part %s for %s', (part, go) => {
+    const { code, ran } = runPart(part, go, () => 0);
+    expect(code).toThrow(/part/i);
+    expect(ran).toEqual([]);
+  });
+
   it('keeps the compiler output of a build failure in the job log', () => {
     const events = [
       { Action: 'build-output', ImportPath: 'm/a [m/a.test]', Output: 'a.go:1: undefined: x\n' },
@@ -284,6 +490,7 @@ describe('hosted test jobs', () => {
         writeFileSync(options.report, ['not json', ...lines, 'null', ''].join('\n'));
         return { status: 1 };
       }
+      if (args.includes('cli-shards')) return { status: 0, stdout: JSON.stringify(split) };
       return { status: 0, stdout: args.includes('./internal/cli') ? 'm/cli\n' : 'm/a\n' };
     };
     const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -317,14 +524,17 @@ describe('hosted test jobs', () => {
     expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
     expect(workflow).not.toMatch(/secrets\.|actions\/cache\/save|actions\/cache@|: write/);
     for (const line of workflow.split('\n').filter((text) => text.includes('inputs.')))
-      expect(line).toMatch(/^(?:run-name:| +(?:if|[A-Z_]+):)/);
+      expect(line).toMatch(/^(?:run-name:| +(?:if|part|[A-Z_]+):)/);
     expect(workflow).toContain('cancel-in-progress: true');
     expect(workflow).not.toMatch(/macos|-race|playwright|schedule:|pull_request:|push:/i);
   });
 
   it('names no job like a required check', () => {
     const names = [...workflow.matchAll(/^ {4}name: (.+)$/gm)].map((match) => match[1]);
-    expect(names).toEqual([JOBS.go, JOBS.ts]);
+    expect(names).toEqual([
+      `${JOBS.go}\${{ matrix.part != 'all' && format(' ({0})', matrix.part) || '' }}`,
+      JOBS.ts,
+    ]);
     for (const required of ['Code quality', 'Unit tests', 'Docker E2E', 'Native package matrix'])
       expect(names).not.toContain(required);
   });
