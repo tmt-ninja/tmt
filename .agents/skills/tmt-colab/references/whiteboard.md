@@ -43,6 +43,10 @@ with the drawing component, loads when somebody opens a board. Do not import
 - A page has one board on its connection at a time. A closed one keeps it until
   all that was drawn is stored, without a limit in time; the page's next board
   waits for that.
+- A page can keep a board (`meta.board`). The board stays where it is stored, and
+  its mark says which page keeps it. Every read or change by a page's name for a
+  board goes through `placeOf` in `serve/boards.go`. On that page the board is
+  open in the page's own place (`BoardPage`) and does not close.
 - "Give" opens the conversation and puts a picture and the items into its message
   box. It never sends. A press on the board does not count as one outside the
   comment (`use-annotations.ts`), or its first stroke would put the comment away.

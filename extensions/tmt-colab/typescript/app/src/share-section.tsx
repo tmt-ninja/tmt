@@ -204,7 +204,9 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
           {stopped.unconfirmed && ` ${shareText.earlierOpen}`}
         </p>
       )}
-      {!working && view && !shared && view.unavailable && <p>{shareText.blocksOnly}</p>}
+      {!working && view && !shared && view.unavailable && (
+        <p>{view.unavailable === 'board' ? shareText.board : shareText.blocksOnly}</p>
+      )}
       {!working && view && !shared && !view.unavailable && !view.workspaces.length && (
         <p>{shareText.noWorkspace}</p>
       )}

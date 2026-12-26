@@ -19,6 +19,7 @@ type handle struct {
 	owner       uint64
 	keys        *keys
 	fingerprint [32]byte
+	kept        Mark // of a whiteboard
 }
 
 func (p *handle) Hash(change []byte) []byte { return p.keys.hash(change) }
@@ -90,6 +91,9 @@ func (s *Store) Load(ctx context.Context, page string) (*colabpage.Page, error) 
 		}
 		h.fingerprint = sha256.Sum256(key)
 		if h.keys, err = newKeys([32]byte(key)); err != nil {
+			return err
+		}
+		if h.kept, err = s.readMark(ctx, tx, h.keys, page); err != nil {
 			return err
 		}
 		if p.Parts, err = h.readParts(ctx, tx); err != nil {
@@ -500,6 +504,9 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 		}
 		if s.boards {
 			all = append(all, removal{"DELETE FROM files WHERE page=?", []any{page}})
+		}
+		if s.kept.Load() {
+			all = append(all, removal{"DELETE FROM kept WHERE page=?", []any{page}})
 		}
 		if s.addresses.Load() {
 			all = append(all, removal{"DELETE FROM addresses WHERE page=?", []any{page}})

@@ -10,6 +10,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { ReadRefusedError, type TerminalSend } from '../src/ask-remote.js';
 import type { AskBinding, PageAsk } from '../src/ask-panel.js';
 import type { MessageAttachments, ThreadBinding } from '../src/thread-store.js';
+import { copyOfBoard } from '../src/board/boards.js';
 import { serveBoards } from './board-serve.js';
 import { statusBatch } from './status-batch.js';
 import {
@@ -232,6 +233,16 @@ let rekeyed = false;
 /** Reload-surviving stand-in for the encrypted device store (its crypto has unit tests). */
 let releaseDraftRead: (() => void) | undefined;
 let releaseDraftWrites: (() => void) | undefined;
+/** What an export of the open page would have of its whiteboard. */
+export async function exportedBoard() {
+  const { items, look, pictures } = await copyOfBoard(id(1));
+  return {
+    kinds: Object.values(items).map((item) => (item as { kind: string }).kind),
+    head: Array.from(look.subarray(1, 4)),
+    pictures: pictures.length,
+    elsewhere: await copyOfBoard(id(2)).catch((error: Error) => error.message),
+  };
+}
 /** Unmount the current React root and let its draft-session close flush settle before clearing storage. */
 export async function unmount() {
   finishDraftRead();
@@ -410,6 +421,8 @@ export async function mount(
     subpage?: boolean;
     /** A structured page with a text-bearing block. */
     structured?: boolean;
+    /** The page keeps a whiteboard. */
+    board?: boolean;
     ticketReferences?: 'owner' | 'reader';
     ticketHtml?: boolean;
     /** A long structured page with headings for the outline. */
@@ -489,6 +502,11 @@ export async function mount(
   relatedHref.hash = 'space=' + ticketSpace + '&path=/pages/' + id(2);
   current = {
     source: '<p id="selected">Exact selected text</p>',
+    ...(options.board && {
+      pageType: 'blocks' as const,
+      blocks: {},
+      board: { page: id(2), conversation: 'chat' },
+    }),
     ...((options.structured || options.structuredOutline) && {
       pageType: 'blocks' as const,
       blocks: options.structuredOutline

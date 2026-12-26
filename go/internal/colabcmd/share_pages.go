@@ -336,6 +336,8 @@ func (c *command) startSharing(ctx context.Context, id, selector, workspace stri
 	switch {
 	case view.Shared != nil:
 		return errors.New("COLAB_SHARE_EXISTS")
+	case view.Unavailable == "board":
+		return errors.New("COLAB_SHARE_BOARD")
 	case view.Goes == nil:
 		return errors.New("COLAB_SHARE_BLOCKS_ONLY")
 	case len(view.Goes.Missing) > 0:

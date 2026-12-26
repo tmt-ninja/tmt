@@ -307,7 +307,7 @@ import { mountAnswers } from './mount-probe.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
-import { Boards } from './board/index.js';
+import { BoardPage, Boards } from './board/index.js';
 import { mayContainWorkNumber } from './ticket-links.js';
 import './panel-layout.css';
 import { useAnnotations } from './use-annotations.js';
@@ -4348,7 +4348,13 @@ function OpenPage({
           {/* A page of blocks draws its layout, the outline's place and the block column, from its
               first paint, and its blocks when they are read: the title's column comes from this
               layout, so the title never slides into place as the page loads (#7519, #7408). */}
-          {view.pageType === 'blocks' && (
+          {view.board &&
+            (embedded ? (
+              <p className="board-elsewhere">This page is a whiteboard. Open the page to see it.</p>
+            ) : (
+              <BoardPage page={snapshot.id} archived={archived} />
+            ))}
+          {view.pageType === 'blocks' && !view.board && (
             <div
               className="structured-layout"
               data-chrome-scrolled={mountedBlockPage && scrolled ? '' : undefined}

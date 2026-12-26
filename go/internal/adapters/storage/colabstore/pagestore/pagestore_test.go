@@ -718,3 +718,65 @@ func BenchmarkExpire(b *testing.B) {
 		})
 	}
 }
+
+// One damaged board must not keep the others from being cleaned or deleted.
+func TestABoardWhoseKeyDoesNotOpenHasAnUnreadableMark(t *testing.T) {
+	root := newRoot(t)
+	s, err := OpenBoards(t.Context(), root, space, keyFile(t, root))
+	must(t, err)
+	defer s.Close()
+	const damaged = "damaged"
+	want := Mark{Page: "kept", Made: true}
+	for _, board := range []string{page, damaged} {
+		must(t, s.Create(t.Context(), board, now, parts("One"), nil))
+		must(t, s.Keep(t.Context(), load(t, s, board), want))
+	}
+	_, err = s.db.ExecContext(t.Context(), "UPDATE pages SET key=zeroblob(length(key)) WHERE page=?", damaged)
+	must(t, err)
+	marks, err := s.Marks(t.Context())
+	if err != nil || marks[page] != want || marks[damaged] != (Mark{Unreadable: true}) {
+		t.Fatal(marks, err)
+	}
+}
+
+// The table comes with the first mark, so a Colab from before it opens the file.
+func TestAMarkTakesNoNewVersion(t *testing.T) {
+	root := newRoot(t)
+	open := func() *Store {
+		s, err := OpenBoards(t.Context(), root, space, keyFile(t, root))
+		must(t, err)
+		return s
+	}
+	s := open()
+	must(t, s.Create(t.Context(), page, now, parts("One"), nil))
+	tables := func() (n int) {
+		must(t, s.db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name='kept'").Scan(&n))
+		return n
+	}
+	p, version := load(t, s, page), pragma(t, s, "user_version")
+	if tables() != 0 || s.Kept(p) != (Mark{}) {
+		t.Fatal(s.Kept(p))
+	}
+	want := Mark{Page: "SECRETPAGE", Made: true}
+	must(t, s.Keep(t.Context(), p, want))
+	must(t, s.Close())
+	if bytes.Contains(files(t, root), []byte(want.Page)) {
+		t.Fatal("the mark can be read in the file")
+	}
+	s = open()
+	defer s.Close()
+	marks, err := s.Marks(t.Context())
+	must(t, err)
+	if got := s.Kept(load(t, s, page)); got != want || marks[page] != want || tables() != 1 || pragma(t, s, "user_version") != version {
+		t.Fatal(got, marks)
+	}
+	if err = s.Keep(t.Context(), p, want); !errors.Is(err, colabpage.ErrNotOwner) {
+		t.Fatal("a former owner marked the board", err)
+	}
+	must(t, s.Delete(t.Context(), page))
+	var left int
+	must(t, s.db.QueryRowContext(t.Context(), "SELECT count(*) FROM kept").Scan(&left))
+	if left != 0 {
+		t.Fatal("the mark is left")
+	}
+}

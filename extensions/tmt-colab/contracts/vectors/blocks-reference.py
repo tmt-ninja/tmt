@@ -812,6 +812,16 @@ page("an ordinary page that says it was a topic", {"topicOf": topic_of}, False)
 page("a page of an archived topic without its code", blocks_meta(topicOf={"page": topic_of["page"]}), False)
 page("a page of an archived topic with a code of another form", blocks_meta(topicOf={**topic_of, "code": "8F4A"}), False)
 page("a page of an archived topic of no page", blocks_meta(topicOf={**topic_of, "page": "root"}), False)
+board_of = {"page": "50000000-0000-4000-8000-000000000001", "conversation": "chat"}
+page("the page of a kept whiteboard of a Chat", blocks_meta(board=board_of), True)
+page("the page of a kept whiteboard of a thread", blocks_meta(board={**board_of, "conversation": "50000000-0000-4000-8000-000000000002"}), True)
+page("the page of a kept whiteboard with a block", blocks_meta(board=board_of), False, blocks_root="live")
+page("an ordinary page that keeps a whiteboard", {"board": board_of}, False)
+page("the page of a kept whiteboard of no page", blocks_meta(board={**board_of, "page": "root"}), False)
+page("the page of a kept whiteboard of no conversation", blocks_meta(board={"page": board_of["page"]}), False)
+page("the page of a kept whiteboard of a conversation with another name", blocks_meta(board={**board_of, "conversation": "Chat"}), False)
+page("the page of a kept whiteboard that was a topic", blocks_meta(board=board_of, topicOf=topic_of), False)
+page("the page of a kept whiteboard with files", blocks_meta(board=board_of, attachments=[]), False)
 page("a page of blocks holding the legacy source of a converted page", blocks_meta(), True, html=LEGACY)
 page(
     "a page of blocks with a legacy source, work, a state, attachments and fromTemplate",

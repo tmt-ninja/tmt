@@ -16,6 +16,42 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('exports a kept whiteboard with its things, its look and its pictures, and never without them', async () => {
+  const view = {
+    ...input(),
+    source: '',
+    pageType: 'blocks' as const,
+    blocks: {},
+    board: { page: '1'.repeat(8) + '-1111-4111-8111-111111111111', conversation: 'chat' },
+    attachmentEntries: [],
+  };
+  await expect(prepareExport(view)).rejects.toThrow();
+  const id = 'a'.repeat(64);
+  const bundle = await prepareExport({
+    ...view,
+    boardCopy: {
+      items: { b: { kind: 'picture', file: id }, a: { kind: 'box', at: [1, 2, 3, 4] } },
+      look: utf8('look'),
+      pictures: [{ id, kind: 'image/png', bytes: utf8('picture') }],
+    },
+  });
+  expect(bundle.files.map(({ name }) => name)).toEqual([
+    'blocks.json',
+    'board.json',
+    'board.png',
+    `board/${id}.png`,
+    'conversations.json',
+    'conversations.md',
+    'manifest.json',
+  ]);
+  expect(new TextDecoder().decode(await bytes(bundle.blob('board.json')))).toBe(
+    `{"a":{"at":[1,2,3,4],"kind":"box"},"b":{"file":"${id}","kind":"picture"}}`,
+  );
+  const manifest = JSON.parse(new TextDecoder().decode(await bytes(bundle.blob('manifest.json'))));
+  expect(manifest.files[2]).toMatchObject({ name: 'board.png', derivedFrom: 'board.json' });
+  expect(bundle.downloadName(`board/${id}.png`)).toBe(`${id}.png`);
+});
+
 it('exports a shell as canonical shell.json with its type, without a fabricated page.html', async () => {
   const view = {
     ...input(),

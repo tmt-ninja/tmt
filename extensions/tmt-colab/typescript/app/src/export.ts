@@ -43,6 +43,9 @@ export interface ExportView {
   /** A page of blocks: exported as `blocks.json`, with a rendering as `page.html`. */
   blocks?: Projection['blocks'];
   convertedAt?: Projection['convertedAt'];
+  /** Which whiteboard the page keeps, and what is on it. The one is not without the other. */
+  board?: Projection['board'];
+  boardCopy?: BoardCopy;
   /** An ordinary page's work; exported as `work.json` beside its HTML. */
   work?: Projection['work'];
   creationRecipient?: CreationRecipient;
@@ -68,6 +71,18 @@ export interface ExportView {
   /** Set by the caller for an ordinary page whose source opts in to the bundled runtime: the
    * runtime it loaded, or that it could not. Absent for any other page. */
   standalone?: StandaloneRequest;
+}
+/** The whiteboard that a page keeps, as the export has it. */
+export interface BoardCopy {
+  /** Its things, by ID. */
+  readonly items: Readonly<Record<string, unknown>>;
+  /** The board as it looks, which only a browser can draw. */
+  readonly look: Uint8Array;
+  readonly pictures: readonly {
+    readonly id: string;
+    readonly kind: string;
+    readonly bytes: Uint8Array;
+  }[];
 }
 export interface FileInfo {
   readonly name: ExportFile;
@@ -139,7 +154,10 @@ export async function prepareExport(input: ExportView): Promise<ExportBundle> {
         : view.source,
   );
   // A page of blocks also exports a rendering of its blocks, derived from `blocks.json`.
-  const rendered = blocksPage ? text(renderBlocks(view.blocks)) : undefined;
+  // One that keeps a whiteboard has no blocks, and exports the board.
+  requireValue((view.board === undefined) === (view.boardCopy === undefined));
+  const boardFiles = view.boardCopy ? filesOfBoard(view.boardCopy) : [];
+  const rendered = blocksPage && !view.boardCopy ? text(renderBlocks(view.blocks)) : undefined;
   const legacy = blocksPage && view.convertedAt !== undefined ? text(view.source) : undefined;
   const work = view.work === undefined ? undefined : text(canonical(view.work));
   const json = text(serializeConversations(conversations));
@@ -157,6 +175,13 @@ export async function prepareExport(input: ExportView): Promise<ExportBundle> {
     ...(rendered === undefined
       ? []
       : [Object.freeze({ ...(await describe('page.html', rendered)), derivedFrom: contentName })]),
+    ...(await Promise.all(
+      boardFiles.map(async ([name, bytes]) =>
+        name === BOARD_LOOK
+          ? Object.freeze({ ...(await describe(name, bytes)), derivedFrom: BOARD_THINGS })
+          : describe(name, bytes),
+      ),
+    )),
     ...(legacy === undefined ? [] : [await describe('legacy.html', legacy)]),
     ...(work === undefined ? [] : [await describe('work.json', work)]),
     ...(standalone === undefined
@@ -208,6 +233,7 @@ export async function prepareExport(input: ExportView): Promise<ExportBundle> {
     new Map<ExportFile, Uint8Array>([
       [contentName, content],
       ...(rendered === undefined ? [] : [['page.html', rendered] as [ExportFile, Uint8Array]]),
+      ...boardFiles,
       ...(legacy === undefined ? [] : [['legacy.html', legacy] as [ExportFile, Uint8Array]]),
       ...(work === undefined ? [] : [['work.json', work] as [ExportFile, Uint8Array]]),
       ...(standalone === undefined
@@ -233,6 +259,23 @@ export async function prepareExport(input: ExportView): Promise<ExportBundle> {
     })),
     derived?.outcome,
   );
+}
+
+const BOARD_THINGS = 'board.json';
+const BOARD_LOOK = 'board.png';
+/** The names are made of a picture's hash and type alone. */
+function filesOfBoard({ items, look, pictures }: BoardCopy): [ExportFile, Uint8Array][] {
+  return [
+    [BOARD_THINGS, text(canonical(items))],
+    [BOARD_LOOK, look.slice()],
+    ...pictures
+      .toSorted((a, b) => (a.id < b.id ? -1 : 1))
+      .map(({ id, kind, bytes }): [ExportFile, Uint8Array] => {
+        const image = /^image\/([a-z]+)$/.exec(kind);
+        requireValue(/^[0-9a-f]{64}$/.test(id) && image !== null);
+        return [`board/${id}.${image![1]}`, bytes.slice()];
+      }),
+  ];
 }
 
 /** A manifest `attachments` row, in the native serializer's field order. */
@@ -344,7 +387,9 @@ export class ExportBundle {
   }
   /** The name a browser download is saved under: the attachment's own filename, or the page file. */
   downloadName(name: ExportFile): string {
-    return this.attachments.find((item) => item.file === name)?.filename ?? name;
+    return (
+      this.attachments.find((item) => item.file === name)?.filename ?? name.replace(/^board\//, '')
+    );
   }
   blob(name: ExportFile): Blob {
     const bytes = this.#bytes.get(name);

@@ -2134,6 +2134,26 @@ deleted thread's board goes after seven days. A deleted board takes its key alon
 When only an item or a picture goes, SQLite overwrites it, but a short sealed rest of a row that it had moved can stay in the
 file until its place is used again. The board's key still opens that rest.
 
+**The page of a kept whiteboard** is a page of blocks without blocks. `meta.board` `{page, conversation}` says which board it is:
+that of the page's Chat (`chat`) or of the thread with this ID. Such a page has no text, no attachments, and neither `convertedAt`,
+`topicOf` nor `fromTemplate`. **This release reads it; nothing sets the field yet.** Sharing it by a link, with a person or on
+a share service is refused with `COLAB_SHARE_BOARD`, since they get no boards.
+
+- **The board stays where it is stored** and gets a mark, sealed with its key, that names the page (`kept` in `boards.db`, made with
+  the first mark; the file's version stays the same). So it is never empty in between. The page's `chat` board is then that board.
+  A page that names a board whose mark does not name the page gets `COLAB_STATE_MISSING`.
+- **The mark comes first and the page after it.** If the serve stops between them, the mark names a page that is not there: the
+  board belongs to its conversation as before and can be kept again. A board is kept once: whoever comes second gets the first page.
+- **Drawing:** from the page while it is not archived; from the old conversation while that and the page both allow it.
+- **An export** has `board.json`, the board's things by ID, and each picture on it as `board/<file>.<type>`. The browser adds
+  `board.png`, the board as it looks (`derivedFrom:"board.json"`). There is no `page.html`, as the page has no blocks to render.
+  Only the serve reads boards: without it, or while the board cannot be read, nothing is exported.
+- **Deleting** the old page or thread leaves the board. Deleting the page that keeps it deletes the board, also when the serve
+  stopped in between: the hourly cleaning finishes it. While a mark cannot be read, the board is not deleted, its conversation
+  still shows it, and a backup says so and fails.
+- **After going back to a version from before marks**, deleting the old page or thread there deletes the board too, although a page
+  keeps it. That version refuses to open the page.
+
 ### The page store (#8101)
 
 **Off unless the owner [turns it on](#turning-it-on-and-off).** While it is off, nothing in this section
@@ -2373,8 +2393,8 @@ such as a snapshot of its volume, keeps them.
 | `guest.remove` | `{memberId}` | Removes the person, or takes the invite back. Again it changes nothing                               |
 
 Each answers `{operationId, guest}`. `guest` is `{person, cleaning[, unavailable]}`: `person` is null or
-`{id, name, state:"invited"|"joined"[, expiresAt]}`, and `unavailable` is `not-a-hub`, `other-page` or
-`blocks-only`. An invite while there is a guest answers 409 `GUEST_TAKEN`.
+`{id, name, state:"invited"|"joined"[, expiresAt]}`, and `unavailable` is `not-a-hub`, `other-page`,
+`blocks-only` or `board`. An invite while there is a guest answers 409 `GUEST_TAKEN`.
 
 **Removal**, in this order: the grant ends in `pages.db`, under the locks that every change and comment is stored
 under; the person's connections are closed; the owner is answered. Nothing of the guest is stored after that.

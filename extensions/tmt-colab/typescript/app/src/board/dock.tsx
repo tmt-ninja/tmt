@@ -4,6 +4,7 @@ import { Maximize2, Minimize2, Plus, Presentation, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getTheme, subscribeTheme } from '../theme.js';
 import {
+  boardCopies,
   closeBoard,
   give,
   keepView,
@@ -32,6 +33,7 @@ const WHY: Record<string, string> = {
   COLAB_THREAD_RESOLVED: 'This comment is resolved. Reopen it to draw on its board.',
   COLAB_PAGE_ARCHIVED: 'This page is archived, so its boards can only be seen.',
   COLAB_THREAD_GONE: 'This comment is not there any more.',
+  COLAB_STATE_MISSING: 'The whiteboard of this page is not there.',
   COLAB_UNAVAILABLE: 'The board cannot be opened now. Close it and try again.',
 };
 /** The person can draw on, but something is missing. */
@@ -133,6 +135,29 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       if (session) closeSession(session, afterwards);
     };
   }, [key]);
+  useEffect(() => {
+    if (!open?.kept || !ready || !loaded) return;
+    const { channel, page } = loaded.session;
+    return boardCopies(page, async () => {
+      const { items } = channel;
+      const { picture } = await ready.give(false);
+      const files = [
+        ...new Set(
+          [...items.values()].flatMap(({ file }) => (typeof file === 'string' ? [file] : [])),
+        ),
+      ];
+      return {
+        items: Object.fromEntries(items),
+        look: new Uint8Array(await picture.arrayBuffer()),
+        pictures: await Promise.all(
+          files.map(async (id) => {
+            const file = await channel.file(id);
+            return { id, kind: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+          }),
+        ),
+      };
+    });
+  }, [open, ready, loaded]);
   // Once the page knows it, the page also says when it is over: the comment was reopened.
   useEffect(() => {
     if (shut) setNotice(WHY[shut]);
@@ -205,7 +230,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
     return () => cancelAnimationFrame(frame);
   }, [open, ready]);
   if (!open) return null;
-  const { conversation, aside } = open;
+  const { conversation, aside, kept } = open;
   const hands = conversation.key.startsWith('chat:') ? 'Give to agent' : 'Add to comment';
   const handOver = async (only: boolean) => {
     setAsking(false);
@@ -218,23 +243,26 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
   };
   return (
     <>
-      <div className="board-switch" role="group" aria-label="Chat or board">
-        <button type="button" aria-pressed={aside} onClick={() => putAside(true)}>
-          {conversation.label}
-        </button>
-        <button type="button" aria-pressed={!aside} onClick={() => putAside(false)}>
-          Board
-        </button>
-        <button type="button" aria-label="Close the board" onClick={closeBoard}>
-          <X aria-hidden="true" />
-        </button>
-      </div>
+      {!kept && (
+        <div className="board-switch" role="group" aria-label="Chat or board">
+          <button type="button" aria-pressed={aside} onClick={() => putAside(true)}>
+            {conversation.label}
+          </button>
+          <button type="button" aria-pressed={!aside} onClick={() => putAside(false)}>
+            Board
+          </button>
+          <button type="button" aria-label="Close the board" onClick={closeBoard}>
+            <X aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <section
         ref={region}
         className="board-dock"
         aria-label="Whiteboard"
         data-key={key}
         data-wide={wide || undefined}
+        data-page={kept}
         data-aside={aside || undefined}
         data-keys={keys || undefined}
         onFocus={() => setKeys(true)}
@@ -247,7 +275,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
           if (asking) setAsking(false);
           else if (areas) setAreas(undefined);
-          else if (ready?.busy()) return;
+          else if (ready?.busy() || kept) return;
           else closeBoard();
           event.preventDefault();
           event.stopPropagation();
@@ -257,7 +285,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       >
         <header className="board-head">
           <Presentation aria-hidden="true" />
-          <h2>Board</h2>
+          {!kept && <h2>Board</h2>}
           <button
             type="button"
             className="board-of"
@@ -265,8 +293,12 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
             disabled={!ready}
             onClick={async () => setAreas(areas ? undefined : await ready?.areas())}
           >
-            {conversation.label === 'Chat' ? 'This Chat’s board' : 'This comment’s board'}
-            {count > 1 && ` · ${count} areas`}
+            {kept
+              ? 'Areas'
+              : conversation.label === 'Chat'
+                ? 'This Chat’s board'
+                : 'This comment’s board'}
+            {count > 1 && (kept ? ` · ${count}` : ` · ${count} areas`)}
           </button>
           <span className="board-space" />
           <button
@@ -292,27 +324,31 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
           >
             {hands}
           </button>
-          <button
-            type="button"
-            className="board-icon board-wider"
-            aria-label={wide ? 'Show the page beside it' : 'Fill the page'}
-            title={wide ? 'Show the page beside it' : 'Fill the page'}
-            onClick={() => {
-              setWide(!wide);
-              ready?.focus();
-            }}
-          >
-            {wide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            className="board-icon board-close"
-            aria-label="Close the whiteboard"
-            title="Close"
-            onClick={closeBoard}
-          >
-            <X aria-hidden="true" />
-          </button>
+          {!kept && (
+            <>
+              <button
+                type="button"
+                className="board-icon board-wider"
+                aria-label={wide ? 'Show the page beside it' : 'Fill the page'}
+                title={wide ? 'Show the page beside it' : 'Fill the page'}
+                onClick={() => {
+                  setWide(!wide);
+                  ready?.focus();
+                }}
+              >
+                {wide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className="board-icon board-close"
+                aria-label="Close the whiteboard"
+                title="Close"
+                onClick={closeBoard}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </>
+          )}
         </header>
         <div className="board-body">
           {loaded && loaded.key === key && (
@@ -382,14 +418,16 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
               >
                 <Plus aria-hidden="true" /> New area
               </button>
-              <div className="board-keep board-float">
-                <b>Keep as a page</b>
-                <p>With its own work number, to refer to from other pages.</p>
-                <input aria-label="Name of the page" placeholder="Name" />
-                <button type="button" className="board-button" data-first disabled>
-                  Keep · comes next
-                </button>
-              </div>
+              {!kept && (
+                <div className="board-keep board-float">
+                  <b>Keep as a page</b>
+                  <p>With its own work number, to refer to from other pages.</p>
+                  <input aria-label="Name of the page" placeholder="Name" />
+                  <button type="button" className="board-button" data-first disabled>
+                    Keep · comes next
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {/* One sheet at a time has this place: the question, what went wrong, what an agent added. */}

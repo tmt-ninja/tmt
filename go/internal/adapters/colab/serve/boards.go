@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -49,14 +50,23 @@ type boardRules struct {
 	archived bool
 	threads  map[string]bool   // whether each thread that is there is resolved
 	deleted  map[string]uint64 // when each deleted one went
+	keeps    boardPlace        // the whiteboard that this page is, if it is one
 }
+
+// boardPlace says which board is meant: that of a page's Chat or of a thread.
+type boardPlace struct{ page, conversation string }
 
 // Why a board takes no change now. It can still be seen.
 var (
 	errNoThread = &colabschema.BlockRefused{Code: "COLAB_THREAD_GONE", Reason: "the thread of this board is not there; a board belongs to a thread that has a comment"}
 	errResolved = &colabschema.BlockRefused{Code: "COLAB_THREAD_RESOLVED", Reason: "the thread is resolved, so its board can only be seen; reopen the thread to draw"}
+	errNoBoard  = &colabschema.BlockRefused{Code: "COLAB_STATE_MISSING", Reason: "the whiteboard of this page is not there"}
 	errArchived = &colabschema.BlockRefused{Code: "COLAB_PAGE_ARCHIVED", Reason: "the page is archived, so its boards can only be seen; restore the page to draw"}
 )
+
+// errBoardPage refuses to share the page of a kept whiteboard: whoever is not the
+// owner gets no boards, so the page would be empty for them.
+var errBoardPage = codedError{409, "COLAB_SHARE_BOARD", colabstore.ErrInvalid}
 
 // rulesOf reads what a page's signed records say about its boards now.
 func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
@@ -76,6 +86,10 @@ func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 		return boardRules{}, err
 	}
 	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}}
+	if meta, _ := v.Content["meta"].(object); meta["board"] != nil {
+		of, _ := meta["board"].(object)
+		rules.keeps = boardPlace{str(of["page"]), str(of["conversation"])}
+	}
 	for _, t := range v.Conversations().Threads {
 		switch at, _ := strconv.ParseUint(t.At, 10, 63); {
 		case t.Id == t.Writer && t.Anchor == nil: // the page's Chat is a thread too; its board has one name, "chat"
@@ -94,22 +108,53 @@ func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 	return rules, nil
 }
 
+// placeOf finds the board that a page shows under a name. The page of a kept
+// whiteboard is that board, which stays where it was drawn. The board itself
+// says which page keeps it, so no page gets a board by naming it.
+func (s *Server) placeOf(ctx context.Context, set *boardowner.Set, page, board string) (boardPlace, error) {
+	rules, err := s.rulesOf(ctx, page)
+	if err != nil || board != boardowner.Chat || rules.keeps == (boardPlace{}) {
+		return boardPlace{page, board}, err
+	}
+	keeper, err := set.Keeper(ctx, rules.keeps.page, rules.keeps.conversation)
+	if err == nil && keeper != page {
+		err = errNoBoard
+	}
+	return rules.keeps, err
+}
+
 // mayDraw says whether a conversation's board takes changes, by what is stored
 // now. It is asked before each change, so hidden tools are not what protects it.
-func (s *Server) mayDraw(ctx context.Context, page, board string) error {
+// One that a page keeps takes changes from its conversation while both allow it.
+func (s *Server) mayDraw(ctx context.Context, set *boardowner.Set, page, board string) error {
 	rules, err := s.rulesOf(ctx, page)
 	resolved, there := rules.threads[board]
 	switch {
 	case err != nil:
 		return err
+	case set == nil: // the serve is ending
+		return boardowner.ErrClosed
 	case rules.archived:
 		return errArchived
 	case board != boardowner.Chat && !there:
 		return errNoThread
 	case resolved:
 		return errResolved
+	case board == boardowner.Chat && rules.keeps != (boardPlace{}):
+		_, err = s.placeOf(ctx, set, page, board)
+		return err
 	}
-	return nil
+	keeper, err := set.Keeper(ctx, page, board)
+	if errors.Is(err, boardowner.ErrMark) {
+		return nil // its conversation has it in any case
+	}
+	if err != nil || keeper == "" {
+		return err
+	}
+	if rules, err = s.rulesOf(ctx, keeper); err == nil && rules.archived {
+		return errArchived
+	}
+	return err
 }
 
 type joinedBoard struct {
@@ -147,6 +192,10 @@ func (s *Server) openBoards(ctx context.Context) (*boardowner.Set, error) {
 		return nil, err
 	}
 	b.set = boardowner.NewSet(store)
+	b.set.There = func(ctx context.Context, page string) (bool, error) {
+		ids, err := s.pageIDs(ctx)
+		return slices.Contains(ids, page), err
+	}
 	return b.set, nil
 }
 
@@ -256,12 +305,21 @@ func (p *peer) joinBoard(ctx context.Context, f frame) error {
 	if err != nil || set == nil {
 		return p.send(f.scope, "board-refused", object{"board": f.Board, "number": "0", "code": "COLAB_UNAVAILABLE"})
 	}
-	if err = p.server.mayDraw(ctx, f.Page, f.Board); errors.Is(err, errNoThread) {
-		return p.send(f.scope, "board-refused", object{"board": f.Board, "number": "0", "code": errNoThread.Code, "message": errNoThread.Reason})
-	} else if refused := (*colabschema.BlockRefused)(nil); err != nil && !errors.As(err, &refused) {
+	// A board that takes no change can still be seen, if it is there.
+	place, err := p.server.placeOf(ctx, set, f.Page, f.Board)
+	if err == nil {
+		err = p.server.mayDraw(ctx, set, f.Page, f.Board)
+	}
+	if refused := (*colabschema.BlockRefused)(nil); errors.Is(err, errNoThread) || errors.Is(err, errNoBoard) {
+		errors.As(err, &refused)
+		return p.send(f.scope, "board-refused", object{"board": f.Board, "number": "0", "code": refused.Code, "message": refused.Reason})
+	} else if errors.Is(err, boardowner.ErrMark) {
+		log.Printf("colab: whiteboards: %v", err)
+		return p.send(f.scope, "board-refused", object{"board": f.Board, "number": "0", "code": "COLAB_UNAVAILABLE"})
+	} else if err != nil && !errors.As(err, &refused) {
 		return err
 	}
-	board, sub, joined, err := set.Join(ctx, f.Page, f.Board, boardowner.Sub{Device: p.device.ID, Name: p.device.Name, Writer: f.Writer}, f.Fresh, from)
+	board, sub, joined, err := set.Join(ctx, place.page, place.conversation, boardowner.Sub{Device: p.device.ID, Name: p.device.Name, Writer: f.Writer}, f.Fresh, from)
 	if errors.Is(err, boardowner.ErrDenied) {
 		return colabstore.ErrDenied
 	}
@@ -319,7 +377,7 @@ func (p *peer) changeBoard(ctx context.Context, f frame) error {
 		return colabstore.ErrDenied
 	}
 	defer p.server.admitted.Done()
-	if err = p.server.mayDraw(ctx, f.Page, f.Board); err == nil {
+	if err = p.server.mayDraw(ctx, p.server.openedBoards(), f.Page, f.Board); err == nil {
 		err = joined.board.Change(ctx, joined.sub, c, uint64(time.Now().UnixMilli()))
 	}
 	var refused *colabschema.BlockRefused

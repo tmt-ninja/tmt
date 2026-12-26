@@ -8,6 +8,7 @@ export const shareText = {
   choose: 'Choose a workspace',
   noWorkspace: 'There is no workspace to share in. Add one with: tmt colab share workspace add',
   blocksOnly: 'Only a page of blocks can be shared.',
+  board: 'This page is a whiteboard, and a whiteboard cannot be shared yet.',
   goes: (pictures: number, files: number, size: string) =>
     `Goes out: 1 page${pictures ? `, ${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : ''}${files ? `, ${files} ${files === 1 ? 'file' : 'files'}` : ''}, ${size}. Comments, chat and history stay here.`,
   missing: (names: readonly string[]) =>

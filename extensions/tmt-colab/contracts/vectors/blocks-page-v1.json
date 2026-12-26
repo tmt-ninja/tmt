@@ -349,6 +349,109 @@
       "valid": false
     },
     {
+      "name": "the page of a kept whiteboard of a Chat",
+      "meta": {
+        "pageType": "blocks",
+        "board": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "conversation": "chat"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "the page of a kept whiteboard of a thread",
+      "meta": {
+        "pageType": "blocks",
+        "board": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "conversation": "50000000-0000-4000-8000-000000000002"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "the page of a kept whiteboard with a block",
+      "blocksRoot": "live",
+      "meta": {
+        "pageType": "blocks",
+        "board": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "conversation": "chat"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "an ordinary page that keeps a whiteboard",
+      "meta": {
+        "board": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "conversation": "chat"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "the page of a kept whiteboard of no page",
+      "meta": {
+        "pageType": "blocks",
+        "board": {
+          "page": "root",
+          "conversation": "chat"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "the page of a kept whiteboard of no conversation",
+      "meta": {
+        "pageType": "blocks",
+        "board": {
+          "page": "50000000-0000-4000-8000-000000000001"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "the page of a kept whiteboard of a conversation with another name",
+      "meta": {
+        "pageType": "blocks",
+        "board": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "conversation": "Chat"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "the page of a kept whiteboard that was a topic",
+      "meta": {
+        "pageType": "blocks",
+        "board": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "conversation": "chat"
+        },
+        "topicOf": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "code": "T-8F4A"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "the page of a kept whiteboard with files",
+      "meta": {
+        "pageType": "blocks",
+        "board": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "conversation": "chat"
+        },
+        "attachments": []
+      },
+      "valid": false
+    },
+    {
       "name": "a page of blocks holding the legacy source of a converted page",
       "html": "<h1>Old page</h1>\n<p>Kept exactly as it was.</p>\n",
       "meta": {

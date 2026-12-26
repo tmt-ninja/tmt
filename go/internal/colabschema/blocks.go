@@ -196,6 +196,21 @@ func validTopicOf(value any) bool {
 	return page && validTopicCode(of["code"])
 }
 
+// BoardChat names the whiteboard of a page's Chat. Every other one has its thread's ID.
+const BoardChat = "chat"
+
+// validBoardOf admits which whiteboard a page keeps: that of a page's Chat or of
+// one of its threads (#9466).
+func validBoardOf(value any) bool {
+	of, ok := closedObject(value, []string{"page", "conversation"}, nil)
+	if !ok {
+		return false
+	}
+	_, page := generatedProjectionID(of["page"])
+	_, thread := generatedProjectionID(of["conversation"])
+	return page && (thread || of["conversation"] == BoardChat)
+}
+
 // holds reports whether a block of type parent may hold one of type child: a
 // card holds no container, and a topic holds everything but a topic.
 func holds(parent, child string) bool {

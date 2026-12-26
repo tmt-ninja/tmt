@@ -75,6 +75,8 @@ func (s *Server) guestView(ctx context.Context, page string) (object, error) {
 	meta, _ := v.Content["meta"].(object)
 	if meta["pageType"] != "blocks" {
 		view["unavailable"] = "blocks-only"
+	} else if meta["board"] != nil {
+		view["unavailable"] = "board"
 	}
 	for _, g := range list {
 		switch {

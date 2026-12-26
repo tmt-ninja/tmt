@@ -104,6 +104,8 @@ export interface PageSnapshot extends PageSummary {
   readonly attachmentsReady?: boolean;
   readonly shell?: Projection['shell'];
   readonly blocks?: Projection['blocks'];
+  /** The whiteboard that the page keeps, if it is one. */
+  readonly board?: Projection['board'];
   readonly seq?: PageView['seq'];
   /** A first hint: the binding decides again before each owner-only read. */
   readonly ownerOnlyContent?: PageView['ownerOnlyContent'];

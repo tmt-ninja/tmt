@@ -62,6 +62,8 @@ type Store struct {
 	guests atomic.Bool
 	// addresses says that the store is a share service's.
 	addresses atomic.Bool
+	// kept says that the store has the marks of kept.go.
+	kept atomic.Bool
 }
 
 // Open opens the space's page store, or makes it with a new key. While there
@@ -133,7 +135,7 @@ func open(ctx context.Context, root, space string, file KeyFile, name, other str
 		return nil, err
 	}
 	if err = s.migrate(ctx); err == nil {
-		err = errors.Join(s.unlock(ctx), s.findGuests(ctx), s.findAddresses(ctx))
+		err = errors.Join(s.unlock(ctx), s.findGuests(ctx), s.findAddresses(ctx), s.findKept(ctx))
 	}
 	if err != nil {
 		return nil, errors.Join(err, s.db.Close())
