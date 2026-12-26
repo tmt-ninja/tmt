@@ -289,6 +289,8 @@ export const MENU_ICONS = {
 export interface Selected {
   /** The selection on the board's surface, in its pixels. */
   readonly at: Place;
+  /** Something lies under the selection, and nothing over it. */
+  readonly above: boolean;
   readonly color: Color | undefined;
   readonly hand: boolean;
 }
@@ -321,7 +323,9 @@ export function StyleBar({
   const below = y + height + 16;
   const above = y - size[1] - 16;
   const lowest = room[1] - FOOT - size[1];
-  const top = below <= lowest ? below : above >= EDGE ? above : Math.max(EDGE, lowest);
+  const fits = above >= EDGE;
+  const top =
+    fits && (selected.above || below > lowest) ? above : Math.min(below, Math.max(EDGE, lowest));
   const left = Math.max(EDGE, Math.min(x + width / 2 - size[0] / 2, room[0] - size[0] - EDGE));
   return (
     <div

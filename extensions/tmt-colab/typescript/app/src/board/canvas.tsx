@@ -250,7 +250,8 @@ export function BoardCanvas({
           maxWidthOrHeight: 1600,
           appState: {
             exportBackground: true,
-            viewBackgroundColor: '#ffffff',
+            // The component turns it over in the dark: this gives the board's own dark ground.
+            viewBackgroundColor: darkRef.current ? '#ebebeb' : '#ffffff',
             exportWithDarkMode: darkRef.current,
           },
         });
@@ -550,7 +551,24 @@ export function BoardCanvas({
             // While something moves, a bar beside it would only be in the way.
             const still = !state.selectedElementsAreBeingDragged && !state.editingTextElement;
             const box = chosen.length && still ? bounds(chosen) : undefined;
+            // The bar covers nothing where it can: over the selection when something is under it.
+            const covers = (top: number) => {
+              const middle = (box!.left + box!.right) / 2;
+              const [half, tall] = [165 / zoom.value, 46 / zoom.value];
+              return elements.some(
+                (one) =>
+                  !one.isDeleted &&
+                  !state.selectedElementIds[one.id] &&
+                  !state.selectedElementIds[(one.type === 'text' && one.containerId) || ''] &&
+                  one.x < middle + half &&
+                  one.x + one.width > middle - half &&
+                  one.y < top + tall &&
+                  one.y + one.height > top,
+              );
+            };
+            const gap = 16 / zoom.value;
             const next = box && {
+              above: covers(box.bottom + gap) && !covers(box.top - gap - 46 / zoom.value),
               at: [
                 (box.left + x) * zoom.value,
                 (box.top + y) * zoom.value,
