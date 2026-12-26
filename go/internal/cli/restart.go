@@ -994,6 +994,9 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 		o.State, o.Owner = core.OperationStarting, owner
 		if binding != nil {
 			o.Runtime = binding.Session.Runtime
+			if o.Moves() && binding.Server.Host != core.BuiltinHost {
+				o.Left = binding.Server.Host + " pane " + binding.PaneID
+			}
 		}
 	}); err != nil {
 		return false, nil
@@ -1391,6 +1394,9 @@ func leftBehind(operation core.MemberOperation, binding *core.Binding) string {
 	if operation.Left == "" || binding == nil {
 		return ""
 	}
+	if operation.Host == core.HeadlessHost {
+		return fmt.Sprintf("The member now runs without a terminal. %s is left at its shell.", operation.Left)
+	}
 	return fmt.Sprintf("The new agent runs in %s pane %s. %s is left without one: it was started before an update of %s.",
 		binding.Server.Host, binding.PaneID, operation.Left, flavor.Binary)
 }
@@ -1398,12 +1404,12 @@ func leftBehind(operation core.MemberOperation, binding *core.Binding) string {
 // watch follows the new agent until it reports itself, ends, or waits for its
 // user for so long that a later read has to settle it.
 func (w restartWorker) watch(ctx context.Context) *output.Failure {
-	arrived, place, failure := w.await(ctx)
+	arrived, note, failure := w.await(ctx)
 	if arrived != notArrived {
 		_ = w.advance(ctx, func(o *core.MemberOperation) {
-			o.State, o.Reason = core.OperationDone, ""
+			o.State, o.Reason = core.OperationDone, note
 			if o.Back {
-				o.State, o.Reason = core.OperationFailed, backMessage("The new place did not work.", string(o.Driver), "The member", place, arrived)
+				o.State, o.Reason = core.OperationFailed, backMessage("The new place did not work.", string(o.Driver), "The member", note, arrived)
 			}
 		})
 	}
@@ -1423,6 +1429,13 @@ const (
 	// confirmedThere: the agent itself has the conversation.
 	confirmedThere
 )
+
+func (view restartView) arrivalNote() string {
+	if view.operation.Back {
+		return view.returnPlace()
+	}
+	return leftBehind(*view.operation, view.binding)
+}
 
 // await is watch without the last word.
 func (w restartWorker) await(ctx context.Context) (arrival, string, *output.Failure) {
@@ -1445,10 +1458,10 @@ func (w restartWorker) await(ctx context.Context) (arrival, string, *output.Fail
 				return notArrived, "", bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1)
 			}
 			if running && headless && runnerAnswers(ctx, w.root, *view) || running && !headless && view.ready() {
-				return confirmedThere, view.returnPlace(), nil
+				return confirmedThere, view.arrivalNote(), nil
 			}
 			if running && !headless && !view.reportsStart() && time.Since(launchedAt) > restartSettled && processAlive(ctx, view.binding.Session.Runtime) {
-				return startedThere, view.returnPlace(), nil
+				return startedThere, view.arrivalNote(), nil
 			}
 			if running && !processAlive(ctx, view.binding.Session.Runtime) {
 				return notArrived, "", bindingFailure("LAUNCH_FAILED", string(view.operation.Driver)+" ended before it was ready.", 1)
