@@ -17,7 +17,8 @@ export function physicalKey(event: {
   return digit ?? (event.shiftKey ? letter! : letter!.toLowerCase());
 }
 
-/** What the component would do outside the board: files, its palette, its links and themes. */
+/** What the component would do outside the board (files, its palette, links and themes), and what a
+ * kept item has no name for: locks, mirrored pictures, fills, and the pickers of a bar we do not show. */
 export function closedKey(event: {
   code: string;
   altKey: boolean;
@@ -29,9 +30,14 @@ export function closedKey(event: {
   if (command)
     return (
       ['KeyS', 'KeyO', 'KeyK', 'Slash'].includes(event.code) ||
-      (event.shiftKey && ['KeyE', 'KeyP'].includes(event.code))
+      (event.shiftKey && ['KeyE', 'KeyP', 'KeyL'].includes(event.code)) ||
+      (event.altKey && event.code === 'KeyV')
     );
-  return event.altKey && event.shiftKey && event.code === 'KeyD';
+  if (event.altKey) return event.shiftKey && event.code === 'KeyD';
+  return (
+    ['KeyS', 'KeyG', 'KeyI'].includes(event.code) ||
+    (event.shiftKey && ['KeyH', 'KeyV'].includes(event.code))
+  );
 }
 
 const WRITES = 'input:not([type=button]), textarea, select, [contenteditable=true]';

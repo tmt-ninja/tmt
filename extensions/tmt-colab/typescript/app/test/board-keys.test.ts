@@ -22,4 +22,10 @@ it('keeps the keys silent that lead out of the board', () => {
   expect(press('KeyZ', { metaKey: true })).toBe(false);
   expect(press('KeyD', { metaKey: true })).toBe(false);
   expect(press('KeyP')).toBe(false);
+  // A kept item has no name for a lock, a mirrored picture or a fill.
+  expect(press('KeyL', { metaKey: true, shiftKey: true })).toBe(true);
+  expect(press('KeyH', { shiftKey: true })).toBe(true);
+  expect(press('KeyH')).toBe(false);
+  expect(press('KeyG')).toBe(true);
+  expect(press('KeyG', { metaKey: true })).toBe(false);
 });

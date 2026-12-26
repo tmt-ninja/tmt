@@ -1,7 +1,7 @@
 // One board for each conversation (#9466): a page's Chat or a thread. Nothing here loads the
-// drawing component. The trial keeps boards in this browser; the record comes in step 2.
+// drawing component. The serve keeps the boards (`sync.ts`); this browser keeps where it looked.
 import { useSyncExternalStore } from 'react';
-import type { BoardView, KeptBoard } from './canvas.js';
+import type { BoardView } from './canvas.js';
 import type { Board, BoardEdit } from './structure.js';
 
 export interface Conversation {
@@ -22,13 +22,15 @@ interface Open {
   readonly aside: boolean;
 }
 
-const DB = 'tmt-colab-board-trial';
+export const chatOf = (page: string): Conversation => ({ key: `chat:${page}`, label: 'Chat' });
+
+const DB = 'tmt-colab-boards';
 let database: Promise<IDBDatabase> | undefined;
 const store = () =>
   (database ??= new Promise((resolve, reject) => {
     const request = indexedDB.open(DB, 1);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore('boards');
+      request.result.createObjectStore('views');
       request.result.createObjectStore('places');
     };
     request.onsuccess = () => resolve(request.result);
@@ -103,14 +105,34 @@ export function openBoard(
   set({ conversation, aside: false });
 }
 export const closeBoard = () => set(undefined);
-export const putAside = (aside: boolean) => open && set({ ...open, aside });
+export function putAside(aside: boolean) {
+  if (!open) return;
+  // The board may have come without its Chat.
+  if (aside && open.conversation.key === pageChat?.key && !boxes.has(pageChat.key)) showChat?.();
+  set({ ...open, aside });
+}
+/** Here the board and its conversation take turns on the screen. */
+export const phone = () => matchMedia('(max-width: 760px)').matches;
 
 /** Opens the page's Chat, whose message box then says which conversation it is. */
 let showChat: (() => void) | undefined;
-export function onPage(chat: () => void) {
+let pageChat: Conversation | undefined;
+export function onPage(page: string, chat: () => void) {
   showChat = chat;
+  pageChat = chatOf(page);
+  // The trial's way in for an agent's drawing, as `tmt-board-given` is the way out. The record of
+  // step 2 replaces both.
+  const drawn = (event: Event) => {
+    const { key, ...drawing } = (event as CustomEvent<{ key: string } & FromAgent>).detail;
+    agentDraws(key, drawing);
+  };
+  addEventListener('tmt-board-drawn', drawn);
+  addEventListener('pagehide', flush);
   return () => {
+    removeEventListener('pagehide', flush);
+    removeEventListener('tmt-board-drawn', drawn);
     showChat = undefined;
+    pageChat = undefined;
     arriving = undefined;
     closeBoard();
   };
@@ -119,7 +141,8 @@ export function onPage(chat: () => void) {
 let atHand: Conversation | undefined;
 let arriving: Drawing | undefined;
 export const drawOn = (drawing: Drawing) => {
-  const conversation = open?.conversation ?? atHand;
+  // On a phone the board covers Chat, so it does not wait until Chat has opened.
+  const conversation = open?.conversation ?? atHand ?? (phone() ? pageChat : undefined);
   if (conversation) openBoard(conversation, { drawing });
   else arriving = drawing;
   if (!conversation) showChat?.();
@@ -154,23 +177,29 @@ async function boxOf(key: string) {
   return boxes.get(key);
 }
 
+/** The words that a comment's board begins with. They alone do not make a board. */
 export const PASSAGE = 'passage';
-export const loadBoard = (key: string) => read<KeptBoard>('boards', key);
-const pending = new Map<string, KeptBoard>();
+/** Which board of which page, as the serve names them. */
+export function boardOf(key: string): readonly [page: string, board: string] {
+  const [kind, , thread] = key.split(':');
+  const page = pageChat?.key.slice('chat:'.length) ?? key.split(':')[1]!;
+  return [page, kind === 'thread' ? thread! : 'chat'];
+}
+/** Where a person left a board, in this browser. */
+export const loadView = (key: string) => read<BoardView>('views', key).catch(() => undefined);
+let left: { key: string; view: BoardView } | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
-export function keepBoard(key: string, board: KeptBoard) {
-  // The first mark makes the board; looking at an empty one does not.
-  if (board.elements.every(({ id }) => id === PASSAGE)) return;
-  pending.set(key, board);
+export function keepView(key: string, view: BoardView) {
+  if (left && left.key !== key) flush();
+  left = { key, view };
   timer ??= setTimeout(flush, 400);
 }
-export function flush() {
+function flush() {
   clearTimeout(timer);
   timer = undefined;
-  for (const [key, board] of pending) void write('boards', key, board);
-  pending.clear();
+  if (left) void write('views', left.key, left.view);
+  left = undefined;
 }
-addEventListener('pagehide', flush);
 
 const NAME = /^whiteboard-[0-9a-f]{8}\.png$/;
 export const isBoardPicture = (filename: string) => NAME.test(filename);
@@ -204,5 +233,8 @@ export async function give(
 export async function openPlace(filename: string) {
   const place = await read<{ conversation: Conversation; view: BoardView }>('places', filename);
   if (place) openBoard(place.conversation, { view: place.view });
-  return !!place;
+  // Another browser gave it. With one conversation on the screen it is on that one's board.
+  else if (atHand && boxes.size === 1) openBoard(atHand);
+  else return false;
+  return true;
 }

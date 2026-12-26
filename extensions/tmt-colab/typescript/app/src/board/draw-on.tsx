@@ -1,6 +1,6 @@
 // "Draw on this" (#9466): a picture or a mockup of the page goes onto the board of the conversation.
 import { PenLine } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { framePictures } from '../renderer.js';
 import { drawOn, type Drawing } from './boards.js';
 
@@ -60,6 +60,8 @@ export async function takeDrawing(target: Element): Promise<Drawing | undefined>
 export function DrawOn() {
   const [at, setAt] = useState<{ target: Element; top: number; right: number }>();
   const [state, setState] = useState<'busy' | 'failed'>();
+  // Chat opens and the page moves under a pointer that rests: that is nobody pointing at a picture.
+  const pressed = useRef<readonly [number, number]>(undefined);
   useEffect(() => {
     const place = (target: Element) => {
       const box = target.getBoundingClientRect();
@@ -91,6 +93,10 @@ export function DrawOn() {
     const over = (event: Event) => {
       const node = event.target as Element | null;
       if (node?.closest('.board-draw-on')) return;
+      const [x, y] = pressed.current ?? [];
+      if (event instanceof PointerEvent && x !== undefined && y !== undefined)
+        if (Math.hypot(event.clientX - x, event.clientY - y) < 4) return;
+      pressed.current = undefined;
       const block = node?.closest('.tmt-block-images figure, .tmt-block-mockup');
       const target = block?.closest('.canvas-structured') && block.querySelector(PLACES);
       if (!target) return setAt(undefined);
@@ -114,7 +120,8 @@ export function DrawOn() {
       className="board-draw-on"
       style={{ top: at.top, right: at.right }}
       disabled={state === 'busy'}
-      onClick={async () => {
+      onClick={async (event) => {
+        pressed.current = [event.clientX, event.clientY];
         setState('busy');
         try {
           const drawing = await takeDrawing(at.target);

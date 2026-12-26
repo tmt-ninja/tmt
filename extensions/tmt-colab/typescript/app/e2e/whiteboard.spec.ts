@@ -66,7 +66,7 @@ test('a mockup is drawn on with Chat closed, given, sent, and leads back', async
   // Chat opens beside it, and both can be used.
   const [dock, chat] = await Promise.all([
     board(page).boundingBox(),
-    page.locator('.tmt-side-panel').boundingBox(),
+    page.getByRole('complementary', { name: 'Page panel' }).boundingBox(),
   ]);
   expect(dock!.x + dock!.width).toBeLessThanOrEqual(chat!.x);
 
@@ -83,8 +83,8 @@ test('a mockup is drawn on with Chat closed, given, sent, and leads back', async
     Array.from({ length: 40 }, (_, at) => {
       const turn = (at / 39) * 2 * Math.PI;
       return [
-        x + width * (0.5 + 0.56 * Math.cos(turn)),
-        y + height * (0.5 + 0.56 * Math.sin(turn)),
+        x + width * (0.5 + 0.62 * Math.cos(turn)),
+        y + height * (0.5 + 0.62 * Math.sin(turn)),
       ] as const;
     }),
   );
@@ -210,6 +210,12 @@ test('its keys pick the tools, also with Zhuyin, and stay out of Chat', async ({
   await expect(list).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(tool).toHaveAttribute('data-tool', 'selection');
+  // The menu under + closes before the board, too.
+  await button(page, 'More to add').click();
+  await expect(button(page, 'More to add')).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'More to add')).toHaveAttribute('aria-expanded', 'false');
+  await expect(board(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(board(page)).toHaveCount(0);
 });
@@ -242,4 +248,102 @@ test('on a phone the board and Chat change places and nothing is lost', async ({
   await button(page, 'Give to agent').click();
   await expect(chat).toHaveText('Look at this');
   await expect(page.getByTestId('attachment-chip').filter({ visible: true })).toHaveCount(1);
+});
+
+test('what every tool draws comes back from the kept items alone', async ({ page }) => {
+  await openPage(page, [1440, 900]);
+  await openChat(page);
+  await openBoard(page);
+  const kept = () =>
+    page.evaluate(() => (window as unknown as { tmtBoard: { items(): Board } }).tmtBoard.items());
+  const press = (key: string) => page.keyboard.press(key);
+  const draw = async (key: string, points: readonly (readonly [number, number])[]) => {
+    await press(key);
+    await stroke(page, points);
+  };
+  const count = async (many: number) =>
+    expect.poll(async () => (await kept()).items.length).toBe(many);
+  await draw('2', [
+    [60, 60],
+    [200, 130],
+  ]);
+  await draw('3', [
+    [320, 50],
+    [480, 150],
+  ]);
+  await draw('4', [
+    [60, 260],
+    [200, 340],
+  ]);
+  await count(3);
+  // Joined at both ends, away from the middle; then one with a loose end that goes up and left.
+  await draw('5', [
+    [203, 75],
+    [260, 80],
+    [330, 100],
+  ]);
+  await draw('5', [
+    [600, 300],
+    [560, 280],
+    [500, 220],
+  ]);
+  await draw('6', [
+    [560, 420],
+    [600, 400],
+    [700, 340],
+  ]);
+  await draw('7', [
+    [300, 260],
+    [340, 300],
+    [380, 250],
+    [420, 320],
+  ]);
+  await count(7);
+  await press('8');
+  const box = (await surface(page).boundingBox())!;
+  await page.mouse.click(box.x + 300, box.y + 420);
+  await page.keyboard.type('Two words');
+  await press('Escape');
+  await press('n');
+  await expect(page.locator('textarea.excalidraw-wysiwyg')).toBeFocused();
+  await page.keyboard.type('A note');
+  await press('Escape');
+  await count(9);
+  await draw('f', [
+    [40, 480],
+    [240, 620],
+  ]);
+  await count(10);
+  // By hand, turned, larger, in a group and another color: one selection of each.
+  await press('1');
+  await page.mouse.click(box.x + 60, box.y + 90);
+  await button(page, 'Drawn by hand').click();
+  await button(page, 'blue').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('ControlOrMeta+g');
+  // Escape lets go of the selection first; the board stays.
+  await press('Escape');
+  await expect(page.locator('.board-style')).toHaveCount(0);
+  await expect(board(page)).toBeVisible();
+
+  const before = await kept();
+  expect(before.items.map(({ kind }) => kind).toSorted()).toEqual(
+    ['arrow', 'arrow', 'box', 'box', 'box', 'frame', 'line', 'mark', 'note', 'words'].toSorted(),
+  );
+  expect(before.items.find(({ hand }) => hand)).toMatchObject({ kind: 'box', color: 'blue' });
+  await capture(page, 'drawn-first');
+  await page.evaluate((board) => {
+    const { tmtBoard } = window as unknown as { tmtBoard: { draw(board: Board): void } };
+    tmtBoard.draw({ board: 1, items: [] });
+    tmtBoard.draw(board);
+  }, before);
+  await expect.poll(kept).toEqual(before);
+  await capture(page, 'drawn-again');
+  // Once more, so that nothing wanders a little each time it is opened.
+  await page.evaluate(
+    (board) =>
+      (window as unknown as { tmtBoard: { draw(board: Board): void } }).tmtBoard.draw(board),
+    await kept(),
+  );
+  await expect.poll(kept).toEqual(before);
 });

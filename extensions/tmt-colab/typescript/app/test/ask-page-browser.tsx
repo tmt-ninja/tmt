@@ -10,6 +10,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { ReadRefusedError, type TerminalSend } from '../src/ask-remote.js';
 import type { AskBinding, PageAsk } from '../src/ask-panel.js';
 import type { MessageAttachments, ThreadBinding } from '../src/thread-store.js';
+import { serveBoards } from './board-serve.js';
 import { statusBatch } from './status-batch.js';
 import {
   AttachmentStaleError,
@@ -442,6 +443,7 @@ export async function mount(
   resumeAttachmentUploads();
   finishStatusNotice();
   finishQuestionDirectory();
+  serveBoards(id(1));
   root?.unmount();
   document.getElementById('ask-page-fixture')?.remove();
   document.getElementById('root')?.setAttribute('hidden', '');

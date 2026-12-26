@@ -1,6 +1,8 @@
 // A board as an agent reads and writes it (#9466, step 1): things, words and what joins what. It is
 // ours: nothing of the drawing component's own file format goes out or comes in.
 
+import { edgePoint, heldPoint, holdOf, type End, type Hold, type Shape } from './hold.js';
+
 export type Place = readonly [x: number, y: number, width: number, height: number];
 export const COLORS = {
   ink: '#1f1e1b',
@@ -14,7 +16,7 @@ export type Color = keyof typeof COLORS;
 
 export interface BoardItem {
   readonly id: string;
-  /** `box`, `note`, `words`, `arrow`, `picture`, `mark`; another kind is kept as it came. */
+  /** `box`, `note`, `words`, `arrow`, `line`, `picture`, `frame`, `mark`; another is kept as it came. */
   readonly kind: string;
   readonly at?: readonly number[];
   readonly text?: string;
@@ -25,10 +27,34 @@ export interface BoardItem {
   readonly to?: string;
   readonly file?: string;
   readonly name?: string;
+  /** The frame that holds it. */
+  readonly in?: string;
+  // What only a person's drawing needs. An agent does not get these and need not know them.
+  /** Its place among the others, from below to above. */
+  readonly order?: string;
+  /** Whole degrees. */
+  readonly angle?: number;
+  /** Drawn by hand, not calm. */
+  readonly hand?: true;
+  readonly groups?: readonly string[];
+  /** Whole half pixels: the start, from the left top corner of `at`, then the step to each point. */
+  readonly line?: readonly number[];
+  readonly fromAt?: Hold;
+  readonly toAt?: Hold;
+  /** Tenths of a pixel, where it is not the tool's own. */
+  readonly thick?: number;
+  /** The height of the letters, where it is not 16. */
+  readonly size?: number | readonly [width: number, height: number];
+  /** A person set the width of the words. */
+  readonly wrap?: true;
   /** What a pen mark goes around, over, or ends at. Left out where the drawing does not say. */
   readonly around?: readonly string[];
   readonly over?: readonly string[];
   readonly near?: string;
+  /** The picture under a pen mark that holds nothing whole, and which part of it, in percent:
+   * left, top, width, height. */
+  readonly on?: string;
+  readonly part?: Place;
   readonly [other: string]: unknown;
 }
 export interface Board {
@@ -56,8 +82,17 @@ export interface Drawn {
   readonly containerId?: string | null;
   readonly fileId?: string | null;
   readonly points?: readonly (readonly [number, number])[];
-  readonly startBinding?: { readonly elementId: string } | null;
-  readonly endBinding?: { readonly elementId: string } | null;
+  readonly startBinding?: { readonly elementId: string; readonly focus?: number } | null;
+  readonly endBinding?: { readonly elementId: string; readonly focus?: number } | null;
+  readonly angle?: number;
+  readonly index?: string | null;
+  readonly groupIds?: readonly string[];
+  readonly frameId?: string | null;
+  readonly name?: string | null;
+  readonly roughness?: number;
+  readonly strokeWidth?: number;
+  readonly fontSize?: number;
+  readonly autoResize?: boolean;
   readonly customData?: Record<string, unknown>;
 }
 
@@ -126,6 +161,25 @@ export function readMark(
   return near.length === 1 ? { near: near[0]! } : {};
 }
 
+/** A ring around one button of a mockup: the part of the picture that it stands on. */
+export function partOf(
+  [x, y, width, height]: Place,
+  pictures: readonly { id: string; at: Place }[],
+): Pick<BoardItem, 'on' | 'part'> {
+  // The uppermost picture is the one that a person sees there.
+  const under = pictures.findLast(({ at }) => inside([x + width / 2, y + height / 2], at));
+  if (!under) return {};
+  const [left, top, wide, high] = under.at;
+  const cut = (value: number) => Math.min(1, Math.max(0, value));
+  const [from, down] = [cut((x - left) / wide), cut((y - top) / high)];
+  const [to, end] = [cut((x + width - left) / wide), cut((y + height - top) / high)];
+  const percent = (value: number) => Math.round(value * 100);
+  return {
+    on: under.id,
+    part: [percent(from), percent(down), percent(to - from), percent(end - down)],
+  };
+}
+
 const colorName = (value: string | undefined): Color | undefined => {
   const known = (Object.keys(COLORS) as Color[]).find(
     (name) => COLORS[name] === value?.toLowerCase(),
@@ -133,103 +187,172 @@ const colorName = (value: string | undefined): Color | undefined => {
   return known === 'ink' ? undefined : known;
 };
 
-/** The drawing as a structure. `fileName` gives a pasted picture its name. */
-export function readBoard(
+/** The usual line of a tool, in tenths of a pixel. */
+export const usualThick = (kind: string) => (kind === 'mark' ? 8 : 16);
+const absolute = (one: Drawn) => (one.points ?? []).map(([x, y]): Point => [one.x + x, one.y + y]);
+const around = (points: readonly Point[]): Place => {
+  const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)];
+  const [left, top] = [round(Math.min(...xs)), round(Math.min(...ys))];
+  return [left, top, round(Math.max(...xs) - left), round(Math.max(...ys) - top)];
+};
+/** Points as a flat list of half pixels from the corner of their place, each from the one before. */
+export function packLine(points: readonly Point[], [left, top]: readonly number[]): number[] {
+  let [x, y] = [left! * 2, top! * 2];
+  return points.flatMap((point) => {
+    const [across, down] = [round(point[0] * 2), round(point[1] * 2)];
+    const step = [across - x, down - y];
+    [x, y] = [across, down];
+    return step;
+  });
+}
+export function unpackLine(line: readonly number[], [left, top]: readonly number[]): Point[] {
+  let [x, y] = [left! * 2, top! * 2];
+  const points: Point[] = [];
+  for (let at = 0; at + 1 < line.length; at += 2) {
+    x += line[at]!;
+    y += line[at + 1]!;
+    points.push([x / 2, y / 2]);
+  }
+  return points;
+}
+
+/** The drawing as it is kept: from these items alone it can be drawn again. */
+export function keepBoard(
   drawn: readonly Drawn[],
   fileName: (file: string) => string | undefined = () => undefined,
 ): Board {
   const live = drawn.filter((one) => !one.isDeleted);
-  const words = new Map<string, string>();
-  for (const one of live)
-    if (one.type === 'text' && one.containerId)
-      words.set(one.containerId, (one.originalText ?? one.text ?? '').trim());
-  const things = live.filter(
-    (one) =>
-      SHAPES.has(one.type) || one.type === 'image' || (one.type === 'text' && !one.containerId),
+  const byId = new Map(live.map((one) => [one.id, one]));
+  const words = new Map(
+    live.flatMap((one) => (one.type === 'text' && one.containerId ? [[one.containerId, one]] : [])),
   );
-  const places = things.map((one) => ({ id: one.id, at: place(one) }));
-  const named = new Set(things.map(({ id }) => id));
   const items = live.flatMap((one): BoardItem[] => {
+    if (one.type === 'text' && one.containerId && byId.has(one.containerId)) return [];
+    const label = one.type === 'text' ? one : words.get(one.id);
+    const text = (label?.originalText ?? label?.text ?? '').trim();
     const color = colorName(one.strokeColor);
-    const text = words.get(one.id);
-    const common = { id: one.id, at: place(one) };
-    const rest = { ...(text && { text }), ...(color && { color }) };
+    const angle = round(((one.angle ?? 0) * 180) / Math.PI) % 360;
+    const size = label?.fontSize === undefined ? 16 : round(label.fontSize);
+    const kind = SHAPES.has(one.type)
+      ? one.customData?.note
+        ? 'note'
+        : 'box'
+      : ({ text: 'words', image: 'picture', freedraw: 'mark' }[one.type] ?? one.type);
+    const thick = round((one.strokeWidth ?? usualThick(kind) / 10) * 10);
+    const lined = ['mark', 'box', 'arrow', 'line'].includes(kind);
+    const every = {
+      ...(one.frameId && byId.has(one.frameId) && { in: one.frameId }),
+      ...(one.index && { order: one.index }),
+      ...(angle && { angle }),
+      ...(one.groupIds?.length && { groups: one.groupIds }),
+      ...(one.roughness && kind !== 'mark' && kind !== 'picture' && { hand: true as const }),
+      ...(lined && thick !== usualThick(kind) && { thick }),
+      ...(text && size !== 16 && { size }),
+    };
     const kept = one.customData?.item as BoardItem | undefined;
-    if (kept) return [{ ...kept, ...common }];
-    if (SHAPES.has(one.type))
+    if (kept) return [{ ...kept, ...every, id: one.id, at: place(one) }];
+    const start = { id: one.id, kind };
+    const rest = { ...(text && { text }), ...(color && { color }), ...every };
+    if (kind === 'arrow' || kind === 'line') {
+      const points = absolute(one);
+      const hold = (side: 'from' | 'to') => {
+        const bound = side === 'from' ? one.startBinding : one.endBinding;
+        const thing = bound && byId.get(bound.elementId);
+        if (!thing) return {};
+        const next = points.at(side === 'from' ? 1 : -2) ?? [one.x, one.y];
+        const held = holdOf(
+          { at: place(thing), shape: thing.type as Shape, angle: thing.angle },
+          bound.focus ?? 0,
+          next,
+        );
+        return { [side]: thing.id, ...(held && { [`${side}At`]: held }) };
+      };
+      const ends: Partial<BoardItem> = { ...hold('from'), ...hold('to') };
+      const straight = ends.from !== undefined && ends.to !== undefined && points.length < 3;
+      const at = points.length ? around(points) : place(one);
       return [
         {
-          id: one.id,
-          kind: one.customData?.note ? 'note' : 'box',
-          ...(one.type !== 'rectangle' && { shape: one.type as 'ellipse' | 'diamond' }),
+          ...start,
+          ...ends,
           ...rest,
-          at: common.at,
-        },
-      ];
-    if (one.type === 'text')
-      return one.containerId
-        ? []
-        : [
-            {
-              id: one.id,
-              kind: 'words',
-              text: (one.originalText ?? one.text ?? '').trim(),
-              ...(color && { color }),
-              at: common.at,
-            },
-          ];
-    if (one.type === 'arrow' || (one.type === 'line' && (one.startBinding || one.endBinding))) {
-      const from = one.startBinding?.elementId;
-      const to = one.endBinding?.elementId;
-      return [
-        {
-          id: one.id,
-          kind: 'arrow',
-          ...(from && named.has(from) && { from }),
-          ...(to && named.has(to) && { to }),
-          ...rest,
-          at: common.at,
+          // Joined at both ends without a bend, its place comes from the two things.
+          ...(points.length && !straight && { line: packLine(points, at) }),
+          ...(!straight && { at }),
         },
       ];
     }
-    if (one.type === 'image') {
+    if (kind === 'mark') {
+      const points = absolute(one);
+      const at = points.length ? around(points) : place(one);
+      return [{ ...start, ...rest, line: packLine(points, at), at }];
+    }
+    if (kind === 'picture') {
       const name = one.fileId ? fileName(one.fileId) : undefined;
-      return [
-        {
-          id: one.id,
-          kind: 'picture',
-          ...(one.fileId && { file: one.fileId }),
-          ...(name && { name }),
-          at: common.at,
-        },
-      ];
+      const file = one.fileId ? { file: one.fileId } : {};
+      return [{ ...start, ...file, ...(name && { name }), ...every, at: place(one) }];
     }
-    if (one.type === 'freedraw' || one.type === 'line') {
-      const points = (one.points ?? []).map(([x, y]): Point => [one.x + x, one.y + y]);
-      const xs = points.map(([x]) => x);
-      const ys = points.map(([, y]) => y);
-      const at: Place = points.length
-        ? [
-            round(Math.min(...xs)),
-            round(Math.min(...ys)),
-            round(Math.max(...xs) - Math.min(...xs)),
-            round(Math.max(...ys) - Math.min(...ys)),
-          ]
-        : common.at;
-      return [
-        {
-          id: one.id,
-          kind: 'mark',
-          ...readMark(points, places),
-          ...(color && { color }),
-          at,
-        },
-      ];
-    }
-    return [{ id: one.id, kind: one.type, ...rest, at: common.at }];
+    const shape: Pick<BoardItem, 'shape'> =
+      one.type === 'ellipse' || one.type === 'diamond' ? { shape: one.type } : {};
+    const wrap = kind === 'words' && one.autoResize === false ? { wrap: true as const } : {};
+    const title = kind === 'frame' && one.name ? { text: one.name } : {};
+    return [{ ...start, ...(kind === 'box' && shape), ...rest, ...title, ...wrap, at: place(one) }];
   });
   return { board: 1, items };
 }
+
+/** What only the drawing needs, which an agent neither gets nor has to know. */
+const DRAWING = new Set<string>(
+  'order angle hand groups line fromAt toAt thick size wrap'.split(' '),
+);
+const DRAWN = new Set([
+  ...DRAWING,
+  ...'id kind at text shape color from to file name in'.split(' '),
+]);
+/** The items of a drawing with what `before` has and this version does not know. A later version, or
+ * an agent, wrote it, and it is not ours to take away. */
+export const withUnknown = (
+  items: readonly BoardItem[],
+  before: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+): BoardItem[] =>
+  items.map((item) => {
+    const old = Object.entries(before.get(item.id) ?? {}).filter(([name]) => !DRAWN.has(name));
+    return old.length ? { ...Object.fromEntries(old), ...item } : item;
+  });
+/** The structure that an agent gets: the kept items, and what the pen's marks are about. */
+export function readBoard(
+  drawn: readonly Drawn[],
+  fileName?: (file: string) => string | undefined,
+): Board {
+  const { items } = keepBoard(drawn, fileName);
+  const places = items.flatMap(({ id, kind, at }) =>
+    ['box', 'note', 'words', 'picture'].includes(kind)
+      ? [{ id, kind, at: at as unknown as Place }]
+      : [],
+  );
+  return {
+    board: 1,
+    items: items.map((item) => {
+      const seen = Object.entries(item).filter(([name]) => !DRAWING.has(name));
+      const own = joins(item) && !item.at && drawn.find(({ id }) => id === item.id);
+      const at = own && { at: own.points?.length ? around(absolute(own)) : place(own) };
+      let marks: Partial<BoardItem> = {};
+      if (item.kind === 'mark') {
+        marks = readMark(unpackLine(item.line!, item.at!), places);
+        if (!marks.around)
+          marks = {
+            ...marks,
+            ...partOf(
+              item.at as Place,
+              places.filter(({ kind }) => kind === 'picture'),
+            ),
+          };
+      }
+      return { ...(Object.fromEntries(seen) as unknown as BoardItem), ...at, ...marks };
+    }),
+  };
+}
+
+export const joins = ({ kind }: BoardItem) => kind === 'arrow' || kind === 'line';
 
 /** A structure somebody wrote, or why it cannot be one. */
 export function parseBoard(value: unknown): Board {
@@ -255,8 +378,10 @@ export function parseBoard(value: unknown): Board {
   }
   for (const item of board.items)
     for (const end of ['from', 'to'] as const)
-      if (item.kind === 'arrow' && item[end] !== undefined && !seen.has(item[end]!))
-        throw new Error(`The arrow "${item.id}" goes ${end} "${item[end]}", which is not there.`);
+      if (joins(item) && item[end] !== undefined && !seen.has(item[end]!))
+        throw new Error(
+          `The ${item.kind} "${item.id}" goes ${end} "${item[end]}", which is not there.`,
+        );
   return board;
 }
 
@@ -266,17 +391,21 @@ export function applyEdit(board: Board, { put = [], change = [], remove = [] }: 
   for (const next of change) {
     const old = items.get(next.id);
     if (!old) throw new Error(`"${next.id}" is not on the board.`);
-    items.set(next.id, { ...old, ...next });
+    const all = { ...old, ...next };
+    // Joined to something else, or put elsewhere by its two corners, it is a new straight line.
+    if (joins(old) && ('from' in next || 'to' in next || 'at' in next) && !next.line)
+      Object.assign(all, { line: undefined, fromAt: undefined, toAt: undefined });
+    items.set(next.id, all);
   }
   for (const item of put) items.set(item.id, item);
   // An arrow whose end has gone stays, as a drawn one does, joined to nothing there.
   const left = [...items.values()].map((item) => {
-    if (item.kind !== 'arrow') return item;
-    const { from, to, ...rest } = item;
+    if (!joins(item)) return item;
+    const { from, to, fromAt, toAt, ...rest } = item;
     return {
       ...rest,
-      ...(from && items.has(from) && { from }),
-      ...(to && items.has(to) && { to }),
+      ...(from && items.has(from) && { from, ...(fromAt && { fromAt }) }),
+      ...(to && items.has(to) && { to, ...(toAt && { toAt }) }),
     } as BoardItem;
   });
   return parseBoard({ board: 1, items: left });
@@ -299,6 +428,7 @@ export function textSize(text: string): readonly [number, number] {
 export function placeItems(items: readonly BoardItem[]): (BoardItem & { readonly at?: Place })[] {
   const size = (item: BoardItem): readonly [number, number] => {
     if (item.at?.length === 4) return [item.at[2]!, item.at[3]!];
+    if (item.kind === 'frame') return [480, 320];
     if (Array.isArray(item.size)) return item.size as unknown as readonly [number, number];
     const [width, height] = textSize(item.text ?? '');
     if (item.kind === 'words') return [Math.max(width, 16), Math.max(height, 20)];
@@ -306,9 +436,9 @@ export function placeItems(items: readonly BoardItem[]): (BoardItem & { readonly
     const wide = item.shape ? 1.5 : 1;
     return [Math.max(150, (width + 36) * wide), Math.max(58, (height + 36) * wide)];
   };
-  const things = items.filter(({ kind }) => kind !== 'arrow' && kind !== 'mark');
+  const things = items.filter((item) => !joins(item) && item.kind !== 'mark');
   const loose = things.filter(({ at }) => !at);
-  const arrows = items.filter(({ kind, from, to }) => kind === 'arrow' && from && to);
+  const arrows = items.filter((item) => joins(item) && item.from && item.to);
   const column = new Map(loose.map(({ id }) => [id, 0]));
   // As many rounds as there are things; a circle of arrows stops there.
   for (let round = 0; round < loose.length; round++) {
@@ -352,7 +482,7 @@ export function placeItems(items: readonly BoardItem[]): (BoardItem & { readonly
       x += Math.max(...stack.map((item) => size(item)[0])) + Math.max(90, words + 70);
   }
   return items.map((item) => {
-    if (item.kind === 'arrow' || item.kind === 'mark') return item as never;
+    if (joins(item) || item.kind === 'mark') return item as never;
     const at = placed.get(item.id) ?? [item.at![0]!, item.at![1]!, ...size(item)];
     return { ...item, at: at as Place };
   });
@@ -398,10 +528,11 @@ export function boardAreas(items: readonly BoardItem[], apart = 200): Area[] {
  * place, for the mark cannot follow. */
 export function tidyItems(items: readonly BoardItem[]): BoardItem[] {
   const marked = new Set(
-    items.flatMap(({ around = [], over = [], near }) => [
+    items.flatMap(({ around = [], over = [], near, on }) => [
       ...around,
       ...over,
       ...(near ? [near] : []),
+      ...(on ? [on] : []),
     ]),
   );
   const joined = new Set(items.flatMap(({ from, to }) => (from && to ? [from, to] : [])));
@@ -414,7 +545,7 @@ export function tidyItems(items: readonly BoardItem[]): BoardItem[] {
   const placed = placeItems([
     ...loose.map((item) => ({ ...item, at: undefined, size: sizes.get(item.id)!.slice(2) })),
     ...items.filter(({ from, to }) => ids.has(from ?? '') && ids.has(to ?? '')),
-  ] as BoardItem[]).filter(({ kind }) => kind !== 'arrow');
+  ] as BoardItem[]).filter((item) => !joins(item));
   const first = [
     Math.min(...placed.map(({ at }) => at![0])),
     Math.min(...placed.map(({ at }) => at![1])),
@@ -425,20 +556,11 @@ export function tidyItems(items: readonly BoardItem[]): BoardItem[] {
   })) as BoardItem[];
 }
 
-/** Where an arrow between two items starts and ends: on their edges, along their middle line. */
-export function arrowBetween(from: Place, to: Place, gap = 6): readonly [Point, Point] {
-  const middle = ([x, y, width, height]: Place): Point => [x + width / 2, y + height / 2];
-  const a = middle(from);
-  const b = middle(to);
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const long = Math.hypot(dx, dy) || 1;
-  const edge = (at: Place, sign: 1 | -1, origin: Point): Point => {
-    const reach = Math.min(
-      dx ? at[2] / 2 / Math.abs(dx / long) : Infinity,
-      dy ? at[3] / 2 / Math.abs(dy / long) : Infinity,
-    );
-    const by = Math.min(reach + gap, long / 2);
-    return [origin[0] + (sign * by * dx) / long, origin[1] + (sign * by * dy) / long];
-  };
-  return [edge(from, 1, a), edge(to, -1, b)];
+/** Where an arrow between two items starts and ends: on their edges, along the line between the
+ * places it holds on to. */
+export function arrowBetween(from: End | Place, to: End | Place, gap = 6): readonly [Point, Point] {
+  const end = (one: End | Place): End =>
+    Array.isArray(one) ? { at: one as unknown as Place } : (one as End);
+  const [a, b] = [end(from), end(to)];
+  return [edgePoint(a, heldPoint(b), gap), edgePoint(b, heldPoint(a), gap)];
 }

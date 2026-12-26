@@ -35,8 +35,7 @@
   left: var(--tmt-ui-space-m);
 }
 .board-dock :is(button, input),
-.board-switch button,
-.board-draw-on {
+.board-switch button {
   font: inherit;
 }
 .board-dock button,
@@ -57,8 +56,7 @@
   outline-offset: 1px;
 }
 .board-dock svg,
-.board-switch svg,
-.board-draw-on svg {
+.board-switch svg {
   flex: none;
   width: 16px;
   height: 16px;
@@ -152,11 +150,6 @@
   position: relative;
   flex: 1;
   min-height: 0;
-}
-.board-opening {
-  margin: 0;
-  padding: 24px;
-  color: var(--tmt-ui-color-secondary);
 }
 .board-float {
   position: absolute;
@@ -261,29 +254,17 @@
   justify-self: end;
 }
 
-/* On a picture or a mockup of the page. */
-.board-draw-on {
-  position: fixed;
-  z-index: 48;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  min-height: 0;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--tmt-ui-color-text);
-  color: var(--tmt-ui-surface-paper);
+.board-waits {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  left: 50%;
+  margin: 0;
+  translate: -50% 0;
+  color: var(--tmt-ui-color-secondary);
   font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
+  pointer-events: none;
 }
-.board-draw-on svg {
-  width: 13px;
-  height: 13px;
-}
-
 .board-switch {
   display: none;
 }

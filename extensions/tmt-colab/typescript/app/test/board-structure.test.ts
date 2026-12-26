@@ -1,11 +1,16 @@
 import { expect, it } from 'vite-plus/test';
+import { focusOf, holdOf } from '../src/board/hold.js';
 import {
   applyEdit,
   arrowBetween,
+  keepBoard,
+  packLine,
+  unpackLine,
   parseBoard,
   placeItems,
   readBoard,
   boardAreas,
+  partOf,
   readMark,
   tidyItems,
   type Drawn,
@@ -148,4 +153,68 @@ it('finds areas by the empty room between them, and tidies only what no mark is 
     ['a', [30, 50, 100, 60]],
     ['b', [220, 50, 100, 60]],
   ]);
+});
+
+it('keeps a line as steps that move with its place', () => {
+  const points = [
+    [10, 40],
+    [30.5, 20],
+    [12, 21],
+  ] as const;
+  const line = packLine(points, [10, 20]);
+  expect(line).toEqual([0, 40, 41, -40, -37, 2]);
+  expect(unpackLine(line, [10, 20])).toEqual(points);
+  expect(unpackLine(line, [110, 20])[0]).toEqual([110, 40]);
+});
+
+it('keeps the direction of a loose arrow, and leaves out what the drawing gives', () => {
+  const { items } = keepBoard([
+    box('a', [0, 0, 100, 60]),
+    box('b', [300, 0, 100, 60], { roughness: 1, angle: Math.PI / 2, index: 'a1' }),
+    box('up', [200, 200, 80, 40], {
+      type: 'arrow',
+      points: [
+        [0, 0],
+        [-80, -40],
+      ],
+    }),
+    box('ab', [106, 30, 188, 0], {
+      type: 'line',
+      points: [
+        [0, 0],
+        [188, 0],
+      ],
+      startBinding: { elementId: 'a', focus: 0 },
+      endBinding: { elementId: 'b', focus: 0 },
+    }),
+  ]);
+  expect(items).toEqual([
+    { id: 'a', kind: 'box', at: [0, 0, 100, 60] },
+    { id: 'b', kind: 'box', hand: true, angle: 90, order: 'a1', at: [300, 0, 100, 60] },
+    { id: 'up', kind: 'arrow', line: [160, 80, -160, -80], at: [120, 160, 80, 40] },
+    { id: 'ab', kind: 'line', from: 'a', to: 'b' },
+  ]);
+});
+
+it('says where an arrow holds on in the terms of the thing, and back', () => {
+  const from = [400, 30] as const;
+  for (const shape of [undefined, 'ellipse', 'diamond'] as const)
+    for (const focus of [-0.8, -0.3, 0.3, 0.8]) {
+      const end = { at: [0, 0, 100, 60] as Place, shape };
+      const hold = holdOf(end, focus, from);
+      expect(hold).toBeDefined();
+      expect(focusOf({ ...end, hold }, from)).toBeCloseTo(focus, 1);
+    }
+  expect(holdOf({ at: [0, 0, 100, 60] }, 0, from)).toBeUndefined();
+});
+
+it('a ring on a picture says which part of it, and only of the picture that is seen there', () => {
+  const pictures = [
+    { id: 'below', at: [0, 0, 400, 400] as const },
+    { id: 'above', at: [100, 100, 200, 100] as const },
+  ];
+  expect(partOf([110, 120, 100, 50], pictures)).toEqual({ on: 'above', part: [5, 20, 50, 50] });
+  // A ring a little wider than the picture ends at its edges.
+  expect(partOf([-20, 300, 440, 40], pictures)).toEqual({ on: 'below', part: [0, 75, 100, 10] });
+  expect(partOf([500, 500, 40, 40], pictures)).toEqual({});
 });

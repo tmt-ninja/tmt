@@ -1,11 +1,11 @@
 // The board of a conversation, beside its message box (#9466).
-import './message.css';
+import './page.css';
 import { BrowserIconAction } from '@tmt/browser-ui/react';
 import { Presentation } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import type { AttachmentDraft } from '../attachment-draft.js';
 import { anchorQuote, type ThreadView } from '../thread-records.js';
-import { openBoard, registerBox, useDrawnByAgent } from './boards.js';
+import { chatOf, openBoard, registerBox, useDrawnByAgent } from './boards.js';
 
 /** The page's Chat has one board, and so has each thread that is replied to. A comment that is not
  * sent yet has none. */
@@ -23,7 +23,7 @@ export function BoardButton({
   disabled: boolean;
 }) {
   const passage = chat ? undefined : anchorQuote(thread?.anchor)?.exact;
-  const key = chat ? `chat:${page}` : thread && `thread:${thread.ref.writer}:${thread.ref.id}`;
+  const key = chat ? chatOf(page).key : thread && `thread:${thread.ref.writer}:${thread.ref.id}`;
   const conversation = useMemo(
     () => key && { key, label: chat ? 'Chat' : 'Comment', ...(passage && { passage }) },
     [key, chat, passage],

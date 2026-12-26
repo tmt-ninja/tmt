@@ -8,14 +8,9 @@ import path from 'node:path';
 const KEPT = /\/(?:Excalifont-Regular-a88b72a2|Nunito-Regular-\w+TQ3j6zb)/;
 /** Cuts fonts for an SVG. The board makes PNG only, and this carries 1.8 MB. */
 const SUBSET = /\/subset-(?:shared|worker)\.chunk\.js$/;
+/** The component's way to open and save files, which splits itself too. */
+const FILES = /[\\/]node_modules[\\/]browser-fs-access[\\/]/;
 const NOT_HERE = 'virtual:colab-board-not-here';
-
-/** The component and what only it uses, in one file that loads with the first open board. */
-export const boardChunk = {
-  name: 'board-canvas',
-  test: /[\\/]node_modules[\\/](?:@excalidraw|browser-fs-access|canvas-roundrect-polyfill|es6-promise-pool|fractional-indexing|fuzzy|image-blob-reduce|jotai|jotai-scope|open-color|perfect-freehand|pica|png-chunk-text|png-chunks-encode|png-chunks-extract|points-on-curve|tunnel-rat)[\\/]|virtual:colab-board/,
-  priority: 1,
-};
 
 export function boardAssets() {
   const root = path.join(
@@ -45,26 +40,42 @@ export function boardAssets() {
         ? "export const parseMermaidToExcalidraw = () => { throw new Error('Not on the board'); };"
         : undefined,
     transform(source: string, id: string) {
-      if (!building || !id.startsWith(root)) return;
+      if (!building || !(id.startsWith(root) || FILES.test(id))) return;
       // The letters of the component's own bars, which the board does not show.
       if (/\.css(?:$|\?)/.test(id))
         return { code: source.replace(/@font-face\s*{[^}]*}/g, ''), map: null };
-      if (!source.includes('ASSETS_FALLBACK_URL')) return;
       const imports: string[] = [];
-      const code = source
-        .replace(/"\.\/(fonts\/[^"]+\.woff2)"/g, (_, file: string) => {
-          fonts++;
-          // The component's own word for a font that the reader has or has not.
-          if (!KEPT.test(file)) return '"local:"';
-          const name = `boardFont${imports.length}`;
-          imports.push(
-            `import ${name} from ${JSON.stringify(`${path.join(path.dirname(id), file)}?url&no-inline`)};`,
-          );
-          return `new URL(${name}, location.href).href`;
-        })
-        .replace(/`https:\/\/esm\.sh\/(?:[^`]|`[^`]*`)*?\/dist\/prod\/`/, '"about:invalid"');
-      if (code.includes('https://esm.sh')) throw new Error('The board still names a font host');
-      return { code: `${imports.join('\n')}\n${code}`, map: null };
+      const take = (what: string, from: string) => {
+        const name = `boardPart${imports.length}`;
+        imports.push(`import ${what}${name} from ${JSON.stringify(from)};`);
+        return name;
+      };
+      // One file loads with the first open board. The component's own splitting makes a dozen more.
+      let code = source.replace(
+        /\bimport\(\s*"([^"]+)"\s*\)/g,
+        (_, from: string) => `Promise.resolve(${take('* as ', from)})`,
+      );
+      if (code.includes('ASSETS_FALLBACK_URL')) {
+        code = code
+          .replace(/"\.\/(fonts\/[^"]+\.woff2)"/g, (_, file: string) => {
+            fonts++;
+            // The component's own word for a font that the reader has or has not.
+            if (!KEPT.test(file)) return '"local:"';
+            return take('', `${path.join(path.dirname(id), file)}?inline`);
+          })
+          .replace(/`https:\/\/esm\.sh\/(?:[^`]|`[^`]*`)*?\/dist\/prod\/`/, '"about:invalid"');
+        // The page that Remote puts around Colab loads no font files (its policy names none), so the
+        // two travel in the board's own file and are handed over as bytes.
+        const whole = code;
+        code = code.replace(
+          /new FontFace\((\w+),\s*(\w+),/,
+          (_, family: string, from: string) =>
+            `new FontFace(${family}, ${from}.includes('base64,') ? Uint8Array.from(atob(${from}.split(/base64,|\\)/)[1]), (one) => one.charCodeAt(0)) : ${from},`,
+        );
+        if (code === whole) throw new Error('The board makes its fonts in another way now');
+        if (code.includes('https://esm.sh')) throw new Error('The board still names a font host');
+      }
+      return imports.length ? { code: `${imports.join('\n')}\n${code}`, map: null } : undefined;
     },
     // A new version of the component that moves these must not quietly bring them back.
     buildEnd(error?: Error) {

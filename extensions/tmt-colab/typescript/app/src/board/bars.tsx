@@ -80,22 +80,23 @@ export function BoardTools({
     const away = (event: PointerEvent) => {
       if (!bar.current?.contains(event.target as Node)) setOpen(false);
     };
+    // The board keeps the keys while the menu is open, so its Escape is heard before the board's.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    };
     document.addEventListener('pointerdown', away, true);
-    return () => document.removeEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', away, true);
+      document.removeEventListener('keydown', escape, true);
+    };
   }, [open]);
   const close = () => setOpen(false);
   return (
-    <div
-      ref={bar}
-      className="board-tools board-float"
-      role="toolbar"
-      aria-label="Drawing tools"
-      onKeyDownCapture={(event) => {
-        if (!open || event.key !== 'Escape') return;
-        event.stopPropagation();
-        close();
-      }}
-    >
+    <div ref={bar} className="board-tools board-float" role="toolbar" aria-label="Drawing tools">
       <button
         type="button"
         className="board-tool board-wide-only"
@@ -289,6 +290,8 @@ export const MENU_ICONS = {
 export interface Selected {
   /** The selection on the board's surface, in its pixels. */
   readonly at: Place;
+  /** Something lies under the selection, and nothing over it. */
+  readonly above: boolean;
   readonly color: Color | undefined;
   readonly hand: boolean;
 }
@@ -321,7 +324,9 @@ export function StyleBar({
   const below = y + height + 16;
   const above = y - size[1] - 16;
   const lowest = room[1] - FOOT - size[1];
-  const top = below <= lowest ? below : above >= EDGE ? above : Math.max(EDGE, lowest);
+  const fits = above >= EDGE;
+  const top =
+    fits && (selected.above || below > lowest) ? above : Math.min(below, Math.max(EDGE, lowest));
   const left = Math.max(EDGE, Math.min(x + width / 2 - size[0] / 2, room[0] - size[0] - EDGE));
   return (
     <div

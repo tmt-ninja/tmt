@@ -1,18 +1,38 @@
-// All that a page mounts for its boards (#9466). An ordinary page does not wait for it: the rest comes
-// in a file of its own once the page stands.
+// All that a page mounts for its boards (#9466). The board itself comes with the first one that opens.
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import { onPage } from './boards.js';
+import { onPage, useOpenBoard } from './boards.js';
+import { DrawOn } from './draw-on.js';
 
-const Open = lazy(async () => ({ default: (await import('./open.js')).OpenBoards }));
+const BoardDock = lazy(async () => {
+  // A build gives the component its fonts (`board-assets.ts`). The dev server does not, and without
+  // a place of its own the component asks a public host. It reads the place while it loads.
+  if (import.meta.hot)
+    Object.assign(window, {
+      EXCALIDRAW_ASSET_PATH: '/node_modules/@excalidraw/excalidraw/dist/prod/',
+    });
+  return { default: (await import('./dock.js')).BoardDock };
+});
 
 export function Boards({ page, chat }: { page: string; chat(): void }) {
+  const open = useOpenBoard();
   const show = useRef(chat);
   show.current = chat;
   // Another page has other conversations, so its board does not stay open over this one.
-  useEffect(() => onPage(() => show.current()), [page]);
+  useEffect(() => onPage(page, () => show.current()), [page]);
   return (
-    <Suspense>
-      <Open />
-    </Suspense>
+    <>
+      <DrawOn />
+      {open && (
+        <Suspense
+          fallback={
+            <p role="status" className="board-opening">
+              Opening the board…
+            </p>
+          }
+        >
+          <BoardDock />
+        </Suspense>
+      )}
+    </>
   );
 }

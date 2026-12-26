@@ -22,31 +22,37 @@ import {
 } from './bars.js';
 import { drawable, takeDrawing } from './draw-on.js';
 import { closedKey, isWriting, physicalKey } from './keys.js';
-import { editScene, lineStyle } from './scene.js';
+import { pictureBlob, pictureSize, pictureUrl, smallPicture } from './pictures.js';
+import { drawBoard, editScene, followScene, lineStyle, toneNotes } from './scene.js';
 import {
   boardAreas,
+  keepBoard,
   parseBoard,
   tidyItems,
   type Area,
+  type Board,
   readBoard,
   COLORS,
-  type Board,
   type BoardEdit,
   type BoardItem,
   type Color,
   type Place,
 } from './structure.js';
 
-/** Where the person looks: kept with the board, and with each message that carries it. */
+/** Where the person looks: kept in this browser, and with each message that carries it. */
 export interface BoardView {
   readonly x: number;
   readonly y: number;
   readonly zoom: number;
 }
-export interface KeptBoard {
-  readonly elements: readonly ExcalidrawElement[];
-  readonly files: Readonly<Record<string, BinaryFileData & { name?: string }>>;
-  readonly view?: BoardView;
+/** Where a board's pictures are kept. Both fail with a reason to show. */
+export interface Pictures {
+  add(file: Blob): Promise<string>;
+  read(id: string): Promise<Blob>;
+  /** Settles once a picture, and what shows it, is with the board or refused. */
+  storing(stored: Promise<void>): void;
+  /** What shows a picture that was stored after this drawing had gone. */
+  late(items: readonly BoardItem[]): void;
 }
 export interface BoardPicture {
   readonly picture: Blob;
@@ -64,15 +70,31 @@ export interface BoardHandle {
   show(at: Place): void;
   /** How many items are selected, and the areas with a small picture of each. */
   selected(): number;
+  /** The board as it is kept, and a drawing made from such items alone. */
+  items(): Board;
+  draw(board: Board): void;
   areas(): Promise<(Area & { readonly picture: string })[]>;
   /** Whether Escape still has something to end on the board itself. */
   busy(): boolean;
   /** What an empty board begins with. It is not a step to undo. */
   start(item: BoardItem): void;
   replace(board: unknown): () => void;
-  /** Put a picture into an empty place and look at it. */
-  picture(file: Blob, name: string, size: readonly [number, number]): Promise<void>;
+  /** Put a picture into an empty place and look at it, or with its middle at a place in the window. */
+  picture(
+    file: Blob,
+    name: string,
+    size: readonly [number, number],
+    middle?: readonly [number, number],
+  ): Promise<void>;
   look(view: BoardView): void;
+  /** The board stands somewhere else in the window. */
+  moved(): void;
+  /** Gives the keys to the board, after a button beside it was pressed. */
+  focus(): void;
+  /** Somebody else changed the board, or the serve did not take a change. */
+  follow(before: ReadonlyMap<string, BoardItem>, after: ReadonlyMap<string, BoardItem>): void;
+  /** Hands over what is drawn now, finished or not: the board is about to go. */
+  flush(): void;
   /** Where an item stands on the surface now, in its pixels. */
   where(id: string): Place | undefined;
 }
@@ -80,72 +102,103 @@ export interface BoardHandle {
 /** Between two areas, wide enough to tell them apart (`boardAreas`). */
 const GAP = 260;
 
-const dataUrl = (file: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error ?? new Error('The picture could not be read.'));
-    reader.readAsDataURL(file);
-  });
-const bounds = (elements: readonly ExcalidrawElement[]) =>
-  elements.length
-    ? {
-        left: Math.min(...elements.map(({ x, width }) => Math.min(x, x + width))),
-        top: Math.min(...elements.map(({ y, height }) => Math.min(y, y + height))),
-        right: Math.max(...elements.map(({ x, width }) => Math.max(x, x + width))),
-        bottom: Math.max(...elements.map(({ y, height }) => Math.max(y, y + height))),
-      }
-    : { left: 0, top: 0, right: -GAP, bottom: 0 };
+/** The first point of a line is its place, and the others can lie on any side of it. */
+const reachOf = (one: ExcalidrawElement) => {
+  const points = 'points' in one ? one.points : [[0, 0] as const, [one.width, one.height] as const];
+  const xs = points.map(([x]) => one.x + x);
+  const ys = points.map(([, y]) => one.y + y);
+  return {
+    left: Math.min(...xs),
+    top: Math.min(...ys),
+    right: Math.max(...xs),
+    bottom: Math.max(...ys),
+  };
+};
+const bounds = (elements: readonly ExcalidrawElement[]) => {
+  const all = elements.map(reachOf);
+  if (!all.length) return { left: 0, top: 0, right: -GAP, bottom: 0 };
+  return {
+    left: Math.min(...all.map(({ left }) => left)),
+    top: Math.min(...all.map(({ top }) => top)),
+    right: Math.max(...all.map(({ right }) => right)),
+    bottom: Math.max(...all.map(({ bottom }) => bottom)),
+  };
+};
+
+/** What is selected and still there: the component keeps the ids of things that have gone. */
+const chosen = (api: ExcalidrawImperativeAPI) => {
+  const { selectedElementIds: ids } = api.getAppState();
+  return api.getSceneElements().filter(({ id }) => ids[id]);
+};
 
 export function BoardCanvas({
-  kept,
+  items,
+  view: seen,
+  pictures,
   dark,
   hand,
   onHand,
   onAreas,
   readonly = false,
-  onKeep,
+  onDraw,
+  onView,
+  onRefused,
   onReady,
 }: {
-  kept: KeptBoard | undefined;
+  items: readonly BoardItem[];
+  /** Where this person looked last. */
+  view: BoardView | undefined;
+  pictures: Pictures;
   dark: boolean;
   /** Boxes and arrows drawn as by hand, too: a switch of the trial. */
   hand: boolean;
   onHand(): void;
   onAreas(count: number): void;
   readonly?: boolean;
-  onKeep(board: KeptBoard): void;
+  /** The whole board, each time a stroke, a drag or an edit is finished. */
+  onDraw(items: readonly BoardItem[]): void;
+  onView(view: BoardView): void;
+  /** A picture that the board did not take, and why. It is off the board again. */
+  onRefused(reason: string): void;
   onReady(handle: BoardHandle | undefined): void;
 }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI>();
-  // The component hands itself out before it has read what is kept; an edit made then is lost.
+  // The component hands itself out before it has read its first drawing; an edit made then is lost.
   const [filled, setFilled] = useState(false);
   const [tool, setTool] = useState<string>('freedraw');
   const [selected, setSelected] = useState<Selected>();
   const [list, setList] = useState(false);
+  const listRef = useRef(list);
+  listRef.current = list;
   const [room, setRoom] = useState<readonly [number, number]>([0, 0]);
   const names = useRef(
-    new Map(Object.values(kept?.files ?? {}).map((one) => [one.id as string, one.name])),
+    new Map(items.flatMap(({ file, name }) => (file && name ? [[file, name] as const] : []))),
   );
   const handle = useRef<BoardHandle>(undefined);
   const handRef = useRef(hand);
   handRef.current = hand;
   const darkRef = useRef(dark);
   darkRef.current = dark;
+  // The component reads these once.
+  const [begin] = useState(() => {
+    const drawn = drawBoard({ board: 1, items });
+    return toneNotes(drawn, dark) ?? drawn;
+  });
   const initial = useMemo(
     () => ({
-      elements: kept?.elements ?? [],
-      files: kept?.files ?? {},
+      scrollToContent: !seen,
+      elements: begin,
       appState: {
         viewBackgroundColor: 'transparent',
-        ...(kept?.view && {
-          scrollX: kept.view.x,
-          scrollY: kept.view.y,
-          zoom: { value: kept.view.zoom as never },
+        ...(seen && {
+          scrollX: seen.x,
+          scrollY: seen.y,
+          zoom: { value: seen.zoom as never },
         }),
         currentItemStrokeColor: COLORS.ink,
         currentItemStrokeWidth: 1.6,
         currentItemFontSize: 16,
+        currentItemArrowType: 'round' as const,
         currentItemRoughness: lineStyle(hand).roughness,
         currentItemFontFamily: lineStyle(hand).fontFamily,
       },
@@ -155,8 +208,97 @@ export function BoardCanvas({
     [],
   );
 
+  /** The drawing as the component told it last: it is gone from there before this one is. */
+  const latest = useRef<readonly ExcalidrawElement[]>(undefined);
+  const handed = useRef<number>(undefined);
+  /** The board's own name for each picture that it has. A picture has another one until then. */
+  const stored = useRef(
+    new Map(items.flatMap(({ file }) => (file ? [[file, file] as const] : []))),
+  );
+  const moving = useRef(new Set<string>());
+  const ended = useRef(false);
+  const itemsOf = (elements: readonly ExcalidrawElement[]) =>
+    keepBoard(elements as never, (file) => names.current.get(file)).items.map((item) =>
+      item.file ? { ...item, file: stored.current.get(item.file) ?? item.file } : item,
+    );
+  const keepPicture = (api: ExcalidrawImperativeAPI, id: FileId) => {
+    const file = api.getFiles()[id];
+    if (!file || moving.current.has(id)) return;
+    moving.current.add(id);
+    pictures.storing(storePicture(api, id, file));
+  };
+  const storePicture = async (api: ExcalidrawImperativeAPI, id: FileId, file: BinaryFileData) => {
+    try {
+      const small = await smallPicture(pictureBlob(file.dataURL));
+      const own = await pictures.add(small);
+      const name = names.current.get(id);
+      if (name) names.current.set(own, name);
+      stored.current.set(id, own);
+      stored.current.set(own, own);
+      if (ended.current) {
+        pictures.late(itemsOf(latest.current!).filter((item) => item.file === own));
+        return;
+      }
+      // Somebody else's change to it draws it by the board's name.
+      if (!api.getFiles()[own])
+        api.addFiles([{ ...file, id: own as FileId, dataURL: (await pictureUrl(small)) as never }]);
+      handOver(api, true);
+    } catch (error) {
+      if (ended.current) return;
+      const without = api
+        .getSceneElements()
+        .filter((one) => one.type !== 'image' || one.fileId !== id);
+      api.updateScene({ elements: without, captureUpdate: CaptureUpdateAction.NEVER });
+      onRefused((error as Error).message);
+    } finally {
+      moving.current.delete(id);
+    }
+  };
+  /** Gives the board what is drawn. It waits for the pictures, unless it is the last chance. */
+  const handOver = (api: ExcalidrawImperativeAPI, again = false, last = false) => {
+    const elements = latest.current;
+    if (!elements || readonly) return;
+    const now = elements.reduce((sum, one) => (sum * 31 + one.versionNonce) % 1e9, elements.length);
+    if (now === handed.current && !again) return;
+    const missing = elements.flatMap((one) =>
+      one.type === 'image' && !one.isDeleted && one.fileId && !stored.current.has(one.fileId)
+        ? [one.fileId]
+        : [],
+    );
+    for (const id of missing) keepPicture(api, id);
+    if (missing.length && !last) return;
+    handed.current = now;
+    onDraw(itemsOf(elements).filter(({ file }) => !file || !missing.includes(file as FileId)));
+  };
+  const loadPictures = (api: ExcalidrawImperativeAPI, wanted: Iterable<BoardItem>) => {
+    for (const { file: id, name } of wanted) {
+      if (!id || api.getFiles()[id] || moving.current.has(id)) continue;
+      stored.current.set(id, id);
+      if (name) names.current.set(id, name);
+      moving.current.add(id);
+      void pictures
+        .read(id)
+        .then(async (file) =>
+          api.addFiles([
+            {
+              id: id as FileId,
+              dataURL: (await pictureUrl(file)) as never,
+              mimeType: file.type as never,
+              created: Date.now(),
+            },
+          ]),
+        )
+        // Its frame stays; the next opening asks again.
+        .catch(() => undefined)
+        .finally(() => moving.current.delete(id));
+    }
+  };
+
+  // The switch changes the whole board. What was kept opens as each thing was drawn.
+  const drawnBy = useRef(hand);
   useEffect(() => {
-    if (!api || !filled) return;
+    if (!api || !filled || drawnBy.current === hand) return;
+    drawnBy.current = hand;
     const { roughness, fontFamily } = lineStyle(hand);
     const elements = api.getSceneElements().map((one) =>
       one.type === 'freedraw' || one.type === 'image'
@@ -177,15 +319,24 @@ export function BoardCanvas({
   }, [api, filled, hand]);
 
   useEffect(() => {
+    const elements = api && toneNotes(api.getSceneElements(), dark);
+    if (elements) api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
+  }, [api, dark]);
+
+  useEffect(() => {
     if (!api || !filled) return;
-    if (!readonly && !kept?.elements.length) api.setActiveTool({ type: 'freedraw' });
+    loadPictures(api, items);
+    if (!readonly && !items.length) api.setActiveTool({ type: 'freedraw' });
     const view = (): BoardView => {
       const { scrollX: x, scrollY: y, zoom } = api.getAppState();
       return { x, y, zoom: zoom.value };
     };
     const change = (elements: readonly ExcalidrawElement[]) =>
       // One entry in the component's own undo, so one press takes an agent's drawing back.
-      api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+      api.updateScene({
+        elements: toneNotes(elements, darkRef.current) ?? elements,
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
     const reversible = (run: () => void) => {
       const all = () => new Map(api.getSceneElements().map((one) => [one.id, { ...one }] as const));
       const before = all();
@@ -250,7 +401,8 @@ export function BoardCanvas({
           maxWidthOrHeight: 1600,
           appState: {
             exportBackground: true,
-            viewBackgroundColor: '#ffffff',
+            // The component turns it over in the dark: this gives the board's own dark ground.
+            viewBackgroundColor: darkRef.current ? '#ebebeb' : '#ffffff',
             exportWithDarkMode: darkRef.current,
           },
         });
@@ -287,44 +439,80 @@ export function BoardCanvas({
               {
                 remove: now.items.flatMap(({ id }) => (wanted.has(id) ? [] : [id])),
                 // An item that came back as it went out stays as the person drew it.
-                put: board.items.filter((item) => same.get(item.id) !== JSON.stringify(item)),
+                put: board.items.filter((item) => !same.has(item.id)),
+                change: board.items
+                  .filter(({ id }) => same.has(id))
+                  .filter((item) => same.get(item.id) !== JSON.stringify(item))
+                  // What an agent sees and has left out is gone; the rest of the drawing stays.
+                  .map((item) => {
+                    const was = now.items.find(({ id }) => id === item.id)!;
+                    const changed = Object.entries(item).filter(
+                      ([name, value]) => JSON.stringify(was[name]) !== JSON.stringify(value),
+                    );
+                    const left = Object.keys(was).filter((name) => !(name in item));
+                    return {
+                      ...Object.fromEntries(left.map((name) => [name, undefined])),
+                      ...Object.fromEntries(changed),
+                      id: item.id,
+                    };
+                  }),
               },
               handRef.current,
             ),
           );
           inSight(board.items.map(({ id }) => id));
         }),
-      async picture(file, name, [width, height]) {
+      async picture(file, name, [width, height], middle) {
         const id = crypto.randomUUID() as string as FileId;
         names.current.set(id, name);
-        api.addFiles([
-          {
-            id,
-            dataURL: (await dataUrl(file)) as never,
-            mimeType: file.type as never,
-            created: Date.now(),
-          },
-        ]);
+        const dataURL = await pictureUrl(await smallPicture(file));
+        // On an empty board the component's grey stand-in would be the first thing to see.
+        const first = surface.current;
+        if (first && !api.getSceneElements().length) first.dataset.arriving = '';
         const { right, top } = bounds(api.getSceneElements());
         const by = Math.min(1, 720 / width);
+        const [across, down] = [Math.round(width * by), Math.round(height * by)];
+        const { scrollX, scrollY, zoom, offsetLeft, offsetTop } = api.getAppState();
+        const corner = middle
+          ? [
+              Math.round((middle[0] - offsetLeft) / zoom.value - scrollX - across / 2),
+              Math.round((middle[1] - offsetTop) / zoom.value - scrollY - down / 2),
+            ]
+          : [right + GAP, top];
         const item = {
           id: crypto.randomUUID(),
           kind: 'picture',
           file: id,
-          at: [right + GAP, top, Math.round(width * by), Math.round(height * by)],
+          at: [...corner, across, down],
         };
         change(editScene(api.getSceneElements(), { put: [item] }, handRef.current));
+        // After its element: for a file that comes first the component waits half a second.
+        api.addFiles([
+          {
+            id,
+            dataURL: dataURL as never,
+            mimeType: pictureBlob(dataURL).type as never,
+            created: Date.now(),
+          },
+        ]);
         const added = api.getSceneElements().filter((one) => one.id === item.id);
         const [one] = added;
         // Room beside it for the first remark, where the board is wide enough.
-        if (one)
+        if (one && !middle)
           made.show([
             one.x,
             one.y,
             one.width + (one.width < 480 && !narrow() ? 300 : 0),
             one.height,
           ]);
-        api.setActiveTool({ type: 'freedraw' });
+        api.setActiveTool({ type: middle ? 'selection' : 'freedraw' });
+        if (middle)
+          api.updateScene({ appState: { selectedElementIds: { [item.id]: true } } as never });
+        const ready = new Image();
+        ready.src = dataURL;
+        await ready.decode().catch(() => undefined);
+        await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
+        delete first?.dataset.arriving;
       },
       area() {
         const { right, top } = bounds(api.getSceneElements());
@@ -350,7 +538,29 @@ export function BoardCanvas({
         });
         focus();
       },
-      selected: () => Object.keys(api.getAppState().selectedElementIds).length,
+      items: () => ({ board: 1, items: itemsOf(api.getSceneElements()) }),
+      follow: (before, after) => {
+        const { editingTextElement: text } = api.getAppState();
+        const busy = new Set(
+          text ? [text.id, ('containerId' in text && text.containerId) || ''] : [],
+        );
+        const next = followScene(api.getSceneElements(), before, after, busy);
+        api.updateScene({
+          elements: toneNotes(next, darkRef.current) ?? next,
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
+        loadPictures(api, after.values());
+      },
+      flush: () => {
+        ended.current = true;
+        handOver(api, false, true);
+      },
+      draw: (board) =>
+        api.updateScene({
+          elements: drawBoard(board),
+          captureUpdate: CaptureUpdateAction.NEVER,
+        }),
+      selected: () => chosen(api).length,
       async areas() {
         const elements = api.getSceneElements();
         const { items } = readBoard(elements as never, (file) => names.current.get(file));
@@ -373,7 +583,8 @@ export function BoardCanvas({
       busy() {
         const state = api.getAppState();
         return (
-          Object.keys(state.selectedElementIds).length > 0 ||
+          listRef.current ||
+          chosen(api).length > 0 ||
           state.activeTool.type !== 'selection' ||
           !!state.editingTextElement
         );
@@ -381,8 +592,12 @@ export function BoardCanvas({
       where(id) {
         const one = api.getSceneElements().find((element) => element.id === id);
         const { x, y, zoom } = view();
-        return one && [(one.x + x) * zoom, (one.y + y) * zoom, one.width * zoom, one.height * zoom];
+        if (!one) return undefined;
+        const { left, top, right, bottom } = bounds([one]);
+        return [(left + x) * zoom, (top + y) * zoom, (right - left) * zoom, (bottom - top) * zoom];
       },
+      moved: () => api.refresh(),
+      focus: () => surface.current?.querySelector<HTMLElement>('.excalidraw-container')?.focus(),
       look: ({ x, y, zoom }) =>
         api.updateScene({
           appState: { scrollX: x, scrollY: y, zoom: { value: zoom as never } } as never,
@@ -438,8 +653,9 @@ export function BoardCanvas({
       across,
       down,
     ];
+    const elements = editScene(api.getSceneElements(), { put: [{ id, kind: 'note', at }] }, hand);
     api.updateScene({
-      elements: editScene(api.getSceneElements(), { put: [{ id, kind: 'note', at }] }, hand),
+      elements: toneNotes(elements, dark) ?? elements,
       appState: { selectedElementIds: { [id]: true } } as never,
       captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     });
@@ -457,6 +673,27 @@ export function BoardCanvas({
       event.stopPropagation();
       setList(!list);
       return;
+    }
+    // The component's Escape goes back to the arrow and leaves the selection as it is.
+    if (event.key === 'Escape' && api) {
+      const state = api.getAppState();
+      if (
+        state.activeTool.type === 'selection' &&
+        !state.editingLinearElement &&
+        chosen(api).length
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        api.updateScene({
+          appState: {
+            selectedElementIds: {},
+            selectedGroupIds: {},
+            editingGroupId: null,
+            selectedLinearElement: null,
+          } as never,
+        });
+        return;
+      }
     }
     if (closedKey(event)) {
       event.preventDefault();
@@ -508,8 +745,39 @@ export function BoardCanvas({
     send({ key: redo ? 'Z' : 'z', code: 'KeyZ', shiftKey: redo, ctrlKey: !mac, metaKey: mac });
     focus();
   };
+  // The component's own way for a dropped or pasted picture is no step for Undo.
+  const pointer = useRef<readonly [number, number]>(undefined);
+  const bring = (file: File) =>
+    void pictureSize(file)
+      .then((size) =>
+        handle.current?.picture(file, file.name || 'picture.png', size, pointer.current),
+      )
+      .then(focus)
+      .catch(() => onRefused('It could not be read.'));
+  const take = (event: { preventDefault(): void; stopPropagation(): void }, files: FileList) => {
+    const file = [...files].find(({ type }) => type.startsWith('image/'));
+    if (!file || readonly) return;
+    event.preventDefault();
+    event.stopPropagation();
+    bring(file);
+  };
   return (
-    <div className="board-canvas" ref={surface} data-tool={tool} onKeyDownCapture={keyDown}>
+    <div
+      className="board-canvas"
+      ref={surface}
+      data-tool={tool}
+      onKeyDownCapture={keyDown}
+      onPointerMove={(event) => {
+        pointer.current = [event.clientX, event.clientY];
+      }}
+      onDropCapture={(event) => {
+        pointer.current = [event.clientX, event.clientY];
+        take(event, event.dataTransfer.files);
+      }}
+      onPasteCapture={(event) => {
+        if (!isWriting(event.target)) take(event, event.clipboardData.files);
+      }}
+    >
       <div className="board-surface">
         <Excalidraw
           excalidrawAPI={setApi}
@@ -532,8 +800,18 @@ export function BoardCanvas({
               saveAsImage: false,
             },
           }}
-          onChange={(elements, state, files) => {
+          onChange={(elements, state) => {
             if (state.isLoading) return;
+            // Neither has a name in a kept item: a cropped picture, and an arrow with corners, which
+            // the component's own key 5 goes on to when it is pressed again.
+            if (state.croppingElementId || state.currentItemArrowType !== 'round')
+              api?.updateScene({
+                appState: { croppingElementId: null, currentItemArrowType: 'round' } as never,
+              });
+            // The words that a person types into a note, and a note that Undo brings back.
+            const toned = toneNotes(elements, darkRef.current);
+            if (toned)
+              api?.updateScene({ elements: toned, captureUpdate: CaptureUpdateAction.NEVER });
             setFilled(true);
             setTool(state.activeTool.type);
             onAreas(boardAreas(readBoard(elements as never).items).length);
@@ -544,35 +822,60 @@ export function BoardCanvas({
             paper?.setProperty('--board-y', `${y * zoom.value}px`);
             paper?.setProperty('--board-dot', `${20 * zoom.value}px`);
             setRoom((was) => (was[0] === width && was[1] === height ? was : [width, height]));
-            const chosen = elements.filter(
+            const picked = elements.filter(
               (one) => !one.isDeleted && state.selectedElementIds[one.id],
             );
             // While something moves, a bar beside it would only be in the way.
             const still = !state.selectedElementsAreBeingDragged && !state.editingTextElement;
-            const box = chosen.length && still ? bounds(chosen) : undefined;
+            // The things that a selected arrow joins count, too: the bar must not lie on them.
+            const joined = picked.flatMap((one) =>
+              one.type === 'arrow' || one.type === 'line'
+                ? [one.startBinding?.elementId, one.endBinding?.elementId]
+                : [],
+            );
+            const box = picked.length && still ? bounds(picked) : undefined;
+            const reach = bounds([...picked, ...elements.filter(({ id }) => joined.includes(id))]);
+            // The bar covers nothing where it can: over the selection when something is under it.
+            const covers = (top: number) => {
+              const middle = (box!.left + box!.right) / 2;
+              const [half, tall] = [165 / zoom.value, 46 / zoom.value];
+              return elements.some(
+                (one) =>
+                  !one.isDeleted &&
+                  !state.selectedElementIds[one.id] &&
+                  !state.selectedElementIds[(one.type === 'text' && one.containerId) || ''] &&
+                  one.x < middle + half &&
+                  one.x + one.width > middle - half &&
+                  one.y < top + tall &&
+                  one.y + one.height > top,
+              );
+            };
+            const gap = 16 / zoom.value;
             const next = box && {
+              above: covers(reach.bottom + gap) && !covers(reach.top - gap - 46 / zoom.value),
               at: [
                 (box.left + x) * zoom.value,
-                (box.top + y) * zoom.value,
+                (reach.top + y) * zoom.value,
                 (box.right - box.left) * zoom.value,
-                (box.bottom - box.top) * zoom.value,
+                (reach.bottom - reach.top) * zoom.value,
               ] as Place,
               color: (Object.keys(COLORS) as Color[]).find((name) =>
-                chosen.every(({ strokeColor }) => strokeColor === COLORS[name]),
+                picked.every(({ strokeColor }) => strokeColor === COLORS[name]),
               ),
-              hand: chosen.every(({ roughness }) => roughness > 0),
+              hand: picked.every(({ roughness }) => roughness > 0),
             };
             setSelected((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
-            onKeep({
-              elements,
-              files: Object.fromEntries(
-                Object.entries(files).map(([id, one]) => [
-                  id,
-                  { ...one, name: names.current.get(id) },
-                ]),
-              ),
-              view: { x: state.scrollX, y: state.scrollY, zoom: state.zoom.value },
-            });
+            onView({ x: state.scrollX, y: state.scrollY, zoom: state.zoom.value });
+            latest.current = elements;
+            const busy =
+              state.newElement ||
+              state.multiElement ||
+              state.editingTextElement ||
+              state.selectedElementsAreBeingDragged ||
+              state.isResizing ||
+              state.isRotating ||
+              state.cursorButton === 'down';
+            if (!busy && api) handOver(api);
           }}
         />
         {!readonly && (
@@ -673,12 +976,12 @@ export function BoardCanvas({
               type="file"
               accept="image/png,image/jpeg,image/webp,image/gif"
               hidden
-              onChange={async (event) => {
+              onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
                 if (!file) return;
-                const { width, height } = await createImageBitmap(file);
-                await handle.current?.picture(file, file.name, [width, height]);
+                pointer.current = undefined;
+                bring(file);
               }}
             />
           </>

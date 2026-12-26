@@ -55,7 +55,52 @@
 .attachment-thumbnail:has(+ .board-tag, > .board-tag) {
   grid-template-rows: minmax(0, 1fr);
 }
+/* A board given in the light is a white sheet in the dark: it has the corners of its frame. */
+.attachment-thumbnail:has(+ .board-tag, > .board-tag) img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 100%;
+  border-radius: calc(var(--tmt-ui-radius-field) - 1px);
+}
 
 .board-tag svg {
   flex: none;
+}
+
+/* On a picture or a mockup of the page. */
+.board-draw-on {
+  position: fixed;
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  min-height: 0;
+  font: inherit;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.board-draw-on svg {
+  width: 13px;
+  height: 13px;
+}
+
+.board-opening {
+  position: fixed;
+  z-index: 57;
+  right: 12px;
+  bottom: 12px;
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-sheet);
+  box-shadow: var(--tmt-ui-shadow-elevation-2);
+  font-size: 13px;
 }
