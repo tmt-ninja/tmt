@@ -2092,6 +2092,8 @@ export const text = {
         'The page is archived. Restore the page first, then bring the topic back.',
       COLAB_TOPIC_FILES:
         'The files of this topic could not be moved, so nothing was changed. Start tmt remote with tmt remote up, then try again.',
+      COLAB_TOPIC_UNFINISHED:
+        'Not all files of this topic are moved yet. Try again: it goes on from there.',
       COLAB_TOPIC_BUSY: 'Somebody is writing on this page. Try again in a moment.',
       COLAB_CAPACITY:
         'The page has no room for this topic, so nothing was changed. Delete blocks there, then try again.',

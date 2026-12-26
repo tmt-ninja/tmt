@@ -46,7 +46,17 @@ export async function readArchivedTopics(mount: URL, signal?: AbortSignal) {
   return value;
 }
 
+/** Asks again where the time of one request was over, as with many files: the next one goes on
+ * from there (contract: `COLAB_TOPIC_UNFINISHED`). */
 export async function bringTopicBack(mount: URL, topic: ArchivedTopic): Promise<TopicBack> {
+  for (let asked = 1; ; asked++) {
+    const back = await askBack(mount, topic);
+    if (asked === 10 || !('refused' in back) || back.refused !== 'COLAB_TOPIC_UNFINISHED')
+      return back;
+  }
+}
+
+async function askBack(mount: URL, topic: ArchivedTopic): Promise<TopicBack> {
   const { pageId, topicId } = topic;
   const response = await fetch(new URL('api/topics', mount), {
     method: 'POST',
