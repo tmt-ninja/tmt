@@ -134,7 +134,12 @@ func othersEachStep(t *testing.T, service *ownerline.Carrier, how string) {
 }
 
 func TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes(t *testing.T) {
-	service := native(t)
+	for name, fresh := range map[string]func(*testing.T) *ownerline.Carrier{"Native": native, "Hosted": ownerline.Hosted} {
+		t.Run(name, func(t *testing.T) { onlyOthers(t, fresh(t)) })
+	}
+}
+
+func onlyOthers(t *testing.T, service *ownerline.Carrier) {
 	f, _ := withFiles(t)
 	f.joins(t, service, service.Address)
 	if _, err := f.applySharing(t.Context(), "share.start", id(1), []byte(`{"workspace":"home"}`)); err != nil {
@@ -148,5 +153,20 @@ func TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes(t *testing.T) {
 	}
 	if s := ownerline.StateOf(t, service.Workspace, p.Remote); s.State != ownerline.Live {
 		t.Fatal(s)
+	}
+	mine, err := shares.Read(f.root)
+	must(t, err)
+	if others, err := service.Others(t.Context(), mine); err != nil || len(others) != 0 {
+		t.Fatalf("its own page as another's: %v %v", others, err)
+	}
+	// Another computer sees it, also when this one began to take it home.
+	for range 2 {
+		others, err := service.Others(t.Context(), shares.Workspaces{})
+		must(t, err)
+		if len(others) != 1 || others[0] != (shares.Online{ID: p.Remote, Title: "Plan"}) {
+			t.Fatal(others)
+		}
+		_, err = service.Freeze(t.Context(), p)
+		must(t, err)
 	}
 }
