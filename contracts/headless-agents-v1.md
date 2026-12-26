@@ -50,6 +50,16 @@ another start clears that warning. The mark contains no question or answer and c
 - A person at a terminal can use `tmt restart --host pty --now -- NAME`. Before accepting,
   TMT asks for confirmation that the running step ends and an open question will not be asked
   again. The runner interrupts on shutdown. Only then can the same conversation resume.
+- On a screen, `moveNow` first asks the person the same question. “Move this member to a
+  terminal now? The running step will end. An open question will not be asked again.”
+  On confirmation call `member.interrupt` once with the member's `identityId`, then on success
+  run `tmt restart --host pty -- ID` with that same identity. The old question closes with
+  `questionGone` and state `over`. No answer is sent. Follow the returned operation in
+  `board.members` until `done` or `failed`. If a queued message starts another turn between
+  calls, show `waiting` and let that turn finish. Never interrupt it on the earlier consent.
+  If the runner does not answer, show the person `tmt restart --host pty --now -- ID`
+  in a terminal (`error.fix` on `MEMBER_UNAVAILABLE` from `member.interrupt`). This asks
+  again and can move without an idle acknowledgement. The screen cannot confirm for the person.
 - To headless it is `done` only when the runner's agent has the same conversation. Codex in a terminal
   says nothing before its next turn, so there `done` means that it was started with the conversation
   and stayed.
@@ -100,7 +110,7 @@ Kinds include `input` (waiting without an open form), `question`, `approval`,
 `contextFull`, `updated`, `unknownRequest`, `notice` and `failed`. A command's time is its start.
 After five minutes a command can suggest a terminal if it needs a key. Only Codex can supply
 a reset time for a usage limit. Actions are `answer` (open the form), `reply` (send text),
-`interrupt`, and `moveNow` (the interactive command above). Show the line even for unfamiliar kinds.
+`interrupt`, and `moveNow` (either confirmed path above). Show the line even for unfamiliar kinds.
 Folder trust is checked before a member starts. A refusal gives the person the terminal step there.
 
 Each event has `cursor`, `atMs` and `kind`, and `id` where several belong together:

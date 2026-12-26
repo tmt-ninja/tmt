@@ -60,7 +60,7 @@ const (
 )
 
 type request struct {
-	Do       string           `json:"do"` // send, interrupt, answer, stream, questions, state, rest
+	Do       string           `json:"do"` // send, interrupt, answer, stream, questions, rest
 	Message  *Message         `json:"message,omitempty"`
 	Question string           `json:"question,omitempty"`
 	Answer   *core.FormAnswer `json:"answer,omitempty"`
@@ -509,10 +509,6 @@ func (r *runner) do(ctx context.Context, asked request, peer int) response {
 		return refusal(r.answer(ctx, asked.Question, *asked.Answer))
 	case asked.Do == "rest":
 		return r.rest()
-	case asked.Do == "state":
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return response{Stream: &Stream{Wait: r.wait()}}
 	case asked.Do == "questions":
 		r.mu.Lock()
 		defer r.mu.Unlock()
