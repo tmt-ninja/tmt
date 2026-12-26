@@ -119,6 +119,20 @@ func (s *busySpace) during(once bool, writes []string, args ...string) (object, 
 	return out, strings.Count(string(raw), "wrote"), err
 }
 
+func TestReadDeadlineTellsTheReaderWhatToDo(t *testing.T) {
+	s := newBusySpace(t)
+	args := []string{"show", s.create("Busy")}
+	s.out.Reset()
+	err := s.idle.local(serve.WithDecodeTime(t.Context(), time.Nanosecond), args)
+	if err == nil || s.out.Len() != 0 {
+		t.Fatalf("expected a failed read without partial output, got %v and %d bytes", err, s.out.Len())
+	}
+	code, message := s.idle.refusal(args, err)
+	if code != "COLAB_ERROR" || !strings.Contains(message, "too long") || !strings.Contains(message, "Try again") || strings.Contains(message, "Invocation failed") {
+		t.Fatal(code, message)
+	}
+}
+
 // Every command here takes several parts of the space. Each failed with
 // "conflicting Colab stream receipt" or a page it could not decode when another
 // command wrote between two of them (#8753).
