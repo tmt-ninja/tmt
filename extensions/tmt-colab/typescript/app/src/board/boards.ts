@@ -107,18 +107,23 @@ export function openBoard(
 export const closeBoard = () => set(undefined);
 export function putAside(aside: boolean) {
   if (!open) return;
-  // The board may have come without its Chat.
-  if (aside && open.conversation.key === pageChat?.key && !boxes.has(pageChat.key)) showChat?.();
+  // The board may have come without its Chat, or the comment was left for the list.
+  if (aside) showConversation(open.conversation.key);
   set({ ...open, aside });
 }
 /** Here the board and its conversation take turns on the screen. */
 export const phone = () => matchMedia('(max-width: 760px)').matches;
 
-/** Opens the page's Chat, whose message box then says which conversation it is. */
-let showChat: (() => void) | undefined;
+/** Opens a thread, or the page's Chat. Its message box then says which conversation it is. */
+export type Show = (thread?: { readonly writer: string; readonly id: string }) => void;
+let show: Show | undefined;
+function showConversation(key: string) {
+  const [kind, writer, id] = key.split(':');
+  show?.(kind === 'thread' ? { writer: writer!, id: id! } : undefined);
+}
 let pageChat: Conversation | undefined;
-export function onPage(page: string, chat: () => void) {
-  showChat = chat;
+export function onPage(page: string, opens: Show) {
+  show = opens;
   pageChat = chatOf(page);
   // The trial's way in for an agent's drawing, as `tmt-board-given` is the way out. The record of
   // step 2 replaces both.
@@ -131,7 +136,7 @@ export function onPage(page: string, chat: () => void) {
   return () => {
     removeEventListener('pagehide', flush);
     removeEventListener('tmt-board-drawn', drawn);
-    showChat = undefined;
+    show = undefined;
     pageChat = undefined;
     arriving = undefined;
     closeBoard();
@@ -145,8 +150,8 @@ export const drawOn = (drawing: Drawing) => {
   const conversation = open?.conversation ?? atHand ?? (phone() ? pageChat : undefined);
   if (conversation) openBoard(conversation, { drawing });
   else arriving = drawing;
-  if (!conversation) showChat?.();
-  return !!conversation || !!showChat;
+  if (!conversation) show?.();
+  return !!conversation || !!show;
 };
 
 /** The message box of a conversation takes the board's picture and structure as files. */
@@ -166,14 +171,13 @@ export function registerBox(conversation: Conversation, take: (files: readonly F
     if (atHand?.key === conversation.key) atHand = undefined;
   };
 }
-/** The message box, after opening the page's Chat when that is where it is. */
+/** The message box, with its conversation on the screen: a panel that was closed or shows the list
+ * keeps the box, and what is put there would not be seen. */
 async function boxOf(key: string) {
-  if (!boxes.has(key) && key.startsWith('chat:')) {
-    showChat?.();
-    const end = performance.now() + 3000;
-    while (!boxes.has(key) && performance.now() < end)
-      await new Promise((done) => setTimeout(done, 30));
-  }
+  showConversation(key);
+  const end = performance.now() + 3000;
+  while (!boxes.has(key) && performance.now() < end)
+    await new Promise((done) => setTimeout(done, 30));
   return boxes.get(key);
 }
 

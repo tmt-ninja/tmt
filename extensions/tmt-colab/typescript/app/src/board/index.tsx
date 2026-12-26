@@ -1,6 +1,6 @@
 // All that a page mounts for its boards (#9466). The board itself comes with the first one that opens.
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import { onPage, useOpenBoard } from './boards.js';
+import { onPage, type Show, useOpenBoard } from './boards.js';
 import { DrawOn } from './draw-on.js';
 
 const BoardDock = lazy(async () => {
@@ -13,12 +13,12 @@ const BoardDock = lazy(async () => {
   return { default: (await import('./dock.js')).BoardDock };
 });
 
-export function Boards({ page, chat }: { page: string; chat(): void }) {
+export function Boards({ page, show }: { page: string; show: Show }) {
   const open = useOpenBoard();
-  const show = useRef(chat);
-  show.current = chat;
+  const latest = useRef(show);
+  latest.current = show;
   // Another page has other conversations, so its board does not stay open over this one.
-  useEffect(() => onPage(page, () => show.current()), [page]);
+  useEffect(() => onPage(page, (thread) => latest.current(thread)), [page]);
   return (
     <>
       <DrawOn />

@@ -371,3 +371,40 @@ test('the board of a resolved comment is seen and not drawn on, until it is reop
     await expect.poll(async () => (await items(ann)).length).toBe(before.length + 1);
   });
 });
+
+test('a comment’s board goes into that comment, also when it is not on the screen', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const link = boardPage(world, door.address);
+    const { context } = await pairBrowser(world, 'ann', { talk: true });
+    const ann = await context.newPage();
+    await ann.setViewportSize({ width: 1440, height: 900 });
+    await ann.goto(link);
+    const heading = ann.locator('[data-block-id]', { hasText: 'Log in on a phone' }).first();
+    await heading.hover();
+    await heading.getByRole('button', { name: 'Comment on block', exact: true }).click();
+    const compose = ann.getByRole('dialog', { name: 'Annotate selection' });
+    await compose.getByRole('combobox', { name: 'Message', exact: true }).fill('Too close.');
+    await compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ }).click();
+    await openBoard(ann, 'opens by itself');
+
+    const chips = ann.getByTestId('attachment-chip').filter({ visible: true });
+    const goesIn = async (from: string) =>
+      test.step(from, async () => {
+        await button(ann, 'Add to comment').click();
+        await button(ann, 'Whole board').click();
+        await expect(chips).toHaveCount(1);
+        await expect(button(ann, text.threadResolve)).toBeVisible();
+        await ann.getByRole('button', { name: /^Remove whiteboard-/ }).click();
+        await expect(chips).toHaveCount(0);
+      });
+    await draws(ann, '2', 200, 300);
+    await goesIn('After a stroke, beside the comment');
+    await button(ann, 'Back to comments').click();
+    await expect(button(ann, text.threadResolve)).toBeHidden();
+    await goesIn('From the list of comments');
+    await button(ann, 'Close (Esc)').click();
+    await expect(button(ann, text.threadResolve)).toBeHidden();
+    await goesIn('With the panel closed');
+  });
+});

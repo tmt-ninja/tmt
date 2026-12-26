@@ -37,8 +37,9 @@ with the drawing component, loads when somebody opens a board. Do not import
 - A page has one board on its connection at a time. A closed one keeps it until
   all that was drawn is stored, without a limit in time; the page's next board
   waits for that.
-- "Give" puts a picture and the items into the conversation's message box. It
-  never sends.
+- "Give" opens the conversation and puts a picture and the items into its message
+  box. It never sends. A press on the board does not count as one outside the
+  comment (`use-annotations.ts`), or its first stroke would put the comment away.
 - The keys work only while the board has the focus. Escape ends one thing at a
   time: list, text or selection, then the board.
 

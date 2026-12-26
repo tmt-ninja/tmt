@@ -5375,7 +5375,12 @@ function OpenPage({
           focusFallback={environment.focusFallback}
         />
       )}
-      <Boards page={snapshot.id} chat={() => openChat()} />
+      <Boards
+        page={snapshot.id}
+        show={(thread) =>
+          thread ? openReferenced.current(thread, { revealInPage: false }) : openChat()
+        }
+      />
       <BrowserSidePanel
         id={sidePanelId}
         aboveRail
