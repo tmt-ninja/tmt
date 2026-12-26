@@ -1032,3 +1032,72 @@ func TestManagedCodexReplySession(t *testing.T) {
 		t.Fatalf("stale session: %+v %v", got, err)
 	}
 }
+
+func TestCodexHookAndRunnerKeepOneReply(t *testing.T) {
+	for _, first := range []string{"hook", "runner"} {
+		t.Run(first+" first", func(t *testing.T) {
+			store, intent, event := codexHookFixture(t)
+			createCodexHookIntent(t, store, intent)
+			event.Expected = *admitCodexFixture(t, store, intent, event.Runtime)
+			event.ObservedAtMs = 2850
+			observeCodexFixture(t, store, event, true)
+			event.Expected = *resumeFixtureSnapshot(t, store, bindingOwnerID).PriorBinding
+			event.Kind, event.Turn = core.CodexHookTurnStarted, "both"
+			event.Prompt = new("one prompt")
+			seedPiPromptRequest(t, store, "both", *event.Prompt, 2855)
+			editResumeFixture(t, store, "INSERT INTO request_passthrough(request_id,delivered_at_ms,state) VALUES ('both',2855,'pending')")
+			for i := range 2 {
+				runner := (first == "runner") == (i == 0)
+				start := event
+				start.ObservedAtMs = 2860 + uint64(i)*2
+				if runner {
+					start.Prompt = nil
+				}
+				observeCodexFixture(t, store, start, true)
+				if runner {
+					start.RunnerInput, start.Prompt = true, event.Prompt
+					start.ObservedAtMs++
+					observeCodexFixture(t, store, start, i == 0)
+				}
+			}
+			// Exercise a full answer and one beyond the hook limit.
+			final := core.HookFinalText{Text: "one answer", OriginalBytes: 10}
+			if first == "runner" {
+				final.Text = strings.Repeat("x", 16*1024)
+				final.OriginalBytes = 16*1024 + 1
+			}
+			for i := range 2 {
+				// Stop and the runner use the same capture path, at different times.
+				capture, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
+					Expected: event.Expected, Owner: event.Owner, Runtime: event.Runtime, Driver: core.DriverCodex,
+					ProviderSession: event.Session, Turn: &event.Turn, ObservedAtMs: 2870 + uint64(i),
+					Final: &final,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if capture == nil {
+					if i == 0 {
+						t.Fatal("first final refused")
+					}
+					continue
+				}
+				receipt, err := store.CommitCapture(t.Context(), *capture)
+				if err != nil || i == 0 && receipt.Outcome != core.HookCaptureCommitted {
+					t.Fatalf("final %d: %+v %v", i, receipt, err)
+				}
+			}
+			var facts string
+			err := store.db.QueryRowContext(t.Context(), `SELECT json_array(
+ (SELECT count(*) FROM capture_batches),
+ (SELECT count(*) FROM capture_entries),
+ (SELECT count(*) FROM capture_entries WHERE kind='input' AND request_id='both'),
+ (SELECT count(*) FROM capture_entries e JOIN recent_responses r ON r.sequence=e.response_sequence WHERE e.kind='final' AND r.text=?),
+ (SELECT count(*) FROM recent_responses),
+ (SELECT count(*) FROM request_passthrough WHERE request_id='both' AND state='answered' AND answer_text=?))`, final.Text, final.Text[:min(8192, len(final.Text))]).Scan(&facts)
+			if err != nil || facts != `[1,2,1,1,1,1]` {
+				t.Fatalf("timeline = %s, %v", facts, err)
+			}
+		})
+	}
+}
