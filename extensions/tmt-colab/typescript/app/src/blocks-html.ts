@@ -4,6 +4,7 @@
  * under them are left out; siblings come in `(pos, id)` order; adjacent list and to-do items form
  * one nested list. Everything authored is escaped; a mockup's markup is written as stored. */
 
+import { topicCodes } from './topics.js';
 import { blockImages } from './block-image-list.js';
 import { IMAGE_REFERENCE } from './document-images.js';
 
@@ -124,6 +125,22 @@ function liveChildren(all: Json, parent: string): Entry[] {
   });
   return items;
 }
+
+/** A topic's own code, or the one the page shows while none is stored. */
+const topicCode = (all: Json, id: string, props: Json): string =>
+  str(props.code) ??
+  topicCodes(
+    Object.entries(all).map(([key, value]) => {
+      const block = obj(value);
+      return {
+        id: key,
+        type: str(block.type) ?? '',
+        props: obj(block.props),
+        deleted: block.deleted !== undefined,
+      };
+    }),
+  ).get(id) ??
+  '';
 
 const isItem = (block: Json) => block.type === 'list' || block.type === 'todo';
 
@@ -286,6 +303,13 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
       const topic = level === 2 && props.topic === true ? ' data-topic' : '';
       return `<h${level}${topic}>${rich(block.text)}</h${level}>\n`;
     }
+    case 'topic': {
+      const title = rich(block.text);
+      // Its blocks are on a page of their own (#9479).
+      if (props.archived !== undefined)
+        return `<p data-topic-archived>${title} <code>${escape(topicCode(all, id, props))}</code> (archived)</p>\n`;
+      return `<section data-topic>\n<h2 data-topic>${title}</h2>\n${children(all, id, surface)}</section>\n`;
+    }
     case 'table':
       return table(all, id, block);
     case 'card': {
@@ -441,10 +465,15 @@ function h2(block: Json): boolean | undefined {
 function children(all: Json, parent: string, surface: Surface): string {
   const items = liveChildren(all, parent);
   let out = '';
-  // On the page's own level, a topic and everything up to the next H2 is one section (#7243).
+  // On the page's own level, a heading marked as a topic and everything up to the next
+  // H2 or topic block is one section (#7243).
   let topic = false;
   let at = 0;
   while (at < items.length) {
+    if (topic && items[at]![1].type === 'topic') {
+      out += '</section>\n';
+      topic = false;
+    }
     const marked = parent === 'root' ? h2(items[at]![1]) : undefined;
     if (marked !== undefined) {
       if (topic) out += '</section>\n';

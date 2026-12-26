@@ -48,9 +48,9 @@ func ValidateContent(roots map[string]any) error {
 	if has(meta, "shell") != shell ||
 		shell && hasAny(meta, shellExcluded...) ||
 		// A page of blocks keeps no template and no layout; only it carries
-		// the conversion time and the frozen legacy layout.
+		// the conversion time, the frozen legacy layout and where a topic was.
 		blocks && hasAny(meta, "template", "layout", "layoutReason") ||
-		!blocks && has(meta, "convertedAt") ||
+		!blocks && hasAny(meta, "convertedAt", "topicOf") ||
 		has(meta, "legacyLayout") && (!blocks || !has(meta, "convertedAt")) ||
 		shell && html != "" ||
 		shell && has(meta, "attachments") {
@@ -93,6 +93,8 @@ func ValidMetaValue(key string, value any) bool {
 		return value == "shell" || value == "blocks"
 	case "convertedAt":
 		return validProjectionMillis(value)
+	case "topicOf":
+		return validTopicOf(value)
 	case "legacyLayout":
 		layout, ok := value.(map[string]any)
 		return ok && validLegacyLayout(layout)

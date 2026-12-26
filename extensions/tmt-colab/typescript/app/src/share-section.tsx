@@ -21,6 +21,7 @@ const pageHref = (id: string) =>
 /** The refusals that a person can do something about. */
 const REASONS: Record<string, string> = {
   COLAB_SHARE_TOO_LARGE: shareText.tooLarge,
+  COLAB_SHARE_SERVICE_OLD: shareText.serviceOld,
   COLAB_SHARE_UNFINISHED: shareText.unfinished,
   COLAB_SHARE_NO_ROOM: shareText.noRoom,
   COLAB_SHARE_LOST: shareText.lost,

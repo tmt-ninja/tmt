@@ -7,6 +7,7 @@ import { validateNeedsYouAcknowledgement } from './needs-you-acknowledgement.js'
 import { validateDiscussionRecord } from './thread-records.js';
 import { validateShell, type Shell } from './shell.js';
 import { validateBlocks, type BlockEntry } from './blocks.js';
+import { validTopicCode } from './topics.js';
 import { validateWork, type StoredWork } from './work.js';
 import {
   validateTemplateMark,
@@ -125,6 +126,8 @@ export interface Projection {
   /** The time (ms) a page was converted in place to blocks (`meta.convertedAt`); a page of blocks
    * alone has it. */
   convertedAt?: number;
+  /** On the page of an archived topic: the page that has its line, and its code there (#9479). */
+  topicOf?: { page: string; code: string };
   legacyLayout?: { layout: 'column' | 'full' | 'canvas'; layoutReason?: string };
   creationRecipient?: CreationRecipient;
   source: string;
@@ -295,6 +298,12 @@ export function validateProjection(value: unknown): asserts value is Projection 
   if (Object.hasOwn(value, 'convertedAt')) {
     const at = (value as Projection).convertedAt;
     requireValue(blocksPage && Number.isSafeInteger(at) && (at as number) >= 0);
+  }
+  if (Object.hasOwn(value, 'topicOf')) {
+    const of = (value as Projection).topicOf;
+    exactKeys(of, ['page', 'code']);
+    generatedId(of.page);
+    requireValue(blocksPage && validTopicCode(of.code));
   }
   if (Object.hasOwn(value, 'legacyLayout')) {
     const legacy = (value as Projection).legacyLayout;

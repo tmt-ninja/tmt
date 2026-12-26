@@ -1,4 +1,4 @@
-import { canHold, PAGE_PARENT, type Parent } from './block-model.js';
+import { canTake, PAGE_PARENT, type Parent } from './block-model.js';
 import type { BlockTree } from './block-tree.js';
 
 /** A drawn block's box on screen, top and bottom in page pixels. */
@@ -54,7 +54,7 @@ export function dropTarget(
       if (y >= at.bottom) continue;
       const inside =
         moving !== undefined &&
-        canHold(child.type, moving.type) &&
+        canTake(child, moving.type) &&
         child.id !== dragging &&
         !tree.within(child.id, dragging) &&
         y >= at.top + edge(child.id, at, 'top') &&

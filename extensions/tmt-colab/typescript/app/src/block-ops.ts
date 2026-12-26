@@ -5,6 +5,7 @@ import {
   type BlockRecord,
   type BlockType,
   canHold,
+  isArchived,
   CONTAINER_TYPES,
   isBlockType,
   PAGE_PARENT,
@@ -46,6 +47,7 @@ export function insertBlock(
   if (parent === undefined) throw new Error('That block is not on the page.');
   if (parent !== PAGE_PARENT) {
     const holder = tree.get(parent);
+    if (holder && isArchived(holder)) throw new Error('That topic is archived.');
     if (!holder || !canHold(holder.type, input.type))
       throw new Error(
         holder && CONTAINER_TYPES.has(holder.type)
@@ -74,6 +76,7 @@ export function moveBlock(tree: BlockTree, id: string, parent: Parent, index: nu
     if (!holder || !tree.visible(parent) || !CONTAINER_TYPES.has(holder.type))
       throw new Error('That block cannot hold blocks.');
     if (tree.within(parent, id)) throw new Error('A block cannot go inside itself.');
+    if (isArchived(holder)) throw new Error('That topic is archived.');
     if (!canHold(holder.type, tree.get(id)!.type)) throw new Error('A card cannot hold a card.');
   }
   const from = tree.parentOf(id);

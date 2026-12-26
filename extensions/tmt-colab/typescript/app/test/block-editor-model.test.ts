@@ -1162,6 +1162,24 @@ describe('the drop target', () => {
       ),
     ).toEqual(['two', 'in-a', 'in-b']);
   });
+  it('an archived topic takes no block: a drop lands beside it (#9479)', () => {
+    const page = (archived?: object) =>
+      new BlockTree([
+        block('one', 'a'),
+        block('topic', 'b', PAGE_PARENT, { type: 'topic', props: archived ? { archived } : {} }),
+      ]);
+    const at = [
+      { id: 'one', top: 0, bottom: 20 },
+      { id: 'topic', top: 20, bottom: 60 },
+    ];
+    expect(dropTarget(page(), at, 45, 'one')).toMatchObject({ into: 'topic' });
+    const closed = page({ at: 1, by: 'Ben' });
+    expect(dropTarget(closed, at, 45, 'one')).toEqual({ parent: PAGE_PARENT, index: 2 });
+    expect(() => moveBlock(closed, 'one', 'topic', 0)).toThrow('archived');
+    expect(() => insertBlock(closed, { id: 'new', type: 'paragraph', parent: 'topic' })).toThrow(
+      'archived',
+    );
+  });
   it('a card never takes itself, and a dragged card never drops into a card', () => {
     const withCard = new BlockTree([...tree.flat(), card('other', 'z')]);
     const more = [...boxes, { id: 'other', top: 280, bottom: 320 }];

@@ -3098,8 +3098,48 @@ p.question-history,
   pointer-events: none;
 }
 .structured-topic-surface {
-  position: absolute;
   inset-inline: calc(var(--tmt-block-gutter) - 12px) -12px;
+}
+/* A topic block (#9479) holds its blocks, so its surface is its own: the same reach past them. */
+.tmt-block:has(> .structured-topic) + .tmt-block,
+.tmt-block + .tmt-block:has(> .structured-topic) {
+  margin-top: 32px;
+}
+.structured-topic
+  > :where(
+    .structured-section-heading + .tmt-block,
+    .structured-section-heading + [data-list-owner] + .tmt-block
+  ) {
+  margin-top: var(--tmt-block-gap);
+}
+.structured-topic::before {
+  content: '';
+  inset: -12px -4px;
+}
+/* It reaches over the comments' lane, as a marked topic's does. */
+.tmt-block-doc[data-comment-lane] .structured-topic::before {
+  inset-inline-end: calc(-4px - var(--colab-comment-lane));
+}
+/* Its title and its last block stand as they do on the page: a block's own 2px once, not twice. */
+.structured-topic > .structured-section-heading {
+  padding-bottom: 2px;
+}
+.structured-topic > .tmt-block:last-child {
+  margin-bottom: -2px;
+}
+.structured-topic[data-archived] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--tmt-ui-space-s);
+}
+.structured-topic-archived {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.structured-topic::before,
+.structured-topic-surface {
+  position: absolute;
+  z-index: -2;
   box-sizing: border-box;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);

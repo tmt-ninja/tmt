@@ -182,6 +182,8 @@ func sharingRefusal(err error) error {
 var (
 	errFileMissing = codedError{409, "COLAB_SHARE_FILE_MISSING", colabstore.ErrInvalid}
 	errBlocksOnly  = codedError{409, "COLAB_SHARE_BLOCKS_ONLY", colabstore.ErrInvalid}
+	// A service from before topic blocks takes no page that has one.
+	errOldService  = codedError{409, "COLAB_SHARE_SERVICE_OLD", colabstore.ErrInvalid}
 	errTooLarge    = codedError{409, "COLAB_SHARE_TOO_LARGE", colabstore.ErrCapacity}
 	errUnfinished  = codedError{503, "COLAB_SHARE_UNFINISHED", context.DeadlineExceeded}
 	errOtherWork   = codedError{409, "COLAB_SHARE_REFUSED", colabstore.ErrConflict}
@@ -358,6 +360,8 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 		}
 		if tooLargeToShare(ctx, s, err, out.text) {
 			err = errTooLarge
+		} else if refused := (*shares.Refused)(nil); errors.As(err, &refused) && refused.Status == http.StatusBadRequest && colabschema.HasTopicBlock(out.text.Blocks) {
+			err = errOldService
 		}
 		return errors.Join(err, s.back(ctx, id))
 	}

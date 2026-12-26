@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // RenderBlocksHTML renders a page of blocks for export: the live blocks in
@@ -344,6 +346,19 @@ func renderBlock(out *strings.Builder, all map[string]any, id string, b any) {
 			topic = " data-topic"
 		}
 		out.WriteString("<h" + level + topic + ">" + rich(field(b, "text")) + "</h" + level + ">\n")
+	case "topic":
+		title := rich(field(b, "text"))
+		if field(props, "archived") != nil {
+			code, stored := optionalEscaped(props, "code")
+			if !stored { // the one the page shows
+				code = colabschema.TopicCodes(all)[id]
+			}
+			out.WriteString("<p data-topic-archived>" + title + " <code>" + code + "</code> (archived)</p>\n")
+			return
+		}
+		out.WriteString("<section data-topic>\n<h2 data-topic>" + title + "</h2>\n")
+		renderChildren(out, all, id)
+		out.WriteString("</section>\n")
 	case "table":
 		renderTable(out, all, id, b)
 	case "card":
@@ -562,9 +577,14 @@ func h2(b any) (topic, ok bool) {
 
 func renderChildren(out *strings.Builder, all map[string]any, parent string) {
 	items := liveChildren(all, parent)
-	// On the page's own level, a topic and everything up to the next H2 is one section.
+	// On the page's own level, a heading marked as a topic and everything up to the next H2 or
+	// topic block is one section.
 	topic := false
 	for at := 0; at < len(items); {
+		if topic && field(items[at].block, "type") == "topic" {
+			out.WriteString("</section>\n")
+			topic = false
+		}
 		if marked, ok := h2(items[at].block); ok && parent == "root" {
 			if topic {
 				out.WriteString("</section>\n")

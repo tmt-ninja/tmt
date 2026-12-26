@@ -61,6 +61,8 @@ export const shareText = {
   unfinished:
     'This takes much longer than usual. Nothing is lost. Look here again later, and stop or share again if it did not end.',
   lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.',
+  serviceOld:
+    'This page has topics, and the program on the computer that shares pages is too old to read them. Nothing was shared. Update that program, then share the page again.',
   disk: 'The disk of the computer that shares pages is full or read-only, so this was not finished. Free some space there, then try again.',
   noRoom:
     'The files of the shared page do not fit into Colab on this computer. Delete pages with files, then stop sharing again. Until then the text and the files stay in the workspace.',

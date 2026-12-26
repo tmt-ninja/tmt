@@ -33,7 +33,7 @@ import { VerifiedAsks } from './ask-records.js';
 import { ThreadStatusSeen } from './thread-status-view.js';
 import { askTodoFrom, todoInsertOps } from './ask-todo.js';
 import type { PageAsk } from './ask-panel.js';
-import type { BlockEntry } from './blocks.js';
+import { type BlockEntry, onPage } from './blocks.js';
 import { ownerBlockDraftStore, type BlockDraftStore } from './block-drafts.js';
 import { LiveAsk, pageAsks } from './live-ask.js';
 import { attachment, digest, encodeBinary, requireValue, text as bytesOf } from '@tmt/colab-client';
@@ -374,9 +374,7 @@ export class Live implements PageBinding {
         const blocks = this.#admitted.blocks;
         const block = blocks?.[id];
         const question = blocks
-          ? block?.type === 'question' &&
-            block.deleted === undefined &&
-            blocks[block.parent]?.deleted === undefined
+          ? block?.type === 'question' && onPage(blocks, id)
             ? blockQuestion({ id, props: block.props, text: block.text?.s })
             : undefined
           : inspectQuestions(this.#admitted.source).questions.find((item) => item.id === id);

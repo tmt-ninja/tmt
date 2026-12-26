@@ -572,6 +572,8 @@ func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockRec
 	return blocks, nil
 }
 
+const topicReadOnly = "this version of Colab does not make a topic or set its fields yet"
+
 // applyBlockOp applies one operation of a batch to blocks in place.
 // An inserted block takes its position from places when it is there.
 func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap, work *batchWork, receipt *BlockReceipt) error {
@@ -616,6 +618,9 @@ func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap
 				return err
 			}
 			kind = stringOf(op["type"])
+			if kind == blockTopic {
+				return refuse(topicReadOnly)
+			}
 			props = fieldsMap{}
 			if has(op, "props") {
 				props = maps.Clone(obj(op["props"]))
@@ -679,6 +684,9 @@ func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap
 		}
 		if kind == blockRow {
 			return refuse("a table row has no props")
+		}
+		if kind == blockTopic {
+			return refuse(topicReadOnly)
 		}
 		set := obj(op["set"])
 		unset, ok := op["unset"].([]any)
@@ -825,6 +833,9 @@ func putBlock(blocks fieldsMap, id string, block fieldsMap, title int) error {
 		if n := len(stringOf(obj(block["text"])["s"])); n > blockTextBytes {
 			return tooLong(stringOf(block["type"]), n)
 		}
+		if inArchivedTopic(block, blocks) {
+			return refuse("the topic is archived, so nothing goes into it")
+		}
 		return refuse(fmt.Sprintf("the %s block would not be valid: check its parent, props and text against tmt colab block types", stringOf(block["type"])))
 	}
 	// A title from before the limit stays and can be shortened, moved or deleted.
@@ -859,7 +870,7 @@ func keysOf(m fieldsMap, allowed string) bool {
 func registerQuestions(base, blocks, meta, attr fieldsMap) error {
 	live := func(all fieldsMap, id string) bool {
 		b := obj(all[id])
-		return b["type"] == "question" && !has(b, "deleted") && !has(obj(all[stringOf(b["parent"])]), "deleted")
+		return b["type"] == "question" && !BlockHidden(all, id)
 	}
 	registry, _ := meta["questions"].([]any)
 	var added []string
@@ -1003,7 +1014,7 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, work *b
 	return true
 }
 
-// TopicCodes returns live headings by ID. Even inactive headings reserve
+// TopicCodes returns live topics by ID. Even inactive headings reserve
 // their assigned code. Legacy topics claim the shortest free prefix in ID order.
 func TopicCodes(blocks map[string]any) map[string]string {
 	used := map[string]bool{}
@@ -1016,8 +1027,8 @@ func TopicCodes(blocks map[string]any) map[string]string {
 		if code != "" {
 			used[code] = true
 		}
-		level, _ := jsonUint(props["level"])
-		if b["type"] != "heading" || props["topic"] != true || level == 3 || has(b, "deleted") {
+		marked := b["type"] == "heading" && props["topic"] == true && fmt.Sprint(props["level"]) != "3"
+		if !marked && b["type"] != blockTopic || has(b, "deleted") {
 			continue
 		}
 		if code != "" {

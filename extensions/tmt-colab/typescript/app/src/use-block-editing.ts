@@ -306,6 +306,7 @@ const GUEST_MAY: Readonly<Record<EntryType, GuestMay>> = {
   'page-view': 'edit',
   chart: 'edit',
   diagram: 'edit',
+  topic: 'edit',
   mockup: 'move',
   question: 'move',
   'work-bundle': 'move',
@@ -318,6 +319,7 @@ const given = (props?: Readonly<Record<string, unknown>>) =>
 export function guestMay(tree: BlockTree, id: string): GuestMay {
   const block = tree.get(id);
   return (block && GUEST_MAY[block.type] === 'move') ||
+    block?.type === 'topic' ||
     given(block?.props) ||
     tree.children(id).some((child) => guestMay(tree, child.id) === 'move')
     ? 'move'
