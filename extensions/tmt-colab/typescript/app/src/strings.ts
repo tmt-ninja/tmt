@@ -1240,6 +1240,10 @@ export const text = {
     menu: 'Topic actions',
     /** Before the name of the page that a topic opened on its own is in. */
     placeIn: 'Topic in',
+    untitled: 'Untitled topic',
+    /** An address that names more than one thing. */
+    choose: 'Choose a topic or a page',
+    chooseFrom: (code: string) => `More than one matches ${code}. Choose what you want to open.`,
     copyLink: (code: string) => `Copy link to ${code}`,
     copyReference: (code: string) => `Copy reference for ${code}`,
     referenceCopied: 'Topic reference copied',

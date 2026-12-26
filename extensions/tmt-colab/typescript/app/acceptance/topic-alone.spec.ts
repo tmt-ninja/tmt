@@ -1,0 +1,195 @@
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  annotationInput,
+  composeChat,
+  composerText,
+  freePort,
+  openChat,
+  run,
+  sendChat,
+} from './harness/ask.js';
+import { pairBrowser, startDoor } from './harness/browser.js';
+import { until } from './harness/process.js';
+import { textEnd } from './harness/structured-page.js';
+import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+
+// #9479: a topic opens at its own address, with only what is in it, and its Chat goes to its own agent.
+test.afterEach(disposeActiveWorlds);
+
+const captures = process.env.COLAB_9479_CAPTURE_DIR;
+/** Optional look capture: both widths and themes. */
+async function capture(page: Page, name: string) {
+  if (!captures) return;
+  mkdirSync(captures, { recursive: true });
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark']) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: path.join(captures, `${name}-${width}-${theme}.png`) });
+    }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+}
+
+for (const pageStore of [false, true])
+  test(`a topic at its own address has its own Chat${pageStore ? ' on the page store' : ''}`, async () => {
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort());
+        const pageAgent = await world.startAgent('page-agent');
+        const topicAgent = await world.startAgent('topic-agent');
+        const { context } = await pairBrowser(world, 'topic', { talk: true });
+        const cli = (...args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+        const made = cli('page', 'create', '--title', 'The page', '--structured', '--no-open') as {
+          pageId: string;
+          path: string;
+        };
+        run(world, world.binaries.colab, ['page', 'set', made.pageId, '--owner', pageAgent.name]);
+        const add = (type: string, words: string): string =>
+          cli('block', 'insert', made.pageId, '--type', type, '--text', words).blockIds[0];
+        add('paragraph', 'Before the topic');
+        const topic = add('heading', 'Billing');
+        const last = add('paragraph', 'Last words');
+        add('heading', 'Another section');
+        cli('block', 'topic', made.pageId, topic);
+        const agent = JSON.stringify({ id: topicAgent.id, name: topicAgent.name });
+        cli('block', 'props', made.pageId, topic, '--set', `owner=${agent}`);
+
+        const code = `T-${topic.replaceAll('-', '').slice(0, 6).toUpperCase()}`;
+        const at = (address: string) => new URL(address, `${door.address}/`).href;
+        const page = await context.newPage();
+        const errors: string[] = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        const block = page.locator(`[data-block-id="${last}"]`);
+        const alone = async () => {
+          await expect(block).toBeVisible();
+          await expect(page.locator('h1')).toContainText('Billing');
+          await expect(page.getByText('Before the topic')).toHaveCount(0);
+          await expect(page.getByText('Another section')).toHaveCount(0);
+          expect(new URL(page.url()).pathname).toBe(`/colab/p/${code}`);
+        };
+        // Any letter case; the address keeps the code, also when it is read again.
+        await page.goto(at(`/colab/p/${code.toLowerCase()}`));
+        await alone();
+        await page.reload();
+        await alone();
+
+        // Its Chat asks its own agent without a word about it, and the page's knows nothing of it.
+        await openChat(page);
+        const panel = page.getByTestId('chat-panel');
+        const input = await annotationInput(panel);
+        await expect.poll(() => composerText(input)).toContain(`@${topicAgent.name}`);
+        const first = await sendChat(page, await composeChat(page, topicAgent, 'About billing'));
+        await until(() => topicAgent.received().length === 1, 'the first turn delivered');
+        expect(first.delivered()).toContain('About billing');
+        expect(first.delivered()).toContain(topic);
+        await page.reload();
+        await openChat(page);
+        await expect(panel.getByText('About billing').first()).toBeVisible();
+        await sendChat(page, await composeChat(page, topicAgent, 'And one more'));
+        await until(() => topicAgent.received().length === 2, 'the second turn delivered');
+        expect(pageAgent.received()).toHaveLength(0);
+        await expect(panel.getByTestId('comment-entry')).toHaveCount(2);
+        await capture(page, 'chat');
+        // A message that is not sent stays with the topic.
+        await (await annotationInput(panel)).fill('Not sent yet');
+
+        // The page has its own Chat and its own agent.
+        const whole = await context.newPage();
+        await whole.goto(at(made.path));
+        await expect(whole.getByText('Before the topic')).toBeVisible();
+        await openChat(whole);
+        const pageChat = whole.getByTestId('chat-panel');
+        const pageInput = await annotationInput(pageChat);
+        await expect.poll(() => composerText(pageInput)).toContain(`@${pageAgent.name}`);
+        expect(await composerText(pageInput)).not.toContain('Not sent yet');
+        await expect(pageChat.getByTestId('comment-entry')).toHaveCount(0);
+        await sendChat(whole, await composeChat(whole, pageAgent, 'About the page'));
+        await until(() => pageAgent.received().length === 1, "the page's turn delivered");
+        expect(topicAgent.received()).toHaveLength(2);
+        await expect(whole.getByText('About the page').first()).toBeVisible();
+        await expect(panel.getByTestId('comment-entry')).toHaveCount(2);
+
+        // Back in the topic: what was not sent is there, and what is typed is the page's.
+        await page.bringToFront();
+        await page.reload();
+        await openChat(page);
+        const kept = await annotationInput(panel);
+        await expect.poll(() => composerText(kept)).toContain('Not sent yet');
+        await block.getByText('Last words').click();
+        await block.locator('[contenteditable="true"]').first().press(textEnd);
+        await page.keyboard.type(' and more');
+        await expect(whole.locator(`[data-block-id="${last}"]`)).toHaveText('Last words and more');
+
+        // The page by its name, and back.
+        await page.getByRole('link', { name: 'The page', exact: true }).last().click();
+        await expect(page.getByText('Before the topic')).toBeVisible();
+        await page.goBack();
+        await alone();
+        expect(errors).toEqual([]);
+      },
+      undefined,
+      { pageStore },
+    );
+  });
+
+test('a topic code that names more than one thing asks which, and one that names nothing says so', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const { context } = await pairBrowser(world, 'topics');
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const topics = ['First', 'Second'].map((title) => {
+      const { pageId } = cli(
+        'page',
+        'create',
+        '--title',
+        `${title} page`,
+        '--structured',
+        '--no-open',
+      );
+      const topic: string = cli(
+        'block',
+        'insert',
+        pageId,
+        '--type',
+        'heading',
+        '--text',
+        `${title} topic`,
+      ).blockIds[0];
+      cli('block', 'insert', pageId, '--type', 'paragraph', '--text', `In the ${title} topic`);
+      cli('block', 'topic', pageId, topic);
+      return {
+        pageId,
+        topicId: topic,
+        code: 'T-ABCDEF',
+        title: `${title} topic`,
+        archived: false,
+      };
+    });
+    const page = await context.newPage();
+    // Two pages can have the same old code. IDs that begin alike cannot be made here.
+    await page.route('**/api/topics/named/T-ABCDEF', (route) =>
+      route.fulfill({ json: { topics, more: false } }),
+    );
+    await page.goto(new URL('/colab/p/T-ABCDEF', `${door.address}/`).href);
+    const choice = page.getByTestId('short-page-choice');
+    await expect(choice.getByRole('link')).toHaveCount(2);
+    await expect(choice).toContainText('Topic in Second page');
+    await capture(page, 'choice');
+    await choice.getByRole('link', { name: 'Second topic' }).click();
+    await expect(page.getByText('In the Second topic')).toBeVisible();
+    await expect(page.locator('h1')).toContainText('Second topic');
+    await page.goBack();
+    await expect(choice).toBeVisible();
+
+    await page.goto(
+      new URL('/colab/p/T-00000000000000000000000000000000', `${door.address}/`).href,
+    );
+    await expect(page.getByText('Page unavailable').first()).toBeVisible();
+  });
+});
