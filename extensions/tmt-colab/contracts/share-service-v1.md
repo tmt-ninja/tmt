@@ -146,8 +146,8 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   address and the files in the order of their parts. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files and
   addresses or not at all: the files are stored first, then the page with its addresses in one transaction. Files of no page, which a kill can leave, are removed at the next start. The page ID is new and chosen by
   whoever shares. The same request again is no error, whatever people did meanwhile. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
-- **To stop sharing** they freeze the page and end every address, read the page and its files, store them at home, read them back there, and then remove the page here. Nobody writes
-  once it is frozen. If reading or storing fails, the page is still here, closed, and they can do it again.
+- **To stop sharing** they freeze the page and end every address, read the page and its files, store them at home, and read them back there: title, icon, every block, and each file's name and bytes. The page at home opens then, and the one here is removed. Nobody writes
+  once it is frozen. If reading or storing fails, the page is still here, closed, and they can do it again. If only the removal fails, the answer says so.
 - A file that does not match its `sha256` is not taken home.
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
 - **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
@@ -185,11 +185,12 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`. The answer has `unconfirmed:true` when the service
   did not say that nobody can open the page there: an old address may still show the copy. The command then says so, with `stopped:false`, and
   `share ls` shows it. `share.stop` of the page ends such shares too and deletes the copies there. When the page is not shared, that is all it does, and it answers `earlier:true`. When it is, `unconfirmed:true` says that an earlier share did not end.
+  `undeleted:true` says that all is home and open here, and that the service still has its closed copy, which nobody can open. `share ls` shows it, and `share.stop` again deletes it.
   Removing the workspace gives that up, and the command names those pages.
 - **An end that nobody confirmed** is said to be one: the address may still open, it stays in the list, and the local page stays read-only. Only a
   person asks again.
 - After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
-  but a page that `share.start` left closed needs `share.stop` first. Each start makes a new page ID and a new address.
+  and a `share.start` that was cut off goes on with the same page there, or begins anew if that one was given up. `share.stop` undoes it. Any other start makes a new page ID and a new address.
 
 ## A hosted service
 
@@ -214,7 +215,7 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   says so with `stream:true`.
 - **Its own daily limits** end with 429 `SHARE_DAILY_LIMIT` and `Retry-After` until midnight UTC, before Cloudflare's.
 - **When a day is used up**, the service's or Cloudflare's, ending and taking home count as unanswered. The end is said to be unconfirmed, and the page here
-  stays read-only until its text came home and the copy there was removed.
+  stays read-only until all of it came home.
 - **Shut down** (`CLOSED`), it answers guests, uploads and publishing with 503 `SHARE_CLOSED` and closes connections. Reading, ending and removing go on for whoever shares.
 
 ### Making, shutting down and deleting it

@@ -5,7 +5,6 @@ package serve
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,29 +89,38 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 		}
 		return out, sharingRefusal(err)
 	case "share.stop":
-		var p shares.Page
 		if in.KeepLocal {
 			var ended bool
 			if ended, err = s.giveUpShared(ctx, id, in.Confirmed); !ended {
 				out["unconfirmed"] = true
 			}
-		} else if p, err = s.stopSharing(ctx, id); errors.Is(err, shares.ErrNotShared) {
-			if err = s.endEarlier(ctx, id); err == nil {
-				out["earlier"] = true
-				return out, nil // the page may be deleted here
-			}
+		} else {
+			err = s.stopSharing(ctx, id)
 		}
-		if err == nil && out["unconfirmed"] == nil {
-			// Whoever stops a page means its earlier shares too.
-			if earlier := s.endEarlier(ctx, id); earlier != nil && !errors.Is(earlier, shares.ErrNotShared) {
+		if again := !in.KeepLocal && errors.Is(err, shares.ErrNotShared); again || err == nil && out["unconfirmed"] == nil {
+			// Whoever stops a page means its earlier shares too. What came home
+			// just now is one of them until the service has deleted its copy.
+			home, earlier := s.endEarlier(ctx, id)
+			if home != nil && home.Saved != "" {
+				out["saved"] = home.Saved
+			}
+			if home != nil && len(home.Comments) > 0 {
+				out["comments"] = home.Comments
+			}
+			if errors.Is(earlier, errUndeleted) {
+				out["undeleted"], earlier = true, nil
+			}
+			if again {
+				if err = earlier; err == nil {
+					out["earlier"] = true
+					if view, gone := s.sharingView(ctx, id); gone == nil {
+						out["share"] = view
+					}
+					return out, nil // the page may be deleted here
+				}
+			} else if earlier != nil && !errors.Is(earlier, shares.ErrNotShared) {
 				out["unconfirmed"] = true
 			}
-		}
-		if p.Saved != "" {
-			out["saved"] = p.Saved
-		}
-		if len(p.Comments) > 0 {
-			out["comments"] = p.Comments
 		}
 	}
 	if err != nil && ctx.Err() != nil && operation == "share.stop" && !in.KeepLocal {
@@ -200,6 +208,7 @@ var (
 	errUnfinished  = codedError{503, "COLAB_SHARE_UNFINISHED", context.DeadlineExceeded}
 	errOtherWork   = codedError{409, "COLAB_SHARE_REFUSED", colabstore.ErrConflict}
 	errStillThere  = codedError{409, "COLAB_SHARE_STILL_THERE", colabstore.ErrInvalid}
+	errUndeleted   = errors.New("the service still has its closed copy of the page")
 	errUnconfirmed = codedError{409, "COLAB_CONFIRMATION_REQUIRED", colabstore.ErrInvalid}
 )
 
@@ -359,8 +368,12 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = list.Page(id); err == nil {
-		return shares.ErrShared
+	p, begun := list.Page(id)
+	if begun == nil {
+		if p.State != shares.Starting || workspace != "" && workspace != p.Workspace {
+			return shares.ErrShared
+		}
+		workspace = p.Workspace // a start that was cut off goes on there
 	}
 	w, err := list.Find(workspace)
 	if err != nil {
@@ -372,12 +385,29 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	if err = w.Reach(ctx); err != nil {
 		return err
 	}
-	p := shares.Page{ID: id, Workspace: w.Name, Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{shares.NewAddress(shares.Browser, true, "")}}
+	if begun == nil {
+		at, err := w.State(ctx, p)
+		if err != nil {
+			return err
+		}
+		if at.State == "frozen" || at.State == "retired" { // it was being undone
+			if err = s.withdraw(ctx, w, p); err != nil {
+				return err
+			}
+			begun = shares.ErrNotShared
+		}
+	}
+	if begun != nil {
+		p = shares.Page{ID: id, Workspace: w.Name, Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{shares.NewAddress(shares.Browser, true, "")}}
+	}
 	out, err := s.leave(ctx, p)
 	if err != nil {
+		if begun == nil {
+			err = errors.Join(err, s.withdraw(ctx, w, p))
+		}
 		return errors.Join(err, s.back(ctx, id))
 	}
-	if err = w.Publish(ctx, p, out.text, out.files); shares.NothingSent(err) {
+	if err = w.Publish(ctx, p, out.text, out.files); begun != nil && shares.NothingSent(err) {
 		return errors.Join(err, s.back(ctx, id))
 	} else if err != nil {
 		// Nobody has the address yet, so the page can go out again. If the
@@ -419,19 +449,19 @@ func (s *Server) leave(ctx context.Context, p shares.Page) (*outgoing, error) {
 	if len(out.missing) > 0 {
 		return nil, errFileMissing
 	}
+	if len(out.files) == 0 {
+		return out, nil
+	}
+	here, err := s.filesHere(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
 	for i, f := range out.files {
-		body, err := json.Marshal(AttachReadRequest{Version: 1, Page: p.ID, Attachment: f.ID})
-		if err != nil {
-			return nil, err
-		}
-		got, err := s.readAttachment(ctx, body)
+		out.files[i].Data, err = here.read(ctx, f.ID)
 		if errors.Is(err, page.ErrAttachmentMissing) {
 			return nil, errFileMissing
 		}
 		if err != nil {
-			return nil, err
-		}
-		if out.files[i].Data, err = base64.RawURLEncoding.DecodeString(got.(AttachmentRead).Bytes); err != nil {
 			return nil, err
 		}
 	}
@@ -439,20 +469,20 @@ func (s *Server) leave(ctx context.Context, p shares.Page) (*outgoing, error) {
 }
 
 func (s *Server) withdraw(ctx context.Context, w shares.Workspace, p shares.Page) error {
-	if err := endForGood(ctx, w, p); err != nil {
+	if _, err := endForGood(ctx, w, p); err != nil {
 		return err
 	}
 	return w.Drop(ctx, p)
 }
 
 // endForGood stops every change to the shared page and then ends its addresses.
-// A page that is not there has none.
-func endForGood(ctx context.Context, w shares.Workspace, p shares.Page) error {
+// A page that is not there has none. revision is the page's last.
+func endForGood(ctx context.Context, w shares.Workspace, p shares.Page) (revision uint64, err error) {
 	var refused *shares.Refused
-	if _, err := w.Freeze(ctx, p); err != nil && !(errors.As(err, &refused) && refused.Status == http.StatusNotFound) {
-		return err
+	if revision, err = w.Freeze(ctx, p); err != nil && !(errors.As(err, &refused) && refused.Status == http.StatusNotFound) {
+		return 0, err
 	}
-	return w.EndAll(ctx, p)
+	return revision, w.EndAll(ctx, p)
 }
 
 func (s *Server) addAddress(ctx context.Context, id string, in sharingAsk) (string, error) {
@@ -512,49 +542,54 @@ func (s *Server) addressURL(id, address string) (url, bearer string, err error) 
 	return url, bearer, nil
 }
 
-// stopSharing ends every address, takes the text home and then takes the page
-// out of the service. Cut off anywhere, it can be done again. The result names the new
-// page if the text could not go into this one.
-func (s *Server) stopSharing(ctx context.Context, id string) (p shares.Page, err error) {
+// stopSharing freezes the page there, takes all of it home and opens it here
+// again. endEarlier then takes the closed copy out of the service. Cut off
+// anywhere, it can be done again.
+func (s *Server) stopSharing(ctx context.Context, id string) error {
 	p, w, err := s.sharedPage(id)
 	if err != nil {
-		return p, err
+		return err
 	}
 	if p.State == shares.Starting {
 		// Nobody had an address, and the page here is as it was.
 		if err = s.withdraw(ctx, w, p); err != nil {
-			return p, err
+			return err
 		}
-		return p, s.back(ctx, id)
+		return s.back(ctx, id)
 	}
-	if p.State != shares.AtHome {
-		if err = endForGood(ctx, w, p); err != nil {
-			return p, err
-		}
-		p.State, p.Addresses = shares.Stopping, nil
-		if err = s.keep(ctx, p); err != nil {
-			return p, err
-		}
-		home, err := w.Fetch(ctx, p)
-		if err != nil {
-			return p, err
-		}
-		until := time.Now().Add(s.filesWithin)
-		files := func(page string) (map[string]string, error) {
-			return s.filesHome(ctx, w, p, page, home.Files, until)
-		}
-		if err = s.takeHome(ctx, &p, home, files); err != nil {
-			return p, err
-		}
-		p.State = shares.AtHome
-		if err = s.keep(ctx, p); err != nil {
-			return p, err
-		}
+	last, err := endForGood(ctx, w, p)
+	if err != nil {
+		return err
 	}
-	if err = w.Drop(ctx, p); err != nil {
-		return p, err
+	p.State, p.Addresses = shares.Stopping, nil
+	if err = s.keep(ctx, p); err != nil {
+		return err
 	}
-	return p, s.back(ctx, id)
+	home, err := w.Fetch(ctx, p)
+	if err != nil {
+		return err
+	}
+	if home.Revision != last {
+		return fmt.Errorf("%w: not the page's last text", errUnfinished)
+	}
+	until := time.Now().Add(s.filesWithin)
+	files := func(page string) (map[string]string, error) {
+		return s.filesHome(ctx, w, p, page, home.Files, until)
+	}
+	if err = s.takeHome(ctx, &p, home, files); err != nil {
+		return err
+	}
+	p.State = shares.AtHome
+	return s.leaveThere(ctx, p)
+}
+
+// leaveThere opens the page here and remembers the one that its service has.
+func (s *Server) leaveThere(ctx context.Context, p shares.Page) error {
+	_, err := shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error { w.Leave(p); return nil })
+	if err == nil {
+		s.owner.Away.Set(p.ID, false)
+	}
+	return err
 }
 
 // lost reports that a service does not have the page: it says so, or it is
@@ -565,7 +600,7 @@ func lost(r *shares.Refused) bool {
 
 // giveUpShared ends the sharing without the shared text, so that a page whose
 // service is gone does not stay closed. A service that has the page gives it
-// back instead. Text that is home already is not given up.
+// back instead.
 //
 // ended is whether nobody can open the shared page any more, as far as its
 // service has said so. If not, the page is remembered for endEarlier.
@@ -581,42 +616,48 @@ func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (e
 		return false, errStillThere
 	case err != nil && !errors.Is(err, shares.ErrUnreachable) && !(errors.As(err, &refused) && lost(refused)):
 		return false, err
-	case !confirmed && p.State != shares.AtHome:
+	case !confirmed:
 		return false, errUnconfirmed
 	}
-	if err == nil || p.State == shares.Stopping || p.State == shares.AtHome {
+	if err == nil || p.State == shares.Stopping {
 		return true, s.back(ctx, id)
 	}
-	_, err = shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error { w.Leave(p); return nil })
-	if err == nil {
-		s.owner.Away.Set(id, false)
-	}
-	return false, err
+	return false, s.leaveThere(ctx, p)
 }
 
 // endEarlier ends the shares of a page that giveUpShared left unconfirmed, and
-// deletes what their services have of it. The page here does not change.
-func (s *Server) endEarlier(ctx context.Context, id string) error {
+// deletes what their services have of it. The page here does not change. home is
+// the last one of them whose text came home, and errUndeleted means that only
+// such a copy is left.
+func (s *Server) endEarlier(ctx context.Context, id string) (home *shares.Page, err error) {
 	list, err := shares.Read(s.root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	earlier := list.Earlier(id)
 	if len(earlier) == 0 {
-		return shares.ErrNotShared
+		return nil, shares.ErrNotShared
 	}
-	var failed error
+	var failed, undeleted error
 	for _, p := range earlier { // one service that is gone does not keep the others
 		w, err := list.Find(p.Workspace)
-		if err = cmp.Or(err, w.Ready()); err == nil {
+		if err = cmp.Or(err, w.Ready()); err == nil && p.State == shares.AtHome {
+			err = w.Drop(ctx, p) // closed for good already
+		} else if err == nil {
 			err = s.withdraw(ctx, w, p)
 		}
 		if err == nil {
 			_, err = shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error { w.Confirm(p); return nil })
 		}
-		failed = cmp.Or(failed, err)
+		if p.State != shares.AtHome {
+			failed = cmp.Or(failed, err)
+			continue
+		}
+		if home = &p; err != nil {
+			undeleted = errUndeleted
+		}
 	}
-	return failed
+	return home, cmp.Or(failed, undeleted)
 }
 
 // takeHome stores the shared text in the page it came from, as one more change,
@@ -675,7 +716,94 @@ func (s *Server) writeHome(ctx context.Context, p *shares.Page, home *shares.Hom
 	}); err != nil {
 		return err
 	}
-	return s.readBack(ctx, p.ID, written, true, home.Files, names)
+	if err = s.readBack(ctx, p.ID, written, true, home.Files, names); err != nil {
+		return err
+	}
+	return s.readBackRest(ctx, p.ID, home, names)
+}
+
+// readBackRest compares what a page has besides its blocks: title, icon, and each
+// file's name and bytes as they are stored here.
+func (s *Server) readBackRest(ctx context.Context, id string, home *shares.Home, names map[string]string) error {
+	v, err := s.owner.Read(ctx, id)
+	if err != nil {
+		return err
+	}
+	meta, _ := v.Content["meta"].(object)
+	for _, pair := range [][2]any{{home.Meta.Title, meta["title"]}, {home.Meta.Icon, meta["icon"]}} {
+		if same, err := sameJSON(pair[0], pair[1]); err != nil {
+			return err
+		} else if !same {
+			return fmt.Errorf("%w: the title or icon is not here as it was sent", errUnfinished)
+		}
+	}
+	if len(home.Files) == 0 {
+		return nil
+	}
+	cut, err := nativePage{s}.Capture(ctx, id)
+	if err != nil {
+		return err
+	}
+	here, err := s.filesHere(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, f := range home.Files {
+		name := cmp.Or(names[f.ID], f.ID)
+		i := slices.IndexFunc(cut.Listed, func(d colabmodel.AttachmentDescriptor) bool { return d.AttachmentID == name })
+		same := false
+		if i >= 0 {
+			if same, err = here.same(ctx, cut.Listed[i], f); err != nil {
+				return err
+			}
+		}
+		if !same {
+			return fmt.Errorf("%w: a file is not here as it was sent", errUnfinished)
+		}
+	}
+	return nil
+}
+
+// filesHere reads the files of a page that nobody changes now, so the page is
+// read only once for all of them: it can be large.
+type filesHere struct {
+	client *objectchannel.Client
+	view   *page.View
+}
+
+func (s *Server) filesHere(ctx context.Context, id string) (f filesHere, err error) {
+	if f.client = s.objectClient(ctx); f.client == nil {
+		return f, objectchannel.ErrUnavailable
+	}
+	f.view, err = s.attachmentView(ctx, id)
+	return f, err
+}
+
+func (f filesHere) read(ctx context.Context, id string) ([]byte, error) {
+	found := f.view.AttachmentSelectors(id)
+	if len(found) != 1 {
+		return nil, ErrAttachmentNotFound
+	}
+	d, err := f.view.ResolveAttachment(found[0])
+	if err != nil {
+		return nil, err
+	}
+	secret, public, err := f.view.AttachmentKey(d)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(secret[:])
+	unchanged := func(context.Context) error { return nil }
+	return f.client.Read(ctx, objectchannel.Binding{}, d, d.Epoch, found[0], objectchannel.Asset{Context: d.Context(), Secret: secret, Public: public}, unchanged)
+}
+
+// same compares a file here with the one that the page's service has.
+func (f filesHere) same(ctx context.Context, d colabmodel.AttachmentDescriptor, file shares.File) (bool, error) {
+	if d.Filename != file.Name || d.PlaintextBytes != strconv.FormatUint(file.Bytes, 10) {
+		return false, nil
+	}
+	data, err := f.read(ctx, d.AttachmentID)
+	return err == nil && shares.HashOf(data) == file.SHA256, err
 }
 
 // readBack reads a page from the store again, before its service is told to
@@ -746,30 +874,50 @@ func sameJSON(a, b any) (bool, error) {
 type bringing = func(page string) (names map[string]string, err error)
 
 // filesHome gives a page the files that it does not have yet. They keep their
-// IDs. Only a file whose ID a try used that was cut off gets another, which names
-// has. They come some at a time, so that a second try goes on where this one was
+// IDs. Only a file whose ID a try used that was cut off, or that another file here
+// has, gets another, which names has. They come some at a time, so that a second try goes on where this one was
 // cut off, and never all are in memory.
 func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Page, id string, files []shares.File, until time.Time) (names map[string]string, err error) {
 	cut, err := nativePage{s}.Capture(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	listed := map[string]bool{}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	here, err := s.filesHere(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	listed := map[string]colabmodel.AttachmentDescriptor{}
 	for _, d := range cut.Listed {
-		listed[d.AttachmentID] = true
+		listed[d.AttachmentID] = d
+	}
+	another := func(name string, file shares.File) (bool, error) {
+		d, ok := listed[name]
+		if !ok {
+			return cut.Used(name), nil
+		}
+		same, err := here.same(ctx, d, file)
+		return !same, err
 	}
 	names = map[string]string{}
 	var missing []shares.File
 	var sizes []uint64
 	for _, file := range files {
 		name := file.ID
-		for n := 0; cut.Used(name); n++ {
+		for n := 0; ; n++ {
+			if taken, err := another(name, file); err != nil {
+				return nil, err
+			} else if !taken {
+				break
+			}
 			name = workID("share-file", p.Remote, file.ID+strconv.Itoa(n))
 		}
 		if name != file.ID {
 			names[file.ID] = name
 		}
-		if !listed[name] {
+		if _, ok := listed[name]; !ok {
 			missing, sizes = append(missing, file), append(sizes, file.Bytes)
 		}
 	}
@@ -781,15 +929,11 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Pag
 	} else if !room {
 		return nil, colabstore.ErrCapacity // before any of them is on the page
 	}
-	client := s.objectClient(ctx)
-	if client == nil {
-		return nil, objectchannel.ErrUnavailable
-	}
 	// Nobody writes to the page, and List compares it again.
 	target := objectchannel.Target{Current: func(context.Context, colabmodel.AttachmentDescriptor, string) error { return nil }}
 	list := func(some []objectchannel.File) error {
 		err := objectchannel.List(ctx, nativePage{s}, id, some, func(u objectchannel.Upload, sealed []byte) error {
-			return client.Resume(ctx, target, u, sealed)
+			return here.client.Resume(ctx, target, u, sealed)
 		})
 		// A step that time cuts off leaves files at home that no page lists, so
 		// none is begun late.
@@ -859,7 +1003,10 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 		if err = s.fill(ctx, id, blocks); err != nil {
 			return "", err
 		}
-		return id, s.readBack(ctx, id, blocks, true, home.Files, names)
+		if err = s.readBack(ctx, id, blocks, true, home.Files, names); err != nil {
+			return "", err
+		}
+		return id, s.readBackRest(ctx, id, home, names)
 	}
 	if err = create(blocks); doesNotFit(err) || errors.Is(err, colabdecoder.ErrInvalidOutput) {
 		var some object
@@ -873,7 +1020,10 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 	if err = s.fill(ctx, id, blocks); err != nil {
 		return "", err
 	}
-	return id, s.readBack(ctx, id, blocks, comments == nil, nil, nil)
+	if err = s.readBack(ctx, id, blocks, comments == nil, nil, nil); err != nil {
+		return "", err
+	}
+	return id, s.readBackRest(ctx, id, home, nil)
 }
 
 // fill adds the blocks that a new page does not have yet.

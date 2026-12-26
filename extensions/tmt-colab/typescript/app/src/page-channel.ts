@@ -185,6 +185,8 @@ export interface TooLarge {
  * is right, so it stays here and goes out again. */
 export const DISK_FULL = 'SHARE_DISK';
 export const DISK_RETRY_MS = 5_000;
+/** Whoever shares the page takes it back, so nothing on it changes any more. */
+export const FROZEN = 'SHARE_FROZEN';
 
 /** A tab offers this to the serve if it can join a page of the page store. */
 export const PAGE_STORE_PROTOCOL = 'colab-page-store-v1';
@@ -236,6 +238,8 @@ export class PageChannel implements OrderedTexts {
 
   /** The change on its way was refused for a full disk, and waits to go out again. */
   full = false;
+  /** What was refused for this stays here, unsent, until the link ends. */
+  frozen = false;
   /** The most that a change may take in parts. A serve from before this does not say it, and takes
    * a change only whole. */
   #parted = 0;
@@ -540,6 +544,11 @@ export class PageChannel implements OrderedTexts {
     const sent = this.#sent;
     requireValue(sent?.number !== undefined && frame.number === String(sent.number));
     clearTimeout(this.#answer);
+    if (frame.code === FROZEN) {
+      this.frozen = true;
+      this.#line?.shown();
+      return;
+    }
     if (frame.code === DISK_FULL) {
       this.full = true;
       this.#answer = setTimeout(() => {

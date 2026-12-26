@@ -208,6 +208,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               ))}
             </>
           )}
+          {stopped.undeleted && ` ${shareText.undeleted}`}
           {stopped.unconfirmed && ` ${shareText.earlierOpen}`}
         </p>
       )}
