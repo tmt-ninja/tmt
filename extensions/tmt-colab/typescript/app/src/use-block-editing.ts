@@ -4045,6 +4045,7 @@ export function useBlockEditing(
       return false;
     },
     [
+      archiveTopic,
       blockMenu,
       selection,
       replay,
