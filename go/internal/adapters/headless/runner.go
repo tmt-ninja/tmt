@@ -228,9 +228,51 @@ func EndLeftCommands(ctx context.Context, root home.Root, pane string, observer 
 	return left, writeCommands(dir, pane, left)
 }
 
+// A turn may include commentary, tool output and later steering. Only
+// the first provider-confirmed input and an explicit final answer belong
+// to the matching request. Never put this second copy into the stream.
+type turnReport struct {
+	id, final string
+	received  bool
+}
+
+func (t *turnReport) observe(e Event) (Event, bool) {
+	switch e.Kind {
+	case EventTurnStarted:
+		if e.ID == "" || e.ID == t.id {
+			return Event{}, false
+		}
+		*t = turnReport{id: e.ID}
+	case EventMessage:
+		if t.received || e.turn == "" || e.turn != t.id {
+			return Event{}, false
+		}
+		t.received = true
+		e.ID = t.id
+	case EventText:
+		if e.turn != "" && e.turn == t.id && e.phase == "final_answer" {
+			t.final = e.Text
+		}
+		return Event{}, false
+	case EventTurnEnded:
+		if e.ID == "" || e.ID != t.id {
+			return Event{}, false
+		}
+		e.Text = ""
+		if e.State == "done" && t.received {
+			e.Text = t.final
+		}
+		*t = turnReport{}
+	default:
+		return Event{}, false
+	}
+	return e, true
+}
+
 // watch takes the agent's events until it ends. While a turn runs it also
 // notes the commands below the agent.
 func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
+	var report turnReport
 	stop := ctx.Done()
 	for {
 		select {
@@ -238,8 +280,8 @@ func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
 			if !open {
 				return
 			}
-			if r.ObserveTurn != nil && (event.Kind == EventTurnStarted || event.Kind == EventTurnEnded) {
-				if err := r.ObserveTurn(event); err != nil {
+			if observation, ok := report.observe(event); ok && r.ObserveTurn != nil {
+				if err := r.ObserveTurn(observation); err != nil {
 					r.take(Event{Kind: EventNotice, AtMs: event.AtMs, Text: err.Error()})
 				}
 			}

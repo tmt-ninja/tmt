@@ -235,7 +235,8 @@ func (app application) observeRunnerTurn(ctx context.Context, root home.Root, pa
 	if id := binding.Session.ProviderSessionID; id != nil && *id != conversation {
 		return errors.New("Codex and the member reported different conversations. Nothing was replaced.")
 	}
-	if binding.Session.ProviderSessionID == nil {
+	firstReport := binding.Session.ProviderSessionID == nil
+	if firstReport {
 		if runtime.ProbeSessionPresence(ctx, core.DriverCodex, conversation, invoke.LookupEnv) != runtime.SessionPresent {
 			if event.Kind == headless.EventTurnStarted {
 				return nil
@@ -263,13 +264,23 @@ func (app application) observeRunnerTurn(ctx context.Context, root home.Root, pa
 		return refused
 	}
 	switch event.Kind {
-	case headless.EventTurnStarted:
+	case headless.EventTurnStarted, headless.EventMessage:
+		var prompt *string
+		if event.Kind == headless.EventMessage && event.Text != "" {
+			prompt = &event.Text
+		}
 		return store.Write(ctx, func(tx ports.StoreTx) error {
-			_, err := tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main, Session: conversation, Turn: event.ID, Model: start.Model, Kind: core.CodexHookTurnStarted, Mode: evidence.mode, ObservedAtMs: hookNowMs()})
+			_, err := tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
+				// A new conversation may first become resumable with its first input.
+				Prompt: prompt, RunnerInput: event.Kind == headless.EventMessage && !firstReport,
+				Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
+				Session: conversation, Turn: event.ID, Model: start.Model,
+				Kind: core.CodexHookTurnStarted, Mode: evidence.mode, ObservedAtMs: hookNowMs(),
+			})
 			return err
 		})
 	case headless.EventTurnEnded:
-		_, err := app.commitCodexActivity(ctx, root, store, evidence, codex.ActivityHook{Session: conversation, Turn: event.ID, Model: start.Model, Kind: codex.HookTurnEnded, Interrupted: event.State != "done"}, true)
+		_, err := app.commitCodexActivity(ctx, root, store, evidence, codex.ActivityHook{Session: conversation, Turn: event.ID, Model: start.Model, Kind: codex.HookTurnEnded, Final: codex.FinalText(event.Text), Interrupted: event.State != "done"}, true)
 		return err
 	}
 	return nil

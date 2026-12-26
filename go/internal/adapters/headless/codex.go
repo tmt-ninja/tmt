@@ -460,6 +460,7 @@ func (c *Codex) emit(event Event) {
 }
 
 type codexItem struct {
+	Phase   string          `json:"phase"`
 	ID      string          `json:"id"`
 	Type    string          `json:"type"`
 	Text    string          `json:"text"`
@@ -566,7 +567,7 @@ func (c *Codex) handle(message wireMessage) error {
 	case "item/agentMessage/delta":
 		c.emit(Event{Kind: EventTextPart, ID: note.ItemID, Text: note.Delta})
 	case "item/started", "item/completed":
-		c.item(note.Item, message.Method == "item/completed")
+		c.item(note.TurnID, note.Item, message.Method == "item/completed")
 	case "serverRequest/resolved":
 		c.resolved(note.RequestID)
 	case "error":
@@ -609,7 +610,7 @@ func (c *Codex) resolved(request json.RawMessage) bool {
 	return question != nil
 }
 
-func (c *Codex) item(item codexItem, whole bool) {
+func (c *Codex) item(turn string, item codexItem, whole bool) {
 	event := Event{Kind: EventWork, ID: item.ID, State: "running"}
 	if whole {
 		event.State = "done"
@@ -627,12 +628,12 @@ func (c *Codex) item(item codexItem, whole bool) {
 			for _, part := range item.Content {
 				said = append(said, part.Text)
 			}
-			c.emit(Event{Kind: EventMessage, ID: item.ID, Text: strings.Join(said, "\n")})
+			c.emit(Event{Kind: EventMessage, turn: turn, ID: item.ID, Text: strings.Join(said, "\n")})
 		}
 		return
 	case "agentMessage":
 		if whole {
-			c.emit(Event{Kind: EventText, ID: item.ID, Text: item.Text})
+			c.emit(Event{Kind: EventText, turn: turn, phase: item.Phase, ID: item.ID, Text: item.Text})
 		}
 		return
 	case "commandExecution":
