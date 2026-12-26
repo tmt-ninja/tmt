@@ -742,6 +742,50 @@ describe('release version gate workflow boundaries', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  it('fails only the affected injection legs before setup and keeps the complete host matrix running', () => {
+    const workflow = read('.github/workflows/release-version-injection.yml');
+    for (const event of ['pull_request', 'push']) {
+      const trigger = workflow.split(`\n  ${event}:\n`)[1].split(/\n  \w+:/)[0];
+      expect(trigger).toContain('    paths:\n');
+      for (const file of ['.github/components.json', 'typescript/scripts/release-rehearsal.mjs'])
+        expect(trigger.split('\n')).toContain(`      - '${file}'`);
+    }
+    const capture = job(workflow, 'declarations');
+    const legs = job(workflow, 'injection');
+    expect(capture).toContain('node typescript/scripts/release-declaration.mjs all "$CUT_SHA"');
+    expect(capture).toContain('declarations: ${{ steps.capture.outputs.declarations }}');
+    expect(legs).toContain('needs: declarations');
+    expect(legs).toContain('fail-fast: false');
+    expect(workflow).not.toMatch(/continue-on-error|^    if:/m);
+    expect(
+      legs.match(
+        /declaration: \$\{\{ toJSON\(fromJSON\(needs.declarations.outputs.declarations\)\[matrix.product\]\) \}\}/g
+      )
+    ).toHaveLength(2);
+    const guard = legs.split('    steps:\n')[1].split('      - uses: actions/checkout')[0];
+    expect(guard).toContain('PRODUCT: ${{ matrix.product }}');
+    expect(guard).toContain(
+      'REFUSAL: ${{ fromJSON(needs.declarations.outputs.declarations)[matrix.product].error }}'
+    );
+    expect(guard).not.toMatch(/^\s*if:/m);
+    const script = guard.split('        run: |\n')[1];
+    for (const product of ['cli', 'ops', 'remote', 'digest', 'driver-herdr', 'page']) {
+      const runGuard = (refusal: string) =>
+        spawnSync('bash', ['-ec', script], {
+          encoding: 'utf8',
+          timeout: 5000,
+          env: { PATH: process.env.PATH, PRODUCT: product, REFUSAL: refusal },
+        });
+      expect(runGuard('').status).toBe(0);
+      if (product === 'cli' || product === 'driver-herdr') continue;
+      const failed = runGuard('minimum-cli-unpublished');
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toContain(
+        `::error::minimum-cli-unpublished: ${product} needs a published CLI`
+      );
+    }
+  });
+
   it('keeps native injection on pinned heads and all three hosts outside PRs, with no publishing privileges', () => {
     const injection = read('.github/workflows/release-version-injection.yml');
     expect(injection).toContain('github.event.pull_request.head.sha || github.sha');

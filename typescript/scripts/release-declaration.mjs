@@ -146,10 +146,23 @@ export function readDeclarationReleases({ record, map, product, cut, readRelease
   return [...tags].map((tag) => readRelease(tag)).filter((release) => release !== null);
 }
 
+class UnpublishedMinimumCli extends Error {}
+
 /** Tagless preparation checks only tags containing both floors, oldest version first. */
 export function captureDeclaration({ map, product, cut, git, readRelease }) {
   if (!declaresMinimumCli(product)) return null;
-  const containing = floors(map, product).map(
+  const required = floors(map, product);
+  // The null Git object explicitly reserves the Pages floor until the main squash.
+  // Never translate a failed Git lookup for a real registration into a missing publication.
+  if (
+    product === 'page' &&
+    componentOfProduct(map, product).predecessor === 'colab' &&
+    required.includes('0'.repeat(40))
+  )
+    throw new UnpublishedMinimumCli(
+      'minimum-cli-unpublished: page awaits its registration on main.'
+    );
+  const containing = required.map(
     (floor) =>
       new Set(git(['tag', '--contains', floor, '--list', 'v*']).trim().split('\n').filter(Boolean))
   );
@@ -162,7 +175,9 @@ export function captureDeclaration({ map, product, cut, git, readRelease }) {
   const observeCli = gitDeclarationAncestry(git);
   for (const tag of candidates) {
     const cli = readRelease(tag);
-    if (cli === null || cli.draft !== false) continue;
+    if (cli === null) continue;
+    assert(cli.tag_name === tag && typeof cli.draft === 'boolean', 'Invalid CLI release metadata.');
+    if (cli.draft) continue;
     const sha = supportingCli(cli, map, product, observeCli);
     if (!sha) continue;
     const record = {
@@ -180,9 +195,41 @@ export function captureDeclaration({ map, product, cut, git, readRelease }) {
     });
     return verifyDeclaration({ record, map, product, cut, releases, observeCli });
   }
-  throw new Error(
+  throw new UnpublishedMinimumCli(
     `minimum-cli-unpublished: ${product} needs a published CLI containing both declaration floors.`
   );
+}
+
+function recheckSelection(context, record) {
+  const releases = readDeclarationReleases({ ...context, record });
+  return verifyDeclaration({ ...context, record, releases });
+}
+
+/** Only the non-publishing matrix can return a refusal instead of aborting capture. */
+export function captureInjectionDeclarations({ products, ...input }) {
+  assert.deepEqual(
+    [...products].sort(),
+    ['cli', 'driver-herdr', ...EXTENSIONS].sort(),
+    'Unknown or missing injection product.'
+  );
+  const records = {};
+  for (const product of products) {
+    if (!declaresMinimumCli(product)) {
+      records[product] = null;
+      continue;
+    }
+    const context = { ...input, product };
+    let record;
+    try {
+      record = captureDeclaration(context);
+    } catch (error) {
+      if (!(error instanceof UnpublishedMinimumCli)) throw error;
+      records[product] = { error: 'minimum-cli-unpublished' };
+      continue;
+    }
+    records[product] = recheckSelection(context, record);
+  }
+  return records;
 }
 
 export function declarationMarker(record) {
@@ -303,10 +350,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         'Unknown declaration product.'
       );
       const cut = cutArg || process.env.GITHUB_SHA;
-      const products = product === 'all' ? [...EXTENSIONS] : [product];
-      const records = {};
-      const extensions = products.filter(declaresMinimumCli);
-      if (extensions.length) {
+      let selection = null;
+      if (product === 'all' || declaresMinimumCli(product)) {
         const map = declarationSource(cut);
         const reader = createReleaseReader({
           repository: process.env.GITHUB_REPOSITORY,
@@ -315,22 +360,26 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         const observeCli = declarationAncestry({ repository: process.env.GITHUB_REPOSITORY });
         const git = (args) =>
           runPackedCommand('git', args, { cwd: process.cwd(), env: process.env }).trimEnd();
-        for (const extension of extensions) {
-          const context = { map, product: extension, cut };
+        const input = { map, cut, git, readRelease: reader.byTag, observeCli };
+        if (product === 'all') {
+          assert(
+            !tag && !process.env.TMT_RELEASE_DECLARATION,
+            'Injection capture must be tagless.'
+          );
+          // Only the workflow checkout includes the rehearsal selector, not the verifier image.
+          const { activeProducts } = await import('./release-rehearsal.mjs');
+          selection = captureInjectionDeclarations({ ...input, products: activeProducts(map) });
+        } else {
+          const context = { ...input, product };
           const record = process.env.TMT_RELEASE_DECLARATION
             ? JSON.parse(process.env.TMT_RELEASE_DECLARATION)
             : tag
               ? readDeclarationMarker(reader.byTag(tag)?.body)
-              : captureDeclaration({ ...context, git, readRelease: reader.byTag });
-          const releases = readDeclarationReleases({
-            ...context,
-            record,
-            readRelease: reader.byTag,
-          });
-          records[extension] = verifyDeclaration({ ...context, record, releases, observeCli });
+              : captureDeclaration(context);
+          selection = recheckSelection(context, record);
         }
       }
-      const value = JSON.stringify(product === 'all' ? records : (records[product] ?? null));
+      const value = JSON.stringify(selection);
       if (process.env.GITHUB_OUTPUT)
         appendFileSync(
           process.env.GITHUB_OUTPUT,

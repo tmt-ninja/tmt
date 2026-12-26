@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release-version-injection.yml'
+      - '.github/components.json'
+      - 'typescript/scripts/release-rehearsal.mjs'
       - '.github/actions/inject-release-version/**'
       - '.github/workflows/native-release-bundle.yml'
       - '.github/workflows/native-release-upgrade.yml'
@@ -27,6 +29,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release-version-injection.yml'
+      - '.github/components.json'
+      - 'typescript/scripts/release-rehearsal.mjs'
       - '.github/actions/inject-release-version/**'
       - '.github/workflows/native-release-bundle.yml'
       - '.github/workflows/native-release-upgrade.yml'
@@ -91,6 +95,15 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
+      - name: Require a published CLI minimum for this product
+        env:
+          PRODUCT: ${{ matrix.product }}
+          REFUSAL: ${{ fromJSON(needs.declarations.outputs.declarations)[matrix.product].error }}
+        run: |
+          if [[ -n "$REFUSAL" ]]; then
+            echo "::error::$REFUSAL: $PRODUCT needs a published CLI containing its registration and declaration support."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}

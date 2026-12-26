@@ -90,6 +90,11 @@ native hosts on main pushes and scheduled runs. Callers provide pinned Node thro
 `setup-tooling`; the injection action uses that Node as provided. The proof checks the
 source snapshot, archive plan, build manifest and extracted binary. Tagless
 preparation uses the shared synthetic version and retains the same gates.
+The injection matrix captures one verified selection per extension. If no published
+CLI meets an extension's minimum, every host for that product fails with
+`minimum-cli-unpublished`. Other products still run every selected host.
+Git or API errors, invalid metadata and unknown products fail the shared capture.
+Single-product preparation still requires its verified declaration before injection.
 The CLI producer injects the selected version as Go linker metadata.
 The TOML helper for historical cuts reads stdin through a temporary file
 descriptor and logs each call’s input bytes and duration

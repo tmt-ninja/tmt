@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import childProcess from 'node:child_process';
+import { writeExecutable } from '../support/executable-fixture.mjs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -209,6 +210,74 @@ describe('mechanical version injection', () => {
       'Source differs beyond'
     );
   });
+  it('proves Pages version injection with a fixture declaration and executable', () => {
+    const f = fixture('page', false, true);
+    const source = readFileSync(
+      new URL('../../../.github/components.json', import.meta.url),
+      'utf8'
+    );
+    const map = parseComponentMap(source);
+    mkdirSync(join(f.root, '.github'));
+    writeFileSync(join(f.root, '.github/components.json'), source);
+    const declaration = {
+      schema: 1,
+      product: 'page',
+      cut: f.snapshot.cut,
+      cli: { tag: 'v5.0.0-alpha.901', version: '5.0.0-alpha.901', sha: 'b'.repeat(40) },
+    };
+    const snapshot = captureVersionState({
+      root: f.root,
+      files: [...f.files, '.github/components.json'],
+      metadata: null,
+      product: 'page',
+      cut: declaration.cut,
+      map,
+      declaration,
+    });
+    expect(snapshot.tag).toBe(`tmt-page-v${syntheticAlphaVersion('0.1.0-dev')}`);
+    writeDeclaration(f.root, snapshot, map);
+    injectVersion(f.root, snapshot);
+    expect(verifyVersionState(f.root, snapshot, null).changed).toEqual([
+      'go/internal/colabcmd/VERSION',
+    ]);
+    const version = readFileSync(join(f.root, snapshot.manifest), 'utf8').trim();
+    const plan = JSON.parse(
+      childProcess.execFileSync(
+        'python3',
+        [
+          '-I',
+          join(import.meta.dirname, '../../../go/scripts/go-dist-plan.py'),
+          '--page',
+          snapshot.tag,
+          'x86_64-unknown-linux-musl',
+        ],
+        { encoding: 'utf8', timeout: 5000 }
+      )
+    );
+    const build = {
+      announcement_tag: snapshot.tag,
+      releases: [{ app_name: 'tmt-page', app_version: version }],
+    };
+    const artifact = join(f.root, 'fixture');
+    mkdirSync(artifact);
+    const executable = join(artifact, 'tmt-page');
+    writeExecutable(
+      executable,
+      `#!/bin/sh\n[ "$1" = --version ] || exit 1\necho 'page ${version}'\n`
+    );
+    const uses = join(artifact, 'TMT-USES.json');
+    writeFileSync(uses, readFileSync(join(f.root, DECLARATION_OUTPUT)));
+    expect(JSON.parse(readFileSync(uses, 'utf8'))).toMatchObject({
+      version: 1,
+      requiresCli: '>=5.0.0-alpha.901',
+    });
+    verifyDistArtifact(f.root, snapshot, plan, build, executable);
+    writeFileSync(uses, readFileSync(uses, 'utf8').replace('alpha.901', 'alpha.900'));
+    expect(() => verifyDistArtifact(f.root, snapshot, plan, build, executable)).toThrow(
+      'Extension declaration differs'
+    );
+  });
+
   it('keeps the source/lock allowlist unchanged while a generated declaration is verified', () => {
     const f = fixture('ops');
     f.snapshot.declaration = {
