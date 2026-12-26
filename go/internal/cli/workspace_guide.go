@@ -211,7 +211,8 @@ func (app application) guidedSource(ask guide, root home.Root, inv invocation, s
 	if inv.selector() != "" || inv.has("expect") {
 		source, failure := app.restoreSource(root, inv)
 		if failure == nil && source.Document.RequiresConfirmation {
-			if source.Host != "tmux" {
+			describeHeadless(ask.out, source.Members(), inv.options["host"])
+			if source.Host != "tmux" && source.Host != "pty" {
 				// Only a tmux snapshot has a socket to name in the retry.
 				inv.options = map[string]string{"host": source.Host}
 			}
@@ -243,6 +244,9 @@ func (app application) guidedSource(ask guide, root home.Root, inv invocation, s
 		}
 	}
 	fmt.Fprintln(ask.out, "Saved workspaces:")
+	if host := inv.options["host"]; host != "" {
+		fmt.Fprintf(ask.out, "Members saved without a terminal will start with a terminal in %s.\n", hostLabel(host))
+	}
 	for i, choice := range choices {
 		age := time.Duration(max(0, now-int64(choice.entry.CapturedAtMs))) * time.Millisecond
 		note := ""

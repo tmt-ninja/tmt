@@ -815,10 +815,13 @@ func (app application) restorePart(ctx context.Context, root home.Root, inv invo
 	source.Progress = progress
 	inv.operands = nil
 	inv.options = maps.Clone(inv.options)
+	if target != nil {
+		inv.options["host"] = target.name
+	}
 	if part.source.Document.RequiresConfirmation {
 		// Nobody saw the counts. The refusal names the exact command.
 		inv.json = true
-		if _, named := inv.options["host"]; !named && source.Host != "tmux" {
+		if _, named := inv.options["host"]; !named && source.Host != "tmux" && source.Host != "pty" {
 			inv.options["host"] = source.Host
 		}
 		selector := ""
@@ -851,8 +854,26 @@ func (app application) nothingToRestore(ctx context.Context, root home.Root, fou
 	return failure
 }
 
+func describeHeadless(out io.Writer, members []workspace.SourceMember, destination string) {
+	var names []string
+	for _, member := range members {
+		if member.Headless {
+			names = append(names, clistyle.Escape(member.Name))
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "    Saved without a terminal: %s. ", strings.Join(names, ", "))
+	if destination == "" {
+		fmt.Fprintln(out, "Keep their saved places to start them without a terminal. Choosing a host gives them a terminal there.")
+	} else {
+		fmt.Fprintf(out, "Those that start will have a terminal in %s.\n", hostLabel(destination))
+	}
+}
+
 // describe shows what a restore of these parts will do, before the question.
-func (app application) describe(ctx context.Context, root home.Root, out io.Writer, found *everybody) {
+func (app application) describe(ctx context.Context, root home.Root, out io.Writer, found *everybody, destination string) {
 	fmt.Fprintln(out, "Saved members:")
 	for i := range found.parts {
 		part := &found.parts[i]
@@ -887,6 +908,7 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 		}
 		fmt.Fprintln(out)
 		notes := append([]string{part.indexText(), part.unreadableText(), part.damagedText()}, plan.Waiting...)
+		describeHeadless(out, part.members, destination)
 		if part.keepsPanes() && plan.Resume != 0 {
 			notes = append(notes, oldPanesText(part.source.Host))
 		}
@@ -938,11 +960,6 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 		}
 		found = one(source)
 	case chosen:
-		source, failure := app.restoreSource(root, inv)
-		if failure != nil {
-			return failure
-		}
-		inv.options["host"] = source.Host
 		return app.runWorkspaceOpen(ctx, root, inv, stderr)
 	default:
 		if found = app.findEverybody(root, interactive); len(found.parts) == 0 {
@@ -957,7 +974,7 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 		return failure
 	}
 	for {
-		app.describe(ctx, root, stderr, &found)
+		app.describe(ctx, root, stderr, &found, "")
 		target, another, err := ask.place(found, hosts, caller, !chosen)
 		if err != nil {
 			return restoreDeclined()

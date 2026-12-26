@@ -95,6 +95,10 @@ type Event struct {
 	Question *core.ProviderForm `json:"question,omitempty"`
 	// Answer is what was said to a question that was answered.
 	Answer *Given `json:"answer,omitempty"`
+
+	// The provider identifies the turn and phase of an item. Kept private
+	// so a reader cannot supply evidence for a stored reply.
+	turn, phase string
 }
 
 // Given is an answer in the words of forms.answer.

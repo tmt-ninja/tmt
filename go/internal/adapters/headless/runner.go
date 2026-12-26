@@ -117,6 +117,11 @@ type Member struct {
 	Screen       io.Writer
 	// BelowAgent says whether an agent is above a process that answers.
 	BelowAgent func(ctx context.Context, pid int) (bool, error)
+	// ObserveTurn reports the provider turn before publishing its state.
+	ObserveTurn func(Event) error
+	TurnEnded   func()
+	// Waiting records only the first open and last close, never form contents.
+	Waiting func(bool) error
 }
 
 type runner struct {
@@ -223,9 +228,51 @@ func EndLeftCommands(ctx context.Context, root home.Root, pane string, observer 
 	return left, writeCommands(dir, pane, left)
 }
 
+// A turn may include commentary, tool output and later steering. Only
+// the first provider-confirmed input and an explicit final answer belong
+// to the matching request. Never put this second copy into the stream.
+type turnReport struct {
+	id, final string
+	received  bool
+}
+
+func (t *turnReport) observe(e Event) (Event, bool) {
+	switch e.Kind {
+	case EventTurnStarted:
+		if e.ID == "" || e.ID == t.id {
+			return Event{}, false
+		}
+		*t = turnReport{id: e.ID}
+	case EventMessage:
+		if t.received || e.turn == "" || e.turn != t.id {
+			return Event{}, false
+		}
+		t.received = true
+		e.ID = t.id
+	case EventText:
+		if e.turn != "" && e.turn == t.id && e.phase == "final_answer" {
+			t.final = e.Text
+		}
+		return Event{}, false
+	case EventTurnEnded:
+		if e.ID == "" || e.ID != t.id {
+			return Event{}, false
+		}
+		e.Text = ""
+		if e.State == "done" && t.received {
+			e.Text = t.final
+		}
+		*t = turnReport{}
+	default:
+		return Event{}, false
+	}
+	return e, true
+}
+
 // watch takes the agent's events until it ends. While a turn runs it also
 // notes the commands below the agent.
 func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
+	var report turnReport
 	stop := ctx.Done()
 	for {
 		select {
@@ -233,7 +280,15 @@ func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
 			if !open {
 				return
 			}
+			if observation, ok := report.observe(event); ok && r.ObserveTurn != nil {
+				if err := r.ObserveTurn(observation); err != nil {
+					r.take(Event{Kind: EventNotice, AtMs: event.AtMs, Text: err.Error()})
+				}
+			}
 			r.take(event)
+			if event.Kind == EventTurnEnded && r.TurnEnded != nil {
+				r.TurnEnded()
+			}
 			if event.Kind == EventWork && event.Work != nil && event.Work.Kind == "command" {
 				r.noteCommands(ctx)
 			}
@@ -260,6 +315,15 @@ func (r *runner) noteCommands(ctx context.Context) {
 }
 
 func (r *runner) take(event Event) {
+	// The event reader is the only writer of questions. Record the transition
+	// before publishing it, without holding the stream lock over storage I/O.
+	if r.Waiting != nil {
+		opening := event.Kind == EventQuestionOpened && len(r.questions) == 0
+		closing := event.Kind == EventQuestionGone && len(r.questions) == 1 && r.questions[0].asked == event.ID
+		if (opening || closing) && r.Waiting(opening) != nil {
+			r.take(Event{Kind: EventNotice, AtMs: event.AtMs, Text: "Could not save whether a question was waiting. After a restart, check the conversation."})
+		}
+	}
 	r.mu.Lock()
 	r.cursor++
 	event.Cursor = r.cursor

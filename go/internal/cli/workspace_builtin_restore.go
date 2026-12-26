@@ -91,14 +91,10 @@ func (r builtinRestoreReport) Human(w io.Writer) error {
 	return err
 }
 
-func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
+func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home.Root, inv invocation, choice workspace.BuiltinRestoreChoice, stderr io.Writer) output.Report {
 	var selector string
 	if len(inv.operands) != 0 {
 		selector = inv.operands[0]
-	}
-	choice, err := workspace.PrepareBuiltinRestore(root, selector, inv.options["expect"])
-	if err != nil {
-		return workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
 	}
 	entry, baseline := choice.Selection()
 	fresh := inv.has("fresh")
@@ -110,8 +106,12 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 		if fresh {
 			freshFlag = " --fresh"
 		}
-		refusal := fmt.Sprintf("Selected %s has %d members; protected %s has %d. Nothing was restored. To choose the smaller set explicitly, run %s workspace restore %s --expect %s --host pty%s.",
-			selector, entry.Agents, baseline.ID, baseline.Agents, flavor.Binary, selector, entry.Digest, freshFlag)
+		hostFlag := ""
+		if inv.has("host") {
+			hostFlag = " --host pty"
+		}
+		refusal := fmt.Sprintf("Selected %s has %d members; protected %s has %d. Nothing was restored. To choose the smaller set explicitly, run %s workspace restore %s --expect %s%s%s.",
+			selector, entry.Agents, baseline.ID, baseline.Agents, flavor.Binary, selector, entry.Digest, hostFlag, freshFlag)
 		diagnostic, terminal := stderr.(*os.File)
 		if inv.json || app.stdin == nil || !terminal ||
 			clistyle.DetectInteraction(false, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
@@ -133,6 +133,7 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 // another host's snapshot that hold no member: this host has no plain panes.
 func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root, choice workspace.BuiltinRestoreChoice, inv invocation, notOpened int, stderr io.Writer) output.Report {
 	fresh := inv.has("fresh")
+	choice.Destination = inv.options["host"]
 	choice.Held = app.heldStarts(ctx, root, inv, choice.Members(), stderr)
 	ctx, end, failure := beginRestore(ctx, root)
 	if failure != nil {
@@ -140,8 +141,8 @@ func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root,
 	}
 	defer end()
 	entry, _ := choice.Selection()
-	rows := choice.Restore(ctx, root, fresh, app.memberRunning(root), func(ctx context.Context, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
-		return startWorkspaceBuiltinMember(ctx, root, id, folder, fresh)
+	rows := choice.Restore(ctx, root, fresh, app.memberRunning(root), func(ctx context.Context, id core.IdentityID, folder string, fresh, headless bool) workspace.BuiltinRestoreStart {
+		return startWorkspaceBuiltinMember(ctx, root, id, folder, fresh, headless)
 	})
 	choice.Confirm(ctx, root, rows)
 	stopped := ctx.Err() != nil

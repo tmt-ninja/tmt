@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -173,10 +174,11 @@ type bindingPresence struct {
 	beside        *core.StartedBeside
 	// starting says that a launch lives in the pane whose agent is not recorded
 	// yet. It may run already, so nobody should start the member again.
-	starting  bool
-	operation *memberOperationDocument
-	conflict  *bindingConflictDocument
-	headless  bool
+	starting     bool
+	operation    *memberOperationDocument
+	conflict     *bindingConflictDocument
+	headless     bool
+	questionLost bool
 }
 
 // bindingConflictDocument names the pane that TMT recorded for a member and
@@ -433,7 +435,8 @@ type bindingListDocument struct {
 	Conflict *bindingConflictDocument `json:"conflict,omitempty"`
 	// Headless: its agent has no screen, now or, for one that is stopped, when
 	// it starts again.
-	Headless bool `json:"headless,omitzero"`
+	Headless     bool `json:"headless,omitzero"`
+	QuestionLost bool `json:"questionLost,omitzero"`
 	// Starting is set while a launch lives in the pane and its agent, which may
 	// run already, is not recorded.
 	Starting bool `json:"starting,omitzero"`
@@ -446,6 +449,7 @@ type bindingListDocument struct {
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
+		QuestionLost:     p.questionLost,
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
 		Operation: p.operation, Conflict: p.conflict, Headless: p.headless, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
@@ -790,14 +794,15 @@ func readBindingEntries(tx ports.StoreTx) ([]bindingEntry, error) {
 
 type listedBinding struct {
 	reconciledBinding
-	display   *core.RuntimeDisplay
-	learning  *core.SessionLearningDisplay
-	preferred *core.DriverName
-	operation *core.MemberOperation
-	headless  bool
-	starting  *core.ProcessIncarnation
-	person    bool
-	beside    *core.StartedBeside
+	display      *core.RuntimeDisplay
+	learning     *core.SessionLearningDisplay
+	preferred    *core.DriverName
+	operation    *core.MemberOperation
+	headless     bool
+	questionLost bool
+	starting     *core.ProcessIncarnation
+	person       bool
+	beside       *core.StartedBeside
 }
 
 func readStartedBeside(tx ports.StoreTx) (map[core.IdentityID]*core.StartedBeside, error) {
@@ -964,6 +969,14 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		for _, identity := range marked {
 			headless[identity.ID] = true
 		}
+		lost := map[core.IdentityID]bool{}
+		previous, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: questionMark, Value: new("lost")}})
+		if err != nil {
+			return err
+		}
+		for _, identity := range previous {
+			lost[identity.ID] = true
+		}
 		// One query names the person for every row; a target lookup reports no mark.
 		people := map[core.IdentityID]bool{}
 		beside := map[core.IdentityID]*core.StartedBeside{}
@@ -1022,7 +1035,8 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 				return rememberedDisplayFailure()
 			}
 			listed := listedBinding{reconciledBinding: row, display: display, person: people[row.entry.identity.ID],
-				beside: beside[row.entry.identity.ID], headless: headless[row.entry.identity.ID]}
+				questionLost: lost[row.entry.identity.ID],
+				beside:       beside[row.entry.identity.ID], headless: headless[row.entry.identity.ID]}
 			if operation, ok := operations[row.entry.identity.ID]; ok {
 				listed.operation = &operation
 			}
@@ -1090,14 +1104,49 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
 		}
 		row.headless = entry.headless
+		row.questionLost = entry.questionLost
 		row.operation = settledOperation(ctx, b.store, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
 			display: entry.display, operation: entry.operation})
 		rows = append(rows, row)
 	}
+	b.runnerActivity(ctx, rows)
 	slices.SortFunc(rows, func(a, b bindingPresence) int {
 		return strings.Compare(a.identity.CanonicalName, b.identity.CanonicalName)
 	})
 	return rows, nil
+}
+
+// runnerActivity uses one bounded fan-out after the store read. A hook may
+// arrive late or never arrive for an interrupted turn.
+func (b bindingCLI) runnerActivity(ctx context.Context, rows []bindingPresence) {
+	var panes []string
+	var members []*bindingPresence
+	for i := range rows {
+		row := &rows[i]
+		if row.headless && row.binding != nil && row.binding.Server.Host == core.BuiltinHost && row.binding.Session.RuntimeState == "running" && row.presence == "active" {
+			panes = append(panes, row.binding.PaneID)
+			members = append(members, row)
+		}
+	}
+	for i, state := range headless.QuestionsOf(ctx, b.root, panes) {
+		if !state.Answered {
+			continue
+		}
+		row := members[i]
+		phase := "idle"
+		if state.Working {
+			phase = "working"
+		}
+		if len(state.Questions) > 0 {
+			phase = "waiting"
+		}
+		if row.session.Activity.State != phase {
+			row.session.Activity.SinceMs = nil
+		}
+		row.session.Activity.State = phase
+		row.session.Learning = nil
+		row.runningDriver = new(core.DriverCodex)
+	}
 }
 
 func inBindingListScope(entry bindingEntry, room *core.MeetingRoom, inv invocation) bool {
@@ -1290,6 +1339,11 @@ func (r bindingListReport) Human(w io.Writer) error {
 		}
 	}
 	for _, row := range r.rows {
+		if row.questionLost {
+			if err := clistyle.WriteHint(w, term, string(row.identity.Name)+": a question was lost on restart. Ask the member to repeat it."); err != nil {
+				return err
+			}
+		}
 		if err := row.session.Learning.writeWarning(w, term, row.identity.Name); err != nil {
 			return err
 		}
@@ -1318,8 +1372,11 @@ func (p bindingPresence) writeFailedOperation(w io.Writer, term clistyle.Termina
 	if o == nil || o.State != core.OperationFailed {
 		return nil
 	}
-	return clistyle.WriteWarning(w, term, fmt.Sprintf("%s: the last %s failed. %s", p.identity.Name, o.Kind, o.Reason),
-		"Try again: "+o.command(p.identity.Name))
+	next := ""
+	if !o.recovering {
+		next = "Try again: " + o.command(p.identity.Name)
+	}
+	return clistyle.WriteWarning(w, term, fmt.Sprintf("%s: the last %s failed. %s", p.identity.Name, o.Kind, o.Reason), next)
 }
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
@@ -1411,17 +1468,18 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 	}
 	row := rows[0]
 	return bindingReport{document: struct {
-		Target    string                   `json:"target"`
-		Identity  identityDocument         `json:"identity"`
-		Presence  string                   `json:"presence"`
-		Pane      *bindingPaneDocument     `json:"pane"`
-		Session   bindingSessionDocument   `json:"session"`
-		Address   *string                  `json:"address"`
-		Driver    *string                  `json:"driver"`
-		Operation *memberOperationDocument `json:"operation,omitempty"`
-		Conflict  *bindingConflictDocument `json:"conflict,omitempty"`
-		Headless  bool                     `json:"headless,omitzero"`
-	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict, row.headless},
+		Target       string                   `json:"target"`
+		Identity     identityDocument         `json:"identity"`
+		Presence     string                   `json:"presence"`
+		Pane         *bindingPaneDocument     `json:"pane"`
+		Session      bindingSessionDocument   `json:"session"`
+		Address      *string                  `json:"address"`
+		Driver       *string                  `json:"driver"`
+		Operation    *memberOperationDocument `json:"operation,omitempty"`
+		Conflict     *bindingConflictDocument `json:"conflict,omitempty"`
+		Headless     bool                     `json:"headless,omitzero"`
+		QuestionLost bool                     `json:"questionLost,omitzero"`
+	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict, row.headless, row.questionLost},
 		render: row.writeDetail}
 }
 
@@ -1453,6 +1511,9 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	state := p.mark().Glyph(clistyle.CurrentGlyphs()) + " " + p.presence
 	if p.headless {
 		state += ", headless"
+	}
+	if p.questionLost {
+		state += ", a question was lost on restart"
 	}
 	fields := []clistyle.DetailField{
 		{Label: "lifetime", Value: string(p.identity.Lifetime)},
