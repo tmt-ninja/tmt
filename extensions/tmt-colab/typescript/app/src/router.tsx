@@ -1,3 +1,4 @@
+import { blockNode, laterTop } from './later-blocks.js';
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
 import { createPortal } from 'react-dom';
 import { previewTransport } from './local-pages.js';
@@ -158,6 +159,7 @@ import {
   useParams,
   useRouterState,
   useRouter,
+  useElementScrollRestoration,
 } from '@tanstack/react-router';
 import type { PageView, PageSnapshot, PageTransport, SpaceHome } from './transport.js';
 import type { PageRouting } from './page-routing.js';
@@ -2633,6 +2635,10 @@ function OpenPage({
   const unseenThreads = (view.threadPresentations ?? []).some((value) => value.status.unseen);
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
+  const restored = useElementScrollRestoration({ getElement: () => window })?.scrollY;
+  // Where Back, Forward or a reload puts the window when this page comes; later it only follows it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const restoredDepth = useMemo(() => (embedded ? 0 : (restored ?? 0)), [snapshot.id]);
   const [frameState, setState] = useState<RenderState | 'loading'>('loading');
   // A page of blocks waits for no frame: ready from its first drawing, it is not drawn again to say
   // so (#9038).
@@ -3233,15 +3239,19 @@ function OpenPage({
     [frameOutline, host, renderer],
   );
   const locateStructuredHeading = useCallback((id: string) => {
-    const node = structuredStage.current?.querySelector<HTMLElement>(
-      `[data-block-id="${CSS.escape(id)}"]`,
-    );
-    if (!node) return undefined;
+    // Asked anew each time: a heading that waits for its turn is drawn in the meantime (#9038).
+    const top = () =>
+      structuredStage.current
+        ?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)
+        ?.getBoundingClientRect().top ?? laterTop(id);
+    const found = top();
+    if (found === undefined) return undefined;
     return {
-      top: () => node.getBoundingClientRect().top,
+      top: () => top() ?? found,
       scrollTo: (keyboard: boolean) => {
-        node.scrollIntoView({ block: 'start', behavior: 'instant' });
-        if (keyboard) node.focus({ preventScroll: true });
+        const node = blockNode(structuredStage.current, id);
+        node?.scrollIntoView({ block: 'start', behavior: 'instant' });
+        if (keyboard) node?.focus({ preventScroll: true });
       },
       // A block that changes its height changes the stage's; anything else above the stage changes
       // the page's.
@@ -4810,6 +4820,7 @@ function OpenPage({
                     <StillBlocks
                       key={snapshot.id}
                       pageId={snapshot.id}
+                      restoredDepth={restoredDepth}
                       facts={{
                         annotatable: canSelect,
                         annotations: blockAnchors,
@@ -4996,9 +5007,10 @@ function OpenPage({
                   if (item.kind === 'reading') readingLayer.jump(item.id, true);
                   else if (item.kind === 'answer') {
                     if (item.blockId) {
-                      const target = structuredStage.current?.querySelector<HTMLElement>(
-                        `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
-                      );
+                      const target = blockNode(
+                        structuredStage.current,
+                        item.blockId,
+                      )?.querySelector<HTMLElement>('.tmt-block-question');
                       if (focusNeedsYouTarget(target ?? undefined)) return;
                     } else if (questionLayer.open(item.targetId ?? item.id)) return;
                     setMetadataDialog('questions');
@@ -5673,11 +5685,9 @@ function OpenPage({
                                       thread?.anchor &&
                                       locateBlockAnchor(structuredBlocks, thread.anchor);
                                     if (block)
-                                      structuredStage.current
-                                        ?.querySelector<HTMLElement>(
-                                          `[data-block-id="${CSS.escape(block)}"]`,
-                                        )
-                                        ?.scrollIntoView({ block: 'start' });
+                                      blockNode(structuredStage.current, block)?.scrollIntoView({
+                                        block: 'start',
+                                      });
                                     else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
                                   }}
                                   presentations={view.threadPresentations}

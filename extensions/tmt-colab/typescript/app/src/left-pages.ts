@@ -1,9 +1,12 @@
+import type { BlockPlaces } from './block-places.js';
 import type { BlockSelection } from './block-selection.js';
 
 /** What a person left on a page: ids and places only, never text or anything drawn (#9145). */
 export interface LeftPage {
   /** How far down the window was. */
   depth?: number;
+  /** Where the blocks of a page of blocks stood: it goes back to a block, not to a depth. */
+  blocks?: BlockPlaces;
   /** How high the frame of an HTML page was: that place exists before the frame measures itself. */
   frameHeight?: number;
   /** The open Comments panel: its thread, or none for its list. */

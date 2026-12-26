@@ -81,6 +81,7 @@ function sameDraftOffer(
  */
 export function LiveStructuredPage({
   pageId,
+  restoredDepth,
   blockDrafts,
   blocks,
   creator,
@@ -109,6 +110,8 @@ export function LiveStructuredPage({
   shared = false,
 }: {
   pageId?: string;
+  /** How deep Back, Forward or a reload opens the page. */
+  restoredDepth?: number;
   blockDrafts?: BlockDraftStore;
   blocks: Readonly<Record<string, BlockEntry>>;
   /** The page's creator, and the agents this page can ask, for the @ menu. */
@@ -538,6 +541,8 @@ export function LiveStructuredPage({
   const earlierBlock = earlierOf === undefined ? undefined : tree.get(earlierOf);
   const page = (
     <StructuredPage
+      pageId={pageId}
+      restoredDepth={restoredDepth}
       anchorBlock={anchor.startsWith('block-') ? anchor.slice(6) : anchor}
       tree={tree}
       admittedBlocks={records}

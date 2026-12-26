@@ -409,7 +409,7 @@ test('a tab let go while its page still loads keeps its new place and opens (#88
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await mount(page, at(4), { wait: 1500 });
+  await mount(page, at(4), { wait: 3000 });
   await shown(page, 1);
   const row = page.locator('#tabs-fixture [data-document-tab]');
   const names = () =>
@@ -422,10 +422,11 @@ test('a tab let go while its page still loads keeps its new place and opens (#88
   await page.mouse.up();
   const after = [first, third, second, fourth];
   expect(await names()).toEqual(after);
-  // Its page is still on its way: the new order neither stops it nor is lost with it.
-  const old = page.locator('#tabs-fixture').frameLocator('iframe');
-  await expect(old.getByText(`Body of ${TITLES[1]}`).first()).toBeVisible();
+  // Its page is still on its way, whether the page before or the loading mark stands there: the new
+  // order neither stops it nor is lost with it.
+  await expect(tab(page, 10).locator('[data-syncing]')).toHaveCount(1);
   await shown(page, 10);
+  await expect(tab(page, 10).locator('[data-syncing]')).toHaveCount(0);
   await expect(tab(page, 10)).toHaveAttribute('aria-selected', 'true');
   expect(await names()).toEqual(after);
   // One visit: Back is the page before it.

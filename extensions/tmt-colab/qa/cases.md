@@ -1209,6 +1209,28 @@ IDs are never reused. A removed case leaves a gap.
   not levelled off. A page was ready in 256 ms at first and 266 ms at last.
 - **Origin:** #9073
 
+### QA-097 Come back to a long page and jump in it at once
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of at least 200 blocks, with pictures, tables and mockups, and a second page as tabs.
+     Scroll to the middle of the long page and remember the line at the top of the window.
+  2. Go to the other tab. Let an agent add, remove and change blocks above that line. Go back.
+  3. Leave and go back again. In the first second choose a far heading in the outline. Repeat with an
+     open comment on a far block and with a link that names a far block.
+  4. Go back once more and open Find from the browser's menu at once. Search for a word at the end.
+  5. Put the caret at the start of a paragraph, scroll far away, go to the other tab and back. At
+     once press Backspace and type a word.
+  6. Open another long page for the first time and watch its text and the scrollbar.
+- **Expected:** The same line stands at the top of the window after the return. It does not move while
+  the rest of the page comes. Each jump ends at its target, and Find finds the word. After
+  step 5 the paragraph has joined the one before, with the whole word between them. On the first
+  visit no text moves and the page only grows, so the scrollbar's thumb goes one way. If the
+  remembered block was deleted, the next one takes its place.
+- **Automated by:** `acceptance/return-place.spec.ts`
+- **Origin:** #9038
+
 ### QA-061 Leave a page before its text is stored
 
 - **Kind:** functional

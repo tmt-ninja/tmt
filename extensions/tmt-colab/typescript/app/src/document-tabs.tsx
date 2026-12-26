@@ -25,6 +25,7 @@ import {
 import { pageTitle } from './page-index.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { pageLinkKey } from './page-link.js';
+import { placeBack, readPlaces } from './later-blocks.js';
 import { leftPages } from './left-pages.js';
 import { openSearch, pageSearch } from './reading-link.js';
 import { SharedTopBar } from './shared-top-bar.js';
@@ -88,14 +89,16 @@ export function useDocumentTabs(
       router.subscribe('onBeforeLoad', ({ fromLocation, toLocation, pathChanged }) => {
         if (!pathChanged) return;
         const id = openPageId(fromLocation?.pathname);
-        if (id) leftPages.note(id, { depth: window.scrollY });
+        if (id) leftPages.note(id, { depth: window.scrollY, blocks: readPlaces() });
         leftPages.shown(openPageId(toLocation.pathname));
       }),
       // The router has placed the new page by now, in this same task.
       router.subscribe('onRendered', ({ toLocation }) => {
         const id = openPageId(toLocation.pathname);
         const depth = id ? leftPages.take(id, 'depth') : undefined;
+        const blocks = id ? leftPages.take(id, 'blocks') : undefined;
         if (depth !== undefined) window.scrollTo(0, depth);
+        if (depth && blocks) placeBack(blocks);
       }),
     ];
     const focused = ({ target }: FocusEvent) => {
