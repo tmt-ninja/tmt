@@ -204,6 +204,9 @@ func runBuiltinWorkspacePreview(ctx context.Context, root home.Root, inv invocat
 			folder = *member.Cwd
 		}
 		fmt.Fprintf(&lines, "\n  %s  %s  %s", member.Name, strings.ReplaceAll(member.Action, "_", " "), folder)
+		if member.Headless {
+			lines.WriteString("  (saved without a terminal)")
+		}
 	}
 	return workspaceNamedReport{body: preview, text: lines.String()}
 }

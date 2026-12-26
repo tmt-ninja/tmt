@@ -188,10 +188,7 @@ func (app application) guidedSource(ask guide, root home.Root, inv invocation, s
 	if inv.selector() != "" || inv.has("expect") {
 		source, failure := app.restoreSource(root, inv)
 		if failure == nil && source.Document.RequiresConfirmation {
-			if source.Host == "pty" {
-				// A built-in snapshot has no socket to name in the retry.
-				inv.options = map[string]string{"host": source.Host}
-			}
+			describeHeadless(ask.out, source.Members(), inv.options["host"])
 			failure = app.confirmSmallerWorkspace(inv, source.Document, inv.selector(), source.Socket, ask.out)
 			source.Document.RequiresConfirmation = false
 		}
@@ -220,6 +217,9 @@ func (app application) guidedSource(ask guide, root home.Root, inv invocation, s
 		}
 	}
 	fmt.Fprintln(ask.out, "Saved workspaces:")
+	if host := inv.options["host"]; host != "" {
+		fmt.Fprintf(ask.out, "Members saved without a terminal will start with a terminal in %s.\n", hostLabel(host))
+	}
 	for i, choice := range choices {
 		age := time.Duration(max(0, now-int64(choice.entry.CapturedAtMs))) * time.Millisecond
 		note := ""

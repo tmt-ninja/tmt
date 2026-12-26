@@ -361,16 +361,29 @@ func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv
 		return failure
 	}
 	name := inv.options["host"]
+	// Selecting a snapshot alone does not select a terminal.
+	if name == "" {
+		name = source.Host
+	}
 	if !picked && source.Host == name && inv.selector() == "" && !inv.has("expect") && !inv.has("fresh") {
 		found := everybody{parts: []restorePart{{source: source}}}
 		if found.withRest(root); len(found.parts) > 1 || len(found.notOpened) != 0 {
+			if !inv.json {
+				for _, part := range found.parts {
+					describeHeadless(stderr, part.members, inv.options["host"])
+				}
+			}
 			return app.restoreEverybody(ctx, root, inv, found, nil, nil, stderr)
 		}
+	}
+	if !inv.json {
+		describeHeadless(stderr, source.Members(), inv.options["host"])
 	}
 	if source.Host == name && !picked {
 		switch name {
 		case "pty":
-			return app.runBuiltinWorkspaceRestore(ctx, root, inv, stderr)
+			choice, _ := source.BuiltinMembers()
+			return app.runBuiltinWorkspaceRestore(ctx, root, inv, choice, stderr)
 		case "tmux":
 			return app.runTmuxSource(ctx, root, inv, source, stderr)
 		}

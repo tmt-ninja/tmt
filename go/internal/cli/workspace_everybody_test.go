@@ -10,6 +10,21 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
+func TestWorkspaceHeadlessNotice(t *testing.T) {
+	members := []workspace.SourceMember{{Name: "ordinary"}, {Name: "worker", Headless: true}}
+	for _, host := range []string{"", "pty", "tmux", "rex", "herdr"} {
+		var out strings.Builder
+		describeHeadless(&out, members, host)
+		want := "Choosing a host gives them a terminal"
+		if host != "" {
+			want = "terminal in " + hostLabel(host)
+		}
+		if !strings.Contains(out.String(), "without a terminal: worker") || strings.Contains(out.String(), "ordinary") || !strings.Contains(out.String(), want) {
+			t.Fatalf("%q: %s", host, out.String())
+		}
+	}
+}
+
 // Every member that TMT knows and that does not run is named with a way back,
 // also one without a recorded conversation. A name that never ran an agent, a
 // temporary name and a member that runs are not.

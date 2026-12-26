@@ -34,8 +34,10 @@ hosts: each save judges its shrink by it and then takes the save in, and `loadOw
 go through `ForgetMember` after their own effect; restart does not.
 Built-in restore (`go/internal/cli/workspace_builtin_restore.go`) is a sequential loop over the
 recorded members: it rechecks each through `builtin_member_check` (that member alone, on
-the host it is bound to now) and `member_plan` at that member's turn and starts it only by running ordinary `tmt resume --host pty` as a bounded child
-through the process adapter in the recorded folder, never by spawning a supervisor.
+the host it is bound to now) and `member_plan` at that member's turn. The built-in launcher runs
+ordinary resume in the recorded folder with the [selected mode](../../../../contracts/workspace-v1.md#built-in-host-snapshots).
+An explicit destination also travels with resume into an external pane when a bare resume could
+take the member back to headless.
 The CLI snapshot command resolves implicit selection (no `--socket`, no `--host`);
 The workspace adapter reads the tmux sockets back from their stores for its advisory hint.
 

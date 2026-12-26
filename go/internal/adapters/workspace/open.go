@@ -49,6 +49,7 @@ type Source struct {
 // SourceMember is a member that a snapshot can start.
 type SourceMember struct {
 	ID, Name string
+	Headless bool
 	// Unverified says that TMT saved the member from its record alone.
 	Unverified bool
 	// Unnamed says that an older release saved its pane without a name, and
@@ -67,7 +68,7 @@ func (s Source) Members() []SourceMember {
 			slices.ContainsFunc(members, func(member SourceMember) bool { return member.ID == identity.ID }) {
 			continue
 		}
-		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Unverified: identity.Unverified != nil,
+		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Headless: identity.Headless, Unverified: identity.Unverified != nil,
 			Unnamed: identity.Unverified != nil && *identity.Unverified == paneUnnamed, Ended: identity.Ended})
 	}
 	return members
@@ -158,7 +159,7 @@ func (s Source) BuiltinMembers() (choice BuiltinRestoreChoice, others int) {
 	}
 	seen := make(map[string]bool)
 	members := []BuiltinMember{}
-	rows := s.panes(nil, "")
+	rows := s.panes(nil, "", "")
 	for _, row := range rows {
 		identity := row.saved.Identity
 		if identity == nil || row.saved.Command != nil {
@@ -186,10 +187,10 @@ func (s Source) BuiltinMembers() (choice BuiltinRestoreChoice, others int) {
 
 // panes plans every saved pane in the order the person sees them. A tab of its
 // own holds any pane, so a floating pane needs no special case here.
-func (s Source) panes(records []PreviewRecord, executable string) []preparedRevival {
+func (s Source) panes(records []PreviewRecord, executable, destination string) []preparedRevival {
 	snapshot := s.Document.Snapshot
 	snapshot.Windows = nil
-	rows := prepareRevival(snapshot, records, executable)
+	rows := prepareRevival(snapshot, records, executable, destination)
 	orderAsShown(snapshot, rows)
 	return rows
 }
@@ -210,7 +211,7 @@ type Plan struct {
 	Waiting []string
 }
 
-func (s Source) plan(ctx context.Context, root home.Root, executable string, running MemberRunning) ([]preparedRevival, []PreviewRecord, error) {
+func (s Source) plan(ctx context.Context, root home.Root, executable, destination string, running MemberRunning) ([]preparedRevival, []PreviewRecord, error) {
 	snapshot := s.Document.Snapshot
 	records, err := readSettled(ctx, func(ctx context.Context) ([]PreviewRecord, error) { return ReadPreviewRecords(ctx, root, snapshot) })
 	if err != nil {
@@ -219,7 +220,7 @@ func (s Source) plan(ctx context.Context, root home.Root, executable string, run
 	if len(records) == 0 && slices.ContainsFunc(snapshot.Panes, func(pane SnapshotPane) bool { return pane.Identity != nil }) {
 		return nil, nil, ErrRestoreMembersUnknown
 	}
-	rows := s.panes(records, executable)
+	rows := s.panes(records, executable, destination)
 	skipRunningMembers(ctx, rows, records, running)
 	holdMembers(rows, s.Held)
 	return rows, records, nil
@@ -227,7 +228,7 @@ func (s Source) plan(ctx context.Context, root home.Root, executable string, run
 
 // Plan reads current identities and hosts without changing anything.
 func (s Source) Plan(ctx context.Context, root home.Root, running MemberRunning) (Plan, error) {
-	rows, _, err := s.plan(ctx, root, "", running)
+	rows, _, err := s.plan(ctx, root, "", "", running)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -259,7 +260,7 @@ func (s Source) Plan(ctx context.Context, root home.Root, running MemberRunning)
 // made again.
 func (s Source) Open(ctx context.Context, root home.Root, hostName string, host OpenHost, executable string, running MemberRunning) (OpenResult, error) {
 	snapshot := s.Document.Snapshot
-	rows, records, err := s.plan(ctx, root, executable, running)
+	rows, records, err := s.plan(ctx, root, executable, hostName, running)
 	if err != nil {
 		return OpenResult{}, err
 	}

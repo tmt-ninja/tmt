@@ -13,8 +13,18 @@ status, stop, removal and restart are those of a built-in member. The runner is 
 process; a hook of the provider below it proves the runner.
 
 The identity metadata key `member.headless` says where the member lived last. Each start writes or
-clears it, so a plain `restart` or `resume`, a relaunch and a restore of the workspace return the
+clears it, so a plain `restart` or `resume` and a relaunch return the
 member to the same place. `tmt ls --json` and `board.members` show it as `headless: true`.
+
+A [workspace restore](workspace-v1.md#built-in-host-snapshots) without a destination preserves the
+saved mode. An explicit `--host pty` gives the member a built-in terminal, just as on restart.
+Choosing tmux, Rex or Herdr gives it a terminal there. The list explains this before the question.
+
+While a question waits, the runner records `member.headless-question` as `waiting` in identity
+metadata. It removes the mark when the last question closes. If a start finds it still waiting,
+the old form is gone. The mark becomes `lost`, and `tmt ls` and `board.members` report
+`questionLost: true` so the person can ask the member to repeat the question. A new question or
+another start clears that warning. The mark contains no question or answer and cannot reopen a form.
 
 `tmt restart --host headless` and `--host pty` move a member there and back:
 

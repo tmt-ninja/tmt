@@ -23,6 +23,7 @@ type BuiltinPreview struct {
 }
 
 type BuiltinMemberPreview struct {
+	Headless   bool            `json:"headless,omitempty"`
 	IdentityID core.IdentityID `json:"identityId"`
 	Name       string          `json:"name"`
 	Cwd        *string         `json:"cwd"`
@@ -63,7 +64,7 @@ func (d BuiltinDocument) Preview(ctx context.Context, root home.Root) (BuiltinPr
 	for _, member := range d.snapshot.Members {
 		id := core.IdentityID(member.Identity.ID)
 		record, active := byID[id]
-		row := BuiltinMemberPreview{IdentityID: id, Name: member.Identity.Name, Cwd: member.Cwd, Harness: member.Identity.Harness}
+		row := BuiltinMemberPreview{IdentityID: id, Name: member.Identity.Name, Cwd: member.Cwd, Harness: member.Identity.Harness, Headless: member.Identity.Headless}
 		if active {
 			row.Name = string(record.Identity.Name)
 		}

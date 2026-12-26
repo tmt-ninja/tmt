@@ -273,7 +273,15 @@ loses no durable state, so a built-in document records only what a restart loses
 members were running and where. Version 1 is `{version:1, host:"pty", capturedAtMs, members}`;
 each member is `{cwd, identity}`, with `cwd` the program's live directory (`null` when it could
 not be read) and `identity` the same annotation as a tmux pane's. The `host` key keeps the two
-codecs disjoint. A member is recorded only when its binding, supervisor and program incarnation
+codecs disjoint. A [headless member](headless-agents-v1.md) has `headless: true` on its saved
+identity. Absence means a terminal. Its folder is saved here. As with other members, the current
+resume record and launch preferences own the conversation, model and effort.
+Without a destination, even with a snapshot name or generation, restore keeps the saved mode.
+Choosing a destination in the list or with `--host pty|tmux|rex|herdr` starts each eligible member
+with a terminal there. The list names headless members and explains the change before asking.
+Members already running stay where they are.
+
+A member is recorded only when its binding, supervisor and program incarnation
 agree; capture never starts, stops or repairs a supervisor. Publication, the index, the legacy
 `latest.json` projection, retention, named saves and digest selection are the tmux store's.
 
@@ -284,7 +292,9 @@ the built-in store only when it already exists and reports it in the same counts
 
 Members end one by one at logout or reboot, so a built-in capture that only lost members is a
 shrink and the baseline keeps the last full set. A capture that lost members but started others
-publishes the baseline plus the new members instead, so a member started after an unexplained end
+publishes the baseline plus the new members instead. A member switching between a terminal and
+headless also updates its saved place and folder in that baseline, even while a peer is missing.
+This way a member started after an unexplained end
 (an exit or a crash) is protected at once. Only a member taken out on purpose (`tmt unbind`, `tmt stop`, `tmt rm`) or one that
 [moved](#owed-members) leaves the baseline: a derived document without it becomes the protected generation,
 so the default restore never brings it back.
@@ -300,7 +310,9 @@ Both add `socketStores`, the tmux sockets that have a store (read from each stor
 document), and a hint naming the `--socket` form. List and save add `host` (`"tmux"` or `"pty"`) to their documents; a built-in
 document has no `socket`. `show --host pty` reports each member with its current `action`
 (`resumable`, `no_remembered_session`, `stale_requires_retry`, `identity_missing`, `live`,
-`ended` or `folder_missing`) from current durable state, never the annotation.
+`ended` or `folder_missing`) from current durable state, never the annotation. Its optional
+`headless: true` describes the saved mode. In built-in restore rows that field describes the
+requested start mode, including for retry commands. A skipped live member keeps its actual mode.
 
 `tmt workspace restore --host pty [SNAPSHOT] [--expect DIGEST] [--fresh]` selects as the tmux
 restore does, including smaller-than-protected consent, and then handles members one at a time
