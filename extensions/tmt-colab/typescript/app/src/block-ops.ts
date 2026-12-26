@@ -484,15 +484,30 @@ export function joinBlock(tree: BlockTree, id: string, text?: string): BlockOp[]
   ];
 }
 
-/** Enter on the empty last line of a topic: the line goes on below the topic, which nothing else
- * reaches when the topic is the last one on the page. No ops anywhere else. */
-export function leaveTopic(tree: BlockTree, id: string, text = tree.get(id)?.text): BlockOp[] {
+/** Enter on the empty last line of a topic: the line goes on below the topic as `newId`, which
+ * nothing else reaches when the topic is the last one on the page. No ops anywhere else. */
+export function leaveTopic(tree: BlockTree, id: string, text: string, newId: string): BlockOp[] {
+  const topic = tree.get(tree.parentOf(id) ?? '');
+  if (
+    topic?.type !== 'topic' ||
+    text ||
+    tree.get(id)!.type !== 'paragraph' ||
+    tree.children(topic.id).at(-1)!.id !== id
+  )
+    return [];
+  return [
+    insertBlock(tree, { id: newId, type: 'paragraph', after: topic.id, text: '' }),
+    { op: 'delete', id },
+  ];
+}
+
+/** Where Backspace at the start of the first block after a topic puts the caret: the topic's last
+ * text, which nothing joins. The topic itself when it is archived. */
+export function topicBefore(tree: BlockTree, id: string): BlockRecord | undefined {
   const parent = tree.parentOf(id);
-  if (parent === undefined || parent === PAGE_PARENT || tree.get(parent)?.type !== 'topic')
-    return [];
-  if (text || tree.get(id)?.type !== 'paragraph' || tree.children(parent).at(-1)?.id !== id)
-    return [];
-  return nudgeBlocks(tree, [id], 'down');
+  const topic = parent === undefined ? undefined : tree.children(parent)[tree.indexOf(id) - 1];
+  if (topic?.type !== 'topic') return undefined;
+  return tree.flat(topic.id).findLast(({ type }) => TEXT_TYPES.has(type)) ?? topic;
 }
 
 /** The `format` ops that give `was` its marks back once its text is back. A character that kept its

@@ -36,7 +36,10 @@ import {
   insertOver,
   inverseOps,
   joinBlock,
+  isArchived,
   joinTarget,
+  leaveTopic,
+  topicBefore,
   madeAgain,
   moveBlock,
   newQuestionProps,
@@ -2041,6 +2044,25 @@ export function useBlockEditing(
     [edit, open, out, flush, over, recovery, mayChange, typedFirst, typedOps, giveBack],
   );
 
+  /** Enter on the empty last line of a topic: false anywhere else (`leaveTopic`). */
+  const leaveBelow = useCallback(
+    (current: BlockTextSync): boolean => {
+      const tree = treeRef.current;
+      const newId = crypto.randomUUID();
+      const ops = leaveTopic(tree, current.id, current.text, newId);
+      if (!ops.length || !mayChange()) return false;
+      // What was typed and taken out again needs no save of its own: the line goes.
+      history.current.record(tree, ops);
+      arriving.current = newId;
+      open(edit(newId, ''), 0);
+      void out(undefined, ops).then((sent) => {
+        if (!sent && arriving.current === newId) arriving.current = undefined;
+      });
+      return true;
+    },
+    [edit, open, out, mayChange],
+  );
+
   /** Backspace at the start: the text joins the end of the text block before it, focused at the
    * join, and this block is deleted. */
   const join = useCallback(
@@ -3069,14 +3091,21 @@ export function useBlockEditing(
       }
       // A plain block (code, a diagram's source) takes the line feed; a rich one splits.
       if (event.key === 'Enter' && !event.shiftKey && richType(block.type) && collapsed) {
+        if (leaveBelow(current)) return true;
         // The link goes out before the split, so the split carries it in the text it keeps.
         if (autolinkBefore(text, [], at)) void linkTyped(current, at);
         void split(current, at);
         return true;
       }
       if (event.key === 'Backspace' && at === 0 && collapsed && !event.shiftKey) {
-        if (!joinTarget(treeRef.current, id)) return false;
-        void join(current);
+        if (joinTarget(treeRef.current, id)) {
+          void join(current);
+          return true;
+        }
+        const end = topicBefore(treeRef.current, id);
+        if (!end) return false;
+        if (isArchived(end)) selectInstead(selectBlock(end.id));
+        else focus(end.id);
         return true;
       }
       return false;
@@ -3087,6 +3116,7 @@ export function useBlockEditing(
       focus,
       storeLine,
       split,
+      leaveBelow,
       join,
       pick,
       leave,

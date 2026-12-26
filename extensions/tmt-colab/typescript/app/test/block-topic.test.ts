@@ -18,6 +18,7 @@ import {
   nudgeBlocks,
   pasteBlocks,
   splitBlock,
+  topicBefore,
 } from '../src/block-ops.js';
 import { extendSelection, selectBlock, selectedIds } from '../src/block-selection.js';
 import { pasted } from '../src/block-paste.js';
@@ -177,14 +178,20 @@ describe('typing at the border of a topic', () => {
   it('Enter on its empty last line goes on below it', () => {
     const with_ = (id: string) =>
       new BlockTree(page().map((one) => (one.id === id ? { ...one, text: '' } : one)));
-    const out = leaveTopic(with_('two'), 'two');
+    const out = leaveTopic(with_('two'), 'two', '', 'new');
     expect(drawn(after(out)).slice(5, 8)).toEqual([
       'card/in2:in2',
-      'root/two:two',
+      'root/new:',
       'root/below:below',
     ]);
-    for (const id of ['one', 'below', 'in2']) expect(leaveTopic(with_(id), id)).toEqual([]);
-    expect(leaveTopic(tree, 'two')).toEqual([]);
+    for (const id of ['one', 'below', 'in2', 'T'])
+      expect(leaveTopic(with_(id), id, '', 'new')).toEqual([]);
+    expect(leaveTopic(tree, 'two', 'two', 'new')).toEqual([]);
+  });
+  it('Backspace after a topic goes to its last text, and to an archived topic itself', () => {
+    expect(topicBefore(tree, 'below')!.id).toBe('two');
+    expect(topicBefore(tree, 'end')!.id).toBe('Old');
+    for (const id of ['above', 'one', 'two', 'T']) expect(topicBefore(tree, id)).toBeUndefined();
   });
   it('Backspace joins the title only from the first paragraph, and nothing over the end', () => {
     expect(joinTarget(tree, 'one')!.id).toBe('T');
@@ -357,7 +364,7 @@ it('random gestures lose no block and double none, and undoing all of them gives
       if (kind === 'split' && block.text !== undefined && !block.props.archived)
         ops = splitBlock(tree, a, roll([...block.text].length + 1), id);
       if (kind === 'join') ops = joinBlock(tree, a);
-      if (kind === 'leave') ops = leaveTopic(tree, a, '');
+      if (kind === 'leave') ops = leaveTopic(tree, a, '', id);
       if (!ops.length) continue;
       met.set(kind, (met.get(kind) ?? 0) + 1);
       const why = `seed ${seed}, step ${step}: ${kind} ${a} ${b}`;
@@ -378,7 +385,7 @@ it('random gestures lose no block and double none, and undoing all of them gives
           gone.filter((one) => !may(one)),
           why,
         ).toEqual([]);
-      else if (kind === 'join') expect(gone, why).toEqual([a]);
+      else if (kind === 'join' || kind === 'leave') expect(gone, why).toEqual([a]);
       else expect(gone, why).toEqual([]);
       history.record(tree, ops);
       blocks = next;
