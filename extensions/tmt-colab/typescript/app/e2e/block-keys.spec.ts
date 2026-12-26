@@ -865,6 +865,55 @@ test.describe('with the clipboard', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(held);
   });
 
+  test('a paste right after a cut lands beside what the cut left (#9423)', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    // Some blocks: what stays is in their middle, or at their end.
+    await block(page, 'end').click();
+    await press(page, 'Shift+ArrowUp', 2);
+    await press(page, 'ControlOrMeta+x');
+    expect(await at(page)).toEqual(['line']);
+    await press(page, 'ControlOrMeta+v');
+    await expect(page.getByText('The last words')).toBeVisible();
+    const pasted = await drawn(page);
+    const above = before.slice(0, before.indexOf('code'));
+    expect(pasted.slice(0, above.length + 1)).toEqual([...above, 'line']);
+    expect(pasted.length).toBeGreaterThan(above.length + 1);
+    await press(page, 'ControlOrMeta+z', 2);
+    await expect.poll(() => drawn(page)).toEqual(before);
+
+    // The whole page: nothing is left but what the clipboard cannot hold.
+    await block(page, 'han').click();
+    await press(page, 'ControlOrMeta+a', 2);
+    await press(page, 'ControlOrMeta+x');
+    await expect(block(page, 'han')).toHaveCount(0);
+    const left = await drawn(page);
+    expect(left).toContain('line');
+    const [selected, ...more] = (await at(page)) as string[];
+    expect(more).toEqual([]);
+    await press(page, 'ControlOrMeta+v');
+    await expect(page.getByText('The last words')).toBeVisible();
+    const upTo = left.slice(0, left.indexOf(selected!) + 1);
+    expect(upTo).not.toEqual([]);
+    expect((await drawn(page)).slice(0, upTo.length)).toEqual(upTo);
+    await press(page, 'ControlOrMeta+z', 2);
+    await expect.poll(() => drawn(page)).toEqual(before);
+  });
+
+  test('a paste right after everything was deleted has a place (#9423)', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    await page.evaluate(() => navigator.clipboard.writeText('Pasted at once'));
+    await block(page, 'han').click();
+    await press(page, 'ControlOrMeta+a', 2);
+    await press(page, 'Delete');
+    await press(page, 'ControlOrMeta+v');
+    await expect(page.getByText('Pasted at once')).toBeVisible();
+    expect(await drawn(page)).toHaveLength(1);
+    await press(page, 'ControlOrMeta+z', 2);
+    await expect.poll(() => drawn(page)).toEqual(before);
+  });
+
   test('a paste over blocks leaves what the clipboard cannot hold, and says so', async ({
     page,
   }) => {

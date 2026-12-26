@@ -3255,7 +3255,7 @@ export function useBlockEditing(
     (
       chosen: readonly string[],
       readingOrder?: readonly string[],
-      cut?: { readonly kept?: string },
+      cut?: { readonly kept?: string; readonly stay: readonly { readonly id: string }[] },
     ) => {
       const before = treeRef.current;
       const ops = deleteBlocks(before, chosen);
@@ -3266,8 +3266,9 @@ export function useBlockEditing(
       const stays = (id: string) => !ops.some((op) => before.within(id, op.id));
       const last = Math.max(...chosen.map((id) => ids.indexOf(id)));
       const first = Math.min(...chosen.map((id) => ids.indexOf(id)));
-      // What was cut pastes after the selected block, so back where it was.
-      const next = neighbour(ids, first, last, stays, !!cut);
+      // What was cut pastes after the selected block, so back where it was: beside what the cut
+      // left, which may be all that the page has now (#9423).
+      const next = cut?.stay.at(-1)?.id ?? neighbour(ids, first, last, stays, !!cut);
       setSelection(next ? selectBlock(drawnAs(before, next)) : undefined);
       clearTimeout(toastTimer.current);
       setToast((now) => ({ count: ops.length, kept: cut?.kept, id: (now?.id ?? 0) + 1 }));
@@ -3469,7 +3470,7 @@ export function useBlockEditing(
       event.clipboardData.setData('text/html', copy.html);
       if (cut) {
         const order = drawnBlocks(event.currentTarget, tree).map((block) => block.dataset.blockId!);
-        deleteIds(cut.take, order, { kept });
+        deleteIds(cut.take, order, { kept, stay: cut.stay });
       }
       return true;
     },
