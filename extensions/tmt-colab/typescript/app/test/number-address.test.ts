@@ -151,11 +151,27 @@ it('a known number opens without reading the catalog', async () => {
 it('opening a block link on the current page applies the hint without a reload', async () => {
   await open('/page/W-116');
   await at('/page/W-116', plan);
+  const fromLocation = router!.state.location;
   location.hash = '#anchor=block-' + thread;
   await at('/page/W-116?anchor=block-' + thread, plan);
   await vi.waitFor(() =>
     expect(router!.state.location.search).toMatchObject({ anchor: 'block-' + thread }),
   );
+  // The block has positioned itself by the time the router finishes rendering.
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  try {
+    router!.emit({
+      type: 'onRendered',
+      fromLocation,
+      toLocation: router!.state.location,
+      pathChanged: false,
+      hrefChanged: true,
+      hashChanged: false,
+    });
+    expect(scroll).not.toHaveBeenCalled();
+  } finally {
+    scroll.mockRestore();
+  }
   expect(reads).toEqual([plan]);
   history.back();
   await at('/page/W-116', plan);

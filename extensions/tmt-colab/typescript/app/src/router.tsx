@@ -5577,7 +5577,13 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
     history,
     // Back and Forward restore list and page positions (#6612, #7570). Each history entry has its own
     // place, so a new visit to the same address starts at the top as before.
-    scrollRestoration: inShell() || (({ location }) => location.pathname.startsWith('/pages/')),
+    scrollRestoration: ({ location }) => {
+      // A same-document browser jump bypasses navigate() and its resetScroll option.
+      // Leave the mounted block in position after the router renders.
+      const isPage = location.pathname.startsWith('/pages/');
+      if (!shell) return isPage;
+      return !isPage || resetsScroll(pageSearch(location.search).anchor) !== false;
+    },
     getScrollRestorationKey: (location) => location.state.__TSR_key ?? location.href,
     // Design and Work each keep their scroll element across views. Start a new view at the top
     // while preserving each history entry's position on Back and Forward.
