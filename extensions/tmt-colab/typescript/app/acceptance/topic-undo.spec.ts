@@ -42,7 +42,7 @@ for (const pageStore of [false, true])
             }
           ).blockIds[0]!;
         const billing = add('heading', 'Billing');
-        const first = add('paragraph', 'First');
+        const first = add('paragraph', '[First](https://example.com/first)');
         const gone = add('paragraph', 'Gone');
         const last = add('paragraph', 'Last');
         const other = add('heading', 'Other');
@@ -118,6 +118,7 @@ for (const pageStore of [false, true])
           const fresh = await context.newPage();
           await fresh.goto(url);
           await expect.poll(() => shape(fresh)).toEqual(want);
+          await expect(fresh.locator('a[href="https://example.com/first"]')).toHaveCount(count);
           await fresh.close();
           await page.bringToFront();
         };

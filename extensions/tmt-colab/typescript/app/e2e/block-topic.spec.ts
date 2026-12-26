@@ -288,6 +288,32 @@ for (const width of [1440, 390])
     });
   });
 
+test('a topic that lost a block on the clipboard says so, pasted in a text and in another topic', async ({
+  page,
+}) => {
+  for (const [id, below] of [
+    ['intro', ''],
+    ['intro', '<p>Below it</p>'],
+    ['audit', '<p>Below it</p>'],
+  ] as const) {
+    await mount(page);
+    await caretIn(page, id, textEnd);
+    await page.evaluate((below) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'Lost topic');
+      data.setData(
+        'text/html',
+        `<section data-tmt-topic="lost" data-tmt-cut data-tmt-left="1"><h2>Lost topic</h2>${below}</section>`,
+      );
+      document.activeElement!.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    }, below);
+    await expect(page.getByText('1 block of the topic was not pasted').first()).toBeVisible();
+    await expect(page.getByText('Lost topic').first()).toBeVisible();
+  }
+});
+
 test('a guest who deletes or types over a whole topic is told so, and nothing is drawn or sent', async ({
   page,
 }) => {
