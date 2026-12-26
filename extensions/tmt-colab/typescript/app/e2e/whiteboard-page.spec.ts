@@ -94,3 +94,16 @@ test('its Chat gets the board, and its button leads to the one on the page', asy
   await expect(board(page)).toHaveCount(1);
   await expect.poll(() => kinds(page)).toEqual(['box']);
 });
+
+test('an export gets what is on it, and nothing for another page', async ({ page }) => {
+  await openPage(page, 1440, 900);
+  await box(page, 'r', [80, 120]);
+  await expect.poll(() => kinds(page)).toEqual(['box']);
+  const copy = await runAsk(page, 'exportedBoard');
+  expect(copy).toEqual({
+    kinds: ['box'],
+    head: [0x50, 0x4e, 0x47],
+    pictures: 0,
+    elsewhere: 'The whiteboard is not open yet.',
+  });
+});

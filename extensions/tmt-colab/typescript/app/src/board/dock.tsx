@@ -4,6 +4,7 @@ import { Maximize2, Minimize2, Plus, Presentation, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getTheme, subscribeTheme } from '../theme.js';
 import {
+  boardCopies,
   closeBoard,
   give,
   keepView,
@@ -134,6 +135,25 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       if (session) closeSession(session, afterwards);
     };
   }, [key]);
+  useEffect(() => {
+    if (!open?.kept || !ready || !loaded) return;
+    const { channel, page } = loaded.session;
+    return boardCopies(page, async () => {
+      const { items } = channel;
+      const { picture } = await ready.give(false);
+      const files = [...new Set([...items.values()].flatMap(({ file }) => (typeof file === 'string' ? [file] : [])))];
+      return {
+        items: Object.fromEntries(items),
+        look: new Uint8Array(await picture.arrayBuffer()),
+        pictures: await Promise.all(
+          files.map(async (id) => {
+            const file = await channel.file(id);
+            return { id, kind: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+          }),
+        ),
+      };
+    });
+  }, [open, ready, loaded]);
   // Once the page knows it, the page also says when it is over: the comment was reopened.
   useEffect(() => {
     if (shut) setNotice(WHY[shut]);

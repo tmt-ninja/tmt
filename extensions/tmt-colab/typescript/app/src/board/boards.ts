@@ -2,6 +2,7 @@
 // drawing component. The serve keeps the boards (`sync.ts`); this browser keeps where it looked.
 import { useSyncExternalStore } from 'react';
 import type { BoardView } from './canvas.js';
+import type { BoardCopy } from '../export.js';
 import type { Board, BoardEdit } from './structure.js';
 
 export interface Conversation {
@@ -132,6 +133,21 @@ export function keepOpen(page: string) {
     kept = undefined;
     closeBoard();
   };
+}
+/** What an export of the page has of its board. The board that is open on it says so: this
+ * connection reads one board at a time. */
+let copies: { page: string; copy: () => Promise<BoardCopy> } | undefined;
+export function boardCopies(page: string, copy: () => Promise<BoardCopy>) {
+  const mine = { page, copy };
+  copies = mine;
+  return () => {
+    if (copies === mine) copies = undefined;
+  };
+}
+/** Fails while the board is not here, so that no export leaves it out. */
+export async function copyOfBoard(page: string) {
+  if (copies?.page !== page) throw new Error('The whiteboard is not open yet.');
+  return copies.copy();
 }
 export function putAside(aside: boolean) {
   if (!open || open.kept) return;

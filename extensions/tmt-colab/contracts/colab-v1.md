@@ -2145,6 +2145,9 @@ a share service is refused with `COLAB_SHARE_BOARD`, since they get no boards.
 - **The mark comes first and the page after it.** If the serve stops between them, the mark names a page that is not there: the
   board belongs to its conversation as before and can be kept again. A board is kept once: whoever comes second gets the first page.
 - **Drawing:** from the page while it is not archived; from the old conversation while that and the page both allow it.
+- **An export** has `board.json`, the board's things by ID, and each picture on it as `board/<file>.<type>`. The browser adds
+  `board.png`, the board as it looks (`derivedFrom:"board.json"`). There is no `page.html`, as the page has no blocks to render.
+  Only the serve reads boards: without it, or while the board cannot be read, nothing is exported.
 - **Deleting** the old page or thread leaves the board. Deleting the page that keeps it deletes the board, also when the serve
   stopped in between: the hourly cleaning finishes it. While a mark cannot be read, the board is not deleted, its conversation
   still shows it, and a backup says so and fails.

@@ -1,9 +1,13 @@
 package serve
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 )
 
@@ -92,5 +96,46 @@ func TestAPageShowsTheWhiteboardThatItKeeps(t *testing.T) {
 	f.managePage(t, id(9), "page.delete", object{"pageId": id(9)})
 	if left, err := set.Check(t.Context()); err != nil || len(left) != 0 {
 		t.Fatal(left, err)
+	}
+}
+
+func TestAKeptWhiteboardIsExported(t *testing.T) {
+	f := boardFixture(t)
+	ann := f.boardTab(t, 4)
+	ann.joinBoard("chat", id(41), "0")
+	value := append([]byte("\x89PNG\r\n\x1a\n"), "picture"...)
+	ann.put("board-file-add", ann.sendsPart("chat", value, 0))
+	ann.next("board-file-added")
+	file := boardowner.FileID(value)
+	ann.draws("chat", 1, object{"id": "p", "put": object{"id": "p", "kind": "picture", "file": file, "at": []int{0, 0, 40, 30}, "order": "a1", "name": "<Shot>"}})
+	ann.sees()
+	ann.draws("chat", 2, boxNamed("a"))
+	ann.sees()
+
+	// The board of a page's own Chat is no part of it, so an export of that page has none.
+	if _, err := ExportBoard(t.Context(), f.root, id(1)); err == nil {
+		t.Fatal("a page that keeps no whiteboard gave one")
+	}
+	f.keepAs(t, 9, id(1), "chat")
+	board, err := ExportBoard(t.Context(), f.root, id(9))
+	must(t, err)
+	v, err := f.owner.Read(t.Context(), id(9))
+	must(t, err)
+	if _, err = v.Export(1, page.ExportAssets{RenderBlocks: page.RenderBlocksHTML}); err == nil {
+		t.Fatal("exported without its whiteboard")
+	}
+	bundle, err := v.Export(1, page.ExportAssets{RenderBlocks: page.RenderBlocksHTML, Board: board})
+	must(t, err)
+	dir, err := bundle.Publish(t.TempDir())
+	must(t, err)
+	raw, err := os.ReadFile(filepath.Join(dir, "board", file+".png"))
+	must(t, err)
+	var things map[string]struct{ Kind, File string }
+	must(t, json.Unmarshal(bundle.File("board.json"), &things))
+	if !bytes.Equal(raw, value) || len(things) != 2 || things["p"].File != file || things["a"].Kind != "box" || bundle.File("page.html") != nil {
+		t.Fatal(string(bundle.File("board.json")))
+	}
+	if bytes.Contains(bundle.File("board.json"), []byte(`\u003c`)) {
+		t.Fatal("the browser writes other bytes")
 	}
 }

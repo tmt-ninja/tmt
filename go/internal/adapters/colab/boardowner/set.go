@@ -58,6 +58,17 @@ func (s *Set) View(ctx context.Context, page, conversation string) (colabschema.
 	return b.now.items, b.now.revision, nil
 }
 
+// File reads a picture of a conversation's board.
+func (s *Set) File(ctx context.Context, page, conversation, id string) (kind string, value []byte, err error) {
+	s.mu.Lock()
+	b, err := s.open(ctx, name(page, conversation))
+	s.mu.Unlock()
+	if err != nil {
+		return "", nil, err
+	}
+	return b.File(ctx, id)
+}
+
 func (s *Set) open(ctx context.Context, id string) (*Board, error) {
 	if b := s.boards[id]; b != nil {
 		return b, nil

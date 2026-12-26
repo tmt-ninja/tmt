@@ -468,6 +468,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + AttachCancelPath:
 		data, err := s.attachCancel(ctx, body)
 		result(w, data, err)
+	case "POST " + boardExportPath:
+		data, err := s.exportBoard(ctx, body)
+		result(w, data, err)
 	case "POST " + AttachReadPath:
 		data, err := s.attachRead(ctx, body)
 		result(w, data, err)
