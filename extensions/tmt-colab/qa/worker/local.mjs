@@ -69,6 +69,12 @@ export class Index extends LiveIndex{
  async fetch(req){
  const trial=req.headers.get("X-Trial-Line");
  if(trial==="instance")return Response.json(this.instance);
+ // Every line here was let in so many minutes earlier.
+ if(trial?.startsWith("later-")){
+ const by=Number(trial.slice(6))*60000;
+ for(const ws of this.ctx.getWebSockets("mac")){const a=ws.deserializeAttachment();ws.serializeAttachment({...a,until:a.until-by})}
+ return new Response(null,{status:204});
+ }
  if(trial==="abort")this.ctx.abort("trial");
  if(trial){
  changed=JSON.parse(trial);

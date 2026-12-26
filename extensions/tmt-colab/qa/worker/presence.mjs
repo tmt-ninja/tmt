@@ -267,6 +267,18 @@ const cases = {
       await trial(server, 'abort').catch(() => {});
     }
   },
+  async 'a line ends 15 minutes after it was let in, whatever goes over it'(server) {
+    const line = await ready(server);
+    const minutes = (n) => trial(server, 'later-' + n);
+    await minutes(14);
+    line.send('', ping);
+    await answered(server, line);
+    await minutes(2);
+    await unknown(mac(server));
+    assert.equal(await line.ended, 1008);
+    assert.equal(line.asked, 1);
+    await answered(server, await ready(server));
+  },
   // A deployment keeps the sockets of an object that sleeps.
   async 'a line from before a new setting is closed and not asked'(server) {
     for (const setting of [{ REGISTRATION: '8' }, { OWNER_SHA256: sha('x') }]) {
@@ -279,12 +291,13 @@ const cases = {
       await trial(server, 'abort').catch(() => {});
     }
   },
-  async 'a line ends with its sign-in'(server) {
+  async 'a line ends with its sign-in, which says nothing about the Mac'(server) {
     const line = await ready(server, { ...good, 'X-Trial-Access': token('owner', 3) });
     await answered(server, line);
     await wait(3500);
-    await says('silent', mac(server));
+    await unknown(mac(server));
     assert.equal(await line.ended, 1008);
+    await says('silent', mac(server));
     assert.equal(line.asked, 1);
   },
   async 'shut down, it takes no line and no question'(server) {
