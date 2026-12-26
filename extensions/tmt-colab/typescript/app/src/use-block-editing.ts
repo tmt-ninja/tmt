@@ -237,6 +237,7 @@ export type BlockMenuAction =
   | (typeof TOPIC_MENU_ACTIONS)[number]
   | 'edit-question'
   | 'copy-link'
+  | 'open-topic'
   | 'comment'
   | 'turn-into'
   | 'earlier-text'
@@ -258,6 +259,8 @@ export function blockMenuActions(
   guest?: GuestMay,
   /** Whether a heading here can become a topic (`mayBeTopic`). */
   canTopic = true,
+  /** Whether a topic here can be opened on its own. */
+  canOpen = false,
 ): readonly BlockMenuAction[] {
   const retype = Boolean(block && (RETYPE_TYPES as readonly string[]).includes(block.type));
   if (list === 'turn-into' && block && retype)
@@ -289,9 +292,13 @@ export function blockMenuActions(
             : BLOCK_MENU_ACTIONS;
   const comment: readonly BlockMenuAction[] = canComment ? ['comment'] : [];
   const link: readonly BlockMenuAction[] = canCopy ? ['copy-link'] : [];
-  // A topic is a ticket: its link comes first.
+  const open: readonly BlockMenuAction[] =
+    canOpen && block?.type === 'topic' && !isArchived(block) ? ['open-topic'] : [];
+  // A topic is a ticket: it opens, and its link comes next.
   const actions =
-    block?.type === 'topic' ? [...link, ...comment, ...own] : [...comment, ...link, ...own];
+    block?.type === 'topic'
+      ? [...open, ...link, ...comment, ...own]
+      : [...comment, ...link, ...own];
   if (block?.type === 'topic' && newTopics.allowed && !guest && !isArchived(block))
     // Its blocks stay, so it is no kind of Delete, which is last.
     return [...actions.filter((action) => action !== 'delete'), 'topic-off', 'delete'];
@@ -760,6 +767,8 @@ export function useBlockEditing(
   guest = false,
   /** These are the blocks of one topic, opened on its own (#9479). */
   inTopic = false,
+  /** Opens a topic of the page on its own. */
+  openTopic?: (id: string) => void,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -3562,6 +3571,10 @@ export function useBlockEditing(
         if (canCopyBlockLink(id)) copyBlockLink?.(id);
         return;
       }
+      if (action === 'open-topic') {
+        openTopic?.(id);
+        return;
+      }
       // A question needs its description and choices first: its editor opens in the block's place.
       if (action === 'turn-question') {
         setTurning(id);
@@ -3608,7 +3621,7 @@ export function useBlockEditing(
       const copy = gesture(ops) && ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
-    [canCopyBlockLink, copyBlockLink, deleteIds, gesture, undoLine],
+    [canCopyBlockLink, copyBlockLink, deleteIds, gesture, openTopic, undoLine],
   );
 
   /** A drop from the handle: `id` goes to `index` among `parent`'s children. */
@@ -3876,6 +3889,7 @@ export function useBlockEditing(
                 hasEarlier,
                 guest ? guestMay(treeRef.current, menuOn.id) : undefined,
                 mayBeTopic(treeRef.current, menuOn.id, inTopic),
+                !!openTopic,
               ),
               menuOn.active,
               event.key,
@@ -4018,6 +4032,7 @@ export function useBlockEditing(
     },
     [
       inTopic,
+      openTopic,
       blockMenu,
       selection,
       replay,

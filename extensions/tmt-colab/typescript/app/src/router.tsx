@@ -1,4 +1,4 @@
-import { aloneSnapshot } from './topic-alone.js';
+import { aloneSnapshot, topicCode } from './topic-alone.js';
 import { addressedTopics } from './topic-address.js';
 import { TopicPlace } from './topic-place.js';
 import { blockNode, laterTop } from './later-blocks.js';
@@ -3207,16 +3207,35 @@ function OpenPage({
     [routing, snapshot.id, snapshot.workNumber],
   );
   const blockPageHref = useMemo(() => pageBlockHref(routing), [routing]);
+  const blocksNow = useRef(view.blocks);
+  blocksNow.current = view.blocks;
+  /** The code that an open topic of this page has for its address; nothing for any other block. */
+  const openTopicCode = useCallback((id: string) => {
+    const block = blocksNow.current?.[id];
+    return block?.type === 'topic' && !block.props.archived && inShell()
+      ? topicCode(blocksNow.current!, id)
+      : undefined;
+  }, []);
+  const openTopic = useCallback(
+    (id: string) => {
+      const code = openTopicCode(id);
+      if (code) routing.open(`/topics/${code}`);
+    },
+    [openTopicCode, routing],
+  );
   const copyBlockLink = useCallback(
     async (block: string) => {
+      const code = openTopicCode(block);
       try {
-        await navigator.clipboard.writeText(blockDeepLink(block));
+        await navigator.clipboard.writeText(
+          code ? new URL(shortLocation(code, true), location.origin).href : blockDeepLink(block),
+        );
         showTemplateToast(text.blockActions.linkCopied);
       } catch {
         showTemplateToast(text.blockActions.linkCopyFailed);
       }
     },
-    [blockDeepLink, showTemplateToast],
+    [blockDeepLink, openTopicCode, showTemplateToast],
   );
   const copyTopicReference = useCallback(
     async (block: string) => {
@@ -4585,6 +4604,7 @@ function OpenPage({
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
+                      onOpenTopic={embedded || shared || !inShell() ? undefined : openTopic}
                       mountMockup={mountMockup}
                       onDownloadFile={(id) => attachmentDownload.request(id)}
                       references={referenceLinks.references}

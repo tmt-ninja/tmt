@@ -114,6 +114,29 @@ for (const pageStore of [false, true])
         await expect(whole.getByText('About the page').first()).toBeVisible();
         await expect(panel.getByTestId('comment-entry')).toHaveCount(2);
 
+        // The menu of the topic opens it, and its link is the address.
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        const onPage = whole.locator(`[data-block-id="${topic}"]`);
+        const menu = async (item: string) => {
+          await onPage.hover({ position: { x: 20, y: 10 } });
+          await onPage.getByRole('button', { name: 'Topic actions' }).click();
+          await whole.getByRole('menuitem', { name: item, exact: true }).click();
+        };
+        await menu('Copy link');
+        await expect
+          .poll(() => whole.evaluate(() => navigator.clipboard.readText()))
+          .toBe(at(`/colab/p/${code}`));
+        await onPage.hover({ position: { x: 20, y: 10 } });
+        await onPage.getByRole('button', { name: 'Topic actions' }).click();
+        await capture(whole, 'menu');
+        await whole.keyboard.press('Escape');
+        await menu('Open on its own');
+        await expect(whole.getByText('Before the topic')).toHaveCount(0);
+        await expect(whole.locator(`[data-block-id="${last}"]`)).toBeVisible();
+        expect(new URL(whole.url()).pathname).toBe(`/colab/p/${code}`);
+        await whole.goBack();
+        await expect(whole.getByText('Before the topic')).toBeVisible();
+
         // Back in the topic: what was not sent is there, and what is typed is the page's.
         await page.bringToFront();
         await page.reload();
