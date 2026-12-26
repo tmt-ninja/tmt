@@ -25,7 +25,7 @@
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
-  border-radius: 7px;
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-color-text);
   color: var(--tmt-ui-surface-paper);
   font-size: 12px;
@@ -61,7 +61,7 @@
   max-width: 100%;
   height: auto;
   max-height: 100%;
-  border-radius: calc(var(--tmt-ui-radius-field) - 1px);
+  border-radius: calc(var(--tmt-ui-radius-field) - var(--tmt-ui-rule-width));
 }
 
 .board-tag svg {
@@ -80,7 +80,7 @@
   font: inherit;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-color-text);
   color: var(--tmt-ui-surface-paper);
   font-size: 12px;
@@ -120,7 +120,7 @@
   min-height: 28px;
   padding: 0 10px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: 8px;
+  border-radius: var(--tmt-ui-radius-field);
   background: none;
   color: inherit;
   font: inherit;

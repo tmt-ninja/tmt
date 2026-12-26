@@ -12,9 +12,7 @@ const scenes: Record<string, ReturnType<typeof scene>> = {
   'data-table': scene(() =>
     import('../gallery/frames.js').then((m) => ({ default: m.DataTableFrame })),
   ),
-  blocks: scene(() =>
-    import('../gallery/frames.js').then((m) => ({ default: m.BlocksFrame })),
-  ),
+  blocks: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.BlocksFrame }))),
   'rich-input': scene(() =>
     import('../gallery/rich-input-frame.js').then((m) => ({ default: m.RichInputFrame })),
   ),
@@ -30,13 +28,9 @@ const scenes: Record<string, ReturnType<typeof scene>> = {
     import('../gallery/menu-host-frame.js').then((m) => ({ default: m.MenuHostFrame })),
   ),
   rail: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.RailFrame }))),
-  topbar: scene(() =>
-    import('../gallery/frames.js').then((m) => ({ default: m.TopBarFrame })),
-  ),
+  topbar: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.TopBarFrame }))),
   'theme-b': scene(() => import('../gallery/frames.js').then((m) => ({ default: m.ThemeBFrame }))),
-  floating: scene(() =>
-    import('../gallery/frames.js').then((m) => ({ default: m.FloatingFrame })),
-  ),
+  floating: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.FloatingFrame }))),
   'ui-overlay': scene(() =>
     import('../gallery/frames.js').then((m) => ({ default: m.UiOverlayFrame })),
   ),

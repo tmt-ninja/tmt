@@ -64,7 +64,7 @@
   height: 34px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--tmt-ui-radius-field);
   background: none;
 }
 .board-tool svg {
@@ -112,7 +112,7 @@
   width: 100%;
   padding: 6px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--tmt-ui-radius-field);
   background: none;
   text-align: start;
 }
@@ -173,7 +173,7 @@
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--tmt-ui-radius-field);
   background: none;
 }
 .board-line path {
