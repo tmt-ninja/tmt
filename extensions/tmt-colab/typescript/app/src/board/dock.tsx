@@ -33,6 +33,8 @@ const WHY: Record<string, string> = {
   COLAB_THREAD_GONE: 'This comment is not there any more.',
   COLAB_UNAVAILABLE: 'The board cannot be opened now. Close it and try again.',
 };
+/** The person can draw on, but something is missing. */
+const LOST = 'The connection was away for long. Some of your last changes are not on the board.';
 interface Loaded {
   readonly key: string;
   readonly session: Session;
@@ -91,7 +93,10 @@ export function BoardDock() {
       },
       refused: (code, message) => {
         if (!current) return;
-        setNotice(WHY[code] ?? message ?? 'The board could not take that.');
+        setNotice(
+          WHY[code] ??
+            (code === 'COLAB_STALE_BASE' ? LOST : (message ?? 'The board could not take that.')),
+        );
         if (code in WHY) setClosed(true);
       },
       waiting: wait,
