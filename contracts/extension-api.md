@@ -182,6 +182,9 @@ remain independent of storage access.
 | `terminalSends.answer`                                             | `sendId`, `allow` (bool), optional `via` (string)                                                                                                                             | The person's Allow or Deny for one waiting line, once; the settled send, or a refusal (see [below](#terminal-sends))                                                                                                                                                                   |
 | `forms.list`                                                       | optional `identityId` (canonical UUID)                                                                                                                                        | `forms`: the open provider forms, oldest first (see [below](#provider-forms))                                                                                                                                                                                                          |
 | `forms.answer`                                                     | `formId`, `answer`                                                                                                                                                            | Sends a client's answer to an open form as the provider's captured keys, once; `{formId, delivered}` or a refusal (see [below](#provider-forms))                                                                                                                                       |
+| `member.stream`                                                    | `identityId`, optional `after` (cursor), optional `waitMs` (0–20000)                                                                                                          | What a headless member does, and its open questions ([Headless agents](headless-agents-v1.md#reading-along))                                                                                                                                                                           |
+| `member.interrupt`                                                 | `identityId`                                                                                                                                                                  | `identityId`, `interrupted`: ends the running turn of a headless member                                                                                                                                                                                                                |
+| `member.headlessCheck`                                             | `identityId`                                                                                                                                                                  | `identityId`, `possible`, optional `refusal` (`code`, `reason`, `nextStep`): whether the member can restart headless now; changes nothing                                                                                                                                              |
 | `dispatch.show`                                                    | `operationId`                                                                                                                                                                 | Immutable acceptance receipt                                                                                                                                                                                                                                                           |
 | `dispatch.create`                                                  | `operationId`, `recipientIds`, `message`, optional `kind`, `origin`, `room`, `mode`, `parentRequestId`, `keepReply`, `remoteDevice`                                           | Acceptance receipt; optional independent `wake` on first direct request (see [Passthrough](#passthrough-dispatch)); a roster request wakes its recipients unreported                                                                                                                   |
 | `rooms.write`                                                      | `roomId`, `room: {expectedRevision, name, memberIds}`                                                                                                                         | Room resource; a new `squad-` name that an active room has is `ROOM_NAME_TAKEN`, also for two writes at once                                                                                                                                                                           |
@@ -1075,7 +1078,9 @@ or answers a form.
   is the same form, not a second one). Setup and `tmt run` install `PreToolUse` with the matcher
   `AskUserQuestion|ExitPlanMode`, so the hook runs for those tools only. It prints no
   decision, so Claude shows its own form as before. A subagent's form is not reported.
-- **Codex** reports no forms until its `PermissionRequest` semantics are settled (#3622).
+- **A [headless member](headless-agents-v1.md#questions)** has its open questions here as well. They
+  come from its runner, not from a hook, and the rules there replace those below.
+- **Codex** in a terminal reports no forms until its `PermissionRequest` semantics are settled (#3622).
   It has no hook for a question form.
 - **agy** reports question forms only. Questions come from `PreToolUse` for
   `ask_question`, installed with the matcher `ask_question` beside `PostToolUse`. It
@@ -1143,7 +1148,8 @@ sends again. The refusals, in order:
   not close the form in time. Check the member's terminal and answer there. Do not resend.
 
 Answering is the user's action from a client. Agents and extensions never call
-`forms.answer` on their own. Core cannot tell who calls it, as with receipts.
+`forms.answer` on their own. For a form in a terminal Core cannot tell who calls it, as with
+receipts.
 
 ## Conditional identity rename
 

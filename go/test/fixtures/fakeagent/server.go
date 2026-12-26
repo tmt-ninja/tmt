@@ -6,14 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // serve is `codex app-server` with one client on its pipes: the same turns
 // and hooks as with a screen. A "please ask" prompt waits for the answer to a
-// command. The mode untrusted has no trust for any folder, and refuse opens no
+// command, and "please run" starts one that goes on. The mode untrusted has no trust for any folder, and refuse opens no
 // conversation.
 func (a *agent) serve(args []string) error {
 	a.model = "gpt-6.3-astra"
@@ -108,6 +110,18 @@ func (a *agent) serve(args []string) error {
 				asked = "71"
 				say(map[string]any{"id": 71, "method": "item/commandExecution/requestApproval", "params": map[string]any{
 					"threadId": a.session, "turnId": turn, "itemId": "item-1", "command": "touch x", "cwd": "/work", "reason": "May I?"}})
+				continue
+			}
+			if strings.Contains(text, "please run") {
+				// Codex gives each command a process group of its own.
+				command := exec.Command("/bin/sleep", "300")
+				sys.OwnProcessGroup(command)
+				if err := command.Start(); err != nil {
+					return err
+				}
+				if err := a.log("command", fmt.Sprint(command.Process.Pid, os.Getppid())); err != nil {
+					return err
+				}
 				continue
 			}
 			if err := finish(text); err != nil {

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,7 +121,29 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		t.Fatalf("a second answer, exit %s: %s", status, screen)
 	}
 	w.until("the turn to end", func() bool { return !stream().Working })
+	// Its hooks run below the runner and reach the member all the same.
+	w.until("the member to be idle", func() bool { return w.member("worker").Session.Activity.State == "idle" })
 
+	lives("headless")
+
+	// Killed, it can end nothing itself. Its command must not go on alone.
+	w.run(0, "talk", "--detach", "--no-reply", "worker", "please run")
+	command, runner := 0, 0
+	w.until("the command", func() bool {
+		for _, record := range w.records() {
+			if record.Kind == "command" {
+				_, _ = fmt.Sscan(record.Prompt, &command, &runner)
+			}
+		}
+		notes, _ := filepath.Glob(filepath.Join(w.root.Dir, "run", "*.commands"))
+		return command != 0 && len(notes) == 1
+	})
+	if killed, err := os.FindProcess(runner); err != nil || killed.Kill() != nil {
+		t.Fatalf("no runner to kill: %d", runner)
+	}
+	w.until("the command to end", func() bool {
+		return !strings.Contains(w.system("/bin/ps", "-A", "-o", "pid=,comm="), fmt.Sprintf("%d /bin/sleep", command))
+	})
 	lives("headless")
 	lives("pty", "--host", "pty")
 

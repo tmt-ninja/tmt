@@ -83,8 +83,9 @@ type Event struct {
 	// ID ties the events of one text, work, question or turn together.
 	ID   string `json:"id,omitempty"`
 	Text string `json:"text,omitempty"`
-	// State is "running", "done", "failed" or "refused" for work, and
-	// "done", "failed" or "interrupted" for a turn that ended.
+	// State is "running", "done", "failed" or "refused" for work, "done",
+	// "failed" or "interrupted" for a turn that ended, and "answered" or "over"
+	// for a question that is gone.
 	State    string             `json:"state,omitempty"`
 	Work     *Work              `json:"work,omitempty"`
 	Question *core.ProviderForm `json:"question,omitempty"`
