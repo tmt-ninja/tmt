@@ -257,7 +257,7 @@ func TestALineIsOpenedAgainInTime(t *testing.T) {
 		t.Errorf("a new line after %v", l.Renew)
 	}
 	s := newService(t)
-	start(t, fixed(s.target()), func(l *Line) { l.Renew, l.Ping, l.PingWait = 100*time.Millisecond, 10*time.Millisecond, time.Second })
+	start(t, fixed(s.target()), func(l *Line) { l.Renew, l.Ping, l.PingWait = 300*time.Millisecond, 10*time.Millisecond, time.Second })
 	for range 3 {
 		o := s.line(t)
 		o.next(t)
