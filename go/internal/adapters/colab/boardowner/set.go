@@ -86,9 +86,9 @@ func (s *Set) Delete(ctx context.Context, page string) error {
 	return s.delete(ctx, func(id string) bool { return strings.HasPrefix(id, name(page, "")) })
 }
 
-// Tend removes the boards of pages that are gone, and what is older than it
+// Tend removes the boards of pages and threads that are gone, and what is older than it
 // may be, once an hour. Boards that nobody has open leave the memory.
-func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, error)) error {
+func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, error), gone func(page, conversation string) bool) error {
 	s.mu.Lock()
 	due := now.Sub(s.tended) >= time.Hour
 	if due {
@@ -103,8 +103,8 @@ func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, er
 		return err
 	}
 	if err = s.delete(ctx, func(id string) bool {
-		page, _, _ := strings.Cut(id, "/")
-		return !slices.Contains(pages, page)
+		page, conversation, _ := strings.Cut(id, "/")
+		return !slices.Contains(pages, page) || gone(page, conversation)
 	}); err != nil {
 		return err
 	}

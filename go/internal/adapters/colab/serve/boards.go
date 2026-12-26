@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -43,7 +44,8 @@ type boards struct {
 type boardRules struct {
 	revision string
 	archived bool
-	threads  map[string]bool // whether each thread that is there is resolved
+	threads  map[string]bool   // whether each thread that is there is resolved
+	deleted  map[string]uint64 // when each deleted one went
 }
 
 // Why a board takes no change now. It can still be seen.
@@ -53,38 +55,50 @@ var (
 	errArchived = &colabschema.BlockRefused{Code: "COLAB_PAGE_ARCHIVED", Reason: "the page is archived, so its boards can only be seen; restore the page to draw"}
 )
 
-// mayDraw says whether a conversation's board takes changes, by what is stored
-// now. It is asked before each change, so hidden tools are not what protects it.
-func (s *Server) mayDraw(ctx context.Context, page, board string) error {
+// rulesOf reads what a page's signed records say about its boards now.
+func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 	revision, err := s.owner.Store.PageRevision(ctx, s.owner.Key, page)
 	if err != nil {
-		return err
+		return boardRules{}, err
 	}
 	b := &s.boards
 	b.mu.Lock()
 	rules, known := b.rules[page]
 	b.mu.Unlock()
-	if !known || rules.revision != revision {
-		v, err := s.owner.ReadBehind(ctx, page) // the text does not matter here
-		if err != nil {
-			return err
-		}
-		rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}}
-		for _, t := range v.Conversations().Threads {
-			// The page's Chat is a thread too. Its board has one name, "chat".
-			if chat := t.Id == t.Writer && t.Anchor == nil; !t.Deleted && !chat {
-				rules.threads[t.Id] = t.Resolved
-			}
-		}
-		b.mu.Lock()
-		if b.rules == nil {
-			b.rules = map[string]boardRules{}
-		}
-		b.rules[page] = rules
-		b.mu.Unlock()
+	if known && rules.revision == revision {
+		return rules, nil
 	}
+	v, err := s.owner.ReadBehind(ctx, page) // the text does not matter here
+	if err != nil {
+		return boardRules{}, err
+	}
+	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}}
+	for _, t := range v.Conversations().Threads {
+		switch at, _ := strconv.ParseUint(t.At, 10, 63); {
+		case t.Id == t.Writer && t.Anchor == nil: // the page's Chat is a thread too; its board has one name, "chat"
+		case t.Deleted:
+			rules.deleted[t.Id] = at
+		default:
+			rules.threads[t.Id] = t.Resolved
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rules == nil {
+		b.rules = map[string]boardRules{}
+	}
+	b.rules[page] = rules
+	return rules, nil
+}
+
+// mayDraw says whether a conversation's board takes changes, by what is stored
+// now. It is asked before each change, so hidden tools are not what protects it.
+func (s *Server) mayDraw(ctx context.Context, page, board string) error {
+	rules, err := s.rulesOf(ctx, page)
 	resolved, there := rules.threads[board]
 	switch {
+	case err != nil:
+		return err
 	case rules.archived:
 		return errArchived
 	case board != boardowner.Chat && !there:
@@ -160,7 +174,17 @@ func (s *Server) tendBoards(ctx context.Context, now time.Time) {
 	if set == nil {
 		return
 	}
-	if err := set.Tend(ctx, now, func() ([]string, error) { return s.pageIDs(ctx) }); err != nil {
+	// The board of a deleted thread waits as long as anything deleted does. One
+	// whose page cannot be read now stays.
+	gone := func(page, board string) bool {
+		if board == boardowner.Chat {
+			return false
+		}
+		rules, err := s.rulesOf(ctx, page)
+		at, deleted := rules.deleted[board]
+		return err == nil && deleted && uint64(now.UnixMilli()) > at+pagestore.KeptFor
+	}
+	if err := set.Tend(ctx, now, func() ([]string, error) { return s.pageIDs(ctx) }, gone); err != nil {
 		log.Printf("colab: whiteboards: %v", err)
 	}
 }

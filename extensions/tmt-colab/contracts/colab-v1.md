@@ -2024,7 +2024,7 @@ file systems are untested and not supported.
 #### What is on the disk
 
 **Stored** means that the disk has it: what Colab answered as saved survives a crash of the process, of the
-machine and a power cut. This holds for every commit of `space.db` and of `pages.db`.
+machine and a power cut. This holds for every commit of `space.db`, `pages.db` and `boards.db`.
 
 - Every writer of `space.db` uses `synchronous=EXTRA` (which is `FULL` for a log), `fullfsync=ON` and
   `checkpoint_fullfsync=ON`. A command that writes while no serve runs keeps SQLite's rollback journal.
@@ -2054,15 +2054,64 @@ each database is copied as it was at one moment.
 
 - **The backup is as secret as the data folder.** Files have mode 0600 and folders 0700. The command warns not to
   sync it to cloud storage unencrypted.
+- **`colab/boards.db`** is in it once somebody drew on a [whiteboard](#whiteboards-9466). The report counts the boards, and `--json` names
+  each as `PAGE/chat` or `PAGE/THREAD`. A release from before whiteboards leaves the file out without a word.
 - **The page store's key is not in it.** The command names the key file. Without a key that opens the store there is no backup.
 - **Not in it:** paired browsers and anything else of Remote, files that Colab makes again, and copies from before migrations.
 - **Checked before it counts:** the copy is opened as a serve opens a space, and every page is read. Only then
   `FOLDER.partial` becomes `FOLDER`. A failure is `COLAB_BACKUP_FAILED` with its cause, and removes what it wrote.
   An existing folder, or one in the data folder, is refused.
-- `--json` is `{folder, spaceId, pages, attachments, files, bytes, keyFile?, warning}`.
+- `--json` is `{folder, spaceId, pages, boards, attachments, files, bytes, keyFile?, warning}`.
 
 **Going back to a backup:** stop Colab and Remote. Move the `colab` folder of the data folder away, and put the
 backup's in its place. Put `remote/objects.db` in place too, and the key file where `tmt colab settings` names it. Then start Colab.
+
+### Whiteboards (#9466)
+
+A conversation, which is a page's Chat or one thread, has one whiteboard. The serve keeps it in `boards.db` beside `space.db`,
+item by item. The file is a store of the same kind as `pages.db`: the same sealing, the same key file, one owner that
+makes every change of a board in order, and seven days for what was deleted. It has its own file because
+`pages.db` goes some days after the page store is turned off. It is made when somebody opens a board, and a space
+without boards has none. Neither store makes a new key while the other one's file is there.
+
+**An item** is a JSON object with `id`, `kind`, `order` and `at` (`[x, y, width, height]` in whole pixels). An arrow or line that is joined
+at both ends has no `at`. A drawn line is `line`: a start and then steps, in half pixels. `board.go` in
+`colabschema` checks the fields it knows, and keeps those that it does not know. Only the serve writes `by`, who drew
+the item first, and `guest`. What can be worked out from the drawing, `around`, `over` and `near`, is refused.
+
+**A change** has a `number` and up to 5,000 operations, made one after another on the board as it is when they arrive, all or none:
+
+| Operation | What it does                                                                                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `put`     | Adds an item, or takes the place of one. It does not bring back a deleted one. Without an `order` the serve puts it on top                                 |
+| `set`     | Changes the named fields and leaves the others, so that two people can move and color one thing. `null` removes a field. On a deleted item it does nothing |
+| `delete`  | Takes an item off the board                                                                                                                                |
+| `restore` | Brings a deleted one back as it was                                                                                                                        |
+
+`vectors/board-v1.json` holds these rules for Go and TypeScript.
+
+**Limits:** 5,000 items, 32 KiB an item, 2 MiB a board. A change that goes over is refused with `COLAB_CAPACITY`. Deleted items
+count too, but the ones deleted first are forgotten before their seven days when the board needs their room.
+
+**A tab on a board** uses its page socket. It offers `colab-board-v1`; other tabs never get one of these messages.
+
+| Message         | From  | What it has                                                                                                   |
+| --------------- | ----- | ------------------------------------------------------------------------------------------------------------- |
+| `board-ready`   | Serve | The serve keeps boards                                                                                        |
+| `board-join`    | Tab   | `board` (`chat` or the thread's ID), `writer`, `fresh` and `from`, as `page-join`. One board at a time        |
+| `board-joined`  | Serve | `revision`, `last`, `known`, and the changes `missed` or all `items`                                          |
+| `board-change`  | Tab   | `change`, or its parts, as `page-change`                                                                      |
+| `board-changed` | Serve | A stored change, to everyone on the board, its writer too                                                     |
+| `board-refused` | Serve | `number`, `code` and `message`. Number `0` refuses the join                                                   |
+| `board-live`    | Both  | What is not finished, such as a growing stroke or a pointer, at most 16 KiB. It is passed on and never stored |
+| `board-ended`   | Serve | The tab was too slow, or its access changed: it joins again                                                   |
+| `board-leave`   | Tab   | The board was closed                                                                                          |
+
+**Who may draw:** the owner's devices. A link reader and a visitor get no boards yet. Before each change the serve
+looks at the page's signed records. It refuses one for a resolved thread (`COLAB_THREAD_RESOLVED`) or an archived page
+(`COLAB_PAGE_ARCHIVED`), whose boards can still be seen, and for a thread that is not there (`COLAB_THREAD_GONE`). A device that
+was removed draws nothing more, also when its change is on the way. A deleted page takes its boards along. A
+deleted thread's board goes after seven days.
 
 ### The page store (#8101)
 

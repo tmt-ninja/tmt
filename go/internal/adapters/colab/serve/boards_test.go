@@ -3,11 +3,13 @@ package serve
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
@@ -164,12 +166,16 @@ func TestABackupHoldsAndNamesTheBoards(t *testing.T) {
 
 // startThread makes a thread of a device.
 func (f *fixture) startThread(t *testing.T, w page.Writer, thread string) {
+	f.thread(t, w, thread, 1, false)
+}
+
+func (f *fixture) thread(t *testing.T, w page.Writer, thread string, revision int, deleted bool) {
 	t.Helper()
 	var value object
 	must(t, json.Unmarshal(wire(t, object{"version": 1, "kind": "thread", "spaceId": f.Space(), "pageId": id(1), "epoch": "1", "senderDevice": w.ID,
-		"revision": "1", "deleted": false, "deviceName": "Laptop", "at": "1", "threadId": thread, "anchor": nil, "resolved": false}), &value))
+		"revision": fmt.Sprint(revision), "deleted": deleted, "deviceName": "Laptop", "at": "1000", "threadId": thread, "anchor": nil, "resolved": false}), &value))
 	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
-		return f.owner.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), []page.Record{{Root: "threads", Key: thread + ":1", Value: value}})
+		return f.owner.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), []page.Record{{Root: "threads", Key: fmt.Sprint(thread, ":", revision), Value: value}})
 	})
 }
 
@@ -221,4 +227,35 @@ func TestABoardOfAResolvedThreadIsSeenAndNotDrawnOn(t *testing.T) {
 	}
 	tab.draws(thread, 3, boxNamed("c"))
 	refused("COLAB_PAGE_ARCHIVED")
+}
+
+func TestADeletedThreadsBoardGoesAfterSevenDays(t *testing.T) {
+	f := boardFixture(t)
+	tab, thread := f.boardTab(t, 4), id(77)
+	f.startThread(t, otherDevice, thread)
+	tab.joinBoard(thread, id(41), "0")
+	tab.draws(thread, 1, boxNamed("a"))
+	tab.sees()
+	f.thread(t, otherDevice, thread, 2, true)
+	tab.draws(thread, 2, boxNamed("b"))
+	if got := tab.next("board-refused"); got["code"] != "COLAB_THREAD_GONE" {
+		t.Fatal(got)
+	}
+	left := func(now uint64) int {
+		t.Helper()
+		// Each time as in another hour.
+		set, err := f.openBoards(t.Context())
+		must(t, err)
+		f.tendBoards(t.Context(), time.UnixMilli(int64(now)))
+		boards, err := set.Check(t.Context())
+		must(t, err)
+		return len(boards)
+	}
+	const deleted = 1000
+	if n := left(deleted + pagestore.KeptFor - 1); n != 1 {
+		t.Fatal("it went before its time")
+	}
+	if n := left(deleted + 2*pagestore.KeptFor); n != 0 {
+		t.Fatal("it is still there")
+	}
 }
