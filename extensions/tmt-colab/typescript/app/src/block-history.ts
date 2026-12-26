@@ -173,6 +173,8 @@ function runEntry(run: Run): { ops: BlockOp[]; inverse: BlockOp[] } {
 export class BlockHistory {
   readonly #undo: Entry[] = [];
   readonly #redo: Entry[] = [];
+  /** Called when a new step is the latest, which ⌘Z takes back first. */
+  onStep?: () => void;
 
   /** Record a gesture just sent, with the tree it was made from. No ops records nothing. It ends
    * the typing run before it. `inverse` replaces the derived one for a gesture whose marks stay on
@@ -229,6 +231,7 @@ export class BlockHistory {
     this.#undo.push(entry);
     if (this.#undo.length > UNDO_DEPTH) this.#undo.shift();
     this.#redo.length = 0;
+    this.onStep?.();
   }
   canUndo(): boolean {
     return this.#undo.length > 0;

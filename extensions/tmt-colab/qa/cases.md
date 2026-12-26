@@ -515,8 +515,8 @@ IDs are never reused. A removed case leaves a gap.
      Cut it, paste it elsewhere, undo twice.
   10. In a text press Command+A twice (Ctrl+A on Windows and Linux) and Delete, then undo. Repeat
       with a cut, a paste and two undos, also on a page with a mockup, a picture and a line, which stay:
-      the paste lands beside the last of them. Do the same beside a closed card: cut the block after it,
-      paste, undo twice.
+      the paste lands beside the last of them, and the line "Deleted …" goes with it. Do the same beside
+      a closed card: cut the block after it, paste, undo twice.
   11. Select blocks by dragging, then mark a word in another block with the mouse and press Delete.
       Start a drag left of the text, right of it, and between two blocks.
   12. Cut a to-do with a date and an assignee, a topic, a quote, code with a file name, and words
