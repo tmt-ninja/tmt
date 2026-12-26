@@ -26,8 +26,9 @@ func sharingTarget(root string) (line.Target, error) {
 		return line.Target{}, line.ErrNone
 	}
 	w := hosted[i]
-	// Until setup is through, nobody can say who else would get the secrets.
-	if w.Ready() != nil || w.Closed || w.Registration == 0 || w.Access == nil || !w.Access.Proven || !strings.HasPrefix(w.Address, "https://") {
+	// Until setup is through, nobody can say who else would get the secrets, and a
+	// service of another computer is not this one's before it took this one.
+	if w.Ready() != nil || w.Takes || w.Closed || w.Registration == 0 || w.Access == nil || !w.Access.Proven || !strings.HasPrefix(w.Address, "https://") {
 		return line.Target{}, line.ErrNone
 	}
 	return line.Target{
