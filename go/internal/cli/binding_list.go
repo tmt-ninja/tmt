@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -1108,10 +1109,44 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			display: entry.display, operation: entry.operation})
 		rows = append(rows, row)
 	}
+	b.runnerActivity(ctx, rows)
 	slices.SortFunc(rows, func(a, b bindingPresence) int {
 		return strings.Compare(a.identity.CanonicalName, b.identity.CanonicalName)
 	})
 	return rows, nil
+}
+
+// runnerActivity uses one bounded fan-out after the store read. A hook may
+// arrive late or never arrive for an interrupted turn.
+func (b bindingCLI) runnerActivity(ctx context.Context, rows []bindingPresence) {
+	var panes []string
+	var members []*bindingPresence
+	for i := range rows {
+		row := &rows[i]
+		if row.headless && row.binding != nil && row.binding.Server.Host == core.BuiltinHost && row.binding.Session.RuntimeState == "running" && row.presence == "active" {
+			panes = append(panes, row.binding.PaneID)
+			members = append(members, row)
+		}
+	}
+	for i, state := range headless.QuestionsOf(ctx, b.root, panes) {
+		if !state.Answered {
+			continue
+		}
+		row := members[i]
+		phase := "idle"
+		if state.Working {
+			phase = "working"
+		}
+		if len(state.Questions) > 0 {
+			phase = "waiting"
+		}
+		if row.session.Activity.State != phase {
+			row.session.Activity.SinceMs = nil
+		}
+		row.session.Activity.State = phase
+		row.session.Learning = nil
+		row.runningDriver = new(core.DriverCodex)
+	}
 }
 
 func inBindingListScope(entry bindingEntry, room *core.MeetingRoom, inv invocation) bool {

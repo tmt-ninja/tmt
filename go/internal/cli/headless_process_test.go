@@ -209,6 +209,19 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		t.Fatalf("ls still says headless:\n%s", listed)
 	}
 	lives("headless", "--host", "headless")
+	// No Stop hook is sent for this turn. The runner closes the question,
+	// reports idle and lets the restart proceed.
+	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask again")
+	w.until("a waiting question", func() bool {
+		return len(stream().Questions) == 1 && w.member("worker").Session.Activity.State == "waiting"
+	})
+	if answer := w.api("member.interrupt", map[string]any{"identityId": w.member("worker").ID}); answer.Error.Code != "" {
+		t.Fatal(answer)
+	}
+	w.until("an interrupted turn to release the member", func() bool {
+		s := stream()
+		return !s.Working && len(s.Questions) == 0 && slices.ContainsFunc(s.Events, func(e headless.Event) bool { return e.Kind == headless.EventQuestionGone && e.State == "over" }) && w.member("worker").Session.Activity.State == "idle"
+	})
 	lives("pty", "--host", "pty")
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")
 	w.until("the message in the terminal", func() bool {
