@@ -428,6 +428,7 @@ export class Live implements PageBinding {
       publish: (records) => this.#writer.submitOwnRecords(records),
       edit: (source, base, change) => this.edit(source, base, change),
       blocks: (ops, change) => this.blocks(ops, change),
+      page: () => this.#admitted,
     });
     this.status = new ThreadStatusCoordinator({
       binding: this.discussion,
