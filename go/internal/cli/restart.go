@@ -1409,6 +1409,8 @@ func (w restartWorker) watch(ctx context.Context) *output.Failure {
 			o.State, o.Reason = core.OperationDone, leftBehind(*o, place)
 			if o.Back {
 				o.State, o.Reason = core.OperationFailed, backMessage("The new place did not work.", string(o.Driver), "The member", place, arrived)
+			} else if o.Moves() && o.Host == core.HeadlessHost && w.was != nil && w.was.Host != "" && w.was.Host != core.BuiltinHost {
+				o.Reason = fmt.Sprintf("The member now runs without a terminal. %s pane %s is left at its shell.", w.was.Host, w.was.PaneID)
 			}
 		})
 	}
