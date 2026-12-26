@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -268,7 +269,7 @@ func (s *Server) filesFit(ctx context.Context, l *leavingTopic, earlier uint64) 
 	if earlier > 0 { // it stays until the new one is in its place
 		sizes = append(sizes, earlier)
 	}
-	if room, err := objectchannel.Room(nil, objectchannel.PageBytes, sizes...); err != nil {
+	if room, err := pagefile.Room(nil, pagefile.PageBytes, sizes...); err != nil {
 		return err
 	} else if !room {
 		return errTopicNoRoom
@@ -498,7 +499,7 @@ func (s *Server) putFiles(ctx context.Context, id string, files []wantedFile) (n
 	if len(missing) == 0 {
 		return names, nil
 	}
-	if room, err := objectchannel.Room(cut.Listed, objectchannel.PageBytes, sizes...); err != nil {
+	if room, err := pagefile.Room(cut.Listed, pagefile.PageBytes, sizes...); err != nil {
 		return nil, err
 	} else if !room {
 		return nil, errTopicNoRoom // before any of them is on the page
