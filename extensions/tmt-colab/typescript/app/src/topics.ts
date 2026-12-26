@@ -5,17 +5,25 @@ export interface TopicItem {
   level?: number;
   /** Whether the heading is marked as a topic. */
   topic?: boolean;
+  /** The topic block that this is, or is in (#9479). */
+  within?: string;
 }
 
 /**
  * Each item inside a topic, mapped to its topic's heading: a topic is an H2 marked `topic`, and it
- * holds everything after it up to the next H2 (#7243). The page's blocks give the surface; its
+ * holds everything after it up to the next H2 (#7243). A topic block names its own members, and what
+ * follows it is in none (#9479). The page's blocks give the surface; its
  * headings give the outline's groups.
  */
 export function topicMembers(items: readonly TopicItem[]): Map<string, string> {
   const members = new Map<string, string>();
   let topic: string | undefined;
   for (const item of items) {
+    if (item.within) {
+      topic = undefined;
+      members.set(item.id, item.within);
+      continue;
+    }
     if (item.level === 2) topic = item.topic ? item.id : undefined;
     if (topic) members.set(item.id, topic);
   }

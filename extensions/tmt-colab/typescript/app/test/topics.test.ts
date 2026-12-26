@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { topicCodes, topicDigits, topicMembers } from '../src/topics.js';
 import type { BlockRecord } from '../src/block-model.js';
+import { outlineHeadings } from '../src/section-view.js';
 import { BlockTree } from '../src/block-tree.js';
 import { blockMenuActions, mayBeTopic } from '../src/use-block-editing.js';
 
@@ -22,6 +23,42 @@ describe('topics (#7243)', () => {
       ['inside', 'search'],
       ['more', 'search'],
       ['last', 'last'],
+    ]);
+  });
+
+  it('lists a topic block with its own headings in the outline, and what follows it apart (#9479)', () => {
+    const block = (id: string, type: string, parent = 'root', props = {}, words = id) =>
+      ({ id, type, parent, pos: id, props, text: words, deleted: false }) as unknown as BlockRecord;
+    const listed = outlineHeadings([
+      block('marked', 'heading', 'root', { level: 2, topic: true }),
+      block('under', 'heading', 'root', { level: 3 }),
+      block('billing', 'topic', 'root', {}, ' Billing '),
+      block('big', 'heading', 'billing', { level: 2 }),
+      block('box', 'card', 'billing'),
+      block('deep', 'heading', 'box', { level: 3 }),
+      block('words', 'paragraph', 'billing'),
+      block('small', 'heading', 'root', { level: 3 }),
+      block('old', 'topic', 'root', { archived: { at: 1, by: 'Ada' } }),
+      block('untitled', 'topic', 'root', {}, ' '),
+      block('last', 'heading'),
+    ]);
+    expect(listed.map(({ id, title, level, topic }) => [id, title, level, topic === true])).toEqual(
+      [
+        ['marked', 'marked', 2, true],
+        ['under', 'under', 3, false],
+        ['billing', 'Billing', 2, true],
+        ['big', 'big', 2, false],
+        ['deep', 'deep', 3, false],
+        ['small', 'small', 3, false],
+        ['last', 'last', 2, false],
+      ],
+    );
+    expect([...topicMembers(listed)]).toEqual([
+      ['marked', 'marked'],
+      ['under', 'marked'],
+      ['billing', 'billing'],
+      ['big', 'billing'],
+      ['deep', 'billing'],
     ]);
   });
 

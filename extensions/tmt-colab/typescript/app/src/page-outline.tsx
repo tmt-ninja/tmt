@@ -14,7 +14,7 @@ import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress, type OutlineSectionCount } from './section-view.js';
 import { centeredScrollTop, scrollEdgeFade } from './frame-geometry.js';
-import { topicMembers } from './topics.js';
+import { topicMembers, type TopicItem } from './topics.js';
 
 /** The agents at work in a section, or that changed it just now (#8818). */
 export interface OutlineAgent {
@@ -50,7 +50,13 @@ export function PageOutline({
 }: {
   /** `topic` marks a topic H2 (#7243): the strip groups it with its sub-headings, and its row
    * sits on the topic tint with the Topic chip. */
-  headings: readonly { id: string; title: string; level: number; topic?: boolean }[];
+  headings: readonly {
+    id: string;
+    title: string;
+    level: number;
+    topic?: boolean;
+    within?: string;
+  }[];
   /** `watch` reports each change of the page's layout until its return is called. With it, a jump
    * holds its heading where it landed until the person scrolls (#7419). */
   locate(id: string):
@@ -746,9 +752,7 @@ function QuestionChip({ count }: { count: number }) {
 }
 
 /** The strip's ticks in order, a topic's with its sub-headings' in one group (#7243). */
-function stripGroups<Heading extends { id: string; level: number; topic?: boolean }>(
-  headings: readonly Heading[],
-) {
+function stripGroups<Heading extends TopicItem>(headings: readonly Heading[]) {
   const members = topicMembers(headings);
   const groups: { topic?: string; items: { heading: Heading; index: number }[] }[] = [];
   headings.forEach((heading, index) => {

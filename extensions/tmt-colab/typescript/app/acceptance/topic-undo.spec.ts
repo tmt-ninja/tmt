@@ -78,9 +78,23 @@ for (const pageStore of [false, true])
         await page.goto(url);
         const start = [billing, first, gone, last, other];
         await stands(start);
+        const outline = page.getByRole('navigation', { name: 'Page outline' });
+        const bars = outline.locator('.page-outline-strip .page-outline-bar');
+        await expect(bars).toHaveCount(2);
         await menu(billing, 'Mark as topic');
         const topic = [billing, ...inside(first, gone, last), other];
         await stands(topic);
+        // The outline still lists it, now as a topic, and goes to it.
+        await expect(bars).toHaveCount(2);
+        await outline.locator('.page-outline-strip').hover();
+        const rows = outline.locator('.page-outline-list > li');
+        await expect(rows.locator('.page-outline-title')).toHaveText(['Billing', 'Other']);
+        await expect(rows.nth(0)).toHaveAttribute('data-topic', '');
+        await expect(rows.nth(1)).not.toHaveAttribute('data-topic');
+        await rows.nth(0).getByRole('button').click();
+        await expect(block(billing)).toBeInViewport();
+        await page.mouse.move(700, 700);
+        await expect(rows).toHaveCount(0);
         await select(gone, 'Gone');
         await page.keyboard.press('Delete');
         const without = [billing, ...inside(first, last), other];
