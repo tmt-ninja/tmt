@@ -58,11 +58,13 @@ type display struct {
 }
 type declaration struct {
 	display
-	Version uint8         `json:"version"`
-	Modules []extraModule `json:"modules"`
+	PageRoute bool          `json:"pageRoute,omitzero"`
+	Version   uint8         `json:"version"`
+	Modules   []extraModule `json:"modules"`
 }
 type module struct {
 	display
+	pageRoute     bool
 	Extension     string `json:"extension"`
 	Module        string `json:"module,omitzero"`
 	RootAppFamily string `json:"rootAppFamily,omitzero"`

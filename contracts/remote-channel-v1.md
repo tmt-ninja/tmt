@@ -196,10 +196,14 @@ description, never a catch-all; `/sdk/*`, `/x/`, `/read/`, `/pair` and `/r/` kee
 and the document reads no cookie or session. Its policy is the pairing page policy below plus only
 what the Colab route needs in the same document, `img-src 'self' data:`, `worker-src 'self'` and
 `frame-src 'self'`, with `object-src 'none'`; it is no wider than Colab's mounted document policy.
-GET and HEAD of `/p/<id>`, `/colab/p/<id>` and `/colab/pages/<id>` redirect directly to
+With no mounted extension or with a mount advertising `pageRoute: true`,
+GET and HEAD of `/p/<id>`, `/colab/p/<id>`, `/colab/pages/<id>` and `/colab/short/<id>` redirect directly to
 `/page/<id>`. Both `/colab` and `/colab/` lead to `/page/`. Other admitted `/colab/<segments>`
 paths keep their suffix under `/page/`. Each redirect answers 308 with an empty body and
 the original query bytes. Fragments stay in the browser. The door never reads a page catalog.
+While a mounted extension has no confirmed `pageRoute`, the door serves the shell
+at `/colab` and its admitted descendants. Short links redirect to `/colab/p/<id>`
+with the same query and fragment rules.
 The short form `/p/<id>` also accepts a single letter, hyphen and digit 1–9. A
 malformed `/p` path receives the generic HTML 404 page. App/`/p/<id>` queries: `key=value` split on `&`; unreserved keys except
 `tmt-session`; values: unreserved, `+`, `*` or `%HH` (hex). Bad pairs/escapes/escaped keys: 400.
@@ -2222,7 +2226,7 @@ no page, operation or sending access.
 
 On demand, Remote asks each enabled extension on its admitted owner-only mount socket:
 `GET /.tmt/remote/describe`, with `tmt-describe: 1` and
-`tmt-describe-features: modules, home`, the actual `tmt-mount`, the door's
+`tmt-describe-features: modules, home, page`, the actual `tmt-mount`, the door's
 `Host`, no body and `Connection: close`. Browser traffic cannot reach the `/.tmt` subtree
 or supply the callback marker. A callback has one second for connect/write/read and a
 16 KiB body cap; only HTTP 200 with `application/json` is admitted.
@@ -2240,6 +2244,8 @@ whole answer. Its fields are:
 - Optional `needsYou`: integer 0–9999, equal to the module's own in-app Needs-you
   number. Absent means unknown and shows no badge; explicit null is refused.
 - Optional `home`: up to eight `{id, title, path}` items, title 1–40 scalars.
+- Optional `pageRoute` is a boolean. Only send it when the door requests `page`.
+  True advertises the `/page` route. It grants no access and stays out of the shell response.
 - Optional `homePage`: one path, under the same path rules, to the page the module offers as Home
   (#6474). Remote resolves it under the module's own mount, so it never leaves that mount. An
   extension includes it only when the request's `tmt-describe-features` contain `home`, since an

@@ -1563,9 +1563,9 @@ async function loadShellAnswer(address) {
 	}
 }
 /** Public page addresses are independent of the paired extension mount. */
-var pageBase = "/page";
-var pageHome = "/page/";
-var pagePath = (selector) => pageHome + encodeURIComponent(selector);
+var pageBase = /^\/colab(?:\/|$)/.test(globalThis.location?.pathname ?? "") ? "/colab" : "/page";
+var pageHome = pageBase + "/";
+var pagePath = (selector) => pageHome + (pageBase === "/colab" ? "p/" : "") + encodeURIComponent(selector);
 /**
 * The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module
 * hosts it. A module the composed answer does not describe stays, dimmed, with the reason. Each
@@ -1583,7 +1583,7 @@ var RAIL = [
 		id: "design",
 		label: "Design",
 		icon: "palette",
-		path: "/page/design/"
+		path: pageHome + "design/"
 	},
 	{
 		id: "remote",
@@ -4719,7 +4719,7 @@ function appHref(routes, href, id) {
 	if (!mounted) return `${url.origin}${base}`;
 	if (base === "/page/" && mounted.module === "colab") {
 		const rest = mounted.rest.replace(/^(?:pages|short|p)\/([^/]+)$/, "$1");
-		return `${url.origin}${pageHome}${rest}${url.search}${url.hash}`;
+		return `${url.origin}${base}${rest}${url.search}${url.hash}`;
 	}
 	return `${url.origin}${base.replace(/\/?$/, "/")}${mounted.rest}${url.search}${url.hash}`;
 }
@@ -13364,7 +13364,7 @@ async function automaticPairingPage(link, lifetime) {
 		const offered = await resolveAutomaticLink(link, network);
 		code = offered.code;
 		const { descriptor, target } = offered;
-		if (target === "/page" || target.startsWith("/page/") || target === "/colab" || target.startsWith("/colab/") || target.startsWith("/p/") || target.startsWith("/read/")) openCommand = "tmt colab open";
+		if (target === pageBase || target.startsWith(pageHome) || target === "/colab" || target.startsWith("/colab/") || target.startsWith("/p/") || target.startsWith("/read/")) openCommand = "tmt colab open";
 		const record = await existingPairing(lifetime.signal);
 		enrollmentAllowed = record === void 0;
 		lifetime.signal.throwIfAborted();

@@ -173,7 +173,7 @@ func TestPrivateCallbacksAndShellMarkers(t *testing.T) {
 	}
 	seen := f.seen()
 	assertClean(t, seen)
-	if seen.RequestURI != "/.tmt/remote/describe" || seen.Header.Get("Tmt-Describe") != "1" || seen.Header.Get("Tmt-Describe-Features") != "modules, home" || seen.Header.Get("Tmt-Device-Context") != "" {
+	if seen.RequestURI != "/.tmt/remote/describe" || seen.Header.Get("Tmt-Describe") != "1" || seen.Header.Get("Tmt-Describe-Features") != "modules, home, page" || seen.Header.Get("Tmt-Device-Context") != "" {
 		t.Fatal(seen)
 	}
 	for _, code := range []int{200, 204, 299} {

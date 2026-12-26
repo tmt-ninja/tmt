@@ -219,6 +219,56 @@ func TestDescriptionRejectsEveryUntrustedPathAndField(t *testing.T) {
 		}
 	}
 }
+func TestPageRouteFollowsMountedDescription(t *testing.T) {
+	d, site := fixture(t)
+	var advertised atomic.Bool
+	f := &source{id: identity(t), read: func(context.Context, string) ([]byte, error) {
+		if advertised.Load() {
+			return []byte(strings.TrimSuffix(goodDescription, "}") + `,"pageRoute":true}`), nil
+		}
+		return []byte(goodDescription), nil
+	}}
+	site.shell.stop()
+	site.shell = newShell(d.Origin, site.Mounts.Base(), f)
+	start(t, d, site)
+	for _, current := range []bool{false, true, false} {
+		advertised.Store(current)
+		id := identity(t)
+		f.mu.Lock()
+		f.id = id
+		f.mu.Unlock()
+		for _, method := range []string{"GET", "HEAD"} {
+			for _, path := range []string{"/colab", "/colab/", "/colab/p/W-7", "/colab/pages/abcd", "/colab/short/abcd", "/p/abcd"} {
+				want := "/page/"
+				switch {
+				case strings.HasSuffix(path, "W-7"):
+					want += "W-7"
+				case strings.HasSuffix(path, "abcd"):
+					want += "abcd"
+				}
+				if !current {
+					if path != "/p/abcd" {
+						h, b := split(t, exchange(t, d, request(d, method, path+"?tabs=%2f%2F", "", ""), 200))
+						if strings.Contains(h, "location:") || method == "GET" && b != shellPage || method == "HEAD" && b != "" {
+							t.Fatalf("%s %s: %s", method, path, h)
+						}
+						continue
+					}
+					want = "/colab/p/abcd"
+				}
+				h, b := split(t, exchange(t, d, request(d, method, path+"?tabs=%2f%2F", "", ""), 308))
+				if b != "" || !strings.Contains(h, "location: "+want+"?tabs=%2f%2F\r\n") {
+					t.Fatalf("advertised=%v %s %s: %s", current, method, path, h)
+				}
+			}
+		}
+		raw, err := json.Marshal(site.shell.snapshot(t.Context()))
+		if err != nil || strings.Contains(string(raw), "pageRoute") {
+			t.Fatalf("description-only field in shell %s %v", raw, err)
+		}
+	}
+}
+
 func TestDeclaredRootResolvesThroughTheSameShellCache(t *testing.T) {
 	d, s, a := ownerSite(t, "")
 	f := &source{id: identity(t), read: func(context.Context, string) ([]byte, error) { return extended(design), nil }}

@@ -975,6 +975,7 @@ function createIcon(name, doc = document) {
 	}
 	return svg;
 }
+/^\/colab(?:\/|$)/.test(globalThis.location?.pathname ?? "");
 //#endregion
 //#region src/remote-menu.ts
 function remoteMenu(actions, shell = void 0) {
