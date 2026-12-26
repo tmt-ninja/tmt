@@ -1233,6 +1233,92 @@ describe('live release cut lifecycle', () => {
     expect(f.command(['tag', '--list', 'tmt-remote-v*'])).toBe('');
     expect(f.command(['tag', '--list', 'tmt-page-v*'])).toBe('');
   });
+  it.each([
+    'unpublished registration',
+    'unknown registration',
+    'missing draft commit',
+    'published registration',
+  ])('isolates the first Pages cut with %s', async (scenario) => {
+    const f = fixture(true, true, true);
+    const actual = await vi.importActual<typeof import('../../scripts/cargo-workspace.mjs')>(
+      '../../scripts/cargo-workspace.mjs'
+    );
+    vi.mocked(readCargoWorkspace).mockReturnValue(actual.readCargoWorkspace(f.root));
+    const missing = '0'.repeat(40);
+    const registry = JSON.parse(f.command(['show', 'HEAD:.github/components.json']));
+    const page = registry.components['tmt-page'];
+    delete page.bootstrapSha;
+    delete page.initialVersion;
+    page.predecessor = 'colab';
+    page.requiresCliSha = scenario === 'unknown registration' ? missing : f.cut;
+    const legacy = 'tmt-colab-v0.1.0-alpha.809';
+    const next = 'tmt-page-v0.1.0-alpha.810';
+    f.command(['tag', legacy, f.previous]);
+    f.releases.push({ id: 3, tag_name: legacy, draft: false, target_commitish: f.previous });
+    // Page declarations use tag --contains. A tagless draft also exercises the
+    // planner's merge-base path for an object absent from a clean checkout.
+    if (scenario === 'missing draft commit')
+      f.releases.push({ id: 4, tag_name: next, draft: true, target_commitish: missing });
+    const published = scenario === 'published registration';
+    if (published) {
+      const tag = 'v5.0.0-alpha.49';
+      f.command(['tag', tag, f.cut]);
+      f.releases.push({ id: 4, tag_name: tag, draft: false, target_commitish: f.cut });
+    }
+    writeFileSync(join(f.root, '.github/components.json'), JSON.stringify(registry));
+    const cut = f.commit('feat: register the page successor');
+    f.command(['update-ref', 'refs/remotes/origin/main', cut]);
+    vi.mocked(f.client.main).mockReturnValue(cut);
+    f.state.cut = cut;
+    const result = await runReleaseCuts({ ...f, live: true });
+    expect(cutExitCode(result)).toBe(0);
+    const expected = [
+      ['cli', published ? 'v5.0.0-alpha.50' : 'v5.0.0-alpha.49'],
+      ['ops', 'tmt-ops-v0.1.0-alpha.15'],
+      ['remote', 'tmt-remote-v0.1.0-alpha.1'],
+      ['digest', 'tmt-digest-v0.1.0-alpha.1'],
+      ['driver-herdr', 'tmt-driver-herdr-v0.1.0-alpha.1'],
+    ];
+    if (published) expected.push(['page', next]);
+    for (const [product, tag] of expected) {
+      expect(result.actions).toContainEqual({ product, status: 'created', tag, cut });
+      expect(f.client.dispatch).toHaveBeenCalledWith(product, tag);
+      expect(f.releases).toContainEqual(
+        expect.objectContaining({ tag_name: tag, target_commitish: cut, draft: true })
+      );
+    }
+    expect(f.client.draft).toHaveBeenCalledTimes(expected.length);
+    expect(f.client.dispatch).toHaveBeenCalledTimes(expected.length);
+    if (published) {
+      expect(result.components.find((row) => row.product === 'page')).toMatchObject({
+        previousTag: legacy,
+        tag: next,
+        declaration: { cli: { sha: f.cut } },
+      });
+      return;
+    }
+    expect(result.actions).toContainEqual({
+      product: 'page',
+      status: 'blocked',
+      reason: expect.stringContaining(
+        scenario === 'unpublished registration' ? 'minimum-cli-unpublished' : missing
+      ),
+    });
+    expect(f.client.draft).not.toHaveBeenCalledWith(expect.objectContaining({ product: 'page' }));
+    expect(f.client.dispatch).not.toHaveBeenCalledWith('page', expect.anything());
+    if (scenario === 'unknown registration')
+      expect(f.git).toHaveBeenCalledWith(['tag', '--contains', missing, '--list', 'v*']);
+    if (scenario === 'missing draft commit') {
+      const index = f.git.mock.calls.findIndex(
+        ([args]) => args[0] === 'merge-base' && args[2] === missing
+      );
+      expect(f.git.mock.results[index]).toMatchObject({
+        type: 'throw',
+        value: { cause: { status: 128 } },
+      });
+    }
+  });
+
   it('holds a first product cut until a published CLI contains its registration and declaration support', async () => {
     const f = fixture(true);
     const registry = JSON.parse(f.command(['show', 'HEAD:.github/components.json']));
