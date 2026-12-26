@@ -182,10 +182,13 @@ export function PageFloatingActions({
 }) {
   const { panel, enabled, selectQueued } = tools;
   const all = pageToolItems(tools);
-  const items = column ? all.filter((item) => item.id === 'chat') : all;
+  // A temporary exit stays within reach while selecting, including on touch screens.
+  const items = column
+    ? all.filter(({ id }) => id === 'chat' || (id === 'select' && (enabled || selectQueued)))
+    : all;
   const last = useContext(LastPageTools);
   useLayoutEffect(() => {
-    last.current = { items: items.map((item) => item.id), outline };
+    last.current = { items: column ? ['chat'] : items.map((item) => item.id), outline };
   });
   return (
     <BrowserSideRail

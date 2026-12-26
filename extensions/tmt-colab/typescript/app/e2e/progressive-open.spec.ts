@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openPanel } from '../test/comments-region.js';
-import { commentsStatus, pageAction } from '../test/page-actions.js';
+import { commentsStatus, pageAction, selectionAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
 import { sheetMarkers } from './sheet-markers.js';
 
@@ -66,16 +66,19 @@ for (const width of [1440, 390])
     ).toHaveCount(0);
     await expect(sheetMarkers(page)).toHaveCount(0);
     await capture(page, 'pending', width);
-    // The rail accepts a request before verification and holds the control's place.
-    const select = page.getByRole('button', { name: 'Selection mode' });
+    // Selection is available in More before verification and keeps its place as data arrives.
+    const select = await selectionAction(page);
     await expect(select).toBeEnabled();
-    await expect(select).toHaveAttribute('aria-pressed', 'false');
+    await expect(select).toHaveAttribute('aria-checked', 'false');
+    await page.keyboard.press('Escape');
     const pending = await placed(page);
     await run(page, 'verifyDiscussion');
     await expect(commentsStatus(page)).toHaveAccessibleName('Comments (1)');
     await expect(sheetMarkers(page)).toHaveCount(1);
     await expect(needsYou).toHaveCount(1);
+    await expect(await selectionAction(page)).toBeEnabled();
     await expect(select).not.toHaveAttribute('aria-busy', 'true');
+    await page.keyboard.press('Escape');
     // Nothing the person aims at moves when verification arrives.
     const verified = await placed(page);
     expect(verified.length).toBeGreaterThanOrEqual(5);

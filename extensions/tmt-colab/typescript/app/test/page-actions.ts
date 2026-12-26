@@ -19,9 +19,15 @@ export async function toolAction(host: Page | Locator, name: RegExp) {
 export function commentsAction(host: Page | Locator) {
   return toolAction(host, /^Comments\b/);
 }
+export async function selectionAction(page: Page) {
+  await moreAction(page).click();
+  return page.getByRole('menuitemcheckbox', { name: 'Selection mode', exact: true });
+}
 export function chatAction(host: Page | Locator) {
   const opener = host.locator('.tmt-side-rail:visible').getByRole('button', { name: CHAT_NAME });
-  return opener.or(host.locator('.tmt-side-panel:not([hidden]) .page-chat-back:visible')).first();
+  return opener
+    .or(host.locator('.tmt-side-panel:not([hidden]) .page-chat-back button:visible'))
+    .first();
 }
 /** The side panel and the page's column stand still: a place read before that is one on the way. */
 export async function sidePanelAtRest(page: Page) {

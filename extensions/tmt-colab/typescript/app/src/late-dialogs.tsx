@@ -104,6 +104,11 @@ export const ManagePage = late(
   (props) => props.open,
   (props) => props.close(),
 );
+export const AddSubpageDialog = late(
+  (dialogs) => dialogs.AddSubpageDialog,
+  () => true,
+  (props) => props.onClose(),
+);
 export const TemplateDialogs = late(
   (dialogs) => dialogs.TemplateDialogs,
   (props) => props.kind !== null,

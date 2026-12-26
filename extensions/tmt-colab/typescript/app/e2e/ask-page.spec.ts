@@ -7,7 +7,7 @@ import {
   openCard,
   openPanel,
 } from '../test/comments-region.js';
-import { pageAction, chatAction } from '../test/page-actions.js';
+import { pageAction, chatAction, moreAction, selectionAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
 import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
@@ -492,9 +492,7 @@ for (const theme of ['light', 'dark'] as const)
     if (captureForReview)
       await page.screenshot({ path: capturePath(`selection-annotation-390-${theme}.png`) });
     await input.press('c');
-    await expect(
-      page.locator('.tmt-side-rail').getByRole('button', { name: 'Selection mode', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.tmt-side-rail [data-id="select"]')).toHaveCount(0);
     await expect(input).toHaveText('c', { useInnerText: true });
     await page.evaluate(() => {
       document.addEventListener(
@@ -520,9 +518,7 @@ for (const theme of ['light', 'dark'] as const)
       await page.evaluate(() => (window as unknown as { composingKey: unknown }).composingKey),
     ).toEqual({ trusted: true, composing: true });
     await expect(input).toBeFocused();
-    await expect(
-      page.locator('.tmt-side-rail').getByRole('button', { name: 'Selection mode', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.tmt-side-rail [data-id="select"]')).toHaveCount(0);
     await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(1);
     expect((await run(page, 'proof')).sends).toEqual([]);
     await client.detach();
@@ -653,22 +649,27 @@ for (const width of [1440, 390])
       const mode = page
         .locator('.tmt-side-rail')
         .getByRole('button', { name: 'Selection mode', exact: true });
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
-      await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c');
+      const entry = await selectionAction(page);
+      await expect(entry).toHaveAttribute('aria-checked', 'false');
+      await page.keyboard.press('Escape');
+      await expect(mode).toHaveCount(0);
       if (captureForReview)
         await page.screenshot({ path: capturePath(`1923-off-${width}-${theme}.png`) });
-      await mode.focus();
+      await moreAction(page).focus();
       for (const key of ['Shift+c', 'Alt+c', 'Control+c', 'Meta+c']) await page.keyboard.press(key);
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      await expect(mode).toHaveCount(0);
       await page.keyboard.down('c');
       await page.keyboard.down('c');
       await page.keyboard.up('c');
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByText(text.selectionModeHint, { exact: true })).toBeVisible();
       await expect(openPanel(page)).toHaveCount(0);
-      // C above is a keyboard guard case. Capture the ordinary pointer activation separately.
-      await expect(mode).toBeFocused();
-      expect(await mode.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+      await expect(moreAction(page)).toBeFocused();
+      await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c Escape');
+      const callout = page.locator('.tmt-side-rail-callout');
+      await expect(callout).toBeInViewport({ ratio: 1 });
+      const moreBox = (await moreAction(page).boundingBox())!;
+      expect((await callout.boundingBox())!.y).toBeGreaterThanOrEqual(moreBox.y + moreBox.height);
       // Use the hint after the button as a test-only starting point for native Shift+Tab navigation.
       const hint = page.getByText(text.selectionModeHint, { exact: true });
       await hint.evaluate((node: HTMLElement) => {
@@ -682,13 +683,13 @@ for (const width of [1440, 390])
       // Release this test's forced keyboard focus before exercising the body shortcut.
       await mode.evaluate((node) => node.blur());
       await page.keyboard.press('c');
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      await expect(mode).toHaveCount(0);
       await page.keyboard.press('c');
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       expect(await mode.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('none');
       await mode.click();
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
-      await mode.click();
+      await expect(mode).toHaveCount(0);
+      await (await selectionAction(page)).click();
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       expect(await mode.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('none');
       await expect(mode.locator('..').locator('.tmt-ui-icon-action-tooltip')).toBeHidden();
@@ -808,11 +809,7 @@ test('reselecting text keeps the drag active until release, with and without sel
       const frame = page.frameLocator('#ask-page-fixture iframe');
       const first = frame.locator('#first');
       const second = frame.locator('#second');
-      if (selectionMode)
-        await page
-          .locator('.tmt-side-rail')
-          .getByRole('button', { name: 'Selection mode', exact: true })
-          .click();
+      if (selectionMode) await (await selectionAction(page)).click();
       await first.evaluate((node) => {
         const range = node.ownerDocument.createRange();
         range.selectNodeContents(node);
@@ -871,7 +868,7 @@ test('selection mode stays as it was after a drag or a completed selection opens
       });
       const target = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
       await expect(target).toBeVisible();
-      if (gesture === 'drag') await mode.click();
+      if (gesture === 'drag') await (await selectionAction(page)).click();
       const box = (await target.boundingBox())!;
       await page.mouse.move(box.x + 1, box.y + box.height / 2);
       await page.mouse.down();
@@ -884,12 +881,15 @@ test('selection mode stays as it was after a drag or a completed selection opens
       await expect(input).toBeFocused();
       // Opening a comment leaves the mode as it was (#6725): annotating block after block needs no
       // toggle each time.
-      const pressed = gesture === 'drag' ? 'true' : 'false';
-      await expect(mode).toHaveAttribute('aria-pressed', pressed);
+      const pressed = () =>
+        gesture === 'drag'
+          ? expect(mode).toHaveAttribute('aria-pressed', 'true')
+          : expect(mode).toHaveCount(0);
+      await pressed();
       await expect(page.getByText(text.selectionModeHint, { exact: true })).toHaveCount(0);
       await input.press('Escape');
       await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
-      await expect(mode).toHaveAttribute('aria-pressed', pressed);
+      await pressed();
       if (gesture === 'drag') {
         // The mode still annotates the next click, and that window stays. Escape then steps back one
         // layer at a time: the window, the Comments it opened, then the mode.
@@ -904,7 +904,7 @@ test('selection mode stays as it was after a drag or a completed selection opens
         await expect(commentsRegion(page)).toHaveCount(0);
         await expect(mode).toHaveAttribute('aria-pressed', 'true');
         await page.keyboard.press('Escape');
-        await expect(mode).toHaveAttribute('aria-pressed', 'false');
+        await expect(mode).toHaveCount(0);
       }
       await target.click();
       await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
@@ -1571,18 +1571,19 @@ for (const width of [1280, 1440, 1920, 2560])
     );
     // The title wraps (two lines here, three with Linux's wider fonts), so its end is reached.
     expect(Math.round(lines)).toBeGreaterThanOrEqual(2);
-    // The title shares the column's measure to the right of the strip (#6959).
+    // The title and its actions share the text column, with the strip in the right rail.
     const box = (await title.boundingBox())!;
     const column = (await page.locator('.structured-page-stage').boundingBox())!;
-    expect(box.x + box.width).toBe(column.x + column.width);
+    const actions = (await page.locator('.page-title-row > .page-header-actions').boundingBox())!;
+    expect(box.x).toBe(column.x + 56);
+    expect(box.x + box.width).toBeLessThanOrEqual(actions.x - 16);
+    expect(actions.x + actions.width).toBe(column.x + column.width);
     const stripBox = (await strip.boundingBox())!;
-    const pill = (await page.locator('.tmt-ui-shell-open:visible').boundingBox())!;
-    expect(stripBox.x).toBeCloseTo(pill.x, 0);
-    // The column's content (past the 56px block inset, short of the 28px Comment lane) is centred
-    // between the screen's left edge and the side rail (Ben, #7194): its two gutters are equal.
     const rail = (await page.locator('.tmt-side-rail').boundingBox())!;
-    expect(column.x + 56).toBe(rail.x - (column.x + column.width - 28));
-    expect(column.x - (stripBox.x + stripBox.width)).toBeGreaterThanOrEqual(16);
+    expect(stripBox.x + stripBox.width / 2).toBeCloseTo(rail.x + rail.width / 2, 0);
+    // The reading column includes the block handles and a 40px gutter for comments.
+    expect(column.x).toBe(width - 70 - 40 - (column.x + column.width));
+    expect(stripBox.x - (column.x + column.width)).toBeGreaterThanOrEqual(40);
   });
 
 for (const width of [390, 900])
@@ -3317,11 +3318,10 @@ test('selection uses admitted comment authority without Ask; a read-only page ha
 }) => {
   await page.goto(fixturePage);
   await run(page, 'mount', { commentOnly: true });
-  const mode = page
-    .locator('.tmt-side-rail')
-    .getByRole('button', { name: 'Selection mode', exact: true });
-  await expect(mode).toHaveAttribute('aria-pressed', 'false');
-  await mode.click();
+  const mode = page.locator('.tmt-side-rail [data-id="select"]');
+  const entry = await selectionAction(page);
+  await expect(entry).toHaveAttribute('aria-checked', 'false');
+  await entry.click();
   await page.frameLocator('#ask-page-fixture iframe').locator('#selected').click();
   const input = page
     .getByRole('dialog', { name: 'Annotate selection' })
@@ -3337,6 +3337,8 @@ test('selection uses admitted comment authority without Ask; a read-only page ha
   });
   const readonly = page.frameLocator('#ask-page-fixture iframe').locator('#other-page');
   await expect(readonly).toHaveText('Another fixture page');
+  await expect(await selectionAction(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(mode).toHaveCount(0);
   await readonly.click();
   await page.keyboard.press('c');
@@ -3395,10 +3397,7 @@ for (const width of [1440, 390])
       await input.fill('Keep this discussion draft');
       await commentsClose(page, 'discussion').click();
       await expect(openPanel(page)).toHaveCount(0);
-      const mode = page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: 'Selection mode', exact: true });
-      await mode.click();
+      await (await selectionAction(page)).click();
       const again = await passage();
       await page.mouse.click(again.x, again.y);
       await expect(input).toHaveText('Keep this discussion draft');
@@ -3537,7 +3536,7 @@ for (const [width, height, theme] of [
     const mode = page
       .locator('.tmt-side-rail')
       .getByRole('button', { name: 'Selection mode', exact: true, includeHidden: true });
-    await mode.click();
+    await (await selectionAction(page)).click();
     await expect(mode).toHaveAccessibleName(text.selectionMode);
     await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c Escape');
     await sheetMarkers(page).click();
@@ -3585,8 +3584,9 @@ for (const [width, height, theme] of [
     await expect(window).toHaveCount(0);
     await expect(mode).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
-    await expect(mode).toHaveAttribute('aria-pressed', 'false');
-    await expect(mode).toHaveAccessibleName(text.selectionMode);
+    await expect(mode).toHaveCount(0);
+    await expect(await selectionAction(page)).toHaveAccessibleName(text.selectionMode);
+    await page.keyboard.press('Escape');
     await sheetMarkers(page).click();
     await expect(input).toHaveText('Draft retained @');
     expect((await run(page, 'proof')).sends).toEqual([]);
@@ -3594,8 +3594,8 @@ for (const [width, height, theme] of [
     await expect(page.getByRole('option')).toHaveCount(0);
     await commentsClose(page, 'discussion').click();
     await expect(window).toHaveCount(0);
-    await mode.click();
-    await mode.evaluate((node) => node.blur());
+    await (await selectionAction(page)).click();
+    await moreAction(page).evaluate((node) => node.blur());
     for (const key of ['Shift+Escape', 'Alt+Escape', 'Control+Escape', 'Meta+Escape'])
       await page.keyboard.press(key);
     await page.evaluate(() =>
@@ -3605,7 +3605,7 @@ for (const [width, height, theme] of [
     await page.keyboard.down('Escape');
     await page.keyboard.down('Escape');
     await page.keyboard.up('Escape');
-    await expect(mode).toHaveAttribute('aria-pressed', 'false');
+    await expect(mode).toHaveCount(0);
     await scale?.detach();
   });
 }
@@ -3883,7 +3883,7 @@ test('on a phone the annotation window leaves its quote in view (#6731)', async 
   );
   const target = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
   await expect(target).toBeVisible();
-  await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
+  await (await selectionAction(page)).click();
   await target.click();
   const popover = page.getByRole('dialog', { name: 'Annotate selection' });
   await expect(popover.getByRole('combobox', { name: 'Message' })).toBeFocused();

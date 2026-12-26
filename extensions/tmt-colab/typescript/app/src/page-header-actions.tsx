@@ -1,9 +1,10 @@
 import { RemoteMoreMenu, useRemoteHeaderSource } from './remote-header.js';
 import { Ellipsis, MessagesSquare, Library, ListChecks, MousePointer2 } from 'lucide-react';
 import { useDocumentStrip } from './document-tabs.js';
+import { createPortal } from 'react-dom';
 import { useContext, useState, useSyncExternalStore } from 'react';
 import { PageMenu as BrowserMenu } from './page-menu.js';
-import type { BrowserMenuItem } from '@tmt/browser-ui/react';
+import { BrowserIconAction, type BrowserMenuItem } from '@tmt/browser-ui/react';
 import {
   Share2,
   Folder,
@@ -121,16 +122,17 @@ export function ChatHeading({
                     : 'Unassigned'}
         </span>
       </div>
-      <button
-        type="button"
-        className="page-chat-back"
-        aria-label={text.discussionClose}
-        onClick={(event) => {
-          if (event.isTrusted) close();
-        }}
-      >
-        <X aria-hidden="true" />
-      </button>
+      <span className="page-chat-back">
+        <BrowserIconAction
+          type="button"
+          variant="text"
+          label={text.discussionClose}
+          icon={<X aria-hidden="true" />}
+          onActivate={(event) => {
+            if (event.isTrusted) close();
+          }}
+        />
+      </span>
     </header>
   );
 }
@@ -147,6 +149,7 @@ interface PageTools {
   select?(): void;
 }
 export function PageHeaderActions({
+  menuSlot,
   attention,
   tools,
   files,
@@ -173,6 +176,7 @@ export function PageHeaderActions({
   template,
   onSelect,
 }: {
+  menuSlot?: HTMLElement | null;
   attention?: PageAttention;
   tools?: PageTools;
   files: number;
@@ -493,22 +497,8 @@ export function PageHeaderActions({
       else setThemeChoice(key as ThemeChoice);
     },
   };
-  return (
-    <nav className="page-header-actions" aria-label={text.pageHeaderActions}>
-      {tools && <TabPin />}
-      {tools && !elsewhere && canManage && (
-        <button
-          type="button"
-          className="page-share"
-          onClick={(event) => {
-            if (event.isTrusted) onSelect('manage');
-          }}
-          aria-label="Share"
-        >
-          <Share2 aria-hidden="true" />
-          <span>Share</span>
-        </button>
-      )}
+  const menu = (
+    <>
       {remoteAvailable ? (
         <RemoteMoreMenu remoteAfter={tools ? 'resources' : 'share'} {...more} />
       ) : (
@@ -538,6 +528,32 @@ export function PageHeaderActions({
       )}
       {attention && (
         <NeedsYouMenu {...attention} open={attentionOpen} onOpenChange={setAttentionOpen} />
+      )}
+    </>
+  );
+  return (
+    <nav className="page-header-actions" aria-label={text.pageHeaderActions}>
+      {tools && <TabPin />}
+      {tools && !elsewhere && canManage && (
+        <button
+          type="button"
+          className="page-share"
+          onClick={(event) => {
+            if (event.isTrusted) onSelect('manage');
+          }}
+          aria-label="Share"
+        >
+          <Share2 aria-hidden="true" />
+          <span>Share</span>
+        </button>
+      )}
+      {menuSlot ? (
+        <>
+          <span className="page-more-reserve" aria-hidden />
+          {createPortal(menu, menuSlot)}
+        </>
+      ) : (
+        menu
       )}
     </nav>
   );
