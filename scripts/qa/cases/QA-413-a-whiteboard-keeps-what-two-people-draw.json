@@ -10,13 +10,17 @@
     "Kill the serve. Each draws a box. Start the serve again.",
     "Cut the connection of one of them. They draw a box, delete it and take that back. Connect again.",
     "One puts a picture on the board, and the serve is killed and started once more.",
-    "Archive the page, and draw."
+    "Archive the page, and draw.",
+    "Write a comment and draw on its board. Press \"Add to comment\" with the comment open, from the list and with the panel closed.",
+    "Let somebody else resolve that comment, and reopen it."
   ],
   "expect": [
     "Both boards show the same things, one over the other alike. A new tab shows them too.",
     "While something is not stored, the board says so, and it stops once it is.",
     "The other person sees the picture, also after the serve came back.",
-    "On the archived page the board stays as it was and says why it takes nothing."
+    "On the archived page the board stays as it was and says why it takes nothing.",
+    "The comment stays open while a person draws, and each \"Add to comment\" shows the picture in its message box.",
+    "The board of the resolved comment says why it takes nothing, and can be drawn on again once it is reopened."
   ],
   "symptom": [
     "A drawing is gone after a reload or a break, or two people see different boards."

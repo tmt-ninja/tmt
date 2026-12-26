@@ -40,6 +40,8 @@ with the drawing component, loads when somebody opens a board. Do not import
 - "Give" opens the conversation and puts a picture and the items into its message
   box. It never sends. A press on the board does not count as one outside the
   comment (`use-annotations.ts`), or its first stroke would put the comment away.
+- The page says when a board takes no drawing (`shut` in `board/index.tsx`), and
+  when that is over. The serve decides: it takes back what still came.
 - The keys work only while the board has the focus. Escape ends one thing at a
   time: list, text or selection, then the board.
 

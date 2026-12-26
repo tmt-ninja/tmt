@@ -5377,6 +5377,8 @@ function OpenPage({
       )}
       <Boards
         page={snapshot.id}
+        archived={archived}
+        threads={view.threads}
         show={(thread) =>
           thread ? openReferenced.current(thread, { revealInPage: false }) : openChat()
         }

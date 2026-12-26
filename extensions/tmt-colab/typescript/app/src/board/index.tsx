@@ -2,6 +2,7 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { onPage, type Show, useOpenBoard } from './boards.js';
 import { DrawOn } from './draw-on.js';
+import type { ThreadView } from '../thread-records.js';
 
 const BoardDock = lazy(async () => {
   // A build gives the component its fonts (`board-assets.ts`). The dev server does not, and without
@@ -13,12 +14,33 @@ const BoardDock = lazy(async () => {
   return { default: (await import('./dock.js')).BoardDock };
 });
 
-export function Boards({ page, show }: { page: string; show: Show }) {
+export function Boards({
+  page,
+  show,
+  archived,
+  threads,
+}: {
+  page: string;
+  show: Show;
+  archived: boolean | undefined;
+  threads: readonly ThreadView[] | undefined;
+}) {
   const open = useOpenBoard();
   const latest = useRef(show);
   latest.current = show;
   // Another page has other conversations, so its board does not stay open over this one.
   useEffect(() => onPage(page, (thread) => latest.current(thread)), [page]);
+  const thread = threads?.find(
+    ({ ref }) => open?.conversation.key === `thread:${ref.writer}:${ref.id}`,
+  );
+  // As the serve says it when it refuses a change. It also decides while this page does not know yet.
+  const shut = archived
+    ? 'COLAB_PAGE_ARCHIVED'
+    : thread?.deleted
+      ? 'COLAB_THREAD_GONE'
+      : thread?.resolved
+        ? 'COLAB_THREAD_RESOLVED'
+        : undefined;
   return (
     <>
       <DrawOn />
@@ -30,7 +52,7 @@ export function Boards({ page, show }: { page: string; show: Show }) {
             </p>
           }
         >
-          <BoardDock />
+          <BoardDock shut={shut} />
         </Suspense>
       )}
     </>

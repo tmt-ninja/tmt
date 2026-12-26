@@ -42,7 +42,8 @@ interface Loaded {
   readonly view: BoardView | undefined;
 }
 
-export function BoardDock() {
+/** `shut`: why the page takes no drawing now, as one of `WHY`. */
+export function BoardDock({ shut }: { shut: string | undefined }) {
   const open = useOpenBoard();
   const dark = useSyncExternalStore(subscribeTheme, getTheme) === 'dark';
   const [hand, setHand] = useState(false);
@@ -50,7 +51,9 @@ export function BoardDock() {
   const [loaded, setLoaded] = useState<Loaded>();
   /** The connection is away: the board is not here yet, or what was drawn is not stored yet. */
   const [slow, setSlow] = useState(false);
-  const [closed, setClosed] = useState(false);
+  /** The serve can know it before the page does. */
+  const [refused, setRefused] = useState<string>();
+  const closed = !!(shut ?? refused);
   const handle = useRef<BoardHandle>(undefined);
   /** The board as this tab and the serve agreed on it last. */
   const shown = useRef<Items>(new Map());
@@ -72,7 +75,7 @@ export function BoardDock() {
     setAsking(false);
     setNotice(undefined);
     setLoaded(undefined);
-    setClosed(false);
+    setRefused(undefined);
     setSlow(false);
     if (!key) return;
     let current = true;
@@ -97,7 +100,7 @@ export function BoardDock() {
           WHY[code] ??
             (code === 'COLAB_STALE_BASE' ? LOST : (message ?? 'The board could not take that.')),
         );
-        if (code in WHY) setClosed(true);
+        if (code in WHY) setRefused(code);
       },
       waiting: wait,
     };
@@ -128,6 +131,12 @@ export function BoardDock() {
       if (session) closeSession(session);
     };
   }, [key]);
+  // Once the page knows it, the page also says when it is over: the comment was reopened.
+  useEffect(() => {
+    if (shut) setNotice(WHY[shut]);
+    else setNotice((now) => (now && Object.values(WHY).includes(now) ? undefined : now));
+    setRefused(undefined);
+  }, [shut, key]);
   const show = (board: BoardHandle, drawn: FromAgent) => {
     const by = drawn.by ?? 'An agent';
     const added = 'board' in drawn ? drawn.board.items : (drawn.edit.put ?? []);

@@ -257,7 +257,8 @@ export function BoardCanvas({
   /** Gives the board what is drawn. It waits for the pictures, unless it is the last chance. */
   const handOver = (api: ExcalidrawImperativeAPI, again = false, last = false) => {
     const elements = latest.current;
-    if (!elements || readonly) return;
+    // A stroke that was in hand when the board closed goes out, too: the serve then takes it back.
+    if (!elements) return;
     const now = elements.reduce((sum, one) => (sum * 31 + one.versionNonce) % 1e9, elements.length);
     if (now === handed.current && !again) return;
     const missing = elements.flatMap((one) =>
