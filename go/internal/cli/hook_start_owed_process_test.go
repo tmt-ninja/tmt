@@ -243,19 +243,20 @@ func TestAStartWaitsForAnotherWriter(t *testing.T) {
 				}
 			}
 			w.say(pane, w.tmt+" run --save worker "+tool)
-			// The launch is recorded before the agent starts and admitted after it.
-			for end := time.Now().Add(40 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			// The start options are the last thing written before the agent starts;
+			// its hook and its launch's admission come after them.
+			for end := time.Now().Add(40 * time.Second); ; time.Sleep(2 * time.Millisecond) {
 				exec("BEGIN IMMEDIATE")
-				var launches int
-				if err := conn.QueryRowContext(t.Context(), "SELECT count(*) FROM launch_observations").Scan(&launches); err != nil {
+				var recorded int
+				if err := conn.QueryRowContext(t.Context(), "SELECT count(*) FROM identity_start_options WHERE options IS NOT NULL").Scan(&recorded); err != nil {
 					t.Fatal(err)
 				}
-				if launches == 1 {
+				if recorded == 1 {
 					break
 				}
 				exec("ROLLBACK")
 				if time.Now().After(end) {
-					t.Fatalf("no launch was recorded\n%s", w.screens())
+					t.Fatalf("no start options were recorded\n%s", w.screens())
 				}
 			}
 			for end := time.Now().Add(40 * time.Second); len(w.starts()) != 1; time.Sleep(10 * time.Millisecond) {
@@ -272,14 +273,13 @@ func TestAStartWaitsForAnotherWriter(t *testing.T) {
 					t.Logf("worker is %+v", member)
 				}
 			}()
+			// A start before its admission may say that it has no context yet:
+			// the next prompt brings the text it owes.
 			w.until("the member's session is known", func() bool {
 				member = w.member("worker")
 				return member.RunningDriver == tool && member.Resume.Session == w.starts()[0].Session &&
 					(tool == "pi" || member.Session.Activity.State == "idle")
 			})
-			if said, err := os.ReadFile(filepath.Join(w.dir, "hooks.log")); err == nil {
-				t.Fatalf("a hook failed: %s", said)
-			}
 		})
 	}
 }

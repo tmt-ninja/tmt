@@ -674,7 +674,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   Hook storage opens wait at most 500 ms. Verified managed Claude SessionStart,
   Pi start and embedded Codex lifecycle writes, before or after launch admission, can use the
   remaining worker budget less 100 ms for commit and context completion. A start that waited
-  through its own launch admission is learned on that admitted binding. Budget exhaustion
+  through its own launch admission is learned on that admitted binding, and an admission takes
+  its time only once it holds the writer, so a start staged before it is never later. Budget exhaustion
   keeps the unavailable-context behavior.
 - With its provisioned queue, Stop durably enqueues capture without taking the Core writer;
   an otherwise current main store with an unavailable queue keeps bounded direct capture. Its finite flusher owns
