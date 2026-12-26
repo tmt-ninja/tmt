@@ -4499,6 +4499,7 @@ refuses every type that it does not know.
 or the ID. The owner's serve does it: `POST /.tmt/colab/local/topics`, and `POST /api/topics` for an owner's browser, with
 `{version: 1, operation, pageId, topicId, by, check?}`. The answer is `{pageId, topicId, title, archived, changed, blocks, files,
 threads, questions, record, apart}`; a repeat answers `changed: false`.
+For a browser the serve sets `by` to the name of its device, whatever the request says.
 
 - **Archive.** The topic's page is made first, empty, with `meta.topicOf`. It gets the files that the topic shows and a file
   `conversations.json`. Then one transaction of the space writes both pages: the blocks are on the topic's page with their IDs,
@@ -4522,6 +4523,9 @@ threads, questions, record, apart}`; a repeat answers `changed: false`.
 - **The topic's page** takes no edit, comment, file, lock, board or share (`COLAB_TOPIC_ARCHIVED`), and it is not archived itself.
   It can be deleted. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
   pages these are, only so that a list need not open them; `meta.topicOf` is what counts.
+- **The list.** `topic ls` and `GET /api/topics` (an owner's browser) answer `{topics: [{topicId, pageId, code, title, pageTitle,
+pageGone}], unread}`, from the topics' own pages. A topic whose page or line was deleted is in it, one that is back is not.
+  `unread` counts topics that cannot be read now. Deleting a page keeps its archived topics, and the question before it says so.
 - **A block and a page can have the same ID**, which is new. Whatever is kept by an ID names its page as well: locks and threads
   are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and
   work numbers have separate rows for a page and for a to-do, which a topic is not.

@@ -1244,6 +1244,7 @@ export const text = {
     mark: 'Mark as topic',
     unmark: 'Remove topic',
     toHeading: 'Turn into a heading',
+    archive: 'Archive…',
     marked: 'Marked as topic',
   },
   teamWorkPage: {
@@ -1997,6 +1998,12 @@ export const text = {
       'This page returns to your active list and can be edited again. Its expiry starts over from today.',
     confirmDeleteTitle: (title: string) => `Delete “${title}”?`,
     confirmDelete: 'The page, its comments and its attachments are deleted. This cannot be undone.',
+    topicsStay: (count: number | undefined) =>
+      count === undefined
+        ? 'Archived topics stay. You find them under Archived.'
+        : count === 1
+          ? '1 archived topic stays. You find it under Archived.'
+          : `${count} archived topics stay. You find them under Archived.`,
     archiveButton: 'Archive page',
     archiveButtonMany: 'Archive pages',
     restoreButton: 'Restore page',
@@ -2066,6 +2073,35 @@ export const text = {
     `${kind === 'single' ? 'Choose one answer' : 'Choose any that apply'}${other ? ', or write your own.' : '.'}`,
   /** The hint on a choice that a digit key picks it. */
   questionKey: (digit: number) => `Press ${digit} to pick`,
+  archivedTopics: {
+    title: 'Topics',
+    itsPage: 'Its page',
+    pageGone: 'Its page is deleted',
+    bringBack: 'Bring back',
+    bringBackNamed: (title: string) => `Bring back “${title}”`,
+    back: (title: string, page: string) =>
+      page ? `“${title}” is back on “${page}”.` : `“${title}” is back on its page.`,
+    backAlone: (title: string) => `“${title}” is now a page of its own.`,
+    open: 'Open the page',
+    unread: (count: number) =>
+      `${count} archived ${count === 1 ? 'topic' : 'topics'} cannot be read now. Reload the list to try again.`,
+    failures: {
+      COLAB_SHARED: 'The page is shared, so the topic stays archived. Stop sharing the page first.',
+      COLAB_PAGE_ARCHIVED:
+        'The page is archived. Restore the page first, then bring the topic back.',
+      COLAB_TOPIC_FILES:
+        'The files of this topic could not be moved, so nothing was changed. Start tmt remote with tmt remote up, then try again.',
+      COLAB_TOPIC_UNFINISHED:
+        'Not all files of this topic are moved yet. Try again: it goes on from there.',
+      COLAB_TOPIC_BUSY: 'Somebody is writing on this page. Try again in a moment.',
+      COLAB_CAPACITY:
+        'The page has no room for this topic, so nothing was changed. Delete blocks there, then try again.',
+      COLAB_SPACE_FULL:
+        'Your machine has no room for this change, so nothing was changed. Delete pages you no longer need, then try again.',
+      COLAB_TOPIC_UNKNOWN: 'This topic is not archived any more. Reload the list.',
+    } as Record<string, string>,
+    failed: 'The topic may not be back yet. Reload the list to see, then try again.',
+  },
   templates: {
     /** The Colab menu row and the route's title. */
     title: 'Templates',
@@ -2393,3 +2429,8 @@ export const text = {
   readerNoteEditor:
     'You are editing a shared page through a link. Saves send edit requests. The owner applies edits while Work is running. Applied edits change the page for everyone who can read it. You cannot ask agents.',
 } as const;
+
+export function bringBackFailure(code: string): string {
+  const { failures, failed } = text.archivedTopics;
+  return Object.hasOwn(failures, code) ? failures[code]! : failed;
+}

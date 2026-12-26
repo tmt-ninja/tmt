@@ -235,6 +235,7 @@ export type BlockMenuAction =
   | (typeof BLOCK_MENU_ACTIONS)[number]
   | (typeof HEADING_MENU_ACTIONS)[number]
   | (typeof TOPIC_MENU_ACTIONS)[number]
+  | 'topic-archive'
   | 'edit-question'
   | 'copy-link'
   | 'comment'
@@ -258,6 +259,8 @@ export function blockMenuActions(
   guest?: GuestMay,
   /** Whether a heading here can become a topic (`mayBeTopic`). */
   canTopic = true,
+  /** Whether a topic here can be archived: by the page's owner, where the serve can do it. */
+  canArchive = false,
 ): readonly BlockMenuAction[] {
   const retype = Boolean(block && (RETYPE_TYPES as readonly string[]).includes(block.type));
   if (list === 'turn-into' && block && retype)
@@ -294,7 +297,12 @@ export function blockMenuActions(
     block?.type === 'topic' ? [...link, ...comment, ...own] : [...comment, ...link, ...own];
   if (block?.type === 'topic' && newTopics.allowed && !guest && !isArchived(block))
     // Its blocks stay, so it is no kind of Delete, which is last.
-    return [...actions.filter((action) => action !== 'delete'), 'topic-off', 'delete'];
+    return [
+      ...actions.filter((action) => action !== 'delete'),
+      'topic-off',
+      ...(canArchive ? (['topic-archive'] as const) : []),
+      'delete',
+    ];
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   const topic: readonly BlockMenuAction[] =
@@ -757,6 +765,8 @@ export function useBlockEditing(
   hasEarlier = false,
   /** This page is someone else's, shared with this person (#8764). */
   guest = false,
+  /** Asks whether to archive a topic (#9479); none where that cannot be done. */
+  archiveTopic?: (id: string) => void,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -3547,6 +3557,10 @@ export function useBlockEditing(
         return;
       }
       if (action === 'comment') return;
+      if (action === 'topic-archive') {
+        archiveTopic?.(id);
+        return;
+      }
       if (action === 'earlier-text') {
         setEarlierOf(id);
         return;
@@ -3601,7 +3615,7 @@ export function useBlockEditing(
       const copy = gesture(ops) && ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
-    [canCopyBlockLink, copyBlockLink, deleteIds, gesture, undoLine],
+    [archiveTopic, canCopyBlockLink, copyBlockLink, deleteIds, gesture, undoLine],
   );
 
   /** A drop from the handle: `id` goes to `index` among `parent`'s children. */
@@ -3867,6 +3881,7 @@ export function useBlockEditing(
                 hasEarlier,
                 guest ? guestMay(treeRef.current, menuOn.id) : undefined,
                 mayBeTopic(treeRef.current, menuOn.id),
+                !!archiveTopic,
               ),
               menuOn.active,
               event.key,
@@ -4008,6 +4023,7 @@ export function useBlockEditing(
       return false;
     },
     [
+      archiveTopic,
       blockMenu,
       selection,
       replay,

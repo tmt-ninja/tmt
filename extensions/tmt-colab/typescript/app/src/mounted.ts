@@ -12,6 +12,7 @@ import {
   type ManagementView,
   type Pending,
 } from './management.js';
+import type { TopicAnswer, TopicArchive } from './topic-archive.js';
 import type { DesignLibraryLookupResult, PageTransport, SpaceHome } from './transport.js';
 import type { ListedPage } from './short-links.js';
 import {
@@ -329,7 +330,24 @@ export async function mountedTransport(
     end: (id, address) => sharing((port) => port.end(id, address)),
     stop: (id) => sharing((port) => port.stop(id)),
   };
+  /** A connection that changed meanwhile leaves it unknown whether the request was done. */
+  const topicAnswer = (ask: (topics: TopicArchive) => Promise<TopicAnswer>) => {
+    const client = managementClient;
+    return managed(client, () => ask(client.topicArchive)).catch((): TopicAnswer => ({
+      refused: '',
+    }));
+  };
   const management: ManagementPort = {
+    topicArchive: {
+      check: (page, topic, operation) =>
+        topicAnswer((topics) => topics.check(page, topic, operation)),
+      archive: (page, topic) => topicAnswer((topics) => topics.archive(page, topic)),
+      unarchive: (page, topic) => topicAnswer((topics) => topics.unarchive(page, topic)),
+    },
+    archivedTopics(signal) {
+      const client = managementClient;
+      return managed(client, () => client.archivedTopics(scopedSignal(signal)));
+    },
     /** Only where this Colab was built to share (#8980). */
     get shares() {
       return buildWatch.sharing() ? shares : undefined;
