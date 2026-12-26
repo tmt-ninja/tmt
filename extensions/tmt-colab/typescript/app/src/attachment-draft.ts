@@ -35,6 +35,8 @@ export interface Chip {
   mediaType: string;
   size: number;
   state: ChipState;
+  /** Files that came in as one name the same: they also go together. */
+  together?: string;
 }
 export interface Notice {
   id: string;
@@ -133,34 +135,52 @@ export class AttachmentDraft {
   async add(files: readonly File[]) {
     const messageId = this.#messageId;
     for (const file of files) {
-      const id = crypto.randomUUID(),
-        filename = attachmentFilename(file.name),
-        refusal = refuseFile(file.size, this.#chips.length);
-      if (refusal) {
-        this.#notices.push({ id, filename, reason: refusal });
-        this.#emit();
-        continue;
-      }
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (this.#messageId !== messageId) return;
-        // The file may have changed since it was picked; the bytes read are the truth.
-        const again = refuseFile(bytes.length, this.#chips.length);
-        if (again) throw new Error(again);
-        this.#chips.push({
-          id,
-          filename,
-          mediaType: storedMediaType(bytes),
-          size: bytes.length,
-          bytes,
-          state: { kind: 'ready' },
-        });
-      } catch {
-        if (this.#messageId !== messageId) return;
-        this.#notices.push({ id, filename, reason: 'unreadable' });
-      }
-      this.#emit();
+      await this.addTogether([file]);
+      if (this.#messageId !== messageId) return;
     }
+  }
+  /** Files that mean nothing without each other: all of them become chips, or none. A refusal names
+   * the first one. */
+  async addTogether(files: readonly File[]) {
+    const messageId = this.#messageId;
+    const refused = (sizes: readonly number[]) => {
+      for (const [at, size] of sizes.entries()) {
+        const reason = refuseFile(size, this.#chips.length + at);
+        if (reason) return reason;
+      }
+      return undefined;
+    };
+    const refuse = (reason: Notice['reason']) => {
+      const filename = attachmentFilename(files[0]!.name);
+      this.#notices.push({ id: crypto.randomUUID(), filename, reason });
+      this.#emit();
+    };
+    const refusal = refused(files.map(({ size }) => size));
+    if (refusal) return refuse(refusal);
+    let read: Uint8Array[];
+    try {
+      read = await Promise.all(files.map(async (file) => new Uint8Array(await file.arrayBuffer())));
+    } catch {
+      if (this.#messageId === messageId) refuse('unreadable');
+      return;
+    }
+    if (this.#messageId !== messageId) return;
+    // A file may have changed since it was picked, and others may have come meanwhile; the bytes
+    // read are the truth.
+    const again = refused(read.map(({ length }) => length));
+    if (again) return refuse(again);
+    const together = files.length > 1 ? crypto.randomUUID() : undefined;
+    for (const [at, bytes] of read.entries())
+      this.#chips.push({
+        id: crypto.randomUUID(),
+        filename: attachmentFilename(files[at]!.name),
+        mediaType: storedMediaType(bytes),
+        size: bytes.length,
+        bytes,
+        state: { kind: 'ready' },
+        ...(together && { together }),
+      });
+    this.#emit();
   }
   dismiss(id: string) {
     this.#notices = this.#notices.filter((n) => n.id !== id);

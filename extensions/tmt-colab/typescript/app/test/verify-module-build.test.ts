@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vite-plus/test';
 // @ts-expect-error The verifier is a plain script with no type declarations.
-import { verifyModuleBuild } from '../../../scripts/verify-module-build.mjs';
+import { verifyBoardBuild, verifyModuleBuild } from '../../../scripts/verify-module-build.mjs';
 
 // The built Colab module must carry the app build it shipped beside (#4282): a stamp that is
 // missing, doubled or not the entry index.html loads would show a permanent update row.
@@ -74,4 +74,32 @@ it('requires index.html to load the stamp as a module script, not merely mention
     html: '<html><head><!-- ./assets/index-AbC123xY.js --><script src="./assets/other.js"></script></head></html>',
   });
   expect(() => verifyModuleBuild(directory)).toThrow(/loads another entry/);
+});
+
+it('names the license of each font in a script, and refuses a third one and the font tools', () => {
+  const fonts = new URL('../node_modules/@excalidraw/excalidraw/dist/prod/fonts/', import.meta.url);
+  const font = (family: string, name: RegExp) => {
+    const file = readdirSync(new URL(`${family}/`, fonts)).find((one) => name.test(one))!;
+    const bytes = readFileSync(new URL(`${family}/${file}`, fonts)).toString('base64');
+    return `"data:font/woff2;base64,${bytes}"`;
+  };
+  const hand = font('Excalifont', /-a88b72a2/);
+  const calm = font('Nunito', /TQ3j6zb/);
+  const license = (name: string) =>
+    `\n## ${name} font (OFL-1.1)\n\n${readFileSync(new URL(`../src/board/LICENSE.${name.toLowerCase()}`, import.meta.url), 'utf8')}`;
+  const all = license('Excalifont') + license('Nunito');
+  const check = (module: string, notices: string) => {
+    const directory = built({ module });
+    writeFileSync(join(directory, 'THIRD-PARTY-NOTICES.txt'), notices);
+    return verifyBoardBuild(directory);
+  };
+  expect(check(`${hand};${calm}`, all)).toEqual(['Excalifont', 'Nunito']);
+  expect(() => check(`${hand};${calm}`, license('Excalifont'))).toThrow(/license of Nunito/);
+  expect(() => check(hand, '\n## Excalifont font (OFL-1.1)\n\n## Nunito')).toThrow(
+    /license of Excalifont/,
+  );
+  expect(() => check(`${hand};${font('Virgil', /./)}`, all)).toThrow(
+    /font without a known license/,
+  );
+  expect(() => check('a._hb_subset_input_create()', all)).toThrow(/HarfBuzz/);
 });

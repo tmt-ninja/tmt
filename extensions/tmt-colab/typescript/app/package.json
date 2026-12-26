@@ -16,6 +16,7 @@
     "test:share": "vp exec playwright test --config playwright.share.config.ts"
   },
   "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
     "@lexical/history": "0.52.0",
     "@lexical/plain-text": "0.52.0",
     "@lexical/react": "0.52.0",

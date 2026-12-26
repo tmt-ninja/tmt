@@ -113,7 +113,8 @@ discussions or sharing, and needs its own `--layout` (the export does not carry 
 
 `tmt colab backup FOLDER [--json]` copies the whole space into a new folder, also while people work. Run it only
 when the user asks for a backup, and pass on its warning: the folder is as secret as Colab's data folder, and the
-key file that it names has to be kept apart from it.
+key file that it names has to be kept apart from it. Whiteboards are part of it, and the report names
+them. A Colab from before whiteboards leaves them out of its backup and does not say so.
 
 `tmt colab storage [--json]` lists this machine's retained page payloads. Preview one page with
 `tmt colab page reclaim PAGE --dry-run --json` or the space with

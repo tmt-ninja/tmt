@@ -10,6 +10,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { ReadRefusedError, type TerminalSend } from '../src/ask-remote.js';
 import type { AskBinding, PageAsk } from '../src/ask-panel.js';
 import type { MessageAttachments, ThreadBinding } from '../src/thread-store.js';
+import { serveBoards } from './board-serve.js';
 import { statusBatch } from './status-batch.js';
 import {
   AttachmentStaleError,
@@ -434,12 +435,15 @@ export async function mount(
     todoTexts?: readonly string[];
     /** The page's title, when it is not the fixture's short one. */
     pageTitle?: string;
+    /** What the mockup shows, on a phone's width. */
+    structuredMarkup?: string;
     structuredKind?: 'diagram' | 'duplicate' | 'image' | 'mockup' | 'table';
   } = {},
 ) {
   resumeAttachmentUploads();
   finishStatusNotice();
   finishQuestionDirectory();
+  serveBoards(id(1));
   root?.unmount();
   document.getElementById('ask-page-fixture')?.remove();
   document.getElementById('root')?.setAttribute('hidden', '');
@@ -767,7 +771,11 @@ export async function mount(
                   parent: 'root',
                   pos: 'W',
                   // A desktop stage, scaled down in the column, so it offers its full-size view.
-                  props: { system: 'tmt-gui', markup: '<p>Preview</p>', preset: '1440' },
+                  props: {
+                    system: 'tmt-gui',
+                    markup: options.structuredMarkup ?? '<p>Preview</p>',
+                    preset: options.structuredMarkup ? '390' : '1440',
+                  },
                 },
       },
     };

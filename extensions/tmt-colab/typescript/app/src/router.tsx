@@ -320,6 +320,7 @@ import { mountAnswers } from './mount-probe.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
+import { Boards } from './board/index.js';
 import { mayContainWorkNumber } from './ticket-links.js';
 import './panel-layout.css';
 import { useAnnotations } from './use-annotations.js';
@@ -5374,6 +5375,14 @@ function OpenPage({
           focusFallback={environment.focusFallback}
         />
       )}
+      <Boards
+        page={snapshot.id}
+        archived={archived}
+        threads={view.threads}
+        show={(thread) =>
+          thread ? openReferenced.current(thread, { revealInPage: false }) : openChat()
+        }
+      />
       <BrowserSidePanel
         id={sidePanelId}
         aboveRail

@@ -7,6 +7,7 @@ import { attachmentInputHandlers, useAttachmentDropTarget } from './attachment-d
 import { BrowserAction, BrowserIconAction, type BrowserActionProps } from '@tmt/browser-ui/react';
 import { BrowserChatComposer } from '@tmt/browser-ui/chat';
 import { ArrowUp } from 'lucide-react';
+import { BoardButton } from './board/button.js';
 import {
   Fragment,
   useCallback,
@@ -917,7 +918,20 @@ export function AnnotationInput({
     );
   const toolbar = (sendAction?: ReactNode) => (
     <MessageToolbar
-      attach={discussion?.attachments && <AttachButton draft={files} disabled={!attachable} />}
+      attach={
+        discussion?.attachments && (
+          <>
+            <AttachButton draft={files} disabled={!attachable} />
+            <BoardButton
+              chat={chat}
+              thread={thread}
+              page={discussion.scope?.pageId}
+              draft={files}
+              disabled={!attachable}
+            />
+          </>
+        )
+      }
       send={sendAction}
       asked={asked}
       candidates={agents}

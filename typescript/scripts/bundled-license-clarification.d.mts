@@ -10,4 +10,5 @@ export interface LicensePin {
   readonly sha256: string;
 }
 export const licensePins: readonly LicensePin[];
+export function licenseFile(pin: Pick<LicensePin, 'name' | 'version'>): string;
 export function clarifyBundledLicenses(root: string, entries: unknown): unknown[];

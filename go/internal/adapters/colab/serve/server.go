@@ -73,6 +73,7 @@ type Server struct {
 	holds        chan struct{}
 	typed        typedPages
 	switched     pageSwitch
+	boards       boards
 	sharing      pageLocks
 	shareWork    shareWork
 	filesWithin  time.Duration // of one stop, see filesHome
@@ -131,12 +132,15 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
-	s.owner.Folded = s.folded
+	s.owner.Folded, s.owner.Deleted = s.folded, s.deletedPage
 	if err = s.startPages(ctx, root, copy...); err != nil {
 		return nil, err
 	}
 	if len(copy) == 0 {
 		s.knowShared(root)
+	}
+	if len(copy) == 0 || copy[0].move { // a move copies them into its backup
+		s.startBoards(ctx, root)
 	}
 	ok = true
 	return s, nil
@@ -248,7 +252,7 @@ func (s *Server) cleanup() error {
 			err = os.ErrPermission
 		}
 	}
-	err = errors.Join(err, s.closePages())
+	err = errors.Join(err, s.closePages(), s.closeBoards())
 	clear(s.local.Seed[:])
 	if s.owner.Store != nil {
 		err = errors.Join(err, s.owner.Store.Close())

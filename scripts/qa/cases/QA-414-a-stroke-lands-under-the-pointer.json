@@ -1,0 +1,21 @@
+{
+  "id": "QA-414",
+  "title": "What is drawn on a whiteboard lands under the pointer after each way of opening it",
+  "area": "colab",
+  "severity": "high",
+  "origin": [9466],
+  "start": ["A page of blocks with a mockup, in the installed app and not in its development server."],
+  "steps": [
+    "Open the board and draw a box: by \"Draw on this\" with Chat closed and open, from Chat, after a reload, and at the width of a phone.",
+    "Draw again after \"Fill the page\" and back, in a smaller window, and with the page scrolled.",
+    "Put a ring around the mockup, type words, and drop and paste a picture. Take the picture back."
+  ],
+  "expect": [
+    "Each thing is where the pointer was, within 3 pixels.",
+    "One undo takes the dropped or pasted picture away."
+  ],
+  "symptom": ["The stroke is beside the pointer, by up to the width of Chat."],
+  "control": "A board that has not moved since it opened.",
+  "needs": { "platform": ["macos", "linux"], "tools": ["node", "chromium"], "provider": "none" },
+  "automated_by": "extensions/tmt-colab/typescript/app/acceptance/whiteboard-pointer.spec.ts"
+}

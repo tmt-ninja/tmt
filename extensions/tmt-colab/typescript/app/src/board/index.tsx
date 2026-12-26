@@ -1,0 +1,69 @@
+// All that a page mounts for its boards (#9466). The board itself comes with the first one that opens.
+import { lazy, Suspense, useEffect, useRef } from 'react';
+import { onPage, type Show, tellMissed, useMissed, useOpenBoard } from './boards.js';
+import { DrawOn } from './draw-on.js';
+import type { ThreadView } from '../thread-records.js';
+
+const BoardDock = lazy(async () => {
+  // A build gives the component its fonts (`board-assets.ts`). The dev server does not, and without
+  // a place of its own the component asks a public host. It reads the place while it loads.
+  if (import.meta.hot)
+    Object.assign(window, {
+      EXCALIDRAW_ASSET_PATH: '/node_modules/@excalidraw/excalidraw/dist/prod/',
+    });
+  return { default: (await import('./dock.js')).BoardDock };
+});
+
+export function Boards({
+  page,
+  show,
+  archived,
+  threads,
+}: {
+  page: string;
+  show: Show;
+  archived: boolean | undefined;
+  threads: readonly ThreadView[] | undefined;
+}) {
+  const open = useOpenBoard();
+  const missed = useMissed();
+  const latest = useRef(show);
+  latest.current = show;
+  // Another page has other conversations, so its board does not stay open over this one.
+  useEffect(() => onPage(page, (thread) => latest.current(thread)), [page]);
+  const thread = threads?.find(
+    ({ ref }) => open?.conversation.key === `thread:${ref.writer}:${ref.id}`,
+  );
+  // As the serve says it when it refuses a change. It also decides while this page does not know yet.
+  const shut = archived
+    ? 'COLAB_PAGE_ARCHIVED'
+    : thread?.deleted
+      ? 'COLAB_THREAD_GONE'
+      : thread?.resolved
+        ? 'COLAB_THREAD_RESOLVED'
+        : undefined;
+  return (
+    <>
+      <DrawOn />
+      {missed && (
+        <p role="alert" className="board-opening board-missed">
+          On the board that you closed: {missed}
+          <button type="button" onClick={() => tellMissed(undefined)}>
+            OK
+          </button>
+        </p>
+      )}
+      {open && (
+        <Suspense
+          fallback={
+            <p role="status" className="board-opening">
+              Opening the board…
+            </p>
+          }
+        >
+          <BoardDock shut={shut} />
+        </Suspense>
+      )}
+    </>
+  );
+}

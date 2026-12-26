@@ -1,0 +1,272 @@
+// One board for each conversation (#9466): a page's Chat or a thread. Nothing here loads the
+// drawing component. The serve keeps the boards (`sync.ts`); this browser keeps where it looked.
+import { useSyncExternalStore } from 'react';
+import type { BoardView } from './canvas.js';
+import type { Board, BoardEdit } from './structure.js';
+
+export interface Conversation {
+  /** `chat:<page>` or `thread:<id>`. */
+  readonly key: string;
+  readonly label: string;
+  /** The passage a comment is on: its board begins with it. */
+  readonly passage?: string;
+}
+export interface Drawing {
+  readonly file: Blob;
+  readonly name: string;
+  readonly size: readonly [number, number];
+}
+interface Open {
+  readonly conversation: Conversation;
+  /** On a phone the board or its conversation is on the screen; the other one is kept. */
+  readonly aside: boolean;
+}
+
+export const chatOf = (page: string): Conversation => ({ key: `chat:${page}`, label: 'Chat' });
+
+const DB = 'tmt-colab-boards';
+let database: Promise<IDBDatabase> | undefined;
+const store = () =>
+  (database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB, 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('views');
+      request.result.createObjectStore('places');
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('No storage.'));
+  }));
+const read = async <T>(name: string, key: string) => {
+  const db = await store();
+  return new Promise<T | undefined>((resolve, reject) => {
+    const request = db.transaction(name).objectStore(name).get(key);
+    request.onsuccess = () => resolve(request.result as T | undefined);
+    request.onerror = () => reject(request.error ?? new Error('Not read.'));
+  });
+};
+const write = async (name: string, key: string, value: unknown) => {
+  const db = await store();
+  db.transaction(name, 'readwrite').objectStore(name).put(value, key);
+};
+
+/** What an agent drew and no open board has shown yet, by conversation. */
+export type FromAgent = ({ readonly board: Board } | { readonly edit: BoardEdit }) & {
+  readonly by?: string;
+};
+const fromAgent = new Map<string, FromAgent[]>();
+export function agentDraws(key: string, drawing: FromAgent) {
+  fromAgent.set(key, [...(fromAgent.get(key) ?? []), drawing]);
+  set(open && { ...open });
+}
+export const takeFromAgent = (key: string) => {
+  const drawn = fromAgent.get(key) ?? [];
+  fromAgent.delete(key);
+  if (drawn.length) set(open && { ...open });
+  return drawn;
+};
+
+let open: Open | undefined;
+const listeners = new Set<() => void>();
+const set = (next: Open | undefined) => {
+  open = next;
+  for (const listener of listeners) listener();
+};
+export const useOpenBoard = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => open,
+  );
+
+/** What a board did not take after the person closed it. It stands on the page until they put it away. */
+let missed: string | undefined;
+export function tellMissed(text: string | undefined) {
+  missed = text;
+  for (const listener of listeners) listener();
+}
+export const useMissed = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => missed,
+  );
+
+export const useDrawnByAgent = (key: string | undefined) =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => !!key && fromAgent.has(key),
+  );
+
+/** What an open board still has to do: go to a place, or take a picture. */
+let waiting: { view?: BoardView; drawing?: Drawing } = {};
+export const takeWaiting = () => {
+  const now = waiting;
+  waiting = {};
+  return now;
+};
+
+export function openBoard(
+  conversation: Conversation,
+  next: { view?: BoardView; drawing?: Drawing } = {},
+) {
+  waiting = next;
+  set({ conversation, aside: false });
+}
+export const closeBoard = () => set(undefined);
+export function putAside(aside: boolean) {
+  if (!open) return;
+  // The board may have come without its Chat, or the comment was left for the list.
+  if (aside) showConversation(open.conversation.key);
+  set({ ...open, aside });
+}
+/** Here the board and its conversation take turns on the screen. */
+export const phone = () => matchMedia('(max-width: 760px)').matches;
+
+/** Opens a thread, or the page's Chat. Its message box then says which conversation it is. */
+export type Show = (thread?: { readonly writer: string; readonly id: string }) => void;
+let show: Show | undefined;
+function showConversation(key: string) {
+  const [kind, writer, id] = key.split(':');
+  show?.(kind === 'thread' ? { writer: writer!, id: id! } : undefined);
+}
+let pageChat: Conversation | undefined;
+export function onPage(page: string, opens: Show) {
+  show = opens;
+  pageChat = chatOf(page);
+  // The trial's way in for an agent's drawing, as `tmt-board-given` is the way out. The record of
+  // step 2 replaces both.
+  const drawn = (event: Event) => {
+    const { key, ...drawing } = (event as CustomEvent<{ key: string } & FromAgent>).detail;
+    agentDraws(key, drawing);
+  };
+  addEventListener('tmt-board-drawn', drawn);
+  addEventListener('pagehide', flush);
+  return () => {
+    removeEventListener('pagehide', flush);
+    removeEventListener('tmt-board-drawn', drawn);
+    show = undefined;
+    pageChat = undefined;
+    arriving = undefined;
+    closeBoard();
+  };
+}
+/** "Draw on this": on the board of the conversation at hand, else on that of the page's Chat. */
+let atHand: Conversation | undefined;
+let arriving: Drawing | undefined;
+export const drawOn = (drawing: Drawing) => {
+  // On a phone the board covers Chat, so it does not wait until Chat has opened.
+  const conversation = open?.conversation ?? atHand ?? (phone() ? pageChat : undefined);
+  if (conversation) openBoard(conversation, { drawing });
+  else arriving = drawing;
+  if (!conversation) show?.();
+  return !!conversation || !!show;
+};
+
+/** The message box of a conversation takes the board's picture and structure as files. */
+const boxes = new Map<string, (files: readonly File[]) => void>();
+export function registerBox(conversation: Conversation, take: (files: readonly File[]) => void) {
+  boxes.set(conversation.key, take);
+  if (!atHand || conversation.key.startsWith('chat:')) atHand = conversation;
+  if (arriving) {
+    const drawing = arriving;
+    arriving = undefined;
+    // This runs while the box is mounted; the board opens once that is done.
+    queueMicrotask(() => openBoard(conversation, { drawing }));
+  }
+  return () => {
+    if (boxes.get(conversation.key) !== take) return;
+    boxes.delete(conversation.key);
+    if (atHand?.key === conversation.key) atHand = undefined;
+  };
+}
+/** The message box, with its conversation on the screen: a panel that was closed or shows the list
+ * keeps the box, and what is put there would not be seen. */
+async function boxOf(key: string) {
+  showConversation(key);
+  const end = performance.now() + 3000;
+  while (!boxes.has(key) && performance.now() < end)
+    await new Promise((done) => setTimeout(done, 30));
+  return boxes.get(key);
+}
+
+/** The words that a comment's board begins with. They alone do not make a board. */
+export const PASSAGE = 'passage';
+/** Which board of which page, as the serve names them. */
+export function boardOf(key: string): readonly [page: string, board: string] {
+  const [kind, , thread] = key.split(':');
+  const page = pageChat?.key.slice('chat:'.length) ?? key.split(':')[1]!;
+  return [page, kind === 'thread' ? thread! : 'chat'];
+}
+/** Where a person left a board, in this browser. */
+export const loadView = (key: string) => read<BoardView>('views', key).catch(() => undefined);
+let left: { key: string; view: BoardView } | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+export function keepView(key: string, view: BoardView) {
+  if (left && left.key !== key) flush();
+  left = { key, view };
+  timer ??= setTimeout(flush, 400);
+}
+function flush() {
+  clearTimeout(timer);
+  timer = undefined;
+  if (left) void write('views', left.key, left.view);
+  left = undefined;
+}
+
+const NAME = /^whiteboard-[0-9a-f]{8}\.png$/;
+/** The boards among files that belong to one message: each picture, with the structure that goes
+ * beside it for the agent. A person sees the picture only. A file that has the name of either and
+ * not the other beside it is a file like any other. */
+export function boardsIn<File extends { readonly filename: string; readonly together?: string }>(
+  files: readonly File[],
+): ReadonlyMap<File, File> {
+  const pairs = new Map<File, File>();
+  for (const picture of files) {
+    if (!NAME.test(picture.filename)) continue;
+    const name = picture.filename.replace(/png$/, 'json');
+    const structure = files.find(
+      (one) => one.filename === name && one.together === picture.together,
+    );
+    if (structure && ![...pairs.values()].includes(structure)) pairs.set(picture, structure);
+  }
+  return pairs;
+}
+const counts = new Map<string, number>();
+export const boardItems = (filename: string) => counts.get(filename);
+
+/** Puts the board into the message box. It never sends. */
+export async function give(
+  { key, label }: Conversation,
+  { picture, structure, view }: { picture: Blob; structure: Board; view: BoardView },
+) {
+  const take = await boxOf(key);
+  if (!take) return false;
+  const name = `whiteboard-${crypto.randomUUID().slice(0, 8)}`;
+  counts.set(`${name}.png`, structure.items.length);
+  // The trial's stand-in for the agent's side reads this once the message is sent.
+  dispatchEvent(new CustomEvent('tmt-board-given', { detail: { name, key, picture, structure } }));
+  void write('places', `${name}.png`, { conversation: { key, label }, view });
+  take([
+    new File([picture], `${name}.png`, { type: 'image/png' }),
+    new File([JSON.stringify(structure, undefined, 1)], `${name}.json`, {
+      type: 'application/json',
+    }),
+  ]);
+  return true;
+}
+/** A message's small picture leads back to its place on the board. */
+export async function openPlace(filename: string) {
+  const place = await read<{ conversation: Conversation; view: BoardView }>('places', filename);
+  if (place) openBoard(place.conversation, { view: place.view });
+  // Another browser gave it. With one conversation on the screen it is on that one's board.
+  else if (atHand && boxes.size === 1) openBoard(atHand);
+  else return false;
+  return true;
+}

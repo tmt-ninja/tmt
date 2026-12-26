@@ -58,6 +58,21 @@ import { menuItems, NoticeSection } from './components.js';
 import { UiOverlayFrame } from './ui-overlays.js';
 import { createIcon } from '../src/glyph.js';
 
+// The docs load these scenes with this file (`docs/lazy-preview.tsx`).
+export {
+  BlocksFrame,
+  CompactControlsFrame,
+  DataTableFrame,
+  FloatingFrame,
+  PageListFrame,
+  RailFrame,
+  TabsBarFrame,
+  ThemeBFrame,
+  TopBarFrame,
+  UiContrastFrame,
+  UiOverlayFrame,
+};
+
 /*
  * Gallery scenes can render as standalone pages or inside a DsScope. The scope gives each scene
  * its own layout, portal and overlay boundaries when examples share a page.

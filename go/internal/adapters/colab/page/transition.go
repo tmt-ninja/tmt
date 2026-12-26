@@ -52,6 +52,9 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 	if err == nil && action == "page.delete" && o.Pages != nil {
 		o.Pages.Delete(ctx, a.Page)
 	}
+	if err == nil && action == "page.delete" && o.Deleted != nil {
+		o.Deleted(ctx, a.Page)
+	}
 	return out, err
 }
 

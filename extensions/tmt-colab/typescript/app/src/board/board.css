@@ -1,0 +1,245 @@
+/* The drawing surface and the bars on it (#9466). The dots are the page's, so they follow the theme
+   while the component's own picture has no ground. */
+/* The component asks for this name when its own letters lack one: Chinese, Japanese, Korean. The
+   reader's own sans, or a canvas would take a serif. */
+@font-face {
+  font-family: Xiaolai;
+  src:
+    local('PingFang TC'), local('PingFangTC-Regular'), local('Noto Sans CJK TC'),
+    local('NotoSansCJKtc-Regular'), local('Noto Sans TC'), local('Microsoft JhengHei'),
+    local('Hiragino Sans GB'), local('Arial Unicode MS');
+}
+.board-canvas {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(var(--tmt-ui-surface-rule) 1px, transparent 1.2px);
+  background-position: var(--board-x, 0) var(--board-y, 0);
+  background-size: var(--board-dot, 20px) var(--board-dot, 20px);
+}
+.board-canvas canvas {
+  transition: opacity 0.12s ease-out;
+}
+.board-canvas[data-arriving] canvas {
+  opacity: 0;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-canvas canvas {
+    transition: none;
+  }
+}
+.board-canvas .excalidraw {
+  --color-selection: var(--tmt-ui-color-mark-blue);
+}
+/* The component's own bars and menus. */
+.board-canvas .excalidraw .layer-ui__wrapper,
+.board-canvas .excalidraw .FixedSideContainer,
+.board-canvas .excalidraw .mobile-misc-tools-container,
+.board-canvas .excalidraw .HintViewer,
+.board-canvas .excalidraw .App-bottom-bar,
+.board-canvas .excalidraw .context-menu {
+  display: none;
+}
+.board-rule {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--tmt-ui-surface-rule);
+}
+.board-tools {
+  bottom: 14px;
+  left: 50%;
+  gap: 2px;
+  max-width: calc(100% - 16px);
+  padding: 4px 6px;
+  transform: translateX(-50%);
+}
+.board-dock .board-tool {
+  position: relative;
+  display: grid;
+  flex: 0 1 34px;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: none;
+}
+.board-tool svg {
+  width: 17px;
+  height: 17px;
+}
+.board-tool:hover {
+  background: var(--tmt-ui-surface-selection);
+}
+.board-dock .board-tool[aria-pressed='true'] {
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+}
+.board-key {
+  position: absolute;
+  right: 4px;
+  bottom: 1px;
+  font-size: 9px;
+  line-height: 11px;
+  opacity: 0.6;
+}
+.board-phone-only {
+  display: none;
+}
+.board-menu {
+  right: 40px;
+  bottom: calc(100% + 8px);
+  flex-direction: column;
+  align-items: stretch;
+  width: 226px;
+  max-height: 60vh;
+  padding: 6px;
+  overflow: auto;
+}
+.board-menu hr {
+  width: 100%;
+  margin: 5px 0;
+  border: 0;
+  border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.board-dock .board-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: none;
+  text-align: start;
+}
+.board-row:hover {
+  background: var(--tmt-ui-surface-selection);
+}
+.board-row svg {
+  width: 15px;
+  height: 15px;
+}
+.board-row > span:first-of-type {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-row kbd {
+  color: var(--tmt-ui-color-secondary);
+  font: inherit;
+  font-size: 12px;
+}
+.board-style {
+  gap: 7px;
+  width: max-content;
+  padding: 7px 11px;
+}
+.board-dock .board-color {
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--tmt-ui-color-text);
+}
+.board-dock .board-color[data-color='red'] {
+  background: var(--tmt-ui-color-mark-red);
+}
+.board-dock .board-color[data-color='orange'] {
+  background: var(--tmt-ui-color-mark-orange);
+}
+.board-dock .board-color[data-color='green'] {
+  background: var(--tmt-ui-color-mark-green);
+}
+.board-dock .board-color[data-color='blue'] {
+  background: var(--tmt-ui-color-mark-blue);
+}
+.board-dock .board-color[data-color='purple'] {
+  background: var(--tmt-ui-color-mark-purple);
+}
+.board-dock .board-color[aria-pressed='true'] {
+  outline: 2px solid var(--tmt-ui-color-mark-blue);
+  outline-offset: 2px;
+}
+.board-dock .board-line {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: none;
+}
+.board-line path {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+}
+.board-dock .board-line:is(:hover, [aria-pressed='true']) {
+  background: var(--tmt-ui-surface-selection);
+}
+.board-list {
+  top: 14px;
+  right: 14px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  box-sizing: border-box;
+  width: 250px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 96px);
+  padding: 10px 14px 12px;
+  overflow: auto;
+}
+.board-list dl {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+}
+.board-list dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.board-list dd {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
+}
+/* A narrow board: the tools keep a size that can be hit, and the rest moves under More. */
+@container board (max-width: 590px) {
+  .board-tools .board-wide-only {
+    display: none;
+  }
+  .board-dock .board-tool {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+  .board-tools .board-key {
+    display: none;
+  }
+  .board-phone-only {
+    display: block;
+  }
+  .board-new span {
+    display: none;
+  }
+}
+@container board (max-width: 440px) {
+  .board-menu {
+    right: 0;
+  }
+  .board-dock .board-row {
+    min-height: 40px;
+  }
+}
+.board-surface {
+  position: absolute;
+  inset: 0;
+}

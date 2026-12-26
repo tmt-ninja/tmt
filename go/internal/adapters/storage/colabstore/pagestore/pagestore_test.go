@@ -466,6 +466,26 @@ func TestNoMessageShowsTheKey(t *testing.T) {
 	}
 }
 
+// Both stores have one key, so changing it for one would lock the other.
+func TestTheKeyIsNotChangedWhileTheOtherStoreIsThere(t *testing.T) {
+	root := newRoot(t)
+	pages := openAt(t, root)
+	defer pages.Close()
+	boards, err := OpenBoards(t.Context(), root, space, keyFile(t, root)) // made after the other was opened
+	must(t, err)
+	defer boards.Close()
+	before, err := os.ReadFile(pages.KeyPath())
+	must(t, err)
+	for name, s := range map[string]*Store{BoardsName: pages, DatabaseName: boards} {
+		if err := s.ChangeKey(t.Context()); !strings.Contains(reason(err), "also opens "+name) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if after, err := os.ReadFile(pages.KeyPath()); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("the key changed:", err)
+	}
+}
+
 // Wherever a change of the key stops, one key opens the store afterwards.
 func TestAChangeOfTheKeyCanStopAnywhere(t *testing.T) {
 	stop := errors.New("stop")
@@ -636,6 +656,26 @@ func TestSavesTogetherStandAlone(t *testing.T) {
 func TestAVersionMeansItsTables(t *testing.T) {
 	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(schema))); got != "2 4364322949b1a047efa225cc878a3ed4a366e8177f3f734ca2ebf6db2606a6ff" {
 		t.Fatal("the tables changed without a new version, or this line was not updated with it:", got)
+	}
+}
+
+// The table of pictures belongs to the same version, and only boards.db has it.
+func TestOnlyTheBoardsHaveFiles(t *testing.T) {
+	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(filesSchema))); got != "2 fce04eacc1e38b4cdfc94a2eed37db9017d83d2e1ebf15392f63606b6789bcb9" {
+		t.Fatal("the table changed without a new version, or this line was not updated with it:", got)
+	}
+	root := newRoot(t)
+	pages := openAt(t, root)
+	defer pages.Close()
+	boards, err := OpenBoards(t.Context(), root, space, keyFile(t, root))
+	must(t, err)
+	defer boards.Close()
+	for s, want := range map[*Store]string{pages: "", boards: "files,files_id"} {
+		var got string
+		must(t, s.db.QueryRowContext(t.Context(), "SELECT coalesce(group_concat(name),'') FROM (SELECT name FROM sqlite_schema WHERE tbl_name='files' ORDER BY name)").Scan(&got))
+		if got != want {
+			t.Errorf("%s has %q, want %q", s.path, got, want)
+		}
 	}
 }
 

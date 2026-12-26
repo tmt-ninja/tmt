@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"log"
 	"net/http"
 	"strings"
 	"unicode"
@@ -42,6 +43,11 @@ func (s *Server) deviceEvent(ctx context.Context, w http.ResponseWriter, body []
 			s.refreshPeers(ctx, e.ID, "")
 			if s.owner.Pages != nil {
 				s.owner.Pages.Remove(ctx, e.ID)
+			}
+			if set := s.openedBoards(); set != nil {
+				if err := set.Remove(ctx, e.ID); err != nil {
+					log.Printf("colab: whiteboards: a removed device: %v", err)
+				}
 			}
 			s.hub.Unlock()
 			s.nudgeEnded()

@@ -356,8 +356,11 @@ export function useAnnotations({
       if (
         target instanceof Element &&
         !popover.current?.contains(target) &&
-        // The window sits in the side panel (#7026): its tabs, Close and the rail keep it.
-        !target.closest('[role="listbox"], .tmt-side-panel, .tmt-side-rail')
+        // The window sits in the side panel (#7026): its tabs, Close and the rail keep it. So do its
+        // whiteboard and what puts a picture there (#9466).
+        !target.closest(
+          '[role="listbox"], .tmt-side-panel, .tmt-side-rail, .board-dock, .board-switch, .board-draw-on',
+        )
       ) {
         if (annotationRef.current) closeRef.current(false);
         else dismissAnnotationDiscussion();

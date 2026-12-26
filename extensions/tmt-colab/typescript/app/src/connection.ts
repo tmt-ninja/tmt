@@ -77,6 +77,7 @@ import {
   type WorkResult,
 } from './save.js';
 import type { BlockOp } from './block-model.js';
+import { BOARD_PROTOCOL, boardFrame, boardLine, type BoardLine } from './board/line.js';
 import type { SaveHunk } from './save-hunks.js';
 import { text as strings } from './strings.js';
 import {
@@ -334,7 +335,7 @@ export class Connection {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = (this.#socket = new WebSocket(admission.registration.syncUrl ?? url, [
       ...protocols,
-      ...(page ? [PAGE_STORE_PROTOCOL] : []),
+      ...(page ? [PAGE_STORE_PROTOCOL, BOARD_PROTOCOL] : []),
       'colab-sync-v2-mint-batch',
     ]));
     socket.binaryType = 'arraybuffer';
@@ -866,8 +867,21 @@ export class Connection {
       };
       this.page.connect(this.#line, frame.on);
     } else if (String(frame.type).startsWith('page-') && this.page) this.page.receive(frame);
+    else if (frame.type === 'board-ready') {
+      const socket = this.#socket;
+      this.#boards = {
+        send: (type, fields) => {
+          if (!this.#stopped && socket.readyState === WebSocket.OPEN) this.send(type, fields);
+        },
+      };
+      this.#boardPage = frame.page as string;
+      boardLine(this.#boardPage, this.#boards);
+    } else if (this.#boards && String(frame.type).startsWith('board-'))
+      boardFrame(this.#boardPage, frame);
     else throw new Error('Unexpected sync message');
   }
+  #boards?: BoardLine;
+  #boardPage = '';
   /** How full the page is, from the serve's own snapshot. Owner devices only. */
   async usage(): Promise<PageUsage> {
     return (await this.#pageRequest('usage')) as PageUsage;
@@ -1236,6 +1250,7 @@ export class Connection {
     error ??= new Error('Page closed');
     this.#stopped = true;
     this.page?.disconnect(this.#line);
+    if (this.#boards) boardLine(this.#boardPage, this.#boards, true);
     this.#tell();
     this.#objectFetch.abort();
     this.#frames.close();
