@@ -31,6 +31,8 @@ const (
 	stateForm    = "state" // the kind of a card that is a state
 	stateFormID  = "state:"
 	stateMessage = "Go on"
+	stateAgain   = "Ask it to repeat the question"
+	againMessage = "Your last question was lost when you started again, and nobody answered it. Please ask it again."
 )
 
 // stateOf is the member's state, nil when nothing holds it up.
@@ -53,6 +55,9 @@ func (a *boardApp) stateOf(identity string) *askState {
 			return &askState{kind: "notStopped", line: "You stopped it, but its turn did not end yet.", sinceMS: at, stands: true}
 		}
 	}
+	if Path(parameters, "questionLost") != true {
+		delete(a.glance.askedAgain, identity)
+	}
 	wait := Path(parameters, "wait")
 	state := &askState{}
 	state.kind, _ = Str(Path(wait, "kind"))
@@ -64,7 +69,11 @@ func (a *boardApp) stateOf(identity string) *askState {
 	}
 	switch state.kind {
 	case "", "message", "question", "approval":
-		return nil // the answer, or the form, stands in the chat
+		// The answer, or the form, stands in the chat. A lost question has neither.
+		if state.kind == "" && Path(parameters, "questionLost") == true && !inTurn(parameters) && !a.glance.askedAgain[identity] {
+			return &askState{kind: "questionLost", line: "It started again, and its open question was lost without an answer.", stands: true}
+		}
+		return nil
 	case "command", "retrying", "network":
 		state.stands = !state.busy
 	case "notice", "updated", "mcpFailed", "mcpSignIn":
@@ -99,6 +108,8 @@ func (s *askState) word() string {
 		return "MCP failed"
 	case "plan":
 		return "plan"
+	case "questionLost":
+		return "question lost"
 	case "notStopped":
 		return "does not stop"
 	}
@@ -108,7 +119,7 @@ func (s *askState) word() string {
 func (s *askState) mark(ascii bool) string {
 	glyph := cardGlyph{ascii: ascii}
 	switch s.kind {
-	case "ended", "failed", "network", "usageLimit", "signedOut", "contextFull", "mcpFailed":
+	case "ended", "questionLost", "failed", "network", "usageLimit", "signedOut", "contextFull", "mcpFailed":
 		return glyph.pick("✕", "x")
 	}
 	return glyph.pick("◆", "!")
@@ -126,6 +137,8 @@ func (a *boardApp) stateMenu(identity string) *glanceMenu {
 	switch {
 	case state.kind == "ended":
 		menu.options = append(menu.options, glanceOption{label: stateStart})
+	case state.kind == "questionLost":
+		menu.options = append(menu.options, glanceOption{label: stateAgain})
 	case state.busy:
 		menu.options = append(menu.options, glanceOption{label: stateStop})
 	case state.kind == "failed" || state.kind == "network" || state.kind == "retrying" || state.kind == "usageLimit":
@@ -144,13 +157,21 @@ func (a *boardApp) actOnState(member, action string) {
 		a.stopTurn(member)
 	case stateStart:
 		a.sendRestart(name, restartRequest{identity: member, driver: a.references.agents[member].lastTool()}, false)
-	case stateGoOn:
+	case stateGoOn, stateAgain:
 		if a.view.meID == nil {
 			a.say("Write to " + name + " to go on.")
 			return
 		}
 		a.glance.choice = -1
-		a.sendPlainChat("Message/"+member, *a.view.meID, member, name, stateMessage, stateMessage)
+		words := stateMessage
+		if action == stateAgain {
+			words = againMessage
+			if a.glance.askedAgain == nil {
+				a.glance.askedAgain = map[string]bool{}
+			}
+			a.glance.askedAgain[member] = true
+		}
+		a.sendPlainChat("Message/"+member, *a.view.meID, member, name, words, words)
 	}
 }
 

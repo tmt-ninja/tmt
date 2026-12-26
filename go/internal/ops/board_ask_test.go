@@ -232,3 +232,30 @@ func TestAStoppedTurnThatDoesNotEndSaysSo(t *testing.T) {
 		t.Fatal(screen)
 	}
 }
+
+func TestALostQuestionCanBeAskedAgain(t *testing.T) {
+	a, draw := askScene(t)
+	parameters := a.references.agents[sceneMember].parameters
+	parameters.Set("questionLost", true)
+	screen := draw()
+	show(t, screen)
+	for _, want := range []string{"✕ question lost", "its open question was lost", stateAgain, stateLeave} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("no %q:\n%s", want, screen)
+		}
+	}
+	before := len(a.jobs)
+	a.actOnState(sceneMember, stateAgain)
+	if len(a.jobs) == before {
+		t.Fatal("nothing was sent")
+	}
+	if screen := draw(); strings.Contains(screen, stateAgain) {
+		t.Fatalf("the card stays after it was asked:\n%s", screen)
+	}
+	parameters.Set("questionLost", nil)
+	draw()
+	parameters.Set("questionLost", true)
+	if screen := draw(); !strings.Contains(screen, stateAgain) {
+		t.Fatalf("the next lost question is not shown:\n%s", screen)
+	}
+}

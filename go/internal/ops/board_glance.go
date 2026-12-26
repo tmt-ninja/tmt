@@ -81,7 +81,8 @@ type glanceState struct {
 	// stopHit is Stop this turn in the row above the message field.
 	stopHit tui.Rect
 	// stopped is when the person stopped the turn of a member that still runs.
-	stopped map[string]uint64
+	stopped    map[string]uint64
+	askedAgain map[string]bool // members asked to repeat a lost question
 }
 
 type glanceHit struct {
