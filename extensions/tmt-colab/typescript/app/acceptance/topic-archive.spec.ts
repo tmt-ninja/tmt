@@ -58,18 +58,19 @@ for (const pageStore of [false, true])
         await expect(block).toBeVisible();
         const menu = page.getByRole('menu', { name: 'Block actions' });
         const dialog = page.getByRole('dialog', { name: 'Archive “Billing”?' });
-        const ask = async () => {
+        const ask = async (look?: string) => {
           const title = page.locator(`[data-block-id="${topic}"]`);
           await title.getByText('Billing', { exact: true }).click();
           await title.getByRole('button', { name: 'Topic actions' }).click();
           const items = menu.getByRole('menuitem');
           await expect(items.last()).toContainText('Delete');
+          if (look) await capture(page, look);
           await items.filter({ hasText: 'Archive…' }).click();
           await expect(dialog).toBeVisible();
         };
 
         await test.step('the question says what leaves the page, and Cancel changes nothing', async () => {
-          await ask();
+          await ask('menu');
           await expect(dialog).toContainText('1 block leaves this page.');
           await expect(dialog).toContainText('the topic is not in what you share');
           await capture(page, 'question');
