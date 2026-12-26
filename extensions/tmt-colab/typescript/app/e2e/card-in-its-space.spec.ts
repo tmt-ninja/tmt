@@ -333,23 +333,53 @@ for (const width of [1440, 390])
       });
   });
 
-test('a page that grows by eight presses in a row keeps its card', async ({ page }) => {
+for (const pace of [200, 320, 400, 500, 700])
+  test(`a page that grows by eight presses in a row, one each ${pace} ms, keeps its card (#9432)`, async ({
+    page,
+  }) => {
+    await page.goto(fixturePage);
+    await run(page, 'mount', {});
+    await run(page, 'change', moving(0));
+    await together(page, 'first');
+    for (let height = 120; height <= 540; height += 60) {
+      await script(page, `art.style.height='${height}px'`);
+      await page.waitForTimeout(pace);
+    }
+    await together(page, 'after the presses');
+    expect(await scrollMode(page)).toBe('window');
+  });
+
+test('a page that a person opens for longer than a movement lasts keeps its card (#9432)', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
   await page.goto(fixturePage);
   await run(page, 'mount', {});
-  await run(page, 'change', moving(0));
+  await run(
+    page,
+    'change',
+    html(
+      `<main class="wrap"><button onclick="art.style.height=art.clientHeight+40+'px'">Show more</button><div id="art"></div><p class="before">Words.</p>${ask(90)}${foot}</main>`,
+    ),
+  );
   await together(page, 'first');
-  for (let height = 120; height <= 540; height += 60) {
-    await script(page, `art.style.height='${height}px'`);
-    await page.waitForTimeout(200);
+  const more = page.frameLocator('#ask-page-fixture iframe').getByRole('button');
+  for (const until = Date.now() + 13_000; Date.now() < until;) {
+    await more.click();
+    await page.waitForTimeout(350);
   }
   await together(page, 'after the presses');
   expect(await scrollMode(page)).toBe('window');
 });
 
-for (const [name, css] of [
-  ['at once', ''],
-  ['with a transition', 'transition:height .3s;'],
-])
+const byScript = (step: string) =>
+  `<script>const fit=()=>{late.style.height=innerHeight+120+'px'};addEventListener('resize',()=>${step});fit()</script>`;
+for (const [name, css, own, within = 20_000] of [
+  ['at once', 'height:calc(100vh + 120px)', '', 5000],
+  ['with a transition', 'transition:height .3s;height:calc(100vh + 120px)', ''],
+  ['by its script', '', byScript('fit()'), 5000],
+  ['by its script, late', '', byScript('setTimeout(fit,200)')],
+] as const)
   test(`a page whose height follows the window ${name} gets its own scrolling`, async ({
     page,
   }) => {
@@ -358,12 +388,10 @@ for (const [name, css] of [
     await run(
       page,
       'change',
-      html(
-        `<main class="wrap"><div style="${css}height:calc(100vh + 120px)"></div>${ask(90)}</main>`,
-      ),
+      html(`<main class="wrap"><div id="late" style="${css}"></div>${ask(90)}</main>${own}`),
     );
-    // One that moves toward the window's height looks like a movement at first, and has 10 s.
-    await expect.poll(() => scrollMode(page), { timeout: 20_000 }).toBe('frame');
+    // One that takes the window's height late looks like a movement, and has 10 s.
+    await expect.poll(() => scrollMode(page), { timeout: within }).toBe('frame');
     const height = async () =>
       (await page.locator('#ask-page-fixture iframe').boundingBox())!.height;
     const taken = await height();

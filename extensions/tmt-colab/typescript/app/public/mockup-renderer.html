@@ -330,8 +330,34 @@
             }
             return open ? innerHeight + clip : 0;
           }
-          function measureHeight() {
+          // Why the page grew, for the parent's growth limit (#9432). `frame`: it did so in the very
+          // step in which the frame took another height. `press`: a person pressed in it meanwhile.
+          let pressed = false,
+            edited = false,
+            frameWidth = innerWidth,
+            frameHeight = innerHeight;
+          const notePress = (event) => {
+            pressed ||= event.isTrusted;
+          };
+          addEventListener('pointerdown', notePress, { capture: true, passive: true });
+          addEventListener('keydown', notePress, { capture: true, passive: true });
+          function frameResized() {
+            // What the page changed before this step is not the frame's doing, nor is the wrapping of a
+            // new width.
+            const byFrame = !edited && innerHeight !== frameHeight && innerWidth === frameWidth;
+            frameWidth = innerWidth;
+            frameHeight = innerHeight;
+            scheduleHeight();
+            // The page's own listeners for this resize run before the measuring.
+            if (byFrame)
+              requestAnimationFrame(() => {
+                clearTimeout(heightTimer);
+                measureHeight('frame');
+              });
+          }
+          function measureHeight(cause) {
             heightTimer = undefined;
+            edited = false;
             if (stopped || !document.body) return;
             // A hidden frame (a mockup screen paged away) has no boxes, though it can keep its width:
             // what it reads is wrong, and a root filled then stays filled. The observer calls again
@@ -362,6 +388,8 @@
             content = reading;
             const next = Math.max(1, Math.ceil(Math.max(reading, overflow, lift)));
             if (next === height && !fitChanged) return;
+            cause = next > height && height ? (cause ?? (pressed ? 'press' : undefined)) : undefined;
+            pressed = false;
             height = next;
             fitWidth = fit;
             parent.postMessage(
@@ -370,6 +398,7 @@
                 renderId,
                 height,
                 ...(mockupFit ? { width: fit } : {}),
+                ...(cause ? { cause } : {}),
               },
               '*',
             );
@@ -427,7 +456,7 @@
             if (!stopped && schemeTimer === undefined) schemeTimer = setTimeout(measureScheme, 100);
           };
           const scheduleHeight = () => {
-            if (!stopped && heightTimer === undefined) heightTimer = setTimeout(measureHeight, 100);
+            if (!stopped && heightTimer === undefined) heightTimer = setTimeout(() => measureHeight(), 100);
             scheduleScheme();
           };
           // END FRAME CORE
@@ -732,6 +761,7 @@
               )
             )
               configureImages(imageRequestId);
+            edited = true;
             scheduleHeight();
           });
           addEventListener(
@@ -771,7 +801,7 @@
             },
             { once: true },
           );
-          addEventListener('resize', scheduleHeight);
+          addEventListener('resize', frameResized);
           addEventListener(
             'pagehide',
             () => {
@@ -786,7 +816,7 @@
               document.removeEventListener('auxclick', anchor, true);
               document.removeEventListener('keydown', anchor, true);
               document.removeEventListener('keydown', onKey);
-              removeEventListener('resize', scheduleHeight);
+              removeEventListener('resize', frameResized);
             },
             { once: true },
           );
