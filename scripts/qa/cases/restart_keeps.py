@@ -130,7 +130,7 @@ def older(host, *change):
         w.check(panes(w) == places, 'no terminal came or went', f'before {places}\nnow {panes(w)}')
         w.check(f"pid={now['pid']} " in w.screen(poet.pane), 'the terminal of Poet shows the agent that runs now', w.screen(poet.pane)[-900:])
         if host == 'tmux' or asks(w.old):  # Else the old program wrote it in the built-in terminal itself, above the new agent.
-            w.check('was not recorded' not in w.screen(poet.pane, 0), 'the terminal of Poet has no message that its end was not recorded', w.screen(poet.pane)[-900:])
+            w.check('was not recorded' not in w.screen(poet.pane), 'the terminal of Poet has no message that its end was not recorded', w.screen(poet.pane)[-900:])
         poet.keeps('a restart after an upgrade')
     return case
 
