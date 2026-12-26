@@ -384,7 +384,7 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 			if p.send("page-changed", c) != nil {
 				break
 			}
-			if c.Blocks && p.who.shared {
+			if c.Blocks {
 				p.threadsDue() // they get the comments of what the page shows now
 			}
 		}
@@ -571,7 +571,16 @@ func (s *Server) guestThreads(ctx context.Context, who visitor) (string, []page.
 	if err != nil {
 		writer = ""
 	}
-	c := v.Conversations()
+	p, err := s.owner.Pages.Open(ctx, who.page, time.Now())
+	if err != nil {
+		return "", nil, nil, err
+	}
+	shown := map[string]bool{}
+	now, _ := p.View()
+	for id := range now.Blocks {
+		shown[id] = true
+	}
+	c := v.Conversations().About(shown)
 	return writer, c.GuestThreads(), c.GuestReplies(), nil
 }
 

@@ -255,6 +255,51 @@ func TestAGuestsCommentReachesThePage(t *testing.T) {
 	}
 }
 
+// Whoever takes the block off the page, the guest, the owner's browser or a
+// command, the guest gets the comments of what is shown then.
+func TestAGuestOfALocalPageGetsTheCommentsOfWhatItShows(t *testing.T) {
+	f := hubFixture(t)
+	owner := f.openTab(t, f.dial(t, 4, pageStoreProtocol), id(4))
+	owner.next("page-ready")
+	owner.join(id(80), true)
+	g := f.guestTab(t)
+	g.join()
+	told := func(want int) {
+		t.Helper()
+		var got struct{ Threads []page.Thread }
+		for g.next("threads", &got); len(got.Threads) != want; g.next("threads", &got) {
+		}
+	}
+	if answer := g.comment(90, page.GuestComment{Block: id(typedBlock), Body: "Is this right?"}); answer["code"] != nil {
+		t.Fatal(answer)
+	}
+	told(1)
+	op := func(kind string) object { return object{"op": kind, "id": id(typedBlock)} }
+	change := func(kind string) colabschema.PageOp {
+		return colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op(kind)}}}}
+	}
+	for i, by := range []func(kind string){
+		func(kind string) { g.send(change(kind)); g.changed(); owner.changed() },
+		func(kind string) { owner.send(change(kind)); g.changed(); owner.changed() },
+		func(kind string) { f.command(t, op(kind)); g.changed(); owner.changed() },
+	} {
+		by("delete")
+		told(0)
+		g.join()
+		var got struct{ Threads []page.Thread }
+		if g.next("threads", &got); len(got.Threads) != 0 {
+			t.Fatalf("%d, on the way back: %+v", i, got.Threads)
+		}
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		if n := len(v.Conversations().Threads); n != 1 {
+			t.Fatal("the owner gets every comment, not", n)
+		}
+		by("restore")
+		told(1)
+	}
+}
+
 func TestAGuestAsksForNothingElse(t *testing.T) {
 	f := hubFixture(t)
 	f.otherPage(t, 9)
