@@ -8,33 +8,22 @@ import {
   renderConversationsMarkdown,
   serializeConversations,
 } from './conversations.js';
+import { STANDALONE_FILE, type ExportFile } from './export-files.js';
+import { attachmentDigest, hex } from './hex.js';
 import { validateOwn, validateProjection, type OwnState } from './fold-protocol.js';
 import type { attachment } from '@tmt/colab-client';
 import {
-  attachmentDigest,
   type ExportAttachment,
   type ExportAttachmentReason,
   type ExportAttachmentState,
 } from './export-attachments.js';
 import {
   DERIVED_FROM,
-  STANDALONE_FILE,
   deriveStandalone,
   type StandaloneOutcome,
   type StandaloneRequest,
 } from './standalone.js';
 
-export const DISCLOSURE =
-  'This creates an unencrypted copy of the page. Anyone with these files can read it.';
-/** A published file name: one of the four page files, or `attachments/<attachmentId>`. */
-export type ExportFile = string;
-/** The four page files every export publishes, in order; a page's `work.json` follows its HTML when it has work, a page that opts in to the runtime adds `page.standalone.html` (#1693), and attachments sit between the conversations and the manifest. */
-export const PAGE_FILES: readonly ExportFile[] = [
-  'page.html',
-  'conversations.json',
-  'conversations.md',
-  'manifest.json',
-];
 /** One bundle never exceeds this many bytes of conversations (both files together). */
 export const CONVERSATIONS_BYTES = 8 * 1024 * 1024;
 export interface ExportView {
@@ -75,9 +64,6 @@ export interface FileInfo {
   readonly sha256: string;
   /** The file this one is derived from (`page.standalone.html` from `page.html`). */
   readonly derivedFrom?: ExportFile;
-}
-export function hex(bytes: Uint8Array): string {
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** Caller admission supplies the view. Copy everything before the first await;
@@ -350,55 +336,5 @@ export class ExportBundle {
     const bytes = this.#bytes.get(name);
     requireValue(bytes !== undefined);
     return new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' });
-  }
-}
-
-/** Parent-only blob download lifecycle: one URL per request, revoked after hand-off and
- * on close. A request is not evidence of a saved file. */
-export class BlobDownloads {
-  #urls = new Map<string, ReturnType<typeof setTimeout>>();
-  #closed = false;
-  request(blob: Blob, filename: string): void {
-    requireValue(!this.#closed);
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    try {
-      anchor.href = url;
-      anchor.download = filename;
-      anchor.hidden = true;
-      document.body.append(anchor);
-      anchor.click();
-      // Let the browser consume its download request before revoking the URL.
-      this.#urls.set(
-        url,
-        setTimeout(() => this.#revoke(url), 1000),
-      );
-    } catch (error) {
-      URL.revokeObjectURL(url);
-      throw error;
-    } finally {
-      anchor.remove();
-    }
-  }
-  #revoke(url: string) {
-    clearTimeout(this.#urls.get(url));
-    this.#urls.delete(url);
-    URL.revokeObjectURL(url);
-  }
-  close() {
-    this.#closed = true;
-    for (const url of this.#urls.keys()) this.#revoke(url);
-  }
-}
-
-/** The export bundle's files through the shared download lifecycle. */
-export class Downloads {
-  #blobs = new BlobDownloads();
-  constructor(readonly bundle: ExportBundle) {}
-  request(name: ExportFile): void {
-    this.#blobs.request(this.bundle.blob(name), this.bundle.downloadName(name));
-  }
-  close() {
-    this.#blobs.close();
   }
 }

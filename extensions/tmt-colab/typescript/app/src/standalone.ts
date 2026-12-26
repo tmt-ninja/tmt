@@ -7,10 +7,9 @@
  * its head, so the page looks and works when it is opened from disk with no Colab and no network.
  * Native export writes the same bytes (`go/internal/adapters/colab/serve/assets.go`);
  * `vectors/export-v1.json` pins both. */
-import type { ExportFile } from './export.js';
+import type { ExportFile } from './export-files.js';
 
-/** The published name of the derived file, and the file the manifest says it is derived from. */
-export const STANDALONE_FILE: ExportFile = 'page.standalone.html';
+/** The file the manifest says the standalone copy is derived from. */
 export const DERIVED_FROM: ExportFile = 'page.html';
 
 /** The renderer frame's policy without its `sandbox` directive, the one a `<meta>` cannot carry:
