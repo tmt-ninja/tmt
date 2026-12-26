@@ -400,8 +400,8 @@ func (w Workspace) Freeze(ctx context.Context, p Page) (uint64, error) {
 	return at.Revision, nil
 }
 
-// Drop takes a page out of the service for good, also one that is out already or
-// never came. The service refuses one that is not frozen.
+// Drop takes a page out of the service for good, also one that is out already.
+// The service refuses one that is live.
 func (w Workspace) Drop(ctx context.Context, p Page) error {
 	return notNow(w.tell(ctx, http.MethodDelete, "pages/"+p.Remote, nil))
 }
