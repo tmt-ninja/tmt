@@ -35,3 +35,8 @@ BOARD_STATE=/path/to/a/directory BOARD_PAGES=/path/to/pages BOARD_PORT=5133 \
 
 `BOARD_STATE/ready.json` then has the link that pairs one browser, and the pages. Make the file
 `BOARD_STATE/stop` to end it; all in it is deleted.
+
+Give each instance a `TMPDIR` and a `TMT_ACCEPTANCE_BIN_DIR` of its own. The acceptance harness keeps a
+list of its worlds in the temporary directory, by checkout, and every run stops those on the list: a
+second instance or an acceptance run would end this one while somebody draws in it. A build into the
+same directory would change the programs under it.

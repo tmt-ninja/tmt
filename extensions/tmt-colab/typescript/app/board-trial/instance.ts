@@ -130,7 +130,8 @@ test('a private Colab for the board', async () => {
     };
     while (!existsSync(stop)) {
       answers();
-      if (!waiting) await offer();
+      // A link that cannot be made is no reason to end a Colab that a person is drawing in.
+      if (!waiting) await offer().catch((error: unknown) => console.warn(String(error)));
       await new Promise((next) => setTimeout(next, 500));
     }
   } finally {
