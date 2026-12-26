@@ -47,7 +47,9 @@ func tailscaleOff(out io.Writer, b door.NetworkBinding) error {
 	if !ok {
 		return nil
 	}
-	_, err := fmt.Fprintf(out, `If Tailscale still passes connections on to port %d and you do not open the entry again, take that back:
+	_, err := fmt.Fprintf(out, `Remote does not change Tailscale. A forwarding rule for this entry stays, and passes connections on to whatever program uses port %d next. Look at it:
+  tailscale serve status
+If you do not open the entry again, take it back, then look once more:
   tailscale serve --https=%d off
 `, listen.Port(), public)
 	return err
