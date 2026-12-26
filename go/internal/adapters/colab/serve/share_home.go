@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 )
 
 // bringHome takes home a page that another computer shared, from the service that
@@ -77,7 +78,8 @@ func (s *Server) homeAsNew(ctx context.Context, p *shares.Page, home *shares.Hom
 		_, err = s.newHome(ctx, "share-home", p.Remote, home, comments, files)
 		return err
 	}
-	if ctx.Err() != nil {
+	// A computer that is too busy to tell says nothing about the size.
+	if !doesNotFit(err) && !errors.Is(err, colabdecoder.ErrInvalidOutput) {
 		return err
 	}
 	if _, err = s.newHome(ctx, "share-home", p.Remote, home, nil, files); err != nil {

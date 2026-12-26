@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -168,5 +169,36 @@ func onlyOthers(t *testing.T, service *ownerline.Carrier) {
 		}
 		_, err = service.Freeze(t.Context(), p)
 		must(t, err)
+	}
+}
+
+// A computer that was too busy for the text puts the comments nowhere else for it.
+func TestABusyComputerTakesAPageHomeLaterAsItIs(t *testing.T) {
+	service := native(t)
+	before, _ := withFiles(t)
+	now, _ := withFiles(t)
+	before.joins(t, service, service.Address)
+	now.joins(t, service, service.Address)
+	if _, err := before.applySharing(t.Context(), "share.start", id(1), []byte(`{"workspace":"home"}`)); err != nil {
+		t.Fatal(err)
+	}
+	p := before.sharedAs(t)
+	if ok, raw := ownerline.Tool(t, service.Workspace, p, ownerline.OpenAgent(t, service.Workspace, p), "comment", object{"block": id(typedBlock), "body": "Said there"}); !ok {
+		t.Fatal(raw)
+	}
+	must(t, now.owner.Decoder.SetDeadline(time.Nanosecond))
+	if out, err := now.brings(t, p.Remote); err == nil {
+		t.Fatal("no time, and home:", out)
+	}
+	must(t, now.owner.Decoder.SetDeadline(heldDeadline))
+	out, err := now.brings(t, p.Remote)
+	must(t, err)
+	if out["comments"] != nil || out["undeleted"] != nil {
+		t.Fatal(out)
+	}
+	v, err := now.owner.Read(t.Context(), str(out["saved"]))
+	must(t, err)
+	if raw, _ := json.Marshal(v.Content["blocks"]); bytes.Count(raw, []byte("Said there")) != 1 {
+		t.Fatal(string(raw))
 	}
 }
