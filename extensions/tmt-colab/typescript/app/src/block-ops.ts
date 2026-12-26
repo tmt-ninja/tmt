@@ -9,6 +9,7 @@ import {
   CONTAINER_TYPES,
   isBlockType,
   PAGE_PARENT,
+  ROW_TYPE,
   type Parent,
   tableColumns,
   TEXT_TYPES,
@@ -536,14 +537,19 @@ function marksBack(was: BlockRecord, ops: readonly BlockOp[]): BlockOp[] {
   return markChanges(was.id, text, marks, was.marks);
 }
 
+/** All that has a place under `parent`, deleted ones too, in order. */
+const placesIn = (tree: BlockTree, parent: string): string[] =>
+  [...tree.records()]
+    .filter((block) => block.parent === parent)
+    .sort((a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : a.id < b.id ? -1 : 1))
+    .map(({ id }) => id);
+
 /** What stands right before `id`, deleted blocks too: they keep their places, and one that comes back
  * later is again on the side of `id` where it was. */
 function placeBefore(tree: BlockTree, parent: Parent, id: string): string | null {
   if (tree.get(id)!.parent !== parent) return afterAt(tree, parent, tree.indexOf(id), id);
-  const places = [...tree.records()]
-    .filter((block) => block.parent === parent)
-    .sort((a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : a.id < b.id ? -1 : 1));
-  return places[places.findIndex((block) => block.id === id) - 1]?.id ?? null;
+  const places = placesIn(tree, parent);
+  return places[places.indexOf(id) - 1] ?? null;
 }
 
 /** `ops` of a step made again. An undo leaves what the step inserted as deleted blocks, so they are
@@ -558,6 +564,57 @@ export function madeAgain(tree: BlockTree, ops: readonly BlockOp[]): BlockOp[] {
     return was.parent !== parent || !known || placeBefore(tree, parent, id) === after
       ? [restore]
       : [restore, { op: 'move', id, parent, after }];
+  });
+}
+
+/** All that has a place under each parent that `ops` move blocks to, in order. */
+export function placesFor(tree: BlockTree, ops: readonly BlockOp[]): ReadonlyMap<string, string[]> {
+  const parents = new Set(ops.flatMap((op) => (op.op === 'move' ? [op.parent] : [])));
+  return new Map([...parents].map((parent) => [parent, placesIn(tree, parent)]));
+}
+
+/** `ops` of an earlier step with a place for each block on the page as it is now. Where others took
+ * the block before it away, it goes after the nearest one that is still there (`places`, from when
+ * the step was made). Where what held it is gone or archived, it stands on the page there. */
+export function placedNow(
+  tree: BlockTree,
+  ops: readonly BlockOp[],
+  places: ReadonlyMap<string, readonly string[]>,
+): BlockOp[] {
+  if (!ops.some(({ op }) => op === 'move' || op === 'restore')) return [...ops];
+  const parents = new Map<string, string>();
+  const parentOf = (id: string) => parents.get(id) ?? tree.get(id)?.parent;
+  const back = new Set(ops.flatMap((op) => (op.op === 'restore' ? [op.id] : [])));
+  const open = (id: string): boolean => {
+    if (id === PAGE_PARENT) return true;
+    const block = tree.get(id);
+    return !!block && (!block.deleted || back.has(id)) && !isArchived(block) && open(parentOf(id)!);
+  };
+  /** The outermost block around `id`, which has a place on the page also when it is deleted. */
+  const outer = (id: string): string =>
+    parentOf(id) === PAGE_PARENT ? id : outer(parentOf(id) ?? PAGE_PARENT);
+  const move = (id: string, parent: string, after: string | null): BlockOp => {
+    parents.set(id, parent);
+    return { op: 'move', id, parent, after };
+  };
+  return ops.flatMap((op): BlockOp[] => {
+    if (op.op === 'restore') {
+      const { id } = op;
+      const parent = parentOf(id);
+      // A table's row stays in its table.
+      if (!parent || tree.get(id)!.type === ROW_TYPE || !tree.get(parent) || open(parent))
+        return [op];
+      return [op, move(id, PAGE_PARENT, outer(parent))];
+    }
+    if (op.op !== 'move' || !tree.get(op.id)) return [op];
+    const { id, parent, after } = op;
+    if (tree.get(parent) && !open(parent)) return [move(id, PAGE_PARENT, outer(parent))];
+    if (after === null || parentOf(after) === parent) return [move(id, parent, after)];
+    const order = places.get(parent) ?? [];
+    const near = order
+      .slice(0, Math.max(0, order.indexOf(after)))
+      .findLast((one) => one !== id && parentOf(one) === parent);
+    return [move(id, parent, near ?? null)];
   });
 }
 

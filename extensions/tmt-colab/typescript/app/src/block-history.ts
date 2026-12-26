@@ -1,7 +1,7 @@
 import { textMerge, type attachment } from '@tmt/colab-client';
 import { typedMarks } from './block-marks.js';
 import type { BlockOp, BlockRecord } from './block-model.js';
-import { inverseOps } from './block-ops.js';
+import { inverseOps, placedNow, placesFor } from './block-ops.js';
 import { BlockTree } from './block-tree.js';
 
 /** How many gestures ⌘Z can take back. */
@@ -45,6 +45,8 @@ export type Entry = {
   run?: Run;
   before?: Texts;
   after?: Texts;
+  /** The order under each parent that the step moved blocks to or from. */
+  places?: ReadonlyMap<string, readonly string[]>;
   /** What the step changed in the page's list of files, and what takes that back (#9447). */
   listing?: Listing;
 };
@@ -52,6 +54,8 @@ interface Listing {
   readonly change: attachment.DocumentChange;
   readonly inverse: attachment.DocumentChange;
 }
+
+const NO_PLACES: ReadonlyMap<string, readonly string[]> = new Map();
 
 /** The texts `ops` change or mark, before them and after them. */
 function texts(tree: BlockTree, ops: readonly BlockOp[]): { before: Texts; after: Texts } {
@@ -192,7 +196,14 @@ export class BlockHistory {
     listing?: Listing,
   ) {
     if (!ops.length) return;
-    this.#push({ ops: [...ops], inverse, ...texts(before, ops), ...(listing && { listing }) });
+    const places = placesFor(before, [...ops, ...inverse]);
+    this.#push({
+      ops: [...ops],
+      inverse,
+      places,
+      ...texts(before, ops),
+      ...(listing && { listing }),
+    });
   }
   /**
    * Typing just sent in one block or one table cell (#6742): `before` is the block (the row, for a
@@ -266,13 +277,13 @@ export class BlockHistory {
     if (!entry) return undefined;
     if (entry.run) entry.run.open = false;
     this.#redo.push(entry);
-    return rebased(entry.inverse, entry.after, tree);
+    return placedNow(tree, rebased(entry.inverse, entry.after, tree), entry.places ?? NO_PLACES);
   }
   /** The ops that make the latest undone gesture again on the page as it is in `tree`. */
   redo(tree: BlockTree): BlockOp[] | undefined {
     const entry = this.#redo.pop();
     if (!entry) return undefined;
     this.#undo.push(entry);
-    return rebased(entry.ops, entry.before, tree);
+    return placedNow(tree, rebased(entry.ops, entry.before, tree), entry.places ?? NO_PLACES);
   }
 }

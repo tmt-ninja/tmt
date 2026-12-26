@@ -4,7 +4,13 @@ import { applyOps } from '../src/block-apply.js';
 import { copiedBlocks, cutBlocks, lostBlocks, pasteOver } from '../src/block-copy.js';
 import { dropTarget } from '../src/block-drop.js';
 import { BlockHistory } from '../src/block-history.js';
-import { type BlockOp, type BlockRecord, PAGE_PARENT, type Parent } from '../src/block-model.js';
+import {
+  canHold,
+  type BlockOp,
+  type BlockRecord,
+  PAGE_PARENT,
+  type Parent,
+} from '../src/block-model.js';
 import {
   allOf,
   deleteBlocks,
@@ -423,4 +429,109 @@ it('random gestures lose no block and double none, and undoing all of them gives
   }
   for (const kind of ['delete', 'over', 'nudge', 'drop', 'copy', 'split', 'join', 'leave'])
     expect(met.get(kind), kind).toBeGreaterThan(50);
+});
+
+it('with a second writer on the page, undoing all of one’s own keeps every block of both', () => {
+  const originals = new Set(page().map(({ id }) => id));
+  let theirs = 0;
+  for (let seed = 1; seed <= 400; seed++) {
+    const roll = dice(seed);
+    const history = new BlockHistory();
+    let blocks: readonly BlockRecord[] = page();
+    const whole = new BlockTree(blocks).flat().map(({ id }) => id);
+    const added: string[] = [];
+    /** The other person adds a block or moves one, among what was on the page from the start. */
+    const other = (step: string) => {
+      const tree = new BlockTree(blocks);
+      const all = tree.flat().filter(({ id }) => originals.has(id));
+      if (!all.length || roll(2)) return;
+      const beside = all[roll(all.length)]!;
+      const parent = tree.parentOf(beside.id)!;
+      if (parent !== PAGE_PARENT && !originals.has(parent)) return;
+      if (roll(2)) {
+        const id = `theirs-${step}`;
+        added.push(id);
+        blocks = applyOps(blocks, [
+          { op: 'insert', id, type: 'paragraph', parent, after: beside.id, text: id },
+        ]);
+      } else {
+        const moved = all[roll(all.length)]!;
+        if (moved.id === beside.id || tree.within(beside.id, moved.id)) return;
+        if (parent !== PAGE_PARENT && !canHold(tree.get(parent)!.type, moved.type)) return;
+        blocks = applyOps(blocks, [{ op: 'move', id: moved.id, parent, after: beside.id }]);
+      }
+      theirs++;
+    };
+    let steps = 0;
+    for (let step = 0; step < 15; step++) {
+      const tree = new BlockTree(blocks);
+      const all = tree.flat().map(({ id }) => id);
+      if (!all.length) break;
+      const a = all[roll(all.length)]!;
+      const chosen = selectedIds(tree, { anchor: a, focus: all[roll(all.length)]! });
+      const kind = roll(4);
+      const id = `${seed}-${step}`;
+      const ops =
+        kind === 0
+          ? deleteBlocks(tree, chosen)
+          : kind === 1
+            ? nudgeBlocks(tree, chosen, roll(2) ? 'up' : 'down')
+            : kind === 2
+              ? [insertOver(tree, chosen, id, 'over'), ...deleteBlocks(tree, chosen)]
+              : joinBlock(tree, a);
+      if (ops.length) {
+        history.record(tree, ops);
+        blocks = applyOps(blocks, ops);
+        steps++;
+      }
+      other(id);
+    }
+    for (let at = 0; at < steps; at++) {
+      const tree = new BlockTree(blocks);
+      blocks = applyOps(blocks, history.undo(tree)!);
+      other(`${seed}-undo-${at}`);
+    }
+    const now = new BlockTree(blocks);
+    const seen = now.flat().map(({ id }) => id);
+    expect(seen.toSorted(), `seed ${seed}`).toEqual([...whole, ...added].toSorted());
+    for (const one of now.flat())
+      if (one.type === 'topic') expect(now.parentOf(one.id), `seed ${seed}`).toBe(PAGE_PARENT);
+    for (const id of whole)
+      if (now.get(id)!.text !== undefined)
+        expect(now.get(id)!.text, `seed ${seed}, ${id}`).toBe(
+          page().find((one) => one.id === id)!.text,
+        );
+  }
+  expect(theirs).toBeGreaterThan(1000);
+});
+
+describe('undo after another person changed what is around', () => {
+  const step = (ops: BlockOp[], theirs: BlockOp[], start = page()) => {
+    const history = new BlockHistory();
+    history.record(new BlockTree(start), ops);
+    const now = applyOps(applyOps(start, ops), theirs);
+    return drawn(applyOps(now, history.undo(new BlockTree(now))!));
+  };
+  const tree = new BlockTree(page());
+  it('puts a moved block after the nearest one that is still there', () => {
+    const out = moveBlock(tree, 'two', PAGE_PARENT, 0);
+    const theirs: BlockOp[] = [{ op: 'move', id: 'card', parent: PAGE_PARENT, after: 'end' }];
+    expect(step(out, theirs).slice(0, 4)).toEqual([
+      'root/above:above',
+      'root/T:T',
+      'T/one:one',
+      'T/two:two',
+    ]);
+  });
+  it.each<[string, BlockOp]>([
+    ['deleted', { op: 'delete', id: 'T' }],
+    ['archived', { op: 'props', id: 'T', set: { archived: { at: 1, by: 'x' } }, unset: [] }],
+  ])('puts a block of a topic that was %s on the page, where the topic was', (_, theirs) => {
+    for (const ops of [deleteBlocks(tree, ['two']), moveBlock(tree, 'two', PAGE_PARENT, 0)]) {
+      const now = step(ops, [theirs]).filter((one) => one.startsWith('root/'));
+      const at = now.indexOf('root/two:two');
+      expect(now[at + 1]).toBe('root/below:below');
+      expect(now[at - 1]).toBe(theirs.op === 'delete' ? 'root/above:above' : 'root/T:T');
+    }
+  });
 });
