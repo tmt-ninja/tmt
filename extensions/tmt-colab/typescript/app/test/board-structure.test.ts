@@ -218,3 +218,25 @@ it('a ring on a picture says which part of it, and only of the picture that is s
   expect(partOf([-20, 300, 440, 40], pictures)).toEqual({ on: 'below', part: [0, 75, 100, 10] });
   expect(partOf([500, 500, 40, 40], pictures)).toEqual({});
 });
+
+it('keeps a very long pen line small enough for the serve, and the same when it is read again', () => {
+  const points = Array.from({ length: 20_000 }, (_, at): readonly [number, number] => [
+    300 + 280 * Math.sin(at / 9),
+    at / 40,
+  ]);
+  const drawn = (points: readonly (readonly [number, number])[]): Drawn => ({
+    id: 'long',
+    type: 'freedraw',
+    x: 0,
+    y: 0,
+    width: 600,
+    height: 500,
+    points,
+  });
+  const [mark] = keepBoard([drawn(points)]).items;
+  expect(JSON.stringify(mark).length).toBeLessThan(32 * 1024);
+  expect(mark!.at![2]).toBeGreaterThan(550);
+  const again = unpackLine(mark!.line!, mark!.at as Place);
+  expect(again.length).toBeGreaterThan(2000);
+  expect(keepBoard([drawn(again)]).items[0]).toEqual(mark);
+});

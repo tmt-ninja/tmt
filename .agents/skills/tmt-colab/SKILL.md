@@ -34,6 +34,8 @@ The Colab contract owns the product limits.
   modules, invariants and tests.
 - [references/discussion.md](references/discussion.md): typed threads/comments,
   cosmetic quote anchors, parent actions and verification.
+- [references/whiteboard.md](references/whiteboard.md): the board of a conversation:
+  modules, drawing rules and checks.
 
 - [references/page-chrome.md](references/page-chrome.md): frameless page viewport,
   single-row chrome, persistent drawers and responsive layout verification.

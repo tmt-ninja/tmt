@@ -216,6 +216,24 @@ export function unpackLine(line: readonly number[], [left, top]: readonly number
   return points;
 }
 
+/** The serve takes 32 KiB for one thing, and a pen that fills a whole patch without a pause goes over
+ * that. Points that lie close together go first; a shorter line stays as it was drawn. */
+const LINE_LENGTH = 24 * 1024;
+function packMark(points: readonly Point[]): Pick<BoardItem, 'line' | 'at'> {
+  let kept = points;
+  for (let apart = 1; ; apart *= 1.5) {
+    const at = around(kept);
+    const line = packLine(kept, at);
+    if (JSON.stringify(line).length <= LINE_LENGTH) return { line, at };
+    let last = points[0]!;
+    kept = points.filter((point, index) => {
+      const far = Math.hypot(point[0] - last[0], point[1] - last[1]) >= apart;
+      if (far) last = point;
+      return far || !index || index === points.length - 1;
+    });
+  }
+}
+
 /** The drawing as it is kept: from these items alone it can be drawn again. */
 export function keepBoard(
   drawn: readonly Drawn[],
@@ -283,8 +301,8 @@ export function keepBoard(
     }
     if (kind === 'mark') {
       const points = absolute(one);
-      const at = points.length ? around(points) : place(one);
-      return [{ ...start, ...rest, line: packLine(points, at), at }];
+      const line = points.length ? packMark(points) : { line: [], at: place(one) };
+      return [{ ...start, ...rest, ...line }];
     }
     if (kind === 'picture') {
       const name = one.fileId ? fileName(one.fileId) : undefined;
