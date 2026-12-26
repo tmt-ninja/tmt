@@ -33,6 +33,7 @@ import {
   type ObjectRead,
 } from './harness/delivery-diagnostic.js';
 import { captureResponsive } from './harness/captures.js';
+import { reviewScreenshot } from '../e2e/captures.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { text } from '../src/strings.js';
@@ -517,6 +518,113 @@ async function openFiles(page: Page) {
   await toggle.click();
   return page.getByTestId('files-panel');
 }
+
+for (const width of [1440, 390])
+  test(`the Files panel adds files to a page of blocks and takes them off at ${width} (#9447)`, async () => {
+    test.setTimeout(180_000);
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const author = await pairBrowser(world, 'block-files');
+      world.linkExtensions();
+      const cli = (...args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created = cli('page', 'create', '--title', 'Notes', '--structured', '--no-open');
+      const paragraph = (text: string) =>
+        cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', text);
+      for (let line = 1; line <= 30; line++) paragraph(`Line ${line}.`);
+      const listed = () =>
+        (
+          (
+            cli('page', 'read', created.pageId) as {
+              meta: { attachments?: { filename: string }[] };
+            }
+          ).meta.attachments ?? []
+        ).map(({ filename }) => filename);
+      const page = await openPage(door, author, created);
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByText('Line 1.', { exact: true })).toBeVisible({ timeout: 30_000 });
+      const capture = async (state: string) => {
+        for (const scheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme: scheme });
+          await expect
+            .poll(() => page.evaluate(() => document.getAnimations().length), { timeout: 10_000 })
+            .toBe(0);
+          await reviewScreenshot(page, `files-blocks-${state}-${width}-${scheme}.png`);
+        }
+        await page.emulateMedia({ colorScheme: 'light' });
+      };
+      const picture = page.locator('[data-block-id]').getByRole('img', { name: 'sketch.png' });
+      const card = page.locator('[data-block-id] .tmt-block-file');
+      const sketch = await page.evaluate(() => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 480, height: 200 });
+        const pen = canvas.getContext('2d')!;
+        pen.fillStyle = '#5b7f95';
+        pen.fillRect(0, 0, 480, 200);
+        return canvas.toDataURL('image/png').split(',')[1]!;
+      });
+      const picked = [
+        { name: 'sketch.png', mimeType: 'image/png', buffer: Buffer.from(sketch, 'base64') },
+        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Ship the stack.') },
+      ];
+      const panel = await openFiles(page);
+      const rows = panel.getByTestId('file-row');
+      await panel.getByLabel(text.filesChoose, { exact: true }).setInputFiles(picked);
+      await panel.getByRole('button', { name: text.filesAdd, exact: true }).click();
+      await expect(rows).toHaveCount(2, { timeout: 30_000 });
+      await expect(panel.getByRole('status')).toHaveText(text.filesAdded(2));
+      await capture('added');
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      // They stand at the end of the page, which has gone there.
+      await expect(picture).toBeInViewport();
+      await expect(card).toContainText('notes.txt');
+      await capture('page');
+      expect(listed()).toEqual(['sketch.png', 'notes.txt']);
+
+      // One Undo takes the blocks and the files away, and Redo brings both back.
+      await page.getByText('Line 30.').click();
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect(picture).toHaveCount(0);
+      await expect(card).toHaveCount(0);
+      await expect.poll(listed, { timeout: 30_000 }).toEqual([]);
+      await page.keyboard.press('ControlOrMeta+Shift+z');
+      await expect(picture).toBeVisible();
+      await expect.poll(listed, { timeout: 30_000 }).toHaveLength(2);
+
+      await page.reload();
+      await expect(card).toContainText('notes.txt', { timeout: 30_000 });
+      await expect
+        .poll(() => picture.evaluate((node) => (node as HTMLImageElement).naturalWidth))
+        .toBeGreaterThan(0);
+
+      // Its card goes with the file, after the person has read so and confirmed.
+      await openFiles(page);
+      await expect(rows).toHaveCount(2, { timeout: 30_000 });
+      const note = rows.filter({ hasText: 'notes.txt' });
+      await note.getByRole('button', { name: text.attachRemove }).click();
+      const dialog = page.getByRole('dialog', { name: text.filesRemoveTitle('notes.txt') });
+      await expect(dialog).toContainText(text.filesRemoveShown(1));
+      await capture('remove');
+      expect(listed()).toHaveLength(2);
+      await dialog.getByRole('button', { name: text.filesRemoveConfirm, exact: true }).click();
+      await expect(rows).toHaveCount(1, { timeout: 30_000 });
+      await expect(card).toHaveCount(0);
+      await expect.poll(listed, { timeout: 30_000 }).toEqual(['sketch.png']);
+
+      // A picture that a mockup shows too is not taken from under it.
+      const [{ attachmentId }] = cli('page', 'read', created.pageId).meta.attachments;
+      const markup = `<p>Plan</p><img src="colab-attachment:${attachmentId}" alt="">`;
+      const props = JSON.stringify({ markup });
+      cli('block', 'insert', created.pageId, '--type', 'mockup', '--props', props);
+      await rows.getByRole('button', { name: text.attachRemove }).click();
+      const kept = page.getByRole('dialog', { name: text.filesRemoveTitle('sketch.png') });
+      await expect(kept).toContainText(text.filesRemoveAmong, { timeout: 30_000 });
+      await expect(
+        kept.getByRole('button', { name: text.filesRemoveConfirm, exact: true }),
+      ).toBeDisabled();
+      await capture('kept');
+    });
+  });
 
 test('one Add saves every file through a connection that is lost on the way (#8370)', async () => {
   await withWorld(async (world) => {

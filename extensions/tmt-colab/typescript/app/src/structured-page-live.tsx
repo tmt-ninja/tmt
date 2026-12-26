@@ -23,11 +23,12 @@ import { StructuredPage } from './structured-page.js';
 import { sameData, useSteady } from './steady.js';
 import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
-import { useBlockEditing } from './use-block-editing.js';
+import { type PageFiles, useBlockEditing } from './use-block-editing.js';
 import { LeftBlocks } from './left-blocks.js';
 import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
+import type { attachment } from '@tmt/colab-client';
 
 export { BlockLockLayer } from './block-lock-layer.js';
 
@@ -97,6 +98,7 @@ export function LiveStructuredPage({
   onTellDiagram,
   onDownloadFile,
   onSettle,
+  onFiles,
   mentionPages,
   blockPageHref,
   onCopyBlockLink,
@@ -137,6 +139,8 @@ export function LiveStructuredPage({
   onDownloadFile?(attachmentId: string): void;
   /** Give page actions the editor's flush-and-admit barrier. */
   onSettle?(settle: (() => Promise<void>) | undefined): void;
+  /** Gives the Files panel its way to change the page's files (#9447). */
+  onFiles?(files: PageFiles | undefined): void;
   /** Other pages an @ can name, under the page list's authority (#6208). */
   mentionPages?: MentionPages;
   /** Where a block on another page is, for its chip. */
@@ -281,8 +285,15 @@ export function LiveStructuredPage({
     void recovery.store.markRecoveryIssuesSeen?.(recovery.page, offerScope.issues).catch(() => {});
   }, [offerReady, offerScope, recovery]);
   const send = useCallback(
-    async (ops: BlockOp[], stored?: readonly StoredAttachment[]) => {
+    async (
+      ops: BlockOp[],
+      stored?: readonly StoredAttachment[],
+      listing?: attachment.DocumentChange,
+    ) => {
       if (!write && !held) throw new Error('Page editing unavailable');
+      const files = pageFiles;
+      if (listing && files?.changeWithBlocks)
+        return (await resendStale(() => files.changeWithBlocks!(ops, listing))).seq;
       // A batch the page moved under is sent again as a new one (#6220); a batch that adds files
       // keeps its own recovery.
       if (!stored?.length) {
@@ -400,6 +411,7 @@ export function LiveStructuredPage({
     closeBlockMenu,
     hoverBlockMenu,
     attach,
+    pageFiles: panelFiles,
     refuseFiles,
     uploads,
     choosing,
@@ -538,6 +550,10 @@ export function LiveStructuredPage({
     onSettle?.(settle);
     return () => onSettle?.(undefined);
   }, [onSettle, settle]);
+  useEffect(() => {
+    onFiles?.(panelFiles);
+    return () => onFiles?.(undefined);
+  }, [onFiles, panelFiles]);
   const earlierBlock = earlierOf === undefined ? undefined : tree.get(earlierOf);
   const page = (
     <StructuredPage
