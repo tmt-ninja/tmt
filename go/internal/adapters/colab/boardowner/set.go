@@ -187,14 +187,17 @@ func (s *Set) delete(ctx context.Context, which func(string) bool) error {
 	return s.store.Delete(ctx, stored...)
 }
 
-// Check reads every board, and names them.
+// Check reads every board with its pictures, and names them.
 func (s *Set) Check(ctx context.Context) ([]string, error) {
 	ids, err := s.store.Pages(ctx)
 	for _, id := range ids {
 		if err != nil {
 			break
 		}
-		err = (&Board{store: s.store, id: id}).load(ctx)
+		b := &Board{store: s.store, id: id}
+		if err = b.load(ctx); err == nil {
+			err = b.checkFiles(ctx)
+		}
 	}
 	return ids, err
 }

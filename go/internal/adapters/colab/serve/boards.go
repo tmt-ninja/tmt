@@ -36,6 +36,8 @@ type boards struct {
 	root string // empty in a share service, which has no boards yet
 	set  *boardowner.Set
 	done bool // the serve is ending
+	// failed is why the boards that are there did not open.
+	failed error
 	// rules has, for a page whose board somebody changed, what its signed
 	// records said last. It is read again once the page has another revision.
 	rules map[string]boardRules
@@ -125,7 +127,7 @@ func (s *Server) startBoards(ctx context.Context, root string) {
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("colab: whiteboards are not available: %v", err)
-		s.boards.root = ""
+		s.boards.root, s.boards.failed = "", err
 	}
 }
 

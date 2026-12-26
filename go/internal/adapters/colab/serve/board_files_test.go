@@ -2,10 +2,19 @@ package serve
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 func (tab *openTab) sendsPart(board string, value []byte, index int) object {
@@ -76,4 +85,69 @@ func TestATooLargePictureIsRefusedAtItsFirstPart(t *testing.T) {
 	}
 	tab.draws("chat", 1, boxNamed("a")) // the board goes on
 	tab.sees()
+}
+
+// drawnBoard stores a board with one picture on it.
+func (w *switchSpace) drawnBoard(t *testing.T) string {
+	t.Helper()
+	set, err := w.s.openBoards(t.Context())
+	must(t, err)
+	board, sub, _, err := set.Join(t.Context(), id(1), boardowner.Chat, boardowner.Sub{Device: id(4), Writer: id(41)}, true, 0)
+	must(t, err)
+	file, err := board.AddFile(t.Context(), sub, "image/png", []byte("a picture"), 1)
+	must(t, err)
+	var c colabschema.BoardChange
+	d := json.NewDecoder(bytes.NewReader(wire(t, object{"number": 1, "ops": []any{boxNamed("a")}})))
+	d.UseNumber()
+	must(t, d.Decode(&c))
+	must(t, board.Change(t.Context(), sub, c, 1))
+	return file
+}
+
+func TestTheSwitchsBackupHoldsTheBoards(t *testing.T) {
+	w := newSwitchSpace(t)
+	w.page(1)
+	file := w.drawnBoard(t)
+	space := w.s.Space()
+	folder, _ := w.switchTo("on").Backup(w.root)
+	key, err := findPageKey(w.root, space)
+	must(t, err)
+	store, err := pagestore.OpenBoards(t.Context(), folder, space, key)
+	must(t, err)
+	set := boardowner.NewSet(store)
+	defer set.Close()
+	names, err := set.Check(t.Context())
+	must(t, err)
+	if !slices.Equal(names, []string{id(1) + "/chat"}) {
+		t.Fatal(names)
+	}
+	board, _, joined, err := set.Join(t.Context(), id(1), boardowner.Chat, boardowner.Sub{Device: id(4), Writer: id(42)}, true, 0)
+	must(t, err)
+	if _, value, err := board.File(t.Context(), file); err != nil || string(value) != "a picture" || len(joined.Items) != 1 {
+		t.Fatal(string(value), len(joined.Items), err)
+	}
+}
+
+func TestABackupThatWouldLackTheBoardsIsRefused(t *testing.T) {
+	w := newSwitchSpace(t)
+	w.page(1)
+	w.drawnBoard(t)
+	w.stop()
+	path := filepath.Join(w.root, "colab", pagestore.BoardsName)
+	raw, err := os.ReadFile(path)
+	must(t, err)
+	must(t, os.WriteFile(path, []byte("not a store"), 0o600))
+	to := filepath.Join(t.TempDir(), "backup")
+	if _, err = backupOf(t, w.root, to); err == nil || !strings.Contains(err.Error(), pagestore.BoardsName) {
+		t.Fatal(err)
+	}
+	if _, err = os.Lstat(to); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("a refused backup stays:", err)
+	}
+	must(t, os.WriteFile(path, raw, 0o600))
+	report, err := backupOf(t, w.root, to)
+	must(t, err)
+	if len(report.Boards) != 1 {
+		t.Fatal(report.Boards)
+	}
 }

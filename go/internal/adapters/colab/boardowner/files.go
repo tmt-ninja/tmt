@@ -140,3 +140,21 @@ func (b *Board) loose(ctx context.Context, now uint64) ([]string, error) {
 	}
 	return out, nil
 }
+
+// checkFiles reads every picture, and compares it with its name.
+func (b *Board) checkFiles(ctx context.Context) error {
+	if b.page == nil {
+		return nil
+	}
+	files, err := b.store.Files(ctx, b.page)
+	for id := range files {
+		if err != nil {
+			break
+		}
+		var value []byte
+		if _, value, err = b.store.File(ctx, b.page, id); err == nil && FileID(value) != id {
+			err = fmt.Errorf("a picture of whiteboard %s is damaged", b.id)
+		}
+	}
+	return err
+}

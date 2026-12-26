@@ -225,6 +225,9 @@ func (s *Server) copyStores(ctx context.Context, folder string) (copied storeCop
 		}
 		moments[pagestore.DatabaseName], copied.Key = m, &file
 	}
+	if s.boards.failed != nil {
+		return copied, fmt.Errorf("the whiteboards in %s cannot be read, so the backup would lack them; to go on without them, stop Colab and move that file with its -wal and -shm files to a private folder: %w", pagestore.BoardsName, s.boards.failed)
+	}
 	if set := s.openedBoards(); set != nil {
 		m, file, err := set.Hold(ctx)
 		if err != nil {
