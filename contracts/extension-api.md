@@ -560,6 +560,10 @@ screen asks the person to sign in or to trust the folder; it is absent when it a
 cannot be told. A menu contains `id`,
 `state`, `title`, optional `tabs`, `body`, `options` and `hint`. Each option has
 a label and optional description, cursor, check state or text-input flag.
+`cut` is true when `title`, `body` and the options may not be the whole
+request: its start is not on the visible screen or cannot be told, or text
+was dropped or shortened. It is absent otherwise. A client must not offer
+to allow such a request; it names the terminal as the place to read it.
 For scoped permissions, `scope` is `picker` for scope selection, `decision`
 for the field and buttons, or `terminal` for manual review only.
 
