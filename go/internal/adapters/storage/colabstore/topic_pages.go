@@ -17,12 +17,6 @@ func (s *Store) NoteTopicPage(ctx context.Context, page string) error {
 	return err
 }
 
-// ForgetTopicPage is called before the page becomes an ordinary one.
-func (s *Store) ForgetTopicPage(ctx context.Context, page string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM topic_pages WHERE page=?", page)
-	return err
-}
-
 // TopicPage reports whether a page is a topic's own.
 func (s *Store) TopicPage(ctx context.Context, page string) (bool, error) {
 	return topicPage(ctx, s.db, page)

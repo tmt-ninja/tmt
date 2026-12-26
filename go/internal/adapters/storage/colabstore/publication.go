@@ -194,6 +194,8 @@ type Joint struct {
 	Base   *PageSnapshot
 	Job    colabmodel.SignedJob
 	Packet []byte
+	// EndsTopic takes the page out of the topics' pages in the same transaction.
+	EndsTopic bool
 }
 
 // PublishTogether commits publications to several pages, all of them or none. Of
@@ -217,6 +219,11 @@ func (s *Store) PublishTogether(ctx context.Context, ring *Keyring, all []Joint)
 		}
 		if out.Status != "committed" {
 			return [][]byte{raw}, accepted, nil
+		}
+		if p.EndsTopic {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM topic_pages WHERE page=?", p.Job.Manifest.PageID); err != nil {
+				return nil, 0, err
+			}
 		}
 		if accepted == Replay {
 			before++

@@ -4,8 +4,10 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -18,8 +20,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
 func (f *fixture) topic(t *testing.T, operation string, check bool, want int) (TopicMoved, string) {
@@ -230,7 +234,9 @@ func TestAnArchiveThatWasCutOffIsDoneAgain(t *testing.T) {
 		}
 	}
 	open()
-	_, _, err = f.topicFiles(t.Context(), id(71), l)
+	_, err = l.remember(page.Conversations{})
+	must(t, err)
+	_, _, err = f.topicFiles(t.Context(), id(71), l, "")
 	must(t, err)
 	open()
 	f.topic(t, "archive", false, 200)
@@ -274,14 +280,10 @@ func TestATopicIsArchivedByTwoAtOnceOnce(t *testing.T) {
 	}
 }
 
-func TestATopicComesBackWithoutItsPageAndFromABackup(t *testing.T) {
+func TestATopicComesBackWithoutItsPage(t *testing.T) {
 	f := typedFixture(t)
 	f.launch(t)
 	f.topic(t, "archive", false, 200)
-	to := filepath.Join(t.TempDir(), "backup")
-	_, err := backupOf(t, f.root, to)
-	must(t, err)
-
 	// The page with the line is deleted: the topic gets a page of its own.
 	f.manage(t, "page.delete", object{"pageId": id(1)})
 	would, _ := f.topic(t, "unarchive", true, 200)
@@ -304,25 +306,12 @@ func topicOfContent(content object) any { return content["meta"].(object)["topic
 
 // What was deleted on the page is cleaned up after seven days. The topic comes
 // back whole, from a copy of the space too, and with the answer to its question.
-func TestATopicComesBackAfterACleanUpFromABackup(t *testing.T) {
+func TestATopicComesBackAfterACleanUpInACopy(t *testing.T) {
 	f, _ := withFiles(t)
 	f.launch(t)
 	f.commentOn(t, id(73), 80)
 	f.topic(t, "archive", false, 200)
-	func() {
-		f.writer.Lock()
-		defer f.writer.Unlock()
-		defer f.pause(id(1))()
-		v, err := f.owner.ReadToWrite(t.Context(), id(1))
-		must(t, err)
-		late := uint64(time.Now().UnixMilli()) + 2*colabpage.KeptFor
-		must(t, f.owner.DiscardHistory(t.Context(), v, f.local, late))
-		v, err = f.owner.ReadToWrite(t.Context(), id(1))
-		must(t, err)
-		if _, err = f.owner.PurgeDeleted(t.Context(), v, f.local, colabmodel.NewGeneratedID(), late); err != nil {
-			t.Fatal(err)
-		}
-	}()
+	f.cleanUp(t)
 	if blocks := f.blocks(t); blocks[id(73)] != nil || blocks[id(74)] != nil || blocks[id(71)] == nil {
 		t.Fatal(blocks)
 	}
@@ -440,4 +429,291 @@ func TestATopicWhosePageIsDeletedSaysSo(t *testing.T) {
 	if _, raw := f.topic(t, "unarchive", false, 409); !strings.Contains(raw, `"COLAB_TOPIC_DELETED"`) {
 		t.Fatal(raw)
 	}
+}
+
+// At the limit of files a refusal comes before the topic has a page, and what a
+// try listed that was cut off does not stand in the way of the next one.
+func TestATopicWithAsManyFilesAsAPageTakes(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	files, ops := []wantedFile{}, []any{}
+	for n := range colabmodel.DocumentAttachments {
+		file := id(400 + n)
+		files = append(files, wantedFile{file, "part.txt", 1, func() ([]byte, error) { return []byte{byte(n)}, nil }})
+		ops = append(ops, object{"op": "insert", "id": id(200 + n), "type": "image", "parent": id(71), "props": fileProps(file)})
+	}
+	_, err := f.putFiles(t.Context(), id(1), files)
+	must(t, err)
+	_, err = Edit(t.Context(), f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
+		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+	})
+	must(t, err)
+	f.commentOn(t, id(73), 80)
+	pages := func() int {
+		t.Helper()
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		return len(c.Pages)
+	}
+	for _, check := range []bool{true, false} {
+		if _, raw := f.topic(t, "archive", check, 409); !strings.Contains(raw, `"COLAB_CAPACITY"`) || pages() != 1 {
+			t.Fatal(raw, pages())
+		}
+	}
+	// One fewer, and the record has room.
+	f.command(t, object{"op": "delete", "id": id(200)})
+	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Ada"}
+	stage := func() {
+		t.Helper()
+		l, err := f.readTopic(t.Context(), ask)
+		must(t, err)
+		_, err = l.remember(page.Conversations{})
+		must(t, err)
+		must(t, f.topicPage(t.Context(), l, ask))
+		_, _, err = f.topicFiles(t.Context(), id(71), l, "")
+		must(t, err)
+		if n := len(f.contentOf(t, id(71))["meta"].(object)["attachments"].([]any)); n != colabmodel.DocumentAttachments {
+			t.Fatal(n)
+		}
+	}
+	stage()
+	stage() // the same again
+	f.commentOn(t, id(73), 90)
+	stage() // with another record
+	f.topic(t, "archive", false, 200)
+	if got, err := f.Server.fileOf(t.Context(), id(71), colabschema.TopicRecordOf(f.contentOf(t, id(71)))); err != nil || strings.Count(string(got), "Is it ready?") != 2 {
+		t.Fatal(string(got), err)
+	}
+}
+
+func TestATopicStaysArchivedWhileAnAgentIsAtWorkAroundIt(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	lock := func(release []string, target object) string {
+		t.Helper()
+		made := colabmodel.NewGeneratedID()
+		f.commitPage(t, func(v *page.View) (*page.Publication, error) {
+			var holder object
+			if target != nil {
+				holder = object{"id": id(9), "name": "Robin"}
+			}
+			records, err := v.LockRecords(f.local.ID, release, holder, target, made)
+			if err != nil {
+				return nil, err
+			}
+			return f.owner.PrepareOwn(t.Context(), v, f.local, colabmodel.NewGeneratedID(), records)
+		})
+		return made
+	}
+	var last []string
+	for _, target := range []object{{"blocks": []any{id(71)}}, {"whole": true}} {
+		last = []string{lock(last, target)}
+		before := [2]string{string(wire(t, f.contentOf(t, id(1)))), string(wire(t, f.contentOf(t, id(71))))}
+		for _, check := range []bool{true, false} {
+			if _, raw := f.topic(t, "unarchive", check, 409); !strings.Contains(raw, `"COLAB_TOPIC_LOCKED"`) {
+				t.Fatal(target, raw)
+			}
+		}
+		if after := [2]string{string(wire(t, f.contentOf(t, id(1)))), string(wire(t, f.contentOf(t, id(71))))}; after != before {
+			t.Fatal(target, "changed a page")
+		}
+	}
+	lock(last, nil)
+	f.topic(t, "unarchive", false, 200)
+}
+
+// The record can be the only copy of a comment. The next archive takes it along,
+// and does not begin when it cannot be read.
+func TestARecordThatIsTheOnlyCopyStays(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	f.commentOn(t, id(73), 80)
+	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Ada"}
+	l, err := f.readTopic(t.Context(), ask)
+	must(t, err)
+	must(t, f.topicPage(t.Context(), l, ask))
+	put := func(record string) {
+		t.Helper()
+		_, err := f.putFiles(t.Context(), id(71), []wantedFile{{colabmodel.NewGeneratedID(), colabschema.TopicRecord, uint64(len(record)), func() ([]byte, error) { return []byte(record), nil }}})
+		must(t, err)
+	}
+	put(`{"threads":[{"writer":"` + id(300) + `","id":"` + id(301) + `","comments":[{"body":"Only here."}]}],"asks":[]}`)
+	saved := func() string {
+		t.Helper()
+		raw, err := f.Server.fileOf(t.Context(), id(71), colabschema.TopicRecordOf(f.contentOf(t, id(71))))
+		must(t, err)
+		return string(raw)
+	}
+	for range 2 {
+		f.topic(t, "archive", false, 200)
+		if got := saved(); strings.Count(got, "Only here.") != 1 || strings.Count(got, "Is it ready?") != 1 {
+			t.Fatal(got)
+		}
+		if back, _ := f.topic(t, "unarchive", false, 200); !back.Record {
+			t.Fatal(back)
+		}
+	}
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if raw := string(wire(t, v.Conversations())); strings.Contains(raw, "Only here.") {
+		t.Fatal("a record became a comment:", raw)
+	}
+}
+
+func TestARecordThatCannotBeReadIsNotReplaced(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	f.commentOn(t, id(73), 80)
+	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Ada"}
+	l, err := f.readTopic(t.Context(), ask)
+	must(t, err)
+	must(t, f.topicPage(t.Context(), l, ask))
+	_, err = f.putFiles(t.Context(), id(71), []wantedFile{{id(310), colabschema.TopicRecord, 4, func() ([]byte, error) { return []byte("torn"), nil }}})
+	must(t, err)
+	if _, raw := f.topic(t, "archive", false, 503); !strings.Contains(raw, `"COLAB_TOPIC_FILES"`) {
+		t.Fatal(raw)
+	}
+	if colabschema.TopicRecordOf(f.contentOf(t, id(71))) != id(310) || f.blocks(t)[id(71)].(object)["props"].(object)["archived"] != nil {
+		t.Fatal("changed something")
+	}
+}
+
+// A page leaves the topics' pages with the write that makes it an ordinary one.
+func TestATopicsPageBecomesOrdinaryInOneStep(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	f.manage(t, "page.delete", object{"pageId": id(1)})
+	prepare := func() *page.Publication {
+		t.Helper()
+		v, err := f.owner.ReadToWrite(t.Context(), id(71))
+		must(t, err)
+		meta := maps.Clone(v.Content["meta"].(object))
+		delete(meta, "topicOf")
+		pub, err := f.wholeText(t.Context(), v, object{"html": "", "meta": meta, "blocks": v.Content["blocks"]})
+		must(t, err)
+		pub.EndsTopic = true
+		return pub
+	}
+	hidden := func() bool {
+		t.Helper()
+		topic, err := f.owner.Store.TopicPage(t.Context(), id(71))
+		must(t, err)
+		return topic
+	}
+	f.writer.Lock()
+	pub := prepare()
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	_, _, err := f.owner.CommitTogether(ended, pub)
+	f.writer.Unlock()
+	if err == nil || !hidden() || topicOfContent(f.contentOf(t, id(71))) == nil {
+		t.Fatal("cut off, the page is half an ordinary one", err)
+	}
+	f.topic(t, "unarchive", false, 200)
+	if hidden() || topicOfContent(f.contentOf(t, id(71))) != nil {
+		t.Fatal("the page is still a topic's")
+	}
+}
+
+// cleanUp does on the page what happens seven days after a deletion.
+func (f *fixture) cleanUp(t *testing.T) {
+	t.Helper()
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	defer f.pause(id(1))()
+	v, err := f.owner.ReadToWrite(t.Context(), id(1))
+	must(t, err)
+	late := uint64(time.Now().UnixMilli()) + 2*colabpage.KeptFor
+	must(t, f.owner.DiscardHistory(t.Context(), v, f.local, late))
+	v, err = f.owner.ReadToWrite(t.Context(), id(1))
+	must(t, err)
+	if _, err = f.owner.PurgeDeleted(t.Context(), v, f.local, colabmodel.NewGeneratedID(), late); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A backup, opened with its key file and with the files' list put back, has the
+// topic whole after the page was cleaned up. Without the list its text and its comments come back all the same.
+func TestATopicComesBackFromABackup(t *testing.T) {
+	f, attach := withFiles(t)
+	f.launch(t)
+	data := bytes.Repeat([]byte("plan "), 1000)
+	file := attach("plan.txt", data)
+	f.command(t, object{"op": "insert", "id": id(75), "type": "image", "parent": id(71), "props": fileProps(file)})
+	f.commentOn(t, id(73), 80)
+	f.topic(t, "archive", false, 200)
+	f.cleanUp(t)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	must(t, os.Chmod(folder, 0o700))
+	files := filepath.Join(folder, "objects.db")
+	copied, err := remotestore.BackupObjects(t.Context(), f.root, files)
+	must(t, err)
+	to := filepath.Join(t.TempDir(), "backup")
+	report, err := Backup(t.Context(), f.root, f.exe, remoteCore(t, `cp "`+files+`" "$5"; chmod 600 "$5"; printf '`+string(wire(t, copied))+`'`), to)
+	must(t, err)
+	core, key := f.core, f.root+".keys"
+	f.Stop()
+	must(t, <-f.done)
+
+	for name, withList := range map[string]bool{"whole": true, "without the list of files": false} {
+		base, err := os.MkdirTemp("", "cs-")
+		must(t, err)
+		t.Cleanup(func() { must(t, colabpages.RemoveAll(base)) })
+		root := filepath.Join(base, "data")
+		must(t, os.CopyFS(root, os.DirFS(report.Folder)))
+		must(t, os.Remove(filepath.Join(root, "remote", "objects.db")))
+		if withList {
+			raw, err := os.ReadFile(filepath.Join(report.Folder, "remote", "objects.db"))
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(root, "remote", "objects.db"), raw, 0o600))
+		}
+		if _, err = os.Stat(key); err == nil {
+			must(t, os.CopyFS(root+".keys", os.DirFS(key)))
+		}
+		must(t, private(base))
+		r := serveAt(t, root, f.exe, core)
+		list, err := r.Server.listed(t.Context())
+		must(t, err)
+		if len(list.Pages) != 1 || r.blocks(t)[id(73)] != nil {
+			t.Fatal(name, "the backup is not of the cleaned page with a hidden topic", list.Pages)
+		}
+		if withList {
+			r.remoteFiles(t)
+		}
+		if back, _ := r.topic(t, "unarchive", false, 200); !back.Changed || back.Record || back.Files != 1 {
+			t.Fatal(name, back)
+		}
+		blocks := r.blocks(t)
+		if text(blocks[id(73)]) != "Two levels down." || blocks[id(73)].(object)["parent"] != id(72) || text(blocks[id(74)]) != "Ship?" || blocks[id(75)].(object)["parent"] != id(71) {
+			t.Fatal(name, blocks)
+		}
+		shown := blocks[id(75)].(object)["props"].(object)["files"].([]any)[0].(object)["href"].(string)
+		if got, err := r.Server.fileOf(t.Context(), id(1), strings.TrimPrefix(shown, "colab-attachment:")); withList && (err != nil || !bytes.Equal(got, data)) {
+			t.Fatal(name, err)
+		}
+		if kept := colabschema.TopicRecordOf(r.contentOf(t, id(71))) != ""; kept == withList {
+			t.Fatal(name, "the record that could not be read has to stay, and only that one", kept)
+		}
+		v, err := r.owner.Read(t.Context(), id(1))
+		must(t, err)
+		if threads := v.Conversations().Threads; len(threads) != 1 || threads[0].Comments[0].Body != "Is it ready?" {
+			t.Fatal(name, threads)
+		}
+	}
+}
+
+// private gives a copied data folder the modes that the stores ask for.
+func private(folder string) error {
+	return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.Chmod(path, 0o700)
+		}
+		return os.Chmod(path, 0o600)
+	})
 }
