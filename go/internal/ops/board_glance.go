@@ -445,6 +445,10 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 		return false
 	}
 	if menu.ask != nil && key.Code.Kind == tui.KeyChar {
+		if key.Code == tui.CharKey('t') && key.Kind == tui.KeyPress {
+			a.leaveChatOnly(member)
+			return true
+		}
 		return false
 	}
 	switch code := key.Code; {
@@ -497,7 +501,7 @@ func (a *boardApp) formFooter() (takes func(event string) bool, own []keyHint) {
 	}
 	return func(event string) bool {
 		if menu.ask != nil {
-			return event == "up" || event == "down" || event == "left" || event == "enter"
+			return event == "up" || event == "down" || event == "left" || event == "enter" || event == "t"
 		}
 		switch event {
 		case "up", "down", "left", "enter", "j", "k":

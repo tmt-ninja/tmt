@@ -42,6 +42,17 @@ func (a *boardApp) chatOnly(identity string) bool {
 // decides: the form takes yes or no, and not one of its own options.
 func (f *providerForm) decides() bool { return f.kind != "question" }
 
+// word is the form in the member's row.
+func (f *providerForm) word() string {
+	switch f.kind {
+	case "permission":
+		return "permission"
+	case "planApproval":
+		return "plan"
+	}
+	return "question"
+}
+
 // askMenu is the oldest open form of a member without a terminal, nil when it
 // has none or when the form needs the answer dialog.
 func (a *boardApp) askMenu(identity string) *glanceMenu {
@@ -336,7 +347,7 @@ func (a *boardApp) askCard(identity string, menu *glanceMenu) *formCard {
 		card.tabs = strings.TrimSpace(*form.questions[0].header + "   " + card.tabs)
 	}
 	if refusal := a.askRefusal(form); refusal != "" {
-		card.note, card.live, card.options = refusal, false, nil
+		card.note, card.live, card.options, card.foot = refusal, false, nil, []keyHint{{"t", "go on in a terminal"}}
 		return card
 	}
 	card.unkeyed = a.focused() != PaneReplies || a.input != nil
@@ -360,7 +371,7 @@ func (a *boardApp) askCard(identity string, menu *glanceMenu) *formCard {
 	case g.editing:
 		card.foot = []keyHint{{"↑↓", "choose"}, {"Esc", "stop typing"}}
 	default:
-		card.foot = []keyHint{{"↑↓", "choose"}, {"←", "list"}}
+		card.foot = []keyHint{{"↑↓", "choose"}, {"←", "list"}, {"t", "go on in a terminal"}}
 	}
 	return card
 }

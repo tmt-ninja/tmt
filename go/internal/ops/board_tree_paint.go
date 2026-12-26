@@ -146,6 +146,10 @@ func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
 		hint := tui.StyledLine("Tab ▾", a.role(clistyle.RoleAccent))
 		return &hint
 	}
+	if target.Kind == TargetMember && a.chatOnly(target.Identity) {
+		hint := tui.StyledLine("chat only", a.role(clistyle.RoleMuted))
+		return &hint
+	}
 	if !a.stripEnabled() || a.talkRunReader() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {
 		return nil
 	}
@@ -452,11 +456,17 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					primaryWidth, attention = &width, []bool{true, false}
 				} else if forms := a.openForms(snapshot, row.Target.Identity); len(forms) > 0 {
 					marker, role := "◆ form", clistyle.RoleWaiting
+					if a.chatOnly(row.Target.Identity) {
+						marker = "◆ " + forms[0].word()
+					}
 					switch {
 					case snapshot.FormsStale:
 						marker, role = "◆ stale form", clistyle.RoleMuted
 					case len(forms) > 1:
 						marker = "◆ " + itoa(len(forms)) + " forms"
+						if a.chatOnly(row.Target.Identity) {
+							marker = "◆ " + itoa(len(forms)) + " questions"
+						}
 					}
 					summary := ""
 					if len(forms) == 1 || snapshot.FormsStale {
@@ -474,6 +484,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				operation := a.operationOf(row.Target.Identity)
 				if a.conflictOf(row.Target.Identity) != nil {
 					operation = &memberOperation{state: "needs_you"}
+				}
+				if operation != nil && operation.state == "done" && a.menuOf(row.Target.Identity) != nil && a.chatOnly(row.Target.Identity) {
+					operation = nil // What it asks now is more than that it came.
 				}
 				if operation != nil {
 					if shown, ok := a.operationState(operation, stateWidth); ok {

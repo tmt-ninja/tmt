@@ -275,6 +275,9 @@ func (a *boardApp) startChoices(target OpsTarget) []boardMenuEntry {
 		choices = append(choices, boardMenuEntry{label: label, rowAction: &item})
 	}
 	o := a.operationOf(target.Identity)
+	if o == nil || o.state == "done" || o.state == "failed" {
+		choices = append(choices, a.chatOnlyChoices(target)...)
+	}
 	free := o == nil || o.state == "done" || o.state == "failed"
 	if tool := agent.lastTool(); free && tool != "" && tool != plainTool {
 		if a.agentGone(target, agent.parameters) {
@@ -284,7 +287,7 @@ func (a *boardApp) startChoices(target OpsTarget) []boardMenuEntry {
 			add("Restart…", rowAction{edit: true})
 		}
 	}
-	if Path(agent.parameters, "location", "host") == builtInHost {
+	if Path(agent.parameters, "location", "host") == builtInHost && !a.chatOnly(target.Identity) {
 		add("Reset terminal…", rowAction{reset: true})
 	}
 	return choices

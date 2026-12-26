@@ -161,3 +161,64 @@ func (a *boardApp) checkPlace(owner *newMemberForm) {
 		}
 	})
 }
+
+// leaveChatOnly offers the way out of every state: the same conversation in a
+// terminal, also in the middle of a turn or a question.
+func (a *boardApp) leaveChatOnly(id string) {
+	name, asks := a.memberName(id), a.menuOf(id) != nil || len(a.openForms(a.snapshot(), id)) > 0
+	busy := asks || inTurn(a.references.agents[id].parameters)
+	lines := []string{"It starts in TMT's own terminal and goes on with this conversation."}
+	if busy {
+		lines = append(lines, "This turn is stopped first. What it has done so far stays.")
+	}
+	if asks {
+		lines = append(lines, "Its question closes without an answer; it can ask again there.")
+	}
+	a.confirmWith("Go on with "+name+" in a terminal?", lines, "Go on in a terminal", false, func(a *boardApp) {
+		request := restartRequest{identity: id, host: placeTerminal}
+		a.submit("", func(core *Core) func(*boardApp) {
+			if busy {
+				// The turn may have ended meanwhile. The restart waits for its end
+				// and says why when it cannot.
+				_, _ = core.APIWithin("member.interrupt", Obj("identityId", id), interruptWithin)
+			}
+			_, _, err := request.attempt(core)
+			return func(a *boardApp) {
+				if err != nil {
+					a.restartsRefused([]refusedRestart{{request: request, name: name, err: err}}, err.Message)
+				}
+				a.refreshWanted = true
+			}
+		})
+	})
+}
+
+const interruptWithin = 8 * time.Second
+
+// stopTurn ends the running turn of a member without a terminal.
+func (a *boardApp) stopTurn(id string) {
+	name := a.memberName(id)
+	a.submit("", func(core *Core) func(*boardApp) {
+		_, err := core.APIWithin("member.interrupt", Obj("identityId", id), interruptWithin)
+		return func(a *boardApp) {
+			a.refreshWanted = true
+			if err != nil {
+				a.notice = &boardNotice{text: "✕ Not stopped: " + singleLine(err.Message), failed: true}
+				return
+			}
+			a.notice = &boardNotice{text: "✓ " + name + " stopped. Its conversation stays; write to it to go on."}
+		}
+	})
+}
+
+// chatOnlyChoices are the Actions of a member without a terminal.
+func (a *boardApp) chatOnlyChoices(target OpsTarget) []boardMenuEntry {
+	if !a.chatOnly(target.Identity) || a.agentGone(target, a.references.agents[target.Identity].parameters) {
+		return nil
+	}
+	var choices []boardMenuEntry
+	if inTurn(a.references.agents[target.Identity].parameters) || a.menuOf(target.Identity) != nil {
+		choices = append(choices, boardMenuEntry{label: "Stop this turn", rowAction: &rowAction{target: target, stopTurn: true}})
+	}
+	return append(choices, boardMenuEntry{label: "Go on in a terminal…", rowAction: &rowAction{target: target, leave: true}})
+}

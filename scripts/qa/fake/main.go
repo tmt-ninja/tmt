@@ -21,6 +21,9 @@
 // The file $HOME/report has words between | in its first line and a text below: a turn whose text has one of them ends with that text.
 // With the file $HOME/pastemarks it reports a pasted text of several lines as Claude Code does 2.1.358:
 // between marks of its own. The record in turns.jsonl stays as it was pasted.
+// "codex app-server" is Codex without a screen: a message with "ask:" and one of command, files, long, choose
+// waits for the answer, which $HOME/answers.jsonl keeps; one with "ask:work" works until it is interrupted.
+// The file $HOME/noserver makes it refuse every conversation, and $HOME/untrusted trust no folder.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
 
@@ -155,6 +158,10 @@ func main() {
 		os.Remove(a.transcript)
 		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
+	}
+	if a.name == "codex" && strings.Contains(" "+strings.Join(args, " ")+" ", " app-server ") {
+		a.serve()
+		return
 	}
 	saved := stty("-g")
 	stty("raw", "-echo")
@@ -374,5 +381,125 @@ func flood(file string) {
 			say("line %06d abcdefghijklmnopqrstuvwxyz 中文測試", n)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// serve speaks the part of the Codex app-server protocol that TMT's runner uses.
+func (a *agent) serve() {
+	is := func(name string) bool { _, err := os.Stat(filepath.Join(a.home, name)); return err == nil }
+	send := func(row map[string]any) { line, _ := json.Marshal(row); fmt.Println(string(line)) }
+	turn, asked, method := "", 0, ""
+	note := func(event string, params map[string]any) {
+		params["threadId"], params["turnId"] = a.session, turn
+		send(map[string]any{"method": event, "params": params})
+	}
+	item := func(event string, body map[string]any) { note("item/"+event, map[string]any{"item": body}) }
+	end := func(status, words string) {
+		if status == "completed" {
+			item("completed", map[string]any{"type": "agentMessage", "id": "text-" + turn, "text": words})
+			a.hook("Stop", map[string]any{"turn_id": turn, "stop_hook_active": false, "last_assistant_message": words})
+		}
+		note("turn/completed", map[string]any{"turn": map[string]any{"id": turn, "status": status}})
+		turn, method = "", ""
+	}
+	ask := func(what string, params map[string]any) {
+		asked, method = asked+1, what
+		params["threadId"], params["turnId"], params["itemId"] = a.session, turn, fmt.Sprintf("item-%d", asked)
+		send(map[string]any{"id": 100 + asked, "method": what, "params": params})
+	}
+	begun := false
+	input := json.NewDecoder(os.Stdin)
+	for {
+		var message struct {
+			ID     json.RawMessage
+			Method string
+			Params struct {
+				Cwd, ThreadID string
+				Input         []struct{ Text string }
+			}
+			Result json.RawMessage
+		}
+		if input.Decode(&message) != nil {
+			if begun {
+				a.hook("SessionEnd", map[string]any{"reason": "prompt_input_exit"})
+			}
+			return
+		}
+		reply := func(result any) { send(map[string]any{"id": message.ID, "result": result}) }
+		switch message.Method {
+		case "initialize":
+			reply(map[string]any{"userAgent": "fake/0.180.0"})
+		case "config/read":
+			projects := map[string]any{message.Params.Cwd: map[string]any{"trust_level": "trusted"}}
+			if is("untrusted") {
+				projects = nil
+			}
+			config := map[string]any{"projects": projects, "sandbox_mode": "read-only", "approval_policy": "on-request"}
+			reply(map[string]any{"config": config, "layers": []any{map[string]any{"name": map[string]any{"type": "user"}, "config": config}}})
+		case "thread/start", "thread/resume":
+			if is("noserver") {
+				send(map[string]any{"id": message.ID, "error": map[string]any{"code": -32600, "message": "the test refuses it"}})
+				continue
+			}
+			source := "startup"
+			if message.Params.ThreadID != "" {
+				a.session, source = message.Params.ThreadID, "resume"
+			}
+			record, _ := json.Marshal(map[string]any{"provider": a.name, "session": a.session, "source": source, "args": os.Args[1:], "server": true})
+			os.WriteFile(filepath.Join(a.home, "agents", strconv.Itoa(os.Getpid())), record, 0o600)
+			reply(map[string]any{"thread": map[string]any{"id": a.session}})
+			begun = true
+			a.hook("SessionStart", map[string]any{"source": source})
+		case "turn/start", "turn/steer":
+			text := ""
+			for _, part := range message.Params.Input {
+				text += part.Text
+			}
+			a.record("turns.jsonl", map[string]any{"at": time.Now().UnixMilli(), "session": a.session, "pid": os.Getpid(), "text": text, "server": true})
+			if message.Method == "turn/steer" {
+				reply(map[string]any{"turnId": turn})
+				a.hook("UserPromptSubmit", map[string]any{"turn_id": turn, "prompt": text})
+				continue
+			}
+			a.turn++
+			turn = fmt.Sprintf("turn-%d-%d", os.Getpid(), a.turn)
+			reply(map[string]any{"turn": map[string]any{"id": turn}})
+			note("turn/started", map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress"}})
+			a.hook("UserPromptSubmit", map[string]any{"turn_id": turn, "prompt": text})
+			switch {
+			case strings.Contains(text, "ask:command"):
+				ask("item/commandExecution/requestApproval", map[string]any{"command": "git push origin main", "cwd": a.cwd, "reason": "The tests pass, and the change is ready."})
+			case strings.Contains(text, "ask:files"), strings.Contains(text, "ask:long"):
+				diff := "@@ -1,2 +1,3 @@\n-old line\n+new line\n+another line\n"
+				if strings.Contains(text, "ask:long") {
+					for n := range 120 {
+						diff += fmt.Sprintf("+line %d of the change\n", n+1)
+					}
+				}
+				changes := []any{map[string]any{"path": "src/cart.ts", "kind": map[string]any{"type": "update"}, "diff": diff},
+					map[string]any{"path": "src/old.ts", "kind": map[string]any{"type": "update", "move_path": "src/new.ts"}, "diff": ""}}
+				item("started", map[string]any{"type": "fileChange", "id": fmt.Sprintf("item-%d", asked+1), "changes": changes, "status": "inProgress"})
+				ask("item/fileChange/requestApproval", map[string]any{})
+			case strings.Contains(text, "ask:choose"):
+				ask("item/tool/requestUserInput", map[string]any{"questions": []any{map[string]any{"id": "q1", "header": "Database", "question": "Which database should the tests use?", "isOther": true, "isSecret": false,
+					"options": []any{map[string]any{"label": "SQLite", "description": "Fast, in one file"}, map[string]any{"label": "Postgres", "description": "As in production"}}}}})
+			case strings.Contains(text, "ask:work"):
+			default:
+				end("completed", a.lastWords(text))
+			}
+		case "turn/interrupt":
+			reply(map[string]any{})
+			if turn != "" {
+				end("interrupted", "")
+			}
+		case "":
+			if string(message.ID) != strconv.Itoa(100+asked) || method == "" {
+				continue
+			}
+			a.record("answers.jsonl", map[string]any{"at": time.Now().UnixMilli(), "method": method, "answer": message.Result})
+			method = ""
+			note("serverRequest/resolved", map[string]any{"requestId": 100 + asked})
+			end("completed", "I got your answer")
+		}
 	}
 }
