@@ -296,9 +296,39 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	if got := w.member("worker"); got.Operation == nil || got.Operation.ID != waiting.Operation.ID || len(stream().Questions) != 1 || stream().Questions[0].ID != next {
 		t.Fatal("declining changed the waiting move")
 	}
-	// With no reply, show the terminal command. Leave the socket out of
-	// reach through confirmation and the move to prove it needs no reply.
-	socket = headless.SocketPath(w.root, waiting.Pane)
+	// Finish the waiting move before taking the socket away. Otherwise
+	// its worker can fail the ordinary move during the next confirmation.
+	confirmMove := func(command, previous string) {
+		t.Helper()
+		starts, beforeMove := len(w.starts()), len(w.records())
+		person.answers(command, "running step will end", "y")
+		person.shows("Restart requested")
+		moved := w.settled("worker", "done", "failed")
+		lastMove := w.starts()[len(w.starts())-1]
+		if moved.Operation.ID == previous || moved.Operation.State != "done" || len(w.starts()) != starts+1 || !lastMove.Resumed || lastMove.Session != session || lastMove.Prompt == "headless" {
+			t.Fatalf("move now: %+v %+v", moved.Operation, w.records())
+		}
+		interrupts := 0
+		for _, record := range w.records()[beforeMove:] {
+			if record.Kind == "interrupt" {
+				interrupts++
+			}
+		}
+		if interrupts != 1 {
+			t.Fatalf("want one interrupt: %+v", w.records())
+		}
+	}
+	confirmMove(move, waiting.Operation.ID)
+
+	// A separate question with no ordinary move pending. Keep the socket
+	// unreachable through confirmation and the move to prove it needs no reply.
+	unreachable := lives("headless", "--host", "headless")
+	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask before going silent")
+	w.until("the question before the runner falls silent", func() bool {
+		s := stream()
+		return s.Working && len(s.Questions) == 1 && s.Questions[0].ID != next
+	})
+	socket = headless.SocketPath(w.root, unreachable.Pane)
 	if err := os.Rename(socket, socket+"x"); err != nil {
 		t.Fatal(err)
 	}
@@ -306,23 +336,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	if fallback.Error.Code != "MEMBER_UNAVAILABLE" || fallback.Error.Fix != flavor.Binary+" "+move {
 		t.Fatalf("no terminal fallback: %+v", fallback)
 	}
-	starts = len(w.starts())
-	beforeMove := len(w.records())
-	person.answers(strings.TrimPrefix(fallback.Error.Fix, flavor.Binary+" "), "running step will end", "y")
-	moved := w.settled("worker", "done", "failed")
-	lastMove := w.starts()[len(w.starts())-1]
-	if moved.Operation.State != "done" || len(w.starts()) != starts+1 || !lastMove.Resumed || lastMove.Session != session || lastMove.Prompt == "headless" {
-		t.Fatalf("move now: %+v %+v", moved.Operation, w.records())
-	}
-	interrupts := 0
-	for _, record := range w.records()[beforeMove:] {
-		if record.Kind == "interrupt" {
-			interrupts++
-		}
-	}
-	if interrupts != 1 {
-		t.Fatalf("want one interrupt: %+v", w.records())
-	}
+	confirmMove(strings.TrimPrefix(fallback.Error.Fix, flavor.Binary+" "), unreachable.Operation.ID)
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")
 	w.until("the message in the terminal", func() bool {
 		return slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool {
