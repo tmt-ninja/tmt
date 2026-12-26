@@ -3230,7 +3230,7 @@ function OpenPage({
         await navigator.clipboard.writeText(
           code ? new URL(shortLocation(code, true), location.origin).href : blockDeepLink(block),
         );
-        showTemplateToast(text.blockActions.linkCopied);
+        showTemplateToast(code ? text.topic.linkCopied : text.blockActions.linkCopied);
       } catch {
         showTemplateToast(text.blockActions.linkCopyFailed);
       }

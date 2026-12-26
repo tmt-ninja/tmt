@@ -1240,6 +1240,7 @@ export const text = {
     menu: 'Topic actions',
     /** Before the name of the page that a topic opened on its own is in. */
     placeIn: 'Topic in',
+    linkCopied: 'Topic link copied.',
     /** The first entry of a topic's menu. */
     open: 'Open on its own',
     untitled: 'Untitled topic',

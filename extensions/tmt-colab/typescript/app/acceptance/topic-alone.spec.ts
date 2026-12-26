@@ -161,6 +161,12 @@ for (const pageStore of [false, true])
         await expect
           .poll(() => whole.evaluate(() => navigator.clipboard.readText()))
           .toBe(at(`/colab/p/${code}`));
+        await expect(whole.getByText('Topic link copied.')).toBeVisible();
+        await whole
+          .locator('.tmt-side-panel')
+          .getByRole('button', { name: /^Close/ })
+          .click();
+        await expect(pageChat).toBeHidden();
         await onPage.hover({ position: { x: 20, y: 10 } });
         await onPage.getByRole('button', { name: 'Topic actions' }).click();
         await capture(whole, 'menu');
