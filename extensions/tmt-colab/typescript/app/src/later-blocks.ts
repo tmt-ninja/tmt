@@ -285,7 +285,11 @@ export function useLaterBlocks(
         const drawn = ids.findIndex((id) => !later.has(id));
         const below = ids.slice(Math.max(0, drawn)).filter((id) => later.has(id));
         const above = ids.slice(0, Math.max(0, drawn)).filter((id) => later.has(id));
-        const next = new Set(below.length ? below.slice(0, STEP) : above.slice(-STEP));
+        // Draw the short piece first. A full last piece spreads the error in the remaining
+        // height estimate over more rows. Earlier corrections still have a spacer below them.
+        const next = new Set(
+          below.length ? below.slice(0, below.length % STEP || STEP) : above.slice(-STEP),
+        );
         startTransition(() =>
           // Blocks that are gone from the page leave with the last piece.
           setLater((all) => new Set(next.size ? [...all].filter((id) => !next.has(id)) : [])),
