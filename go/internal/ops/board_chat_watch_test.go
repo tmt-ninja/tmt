@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,8 @@ func watched(f *chatFilm) *watchCore {
 case "$request" in
 *'"changes.cursor"'*) echo cursor >>`+dir+`/log; cat `+dir+`/cursor ;;
 *'"capabilities"'*) echo '{"operations":["responses.timeline"]}' ;;
+*'"requests.show"'*) cat `+dir+`/question ;;
+*'"board.inbox"'*) printf '%s' "$request" >`+dir+`/asked; echo inbox >>`+dir+`/log; cat `+dir+`/inbox ;;
 *'"responses.timeline"'*) echo timeline >>`+dir+`/log; cat `+dir+`/page ;;
 *) echo other >>`+dir+`/log; echo '{}' ;;
 esac
@@ -34,6 +37,11 @@ esac
 	f.app.selected.managed = true
 	w := &watchCore{f: f, core: &Core{executable: path}, dir: dir, now: time.Unix(1000, 0)}
 	w.changes(1)
+	question := Obj("requestId", "ask-WHICH-COLOUR", "kind", "request", "sender", Obj("identityId", sceneMember),
+		"recipientId", timelineViewer, "prompt", Obj("status", "retained", "message", "WHICH-COLOUR do you want?"))
+	if err := os.WriteFile(filepath.Join(dir, "question"), []byte(Encode(question)), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
 	return w
 }
 
@@ -272,4 +280,127 @@ func TestNewsReadTheNewestPageAlone(t *testing.T) {
 	if session.far != (farRead{}) {
 		t.Errorf("the look counts as a read that goes far back: %+v", session.far)
 	}
+}
+
+// asks writes what Core's inbox says the agent waits for.
+func (w *watchCore) asks(more bool, texts ...string) {
+	w.f.t.Helper()
+	items := []any{}
+	for _, text := range texts {
+		items = append(items, Obj("requestId", "ask-"+text, "from", Obj("identityId", sceneMember, "name", "tmt-infra-lead"),
+			"preparedAtMs", Num(oracleNow+500), "preview", text))
+	}
+	if err := os.WriteFile(filepath.Join(w.dir, "inbox"), []byte(Encode(Obj("items", items, "more", more))), 0o600); err != nil {
+		w.f.t.Fatal(err)
+	}
+}
+
+// refreshed is a refresh that began at the time and found these questions.
+func (w *watchCore) refreshed(began time.Time, whole bool, texts ...string) {
+	app := w.f.app
+	view := *app.view
+	home := *view.home
+	view.home, view.began, home.inboxWhole = &home, began, whole
+	home.workspace.Rows = maps.Clone(home.workspace.Rows)
+	items := []any{}
+	for _, text := range texts {
+		items = append(items, Obj("requestId", "ask-"+text, "preview", text, "preparedAtMs", Num(oracleNow+500)))
+	}
+	target := *app.conversationTarget()
+	home.workspace.Rows[target] = home.workspace.Rows[target].Clone().Set("waitingOnYou", items)
+	app.view = &view
+	app.keepNewerQuestions()
+}
+
+// drawn is how often the text stands in the chat now.
+func (w *watchCore) drawn(text string, want int) {
+	w.f.t.Helper()
+	w.f.draw()
+	// The chat holds a question back until its whole text is read.
+	if job, ok := w.f.app.selectedJob(); ok {
+		w.f.app.Apply(job.Run(w.core))
+		w.f.draw()
+	}
+	_ = w.log()
+	if got := strings.Count(strings.Join(w.f.screen, "\n"), text); got != want {
+		w.f.t.Errorf("%q is there %d times, want %d:\n%s", text, got, want, strings.Join(w.f.screen, "\n"))
+	}
+}
+
+// What the agent asks the person comes with the look too, not only with the
+// refresh; whichever of the two began last counts (#9444).
+func TestOpenChatShowsWhatItsAgentAsks(t *testing.T) {
+	f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+	f.tell()
+	f.draw()
+	w := watched(f)
+	start := time.Now()
+	w.refreshed(start, true)
+	w.asks(false)
+	w.look()
+	w.asked("cursor", "inbox", "timeline")
+
+	w.asks(false, "WHICH-COLOUR")
+	w.drawn("WHICH-COLOUR", 0)
+	w.changes(2)
+	if !w.look() {
+		t.Error("a question asks for no frame")
+	}
+	w.asked("cursor", "inbox", "timeline")
+	w.drawn("WHICH-COLOUR", 1)
+	asked, _ := os.ReadFile(filepath.Join(w.dir, "asked"))
+	if !strings.Contains(string(asked), `"originatorId":"`+sceneMember+`"`) {
+		t.Errorf("the whole inbox is read: %s", asked)
+	}
+	if w.look() {
+		t.Error("no change, and a frame")
+	}
+	w.asked("cursor")
+
+	// A refresh that began before the look does not know it yet; the next does.
+	w.refreshed(start, true)
+	w.drawn("WHICH-COLOUR", 1)
+	w.refreshed(time.Now(), true, "WHICH-COLOUR")
+	w.drawn("WHICH-COLOUR", 1)
+
+	// Answered or withdrawn: an older refresh does not bring it back.
+	before := time.Now()
+	w.asks(false)
+	w.changes(3)
+	if !w.look() {
+		t.Error("a question that is gone asks for no frame")
+	}
+	w.drawn("WHICH-COLOUR", 0)
+	w.refreshed(before, true, "WHICH-COLOUR")
+	w.drawn("WHICH-COLOUR", 0)
+	w.refreshed(time.Now(), true, "WHICH-COLOUR")
+	w.drawn("WHICH-COLOUR", 1)
+}
+
+// Where the look and the refresh cannot agree, the refresh alone counts.
+func TestQuestionsThatTheRefreshCannotHoldStayOut(t *testing.T) {
+	f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+	f.tell()
+	f.draw()
+	w := watched(f)
+	w.asks(false, "WHICH-COLOUR")
+	w.refreshed(time.Now(), false)
+	w.look()
+	w.asked("cursor", "timeline")
+	w.drawn("WHICH-COLOUR", 0)
+
+	w.refreshed(time.Now(), true)
+	w.asks(true, "WHICH-COLOUR")
+	w.changes(2)
+	w.look()
+	w.asked("cursor", "inbox", "timeline")
+	w.drawn("WHICH-COLOUR", 0)
+
+	// A member outside every squad has no questions in the refresh.
+	w.asks(false, "WHICH-COLOUR")
+	f.app.targetRow(*f.app.conversationTarget()).Remove("waitingOnYou")
+	w.changes(3)
+	w.look()
+	w.asked("cursor", "timeline")
+	w.drawn("WHICH-COLOUR", 0)
 }

@@ -133,7 +133,9 @@ that is stale reads the newest page again. Further back, to the oldest held mess
 at most once in `farReadMS`, and after the person's own send-now; a skipped one follows by itself.
 Between two refreshes `board_chat_watch.go` looks at `changes.cursor` once a second while a chat is
 open, without a frame before it. When the cursor moved, it reads the newest page alone, never further
-back; a page that says the same paints nothing.
+back; a page that says the same paints nothing. With it goes one `board.inbox` read of this agent alone
+(`originatorId`): its open questions to the person replace `waitingOnYou` in its rows, and a refresh
+that began before that look does not undo it (`keepNewerQuestions`).
 Only for a Core that refuses `includeWaiting` does the board keep the list beside the stream
 (`sentKey.readWith`): one `requests.list` of the agent's recipient history, the newest 20 own sends
 and the messages of others that still wait (`waitsForDelivery`), with at most five full prompts a read.
