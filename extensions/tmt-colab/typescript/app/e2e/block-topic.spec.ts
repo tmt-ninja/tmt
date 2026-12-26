@@ -338,3 +338,21 @@ test('letters being composed at both ends of a topic keep Enter and Backspace', 
   await compose('deep', textEnd, 'Two levels down.', '');
   await compose('other', textStart, '', 'Other work');
 });
+
+test('an archived topic is selected as one line, by the keys and by a click, and takes no letters', async ({
+  page,
+}) => {
+  await mount(page);
+  await caretIn(page, 'outside', textEnd);
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => selected(page)).toEqual(['old']);
+  await expect(editor(page)).toHaveCount(0);
+  await page.keyboard.press('ArrowUp');
+  await expect(editor(page)).toHaveText('Not in any topic.');
+  await block(page, 'old').getByText('Earlier plan', { exact: true }).click();
+  await expect(block(page, 'old').locator('[contenteditable="true"]')).toHaveCount(0);
+  await page.keyboard.type('x');
+  await settled(page);
+  expect(await text(page, 'old')).toBe('Earlier plan');
+  expect(await drawn(page)).toEqual(START);
+});
