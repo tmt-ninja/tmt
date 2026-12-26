@@ -1,0 +1,132 @@
+package colabschema
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+)
+
+type sibling struct {
+	id  string
+	pos string
+}
+
+// childrenOf are the blocks right in a parent in page order. With deleted ones
+// it has also those that somebody can bring back.
+func childrenOf(blocks fieldsMap, parent string, deleted bool) []sibling {
+	var list []sibling
+	for id, value := range blocks {
+		if b := obj(value); b["parent"] == parent && (deleted || !has(b, "deleted")) {
+			list = append(list, sibling{id, stringOf(b["pos"])})
+		}
+	}
+	slices.SortFunc(list, func(a, b sibling) int { return cmp.Or(cmp.Compare(a.pos, b.pos), cmp.Compare(a.id, b.id)) })
+	return list
+}
+
+// TopicHolds are the blocks that a heading of the page takes with it when it
+// becomes a topic: up to the next heading of level 2 or topic, or with through up
+// to that block. It is false when the heading cannot become one that way.
+func TopicHolds(blocks map[string]any, id, through string) ([]string, bool) {
+	b := obj(blocks[id])
+	if !topicHeading(b) || b["parent"] != blockRoot {
+		return nil, false
+	}
+	list := childrenOf(blocks, blockRoot, false)
+	ids := []string{}
+	for _, s := range list[slices.IndexFunc(list, func(s sibling) bool { return s.id == id })+1:] {
+		next := obj(blocks[s.id])
+		if next["type"] == blockTopic || through == "" && topicHeading(next) {
+			break
+		}
+		ids = append(ids, s.id)
+		if s.id == through {
+			return ids, true
+		}
+	}
+	return ids, through == ""
+}
+
+func topicHeading(b fieldsMap) bool {
+	level, _ := jsonUint(obj(b["props"])["level"])
+	return b["type"] == "heading" && level != 3 && !has(b, "deleted")
+}
+
+// makeTopic turns a heading into a topic that holds what follows it. No block
+// gets another ID or place in the order.
+func makeTopic(blocks, op fieldsMap, id string) error {
+	if err := onlyKeys(op, "op id through"); err != nil {
+		return err
+	}
+	through := stringOf(op["through"])
+	if has(op, "through") && (through == "" || blocks[through] == nil) {
+		return notFound(through)
+	}
+	held, ok := TopicHolds(blocks, id, through)
+	if !ok {
+		return refuse("only a heading of level 2 that stands on the page itself becomes a topic, and it holds blocks that follow it, up to the next topic")
+	}
+	topic, props := maps.Clone(obj(blocks[id])), fieldsMap{}
+	for _, key := range []string{"code", "progress"} {
+		put(props, key, obj(topic["props"])[key])
+	}
+	topic["type"], topic["props"] = blockTopic, props
+	blocks[id] = topic
+	for _, child := range held {
+		b := maps.Clone(obj(blocks[child]))
+		b["parent"] = id
+		blocks[child] = b
+	}
+	return nil
+}
+
+// unmakeTopic turns a topic back into a heading that the blocks it held follow.
+// They keep their places in the order, and their positions where those say so.
+func unmakeTopic(blocks, op fieldsMap, id string) error {
+	if err := onlyKeys(op, "op id"); err != nil {
+		return err
+	}
+	b := obj(blocks[id])
+	if b["type"] != blockTopic || hasAny(b, "deleted") {
+		return refuse("the block is not a topic on the page")
+	}
+	if has(obj(b["props"]), "archived") {
+		return refuse("the topic is archived; unarchive it first")
+	}
+	held := childrenOf(blocks, id, true)
+	from, next := stringOf(b["pos"]), ""
+	for _, s := range childrenOf(blocks, blockRoot, false) {
+		if s.pos > from {
+			next = s.pos
+			break
+		}
+	}
+	places, last := make(map[string]string, len(held)), from
+	for _, s := range held {
+		if s.pos <= last || next != "" && s.pos >= next {
+			places = make(map[string]string, len(held))
+			ids := make([]string, len(held))
+			for i := range held {
+				ids[i] = held[i].id
+			}
+			spread(places, ids, from, next)
+			break
+		}
+		places[s.id], last = s.pos, s.pos
+	}
+	for _, s := range held {
+		if !validPos(places[s.id]) {
+			return errBlockLimit
+		}
+		child := maps.Clone(obj(blocks[s.id]))
+		child["parent"], child["pos"] = blockRoot, places[s.id]
+		blocks[s.id] = child
+	}
+	heading, props := maps.Clone(b), fieldsMap{}
+	for _, key := range []string{"code", "progress"} {
+		put(props, key, obj(b["props"])[key])
+	}
+	heading["type"], heading["props"] = "heading", props
+	blocks[id] = heading
+	return nil
+}
