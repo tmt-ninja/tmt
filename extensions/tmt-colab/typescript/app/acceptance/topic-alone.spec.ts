@@ -468,7 +468,7 @@ test('a topic whose code is gone reloads the tab once, and then only when a pers
     const address = new URL(`/colab/p/${code}`, `${door.address}/`).href;
     await page.goto(address);
     await expect.poll(() => missed, { timeout: 30_000 }).toBe(2);
-    const again = page.getByRole('button', { name: 'Try again' });
+    const again = page.getByRole('button', { name: 'Retry', exact: true });
     await expect(again).toBeVisible();
     // Colab answers each probe, which begin after a second: the tab stays all the same.
     await page.waitForTimeout(5_000);
