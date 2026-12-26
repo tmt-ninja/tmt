@@ -320,6 +320,7 @@ function lines(child: ChildProcessWithoutNullStreams): Lines {
   };
 }
 let declaredExtraRoot: string | undefined;
+let advertisePage = false;
 /** Fixture colab: a page that shows the forwarded device context and may load the SDK. */
 async function colab(socket: string, recordHead: (head: string) => void): Promise<Server> {
   const server = createServer((connection) => {
@@ -333,30 +334,46 @@ async function colab(socket: string, recordHead: (head: string) => void): Promis
       head += chunk.toString('latin1');
       if (!head.includes('\r\n\r\n')) return;
       connection.removeAllListeners('data');
-      recordHead(head);
       expect(head).not.toContain('tmt-session');
-      if (declaredExtraRoot && head.startsWith('GET /.tmt/remote/describe HTTP/1.1')) {
+      if (
+        (advertisePage || declaredExtraRoot) &&
+        head.startsWith('GET /.tmt/remote/describe HTTP/1.1')
+      ) {
+        expect(head).not.toMatch(/^cookie:|^tmt-device-context:|^tmt-origin:|^upgrade:/im);
+        expect(head).not.toMatch(/thread-canary|read-canary|#/);
+        expect(head).toMatch(/^tmt-describe: 1$/im);
+        expect(head).toContain(`Tmt-Mount: ${new URL(mounts).pathname}colab/\r\n`);
+        if (advertisePage) expect(head).toMatch(/^tmt-describe-features: .*\bpage\b/im);
         const body = JSON.stringify({
           version: 1,
           rail: { label: 'Colab', icon: 'file-text', path: '/', order: 100 },
           menu: [],
           settings: [],
-          modules: [
-            {
-              id: 'design',
-              rootAppFamily: declaredExtraRoot,
-              rail: { label: 'Design', icon: 'palette', path: `${declaredExtraRoot}/`, order: 101 },
-              menu: [],
-              settings: [],
-              entry: '/assets/colab-module.js',
-            },
-          ],
+          pageRoute: advertisePage || undefined,
+          modules: declaredExtraRoot
+            ? [
+                {
+                  id: 'design',
+                  rootAppFamily: declaredExtraRoot,
+                  rail: {
+                    label: 'Design',
+                    icon: 'palette',
+                    path: `${declaredExtraRoot}/`,
+                    order: 101,
+                  },
+                  menu: [],
+                  settings: [],
+                  entry: '/assets/colab-module.js',
+                },
+              ]
+            : undefined,
         });
         connection.end(
           `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
         );
         return;
       }
+      recordHead(head);
       if (/^upgrade: websocket$/im.test(head)) {
         const key = /^sec-websocket-key: (.*)$/im.exec(head)?.[1]?.trim();
         if (!key) throw new Error('No WebSocket key.');
@@ -446,6 +463,7 @@ let origin: string,
   env: NodeJS.ProcessEnv,
   pair: ChildProcessWithoutNullStreams | undefined;
 test.beforeEach(async () => {
+  advertisePage = false;
   // Short root: Unix socket paths are limited to about 100 bytes.
   root = await mkdtemp('/tmp/tmt-e2e-');
   await writeFile(
@@ -702,6 +720,7 @@ test('native plain opening preserves a manual offer and leaves an unpaired brows
 });
 
 test('native automatic opening is single-use, strips history and reuses a paired browser', async () => {
+  advertisePage = true;
   const page = await browser.newPage();
   const requests: { url: string; referer: string }[] = [];
   page.on('request', (request) =>
@@ -840,6 +859,7 @@ test('native automatic transport failure offers reopening before manual pairing'
 
 // The extension is a public-entry stand-in, not Colab app/routing acceptance.
 test('short public entries preserve the browser URL and map the SDK mount without authority', async () => {
+  advertisePage = true;
   const page = await browser.newPage();
   const network: string[] = [];
   const mount = `${new URL(mounts).pathname}colab/`;
