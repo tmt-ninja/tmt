@@ -297,6 +297,7 @@ func (a *boardApp) applyProviderForms(view *boardView) {
 		workspace.Forms, workspace.FormsRead = previous, previousRead
 	} else {
 		a.providerAnswer.reconcile(workspace.Forms)
+		a.askGone(workspace.Forms)
 	}
 	// A newly observed form opens at its first line.
 	if selected := a.workspace.Selected; selected != nil && selected.Kind == TargetMember {
@@ -313,6 +314,21 @@ func (a *boardApp) applyProviderForms(view *boardView) {
 			a.scrolls[PaneReplies] = 0
 		}
 	}
+}
+
+// takeForms puts a read of the open forms between two full reads.
+func (a *boardApp) takeForms(forms []providerForm) {
+	workspace := a.snapshot()
+	if workspace == nil {
+		return
+	}
+	if slices.EqualFunc(workspace.Forms, forms, providerForm.equal) && workspace.FormsRead && !workspace.FormsStale {
+		return
+	}
+	workspace.Forms, workspace.FormsRead, workspace.FormsStale = forms, true, false
+	a.providerAnswer.reconcile(forms)
+	a.askGone(forms)
+	a.clock.changesAt(nowMS())
 }
 
 func (a *boardApp) answerForms() []providerForm {

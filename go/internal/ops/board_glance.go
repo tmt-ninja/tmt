@@ -34,6 +34,9 @@ type glanceMenu struct {
 	id, state, title, tabs, hint string
 	body                         []string
 	options                      []glanceOption
+	// ask is the form of a member without a terminal, the first of waiting.
+	ask     *providerForm
+	waiting int
 	// cut: Core could not read the whole request.
 	cut bool
 }
@@ -89,6 +92,14 @@ type glanceState struct {
 	done map[string]bool
 	// moved is when each working screen last showed something new.
 	moved map[string]screenMove
+	ask   askView
+	// stopHit is Stop this turn in the row above the message field.
+	stopHit tui.Rect
+	// leaveHit is Go on in a terminal in that row.
+	leaveHit tui.Rect
+	// stopped is when the person stopped the turn of a member that still runs.
+	stopped    map[string]uint64
+	askedAgain map[string]bool // members asked to repeat a lost question
 }
 
 type glanceHit struct {
@@ -173,6 +184,9 @@ func (g *memberGlance) equal(other *memberGlance) bool {
 func (a *boardApp) glanceOf(id string) *memberGlance { return a.glance.views[id] }
 
 func (a *boardApp) menuOf(id string) *glanceMenu {
+	if a.chatOnly(id) {
+		return a.askMenu(id)
+	}
 	if view := a.glance.views[id]; view != nil {
 		return view.menu
 	}
@@ -188,14 +202,17 @@ func (a *boardApp) glanceJob(now time.Time) (LaneJob, bool) {
 		return LaneJob{}, false
 	}
 	var ids, others []string
-	if id, ok := a.conversationMemberID(); ok && canonicalIdentity(id) {
+	asks := false
+	if id, ok := a.conversationMemberID(); ok && a.chatOnly(id) {
+		asks = true
+	} else if ok && canonicalIdentity(id) {
 		if m := snapshot.Roster.Members[id]; m != nil && (m.Presence == nil || *m.Presence) {
 			ids = append(ids, id)
 		}
 	}
 	for _, id := range snapshot.Roster.memberIDs() {
 		m := snapshot.Roster.Members[id]
-		if m == nil || m.Presence != nil && !*m.Presence || slices.Contains(ids, id) || !canonicalIdentity(id) {
+		if m == nil || m.Presence != nil && !*m.Presence || slices.Contains(ids, id) || !canonicalIdentity(id) || a.chatOnly(id) {
 			continue
 		}
 		if held := g.views[id]; m.Activity.Phase == PhaseWorking || m.Activity.Phase == PhaseUnknown || held != nil && held.phase != "" {
@@ -206,13 +223,18 @@ func (a *boardApp) glanceJob(now time.Time) (LaneJob, bool) {
 		ids = append(ids, others[(g.turn+i)%len(others)])
 	}
 	g.turn += glanceOthers
-	if len(ids) == 0 {
+	if len(ids) == 0 && !asks {
 		return LaneJob{}, false
 	}
 	g.reading = true
 	return LaneJob{result: func(core *Core) BoardEvent {
 		read := map[string]*memberGlance{}
 		unsupported := false
+		var forms []providerForm
+		formsRead := false
+		if asks {
+			forms, formsRead = readProviderForms(core)
+		}
 		for _, id := range ids {
 			value, err := core.APIWithin("pane.glance", Obj("identityId", id), 2*time.Second)
 			switch {
@@ -229,6 +251,9 @@ func (a *boardApp) glanceJob(now time.Time) (LaneJob, bool) {
 			g.reading, g.next, g.unsupported = false, time.Now().Add(glanceEvery), unsupported
 			for id, view := range read {
 				a.setGlance(id, view)
+			}
+			if formsRead {
+				a.takeForms(forms)
 			}
 		}}
 	}}, true
@@ -371,6 +396,9 @@ func (a *boardApp) glanceMember() (string, *glanceMenu) {
 
 func (g *glanceState) follow(member string, menu *glanceMenu, now uint64) {
 	same := g.member == member && g.menu == menu.id
+	if !same {
+		g.ask = askView{}
+	}
 	if same && !g.answered {
 		g.choice = min(g.choice, len(menu.options)-1)
 		return
@@ -381,6 +409,10 @@ func (g *glanceState) follow(member string, menu *glanceMenu, now uint64) {
 	g.confirming, g.visibleScope, g.answered = false, "", false
 	g.unread, g.read, g.drawn, g.from = "", "", "", 0
 	g.member, g.menu, g.armedMS, g.editing, g.asking = member, menu.id, now+glanceArmMS, false, false
+	if menu.ask != nil {
+		g.choice = -1
+		return
+	}
 	g.choice = max(0, slices.IndexFunc(menu.options, func(option glanceOption) bool { return option.cursor }))
 }
 
@@ -392,6 +424,20 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 		a.input = nil
 		a.focus = 1
 		a.glance.armedMS = nowMS() + glanceArmMS
+	}
+	if menu == nil && a.input == nil && !a.searching && !a.modalOpen() && a.menu == nil && key.Kind == tui.KeyPress && key.Modifiers == 0 && a.focused() == PaneReplies {
+		if id, ok := a.conversationMemberID(); ok && a.chatOnly(id) {
+			switch state := a.stateOf(id); {
+			case key.Code == tui.CharKey('t'):
+				a.leaveChatOnly(id)
+				a.confirm.typed = true
+				return true
+			case key.Code == tui.CharKey('s') && state != nil && state.busy:
+				a.confirmWith("Stop this turn of "+a.memberName(id)+"?", []string{"What it has done so far stays, and so does its conversation."}, stateStop, false, func(a *boardApp) { a.stopTurn(id) })
+				a.confirm.typed = true
+				return true
+			}
+		}
 	}
 	if menu == nil || a.input != nil || a.searching || a.modalOpen() || a.menu != nil || key.Kind == tui.KeyRelease {
 		return false
@@ -449,7 +495,22 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 	if key.Modifiers != 0 {
 		return false
 	}
+	if menu.ask != nil && key.Code.Kind == tui.KeyChar {
+		if key.Code == tui.CharKey('t') && key.Kind == tui.KeyPress {
+			a.leaveChatOnly(member)
+			a.confirm.typed = true
+			return true
+		}
+		return false
+	}
 	switch code := key.Code; {
+	case code.Kind == tui.KeyPageDown && a.askScroll(g.ask.page), code.Kind == tui.KeyPageUp && a.askScroll(-g.ask.page):
+	case menu.ask != nil && g.ask.open != menu.id && code.Kind == tui.KeyDown && a.askScroll(1),
+		menu.ask != nil && g.ask.open != menu.id && code.Kind == tui.KeyUp && a.askScroll(-1):
+	case menu.ask != nil && g.ask.open != menu.id && code.Kind == tui.KeyEnter && g.ask.page > 0:
+		a.say("Read on with PgDn; the choices come after the last line.")
+	case menu.ask != nil && g.ask.open != menu.id && code.Kind != tui.KeyLeft:
+		return false
 	case code.Kind == tui.KeyUp || code == tui.CharKey('k'):
 		g.choose(menu, g.choice-1)
 	case code.Kind == tui.KeyDown || code == tui.CharKey('j'):
@@ -552,6 +613,9 @@ func (a *boardApp) formFooter() (takes func(event string) bool, own []keyHint) {
 		return nil, []keyHint{{"↑↓", "choose"}, {"⏎", "answer"}, {"Esc", "stop typing"}}
 	}
 	return func(event string) bool {
+		if menu.ask != nil {
+			return event == "up" || event == "down" || event == "left" || event == "enter" || event == "t"
+		}
 		switch event {
 		case "up", "down", "left", "enter", "j", "k":
 			return true
@@ -575,7 +639,7 @@ func (g *glanceState) choose(menu *glanceMenu, at int) {
 // typed: the form that the typed answer belongs to is still open.
 func (g *glanceState) typed() bool {
 	view := g.views[g.member]
-	return view != nil && view.menu != nil && view.menu.id == g.menu
+	return g.ask.form != "" && g.ask.form == g.menu || view != nil && view.menu != nil && view.menu.id == g.menu
 }
 
 func (a *boardApp) glancePaste(text string) bool {
@@ -588,6 +652,22 @@ func (a *boardApp) glancePaste(text string) bool {
 
 func (a *boardApp) glanceMouse(event tui.MouseEvent) bool {
 	member, menu := a.glanceMember()
+	if (event.Kind == tui.MouseScrollUp || event.Kind == tui.MouseScrollDown) && !a.modalOpen() && a.menu == nil &&
+		a.glance.ask.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		return a.askScroll(map[bool]int{true: -3, false: 3}[event.Kind == tui.MouseScrollUp])
+	}
+	if !a.modalOpen() && a.menu == nil && left(event, tui.MouseDown) && a.glance.stopHit.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		if id, ok := a.conversationMemberID(); ok {
+			a.stopTurn(id)
+			return true
+		}
+	}
+	if !a.modalOpen() && a.menu == nil && left(event, tui.MouseDown) && a.glance.leaveHit.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		if id, ok := a.conversationMemberID(); ok {
+			a.leaveChatOnly(id)
+			return true
+		}
+	}
 	if menu == nil || a.modalOpen() || a.menu != nil || !left(event, tui.MouseDown) {
 		return false
 	}
@@ -622,6 +702,10 @@ func (a *boardApp) glanceMouse(event tui.MouseEvent) bool {
 }
 
 func (a *boardApp) answerGlance(member string, menu *glanceMenu) {
+	if menu.ask != nil {
+		a.answerAsk(member, menu)
+		return
+	}
 	g := &a.glance
 	view := g.views[member]
 	if g.sending != "" || view == nil || g.choice >= len(menu.options) || g.unread == menu.id {
@@ -767,6 +851,12 @@ type formCard struct {
 	// unkeyed: another part of the board has the keyboard, so the buttons
 	// here take only the mouse.
 	unkeyed bool
+	// ask is the form of a member without a terminal, and lines the part of its
+	// text that shows.
+	ask   *providerForm
+	lines []formRow
+	// compact: a page of the text alone, without blank rows.
+	compact bool
 }
 
 func glanceKind(menu *glanceMenu) string {
@@ -802,7 +892,9 @@ func glanceBrief(menu *glanceMenu) string {
 // openForm is the selected agent's form, the live menu before the record.
 func (a *boardApp) openForm(snapshot *OpsWorkspaceSnapshot, identity string) *formCard {
 	g := &a.glance
-	if menu := a.menuOf(identity); menu != nil {
+	if menu := a.menuOf(identity); menu != nil && menu.ask != nil {
+		return a.askCard(identity, menu)
+	} else if menu != nil {
 		g.follow(identity, menu, nowMS())
 		card := &formCard{id: menu.id, kind: glanceKind(menu), tabs: menu.tabs, question: menu.title, body: menu.body, options: menu.options, choice: g.choice, live: true, button: "Answer"}
 		if menu.options[g.choice].check != "" {
@@ -965,10 +1057,15 @@ func (a *boardApp) formRows(card *formCard, inner int) (head, rows, foot []formR
 		add(&head, -1, false)
 	}
 	bodyRows = len(head)
-	for _, part := range noteWrap(sanitize(card.question), inner) {
-		add(&head, -1, false, tui.StyledSpan(part, text.WithModifier(tui.ModifierBold)))
+	if head = append(head, card.lines...); len(card.lines) > 0 && (card.question != "" || len(card.options) > 0) {
+		add(&head, -1, false)
 	}
-	add(&head, -1, false)
+	if card.question != "" {
+		for _, part := range noteWrap(sanitize(card.question), inner) {
+			add(&head, -1, false, tui.StyledSpan(part, text.WithModifier(tui.ModifierBold)))
+		}
+		add(&head, -1, false)
+	}
 	number := 0
 	for i, option := range card.options {
 		if option.check == "title" {
@@ -984,6 +1081,9 @@ func (a *boardApp) formRows(card *formCard, inner int) (head, rows, foot []formR
 		cap := " " + itoa(number) + " "
 		mark := ""
 		glyph := cardGlyph{ascii: a.asciiGlyphs}
+		if card.ask != nil {
+			cap = " " + map[bool]string{true: glyph.pick("●", "*"), false: glyph.pick("○", "o")}[picked] + " "
+		}
 		switch option.check {
 		case "on":
 			mark = glyph.pick("☑ ", "[x] ")
@@ -1015,7 +1115,11 @@ func (a *boardApp) formRows(card *formCard, inner int) (head, rows, foot []formR
 					lead = append(lead, tui.StyledSpan(cell.Text, style))
 				}
 				if editor.IsEmpty() {
-					lead = append(lead, tui.StyledSpan("Type your answer", muted))
+					prompt := "Type your answer"
+					if card.ask != nil && card.ask.decides() {
+						prompt = "Type why; the agent reads it"
+					}
+					lead = append(lead, tui.StyledSpan(prompt, muted))
 				}
 				add(&rows, i, true, lead...)
 				if j == layout.Cursor[0] {
@@ -1153,8 +1257,14 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		}
 	}
 	all := append(append(head, rows...), foot...)
+	if card.compact {
+		frame = 2
+	}
 	height := min(uint16(len(all)+frame), area.Height)
 	outer := tui.NewRect(area.X, area.Bottom()-height, area.Width, height)
+	if card.ask != nil {
+		a.glance.ask.area = outer
+	}
 	glyph := cardGlyph{ascii: a.asciiGlyphs}
 	edge := look.role(clistyle.RoleWaiting)
 	if !focused {
@@ -1229,7 +1339,7 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		button(" Esc Keep it ", tui.ChipKindSecondary, tui.ChipStateIdle, glanceKeep)
 		card.button, card.cancels, card.foot = "", false, nil
 	}
-	if card.live && g.unread == card.id {
+	if card.live && g.unread != "" && g.unread == card.id {
 		label := " " + strings.ToUpper(g.readLabel()[:1]) + g.readLabel()[1:] + " "
 		if focused {
 			label = " ⏎" + label
