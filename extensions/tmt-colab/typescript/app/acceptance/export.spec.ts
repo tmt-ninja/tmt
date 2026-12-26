@@ -170,7 +170,7 @@ test('Export says to reload when an upgrade took its code away, and works after 
     const created = createPage(world, 'Late export', '<h1>Late export</h1>');
     let gone = true;
     let asked = 0;
-    await person.context.route(/\/assets\/(?:colab-module-)?dialogs-[\w-]+\.js$/, (route) => {
+    await person.context.route(/\/(?:colab-module-)?dialogs-[\w-]+\.js$/, (route) => {
       asked++;
       return gone ? route.fulfill({ status: 404, body: '' }) : route.continue();
     });
