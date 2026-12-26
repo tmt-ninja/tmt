@@ -19,7 +19,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -162,7 +161,7 @@ func (s *requestSession) openOpsAuxiliary(ctx context.Context, id core.IdentityI
 			directory = "/"
 		}
 	}
-	shell, _ := opsRelaunchProgram(id, ptyprotocol.RelaunchShell, false)
+	shell := opsLoginShell()
 	terminal, err := pty.OpenAuxiliary(ctx, s.root, executable, pty.AuxiliaryOwner{Identity: id, Member: member}, directory, shell)
 	var unconfirmed *pty.AuxiliaryOpenUnconfirmed
 	switch {

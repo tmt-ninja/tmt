@@ -81,7 +81,8 @@ func (a *agent) serve(args []string) error {
 			if a.is("untrusted") {
 				projects = nil
 			}
-			reply(map[string]any{"config": map[string]any{"projects": projects, "sandbox_mode": "read-only", "approval_policy": "on-request"}})
+			config := map[string]any{"projects": projects, "sandbox_mode": "read-only", "approval_policy": "on-request"}
+			reply(map[string]any{"config": config, "layers": []any{map[string]any{"name": map[string]string{"type": "user"}, "config": config}}})
 		case "thread/start", "thread/resume":
 			if a.is("refuse") {
 				say(map[string]any{"id": message.ID, "error": map[string]any{"code": -32600, "message": "the test refuses it"}})

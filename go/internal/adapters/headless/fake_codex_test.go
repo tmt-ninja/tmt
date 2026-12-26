@@ -54,7 +54,10 @@ func fakeCodex(dir string) {
 	files := map[string]any{"type": "fileChange", "id": "item-2", "status": "inProgress",
 		"changes": []any{map[string]any{"path": "/work/note.txt", "kind": map[string]string{"type": "add"}, "diff": "hello\n"}}}
 	ask := func(id int, method string, params map[string]any) {
-		params["threadId"], params["turnId"] = "thread-1", turn
+		if params["threadId"] == nil {
+			params["threadId"] = "thread-1"
+		}
+		params["turnId"] = turn
 		asked = fmt.Sprint(id)
 		say(map[string]any{"id": id, "method": method, "params": params})
 	}
@@ -87,6 +90,44 @@ func fakeCodex(dir string) {
 		case "tool":
 			ask(10, "mcpServer/elicitation/request", map[string]any{"serverName": "trial", "mode": "form", "message": "Allow it?",
 				"_meta": map[string]any{"codex_approval_kind": "mcp_tool_call", "tool_name": "write_note", "tool_params": map[string]string{"text": "hi"}}})
+		case "nowhere", "typed":
+			ask(12, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "ls",
+				"kind": map[string]any{"typed": "writeStdin"}[word], "cwd": map[string]any{"typed": "/work"}[word]})
+		case "helper":
+			ask(12, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "ls", "cwd": "/work", "threadId": "thread-2"})
+		case "patch":
+			change := map[string]any{"path": "/work/a", "kind": map[string]any{"type": "update", "move_path": "/work/b"}, "diff": rest}
+			if rest == "" {
+				delete(change, "diff")
+			}
+			if rest == "large" {
+				change["diff"] = strings.Repeat("x", questionBytes+1)
+			}
+			item("item/started", map[string]any{"type": "fileChange", "id": "item-4", "changes": []any{change}})
+			ask(12, "item/fileChange/requestApproval", map[string]any{"itemId": "item-4"})
+		case "wider":
+			ask(12, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "ls", "cwd": "/work",
+				"additionalPermissions":  map[string]any{"network": map[string]bool{"enabled": true}},
+				"networkApprovalContext": map[string]string{"host": "example.com", "protocol": "https"}})
+		case "twice":
+			// The same ID again, with no word that the first one is over.
+			ask(7, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "one", "cwd": "/work"})
+			ask(7, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "two", "cwd": "/work"})
+		case "quiet":
+			ask(7, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "quiet", "cwd": "/work"})
+			asked = "" // It never says that the answer came.
+		case "flood":
+			for range 3 * eventQueue {
+				note("item/agentMessage/delta", map[string]any{"itemId": "text-1", "delta": "x"})
+			}
+		case "broken":
+			fmt.Println(`{"method":"turn/completed","params":{"turn":`)
+		case "wordy":
+			fmt.Println("a library's own word")
+			end("completed")
+		case "deaf":
+			_, _ = os.Stdin.Read(make([]byte, 1))
+			time.Sleep(time.Hour)
 		case "odd":
 			ask(11, "account/chatgptAuthTokens/refresh", map[string]any{})
 		case "run":
@@ -119,11 +160,22 @@ func fakeCodex(dir string) {
 		switch message.Method {
 		case "initialize", "initialized":
 			if message.ID != nil {
-				reply(map[string]string{"userAgent": "fake/0.180.0"})
+				version := "0.180.0"
+				if body, err := os.ReadFile(dir + "/version"); err == nil {
+					version = string(body)
+				}
+				reply(map[string]string{"userAgent": "fake/" + version + " (system)"})
 			}
 		case "config/read":
 			settings, _ := os.ReadFile(dir + "/config.json")
-			reply(map[string]any{"config": json.RawMessage(settings)})
+			var layered struct {
+				Layers json.RawMessage `json:"layers"`
+			}
+			_ = json.Unmarshal(settings, &layered)
+			if layered.Layers == nil {
+				layered.Layers = fmt.Appendf(nil, `[{"name":{"type":"user"},"config":%s}]`, settings)
+			}
+			reply(map[string]any{"config": json.RawMessage(settings), "layers": layered.Layers})
 		case "thread/start":
 			reply(map[string]any{"thread": map[string]string{"id": "thread-1"}})
 		case "thread/resume":

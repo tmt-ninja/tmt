@@ -23,9 +23,7 @@ const (
 	memberHeadless  = "member.headlessCheck"
 
 	memberStreamWaitMs = 20_000
-	// One runner that does not answer never holds up the forms of the others.
-	headlessFormsBudget = 2 * time.Second
-	maxAnswerReason     = 4096
+	maxAnswerReason    = 4096
 )
 
 type memberStreamDocument struct {
@@ -163,7 +161,8 @@ type headlessForm struct {
 
 // headlessForms reads what headless members ask. Their questions live in
 // their runners: only a runner can answer one, and it ends with its runner.
-func (s *requestSession) headlessForms(ctx context.Context, only *core.IdentityID) ([]headlessForm, error) {
+// silent says that a runner did not answer, so that a form may be missing.
+func (s *requestSession) headlessForms(ctx context.Context, only *core.IdentityID) (forms []headlessForm, silent bool, err error) {
 	panes := make(map[core.IdentityID]string)
 	var order []core.IdentityID
 	if err := s.store.Read(ctx, func(tx ports.StoreTx) error {
@@ -185,21 +184,19 @@ func (s *requestSession) headlessForms(ctx context.Context, only *core.IdentityI
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var forms []headlessForm
-	bounded, cancel := context.WithTimeout(ctx, headlessFormsBudget)
-	defer cancel()
+	listening := make([]string, 0, len(order))
 	for _, id := range order {
-		questions, err := headless.Questions(bounded, s.root, panes[id])
-		if err != nil {
-			continue // It ended, and its questions with it.
-		}
-		for _, question := range questions {
-			forms = append(forms, headlessForm{id, panes[id], question})
+		listening = append(listening, panes[id])
+	}
+	for at, asked := range headless.QuestionsOf(ctx, s.root, listening) {
+		silent = silent || asked.Silent
+		for _, question := range asked.Questions {
+			forms = append(forms, headlessForm{order[at], listening[at], question})
 		}
 	}
-	return forms, nil
+	return forms, silent, nil
 }
 
 func (f headlessForm) document(person bool) opsFormDocument {

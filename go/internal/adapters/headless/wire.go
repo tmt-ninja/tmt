@@ -4,25 +4,37 @@ package headless
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// wireLineLimit bounds one line of an agent: a whole diff fits.
-const wireLineLimit = 32 << 20
+const (
+	// wireLineLimit bounds one line of an agent: a whole diff fits.
+	wireLineLimit = 32 << 20
+	// wireWriteLimit is how long an agent may leave its input unread.
+	wireWriteLimit = 10 * time.Second
+)
 
 var errAgentEnded = errors.New("the agent has ended")
 
+// agentInput is the write end of an agent's pipe.
+type agentInput interface {
+	io.WriteCloser
+	SetWriteDeadline(limit time.Time) error
+}
+
 // wire is JSON-RPC in lines over an agent's own pipes.
 type wire struct {
-	out     io.Writer
-	writeMu sync.Mutex
+	out     agentInput
+	writing chan struct{} // holds one token while a line goes out
 	mu      sync.Mutex
 	next    uint64
 	waiting map[uint64]chan wireMessage
@@ -44,23 +56,30 @@ type wireError struct {
 
 func (e *wireError) Error() string { return e.Message }
 
-func newWire(out io.Writer) *wire {
-	return &wire{out: out, waiting: make(map[uint64]chan wireMessage), ended: make(chan struct{})}
+func newWire(out agentInput) *wire {
+	return &wire{out: out, writing: make(chan struct{}, 1), waiting: make(map[uint64]chan wireMessage), ended: make(chan struct{})}
 }
 
 // read delivers replies to their callers, and all else to handle, in order,
-// until the agent closes its output.
-func (w *wire) read(in io.Reader, handle func(wireMessage)) {
+// until the agent closes its output. An error means that something it said is
+// lost, after which nothing here may be relied on.
+func (w *wire) read(in io.Reader, handle func(wireMessage) error) error {
 	defer close(w.ended)
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 64<<10), wireLineLimit)
 	for lines.Scan() {
+		line := bytes.TrimSpace(lines.Bytes())
+		if len(line) == 0 || line[0] != '{' {
+			continue // No message: a library's own word.
+		}
 		var message wireMessage
-		if json.Unmarshal(lines.Bytes(), &message) != nil {
-			continue
+		if err := json.Unmarshal(line, &message); err != nil {
+			return fmt.Errorf("it sent a broken message: %w", err)
 		}
 		if message.Method != "" {
-			handle(message)
+			if err := handle(message); err != nil {
+				return err
+			}
 			continue
 		}
 		var id uint64
@@ -75,16 +94,32 @@ func (w *wire) read(in io.Reader, handle func(wireMessage)) {
 			reply <- message
 		}
 	}
+	return lines.Err()
 }
 
-func (w *wire) send(value any) error {
+// send never waits longer than wireWriteLimit or ctx. A line that went out in
+// part cannot be mended, so it ends the agent.
+func (w *wire) send(ctx context.Context, value any) error {
 	line, err := output.Marshal(value)
 	if err != nil {
 		return err
 	}
-	w.writeMu.Lock()
-	defer w.writeMu.Unlock()
-	_, err = w.out.Write(append(line, '\n'))
+	ctx, cancel := context.WithTimeout(ctx, wireWriteLimit)
+	defer cancel()
+	select {
+	case w.writing <- struct{}{}:
+	case <-ctx.Done():
+		return errors.New("the agent does not read what it is sent")
+	}
+	defer func() { <-w.writing }()
+	limit, _ := ctx.Deadline()
+	if err := w.out.SetWriteDeadline(limit); err != nil {
+		return err
+	}
+	written, err := w.out.Write(append(line, '\n'))
+	if err != nil && written > 0 {
+		_ = w.out.Close()
+	}
 	return err
 }
 
@@ -110,7 +145,7 @@ func (w *wire) call(ctx context.Context, method string, params, result any) erro
 		return errAgentEnded
 	default:
 	}
-	if err := w.send(struct {
+	if err := w.send(ctx, struct {
 		ID     uint64 `json:"id"`
 		Method string `json:"method"`
 		Params any    `json:"params"`

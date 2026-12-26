@@ -418,7 +418,17 @@ func (app application) launchBuiltIn(ctx context.Context, root home.Root, execut
 		return app.askPerson(ctx, false, stderr)(question)
 	})
 	if !kept && err == nil {
+		// Its terminal may be too old to keep a headless agent. The new one
+		// takes its place.
+		var identity *core.Identity
+		var old *core.Binding
+		if pty.HeadlessProgram(args) {
+			identity, old, _ = app.builtInBinding(ctx, root, target)
+		}
 		started, err = pty.StartMember(ctx, root, executable, args, dir)
+		if err == nil && old != nil && old.PaneID != started.Pane {
+			_ = pty.CloseLeftMember(ctx, root, *identity, *old)
+		}
 	}
 	return started, err
 }

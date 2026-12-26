@@ -39,15 +39,27 @@ const (
 	streamBytes    = 1 << 20
 	streamWait     = 20 * time.Second
 
+	// Bounds of what is said in JSON. With them the largest answer to a client
+	// stays far below streamMaximum.
+	eventBytes        = 1 << 20
+	eventText         = 128 << 10
+	eventFiles        = 512
+	questionBytes     = 1 << 20
+	openQuestionBytes = 4 << 20
+
 	requestLimit = 2 << 20
 	requestWait  = 5 * time.Second
 	clientLimit  = 32
 
 	commandLook = 500 * time.Millisecond
+	// restLimit is how long a runner takes nothing new before a planned stop.
+	restLimit = 45 * time.Second
+	// beginLimit is how long a taken message may need to begin its turn.
+	beginLimit = 30 * time.Second
 )
 
 type request struct {
-	Do       string           `json:"do"` // send, interrupt, answer, stream
+	Do       string           `json:"do"` // send, interrupt, answer, stream, questions, rest
 	Message  *Message         `json:"message,omitempty"`
 	Question string           `json:"question,omitempty"`
 	Answer   *core.FormAnswer `json:"answer,omitempty"`
@@ -62,6 +74,7 @@ const (
 	RefusedUnfit = "unfit"      // the answer does not fit the question
 	RefusedOther = "refused"    // the provider said no
 	RefusedLost  = "uncertain"  // the provider said nothing
+	RefusedBusy  = "busy"       // a turn runs, or something waits for one
 	RefusedWrong = "badRequest" // not a request of this protocol
 )
 
@@ -91,7 +104,7 @@ type Question struct {
 	OpenedMs uint64            `json:"openedMs"`
 	Form     core.ProviderForm `json:"form"`
 	asked    string            // the provider's ID
-	answered bool
+	answer   *Given            // nil until somebody has answered
 }
 
 // Member is the agent that a runner keeps, and for whom.
@@ -112,13 +125,23 @@ type runner struct {
 	dir *privatedir.Dir
 
 	mu        sync.Mutex
-	events    []Event
+	events    []keptEvent
 	bytes     int
 	cursor    uint64
 	working   bool
+	turns     uint64    // counts the beginnings
+	begins    time.Time // until then a message that was taken may begin its turn
+	sending   int
+	rests     time.Time // until then nothing new is taken
 	questions []Question
 	changed   chan struct{} // closed and replaced with each event
-	commands  []Command
+
+	commands commandLog
+}
+
+type keptEvent struct {
+	Event
+	bytes int
 }
 
 // Serve runs until the agent ends or ctx does, and returns the commands of
@@ -162,6 +185,7 @@ func Serve(ctx context.Context, member Member) ([]Command, error) {
 		done()
 		agent.Stop()
 	})
+	runner.commands = newCommandLog(ctx, member.Observer, dir, pane, agent.PID())
 	look := time.NewTicker(commandLook)
 	defer look.Stop()
 	runner.watch(ctx, look.C)
@@ -171,7 +195,7 @@ func Serve(ctx context.Context, member Member) ([]Command, error) {
 	workers.Wait()
 	ending, done := context.WithTimeout(context.WithoutCancel(ctx), 3*commandGrace)
 	defer done()
-	left := endCommands(ending, member.Observer, runner.commands)
+	left := endCommands(ending, member.Observer, runner.commands.known)
 	return left, writeCommands(dir, pane, left)
 }
 
@@ -226,30 +250,24 @@ func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
 func (r *runner) busy() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.working || len(r.commands) != 0
+	return r.working || len(r.commands.known) != 0 || r.commands.unwritten
 }
 
 func (r *runner) noteCommands(ctx context.Context) {
-	commands, err := commandsOf(ctx, r.Observer, r.Agent.PID())
-	if err != nil {
-		return // The last note stands.
-	}
-	r.mu.Lock()
-	same := slices.Equal(commands, r.commands)
-	r.commands = commands
-	r.mu.Unlock()
-	if !same {
-		_ = writeCommands(r.dir, r.Pane, commands)
+	if failed := r.commands.look(ctx); failed != "" {
+		r.take(Event{Kind: EventNotice, AtMs: uint64(time.Now().UnixMilli()), Text: failed})
 	}
 }
 
 func (r *runner) take(event Event) {
+	event, size := fitted(event)
 	r.mu.Lock()
 	r.cursor++
 	event.Cursor = r.cursor
 	switch event.Kind {
 	case EventTurnStarted:
-		r.working = true
+		r.working, r.begins = true, time.Time{}
+		r.turns++
 	case EventTurnEnded:
 		r.working = false
 	case EventQuestionOpened:
@@ -261,16 +279,16 @@ func (r *runner) take(event Event) {
 		if at < 0 {
 			break
 		}
-		event.ID, event.State = r.questions[at].ID, "over"
-		if r.questions[at].answered {
+		event.ID, event.State, event.Answer = r.questions[at].ID, "over", r.questions[at].answer
+		if event.Answer != nil {
 			event.State = "answered"
 		}
 		r.questions = slices.Delete(r.questions, at, at+1)
 	}
-	r.events = append(r.events, event)
-	r.bytes += eventBytes(event)
+	r.events = append(r.events, keptEvent{event, size})
+	r.bytes += size
 	for len(r.events) > bufferedEvents || r.bytes > bufferedBytes && len(r.events) > 1 {
-		r.bytes -= eventBytes(r.events[0])
+		r.bytes -= r.events[0].bytes
 		r.events = r.events[1:]
 	}
 	close(r.changed)
@@ -281,15 +299,42 @@ func (r *runner) take(event Event) {
 	}
 }
 
-func eventBytes(event Event) int {
-	size := 128 + len(event.Text)
-	if event.Work != nil {
-		size += len(event.Work.Title) + len(event.Work.Command) + len(event.Work.Output)
-		for _, file := range event.Work.Files {
-			size += len(file.Path) + len(file.Diff)
-		}
+func jsonBytes(value any) int {
+	body, err := output.Marshal(value)
+	if err != nil {
+		return streamMaximum
 	}
-	return size
+	return len(body)
+}
+
+// fitted cuts an event that no reader could take. A question is never cut:
+// the adapter refuses one that is too large.
+func fitted(event Event) (Event, int) {
+	size := jsonBytes(event)
+	if size <= eventBytes || event.Question != nil {
+		return event, size
+	}
+	cut := func(text string) string {
+		if len(text) <= eventText {
+			return text
+		}
+		return strings.ToValidUTF8(text[:eventText], "") + "\n[cut]"
+	}
+	event.Text = cut(event.Text)
+	if event.Work != nil {
+		work := *event.Work
+		work.Title, work.Command, work.Output, work.Cut = cut(work.Title), cut(work.Command), cut(work.Output), true
+		work.Files = slices.Clone(work.Files[:min(len(work.Files), eventFiles)])
+		left := eventText
+		for i := range work.Files {
+			if left -= len(work.Files[i].Diff) + len(work.Files[i].Path); left < 0 {
+				work.Files = work.Files[:i]
+				break
+			}
+		}
+		event.Work = &work
+	}
+	return event, jsonBytes(event)
 }
 
 // screenLine is what the member's terminal shows. It is a view: the text is
@@ -324,7 +369,7 @@ func (r *runner) stream(ctx context.Context, after uint64, wait time.Duration) *
 	defer timer.Stop()
 	for {
 		r.mu.Lock()
-		stream := &Stream{Run: r.run, Conversation: r.Conversation, Working: r.working, Cursor: after,
+		stream := &Stream{Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: after,
 			Events: []Event{}, Questions: append([]Question{}, r.questions...)}
 		if after > r.cursor {
 			// A cursor of another runner: begin anew.
@@ -338,11 +383,11 @@ func (r *runner) stream(ctx context.Context, after uint64, wait time.Duration) *
 			if event.Cursor <= after {
 				continue
 			}
-			size += eventBytes(event)
+			size += event.bytes
 			if len(stream.Events) == streamPage || size > streamBytes && len(stream.Events) != 0 {
 				break
 			}
-			stream.Events, stream.Cursor = append(stream.Events, event), event.Cursor
+			stream.Events, stream.Cursor = append(stream.Events, event.Event), event.Cursor
 		}
 		changed := r.changed
 		r.mu.Unlock()
@@ -408,7 +453,7 @@ func (r *runner) serve(ctx context.Context, client *net.UnixConn) {
 func (r *runner) do(ctx context.Context, asked request, peer int) response {
 	switch {
 	case asked.Do == "send" && asked.Message != nil && asked.Message.ID != "" && strings.TrimSpace(asked.Message.Text) != "":
-		outcome, err := r.Agent.Send(ctx, *asked.Message)
+		outcome, err := r.send(ctx, *asked.Message)
 		answer := response{Outcome: outcome}
 		if err != nil {
 			answer.Reason = err.Error()
@@ -423,19 +468,13 @@ func (r *runner) do(ctx context.Context, asked request, peer int) response {
 		} else if below {
 			return response{Refused: RefusedAgent, Reason: "an agent's program asked for it"}
 		}
-		if err := r.answer(ctx, asked.Question, *asked.Answer); err != nil {
-			return refusal(err)
-		}
-		if asked.Answer.Reason != nil && strings.TrimSpace(*asked.Answer.Reason) != "" {
-			// Codex has no place for the reason in its answer, so it is told
-			// in the same turn.
-			_, _ = r.Agent.Send(ctx, Message{ID: "answer-" + asked.Question, Text: *asked.Answer.Reason})
-		}
-		return response{}
+		return refusal(r.answer(ctx, asked.Question, *asked.Answer))
+	case asked.Do == "rest":
+		return r.rest()
 	case asked.Do == "questions":
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return response{Stream: &Stream{Run: r.run, Conversation: r.Conversation, Working: r.working, Cursor: r.cursor,
+		return response{Stream: &Stream{Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: r.cursor,
 			Events: []Event{}, Questions: append([]Question{}, r.questions...)}}
 	case asked.Do == "stream":
 		return response{Stream: r.stream(ctx, asked.After, time.Duration(min(asked.WaitMs, uint64(streamWait.Milliseconds())))*time.Millisecond)}
@@ -443,26 +482,65 @@ func (r *runner) do(ctx context.Context, asked request, peer int) response {
 	return response{Refused: RefusedWrong}
 }
 
+var errResting = errors.New("this member is about to be restarted; send it again in a moment")
+
+func (r *runner) send(ctx context.Context, message Message) (Outcome, error) {
+	r.mu.Lock()
+	if time.Now().Before(r.rests) {
+		r.mu.Unlock()
+		return OutcomeRefused, errResting
+	}
+	r.sending++
+	turns := r.turns
+	r.mu.Unlock()
+	outcome, err := r.Agent.Send(ctx, message)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sending--
+	// The turn that a taken message begins is told a moment later.
+	if outcome != OutcomeRefused && r.turns == turns && (message.After || !r.working) {
+		r.begins = time.Now().Add(beginLimit)
+	}
+	return outcome, err
+}
+
+// inTurn: a turn runs, or a message that was taken is about to begin one.
+func (r *runner) inTurn() bool {
+	return r.working || r.sending != 0 || len(r.questions) != 0 || time.Now().Before(r.begins)
+}
+
+// rest takes nothing new for a while, so that a stop meets no turn. It is
+// refused in a turn, and ends by itself when no stop comes.
+func (r *runner) rest() response {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.inTurn() {
+		return response{Refused: RefusedBusy, Reason: "a turn is running"}
+	}
+	r.rests = time.Now().Add(restLimit)
+	return response{}
+}
+
 // answer marks the question first, for the provider can say that it is gone
 // before Answer returns.
 func (r *runner) answer(ctx context.Context, id string, answer core.FormAnswer) error {
-	mark := func(answered bool) (string, bool) {
+	mark := func(said *Given) (string, bool) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		at := slices.IndexFunc(r.questions, func(open Question) bool { return open.ID == id })
-		if at < 0 || answered && r.questions[at].answered {
+		if at < 0 || said != nil && r.questions[at].answer != nil {
 			return "", false
 		}
-		r.questions[at].answered = answered
+		r.questions[at].answer = said
 		return r.questions[at].asked, true
 	}
-	asked, open := mark(true)
+	asked, open := mark(given(answer))
 	if !open {
 		return ErrQuestionGone
 	}
 	err := r.Agent.Answer(ctx, asked, answer)
 	if errors.Is(err, ErrAnswerUnfit) {
-		mark(false)
+		mark(nil)
 	}
 	return err
 }

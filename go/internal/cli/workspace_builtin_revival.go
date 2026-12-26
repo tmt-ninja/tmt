@@ -20,7 +20,11 @@ func startWorkspaceBuiltinMember(ctx context.Context, root home.Root, id core.Id
 	if err != nil {
 		return workspaceBuiltinStartFailure(err.Error())
 	}
-	started, err := pty.StartMember(ctx, root, executable, pty.RelaunchArguments(id, fresh, storage.MemberHeadless(ctx, root, id)), folder)
+	headless, err := storage.MemberHeadless(ctx, root, id)
+	if err != nil {
+		return workspaceBuiltinStartFailure(err.Error())
+	}
+	started, err := pty.StartMember(ctx, root, executable, pty.RelaunchArguments(id, fresh, headless), folder)
 	var exited *pty.LaunchExited
 	var unconfirmed *pty.LaunchUnconfirmed
 	switch {

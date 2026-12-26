@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -567,6 +568,11 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 	} else if place == core.HeadlessHost {
 		host = place
 	}
+	if moves := host != "" && host != place; moves && (inv.has("driver") || inv.has("new") || inv.has("model") || inv.has("effort")) {
+		failure := bindingFailure("RESUME_SETTINGS_INVALID", "A move to another place keeps the agent, its conversation and its settings, so that it can come back as it was. Nothing was stopped.", 1)
+		failure.Suggestion = "Move it first with: " + flavor.Binary + " restart --host " + host + " -- " + core.CommandWord(name) + ". Then restart it with the other options."
+		return nil, failure
+	}
 	switch {
 	case target == "":
 		return nil, bindingFailure("RESUME_UNAVAILABLE", fmt.Sprintf("No agent is recorded for %s, so there is nothing to restart. Start one in its pane with: %s run -- %s <agent>",
@@ -765,8 +771,9 @@ type restartWorker struct {
 	operationID string
 	self        *core.ProcessIncarnation
 	// was is where the member ran before a move, and folder its agent's.
-	was    *core.Binding
-	folder string
+	was *core.MemberPlace
+	// start launches the new agent; tests put their own here.
+	start func(context.Context, restartView, *core.Binding, bool) *output.Failure
 	// unconfirmed: the moved agent's launch did not answer and may still come.
 	unconfirmed bool
 }
@@ -821,6 +828,9 @@ func (w *restartWorker) run(ctx context.Context) *output.Failure {
 			if err := w.advance(ctx, func(*core.MemberOperation) {}); err != nil {
 				return nil
 			}
+			if view.operation.State == core.OperationStarting && view.operation.Moves() {
+				return w.goOn(ctx, *view)
+			}
 			return w.watch(ctx)
 		}
 		if err := w.advance(ctx, func(o *core.MemberOperation) { o.State = core.OperationQueued }); err != nil {
@@ -834,7 +844,7 @@ func (w *restartWorker) run(ctx context.Context) *output.Failure {
 		// A turn may have started in the queue. The member then waits again,
 		// without a worker, so that its turn end can start one; this one looks
 		// once more for a turn that ended in between.
-		if view, err = w.view(ctx); err == nil && view.operation.WhenIdle && view.working() {
+		if view, err = w.view(ctx); err == nil && view.operation.WhenIdle && w.working(ctx, view) {
 			err := w.advance(ctx, func(o *core.MemberOperation) { o.State, o.Worker = core.OperationWaiting, nil })
 			release()
 			if err != nil {
@@ -864,10 +874,12 @@ func (w restartWorker) idle(ctx context.Context, view *restartView) bool {
 	for until := time.Now().Add(restartIdleWithin); ; {
 		waitForTalkTimer(ctx, time.Second)
 		next, err := w.view(ctx)
-		if err != nil || next.working() && !time.Now().Before(until) {
+		if err != nil {
 			return false
 		}
-		if !next.working() {
+		if working := w.working(ctx, next); working && !time.Now().Before(until) {
+			return false
+		} else if !working {
 			return true
 		}
 	}
@@ -891,7 +903,12 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 	if failure := restartInShell(ctx, *view, w.app.caller.lookup); failure != nil {
 		return false, failure
 	}
-	if _, failure := w.app.checkRestartOptions(ctx, w.root, *view, &operation, invocation{}, io.Discard); failure != nil {
+	plan, failure := w.app.checkRestartOptions(ctx, w.root, *view, &operation, invocation{}, io.Discard)
+	if failure == nil && operation.Host == core.HeadlessHost {
+		// Much can change while a restart waits.
+		failure = w.app.checkHeadless(ctx, w.root, *view, plan)
+	}
+	if failure != nil {
 		return false, failure
 	}
 	binding := view.binding
@@ -919,10 +936,28 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 		}
 		binding = view.binding
 	}
-	w.was, w.folder = binding, w.app.memberFolder(w.root, *view)
+	if alive && operation.WhenIdle && view.place() == core.HeadlessHost {
+		// Its hooks may be late; the runner itself knows. From here on it
+		// takes no message that the stop would cut short.
+		if rests, err := headless.Rest(ctx, w.root, binding.PaneID); err == nil && !rests {
+			if w.advance(ctx, func(o *core.MemberOperation) { o.State, o.Worker = core.OperationWaiting, nil }) != nil {
+				return false, nil
+			}
+			return true, nil
+		}
+	}
+	w.was = &core.MemberPlace{Operation: w.operationID, Folder: w.app.memberFolder(w.root, *view)}
+	if binding != nil {
+		w.was.Host, w.was.Socket, w.was.PID, w.was.PaneID = binding.Server.Host, binding.Server.Socket, binding.Server.PID, binding.PaneID
+	}
 	var owner *core.ProcessIncarnation
 	if alive && !operation.Moves() && binding.Session.LaunchOwner != nil && processAlive(ctx, binding.Session.LaunchOwner) {
 		owner = binding.Session.LaunchOwner
+	}
+	if operation.Moves() {
+		if failure := w.keepPlace(ctx); failure != nil {
+			return false, failure
+		}
 	}
 	if err := w.advance(ctx, func(o *core.MemberOperation) {
 		o.State, o.Owner = core.OperationStarting, owner
@@ -945,7 +980,30 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 	if owner != nil && w.launched(ctx, restartTakeOverWithin, *owner) {
 		return false, nil
 	}
-	return false, w.launchElsewhere(ctx, *view, binding, !alive)
+	return false, w.launch(ctx, *view, binding, !alive)
+}
+
+// working asks the runner of a headless member as well: its hooks can be late.
+func (w restartWorker) working(ctx context.Context, view *restartView) bool {
+	if view.working() {
+		return true
+	}
+	if view.binding == nil || view.place() != core.HeadlessHost || !processAlive(ctx, view.binding.Session.Runtime) {
+		return false
+	}
+	working, err := headless.Working(ctx, w.root, view.binding.PaneID)
+	return err == nil && working
+}
+
+// launch notes that a start is about to be asked for, and asks for it.
+func (w *restartWorker) launch(ctx context.Context, view restartView, binding *core.Binding, ended bool) *output.Failure {
+	if err := w.advance(ctx, func(o *core.MemberOperation) { o.Owner, o.Launched = nil, true }); err != nil {
+		return nil
+	}
+	if w.start != nil {
+		return w.start(ctx, view, binding, ended)
+	}
+	return w.launchElsewhere(ctx, view, binding, ended)
 }
 
 // stop ends the old agent once. A restart that waits for the turn's end does not
@@ -1072,9 +1130,6 @@ func (w restartWorker) launched(ctx context.Context, within time.Duration, owner
 // member's pane: a member on the built-in host keeps its terminal, any other
 // host opens a pane from its launch template.
 func (w *restartWorker) launchElsewhere(ctx context.Context, view restartView, binding *core.Binding, ended bool) *output.Failure {
-	if err := w.advance(ctx, func(o *core.MemberOperation) { o.Owner = nil }); err != nil {
-		return nil
-	}
 	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return bindingFailure("LAUNCH_FAILED", "The new agent was not started: the "+flavor.Binary+" executable could not be located.", 1)
@@ -1163,12 +1218,15 @@ func (w restartWorker) launchBuiltin(ctx context.Context, view restartView, bind
 		kind = ptyprotocol.RelaunchNew
 	}
 	result, err := pty.RelaunchTerminal(ctx, w.root, view.identity, binding, kind, program)
-	if errors.Is(err, pty.ErrTerminalEndpointLost) {
+	if errors.Is(err, pty.ErrTerminalEndpointLost) || errors.Is(err, pty.ErrTerminalRelaunchUnsupported) {
 		folder, folderErr := workspace.BuiltinMemberFolder(w.root, w.id)
 		if folderErr != nil || folder == nil {
 			return bindingFailure("LAUNCH_FAILED", "The new agent was not started: no folder is recorded for this member.", 1)
 		}
 		_, err = pty.StartMember(ctx, w.root, program[0], program[1:], *folder)
+		if err == nil {
+			_ = pty.CloseLeftMember(ctx, w.root, view.identity, binding)
+		}
 	}
 	if err == nil && result.Exited != nil {
 		err = errLaunchEnded
@@ -1226,32 +1284,60 @@ func restartResume(operation core.MemberOperation, elsewhere bool) []string {
 // watch follows the new agent until it reports itself, ends, or waits for its
 // user for so long that a later read has to settle it.
 func (w restartWorker) watch(ctx context.Context) *output.Failure {
+	arrived, failure := w.await(ctx)
+	if arrived != notArrived {
+		_ = w.advance(ctx, func(o *core.MemberOperation) {
+			o.State, o.Reason = core.OperationDone, ""
+			if o.Back {
+				o.State, o.Reason = core.OperationFailed, backMessage("The new place did not work.", string(o.Driver), "The member", arrived)
+			}
+		})
+	}
+	return failure
+}
+
+// arrival is what is known of the new agent.
+type arrival int
+
+const (
+	// notArrived without a failure: another process took the operation over,
+	// or nothing is known yet.
+	notArrived arrival = iota
+	// startedThere: it runs, and was started with the conversation, but says so
+	// itself only in its next turn. Codex in a terminal is like that.
+	startedThere
+	// confirmedThere: the agent itself has the conversation.
+	confirmedThere
+)
+
+// await is watch without the last word.
+func (w restartWorker) await(ctx context.Context) (arrival, *output.Failure) {
 	started := time.Now()
 	var launchedAt time.Time
 	for time.Since(started) < restartWatchWithin && ctx.Err() == nil {
 		view, err := w.view(ctx)
 		if errors.Is(err, errOperationTaken) {
-			return nil
+			return notArrived, nil
 		}
 		if err == nil {
 			running, headless := view.replaced(), view.operation.Host == core.HeadlessHost
-			if view.operation.Moves() && !view.operation.Back && view.operation.Reason != "" {
-				return bindingFailure("LAUNCH_FAILED", view.operation.Reason, 1)
+			if view.operation.Moves() && view.operation.State != core.OperationNeedsYou && view.operation.Reason != "" {
+				return notArrived, bindingFailure("LAUNCH_FAILED", view.operation.Reason, 1)
 			}
 			switch {
 			case running && launchedAt.IsZero():
 				launchedAt = time.Now()
 			case !running && launchedAt.IsZero() && time.Since(started) > restartLaunchWithin:
-				return bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1)
+				return notArrived, bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1)
 			}
-			if running && headless && runnerAnswers(ctx, w.root, *view) ||
-				running && !headless && view.ready() ||
-				running && !headless && !view.reportsStart() && time.Since(launchedAt) > restartSettled && processAlive(ctx, view.binding.Session.Runtime) {
-				_ = w.advance(ctx, func(o *core.MemberOperation) { o.State, o.Reason = core.OperationDone, "" })
-				return nil
+			if running && headless && runnerAnswers(ctx, w.root, *view) || running && !headless && view.ready() {
+				return confirmedThere, nil
+			}
+			if running && !headless && !view.reportsStart() && time.Since(launchedAt) > restartSettled && processAlive(ctx, view.binding.Session.Runtime) {
+				return startedThere, nil
 			}
 			if running && !processAlive(ctx, view.binding.Session.Runtime) {
-				return bindingFailure("LAUNCH_FAILED", string(view.operation.Driver)+" ended before it was ready.", 1)
+				return notArrived, bindingFailure("LAUNCH_FAILED", string(view.operation.Driver)+" ended before it was ready.", 1)
 			}
 			if running && !headless && view.operation.State != core.OperationNeedsYou && time.Since(launchedAt) > restartReadyWithin {
 				_ = w.advance(ctx, func(o *core.MemberOperation) {
@@ -1266,5 +1352,5 @@ func (w restartWorker) watch(ctx context.Context) *output.Failure {
 		}
 		waitForTalkTimer(ctx, pause)
 	}
-	return nil
+	return notArrived, nil
 }

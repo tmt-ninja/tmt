@@ -64,6 +64,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			inv.operands = []string{string(here.Marker.IdentityID)}
 		}
 	}
+	if failure := app.resumeHeadless(ctx, root, &inv); failure != nil {
+		return fail(failure)
+	}
 	member, failure := app.launchMember(ctx, root, inv.options["host"], strings.Join(inv.operands, ""))
 	if failure != nil {
 		return fail(failure)

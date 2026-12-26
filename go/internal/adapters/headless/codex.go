@@ -3,10 +3,14 @@
 package headless
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -37,9 +41,12 @@ func (e *NotTrustedError) Error() string {
 type Codex struct {
 	child  *exec.Cmd
 	wire   *wire
-	in     interface{ Close() error }
+	out    io.Closer
 	events chan Event
 	done   chan struct{}
+	// stopping is closed when nobody has to take events any more.
+	stopping chan struct{}
+	stop     sync.Once
 
 	sending   sync.Mutex // one message after the other, so each sees the turn of the last
 	mu        sync.Mutex
@@ -47,14 +54,18 @@ type Codex struct {
 	thread    string
 	turn      string
 	effort    string
+	asked     uint64 // counts the questions, for Codex uses its own IDs again
 	questions map[string]*codexQuestion
-	changes   map[string][]core.FormFileChange
+	// changes are those of running work, as far as they can be shown whole.
+	changes map[string][]core.FormFileChange
 }
 
 type codexQuestion struct {
 	request json.RawMessage
-	turn    string
 	form    core.ProviderForm
+	bytes   int
+	// answered stays until Codex says that the question is over, or its turn is.
+	answered bool
 	// reply turns a fitting answer into Codex's own result.
 	reply func(core.FormAnswer) (any, error)
 }
@@ -64,9 +75,13 @@ type codexQuestion struct {
 func StartCodex(ctx context.Context, server ports.ProcessSpec, stderr *os.File) (*Codex, error) {
 	child := exec.Command(server.Path, server.Args...)
 	child.Dir, child.Env, child.Stderr = server.Dir, server.Env, stderr
-	in, err := child.StdinPipe()
+	pipe, err := child.StdinPipe()
 	if err != nil {
 		return nil, err
+	}
+	in, ok := pipe.(agentInput)
+	if !ok {
+		return nil, errors.New("this system has no pipe with a time limit")
 	}
 	out, err := child.StdoutPipe()
 	if err != nil {
@@ -75,28 +90,64 @@ func StartCodex(ctx context.Context, server ports.ProcessSpec, stderr *os.File) 
 	if err := child.Start(); err != nil {
 		return nil, err
 	}
-	agent := &Codex{child: child, wire: newWire(in), in: in, events: make(chan Event, eventQueue), done: make(chan struct{}),
+	agent := &Codex{child: child, wire: newWire(in), out: out, events: make(chan Event, eventQueue),
+		done: make(chan struct{}), stopping: make(chan struct{}),
 		questions: make(map[string]*codexQuestion), changes: make(map[string][]core.FormFileChange)}
 	go func() {
-		agent.wire.read(out, agent.handle)
-		_ = child.Wait()
+		lost := agent.wire.read(out, agent.handle)
+		if lost != nil {
+			_ = child.Process.Kill() // It would go on, and nobody would know how.
+		}
+		ended := child.Wait()
+		select {
+		case <-agent.stopping:
+		default:
+			if why := cmp.Or(lost, ended); why != nil {
+				agent.emit(Event{Kind: EventNotice, Text: "Codex ended: " + why.Error()})
+			}
+		}
 		close(agent.events)
 		close(agent.done)
 	}()
 	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
 	defer cancel()
+	var hello struct {
+		UserAgent string `json:"userAgent"`
+	}
 	err = agent.wire.call(ctx, "initialize", map[string]any{
 		"clientInfo":   map[string]string{"name": "tmt", "title": "TMT", "version": "1"},
 		"capabilities": map[string]bool{"experimentalApi": true},
-	}, nil)
+	}, &hello)
 	if err == nil {
-		err = agent.wire.send(map[string]string{"method": "initialized"})
+		err = agent.wire.send(ctx, map[string]string{"method": "initialized"})
 	}
 	if err != nil {
 		agent.Stop()
 		return nil, fmt.Errorf("Codex did not answer: %w", err)
 	}
+	if err := knowsHeadless(hello.UserAgent); err != nil {
+		agent.Stop()
+		return nil, err
+	}
 	return agent, nil
+}
+
+// The first version whose protocol this adapter was tried with.
+var codexMinimum = [3]int{0, 180, 0}
+
+// knowsHeadless reads "<client>/<version> (<system>…".
+func knowsHeadless(userAgent string) error {
+	_, version, _ := strings.Cut(userAgent, "/")
+	version, _, _ = strings.Cut(version, " ")
+	number, _, _ := strings.Cut(version, "-")
+	var parts [3]int
+	if read, _ := fmt.Sscanf(number, "%d.%d.%d", &parts[0], &parts[1], &parts[2]); read != len(parts) {
+		return errors.New("Codex did not say its version")
+	}
+	if slices.Compare(parts[:], codexMinimum[:]) < 0 {
+		return fmt.Errorf("Codex %s is too old to run headless; update it to %d.%d.%d or newer", version, codexMinimum[0], codexMinimum[1], codexMinimum[2])
+	}
+	return nil
 }
 
 func (c *Codex) PID() int             { return c.child.Process.Pid }
@@ -105,20 +156,56 @@ func (c *Codex) Events() <-chan Event { return c.events }
 type codexSettings struct {
 	Sandbox  string          `json:"sandbox_mode"`
 	Approval json.RawMessage `json:"approval_policy"`
+	codexProjects
+}
+
+type codexProjects struct {
 	Projects map[string]struct {
 		Trust string `json:"trust_level"`
 	} `json:"projects"`
 }
 
+// trustLayers are the places that a person or their administrator writes. A
+// flag of this start and a file of the project itself prove no trust.
+var trustLayers = []string{"user", "system", "mdm", "enterpriseManaged"}
+
 // settings reads what Codex has on record for a folder, and writes nothing.
+// Trust counts only when it is on record and nothing contradicts it.
 func (c *Codex) settings(ctx context.Context, folder string) (codexSettings, error) {
 	var read struct {
 		Config codexSettings `json:"config"`
+		Layers []struct {
+			Name struct {
+				Type string `json:"type"`
+			} `json:"name"`
+			Config   codexProjects `json:"config"`
+			Disabled *string       `json:"disabledReason"`
+		} `json:"layers"`
 	}
-	if err := c.wire.call(ctx, "config/read", map[string]any{"cwd": folder, "includeLayers": false}, &read); err != nil {
+	if err := c.wire.call(ctx, "config/read", map[string]any{"cwd": folder, "includeLayers": true}, &read); err != nil {
 		return codexSettings{}, fmt.Errorf("could not read Codex's settings: %w", err)
 	}
-	if !slices.ContainsFunc(trustPlaces(folder), func(place string) bool { return read.Config.Projects[place].Trust == "trusted" }) {
+	if len(read.Layers) == 0 {
+		return codexSettings{}, errors.New("Codex did not say where its settings come from")
+	}
+	trusted, places := false, trustPlaces(folder)
+	look := func(projects codexProjects, recorded bool) {
+		for _, place := range places {
+			switch level := projects.Projects[place].Trust; {
+			case level == "trusted":
+				trusted = trusted || recorded
+			case level != "":
+				places = nil // Said otherwise somewhere: the person decides.
+			}
+		}
+	}
+	look(read.Config.codexProjects, false)
+	for _, layer := range read.Layers {
+		if layer.Disabled == nil && slices.Contains(trustLayers, layer.Name.Type) {
+			look(layer.Config, true)
+		}
+	}
+	if !trusted || places == nil {
 		return codexSettings{}, &NotTrustedError{Folder: folder}
 	}
 	return read.Config, nil
@@ -148,7 +235,7 @@ func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 		return "", err
 	}
 	params := map[string]any{"cwd": start.Folder, "approvalsReviewer": "user"}
-	params["sandbox"] = first(start.Sandbox, settings.Sandbox, "workspace-write")
+	params["sandbox"] = cmp.Or(start.Sandbox, settings.Sandbox, "workspace-write")
 	switch {
 	case start.Approval != "":
 		params["approvalPolicy"] = start.Approval
@@ -180,15 +267,6 @@ func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 	c.thread, c.effort = opened.Thread.ID, start.Effort
 	c.mu.Unlock()
 	return opened.Thread.ID, nil
-}
-
-func first(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func (c *Codex) Send(ctx context.Context, message Message) (Outcome, error) {
@@ -264,29 +342,57 @@ func (c *Codex) Interrupt(ctx context.Context) error {
 	return c.wire.call(ctx, "turn/interrupt", map[string]string{"threadId": thread, "turnId": turn}, nil)
 }
 
-// Answer takes the question away before the answer goes out, so a second
-// answer finds none.
-func (c *Codex) Answer(_ context.Context, id string, answer core.FormAnswer) error {
+// Answer marks the question before the answer goes out, so a second answer
+// finds none. The question itself is over when Codex says so.
+func (c *Codex) Answer(ctx context.Context, id string, answer core.FormAnswer) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	question := c.questions[id]
-	if question == nil {
+	question, turn := c.questions[id], c.turn
+	if question == nil || question.answered {
+		c.mu.Unlock()
 		return ErrQuestionGone
 	}
 	result, err := question.reply(answer)
+	question.answered = err == nil
+	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	delete(c.questions, id)
-	return c.wire.send(map[string]any{"id": question.request, "result": result})
+	if err := c.wire.send(ctx, map[string]any{"id": question.request, "result": result}); err != nil {
+		return errors.Join(errNoReply, err)
+	}
+	if answer.Reason != nil && strings.TrimSpace(*answer.Reason) != "" {
+		c.tellReason(ctx, turn, *answer.Reason)
+	}
+	return nil
 }
 
-// Stop closes Codex's input, which ends it, and presses on when it stays.
+// tellReason: Codex has no place for a reason in its answer, so it is said in
+// the turn that asked, and never in another one.
+func (c *Codex) tellReason(ctx context.Context, turn, reason string) {
+	c.mu.Lock()
+	thread := c.thread
+	c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
+	defer cancel()
+	err := errors.New("its turn is not known")
+	if turn != "" {
+		err = c.wire.call(ctx, "turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn,
+			"input": []any{map[string]any{"type": "text", "text": reason}}}, nil)
+	}
+	if err != nil {
+		c.emit(Event{Kind: EventNotice, Text: "Codex got the refusal, but perhaps not its reason: " + err.Error()})
+	}
+}
+
+// Stop closes Codex's input, which ends it, and presses on when it stays. It
+// returns within a few seconds, whatever Codex does.
 func (c *Codex) Stop() {
-	_ = c.in.Close()
+	c.stop.Do(func() { close(c.stopping) })
+	_ = c.wire.out.Close()
 	for _, press := range []func() error{
 		func() error { return sys.TerminateProcess(c.child.Process) },
 		c.child.Process.Kill,
+		c.out.Close, // Another process may hold the pipe open.
 	} {
 		select {
 		case <-c.done:
@@ -300,7 +406,15 @@ func (c *Codex) Stop() {
 
 func (c *Codex) emit(event Event) {
 	event.AtMs = uint64(time.Now().UnixMilli())
-	c.events <- event
+	select {
+	case c.events <- event:
+		return
+	default:
+	}
+	select {
+	case c.events <- event:
+	case <-c.stopping:
+	}
 }
 
 type codexItem struct {
@@ -319,18 +433,26 @@ type codexItem struct {
 		Path string `json:"path"`
 		Kind struct {
 			Type string `json:"type"`
+			To   string `json:"move_path"`
 		} `json:"kind"`
-		Diff string `json:"diff"`
+		Diff *string `json:"diff"`
 	} `json:"changes"`
 	Content []struct {
 		Text string `json:"text"`
 	} `json:"content"`
 }
 
-func (c *Codex) handle(message wireMessage) {
+// codexNotes are the notifications that are read here. All others may change
+// their shape as they like.
+var codexNotes = []string{"turn/started", "turn/completed", "item/agentMessage/delta", "item/started", "item/completed", "serverRequest/resolved", "error"}
+
+func (c *Codex) handle(message wireMessage) error {
 	if len(message.ID) != 0 {
 		c.ask(message)
-		return
+		return nil
+	}
+	if !slices.Contains(codexNotes, message.Method) {
+		return nil
 	}
 	var note struct {
 		Thread    string          `json:"threadId"`
@@ -347,14 +469,11 @@ func (c *Codex) handle(message wireMessage) {
 		} `json:"turn"`
 		Error *wireError `json:"error"`
 	}
-	if json.Unmarshal(message.Params, &note) != nil {
-		return
+	if err := json.Unmarshal(message.Params, &note); err != nil {
+		return fmt.Errorf("its %s cannot be read: %w", message.Method, err)
 	}
-	c.mu.Lock()
-	other := note.Thread != "" && c.thread != "" && note.Thread != c.thread
-	c.mu.Unlock()
-	if other {
-		return // A conversation of its own helpers.
+	if c.ofHelper(note.Thread) {
+		return nil
 	}
 	switch message.Method {
 	case "turn/started":
@@ -368,16 +487,11 @@ func (c *Codex) handle(message wireMessage) {
 		if c.turn == note.Turn.ID {
 			c.turn = ""
 		}
-		var gone []string
-		for id, question := range c.questions {
-			if question.turn == note.Turn.ID {
-				gone = append(gone, id)
-				delete(c.questions, id)
-			}
-		}
+		// One conversation has one turn at a time, and only a turn asks.
+		gone := slices.Sorted(maps.Keys(c.questions))
+		clear(c.questions)
 		clear(c.changes)
 		c.mu.Unlock()
-		slices.Sort(gone)
 		for _, id := range gone {
 			c.emit(Event{Kind: EventQuestionGone, ID: id})
 		}
@@ -397,15 +511,36 @@ func (c *Codex) handle(message wireMessage) {
 	case "item/started", "item/completed":
 		c.item(note.Item, message.Method == "item/completed")
 	case "serverRequest/resolved":
-		c.mu.Lock()
-		id := string(note.RequestID)
-		delete(c.questions, id)
-		c.mu.Unlock()
-		c.emit(Event{Kind: EventQuestionGone, ID: id})
+		c.over(note.RequestID)
 	case "error":
 		if note.Error != nil && !note.WillRetry {
 			c.emit(Event{Kind: EventNotice, Text: note.Error.Message})
 		}
+	}
+	return nil
+}
+
+// ofHelper: the agent's helpers have conversations of their own, which are not
+// the member's.
+func (c *Codex) ofHelper(thread string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return thread != "" && c.thread != "" && thread != c.thread
+}
+
+// over takes the question of one request of Codex away, if there is one.
+func (c *Codex) over(request json.RawMessage) {
+	c.mu.Lock()
+	id := ""
+	for open, question := range c.questions {
+		if bytes.Equal(question.request, request) {
+			id = open
+		}
+	}
+	delete(c.questions, id)
+	c.mu.Unlock()
+	if id != "" {
+		c.emit(Event{Kind: EventQuestionGone, ID: id})
 	}
 }
 
@@ -443,12 +578,23 @@ func (c *Codex) item(item codexItem, whole bool) {
 	case "fileChange":
 		files := make([]core.FormFileChange, 0, len(item.Changes))
 		var names []string
+		size, shown := 0, true
 		for _, change := range item.Changes {
-			files = append(files, core.FormFileChange{Path: change.Path, Change: change.Kind.Type, Diff: change.Diff})
-			names = append(names, change.Path)
+			file := core.FormFileChange{Path: change.Path, Change: change.Kind.Type, To: change.Kind.To}
+			if change.Diff != nil {
+				file.Diff = *change.Diff
+			}
+			size += len(file.Path) + len(file.To) + len(file.Diff)
+			shown = shown && file.Path != "" && file.Change != "" && change.Diff != nil
+			files = append(files, file)
+			names = append(names, cmp.Or(file.To, file.Path))
 		}
 		c.mu.Lock()
-		c.changes[item.ID] = files
+		if whole {
+			delete(c.changes, item.ID) // Only running work asks.
+		} else if shown && size <= questionBytes {
+			c.changes[item.ID] = files
+		}
 		c.mu.Unlock()
 		event.Work = &Work{Kind: "files", Title: strings.Join(names, ", "), Files: files}
 	case "mcpToolCall":

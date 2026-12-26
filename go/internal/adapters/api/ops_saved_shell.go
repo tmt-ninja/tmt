@@ -13,7 +13,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
 const (
@@ -97,7 +96,7 @@ func (s *requestSession) openOpsSavedShell(ctx context.Context, input opsSavedRe
 	if err != nil {
 		return nil, notStarted
 	}
-	shell, _ := opsRelaunchProgram(core.IdentityID(state.ID), ptyprotocol.RelaunchShell, false)
+	shell := opsLoginShell()
 	shellID := pty.NewSavedShellID()
 	state, err = s.store.ReserveSavedShell(ctx, state.ID, state.Revision, shellID)
 	if err != nil {

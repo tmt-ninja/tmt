@@ -81,7 +81,11 @@ func (app application) startEnded(ctx context.Context, root home.Root, entry bin
 		}
 		dir = &cwd
 	}
-	args := pty.RelaunchArguments(entry.identity.ID, !resume, storage.MemberHeadless(ctx, root, entry.identity.ID))
+	headless, err := storage.MemberHeadless(ctx, root, entry.identity.ID)
+	if err != nil {
+		return &pty.LaunchNotStarted{Cause: err}
+	}
+	args := pty.RelaunchArguments(entry.identity.ID, !resume, headless)
 	if resume {
 		// The person asks for it here: the agent itself says when it has no such
 		// conversation, and the question comes back.

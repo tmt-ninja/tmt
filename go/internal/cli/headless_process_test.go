@@ -59,6 +59,8 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		}
 	}
 	refused("switched off", "worker")
+	refused("keeps the agent", "--new", "worker")
+	refused("keeps the agent", "--model", "other", "worker")
 	w.run(0, "config", "set", "experimental.headless", "true", "--global")
 	w.mode("codex-untrusted", true)
 	refused("trust", "worker")
@@ -92,7 +94,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	}
 	w.mode("codex-refuse", true)
 	if back := w.restart("worker", "--host", "headless"); back.Operation.State != "failed" ||
-		!strings.Contains(back.Operation.Reason, "is back where it was") || !strings.HasPrefix(back.Pane, "%") {
+		!strings.Contains(back.Operation.Reason, "started again where it was, in its conversation") || !strings.HasPrefix(back.Pane, "%") {
 		t.Fatalf("%+v %+v", back, back.Operation)
 	}
 	noTerminal("a failed start")
@@ -159,6 +161,27 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		return !strings.Contains(w.system("/bin/ps", "-A", "-o", "pid=,comm="), fmt.Sprintf("%d /bin/sleep", command))
 	})
 	lives("headless")
+	// A plain resume finds it where it lived.
+	w.run(0, "stop", "worker")
+	w.run(0, "resume", "worker")
+	if last := w.starts()[len(w.starts())-1]; last.Prompt != "headless" || last.Session != session || !last.Resumed {
+		t.Fatalf("a plain resume: %+v", last)
+	}
+	w.until("the runner after a resume", func() bool {
+		_, err := headless.ReadStream(w.ctx, w.root, w.member("worker").Pane, 0, 0)
+		return err == nil
+	})
+	// From there it can move into any tmux pane, as every member can.
+	w.run(0, "stop", "worker")
+	w.say(w.person().pane, flavor.Binary+" resume --move -- worker")
+	w.until("the member in a tmux pane", func() bool {
+		last := w.starts()[len(w.starts())-1]
+		return strings.HasPrefix(w.member("worker").Pane, "%") && last.Prompt != "headless" && last.Session == session && last.Resumed
+	})
+	if listed := w.run(0, "ls"); strings.Contains(listed, "headless") {
+		t.Fatalf("ls still says headless:\n%s", listed)
+	}
+	lives("headless", "--host", "headless")
 	lives("pty", "--host", "pty")
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")
 	w.until("the message in the terminal", func() bool {
@@ -170,7 +193,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	w.mode("codex-refuse", true)
 	member := w.restart("worker", "--host", "headless")
 	if member.Operation.State != "failed" || !strings.Contains(member.Operation.Reason, "the test refuses it") ||
-		!strings.Contains(member.Operation.Reason, "is back where it was") {
+		!strings.Contains(member.Operation.Reason, "started again where it was, in its conversation") {
 		t.Fatalf("%+v\n%s", member.Operation, w.screens())
 	}
 	last := w.starts()[len(w.starts())-1]

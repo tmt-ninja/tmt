@@ -194,8 +194,11 @@ func settledOperation(ctx context.Context, store ports.Store, view restartView) 
 	case operation.Working() && !unclaimed && !processAlive(ctx, operation.Worker):
 		if operation.State == core.OperationStarting && view.replaced() && view.ready() {
 			settle(core.OperationDone, "")
-		} else {
-			settle(core.OperationFailed, "The restart was interrupted.")
+			if operation.Back {
+				settle(core.OperationFailed, backMessage("The new place did not work.", string(operation.Driver), "The member", confirmedThere))
+			}
+		} else if settle(core.OperationFailed, "The restart was interrupted."); operation.Moves() && operation.Stopped {
+			operation.Reason = "The restart was interrupted after the old agent had ended. TMT goes on with it when any member's turn ends."
 		}
 	case operation.State == core.OperationNeedsYou && view.replaced() && view.ready():
 		settle(core.OperationDone, "")
@@ -227,6 +230,10 @@ func (app application) continueWaitingOperations(ctx context.Context, root home.
 		return
 	}
 	for id, operation := range operations {
+		if operation.State == core.OperationStarting && operation.Moves() && !processAlive(ctx, operation.Worker) {
+			_ = startMemberOperation(ctx, root, id, operation.ID) // Its worker ended halfway.
+			continue
+		}
 		if operation.State != core.OperationWaiting {
 			continue
 		}
@@ -354,9 +361,9 @@ func (app application) settleOperationLaunch(ctx context.Context, root home.Root
 		if operation.Finished() || operation.Owner != nil || !app.operationLaunch.startsFor(*operation) {
 			return false
 		}
-		if !operation.Moves() || operation.Back {
+		if !operation.Moves() {
 			operation.State = core.OperationFailed
-		} // Else the worker reads the reason, and takes the member back.
+		} // Else the worker reads the reason, and says how the move ended.
 		operation.Reason = fmt.Sprintf("%s ended before it was ready (exit status %d). Its pane shows why.", operation.Driver, status)
 		if refusal := app.operationLaunch.refusal; refusal != nil {
 			operation.Reason = refusal.Message

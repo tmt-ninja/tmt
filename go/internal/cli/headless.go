@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -41,6 +42,27 @@ func (inv *invocation) settleHeadless() {
 
 // builtinHostWord is what a re-entry of this launch says after --host.
 func (inv invocation) builtinHostWord() string { return core.BuiltinHostWord(inv.headless) }
+
+// resumeHeadless: a member that ran headless last comes back so, when nothing
+// names another place.
+func (app application) resumeHeadless(ctx context.Context, root home.Root, inv *invocation) *output.Failure {
+	if inv.options["host"] != "" || inv.has("move") || inv.has("operation") || len(inv.operands) != 1 || app.caller.lookup == nil {
+		return nil
+	}
+	identity, err := app.namedIdentity(ctx, root, inv.operands[0])
+	if err != nil || identity == nil {
+		return nil // The resume itself says what is wrong.
+	}
+	headless, err := storage.MemberHeadless(ctx, root, identity.ID)
+	if err != nil {
+		return bindingFailure("IDENTITY_ERROR", "Could not read where this member runs. Nothing was started.", 1)
+	}
+	if headless {
+		inv.options["host"], inv.headless = core.BuiltinHost, true
+		app.operationLaunch.headless, app.operationLaunch.place = true, core.HeadlessHost
+	}
+	return nil
+}
 
 func headlessDisabled() *output.Failure {
 	failure := bindingFailure("HEADLESS_DISABLED", "Headless agents are an experiment that is switched off. Nothing was started or changed.", 1)

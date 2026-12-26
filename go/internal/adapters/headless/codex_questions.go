@@ -3,9 +3,12 @@
 package headless
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -15,15 +18,23 @@ import (
 // know is refused to Codex at once, so its turn never waits for nobody.
 func (c *Codex) ask(message wireMessage) {
 	var asked struct {
-		TurnID    string  `json:"turnId"`
+		Thread    string  `json:"threadId"`
 		ItemID    string  `json:"itemId"`
 		Reason    *string `json:"reason"`
 		Command   *string `json:"command"`
 		Folder    *string `json:"cwd"`
-		Server    string  `json:"serverName"`
-		Mode      string  `json:"mode"`
-		Message   string  `json:"message"`
-		URL       string  `json:"url"`
+		Kind      string  `json:"kind"`
+		GrantRoot *string `json:"grantRoot"`
+		// What an allowed command may do beside it.
+		Extra   json.RawMessage `json:"additionalPermissions"`
+		Network *struct {
+			Host     string `json:"host"`
+			Protocol string `json:"protocol"`
+		} `json:"networkApprovalContext"`
+		Server    string `json:"serverName"`
+		Mode      string `json:"mode"`
+		Message   string `json:"message"`
+		URL       string `json:"url"`
 		Questions []struct {
 			ID       string `json:"id"`
 			Header   string `json:"header"`
@@ -45,20 +56,31 @@ func (c *Codex) ask(message wireMessage) {
 			Required   []string                `json:"required"`
 		} `json:"requestedSchema"`
 	}
-	refuse := func() {
-		_ = c.wire.send(map[string]any{"id": message.ID, "error": wireError{Code: -32601, Message: "TMT cannot ask this"}})
-		c.emit(Event{Kind: EventNotice, Text: "Codex asked for something that TMT cannot show (" + message.Method + "). It was refused."})
+	refuseAs := func(what string) {
+		_ = c.wire.send(context.Background(), map[string]any{"id": message.ID, "error": wireError{Code: -32601, Message: "TMT cannot ask this"}})
+		c.emit(Event{Kind: EventNotice, Text: "Codex asked for something that TMT cannot show" + what + " (" + message.Method + "). It was refused."})
 	}
+	refuse := func() { refuseAs("") }
 	if json.Unmarshal(message.Params, &asked) != nil {
 		refuse()
 		return
 	}
-	question := &codexQuestion{request: message.ID, turn: asked.TurnID}
+	if c.ofHelper(asked.Thread) {
+		refuseAs(", for a helper of its own")
+		return
+	}
+	question := &codexQuestion{request: message.ID}
 	switch message.Method {
 	case "item/commandExecution/requestApproval":
-		if asked.Command == nil {
-			refuse()
+		if blank(asked.Command) || blank(asked.Folder) || asked.Kind != "" && asked.Kind != "command" {
+			refuse() // Nobody can allow what cannot be shown.
 			return
+		}
+		if extra := string(asked.Extra); extra != "" && extra != "null" {
+			asked.Reason = addLine(asked.Reason, "It asks for these permissions as well: "+extra)
+		}
+		if asked.Network != nil {
+			asked.Reason = addLine(asked.Reason, "It wants to reach "+asked.Network.Host+" ("+asked.Network.Protocol+").")
 		}
 		question.form = core.ProviderForm{Kind: core.FormPermission, Tool: &core.FormTool{Name: "command",
 			Summary: *asked.Command, Command: asked.Command, Folder: asked.Folder, Reason: asked.Reason}}
@@ -67,8 +89,8 @@ func (c *Codex) ask(message wireMessage) {
 		c.mu.Lock()
 		files := c.changes[asked.ItemID]
 		c.mu.Unlock()
-		if len(files) == 0 {
-			refuse() // Nobody can allow what cannot be shown.
+		if len(files) == 0 || !blank(asked.GrantRoot) {
+			refuse()
 			return
 		}
 		names := make([]string, 0, len(files))
@@ -107,7 +129,14 @@ func (c *Codex) ask(message wireMessage) {
 	case "mcpServer/elicitation/request":
 		switch {
 		case asked.Meta.Approval == "mcp_tool_call":
+			if asked.Server == "" || asked.Meta.Tool == "" {
+				refuse()
+				return
+			}
 			call := string(asked.Meta.Params)
+			if call == "" || call == "null" {
+				call = "{}" // Codex leaves them out of a call without arguments.
+			}
 			question.form = core.ProviderForm{Kind: core.FormPermission, Tool: &core.FormTool{
 				Name: asked.Server + "." + asked.Meta.Tool, Summary: asked.Message, Command: &call}}
 			question.reply = func(answer core.FormAnswer) (any, error) {
@@ -141,12 +170,35 @@ func (c *Codex) ask(message wireMessage) {
 		refuse()
 		return
 	}
-	id := string(message.ID)
-	c.mu.Lock()
-	c.questions[id] = question
-	c.mu.Unlock()
 	form := question.form
+	question.bytes = jsonBytes(form)
+	c.over(message.ID) // Codex uses the ID again: that one is over.
+	c.mu.Lock()
+	open := question.bytes
+	for _, other := range c.questions {
+		open += other.bytes
+	}
+	fits := question.bytes <= questionBytes && open <= openQuestionBytes
+	c.asked++
+	id := strconv.FormatUint(c.asked, 10)
+	if fits {
+		c.questions[id] = question
+	}
+	c.mu.Unlock()
+	if !fits {
+		refuseAs(" for its size")
+		return
+	}
 	c.emit(Event{Kind: EventQuestionOpened, ID: id, Question: &form})
+}
+
+func blank(text *string) bool { return text == nil || strings.TrimSpace(*text) == "" }
+
+func addLine(text *string, line string) *string {
+	if !blank(text) {
+		line = *text + "\n" + line
+	}
+	return &line
 }
 
 func codexDecision(answer core.FormAnswer) (any, error) {
@@ -220,7 +272,7 @@ func formFields(properties map[string]formProperty, required []string) ([]core.F
 	fields := make([]core.FormField, 0, len(names))
 	for _, name := range names {
 		property := properties[name]
-		field := core.FormField{Name: name, Title: first(property.Title, name), Description: property.Description,
+		field := core.FormField{Name: name, Title: cmp.Or(property.Title, name), Description: property.Description,
 			Required: slices.Contains(required, name), Options: property.Enum}
 		for _, option := range property.OneOf {
 			field.Options = append(field.Options, option.Const)

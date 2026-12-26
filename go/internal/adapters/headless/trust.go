@@ -3,6 +3,7 @@
 package headless
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,12 +36,9 @@ func trustPlaces(folder string) []string {
 }
 
 // mainWorktree follows "gitdir: <main>/.git/worktrees/<name>".
+// The main worktree has to name root as well.
 func mainWorktree(root string) string {
-	link, err := os.ReadFile(filepath.Join(root, ".git"))
-	if err != nil || len(link) > 8192 {
-		return ""
-	}
-	dir, ok := strings.CutPrefix(strings.TrimSpace(string(link)), "gitdir: ")
+	dir, ok := strings.CutPrefix(shortText(filepath.Join(root, ".git")), "gitdir: ")
 	if !ok {
 		return ""
 	}
@@ -48,8 +46,33 @@ func mainWorktree(root string) string {
 		dir = filepath.Join(root, dir)
 	}
 	worktrees := filepath.Dir(dir)
-	if common := filepath.Dir(worktrees); filepath.Base(worktrees) == "worktrees" && filepath.Base(common) == ".git" {
+	if common := filepath.Dir(worktrees); filepath.Base(worktrees) == "worktrees" && filepath.Base(common) == ".git" &&
+		sameFile(shortText(filepath.Join(dir, "gitdir")), filepath.Join(root, ".git")) {
 		return filepath.Dir(common)
 	}
 	return ""
+}
+
+func sameFile(one, other string) bool {
+	a, errA := os.Stat(one)
+	b, errB := os.Stat(other)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// shortText is the one line of a small file, or empty.
+func shortText(path string) string {
+	const limit = 8192
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	text, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || len(text) > limit {
+		return ""
+	}
+	return strings.TrimSpace(string(text))
 }

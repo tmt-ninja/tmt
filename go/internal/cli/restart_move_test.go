@@ -3,43 +3,140 @@
 package cli
 
 import (
+	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
-// A new place that did not answer may still start its agent. Starting the old
-// one again as well would put two agents into one conversation.
-func TestAMemberDoesNotGoBackWhileItsNewStartMayStillCome(t *testing.T) {
+// moveWorld is one member whose move from tmux to headless is recorded.
+func moveWorld(t *testing.T, change func(*core.MemberOperation)) *restartWorker {
+	t.Helper()
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(func() { _ = store.Close() })
 	app := systemApplication()
 	app.store = store
-	worker := &restartWorker{app: app, root: root, operationID: "operation", self: ownNoticeProcess(t.Context()), unconfirmed: true}
+	worker := &restartWorker{app: app, root: root, operationID: "operation", self: ownNoticeProcess(t.Context()), id: core.IdentityID(talkUUID())}
+	operation := &core.MemberOperation{ID: "operation", Kind: core.MemberRestart, State: core.OperationStarting, WhenIdle: true,
+		Driver: core.DriverCodex, From: core.DriverCodex, Host: core.HeadlessHost, FromHost: "tmux", Stopped: true}
+	change(operation)
 	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-		worker.id = core.IdentityID(talkUUID())
 		if err := tx.Identities().Insert(core.Identity{ID: worker.id, Name: "worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}, 1); err != nil {
 			return err
 		}
-		return writeOperation(tx, worker.id, &core.MemberOperation{ID: "operation", Kind: core.MemberRestart, State: core.OperationStarting,
-			Driver: core.DriverCodex, From: core.DriverCodex, Host: core.HeadlessHost, FromHost: "tmux", Stopped: true, Worker: worker.self})
+		return writeOperation(tx, worker.id, operation)
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return worker
+}
+
+// A new place that did not answer may still start its agent. Starting the old
+// one again as well would put two agents into one conversation.
+func TestAMemberDoesNotGoBackWhileItsNewStartMayStillCome(t *testing.T) {
+	worker := moveWorld(t, func(o *core.MemberOperation) { o.Launched = true })
+	worker.unconfirmed = true
 	failure := worker.goBack(t.Context(), bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1))
 	if !strings.Contains(failure.Message, "may still come") || !strings.HasSuffix(failure.Message, " restart -- worker") {
 		t.Fatal(failure.Message)
 	}
 	if view, err := worker.view(t.Context()); err != nil || view.operation.Back {
 		t.Fatalf("it went back: %+v, %v", view, err)
+	}
+}
+
+// A worker can end at any step of a move. The next one goes on from the
+// record, and starts nothing that may have been started already.
+func TestAMoveGoesOnAfterItsWorkerEnded(t *testing.T) {
+	gone := &core.ProcessIncarnation{PID: 1 << 21, StartIdentity: "ps-v1:Sun Nov 29 10:30:00 2026"}
+	refused := func() *output.Failure { return bindingFailure("LAUNCH_FAILED", "The place refused it.", 1) }
+	for _, tc := range []struct {
+		name   string
+		change func(*core.MemberOperation)
+		alive  bool
+		places []string // where a start was asked for, in turn
+		state  core.MemberOperationState
+	}{
+		{"before the stop was recorded", func(o *core.MemberOperation) { o.Stopped, o.Runtime = false, gone }, false,
+			[]string{core.HeadlessHost, "tmux"}, core.OperationFailed},
+		{"after the stop", func(*core.MemberOperation) {}, false, []string{core.HeadlessHost, "tmux"}, core.OperationFailed},
+		{"on the way back", func(o *core.MemberOperation) { o.Host, o.FromHost, o.Back = "tmux", core.HeadlessHost, true }, false,
+			[]string{"tmux"}, core.OperationFailed},
+		{"before the stop", func(o *core.MemberOperation) { o.Stopped = false }, true, nil, core.OperationWaiting},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := moveWorld(t, func(o *core.MemberOperation) {
+				tc.change(o)
+				o.Worker = gone
+				if tc.alive {
+					o.Runtime = ownNoticeProcess(t.Context())
+				}
+			})
+			w.was = &core.MemberPlace{Operation: "operation", Host: "tmux", PaneID: "%7", Folder: "/work"}
+			if failure := w.keepPlace(t.Context()); failure != nil {
+				t.Fatal(failure.Message)
+			}
+			w.was = nil
+			var places []string
+			w.start = func(_ context.Context, view restartView, binding *core.Binding, _ bool) *output.Failure {
+				if !view.operation.Moves() || w.was == nil || w.was.Folder != "/work" {
+					t.Errorf("started without its place: %+v", w.was)
+				}
+				if now, err := readRestartView(t.Context(), w.app.store, w.id); err != nil || !now.operation.Launched {
+					t.Errorf("the start is not on record: %v", err)
+				}
+				if view.operation.Host == "tmux" && view.operation.Back && len(places) != 0 && (binding == nil || binding.PaneID != "%7") {
+					t.Errorf("back to %+v", binding)
+				}
+				places = append(places, view.operation.Host)
+				return refused()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if tc.alive {
+				view, err := w.view(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Only the first step: the rest is an ordinary restart.
+				cancel()
+				_ = w.goOn(context.WithoutCancel(ctx), *view)
+			} else if failure := w.run(ctx); failure == nil {
+				t.Fatal("the refusal is lost")
+			} else {
+				failure = w.goBack(ctx, failure)
+				if err := w.app.failOperation(ctx, w.id, w.operationID, failure.Message); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(failure.Message, "is back") {
+					t.Fatal("it says that the member is back: " + failure.Message)
+				}
+			}
+			view, err := readRestartView(t.Context(), w.app.store, w.id)
+			if err != nil || !slices.Equal(places, tc.places) || !tc.alive && view.operation.State != tc.state {
+				t.Fatalf("started in %v, want %v; %+v, %v", places, tc.places, view.operation, err)
+			}
+		})
+	}
+}
+
+func TestAMoveSaysOnlyWhatIsConfirmed(t *testing.T) {
+	if said := backMessage("No.", "codex", "worker", startedThere); strings.Contains(said, "is back") {
+		t.Error(said)
+	}
+	if said := backMessage("No.", "codex", "worker", confirmedThere); !strings.Contains(said, "is back") {
+		t.Error(said)
 	}
 }

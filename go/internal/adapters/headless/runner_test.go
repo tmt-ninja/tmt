@@ -244,6 +244,14 @@ func TestTrustOfALinkedWorktreeIsItsMainOnes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(linked, ".git"), []byte(link), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// The main one does not know it yet.
+	if got := trustPlaces(inside); !slices.Equal(got, []string{inside, linked}) {
+		t.Fatal(got)
+	}
+	back := filepath.Join(main, ".git", "worktrees", "linked", "gitdir")
+	if err := os.WriteFile(back, []byte(filepath.Join(linked, ".git")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if got := trustPlaces(inside); !slices.Equal(got, []string{inside, linked, main}) {
 		t.Fatal(got)
 	}
@@ -332,6 +340,10 @@ func TestQuestionsAreAnsweredOnce(t *testing.T) {
 			}
 			if two != nil || !errors.As(one, &refused) || refused.Kind != RefusedGone {
 				t.Fatalf("two answers: %v and %v", two, one)
+			}
+			gone := f.until(EventQuestionGone)
+			if gone.State != "answered" || fmt.Sprintf("%+v", gone.Answer) != fmt.Sprintf("%+v", given(tc.answer)) {
+				t.Fatalf("told %+v", gone)
 			}
 			f.until(EventTurnEnded)
 			got := f.received("")
@@ -427,6 +439,24 @@ func TestStreamSaysWhatItNoLongerHas(t *testing.T) {
 	}
 }
 
+// However large the work is, its event is cut and the cursor goes on.
+func TestALargeEventIsCutAndRead(t *testing.T) {
+	r := &runner{Member: Member{Screen: &lockedBuffer{}}, changed: make(chan struct{})}
+	large := strings.Repeat("\x01", 8<<20)
+	for range 3 {
+		r.take(Event{Kind: EventWork, Work: &Work{Kind: "files", Output: large, Files: []core.FormFileChange{{Path: "/small", Diff: "x"}, {Path: "/large", Diff: large}}}})
+	}
+	for after := range uint64(3) {
+		stream := r.stream(t.Context(), after, 0)
+		if stream.Cursor <= after || jsonBytes(stream) > streamMaximum/2 {
+			t.Fatalf("after %d: cursor %d, %d bytes", after, stream.Cursor, jsonBytes(stream))
+		}
+		if work := stream.Events[0].Work; !work.Cut || len(work.Files) != 1 || !strings.HasSuffix(work.Output, "[cut]") {
+			t.Fatalf("cut %t, %d files", work.Cut, len(work.Files))
+		}
+	}
+}
+
 // A command is noted with all that it began, whatever group that is in, but
 // not what shares the agent's own group.
 func TestCommandsAreFoundThroughEveryGroup(t *testing.T) {
@@ -434,8 +464,11 @@ func TestCommandsAreFoundThroughEveryGroup(t *testing.T) {
 		rows:     map[int]processRow{10: {10, "codex"}, 11: {10, "mcp"}, 12: {12, "zsh"}, 13: {12, "make"}, 14: {14, "cc"}, 15: {15, "other"}},
 		children: map[int][]int{10: {11, 12}, 12: {13}, 13: {14}, 1: {10, 15}},
 	}
-	got := table.below([]int{10}, func(row processRow) bool { return row.group != 10 })
-	if !slices.Equal(got, []int{12, 13, 14}) {
+	if got := table.below([]int{10}, nil); !slices.Equal(got, []int{11, 12, 13, 14}) {
+		t.Fatal(got)
+	}
+	// A number that is another process by now leads nowhere.
+	if got := table.below([]int{10}, func(pid int) bool { return pid != 13 }); !slices.Equal(got, []int{11, 12}) {
 		t.Fatal(got)
 	}
 }

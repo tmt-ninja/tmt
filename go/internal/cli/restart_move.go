@@ -95,7 +95,10 @@ func (app application) memberFolder(root home.Root, view restartView) string {
 func (w *restartWorker) launchMoved(ctx context.Context, view restartView, binding *core.Binding, executable string) *output.Failure {
 	outside := binding != nil && binding.Server.Host != core.BuiltinHost
 	args := append(restartArguments(*view.operation, true, outside), "--", string(w.id))
-	folder := w.folder
+	folder := ""
+	if w.was != nil {
+		folder = w.was.Folder
+	}
 	if folder == "" {
 		var err error
 		if folder, err = invoke.HomeDir(); err != nil {
@@ -140,7 +143,7 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 	}
 	if w.advance(ctx, func(o *core.MemberOperation) {
 		o.Host, o.FromHost, o.Back = o.FromHost, o.Host, true
-		o.State, o.Owner, o.Reason = core.OperationStarting, nil, ""
+		o.State, o.Owner, o.Reason, o.Launched = core.OperationStarting, nil, "", false
 		if view.binding != nil {
 			o.Runtime = view.binding.Session.Runtime
 		}
@@ -151,29 +154,107 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 		return failure
 	}
 	failed := view.binding
-	again := w.launchElsewhere(ctx, *view, w.was, false)
-	if again == nil {
-		again = w.watch(ctx)
+	var place *core.Binding
+	if w.was != nil && w.was.Host != "" {
+		place = &core.Binding{PaneID: w.was.PaneID, Server: core.ServerEvidence{Host: w.was.Host, Socket: w.was.Socket, PID: w.was.PID}}
 	}
-	if again != nil {
+	arrived, again := notArrived, w.launch(ctx, *view, place, false)
+	if again == nil {
+		arrived, again = w.await(ctx)
+	}
+	switch {
+	case again != nil:
 		failure.Message = reason + " " + name + " could not be brought back either: " + again.Message
+		return failure
+	case arrived == notArrived:
+		failure.Message = reason + " " + name + " was started again where it was, but has not answered yet. Look at it with: " +
+			flavor.Binary + " ls -- " + core.CommandWord(name)
 		return failure
 	}
 	if failed != nil && failed.Server.Host == core.BuiltinHost && (w.was == nil || failed.PaneID != w.was.PaneID) {
 		// Nobody can reach the terminal of the start that failed any more.
 		_ = pty.CloseLeftMember(ctx, w.root, view.identity, *failed)
 	}
-	failure.Message = reason + " " + name + " is back where it was, with its conversation."
-	// watch has finished the operation as done: what was asked for was not.
-	_ = w.app.updateOperation(ctx, w.id, w.operationID, func(o *core.MemberOperation) bool {
-		o.State, o.Reason = core.OperationFailed, failure.Message
-		return true
-	})
+	failure.Message = backMessage(reason, string(view.operation.Driver), name, arrived)
 	return failure
 }
 
-// runnerAnswers: the runner listens only once its agent has the conversation.
+// backMessage is how a move ends whose member went back. It says no more than
+// the agent has confirmed.
+func backMessage(reason, driver, name string, arrived arrival) string {
+	if arrived == startedThere {
+		return reason + " " + name + " was started again where it was, in its conversation. " + driver + " confirms that with its next turn."
+	}
+	return reason + " " + name + " is back where it was, with its conversation."
+}
+
+// keepPlace records where the member runs, before anything of it is stopped.
+func (w restartWorker) keepPlace(ctx context.Context) *output.Failure {
+	document, ok := w.was.Document()
+	if !ok {
+		return bindingFailure("RESTART_FAILED", "The path of its folder is too long to move the member safely. Nothing was stopped.", 1)
+	}
+	if err := w.app.store.Write(ctx, func(tx ports.StoreTx) error {
+		_, err := tx.Identities().ApplyMetadata(w.id, []core.MetadataChange{{Key: core.MemberPlaceKey, Value: &document}})
+		return err
+	}); err != nil {
+		return bindingFailure("IDENTITY_ERROR", "Could not record where the member runs. Nothing was stopped.", 1)
+	}
+	return nil
+}
+
+func (w restartWorker) place(ctx context.Context) (place *core.MemberPlace, err error) {
+	err = w.app.store.Read(ctx, func(tx ports.StoreTx) error {
+		metadata, err := tx.Identities().ReadMetadata(w.id)
+		place = core.ReadMemberPlace(metadata[core.MemberPlaceKey], w.operationID)
+		return err
+	})
+	return place, err
+}
+
+// goOn carries on a move whose worker ended halfway. What the record does not
+// prove is not done a second time: two agents must never share a conversation.
+func (w *restartWorker) goOn(ctx context.Context, view restartView) *output.Failure {
+	operation := *view.operation
+	place, err := w.place(ctx)
+	if err != nil {
+		return bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
+	}
+	if w.was = place; place == nil && !operation.Launched {
+		return bindingFailure("LAUNCH_FAILED", "The restart was interrupted, and TMT no longer knows where the member ran.", 1)
+	}
+	if !operation.Stopped {
+		if processAlive(ctx, operation.Runtime) {
+			// It still runs, so nothing has happened yet.
+			if w.advance(ctx, func(o *core.MemberOperation) {
+				o.State, o.Worker, o.Owner, o.Runtime = core.OperationWaiting, nil, nil, nil
+			}) != nil {
+				return nil
+			}
+			return w.run(ctx)
+		}
+		if view.binding != nil {
+			ended := *view.binding
+			if failure := w.app.settleStopped(ctx, view.identity, &ended); failure != nil {
+				return failure
+			}
+		}
+		if w.advance(ctx, func(o *core.MemberOperation) { o.Stopped = true }) != nil {
+			return nil
+		}
+	}
+	if operation.Launched {
+		w.unconfirmed = true
+		return w.watch(ctx)
+	}
+	if failure := w.launch(ctx, view, view.binding, false); failure != nil {
+		return failure
+	}
+	return w.watch(ctx)
+}
+
+// runnerAnswers: the runner's agent has the conversation that was asked for.
 func runnerAnswers(ctx context.Context, root home.Root, view restartView) bool {
-	_, err := headless.ReadStream(ctx, root, view.binding.PaneID, 0, 0)
-	return err == nil
+	stream, err := headless.ReadStream(ctx, root, view.binding.PaneID, 0, 0)
+	return err == nil && (view.operation.Fresh || view.resume.Selected == nil || stream.Conversation == view.resume.Selected.ProviderSession)
 }

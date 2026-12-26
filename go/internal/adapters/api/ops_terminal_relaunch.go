@@ -61,7 +61,7 @@ func (s *requestSession) respondOpsTerminalRelaunch(ctx context.Context, request
 	if binding.Server.Host != "pty" {
 		return nil, opsRelaunchUnsupported()
 	}
-	program, fault := opsRelaunchProgram(identity.ID, kind, storage.MemberHeadless(ctx, s.root, identity.ID))
+	program, fault := s.relaunchProgram(ctx, identity.ID, kind)
 	if fault != nil {
 		return nil, fault
 	}
@@ -111,7 +111,7 @@ func (s *requestSession) relaunchOffline(ctx context.Context, input opsTerminalR
 	if err != nil || !info.IsDir() {
 		return nil, opsRelaunchRefused("the member's folder " + *folder + " no longer exists")
 	}
-	program, fault := opsRelaunchProgram(input.IdentityID, kind, storage.MemberHeadless(ctx, s.root, input.IdentityID))
+	program, fault := s.relaunchProgram(ctx, input.IdentityID, kind)
 	if fault != nil {
 		return nil, fault
 	}
@@ -141,10 +141,20 @@ func opsRelaunched(input opsTerminalRelaunchInput) map[string]any {
 	return map[string]any{"identityId": input.IdentityID, "relaunched": input.Kind}
 }
 
-func opsRelaunchProgram(id core.IdentityID, kind ptyprotocol.RelaunchKind, headless bool) ([]string, *Fault) {
+func opsLoginShell() []string { return []string{invoke.LoginShell(), "-l"} }
+
+func (s *requestSession) relaunchProgram(ctx context.Context, id core.IdentityID, kind ptyprotocol.RelaunchKind) ([]string, *Fault) {
 	if kind == ptyprotocol.RelaunchShell {
-		return []string{invoke.LoginShell(), "-l"}, nil
+		return opsLoginShell(), nil
 	}
+	headless, err := storage.MemberHeadless(ctx, s.root, id)
+	if err != nil {
+		return nil, unavailable()
+	}
+	return opsRelaunchProgram(id, kind, headless)
+}
+
+func opsRelaunchProgram(id core.IdentityID, kind ptyprotocol.RelaunchKind, headless bool) ([]string, *Fault) {
 	executable, err := opsTerminalExecutable()
 	if err != nil {
 		return nil, &Fault{Code: "TERMINAL_RELAUNCH_FAILED", Message: "Nothing was started: the Core executable could not be located."}

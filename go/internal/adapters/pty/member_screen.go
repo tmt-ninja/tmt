@@ -59,9 +59,9 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 	case ptyprotocol.ControlFeatures:
 		var features uint32
 		if terminal == nil {
-			features = ptyprotocol.FeatureStopKeys | ptyprotocol.FeatureShellProcess
+			features = ptyprotocol.FeatureStopKeys | ptyprotocol.FeatureShellProcess | ptyprotocol.FeatureKeepsHeadless
 			if s.member.child.headless && s.state.ended == nil {
-				features = ptyprotocol.FeatureShellProcess | ptyprotocol.FeatureHeadless
+				features = ptyprotocol.FeatureShellProcess | ptyprotocol.FeatureKeepsHeadless | ptyprotocol.FeatureHeadless
 			}
 		}
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyFeatures, Features: features}

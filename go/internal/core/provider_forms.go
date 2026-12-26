@@ -57,7 +57,9 @@ type FormTool struct {
 type FormFileChange struct {
 	Path   string `json:"path"`
 	Change string `json:"change"`
-	Diff   string `json:"diff"`
+	// To is the new path of a file that is moved.
+	To   string `json:"to,omitempty"`
+	Diff string `json:"diff"`
 }
 
 type FormFieldType string

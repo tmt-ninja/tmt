@@ -23,7 +23,8 @@ type Agent interface {
 	Send(ctx context.Context, message Message) (Outcome, error)
 	// Interrupt ends the running turn. Without one it does nothing.
 	Interrupt(ctx context.Context) error
-	// Answer resolves one open question.
+	// Answer resolves one open question, and lets the agent know the reason of
+	// a refusal in the turn that asked.
 	Answer(ctx context.Context, question string, answer core.FormAnswer) error
 	// Events ends with the agent.
 	Events() <-chan Event
@@ -89,6 +90,28 @@ type Event struct {
 	State    string             `json:"state,omitempty"`
 	Work     *Work              `json:"work,omitempty"`
 	Question *core.ProviderForm `json:"question,omitempty"`
+	// Answer is what was said to a question that was answered.
+	Answer *Given `json:"answer,omitempty"`
+}
+
+// Given is an answer in the words of forms.answer.
+type Given struct {
+	Decision string         `json:"decision,omitempty"` // allow or deny
+	Reason   *string        `json:"reason,omitempty"`
+	Choices  [][]uint64     `json:"choices,omitempty"`
+	Other    []*string      `json:"other,omitempty"`
+	Values   map[string]any `json:"values,omitempty"`
+}
+
+func given(answer core.FormAnswer) *Given {
+	said := &Given{Reason: answer.Reason, Values: answer.Values}
+	if answer.Decision != nil {
+		said.Decision = map[bool]string{true: "allow", false: "deny"}[*answer.Decision]
+	}
+	for _, question := range answer.Questions {
+		said.Choices, said.Other = append(said.Choices, append([]uint64{}, question.Picks...)), append(said.Other, question.Other)
+	}
+	return said
 }
 
 type Work struct {
@@ -98,6 +121,8 @@ type Work struct {
 	Output  string                `json:"output,omitempty"`
 	Exit    *int                  `json:"exit,omitempty"`
 	Files   []core.FormFileChange `json:"files,omitempty"`
+	// Cut: too large to show whole.
+	Cut bool `json:"cut,omitempty"`
 }
 
 var (

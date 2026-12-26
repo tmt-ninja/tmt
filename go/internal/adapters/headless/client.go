@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -22,6 +23,9 @@ const (
 	callBudget     = 40 * time.Second
 	streamMaximum  = 32 << 20
 	connectTimeout = 2 * time.Second
+
+	questionsBudget  = 2 * time.Second
+	questionsReaders = 16
 )
 
 // ErrNoRunner: nothing listens for this member, so nothing was sent.
@@ -52,6 +56,25 @@ func Interrupt(ctx context.Context, root home.Root, pane string) error {
 	return err
 }
 
+// Rest has the runner take no message for a while. It answers false when a
+// turn runs or a question is open.
+func Rest(ctx context.Context, root home.Root, pane string) (bool, error) {
+	_, err := ask(ctx, root, pane, request{Do: "rest"})
+	if refused, ok := errors.AsType[*Refusal](err); ok && refused.Kind == RefusedBusy {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Working is whether a turn runs or a question is open.
+func Working(ctx context.Context, root home.Root, pane string) (bool, error) {
+	answer, err := ask(ctx, root, pane, request{Do: "questions"})
+	if err != nil || answer.Stream == nil {
+		return false, cmp.Or(err, errNoReply)
+	}
+	return answer.Stream.Working, nil
+}
+
 // Answer resolves one open question, once.
 func Answer(ctx context.Context, root home.Root, pane, question string, answer core.FormAnswer) error {
 	_, err := ask(ctx, root, pane, request{Do: "answer", Question: question, Answer: &answer})
@@ -75,6 +98,33 @@ func Questions(ctx context.Context, root home.Root, pane string) ([]Question, er
 		return nil, cmp.Or(err, errNoReply)
 	}
 	return answer.Stream.Questions, nil
+}
+
+// Asked is what one runner answered to QuestionsOf.
+type Asked struct {
+	Questions []Question
+	// Silent: it listens, but did not answer, so it may have questions.
+	Silent bool
+}
+
+// QuestionsOf asks many runners at once, so that a silent one costs the others
+// nothing. A pane without a runner has no question.
+func QuestionsOf(ctx context.Context, root home.Root, panes []string) []Asked {
+	bounded, cancel := context.WithTimeout(ctx, questionsBudget)
+	defer cancel()
+	all := make([]Asked, len(panes))
+	slots := make(chan struct{}, questionsReaders)
+	var readers sync.WaitGroup
+	for at, pane := range panes {
+		readers.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			questions, err := Questions(bounded, root, pane)
+			all[at] = Asked{questions, err != nil && !errors.Is(err, ErrNoRunner)}
+		})
+	}
+	readers.Wait()
+	return all
 }
 
 func ask(ctx context.Context, root home.Root, pane string, asked request) (response, error) {

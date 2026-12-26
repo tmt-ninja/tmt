@@ -106,7 +106,7 @@ func (s *requestSession) respondOpsFormsList(ctx context.Context, raw jsontext.V
 		}
 		open = append(open, document)
 	}
-	asked, err := s.headlessForms(ctx, input.ID)
+	asked, _, err := s.headlessForms(ctx, input.ID)
 	if err != nil {
 		return nil, unavailable()
 	}
@@ -239,7 +239,7 @@ func (s *requestSession) respondOpsFormsAnswer(ctx context.Context, raw jsontext
 		return nil, unavailable()
 	}
 	if form == nil {
-		asked, err := s.headlessForms(ctx, nil)
+		asked, silent, err := s.headlessForms(ctx, nil)
 		if err != nil {
 			return nil, unavailable()
 		}
@@ -247,6 +247,9 @@ func (s *requestSession) respondOpsFormsAnswer(ctx context.Context, raw jsontext
 			if form.question.ID == input.FormID {
 				return s.answerHeadless(ctx, form, *input.Answer)
 			}
+		}
+		if silent {
+			return nil, &Fault{Code: "MEMBER_UNAVAILABLE", Message: "No form has this ID, but a headless agent did not say what it asks. Nothing was answered; try again."}
 		}
 		return nil, &Fault{Code: "FORM_NOT_FOUND", Message: "No form has this ID."}
 	}

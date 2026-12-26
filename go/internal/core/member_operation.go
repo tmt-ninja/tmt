@@ -65,6 +65,9 @@ type MemberOperation struct {
 	Host     string `json:"host,omitempty"`
 	FromHost string `json:"fromHost,omitempty"`
 	Back     bool   `json:"back,omitempty"`
+	// Launched: a start in the new place, or with Back in the old one, may have
+	// been asked for.
+	Launched bool `json:"launched,omitempty"`
 	// Accepted stands for the start options that a person agreed to miss.
 	Accepted      string `json:"accepted,omitempty"`
 	Reason        string `json:"reason,omitempty"`
@@ -78,6 +81,36 @@ type MemberOperation struct {
 	Runtime *ProcessIncarnation `json:"runtime,omitempty"`
 	// Stopped: the old agent's stop is recorded, so its launcher may go on.
 	Stopped bool `json:"stopped,omitempty"`
+}
+
+// MemberPlaceKey keeps the place that a moving member had, from before its
+// agent is stopped, so that another worker can go on.
+const MemberPlaceKey = "member.place"
+
+// MemberPlace is what a start needs to know of that place. It belongs to one
+// operation.
+type MemberPlace struct {
+	Operation string `json:"operation"`
+	Host      string `json:"host,omitempty"`
+	Socket    string `json:"socket,omitempty"`
+	PID       uint64 `json:"pid,omitempty"`
+	PaneID    string `json:"pane,omitempty"`
+	Folder    string `json:"folder,omitempty"`
+}
+
+// Document is the metadata value, false when it cannot be stored.
+func (p MemberPlace) Document() (string, bool) {
+	encoded, err := json.Marshal(p)
+	return string(encoded), err == nil && ValidateMetadataValue(string(encoded)) == nil
+}
+
+// ReadMemberPlace is the place kept for one operation, or nil.
+func ReadMemberPlace(document, operation string) *MemberPlace {
+	var place MemberPlace
+	if json.Unmarshal([]byte(document), &place) != nil || place.Operation != operation {
+		return nil
+	}
+	return &place
 }
 
 // Working reports a state a worker process carries out.
