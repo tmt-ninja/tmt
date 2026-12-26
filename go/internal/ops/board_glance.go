@@ -453,6 +453,10 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 	}
 	switch code := key.Code; {
 	case code.Kind == tui.KeyPageDown && a.askScroll(g.ask.page), code.Kind == tui.KeyPageUp && a.askScroll(-g.ask.page):
+	case menu.ask != nil && g.ask.open != menu.id && code.Kind == tui.KeyDown && a.askScroll(1),
+		menu.ask != nil && g.ask.open != menu.id && code.Kind == tui.KeyUp && a.askScroll(-1):
+	case menu.ask != nil && g.ask.open != menu.id && code.Kind == tui.KeyEnter && g.ask.page > 0:
+		a.say("Read on with PgDn; the choices come after the last line.")
 	case menu.ask != nil && g.ask.open != menu.id && code.Kind != tui.KeyLeft:
 		return false
 	case code.Kind == tui.KeyUp || code == tui.CharKey('k'):

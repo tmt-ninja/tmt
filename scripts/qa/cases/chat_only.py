@@ -170,11 +170,10 @@ def long(w):
     m.ask('long', 'more lines')
     m.board.send(ENTER, 1)
     seen = set()
-    for _ in range(12):
+    for _ in range(20):
         seen |= set(re.findall(r'\+line (\d+) of', m.shown()))
         if 'Allow once' in m.shown():
             break
-        m.board.send(DOWN, .1)
         m.board.send(ENTER, .2)
         w.check(not m.answers(), 'nothing is allowed before it is read')
         m.board.send('\x1b[6~', .4)

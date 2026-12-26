@@ -124,10 +124,8 @@ func TestALongApprovalIsReadBeforeItIsAllowed(t *testing.T) {
 			}
 			return
 		}
-		pressKey(a, tui.KeyDown, 0)
 		pressKey(a, tui.KeyEnter, 0)
-		a.input, a.focus = nil, 1
-		if a.glance.sending != "" {
+		if a.glance.sending != "" || a.input != nil {
 			t.Fatal("answered before it was read")
 		}
 		pressKey(a, tui.KeyPageDown, 0)

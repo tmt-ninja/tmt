@@ -1,0 +1,115 @@
+{
+  "id": "QA-421",
+  "title": "A member without a terminal: there and back, its questions, and the way out",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9458
+  ],
+  "start": [
+    "An existing Codex member with a conversation, in tmux or in the built-in terminal, and the board beside it. experimental.headless is on. A stand-in speaks Codex's app-server protocol; no provider account is used."
+  ],
+  "steps": [
+    "Edit the member, change Runs in to chat only, and save. Send a message. Change it back.",
+    "The agent asks to run a command, to write two files, and one question. Answer each in the chat.",
+    "Stop its turn; go on in a terminal while a question waits.",
+    "Try the move while the start fails, and in a folder that Codex does not trust."
+  ],
+  "expect": [
+    "The member keeps its name, squad and conversation there and back; the board says before the move what is missing and that the way back is TMT's own terminal.",
+    "Nothing is chosen when a question appears; typed words and Enter allow nothing. The agent gets the chosen answer once, and the reason of a refusal.",
+    "A long change can only be allowed after its last line was on the screen.",
+    "A question that closes without the person says so.",
+    "From a waiting question the member goes on in a terminal, and nothing is answered for the person.",
+    "After a failed start the member is back where it was; without trust nothing moves, and the reason stands there.",
+    "With the experiment off, nothing of it is on the board."
+  ],
+  "symptom": [
+    "An approval is given by a key that was meant for a message.",
+    "The member waits for something that the board does not show, or cannot leave."
+  ],
+  "control": "The member answers a message before the move.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": [],
+    "by": "tui-claude-26"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "chat_only.py",
+  "variants": [
+    {
+      "name": "there-and-back",
+      "runs": 3,
+      "what": "Edit moves a tmux member to chat only and back"
+    },
+    {
+      "name": "there-and-back-pty",
+      "runs": 3,
+      "what": "the same from the built-in terminal"
+    },
+    {
+      "name": "approve",
+      "runs": 3,
+      "what": "a command allowed once, after typed words that must allow nothing"
+    },
+    {
+      "name": "refuse",
+      "runs": 3,
+      "what": "two changed files refused with a reason"
+    },
+    {
+      "name": "choose",
+      "runs": 3,
+      "what": "one choice of a question"
+    },
+    {
+      "name": "long",
+      "runs": 3,
+      "what": "a change longer than the card is read before it can be allowed"
+    },
+    {
+      "name": "elsewhere",
+      "runs": 3,
+      "what": "the question closes while the person looks at it"
+    },
+    {
+      "name": "way-out",
+      "runs": 3,
+      "what": "on in a terminal in the middle of a question"
+    },
+    {
+      "name": "fails",
+      "runs": 3,
+      "what": "the start without a terminal fails"
+    },
+    {
+      "name": "untrusted",
+      "runs": 3,
+      "what": "a folder without trust"
+    },
+    {
+      "name": "stop",
+      "runs": 3,
+      "what": "the running turn is stopped from Actions"
+    },
+    {
+      "name": "off",
+      "runs": 3,
+      "what": "the experiment is off"
+    }
+  ],
+  "automated_by": "The tests in go/internal/ops/board_ask_test.go cover the card alone, without an agent"
+}
