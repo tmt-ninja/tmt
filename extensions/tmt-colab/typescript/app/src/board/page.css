@@ -126,3 +126,30 @@
   font: inherit;
   cursor: pointer;
 }
+
+/* The page of a kept whiteboard: the board has the rest of the window below the title. */
+.canvas:has(> .board-page) {
+  display: grid;
+}
+.board-page {
+  box-sizing: border-box;
+  min-height: 420px;
+  padding: 0 calc(var(--colab-lane) + 12px) var(--tmt-ui-space-m)
+    var(--tmt-ui-header-padding-inline);
+}
+.board-elsewhere {
+  margin: 0;
+  padding: var(--tmt-ui-space-l) var(--tmt-ui-header-padding-inline);
+  color: var(--tmt-ui-color-secondary);
+}
+@media (max-width: 760px) {
+  .board-page {
+    padding: 0;
+  }
+}
+@media (max-width: 640px) {
+  /* The page's tools stand at the foot of the window. */
+  .board-page {
+    padding-bottom: calc(8px + var(--tmt-ui-side-rail-bottom, 76px) + env(safe-area-inset-bottom));
+  }
+}

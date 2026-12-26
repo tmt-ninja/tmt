@@ -410,6 +410,8 @@ export async function mount(
     subpage?: boolean;
     /** A structured page with a text-bearing block. */
     structured?: boolean;
+    /** The page keeps a whiteboard. */
+    board?: boolean;
     ticketReferences?: 'owner' | 'reader';
     ticketHtml?: boolean;
     /** A long structured page with headings for the outline. */
@@ -489,6 +491,11 @@ export async function mount(
   relatedHref.hash = 'space=' + ticketSpace + '&path=/pages/' + id(2);
   current = {
     source: '<p id="selected">Exact selected text</p>',
+    ...(options.board && {
+      pageType: 'blocks' as const,
+      blocks: {},
+      board: { page: id(2), conversation: 'chat' },
+    }),
     ...((options.structured || options.structuredOutline) && {
       pageType: 'blocks' as const,
       blocks: options.structuredOutline

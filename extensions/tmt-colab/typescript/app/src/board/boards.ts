@@ -20,6 +20,8 @@ interface Open {
   readonly conversation: Conversation;
   /** On a phone the board or its conversation is on the screen; the other one is kept. */
   readonly aside: boolean;
+  /** The page is this board, which stands in the page's own place and does not close. */
+  readonly kept?: boolean;
 }
 
 export const chatOf = (page: string): Conversation => ({ key: `chat:${page}`, label: 'Chat' });
@@ -117,11 +119,22 @@ export function openBoard(
   next: { view?: BoardView; drawing?: Drawing } = {},
 ) {
   waiting = next;
-  set({ conversation, aside: false });
+  // Its Chat has no other board, so the button there leads to the one on the page.
+  set(kept?.conversation.key === conversation.key ? { ...kept } : { conversation, aside: false });
 }
-export const closeBoard = () => set(undefined);
+let kept: Open | undefined;
+export const closeBoard = () => set(kept);
+/** The page keeps a whiteboard: its Chat's board, under the name that this page has for it. */
+export function keepOpen(page: string) {
+  kept = { conversation: chatOf(page), aside: false, kept: true };
+  set(kept);
+  return () => {
+    kept = undefined;
+    closeBoard();
+  };
+}
 export function putAside(aside: boolean) {
-  if (!open) return;
+  if (!open || open.kept) return;
   // The board may have come without its Chat, or the comment was left for the list.
   if (aside) showConversation(open.conversation.key);
   set({ ...open, aside });
