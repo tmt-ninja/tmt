@@ -1,5 +1,7 @@
 import { type BlockOp, PAGE_PARENT } from './block-model.js';
 import type { BlockEntry } from './blocks.js';
+import { topicOfChat, type ThreadView } from './thread-records.js';
+import type { ThreadBinding } from './thread-store.js';
 import { topicCodes } from './topics.js';
 import type { PageBinding, PageSnapshot, PageView } from './transport.js';
 
@@ -62,17 +64,28 @@ const codeOf = (blocks: Readonly<Record<string, BlockEntry>>, id: string) =>
     })),
   ).get(id)!;
 
-/** The page's view with only topic `id`: its title, its agent, its blocks and the comments on them. */
+/** A thread of the page's as the topic's Chat. Kept with it, so a turn is drawn once. */
+const chats = new WeakMap<ThreadView, ThreadView>();
+function asChat(thread: ThreadView): ThreadView {
+  let chat = chats.get(thread);
+  if (!chat) chats.set(thread, (chat = { ...thread, chat: true }));
+  return chat;
+}
+
+/** The page's view with only topic `id`: its title, its agent, its blocks, the comments on them and
+ * its Chat. */
 export function aloneView(view: PageView, id: string): PageView | undefined {
   const blocks = view.blocks && aloneBlocks(view.blocks, id);
   if (!blocks) return undefined;
   const topic = view.blocks![id]!;
-  const threads = view.threads?.filter(
-    ({ anchor }) =>
-      anchor !== null &&
-      'block' in anchor &&
-      (anchor.block === id || Object.hasOwn(blocks, anchor.block)),
-  );
+  const threads = view.threads
+    ?.filter(
+      ({ anchor }) =>
+        anchor !== null &&
+        'block' in anchor &&
+        (anchor.block === id || Object.hasOwn(blocks, anchor.block)),
+    )
+    .map((thread) => (topicOfChat(thread) === id ? asChat(thread) : thread));
   const shown = new Set(threads?.map(({ threadId }) => threadId));
   return {
     ...view,
@@ -80,6 +93,7 @@ export function aloneView(view: PageView, id: string): PageView | undefined {
     title: topic.text?.s ?? '',
     owner: (topic.props.owner as PageView['owner']) ?? view.owner,
     icon: undefined,
+    team: undefined,
     work: undefined,
     priority: undefined,
     next: undefined,
@@ -136,11 +150,30 @@ export function aloneBinding(
     work: undefined,
     compact: undefined,
   };
-  return new Proxy(binding, {
-    get(page, key) {
-      if (Object.hasOwn(changed, key)) return changed[key as keyof PageBinding];
-      const value: unknown = Reflect.get(page, key, page);
-      return typeof value === 'function' ? value.bind(page) : value;
+  // The page may get another one while it is open; one stays the same object.
+  let chat: { of: ThreadBinding; as: ThreadBinding } | undefined;
+  Object.defineProperty(changed, 'discussion', {
+    get() {
+      const of = binding.discussion;
+      if (of && chat?.of !== of)
+        chat = {
+          of,
+          as: over(of, {
+            createChat: (body, attach) => of.createChat(body, attach, undefined, id),
+          }),
+        };
+      return of && chat!.as;
+    },
+  });
+  return over(binding, changed);
+}
+/** `target` with some of its members changed; every other one is its own. */
+function over<T extends object>(target: T, changed: Partial<T>): T {
+  return new Proxy(target, {
+    get(own, key) {
+      if (Object.hasOwn(changed, key)) return changed[key as keyof T];
+      const value: unknown = Reflect.get(own, key, own);
+      return typeof value === 'function' ? value.bind(own) : value;
     },
   });
 }

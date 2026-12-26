@@ -3,6 +3,7 @@ import type { BlockOp } from '../src/block-model.js';
 import { blockRecords } from '../src/block-projection.js';
 import { BlockTree } from '../src/block-tree.js';
 import type { BlockEntry } from '../src/blocks.js';
+import { isChatThread, topicChatId } from '../src/thread-records.js';
 import { mayBeTopic } from '../src/use-block-editing.js';
 import { aloneBinding, aloneBlocks, aloneView, pageOps } from '../src/topic-alone.js';
 import type { PageBinding, PageView } from '../src/transport.js';
@@ -70,11 +71,27 @@ describe('a topic opened on its own', () => {
   it('has its title, its agent and the comments on it', () => {
     const view = aloneView(VIEW, T)!;
     expect([view.title, view.owner, view.icon]).toEqual(['The topic', owner, undefined]);
-    expect(view.topic).toEqual({ id: T, code: 'T-AAAA', page: 'The page' });
+    expect(view.topic).toEqual({ id: T, code: 'T-AAAAAA', page: 'The page' });
     expect(view.threads!.map(({ ref }) => ref.id)).toEqual(['title', 'in']);
     expect(view.asks!.map(({ thread }) => thread)).toEqual(['in']);
     const page = { ...PAGE, [T]: { ...PAGE[T]!, props: {} } };
     expect(aloneView({ ...VIEW, blocks: page }, T)!.owner).toBe(VIEW.owner);
+  });
+  it('has its own Chat, and not the one of the page', () => {
+    const writer = '0f1e2d3c-4b5a-4968-b777-8695a4b3c2d1';
+    const own = {
+      ...thread(topicChatId(writer, T), T),
+      ref: { writer, id: topicChatId(writer, T) },
+    };
+    const page = { ...thread(writer), ref: { writer, id: writer } };
+    const view = { ...VIEW, threads: [...VIEW.threads!, own, page] } as unknown as PageView;
+    const chats = (threads: PageView['threads']) => threads!.filter(isChatThread);
+    expect(chats(view.threads)).toEqual([page]);
+    const alone = aloneView(view, T)!.threads!;
+    expect(chats(alone).map(({ threadId }) => threadId)).toEqual([own.threadId]);
+    expect(alone).toHaveLength(3);
+    // The same object each time: a turn is drawn once.
+    expect(chats(aloneView({ ...view }, T)!.threads)[0]).toBe(chats(alone)[0]);
   });
   it('puts what is on its page in the topic, and leaves every other operation the same object', () => {
     const typed: BlockOp = { op: 'text', id: 'one', set: 'One', base: 'one', overlap: 'both' };
@@ -133,6 +150,18 @@ describe('the binding of a topic opened on its own', () => {
       [{ op: 'text', id: T, set: 'New', base: 'The topic', overlap: 'both' }],
     ]);
     await expect(alone.metadata!('page.icon', { icon: 'y' }, base)).rejects.toThrow();
+  });
+  it('sends its Chat to the Chat of the topic, over the connection the page has now', async () => {
+    const createChat = vi.fn();
+    const discussion = { deviceId: 'device', createChat, edit: vi.fn() };
+    const source = { ...page().binding, discussion: undefined as unknown };
+    const alone = aloneBinding(source as unknown as PageBinding, T, PAGE);
+    expect(alone.discussion).toBeUndefined();
+    source.discussion = discussion;
+    await alone.discussion!.createChat('Hello');
+    expect(createChat.mock.lastCall).toEqual(['Hello', undefined, undefined, T]);
+    expect(alone.discussion!.deviceId).toBe('device');
+    expect(alone.discussion).toBe(alone.discussion);
   });
   it('lists only what was deleted in the topic', async () => {
     const removed = [

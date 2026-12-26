@@ -129,6 +129,8 @@ export interface ThreadView extends ThreadRecord {
   status?: ThreadStatusView;
   statuses?: ThreadStatusView[];
   notifications?: ThreadNotificationRecord[];
+  /** The Chat of the topic that is opened on its own (`aloneView`); never set on the page. */
+  readonly chat?: true;
 }
 
 /** Whether a guest of the page wrote this, and not the owner. */
@@ -433,7 +435,7 @@ export function readThreads(
  * sender had read (#9369). Two that cross on the way may stand either way round. A writer who claimed
  * the latest time blocks nobody: a message ties at it. */
 export function chatTime(threads: readonly ThreadView[], now: number) {
-  const known = threads.filter(isChatThread).flatMap(({ comments }) => comments.map(sentAt));
+  const known = threads.flatMap(({ comments }) => comments.map(sentAt));
   return Math.min(
     known.reduce((latest, at) => Math.max(latest, at + 1), now),
     LATEST_AT,
@@ -441,5 +443,26 @@ export function chatTime(threads: readonly ThreadView[], now: number) {
 }
 /** Chat is a designated writer-owned page thread, not a separate record kind. */
 export function isChatThread(thread: ThreadView) {
-  return thread.threadId === thread.ref.writer && thread.anchor === null;
+  return thread.chat === true || (thread.threadId === thread.ref.writer && thread.anchor === null);
+}
+/** The ID of a writer's Chat thread of a topic (#9479): the digits of both IDs, one XOR the other, as
+ * a version 4 UUID. The service knows it by the same rule (`TopicChatID`). */
+export function topicChatId(writer: string, topic: string): string {
+  return [...writer]
+    .map((digit, i) => {
+      if (digit === '-' || i === 14) return digit;
+      const value = parseInt(digit, 16) ^ parseInt(topic[i]!, 16);
+      return (i === 19 ? value | 8 : value).toString(16);
+    })
+    .join('');
+}
+/** The topic whose Chat a thread is. On the page it is a comment on the topic, as an older app has it. */
+export function topicOfChat({
+  threadId,
+  anchor,
+  ref,
+}: Pick<ThreadView, 'threadId' | 'anchor' | 'ref'>): string | undefined {
+  return anchor && 'block' in anchor && threadId === topicChatId(ref.writer, anchor.block)
+    ? anchor.block
+    : undefined;
 }

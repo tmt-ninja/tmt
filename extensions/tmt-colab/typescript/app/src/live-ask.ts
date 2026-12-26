@@ -243,8 +243,10 @@ export class LiveAsk implements AskBinding {
       const todo =
         this.options.todos?.() &&
         captured.context &&
-        // The page Chat's thread is named by its writer (`isChatThread`); it makes no to-do.
+        // The page Chat's thread is named by its writer (`isChatThread`); it makes no to-do, and a
+        // topic's Chat neither.
         captured.context.thread.id !== captured.context.thread.writer &&
+        !(origin && 'topicChat' in origin) &&
         !captured.batch &&
         !notificationOrigin
           ? {

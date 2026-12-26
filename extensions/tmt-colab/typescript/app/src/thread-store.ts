@@ -29,6 +29,8 @@ import {
   nextSequence,
   chatTime,
   isChatThread,
+  topicChatId,
+  topicOfChat,
   readThreads,
   validateDiscussionRecord,
   validateRef,
@@ -112,6 +114,8 @@ export interface ThreadBinding {
     body: string,
     attach?: MessageAttachments,
     fromPage?: FromPage,
+    /** The topic whose Chat it is (#9479), and not the page's. */
+    topic?: string,
   ): Promise<CommentContext>;
   reply(
     thread: DiscussionRef,
@@ -270,8 +274,14 @@ export class ThreadStore implements ThreadBinding {
     await this.options.publish([...prefix, ...entries]);
     return values;
   }
-  #chatTime(c: Connection) {
-    return String(chatTime(this.#views(c), Date.now()));
+  /** A Chat turn's time, after all that this Chat has; nothing for any other thread. */
+  #chatTime(c: Connection, thread: Pick<ThreadView, 'threadId' | 'anchor' | 'ref'>) {
+    const topic = topicOfChat(thread);
+    if (!topic && thread.threadId !== thread.ref.writer) return undefined;
+    const chat = this.#views(c).filter((view) =>
+      topic ? topicOfChat(view) === topic : isChatThread(view),
+    );
+    return String(chatTime(chat, Date.now()));
   }
   async #exclusive(action: (connection: Connection) => Promise<void>) {
     const { spaceId, pageId, epoch } = this.options;
@@ -332,10 +342,13 @@ export class ThreadStore implements ThreadBinding {
       return { thread: { writer: this.deviceId, id: threadId }, revision: '1' };
     });
   }
-  /** The first turn of this device's Chat thread; a turn said on a page under a Work page names it
-   * (#7314). When another tab's first turn was recorded meanwhile, this one follows it (#9350). */
-  async createChat(body: string, attach?: MessageAttachments, fromPage?: FromPage) {
-    const ref = { writer: this.deviceId, id: this.deviceId },
+  /** The first turn of this device's Chat thread, the page's or one topic's; a turn said on a page
+   * under a Work page names it (#7314). When another tab's first turn was recorded meanwhile, this one follows it (#9350). */
+  async createChat(body: string, attach?: MessageAttachments, fromPage?: FromPage, topic?: string) {
+    const ref = {
+        writer: this.deviceId,
+        id: topic ? topicChatId(this.deviceId, topic) : this.deviceId,
+      },
       messageId = attach?.messageId ?? crypto.randomUUID();
     return this.#once(messageId, body, async (c) => {
       const stands = () =>
@@ -345,7 +358,7 @@ export class ThreadStore implements ThreadBinding {
           await this.#open(
             c,
             body,
-            null,
+            topic ? { block: topic } : null,
             ref.id,
             messageId,
             attach,
@@ -463,7 +476,7 @@ export class ThreadStore implements ThreadBinding {
         },
       ],
       attached.records,
-      threadId === this.deviceId ? this.#chatTime(c) : undefined,
+      this.#chatTime(c, { threadId, anchor, ref: { writer: this.deviceId, id: threadId } }),
     );
   }
   /** One more message in a thread that stands; runs under the discussion lock. */
@@ -501,7 +514,7 @@ export class ThreadStore implements ThreadBinding {
         },
       ],
       attached.records,
-      isChatThread(view) ? this.#chatTime(c) : undefined,
+      this.#chatTime(c, view),
     );
   }
   async reply(
@@ -790,6 +803,8 @@ export function commentForAsk(threads: ThreadView[], context: CommentContext) {
       (byGuest(comment)
         ? `A guest of the page, ${inert(comment.deviceName)}, wrote this comment, not the owner. The owner sends it to you:\n\n`
         : '') + messageText(comment, anchorContext(thread.anchor), true),
+    // Chat makes no to-do (live-ask.ts).
+    ...(topicOfChat(thread) && { topicChat: true }),
     // A Work page's Chat turn names the page it was said on to the agent (#7314).
     ...(comment.fromPage ? { from: structuredClone(comment.fromPage) } : {}),
   };
