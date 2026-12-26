@@ -924,6 +924,7 @@ export function AnnotationInput({
             <AttachButton draft={files} disabled={!attachable} />
             <BoardButton
               chat={chat}
+              inTopic={discussion.inTopic}
               thread={thread}
               page={discussion.scope?.pageId}
               draft={files}
