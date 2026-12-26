@@ -69,6 +69,13 @@ type glanceState struct {
 	asking       bool
 	confirming   bool
 	visibleScope string
+	// unread is the menu whose request does not fit above its choices: until
+	// the person has opened all of it (read), the card shows the request alone.
+	unread, read string
+	// from is the first request row shown while reading, more whether rows
+	// follow the shown ones, and page how many are shown at once.
+	from, page int
+	more       bool
 	// done are recorded forms that this board answered or cancelled. Their
 	// record goes a few seconds after the form itself.
 	done map[string]bool
@@ -85,6 +92,7 @@ const (
 	glanceAnswer = -1 - iota
 	glanceCancel
 	glanceKeep
+	glanceRead
 )
 
 // cancels: the form's own key line offers Escape.
@@ -270,6 +278,7 @@ func (a *boardApp) setGlance(id string, view *memberGlance) {
 func (a *boardApp) glanceClosed(id string) {
 	g := &a.glance
 	g.menu, g.confirming, g.visibleScope = "", false, ""
+	g.unread, g.read, g.from = "", "", 0
 	if text := strings.TrimSpace(g.text.String()); g.sending != id && (text != "" || g.editing) {
 		a.keepTypedAnswer(id, text, g.unsure)
 	}
@@ -353,6 +362,7 @@ func (g *glanceState) follow(member string, menu *glanceMenu, now uint64) {
 		g.text, g.unsure = tui.NewEditor(""), false
 	}
 	g.confirming, g.visibleScope, g.answered = false, "", false
+	g.unread, g.read, g.from = "", "", 0
 	g.member, g.menu, g.armedMS, g.editing, g.asking = member, menu.id, now+glanceArmMS, false, false
 	g.choice = max(0, slices.IndexFunc(menu.options, func(option glanceOption) bool { return option.cursor }))
 }
@@ -378,6 +388,9 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 			return true
 		}
 		return false
+	}
+	if g.unread == menu.id && !g.asking && g.readKey(key) {
+		return true
 	}
 	if g.confirming {
 		switch key.Code {
@@ -442,6 +455,55 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 	return true
 }
 
+// readKey moves through a request that does not fit. Only Enter goes on to the
+// choices, and not before the last row was on the screen.
+func (g *glanceState) readKey(key tui.KeyEvent) bool {
+	if key.Modifiers != 0 {
+		return false
+	}
+	switch code := key.Code; {
+	case code.Kind == tui.KeyUp || code == tui.CharKey('k'):
+		g.scrollRequest(-1)
+	case code.Kind == tui.KeyDown || code == tui.CharKey('j'):
+		g.scrollRequest(1)
+	case code.Kind == tui.KeyPageUp:
+		g.scrollRequest(-g.page)
+	case code.Kind == tui.KeyPageDown:
+		g.scrollRequest(g.page)
+	case code.Kind == tui.KeyEnter:
+		if key.Kind == tui.KeyPress && nowMS() >= g.armedMS {
+			g.readOn()
+		}
+	case code.Kind == tui.KeyChar && code.Char >= '1' && code.Char <= '9' || code == tui.CharKey(' '):
+	default:
+		return false
+	}
+	return true
+}
+
+func (g *glanceState) readLabel() string {
+	if g.more {
+		return "read on"
+	}
+	return "show the choices"
+}
+
+func (g *glanceState) scrollRequest(rows int) {
+	if rows > 0 && !g.more {
+		return
+	}
+	g.from = max(0, g.from+rows)
+}
+
+func (g *glanceState) readOn() {
+	g.armedMS = nowMS() + glanceArmMS
+	if g.more {
+		g.scrollRequest(max(1, g.page))
+		return
+	}
+	g.read, g.unread = g.unread, ""
+}
+
 // formOpen: the selected agent's form takes Enter, from the list too.
 func (a *boardApp) formOpen() bool {
 	_, menu := a.glanceMember()
@@ -457,6 +519,8 @@ func (a *boardApp) formFooter() (takes func(event string) bool, own []keyHint) {
 	}
 	g := &a.glance
 	switch {
+	case g.unread == menu.id && !g.asking:
+		return nil, []keyHint{{"⏎", g.readLabel()}, {"↑↓", "scroll"}, {"←", "list"}, {"v", "screen"}, {"t", "terminal"}}
 	case g.confirming:
 		return nil, []keyHint{{"y", "confirm"}, {"Esc", "back"}}
 	case g.asking:
@@ -517,6 +581,10 @@ func (a *boardApp) glanceMouse(event tui.MouseEvent) bool {
 			g.asking = true
 		case hit.option == glanceKeep:
 			g.asking = false
+		case hit.option == glanceRead:
+			if nowMS() >= g.armedMS {
+				g.readOn()
+			}
 		case hit.option == glanceAnswer:
 			if menu.scope == "" || nowMS() >= g.armedMS {
 				a.answerGlance(member, menu)
@@ -533,7 +601,7 @@ func (a *boardApp) glanceMouse(event tui.MouseEvent) bool {
 func (a *boardApp) answerGlance(member string, menu *glanceMenu) {
 	g := &a.glance
 	view := g.views[member]
-	if g.sending != "" || view == nil || g.choice >= len(menu.options) {
+	if g.sending != "" || view == nil || g.choice >= len(menu.options) || g.unread == menu.id {
 		return
 	}
 	if !view.answerable {
@@ -651,6 +719,7 @@ func (a *boardApp) sendGlance(member, done string, closes bool, input *Object) {
 // formCard is one open form as the pane draws it, from a live menu or from
 // what the provider's hook recorded.
 type formCard struct {
+	id                   string // the live menu's
 	scopeState           string
 	kind, tabs, question string
 	body                 []string
@@ -701,7 +770,7 @@ func (a *boardApp) openForm(snapshot *OpsWorkspaceSnapshot, identity string) *fo
 	g := &a.glance
 	if menu := a.menuOf(identity); menu != nil {
 		g.follow(identity, menu, nowMS())
-		card := &formCard{kind: glanceKind(menu), tabs: menu.tabs, question: menu.title, body: menu.body, options: menu.options, choice: g.choice, live: true, button: "Answer"}
+		card := &formCard{id: menu.id, kind: glanceKind(menu), tabs: menu.tabs, question: menu.title, body: menu.body, options: menu.options, choice: g.choice, live: true, button: "Answer"}
 		if menu.options[g.choice].check != "" {
 			card.button = "Mark"
 		}
@@ -989,7 +1058,26 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 			foot = nil
 		}
 	}
-	if over := len(head) + len(rows) + len(foot) + 1 - limit; over > 0 && bodyRows > 0 {
+	g := &a.glance
+	if card.live {
+		g.unread = ""
+	}
+	over := len(head) + len(rows) + len(foot) + 1 - limit
+	if over > 0 && bodyRows > 0 && card.live && !g.asking && g.sending == "" && g.read != card.id {
+		// Nobody answers what they cannot read: the request comes first, alone.
+		g.unread = card.id
+		request := head[:bodyRows-1]
+		g.page = min(max(1, limit-1), len(request))
+		g.from = min(g.from, len(request)-g.page)
+		g.more = g.from+g.page < len(request)
+		card.tabs = "lines " + itoa(g.from+1) + "–" + itoa(g.from+g.page) + " of " + itoa(len(request))
+		head, rows, foot = request[g.from:g.from+g.page], nil, nil
+		card.button, card.options = "", nil
+		card.foot = []keyHint{{"↑↓", "scroll"}, {"v", "screen"}, {"t", "terminal"}}
+		if !focused {
+			card.foot = []keyHint{{"⏎", "go to the form"}, {"v", "screen"}}
+		}
+	} else if over > 0 && bodyRows > 0 {
 		cut := min(over+1, bodyRows)
 		head = append([]formRow{{line: tui.StyledLine("… "+itoa(cut)+" more lines · v shows the screen", muted), option: -1}}, head[cut:]...)
 	}
@@ -1097,6 +1185,13 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		button(" ⏎ Cancel it ", tui.ChipKindSecondary, tui.ChipStateHot, glanceCancel)
 		button(" Esc Keep it ", tui.ChipKindSecondary, tui.ChipStateIdle, glanceKeep)
 		card.button, card.cancels, card.foot = "", false, nil
+	}
+	if card.live && g.unread == card.id {
+		label := " " + strings.ToUpper(g.readLabel()[:1]) + g.readLabel()[1:] + " "
+		if focused {
+			label = " ⏎" + label
+		}
+		button(label, tui.ChipKindSecondary, tui.ChipStateHot, glanceRead)
 	}
 	if card.button != "" {
 		label := " ⏎ " + card.button + " "

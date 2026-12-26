@@ -248,3 +248,83 @@ func TestOpenBoardReadsASilentMessageAgain(t *testing.T) {
 		t.Errorf("a command waits for no turn: %q", got)
 	}
 }
+
+// A person cannot allow a command that the card has no room to show.
+func TestAPermissionIsReadBeforeItIsAnswered(t *testing.T) {
+	const command = "npm run test:contract -- --update-snapshots && rm -rf build"
+	for _, size := range [][2]uint16{{80, 24}, {80, 30}, {80, 34}, {100, 30}, {80, 40}, {160, 50}} {
+		open := func() (*boardApp, func() string) {
+			a := sceneBoard(t, boardLooks()[0].look)
+			a.focus = 1
+			draw := func() string { return screenOf(a, size[0], size[1]) }
+			draw()
+			a.setGlance(sceneMember, &memberGlance{phase: "menu", answerable: true, menu: &glanceMenu{id: "p", state: "p.0", title: "Do you want to proceed?", hint: "Esc to cancel",
+				body:    []string{"Bash command", "", command, "Run the contract tests", "", "This command requires approval"},
+				options: []glanceOption{{label: "Yes", cursor: true}, {label: "Yes, and don't ask again for: npm run"}, {label: "No"}}}})
+			draw()
+			a.glance.armedMS, a.jobs = 0, nil
+			return a, draw
+		}
+		a, draw := open()
+		screen, seen := draw(), false
+		if strings.Contains(screen, "3  No") {
+			if !strings.Contains(screen, command) {
+				t.Fatalf("%v: choices without the command\n%s", size, screen)
+			}
+			continue
+		}
+		typeText(a, "1 2")
+		a.answerGlance(sceneMember, a.menuOf(sceneMember))
+		if len(a.jobs) != 0 || a.glance.choice != 0 {
+			t.Fatalf("%v: a hidden choice was taken", size)
+		}
+		for range 20 {
+			screen = draw()
+			seen = seen || strings.Contains(screen, command)
+			if strings.Contains(screen, "3  No") {
+				break
+			}
+			a.glance.armedMS = 0
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.jobs) != 0 {
+				t.Fatalf("%v: Enter answered while reading\n%s", size, screen)
+			}
+		}
+		if !seen || !strings.Contains(screen, "3  No") {
+			t.Fatalf("%v: read %v, then no choices\n%s", size, seen, screen)
+		}
+		pressKey(a, tui.KeyEnter, 0)
+		if len(a.jobs) != 0 {
+			t.Fatalf("%v: the Enter that opened the choices answered", size)
+		}
+		a.glance.armedMS = 0
+		pressKey(a, tui.KeyEnter, 0)
+		if len(a.jobs) != 1 {
+			t.Fatalf("%v: the read request takes its answer", size)
+		}
+
+		// The mouse goes the same way.
+		a, draw = open()
+		draw()
+		for _, hit := range a.glance.hits {
+			if hit.option >= 0 || hit.option == glanceAnswer {
+				t.Fatalf("%v: a click can answer: %+v", size, hit)
+			}
+		}
+	}
+}
+
+func TestAQuestionShowsBeforeARestartThatWaitsForIt(t *testing.T) {
+	a := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
+	if screen := screenOf(a, 160, 40); !strings.Contains(screen, "◷ restarts") {
+		t.Fatal(screen)
+	}
+	a.setGlance(sceneMember, &memberGlance{phase: "menu", answerable: true, menu: &glanceMenu{id: "q", state: "q.0", title: "Which drink?", options: []glanceOption{{label: "Tea", cursor: true}, {label: "Coffee"}}}})
+	if screen := screenOf(a, 160, 40); !strings.Contains(screen, "◆ question") || strings.Contains(screen, "◷ restarts") || !strings.Contains(screen, "⠋ handoff") {
+		t.Fatal(screen)
+	}
+	a.setGlance(sceneMember, nil)
+	if screen := screenOf(a, 160, 40); !strings.Contains(screen, "◷ restarts") {
+		t.Fatal(screen)
+	}
+}
