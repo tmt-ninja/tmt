@@ -60,6 +60,18 @@ type AttachedFile struct {
 	Reference      json.RawMessage `json:"reference"`
 }
 
+// takesFiles refuses a page whose text does not change here now.
+func (s *Server) takesFiles(ctx context.Context, page string) error {
+	if s.owner.Away.Has(page) {
+		return pageowner.ErrShared
+	}
+	topic, err := s.owner.Store.TopicPage(ctx, page)
+	if err == nil && topic {
+		err = pageowner.ErrTopic
+	}
+	return err
+}
+
 func (s *Server) attachStage(ctx context.Context, body []byte) (any, error) {
 	var req struct {
 		Version  int    `json:"version"`
@@ -74,8 +86,8 @@ func (s *Server) attachStage(ctx context.Context, body []byte) (any, error) {
 	if !ok {
 		return nil, colabstore.ErrCapacity
 	}
-	if s.owner.Away.Has(req.Page) {
-		return nil, pageowner.ErrShared
+	if err := s.takesFiles(ctx, req.Page); err != nil {
+		return nil, err
 	}
 	v, err := s.attachmentView(ctx, req.Page)
 	if err != nil {
@@ -126,8 +138,8 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	if owner, ok := slots.PageOf(req.Slot); !ok || owner != req.Page {
 		return nil, codedError{404, "COLAB_STATE_MISSING", colabstore.ErrInvalid}
 	}
-	if s.owner.Away.Has(req.Page) {
-		return nil, pageowner.ErrShared
+	if err := s.takesFiles(ctx, req.Page); err != nil {
+		return nil, err
 	}
 	// A staged file is the serve's to finish: a caller that dies after
 	// staging leaves an attach that completes on its own, bounded here.

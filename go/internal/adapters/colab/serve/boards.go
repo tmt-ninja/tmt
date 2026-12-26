@@ -78,7 +78,7 @@ func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 	if err != nil {
 		return boardRules{}, err
 	}
-	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}, asked: map[[2]string]bool{}, chats: map[string]bool{}}
+	rules = boardRules{revision: v.Revision, archived: v.Archived() || topicOf(v) != nil, threads: map[string]bool{}, deleted: map[string]uint64{}, asked: map[[2]string]bool{}, chats: map[string]bool{}}
 	c := v.Conversations()
 	for _, t := range c.Threads {
 		switch at, _ := strconv.ParseUint(t.At, 10, 63); {

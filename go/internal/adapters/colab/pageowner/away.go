@@ -8,6 +8,10 @@ import (
 // ErrShared refuses a change to a page whose text is on a share service now.
 var ErrShared = errors.New("COLAB_SHARED")
 
+// ErrTopic refuses a change to a page that holds what an archived topic had.
+// Only bringing the topic back changes it (#9479).
+var ErrTopic = errors.New("COLAB_TOPIC_ARCHIVED")
+
 // Away holds the pages that are shared. Their text is changed only there.
 type Away struct {
 	mu    sync.Mutex
