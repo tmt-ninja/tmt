@@ -471,6 +471,11 @@ button.colab-work-number:focus-visible {
   .tmt-ui-topbar:has(.colab-topbar-phone-title) {
     column-gap: var(--tmt-ui-space-xs);
   }
+  /* Without a status chip to anchor, the connection message can use More's
+     empty slot. A visible More button keeps its full tap target. */
+  .tmt-ui-topbar:has(.colab-topbar-phone-title):not(:has(.page-state-chip)) .page-more-reserve {
+    display: none;
+  }
   .tmt-ui-topbar-title:has(.colab-topbar-phone-title) .tmt-ui-topbar-title-current {
     display: none;
   }
