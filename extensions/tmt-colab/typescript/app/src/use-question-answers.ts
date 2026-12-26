@@ -510,11 +510,15 @@ export function useQuestionAnswers({
     try {
       await copies.keep(
         copyStore.current,
-        answers.map(({ question, body, thread, selector }) => ({
-          question: question.id,
-          body,
-          destination: thread?.ref ?? selector,
-        })),
+        answers.map(({ question, body, thread, selector }) => {
+          const files = filesOf(question.id)?.getSnapshot();
+          return {
+            question: question.id,
+            body,
+            destination: thread?.ref ?? selector,
+            ...(files?.chips.length && { message: files.messageId }),
+          };
+        }),
         !!ask && decision.agents.length > 0,
       );
       const agents = (ask ? decision.agents : []).map(({ machine, agent, agentName }) => ({
@@ -529,7 +533,10 @@ export function useQuestionAnswers({
         { discussion: discussion!, ask },
         {
           group: structuredClone(group),
-          answers,
+          answers: answers.map((answer) => ({
+            ...answer,
+            message: copies.message(answer.question.id),
+          })),
           recipients: structuredClone(decision.agents),
           title,
           url: askMountUrl(),

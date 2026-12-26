@@ -1916,6 +1916,102 @@ test('a lost receipt does not publish another Chat copy after reload', async () 
   });
 });
 
+test('a message that arrived is not unconfirmed too after a reload, and an equal one that did not is (#9419)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const author = await pairBrowser(world, 'arrived-copy');
+    let lose: 'receipt' | 'append' | undefined;
+    let lost = 0;
+    await author.context.routeWebSocket(/\/sync/, (ws) => {
+      const server = ws.connectToServer();
+      let sent = false;
+      ws.onMessage((message) => {
+        const append = (JSON.parse(String(message)) as { type: string }).type === 'append';
+        if (append && lose === 'append') return void lost++;
+        if (append && lose) sent = true;
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const { type } = JSON.parse(String(message)) as { type: string };
+        if (sent && lose === 'receipt' && type === 'receipt') return void lost++;
+        ws.send(message);
+      });
+    });
+    // Each notice of an unconfirmed message that a person could see while the page loads.
+    await author.context.addInitScript(() => {
+      const seen: string[] = [];
+      Object.assign(window, { unconfirmedSeen: seen });
+      const look = () => {
+        const chat = document.querySelector('button[aria-label*="unconfirmed"]');
+        const row = document.querySelector('.page-unsent');
+        if (chat || row) seen.push((chat ?? row)!.outerHTML.slice(0, 200));
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    const seen = (page: Page) =>
+      page.evaluate(() => (window as unknown as { unconfirmedSeen: string[] }).unconfirmedSeen);
+    const created = createPage(world, 'Arrived copy', '<p id="quote">Quoted passage.</p>');
+    const page = await openPage(door, author, created);
+    const send = { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true };
+    const panel = page.getByTestId('chat-panel');
+    const reload = async () => {
+      await expect.poll(() => lost, { timeout: 15_000 }).toBeGreaterThan(0);
+      lose = undefined;
+      lost = 0;
+      await page.reload();
+    };
+
+    const said = 'One message whose receipt was lost';
+    await openChat(page);
+    await (await inputFor(panel)).fill(said);
+    lose = 'receipt';
+    await panel.getByRole('button', send).click();
+    await reload();
+    await openChat(page);
+    const entries = panel.getByTestId('comment-entry').filter({ hasText: said });
+    await expect(entries).toHaveCount(1, { timeout: 30_000 });
+    await expect(panel).not.toContainText(text.messageInterrupted);
+    await expect(chatAction(page)).toHaveAccessibleName('Chat');
+    expect(await seen(page)).toEqual([]);
+
+    const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
+    await mode.click();
+    await page.frameLocator('iframe').locator('#quote').click();
+    const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
+    await (await inputFor(dialog)).fill('A comment whose receipt was lost');
+    lose = 'receipt';
+    await dialog.getByRole('button', send).click();
+    await reload();
+    await (await pageAction(page, 'Comments')).click();
+    await expect(page.getByText('A comment whose receipt was lost').first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByText(text.messageInterrupted)).toHaveCount(0);
+    expect(await seen(page)).toEqual([]);
+
+    // The same words again, and this time they never leave the browser: two messages, one arrived.
+    await openChat(page);
+    await (await inputFor(panel)).fill(said);
+    lose = 'append';
+    await panel.getByRole('button', send).click();
+    await reload();
+    await expect(chatAction(page)).toHaveAccessibleName('Chat · 1 unconfirmed', {
+      timeout: 15_000,
+    });
+    await openChat(page);
+    await expect(entries).toHaveCount(1, { timeout: 30_000 });
+    await expect(panel.getByTestId('saved-draft')).toHaveCount(1);
+
+    // The next message takes it along: it arrives under its own ID, and its notice goes by itself.
+    await (await inputFor(panel)).fill('The next message');
+    await panel.getByRole('button', send).click();
+    await expect(entries).toHaveCount(2, { timeout: 30_000 });
+    await expect(panel.getByTestId('saved-draft')).toHaveCount(0);
+    await expect(chatAction(page)).toHaveAccessibleName('Chat');
+  });
+});
+
 test('the first Chat messages of two tabs, sent at once, both stand in Chat (#9350)', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());

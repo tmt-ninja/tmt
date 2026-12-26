@@ -1628,3 +1628,21 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "an answer whose delivery nobody could confirm is asked again once" in
   `acceptance/discussion.spec.ts`.
 - **Origin:** #9404
+
+### QA-405 A message that arrived is not listed as unconfirmed
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page and its Chat, send a message, and load the page again 0 to 20 ms after Enter. A person
+     cannot do this by hand: use a script. Repeat 24 times.
+  2. Do the same with a comment on a passage and with the answer to a question.
+  3. Send the same words twice, and cut the connection before the second one leaves. Load the page again.
+- **Expected:** After each reload the message stands in its place or under "Unconfirmed messages", never in
+  both, and no notice shows for a moment while the page loads. In step 3 the first stands in Chat and the
+  second under "Unconfirmed messages".
+- **Reproduce:** On a version without the fix, a Chat message stands in both places in about 18 of 48 tries.
+- **Verify:** 24 tries out of 24 for Chat, 10 out of 10 for a comment and for an answer.
+- **Automated by:** "a message that arrived is not unconfirmed too after a reload, and an equal one that did
+  not is" in `acceptance/discussion.spec.ts`.
+- **Origin:** #9419
