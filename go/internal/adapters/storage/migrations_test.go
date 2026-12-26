@@ -1174,6 +1174,7 @@ var separateSQLiteStores = map[string]string{
 	"go/internal/adapters/storage/colabstore/pagestore/comments.go":  "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",
 	"go/internal/adapters/storage/colabstore/page_usage.go":          "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
 	"go/internal/adapters/storage/colabstore/page_usage.sql":         "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
+	"go/internal/adapters/storage/colabstore/topic_pages.go":         "Colab space.db, optional derived table; colabstore.TestTopicPagesTakeNoSchemaStep",
 	"go/internal/adapters/storage/colabstore/unwritten.go":           "Colab space.db, a list that exists only with the page store; page.TestTypedTextIsWrittenBackBeforeAnyoneReadsThePage",
 	"go/internal/adapters/storage/colabstore/pagestore/schema.sql":   "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
 	"go/internal/adapters/storage/colabstore/pagestore/store.go":     "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
