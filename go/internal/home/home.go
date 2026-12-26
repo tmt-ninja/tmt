@@ -193,7 +193,7 @@ func within(child, parent string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// CompanionEnv returns env for a companion child (tmt-ops, tmt-colab, ...):
+// CompanionEnv returns env for a companion child (tmt-ops, tmt-page, ...):
 // TMT_HOME is always the tmt-go root, never the caller's, so a companion can
 // never reach native state; TMT_GO_HOME is pinned too. Every launcher of a
 // companion or external tmt-<name> command builds its environment here.

@@ -15,7 +15,7 @@ import (
 func TestGuidedSetupAppliedJSONOutcomeOrder(t *testing.T) {
 	plan := guidedExtensionPlan{
 		{product: "ops", selected: true}, {product: "remote", selected: true},
-		{product: "colab", selected: true}, {product: "digest", selected: true},
+		{product: "page", selected: true}, {product: "digest", selected: true},
 	}
 	installed := orderedDocument{
 		{"extension", "ops"}, {"installed", true}, {"changed", true}, {"version", "1.2.3"},
@@ -45,7 +45,7 @@ func TestGuidedSetupAppliedJSONOutcomeOrder(t *testing.T) {
   "extensions":[
     {"extension":"ops","installed":true,"changed":true,"version":"1.2.3","executable":"/private/ops","skills":{"status":"current","available":["ops"]},"retiredSquadHint":"fixture hint","selected":true,"status":"installed"},
     {"extension":"remote","selected":true,"status":"failed","error":{"code":"EXTENSION_INSTALL_FAILED","message":"fixture refuses before activation","suggestion":"Keep the installed prefix."},"retry":"tmt setup --yes"},
-    {"extension":"colab","selected":true,"status":"skipped","reason":"Remote is not ready; Colab needs Remote. Rerun: tmt setup --yes"},
+    {"extension":"page","selected":true,"status":"skipped","reason":"Remote is not ready; Page needs Remote. Rerun: tmt setup --yes"},
     {"extension":"digest","installed":true,"changed":false,"skills":{"status":"current"},"selected":true,"status":"current"}
   ],
   "guidance":{"actions":[{"id":"setup","kind":"use","argv":["tmt","setup"],"description":"Set up agents and optional features"}]},
@@ -69,13 +69,13 @@ func TestGuidedSetupAppliedJSONSelectionAndStatus(t *testing.T) {
 			wantRows: []string{"failed", "current", "installed", "installed"}},
 		{name: "successful-remote-with-warning", warning: true, wantStatus: 1,
 			wantRows: []string{"installed", "needs_attention", "installed", "installed"}},
-		{name: "interruption-before-colab", remote: 130, omitDigest: true, wantStatus: 130,
+		{name: "interruption-before-page", remote: 130, omitDigest: true, wantStatus: 130,
 			wantRows: []string{"installed", "interrupted", "skipped", "not_selected"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := guidedExtensionPlan{
 				{product: "ops", selected: true}, {product: "remote", selected: true},
-				{product: "colab", selected: true}, {product: "digest", selected: !tc.omitDigest},
+				{product: "page", selected: true}, {product: "digest", selected: !tc.omitDigest},
 			}
 			outcomes := make(map[string]guidedSetupProductOutcome)
 			for _, row := range plan {
@@ -113,7 +113,7 @@ func TestGuidedSetupAppliedJSONSelectionAndStatus(t *testing.T) {
 			}
 			if status == 130 {
 				assertGuidedJSON(t, report.Extensions[2:], `[
-  {"extension":"colab","selected":true,"status":"skipped","reason":"Setup was interrupted. Rerun: tmt setup --yes"},
+  {"extension":"page","selected":true,"status":"skipped","reason":"Setup was interrupted. Rerun: tmt setup --yes"},
   {"extension":"digest","selected":false,"status":"not_selected"}
 ]`)
 			}
@@ -159,7 +159,7 @@ func TestGuidedSetupOnlyResolvesAdmittedProducts(t *testing.T) {
 	plan := guidedExtensionPlan{
 		{product: "ops", selected: true, failure: bindingFailure("EXTENSION_INSTALLATION_INVALID", "already refused", 1)},
 		{product: "remote", selected: true},
-		{product: "colab", selected: true},
+		{product: "page", selected: true},
 		{product: "digest"},
 	}
 	var calls, notices []string
@@ -174,7 +174,7 @@ func TestGuidedSetupOnlyResolvesAdmittedProducts(t *testing.T) {
 		})
 	if err != nil || status != 130 || report.Error == nil || report.ready != 0 ||
 		!reflect.DeepEqual(calls, []string{"remote"}) ||
-		!reflect.DeepEqual(notices, []string{"ops:failed", "remote:interrupted", "colab:skipped"}) {
+		!reflect.DeepEqual(notices, []string{"ops:failed", "remote:interrupted", "page:skipped"}) {
 		t.Fatalf("calls=%v notices=%v status=%d report=%+v error=%v", calls, notices, status, report, err)
 	}
 }
@@ -182,7 +182,7 @@ func TestGuidedSetupOnlyResolvesAdmittedProducts(t *testing.T) {
 func TestGuidedSetupProgressSettlesBeforeProductRows(t *testing.T) {
 	extensions := guidedExtensionPlan{
 		{product: "ops", selected: true}, {product: "remote", selected: true},
-		{product: "colab", selected: true}, {product: "digest", selected: true},
+		{product: "page", selected: true}, {product: "digest", selected: true},
 	}
 	for _, test := range []struct {
 		name, skillStatus, terminalDetail, finalLine string
@@ -235,7 +235,7 @@ func TestGuidedSetupProgressSettlesBeforeProductRows(t *testing.T) {
 			if err != nil || status != test.wantStatus || len(report.Extensions) != len(extensions) {
 				t.Fatalf("guided report status = %d, err=%v, rows=%d", status, err, len(report.Extensions))
 			}
-			wantCalls := []string{"ops", "remote", "colab", "digest"}
+			wantCalls := []string{"ops", "remote", "page", "digest"}
 			if test.remoteStatus == 130 {
 				wantCalls = []string{"ops", "remote"}
 			} else if test.remoteStatus != 0 {
@@ -261,7 +261,7 @@ func TestGuidedSetupProgressSettlesBeforeProductRows(t *testing.T) {
 				}
 				output = remaining
 			}
-			if strings.Contains(buffer.String(), "Set up colab") || strings.Contains(buffer.String(), "Set up digest") {
+			if strings.Contains(buffer.String(), "Set up page") || strings.Contains(buffer.String(), "Set up digest") {
 				t.Fatalf("unchanged or skipped product drew progress: %q", &buffer)
 			}
 			if test.remoteStatus != 0 {
@@ -269,7 +269,7 @@ func TestGuidedSetupProgressSettlesBeforeProductRows(t *testing.T) {
 				if test.remoteStatus == 130 {
 					wantFailure = "warning: remote: interrupted: private fixture refusal"
 				}
-				wantOrder = []string{"Set up remote", "stopped; inspect the reported installation outcome", wantFailure, "warning: colab: skipped:"}
+				wantOrder = []string{"Set up remote", "stopped; inspect the reported installation outcome", wantFailure, "warning: page: skipped:"}
 				for _, part := range wantOrder {
 					_, remaining, ok := strings.Cut(output, part)
 					if !ok {

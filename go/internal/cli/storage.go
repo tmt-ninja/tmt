@@ -123,7 +123,7 @@ func (r storageReport) Human(w io.Writer) error {
 			storeFilesField(c.Backups),
 		}
 	}
-	if err := storageSection(w, term, "Colab", shown(f.ColabPath), colab); err != nil {
+	if err := storageSection(w, term, "Page", shown(f.ColabPath), colab); err != nil {
 		return err
 	}
 	if _, command := r.compaction(); command != nil {

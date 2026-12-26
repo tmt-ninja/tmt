@@ -58,9 +58,9 @@ Official executable installation is a local CLI operation (`tmt extension
 install|upgrade|rm`), separate from this process API and its `skills.install`
 operation. Installer registration may precede a product's first published
 archive: `tmt extension ls` reports registered products, while install requires a
-verified release. Remote and Colab use that shared installer; installation does
+verified release. Remote and Page use that shared installer; installation does
 not start either extension, pair a device, grant remote operation authority or
-access their private `<dataRoot>/remote/` and `<dataRoot>/colab/` state. Colab's
+access their private `<dataRoot>/remote/` and `<dataRoot>/colab/` state. Page's
 settled package contract embeds its app in the executable, with no separate
 installer data tree; build-time embedding and publication remain separate owner
 gates. The [native installation
@@ -86,7 +86,7 @@ Each action has:
 Actions are ordered: required recovery first, up to five feature-discovery
 commands, then one install command per genuinely missing optional extension.
 Missing is distinct from damaged, partially removed or unmanaged. Inventory
-verification, command resolution, shadowing, CLI compatibility and Colab's Remote
+verification, command resolution, shadowing, CLI compatibility and Page's Remote
 dependency govern readiness; installed does not imply running, paired or deployed.
 An entire `argv` element matching `<[a-z][a-z0-9-]*>` is a reserved, unfilled
 input token, never a literal argument. The current tokens `<original-archive>`

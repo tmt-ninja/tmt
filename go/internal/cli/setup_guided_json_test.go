@@ -39,7 +39,7 @@ func TestGuidedSetupCurrentJSONProjection(t *testing.T) {
 	extensions := guidedExtensionPlan{
 		{product: "ops", selected: true, version: new("1.2.3"), skillsCurrent: true},
 		{product: "remote"},
-		{product: "colab", selected: true, failure: refusal},
+		{product: "page", selected: true, failure: refusal},
 		{product: "digest", failure: refusal},
 	}
 	guidance := []extensionAction{{"setup", "use", []string{"tmt", "setup"}, "Set up agents and optional features"}}
@@ -57,7 +57,7 @@ func TestGuidedSetupCurrentJSONProjection(t *testing.T) {
   "extensions":[
     {"extension":"ops","selected":true,"installed":true,"version":"1.2.3","status":"current","skills":{"status":"current"}},
     {"extension":"remote","selected":false,"installed":false,"version":null,"status":"not_selected","skills":{"status":"pending"}},
-    {"extension":"colab","selected":true,"status":"failed","error":{"code":"EXTENSION_INSTALLATION_INVALID","message":"invalid receipt"}},
+    {"extension":"page","selected":true,"status":"failed","error":{"code":"EXTENSION_INSTALLATION_INVALID","message":"invalid receipt"}},
     {"extension":"digest","selected":false,"status":"not_selected","error":{"code":"EXTENSION_INSTALLATION_INVALID","message":"invalid receipt"}}
   ],
   "guidance":{"actions":[{"id":"setup","kind":"use","argv":["tmt","setup"],"description":"Set up agents and optional features"}]}

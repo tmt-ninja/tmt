@@ -63,29 +63,29 @@ func (plan *completeExtensionUpgradePlan) toggleSelection(index int) string {
 	}
 	row["selected"] = row["selected"] != true
 
-	var remote, colab map[string]any
+	var remote, page map[string]any
 	for _, offer := range plan.missing {
 		switch offer["product"] {
 		case "remote":
 			remote = offer
-		case "colab":
-			colab = offer
+		case "page":
+			page = offer
 		}
 	}
-	if remote == nil || colab == nil || colab["selected"] != true || remote["selected"] == true {
+	if remote == nil || page == nil || page["selected"] != true || remote["selected"] == true {
 		return ""
 	}
 	switch row["product"] {
 	case "remote":
-		colab["selected"] = false
-		return "Colab was unchecked because it needs Remote."
-	case "colab":
+		page["selected"] = false
+		return "Page was unchecked because it needs Remote."
+	case "page":
 		if remote["status"] != "pending" {
-			colab["selected"] = false
-			return "Remote needs attention before Colab can be installed."
+			page["selected"] = false
+			return "Remote needs attention before Page can be installed."
 		}
 		remote["selected"] = true
-		return "Remote was checked because Colab needs it."
+		return "Remote was checked because Page needs it."
 	}
 	return ""
 }
@@ -169,7 +169,7 @@ func (plan *completeExtensionUpgradePlan) orderedRows() ([]any, []orderedDocumen
 
 func (plan *completeExtensionUpgradePlan) orderedOffers() ([]orderedDocument, []orderedDocument) {
 	missing := orderedCompleteOffers(plan.missing, plan.wire["missing"], "product",
-		"product", "action", "version", "channel", "status", "selected", "message", "hint")
+		"product", "action", "version", "channel", "previous", "status", "selected", "message", "hint")
 	providers := orderedCompleteOffers(plan.providers, plan.wire["providers"], "provider",
 		"provider", "status", "selected", "skills", "hooks", "message", "hint")
 	return missing, providers

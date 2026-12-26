@@ -55,7 +55,7 @@ func (p guidedSetupExtensionProgress) withheld(row guidedExtensionRow) (guidedSe
 	case !p.remoteReady && slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool {
 		return product.name == row.product && slices.Contains(product.dependencies, "remote")
 	}):
-		notice.Status, notice.Reason = "skipped", "Remote is not ready; Colab needs Remote. Rerun: tmt setup --yes"
+		notice.Status, notice.Reason = "skipped", "Remote is not ready; Page needs Remote. Rerun: tmt setup --yes"
 	default:
 		return notice, false
 	}

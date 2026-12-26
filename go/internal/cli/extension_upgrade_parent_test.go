@@ -453,7 +453,7 @@ func TestApplyExtensionUpgradeChildPlanRejectsChangedTargetsBeforeLaunch(t *test
 		strings.Replace(approved, `"unchanged"`, `"skippedPinned"`, 1),
 		strings.Replace(approved, `"version":"1.0.0"`, `"version":"1.0.1"`, 1),
 		strings.Replace(approved, `"ops","version":"1.0.0"`, `"ops","version":"1.0.1"`, 1),
-		strings.TrimSuffix(approved, "]}") + `,{"product":"colab","version":"1.0.0","selected":"1.1.0"}]}`,
+		strings.TrimSuffix(approved, "]}") + `,{"product":"page","version":"1.0.0","selected":"1.1.0"}]}`,
 		emptyExtensionPlan,
 	} {
 		plan := extensionUpgradeChildPlan{plan: decodeExtensionUpgradePlan([]byte(changed))}
@@ -750,7 +750,7 @@ func TestParseCompleteExtensionChildResultNative(t *testing.T) {
 		{"row order", report(remote+","+digest+","+ops, next+","+claude, "false"), 0, true},
 		{"last member wins", strings.Replace(good, ops, `{"status":"bad",`+ops[1:], 1), 0, true},
 		{"missing product", report(remote+","+digest, goodProviders, "false"), 0, false},
-		{"unexpected product", strings.Replace(good, "digest", "colab", 1), 0, false},
+		{"unexpected product", strings.Replace(good, "digest", "page", 1), 0, false},
 		{"duplicate product", report(ops+","+remote+","+ops, goodProviders, "false"), 0, false},
 		{"unapproved version", strings.Replace(good, "1.2.4", "1.2.5", 1), 0, false},
 		{"declined product changed", strings.Replace(good, digest, `{"product":"digest","status":"changed","version":"1.2.3-alpha.4"}`, 1), 0, false},
@@ -813,8 +813,8 @@ func TestApplyCompleteExtensionChildPlanUsesExactPrivateWorker(t *testing.T) {
 		env = append(env, key+"="+value)
 	}
 	env = append(env, "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "ALL_PROXY=http://127.0.0.1:1")
-	const colab = `{"product":"colab","action":"install","version":"1.2.3-alpha.4","channel":"alpha","status":"pending","selected":true,"hint":"fixture"}`
-	wire := []byte(completePlanFixture(emptyExtensionPlan, colab, ""))
+	const page = `{"product":"page","action":"install","version":"1.2.3-alpha.4","channel":"alpha","status":"pending","selected":true,"hint":"fixture"}`
+	wire := []byte(completePlanFixture(emptyExtensionPlan, page, ""))
 	revalidated := completeExtensionChildPlan{active: active, document: wire}
 	check := func(t *testing.T, spec ports.ProcessSpec) {
 		t.Helper()
@@ -840,15 +840,15 @@ func TestApplyCompleteExtensionChildPlanUsesExactPrivateWorker(t *testing.T) {
 		})
 		result, err := applyCompleteExtensionChildPlan(t.Context(), guarded, env, revalidated, nil)
 		if err != nil || calls != 1 || len(result.Products) != 1 || len(result.Providers) != 0 || result.Interrupted ||
-			!bytes.Contains(result.Products[0], []byte("Remote is not ready; Colab needs Remote.")) ||
+			!bytes.Contains(result.Products[0], []byte("Remote is not ready; Page needs Remote.")) ||
 			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
 			t.Fatalf("private dependency refusal: %+v %v calls=%d", result, err, calls)
 		}
 	}
 
-	const changed = `{"products":[{"product":"colab","status":"changed","version":"1.2.3-alpha.4"}],"providers":[],"interrupted":false}`
-	const canceled = `{"products":[{"product":"colab","status":"failed"}],"providers":[],"interrupted":true}`
-	const progress = "{\"version\":1,\"product\":\"colab\",\"event\":{\"kind\":\"settled\",\"warning\":false}}\n"
+	const changed = `{"products":[{"product":"page","status":"changed","version":"1.2.3-alpha.4"}],"providers":[],"interrupted":false}`
+	const canceled = `{"products":[{"product":"page","status":"failed"}],"providers":[],"interrupted":true}`
+	const progress = "{\"version\":1,\"product\":\"page\",\"event\":{\"kind\":\"settled\",\"warning\":false}}\n"
 	for _, tc := range []struct {
 		name, output, stderr   string
 		code                   int
@@ -889,7 +889,7 @@ func TestApplyCompleteExtensionChildPlanUsesExactPrivateWorker(t *testing.T) {
 				tc.want == nil && (len(result.Products) != 1 || result.Interrupted != (tc.code == 130)) {
 				t.Fatalf("outcome=%+v err=%v calls=%d", result, err, calls)
 			}
-			if tc.name == "success" && !strings.Contains(displayOutput.String(), "Installing colab") {
+			if tc.name == "success" && !strings.Contains(displayOutput.String(), "Installing page") {
 				t.Fatalf("missing install progress: %s", &displayOutput)
 			}
 			rendered := displayOutput.String()

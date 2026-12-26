@@ -47,8 +47,26 @@ func prepareCompleteExtensionProducts(ctx context.Context, root home.Root, prefi
 		latest = installedFrozenExtensionTargets(approved.installed).discover
 		missing = approved.frozenMissingVersion
 	}
+	// A verified predecessor replaces the ordinary missing-page offer. If
+	// publication already succeeded, finish that same release without fetching.
+	old, oldErr := install.PreviousPageExtension(prefix)
+	i := slices.IndexFunc(entries, func(e extensionUpgradeInventoryEntry) bool { return e.product == "page" })
+	if i >= 0 && (oldErr != nil || !old.Missing) {
+		page := entries[i].installed
+		entries = slices.Delete(entries, i, i+1)
+		switch {
+		case oldErr != nil:
+			result.missing = append(result.missing, failedPageReplacement(oldErr.Error()))
+		case old.Pinned == nil:
+			result.missing = append(result.missing, pageReplacementOffer(ctx, old, page, missing))
+		}
+	}
 	discoverExtensionUpgradeEntries(ctx, entries, latest, missing)
 	installed := installedExtensionPlan(entries, true)
+	if old.Pinned != nil {
+		installed.Products = append(installed.Products, extensionUpgradePlanRow{Product: "page", Status: "skippedPinned",
+			Version: *old.Version, Message: "colab " + *old.Pinned + " is pinned. Its installation was left unchanged."})
+	}
 	result.installed = &installed
 	targets := extensionUpgradePlanTargets(result.installed)
 	for _, entry := range entries {
@@ -88,9 +106,34 @@ func prepareCompleteExtensionProducts(ctx context.Context, root home.Root, prefi
 	return result
 }
 
+func failedPageReplacement(message string) map[string]any {
+	return map[string]any{"product": "page", "action": "install", "status": "failed", "selected": false, "message": message, "hint": "tmt upgrade"}
+}
+
+func pageReplacementOffer(ctx context.Context, old, page install.ExtensionInstallation, latest extensionLatestVersion) map[string]any {
+	channel := release.NativeChannel(*old.Channel)
+	if channel != release.NativeAlpha && channel != release.NativeStable {
+		return failedPageReplacement("The former installation needs a published channel before it can be replaced.")
+	}
+	row := map[string]any{"product": "page", "previous": *old.Version, "channel": string(channel), "status": "pending", "selected": true, "hint": "tmt upgrade"}
+	if page.Missing {
+		version, err := latest(ctx, "page", channel)
+		if err != nil {
+			return failedPageReplacement(err.Error())
+		}
+		row["action"], row["version"] = "replace", version
+	} else {
+		if page.Version == nil || page.Pinned != nil || *page.Channel != string(channel) {
+			return failedPageReplacement("Check the existing page installation and channel. Both commands were left unchanged.")
+		}
+		row["action"], row["version"] = "resume", *page.Version
+	}
+	return row
+}
+
 func (p *completeExtensionUpgradePlan) frozenMissingVersion(_ context.Context, product string, _ release.NativeChannel) (string, error) {
 	for _, row := range p.missing {
-		if row["product"] == product && row["action"] == "install" && row["status"] == "pending" {
+		if row["product"] == product && (row["action"] == "install" || row["action"] == "replace") && row["status"] == "pending" {
 			return row["version"].(string), nil
 		}
 	}
@@ -265,12 +308,21 @@ func completePlanRows(value any, limit int, key string, valid func(map[string]an
 func validCompleteMissingRow(row map[string]any) bool {
 	for key := range row {
 		switch key {
-		case "product", "action", "version", "channel", "status", "selected", "hint", "message":
+		case "product", "action", "version", "channel", "previous", "status", "selected", "hint", "message":
 		default:
 			return false
 		}
 	}
 	product, _ := row["product"].(string)
+	if row["action"] == "replace" || row["action"] == "resume" {
+		previous, _ := row["previous"].(string)
+		version, _ := row["version"].(string)
+		return product == "page" && row["status"] == "pending" && validExtensionProtocolVersion(previous) &&
+			validExtensionProtocolVersion(version) && (row["channel"] == "alpha" || row["channel"] == "stable")
+	}
+	if _, ok := row["previous"]; ok {
+		return false
+	}
 	if !slices.ContainsFunc(officialExtensions, func(candidate extensionProduct) bool { return candidate.name == product }) ||
 		row["action"] != "install" && row["action"] != "skills" {
 		return false
@@ -364,7 +416,7 @@ func (p *completeExtensionUpgradePlan) sameScope(other *completeExtensionUpgrade
 		}) &&
 		maps.EqualFunc(p.failedVersions, other.failedVersions, reflect.DeepEqual) &&
 		slices.EqualFunc(p.missing, other.missing, func(a, b map[string]any) bool {
-			return equalCompleteScopeFields(a, b, "product", "action", "version", "status")
+			return equalCompleteScopeFields(a, b, "product", "action", "version", "status", "previous", "channel")
 		}) &&
 		slices.EqualFunc(p.providers, other.providers, func(a, b map[string]any) bool {
 			return equalCompleteScopeFields(a, b, "provider", "status", "skills", "hooks")
@@ -394,7 +446,7 @@ func (item completeApplyItem) changes() bool {
 }
 
 // completeApplyRun is complete.rs Run: every item settles into its own row,
-// an item waits only for a dependency in the same plan (Colab for Remote),
+// an item waits only for a dependency in the same plan (Page for Remote),
 // and the one deferred Remote restart runs after every item.
 type completeApplyRun struct {
 	app              application
@@ -468,7 +520,7 @@ func (app application) newCompleteApplyRun(ctx context.Context, cancel context.C
 		run.items = append(run.items, completeApplyItem{product: plan.installed.Pending[i].Product, upgrade: &plan.installed.Pending[i]})
 	}
 	for _, offer := range orderedCompleteOffers(plan.missing, plan.wire["missing"], "product",
-		"product", "action", "version", "channel", "status", "selected", "message", "hint") {
+		"product", "action", "version", "channel", "previous", "status", "selected", "message", "hint") {
 		product, _ := offer.get("product").(string)
 		run.items = append(run.items, completeApplyItem{product: product, offer: offer})
 	}
@@ -505,7 +557,7 @@ func (r *completeApplyRun) ready(index int) {
 }
 
 func (r *completeApplyRun) waits(index int) bool {
-	if r.items[index].product != "colab" {
+	if r.items[index].product != "page" {
 		return false
 	}
 	for other, item := range r.items {
@@ -582,8 +634,21 @@ func (r *completeApplyRun) applyOffer(index int, row orderedDocument) orderedDoc
 	if r.interrupted {
 		return skippedCompleteProduct(product, "Upgrade interrupted; no later item was changed.")
 	}
-	if product == "colab" && install.ReadExtensionInstallation(r.prefix, "remote", Version).Version == nil {
-		return skippedCompleteProduct(product, "Remote is not ready; Colab needs Remote.")
+	if product == "page" && install.ReadExtensionInstallation(r.prefix, "remote", Version).Version == nil {
+		return skippedCompleteProduct(product, "Remote is not ready; Page needs Remote.")
+	}
+	if action := row.get("action"); action == "replace" || action == "resume" {
+		sender := r.senders[index]
+		err := install.ReplacePageExtension(r.ctx, r.root, r.prefix, Version, row.get("previous").(string),
+			row.get("version").(string), release.NativeChannel(row.get("channel").(string)), action == "resume",
+			r.app.publishedExtensionAcquirer(), sender.filtered(false))
+		sender.settle(err != nil, false)
+		if err != nil {
+			r.interrupted = r.ctx.Err() != nil
+			return skippedCompleteProduct(product, err.Error()+" Run tmt upgrade again.")
+		}
+		return orderedDocument{{"product", product}, {"version", row.get("version")}, {"status", "changed"},
+			{"details", orderedDocument{{"restartHint", "If Colab is running, stop it before starting tmt page serve."}}}}
 	}
 	installed := install.ReadExtensionInstallation(r.prefix, product, Version)
 	version := row.get("version").(string)

@@ -357,7 +357,7 @@ func (s *NativeSource) PreviewExtension(ctx context.Context, product, target str
 
 func nativeExtensionProduct(product string) bool {
 	switch product {
-	case "ops", "remote", "colab", "digest":
+	case "ops", "remote", "page", "digest":
 		return true
 	}
 	return false

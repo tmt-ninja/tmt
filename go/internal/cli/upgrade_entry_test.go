@@ -298,7 +298,7 @@ func TestUpgradePreviewTextMatchesNative(t *testing.T) {
 			{Product: "remote", Status: "skippedPinned", Version: "0.1.0-alpha.2"},
 		},
 		Pending: []extensionUpgradePlanPending{
-			{Product: "colab", Version: "0.1.0-alpha.1", Selected: "0.1.0-alpha.2"},
+			{Product: "page", Version: "0.1.0-alpha.1", Selected: "0.1.0-alpha.2"},
 		},
 	}
 	var buf bytes.Buffer
@@ -310,8 +310,8 @@ func TestUpgradePreviewTextMatchesNative(t *testing.T) {
   Upgrade
 
   tmt     5.0.0-alpha.1 → 5.0.0-alpha.2  migration needed (data kept)
-  colab   0.1.0-alpha.1 → 0.1.0-alpha.2  migration unknown; If Colab serve is running, restart it to use colab 0.1.0-alpha.2.
   ops     0.1.0-alpha.1                  up to date
+  page    0.1.0-alpha.1 → 0.1.0-alpha.2  migration unknown; If Page serve is running, restart it to use page 0.1.0-alpha.2.
   remote  0.1.0-alpha.2                  pinned
 
   Application data is kept.
@@ -328,7 +328,7 @@ func TestUpgradeChooserReviewsExactScopeBeforeOneConfirmation(t *testing.T) {
 		installed: &extensionUpgradePlan{},
 		missing: []map[string]any{
 			{"product": "remote", "action": "install", "version": "1.2.3-alpha.5", "status": "pending", "selected": true},
-			{"product": "colab", "action": "install", "version": "1.2.3-alpha.5", "status": "pending", "selected": true},
+			{"product": "page", "action": "install", "version": "1.2.3-alpha.5", "status": "pending", "selected": true},
 		},
 		providers: []map[string]any{
 			{"provider": "codex", "status": "pending", "hint": "tmt setup codex", "selected": true,
@@ -354,7 +354,7 @@ func TestUpgradeChooserReviewsExactScopeBeforeOneConfirmation(t *testing.T) {
 			t.Fatalf("lost reviewed selection: %v", row)
 		}
 	}
-	for _, line := range []string{"Colab was unchecked because it needs Remote.", "Remote was checked because Colab needs it.",
+	for _, line := range []string{"Page was unchecked because it needs Remote.", "Remote was checked because Page needs it.",
 		setupUsageNote, "  skill: /fixture/codex/tmt", "  /fixture/codex/hooks.json: Stop"} {
 		if !strings.Contains(stdout.String(), line) {
 			t.Fatalf("missing %q in %q", line, stdout.String())
@@ -1313,7 +1313,7 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 				tc.legacy && !strings.Contains(digest.Message, "does not support missing-item") {
 				t.Fatalf("complete upgrade result: %d %s", status, &stdout)
 			}
-			for _, product := range []string{"remote", "colab"} {
+			for _, product := range []string{"remote", "page"} {
 				row := products[product]
 				if row.Status != "failed" || row.Selected == nil || *row.Selected {
 					t.Fatalf("unselected discovery failure: %s", &stdout)
