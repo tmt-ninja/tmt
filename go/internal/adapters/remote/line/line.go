@@ -71,6 +71,7 @@ type Line struct {
 	First, Longest time.Duration // the pauses between two tries
 	Settled        time.Duration // a line this old makes the next pause short again
 	Ping, PingWait time.Duration
+	Renew          time.Duration // the service ends a line 15 minutes after it let it in
 
 	target func() (Target, error)
 	state  atomic.Value
@@ -84,7 +85,7 @@ func New(target func() (Target, error)) *Line {
 	direct.Proxy = nil
 	l := &Line{
 		Look: 30 * time.Second, First: time.Second, Longest: 5 * time.Minute, Settled: time.Minute,
-		Ping: 45 * time.Second, PingWait: 10 * time.Second, target: target,
+		Ping: 45 * time.Second, PingWait: 10 * time.Second, Renew: 14 * time.Minute, target: target,
 		// A redirect or a proxy would carry the secrets to another place.
 		client: &http.Client{Transport: direct, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
@@ -186,6 +187,8 @@ func (l *Line) hold(ctx context.Context, target Target) (refused bool) {
 	// that. Only the end of the connection below them cuts both short.
 	cut := func() { _ = wire.Close() }
 	stands, end := context.WithCancelCause(ctx)
+	renew := time.AfterFunc(l.Renew, func() { end(nil) })
+	defer renew.Stop()
 	var beside sync.WaitGroup
 	defer beside.Wait()
 	defer cut()
