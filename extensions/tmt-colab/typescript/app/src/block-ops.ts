@@ -227,8 +227,8 @@ export const addRow = (table: string, row: string, after?: string | null): Block
 });
 
 /** What a selection takes. A card goes with all that is in it. A topic goes only when all its blocks
- * are selected, or when it is the one block selected; else the selected blocks go, with its title's
- * words (`titles`), and the topic stays with the rest (#9479). */
+ * are selected; else the selected blocks go, with its title's words (`titles`), and the topic stays
+ * with the rest (#9479). */
 export function takenBy(
   tree: BlockTree,
   ids: readonly string[],
@@ -236,9 +236,7 @@ export function takenBy(
   const chosen = new Set(ids.filter((id) => tree.visible(id)));
   const titles = [...chosen].filter(
     (id) =>
-      chosen.size > 1 &&
-      tree.get(id)!.type === 'topic' &&
-      tree.children(id).some((child) => !chosen.has(child.id)),
+      tree.get(id)!.type === 'topic' && tree.children(id).some((child) => !chosen.has(child.id)),
   );
   const whole = [...chosen].filter((id) => !titles.includes(id));
   const blocks = whole
@@ -246,6 +244,11 @@ export function takenBy(
     .sort((a, b) => order(tree, a) - order(tree, b));
   return { blocks, titles };
 }
+/** A block with all that is in it, as `takenBy` needs a whole topic. */
+export const allOf = (tree: BlockTree, id: string): string[] => [
+  id,
+  ...tree.flat(id).map((block) => block.id),
+];
 
 /** Delete: each selected block once; a block under another selected block goes with it. */
 export function deleteBlocks(tree: BlockTree, ids: readonly string[]): BlockOp[] {
@@ -649,7 +652,9 @@ export function inverseOps(before: BlockTree, ops: readonly BlockOp[]): BlockOp[
           }
         case 'move': {
           // Back where it was drawn: after the sibling that was before it, or first.
-          const parent = before.parentOf(op.id);
+          // One that the same batch brings back goes to its place among the deleted ones.
+          const back = ops.some((other) => other.op === 'restore' && other.id === op.id);
+          const parent = back ? before.get(op.id)?.parent : before.parentOf(op.id);
           if (parent === undefined) throw new Error('That block is not on the page.');
           return { op: 'move', id: op.id, parent, after: placeBefore(before, parent, op.id) };
         }
