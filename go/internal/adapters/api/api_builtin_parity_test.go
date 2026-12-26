@@ -198,8 +198,19 @@ func (w *builtinAPIWorld) stop(supervisor *exec.Cmd) {
 }
 
 func processLiveAt(pid int, start sys.ProcessStart) bool {
+	live, _ := processStateAt(pid, start)
+	return live
+}
+
+// An unreadable process is neither proof of exit nor permission to signal.
+func processStateAt(pid int, start sys.ProcessStart) (live, gone bool) {
 	current, ok := sys.ReadProcessStarts(context.Background(), []int{pid})
-	return ok && len(current) == 1 && current[0].Seconds == start.Seconds && current[0].State != 'X' && current[0].State != 'Z'
+	if !ok || len(current) != 1 {
+		return false, false
+	}
+	now := current[0]
+	gone = !now.SameStart(start) || now.State == 'X' || now.State == 'Z' && !now.Exiting
+	return !gone, gone
 }
 
 // trackDescendants adds to tracked every live process whose parent chain
@@ -213,7 +224,7 @@ func trackDescendants(t *testing.T, env []string, tracked map[int]sys.ProcessSta
 	t.Helper()
 	res, err := clitest.RunSpec(context.Background(), ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-o", "pid=,ppid="},
 		Env: env, Timeout: 10 * time.Second, MaxOut: 4 << 20})
-	if err != nil || res.ExitCode != 0 {
+	if err != nil || res.ExitCode != 0 || res.Truncated {
 		t.Errorf("the process table could not be read, so descendants are not tracked: %+v (%v)", res, err)
 		return
 	}
@@ -231,14 +242,23 @@ func trackDescendants(t *testing.T, env []string, tracked map[int]sys.ProcessSta
 	for len(queue) > 0 {
 		pid := queue[0]
 		queue = queue[1:]
+		if len(children[pid]) == 0 || !processLiveAt(pid, tracked[pid]) {
+			continue
+		}
 		for _, child := range children[pid] {
 			if _, seen := tracked[child]; seen {
 				continue
 			}
-			if starts, ok := sys.ReadProcessStarts(context.Background(), []int{child}); ok && len(starts) == 1 {
-				tracked[child] = starts[0]
-				queue = append(queue, child)
+			starts, ok := sys.ReadProcessStarts(context.Background(), []int{child})
+			if !ok || len(starts) != 1 {
+				t.Errorf("cannot inspect descendant %d of %d", child, pid)
+				continue
 			}
+			if starts[0].Parent != pid {
+				continue
+			}
+			tracked[child] = starts[0]
+			queue = append(queue, child)
 		}
 	}
 }
@@ -249,23 +269,35 @@ func trackDescendants(t *testing.T, env []string, tracked map[int]sys.ProcessSta
 // one, so that no process of the test outlives the test binary.
 func endOwnedProcesses(t *testing.T, runtime string, tracked map[int]sys.ProcessStart) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	endOwnedProcessesUntil(t, runtime, tracked, time.Now().Add(5*time.Second))
+}
+
+func endOwnedProcessesUntil(t *testing.T, runtime string, tracked map[int]sys.ProcessStart, deadline time.Time) {
+	t.Helper()
 	for pid, start := range tracked {
-		for processLiveAt(pid, start) {
+		gone := func() bool {
+			_, ended := processStateAt(pid, start)
+			return ended
+		}
+		for !gone() {
 			if time.Now().Before(deadline) {
 				time.Sleep(25 * time.Millisecond)
 				continue
 			}
 			t.Errorf("%s leaked process %d", runtime, pid)
-			if process, err := os.FindProcess(pid); err == nil && processLiveAt(pid, start) {
-				_ = process.Kill()
+			if process, err := os.FindProcess(pid); err != nil {
+				t.Errorf("find leaked process %d: %v", pid, err)
+			} else if processLiveAt(pid, start) {
+				if err := process.Kill(); err != nil {
+					t.Errorf("kill leaked process %d: %v", pid, err)
+				}
 			}
 			killed := time.Now().Add(2 * time.Second)
-			for processLiveAt(pid, start) && time.Now().Before(killed) {
+			for !gone() && time.Now().Before(killed) {
 				time.Sleep(25 * time.Millisecond)
 			}
-			if processLiveAt(pid, start) {
-				t.Errorf("%s process %d survived SIGKILL", runtime, pid)
+			if !gone() {
+				t.Errorf("%s process %d exit unconfirmed after cleanup", runtime, pid)
 			}
 			break
 		}
