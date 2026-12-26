@@ -8,7 +8,7 @@ import {
   validMarkValue,
 } from './blocks.js';
 import { type BlockOp, type BlockType, PAGE_PARENT } from './block-model.js';
-import { insertBlock, MAX_INDENT } from './block-ops.js';
+import { insertBlock, MAX_INDENT, newTopics } from './block-ops.js';
 import type { BlockTree } from './block-tree.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
 import { inlineMarkdown } from './block-markdown.js';
@@ -543,7 +543,8 @@ export function insertPasted(
   /** The topic that the blocks go into, and its last one; none for a topic that is whole again. */
   let topic: { id: string; last: string | null } | undefined;
   let whole = false;
-  const ops = (parent === PAGE_PARENT ? blocks : blocks.map(flat)).flatMap((block): BlockOp[] => {
+  const ops = (parent === PAGE_PARENT ? blocks : blocks.map(flat)).flatMap((given): BlockOp[] => {
+    let block = given;
     if (block.inside && whole) return [];
     whole = false;
     const last = ids.at(-1) ?? after ?? null;
@@ -558,6 +559,7 @@ export function insertPasted(
         ];
       }
       left += block.topic.left;
+      if (!newTopics.allowed) block = flat(block);
     }
     const id = newId();
     const { type, text, marks, props } = block;

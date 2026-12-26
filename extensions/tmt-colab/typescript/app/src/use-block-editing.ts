@@ -41,6 +41,7 @@ import {
   leaveTopic,
   topicBefore,
   madeAgain,
+  newTopics,
   moveBlock,
   newQuestionProps,
   nudgeBlocks,
@@ -95,7 +96,7 @@ import {
   textElement,
 } from './block-caret.js';
 import { copiedBlocks, cutBlocks, lostBlocks, type LostKind, pasteOver } from './block-copy.js';
-import { flat, pasted, plainText, type PastedBlock } from './block-paste.js';
+import { flat, insertPasted, pasted, plainText, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
 import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
@@ -279,7 +280,9 @@ export function blockMenuActions(
               ...(hasEarlier ? (['earlier-text'] as const) : []),
               'delete',
             ]
-          : BLOCK_MENU_ACTIONS;
+          : block?.type === 'topic' && (!newTopics.allowed || isArchived(block))
+            ? BLOCK_MENU_ACTIONS.filter((action) => action !== 'duplicate')
+            : BLOCK_MENU_ACTIONS;
   const actions: readonly BlockMenuAction[] = [
     ...(canComment ? (['comment'] as const) : []),
     ...(canCopy ? (['copy-link'] as const) : []),
@@ -2546,6 +2549,34 @@ export function useBlockEditing(
         : blocks,
     [guest],
   );
+  /** A topic pasted while a text on the page itself is edited stands below that text, or in the place
+   * of an empty paragraph. False where no topic can be: its text goes in as a heading. */
+  const pasteTopics = useCallback(
+    (current: BlockTextSync, text: string, blocks: readonly PastedBlock[]): boolean => {
+      const tree = treeRef.current;
+      if (guest || tree.parentOf(current.id) !== PAGE_PARENT || !mayChange()) return false;
+      const made = insertPasted(tree, current.id, blocks, () => crypto.randomUUID());
+      const empty = !text && tree.get(current.id)!.type === 'paragraph';
+      const ops: BlockOp[] = [
+        ...made.ops,
+        ...(empty ? [{ op: 'delete' as const, id: current.id }] : []),
+      ];
+      const refused = pasteRefused(tree, blocks.length, 0, over?.(ops));
+      if (refused) noticeRef.current(refused);
+      current.typed(text);
+      if (refused) return true;
+      if (!empty) leave();
+      sync.current = undefined;
+      setEditing(undefined);
+      history.current.record(treeRef.current, ops);
+      void out(undefined, ops);
+      setSelection(selectBlock(made.ids.at(-1)!));
+      if (made.left) noticeRef.current(strings.blockDelete.left(made.left));
+      return true;
+    },
+    [guest, leave, mayChange, over, out, pasteRefused],
+  );
+
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
    * own paste. */
   const pasteStructure = useCallback(
@@ -2570,11 +2601,13 @@ export function useBlockEditing(
         return true;
       }
       if (!result) return false;
+      if (result.blocks.some(({ topic }) => topic) && pasteTopics(current, text, result.blocks))
+        return true;
       current.typed(text);
       void pasteInto(current, range, pastable(result.blocks.map(flat)), plain);
       return true;
     },
-    [pasteInto, pastable],
+    [pasteInto, pasteTopics, pastable],
   );
 
   /** The insert menu's choice: the slash paragraph turns into another text type in place, and a

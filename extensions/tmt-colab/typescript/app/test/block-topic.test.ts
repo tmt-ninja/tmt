@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { applyOps } from '../src/block-apply.js';
 import { copiedBlocks, cutBlocks, lostBlocks, pasteOver } from '../src/block-copy.js';
 import { dropTarget } from '../src/block-drop.js';
@@ -15,6 +15,7 @@ import {
   leaveTopic,
   madeAgain,
   moveBlock,
+  newTopics,
   nudgeBlocks,
   pasteBlocks,
   splitBlock,
@@ -25,6 +26,10 @@ import { pasted } from '../src/block-paste.js';
 import { BlockTree } from '../src/block-tree.js';
 
 // #9479: a topic is a block that holds blocks, and the page still reads and edits as one text.
+// What the release after the first one does.
+beforeEach(() => void (newTopics.allowed = true));
+afterEach(() => void (newTopics.allowed = false));
+
 const block = (
   id: string,
   pos: string,
@@ -281,6 +286,20 @@ describe('a topic on the clipboard', () => {
       'n0/n4:two',
     ]);
     expect(new BlockTree(now).get('n0')).toMatchObject({ type: 'topic', props: {} });
+  });
+  it('copied is a heading and its blocks while the serve makes no topic; a cut one is itself', () => {
+    newTopics.allowed = false;
+    const tree = new BlockTree(page());
+    const blocks = clip(tree, allOf(tree, 'T'));
+    const { ops } = pasteOver(tree, ['end'], blocks, newIds());
+    expect(drawn(after(ops)).slice(-3)).toEqual(['root/n2:in1', 'root/n3:in2', 'root/n4:two']);
+    expect(ops.some((op) => 'type' in op && op.type === 'topic')).toBe(false);
+    expect(duplicateBlock(tree, 'T', newIds())).toEqual([]);
+    const without = new BlockTree(after(deleteBlocks(tree, allOf(tree, 'T'))));
+    expect(pasteOver(without, ['end'], blocks, newIds()).ops.map(({ op }) => op)).toEqual([
+      'restore',
+      'move',
+    ]);
   });
   it('is a heading and its blocks in another topic, and for a part of it', () => {
     const tree = new BlockTree(page());

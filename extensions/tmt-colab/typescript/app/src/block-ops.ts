@@ -30,8 +30,12 @@ function afterAt(tree: BlockTree, parent: Parent, index: number, moving?: string
   return siblings[at - 1]?.id ?? null;
 }
 
+/** Whether this release makes topics. The first one only reads them, and its serve refuses a new one,
+ * so a copied topic is a heading and its blocks (#9479). */
+export const newTopics = { allowed: false };
+
 /** Whether a topic was archived: its line stays, and nothing goes into it. */
-export const isArchived = ({ type, props }: BlockRecord) =>
+export const isArchived = ({ type, props }: Pick<BlockRecord, 'props'> & { type: string }) =>
   type === 'topic' && props.archived !== undefined;
 /** Whether `holder` takes a block of this type now. */
 export const takes = (holder: BlockRecord, type: BlockRecord['type']) =>
@@ -158,6 +162,7 @@ function copiedProps({ type, props }: BlockRecord): Record<string, unknown> {
 export function duplicateBlock(tree: BlockTree, id: string, newId: () => string): BlockOp[] {
   const block = tree.get(id);
   if (!block || !tree.visible(id) || !isBlockType(block.type) || isArchived(block)) return [];
+  if (block.type === 'topic' && !newTopics.allowed) return [];
   return copyOf(tree, block, tree.parentOf(id)!, id, newId);
 }
 function copyOf(
