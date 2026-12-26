@@ -1,5 +1,6 @@
 import { binary, encodeBinary } from '@tmt/colab-client';
 import type { BoardLine } from './line.js';
+import { PICTURE_BYTES } from './pictures.js';
 
 /** The board did not take a picture, or does not have it. `message` is the serve's reason. */
 export class BoardFileRefused extends Error {
@@ -50,6 +51,11 @@ export class BoardFiles {
   constructor(readonly board: string) {}
 
   async add(picture: Blob): Promise<string> {
+    if (picture.size > PICTURE_BYTES)
+      throw new BoardFileRefused(
+        'COLAB_CAPACITY',
+        'The picture is larger than 1 MiB. Cut it or make it smaller.',
+      );
     const bytes = new Uint8Array(await picture.arrayBuffer());
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
     const id = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');

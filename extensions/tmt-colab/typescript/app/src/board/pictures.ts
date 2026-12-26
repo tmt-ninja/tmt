@@ -30,7 +30,7 @@ async function opened(file: Blob) {
 }
 
 /** Small enough to be kept. The words in a screen capture have to stay readable, so it gives up
- * quality before it gives up pixels. What is still too large then goes out as it is, and the serve
+ * quality before it gives up pixels. What is still too large then goes on as it is, and the board
  * says why it does not take it. */
 export async function smallPicture(file: Blob): Promise<Blob> {
   if (TAKEN.has(file.type) && file.size <= PICTURE_BYTES) return file;
