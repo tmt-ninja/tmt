@@ -163,6 +163,7 @@ func (s *Server) recordDisplay(ctx context.Context, p *colabstore.CatalogPage, v
 	if now, err := s.owner.Store.PageRevision(ctx, s.owner.Key, p.ID); err != nil || now != p.Revision {
 		return none, false
 	}
+	s.rememberTopics(p.ID, v)
 	meta, _ := v.Content["meta"].(object)
 	title, _ := meta["title"].(string)
 	todos := v.TodoIDs()
