@@ -122,6 +122,7 @@ import { OWN_CLICK, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
+  mayBeTopic,
   coarsePointer,
   focusWaiting,
   inWaiting,
@@ -343,6 +344,8 @@ export interface StructuredPageProps {
   /** The page is shared with this person, who edits it as a guest (#8764): no other pages,
    * and some blocks only move (`guestMay`). */
   guest?: boolean;
+  /** These are the blocks of one topic, opened on its own (#9479). */
+  inTopic?: boolean;
   /** The insert menu open under the focused block. */
   menu?: InsertMenu;
   /** An insert entry was chosen, or the pointer is over one. */
@@ -478,6 +481,7 @@ type BlockPage = Pick<
   | 'drafts'
   | 'guest'
   | 'hasEarlier'
+  | 'inTopic'
   | 'mountMockup'
   | 'readonly'
   | 'recoveryHeld'
@@ -912,6 +916,7 @@ export function StructuredPage(props: StructuredPageProps) {
       drafts: props.drafts,
       focus,
       guest: props.guest,
+      inTopic: props.inTopic,
       hasEarlier: props.hasEarlier,
       mountMockup: props.mountMockup,
       onCommentStep,
@@ -1534,6 +1539,7 @@ const PageBlock = memo(function PageBlock({
           canCopy={!!rest.canCopyBlockLink?.(block.id)}
           hasEarlier={rest.hasEarlier}
           guest={rest.guest ? guestMay(tree, block.id) : undefined}
+          canTopic={mayBeTopic(tree, block.id, rest.inTopic)}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1974,6 +1980,7 @@ function ActionsPopover({
   canCopy,
   hasEarlier,
   guest,
+  canTopic,
   onAction,
   onHoverAction,
   onClose,
@@ -1988,6 +1995,7 @@ function ActionsPopover({
   canCopy: boolean;
   hasEarlier?: boolean;
   guest?: GuestMay;
+  canTopic: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -2130,7 +2138,7 @@ function ActionsPopover({
         {/* An H2's topic mark (#7243) and a heading's section setting (#6619), after the block's own
             actions. */}
         {!list &&
-          blockMenuActions(block)
+          blockMenuActions(block, undefined, false, false, false, undefined, canTopic)
             .filter((id) => id.startsWith('progress-') || id.startsWith('topic-'))
             .map((id) => (
               <BlockMenuItem

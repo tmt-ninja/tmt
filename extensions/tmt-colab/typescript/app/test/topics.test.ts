@@ -27,6 +27,10 @@ describe('topics (#7243)', () => {
     const heading = (props: Record<string, unknown>) => ({ type: 'heading', props });
     expect(blockMenuActions(heading({}))).toContain('topic-on');
     expect(blockMenuActions(heading({ level: 2, topic: true }))).toContain('topic-off');
+    // In a topic: it holds no other one.
+    const inTopic = blockMenuActions(heading({}), undefined, false, false, false, undefined, false);
+    expect(inTopic).not.toContain('topic-on');
+    expect(inTopic).toContain('progress-off');
     expect(blockMenuActions(heading({ level: 2, topic: true }))).not.toContain('topic-on');
     const h3 = blockMenuActions(heading({ level: 3 }));
     expect(h3.filter((action) => action.startsWith('topic-'))).toEqual([]);

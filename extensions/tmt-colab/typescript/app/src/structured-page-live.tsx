@@ -348,6 +348,7 @@ export function LiveStructuredPage({
     binding?.texts,
     !!earlier,
     guest,
+    binding?.inTopic,
   );
   const {
     tree,
@@ -658,6 +659,7 @@ export function LiveStructuredPage({
       onHoverMention={hoverMention}
       readonly={!editable}
       guest={guest}
+      inTopic={binding?.inTopic}
     />
   );
   return (
