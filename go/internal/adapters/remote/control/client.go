@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/line"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
@@ -180,6 +181,14 @@ func (c Client) Status(ctx context.Context, p Projection) (map[string]jsontext.V
 			return nil, socketError("invalid live status descriptor")
 		}
 		size--
+	}
+	if _, told := d["sharing"]; told && p == Ordinary {
+		switch line.State(d.text("sharing")) {
+		case line.Trying, line.Connected, line.Refused:
+			size--
+		default:
+			return nil, socketError("invalid live status descriptor")
+		}
 	}
 	ok := size == 3
 	if p == Machine {
