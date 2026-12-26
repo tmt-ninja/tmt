@@ -253,7 +253,7 @@ with exactly these members. `nonce` is 16 random bytes in base64url.
 
 - Channel 0 is the line itself. Another channel or type, a missing or added member and a binary message end the line with 1008, on either side.
 - 4002 ends a line whose `version` the service does not know. 4001 ends the older line when a newer one has said hello.
-- A line ends at the end of its sign-in or 15 minutes after it was let in, whichever comes first. Nothing that goes over it moves that. The Mac opens a new one a minute earlier.
+- A line ends at the end of its sign-in or 15 minutes after it was let in, whichever comes first. Nothing that goes over it moves that. The Mac opens the next one a minute earlier and keeps the old one until the next has its welcome, so a question always finds a line.
 - The Mac sends a ping frame each 45 seconds. The runtime answers it, and the service's object sleeps on.
 - The service holds a line against its present settings, key and sign-in whenever it uses it, as a deployment does not end the connections of an object that sleeps.
 
