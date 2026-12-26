@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
@@ -392,7 +392,7 @@ func TestATabReadsWhatLeftThePage(t *testing.T) {
 
 	texts := tab.asks(id(typedBlock)).Texts
 	if got := string(wire(t, texts)); len(texts) != 2 || !strings.Contains(got, `"Built."`) || texts[0].Who.Agent || texts[0].Who.Name == "" ||
-		texts[1].Who != (pagestore.Who{Name: "builder", Agent: true}) {
+		texts[1].Who != (colabpage.Who{Name: "builder", Agent: true}) {
 		t.Fatal(got)
 	}
 	removed := tab.asks("").Removed

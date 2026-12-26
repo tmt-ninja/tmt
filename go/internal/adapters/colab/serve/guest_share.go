@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -47,7 +48,7 @@ func (s *Server) applyGuest(ctx context.Context, operation, id, page string, pay
 			return nil, colabstore.ErrInvalid
 		}
 		// Asked twice, it is removed once.
-		if err := s.removeGuest(ctx, page, in.Member); err != nil && !(errors.Is(err, pagestore.ErrDenied) && s.wasGuest(ctx, page, in.Member)) {
+		if err := s.removeGuest(ctx, page, in.Member); err != nil && !(errors.Is(err, colabpage.ErrDenied) && s.wasGuest(ctx, page, in.Member)) {
 			return nil, err
 		}
 	}
@@ -67,7 +68,7 @@ func (s *Server) guestView(ctx context.Context, page string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.owner.Pages.Guests().Guests(ctx)
+	list, err := s.owner.Pages.Local.Guests(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +99,7 @@ func (s *Server) guestView(ctx context.Context, page string) (object, error) {
 }
 
 func (s *Server) wasGuest(ctx context.Context, page, member string) bool {
-	list, err := s.owner.Pages.Guests().Guests(ctx)
+	list, err := s.owner.Pages.Local.Guests(ctx)
 	return err == nil && slices.ContainsFunc(list, func(g pagestore.Guest) bool { return g.Member == member && g.Page == page })
 }
 
@@ -126,7 +127,7 @@ func (s *Server) inviteGuest(ctx context.Context, page, name string) (string, er
 	if !colabmodel.ValidGeneratedID(invite.MemberID) || !strings.HasPrefix(invite.URL, "https://") {
 		return "", errors.New("Remote's invitation could not be read")
 	}
-	err = s.owner.Pages.Guests().InviteGuest(ctx, pagestore.Guest{Member: invite.MemberID, Page: page, Name: name, Invite: invite.InviteID, Expires: invite.ExpiresAtMs, Invited: uint64(time.Now().UnixMilli())})
+	err = s.owner.Pages.Local.InviteGuest(ctx, pagestore.Guest{Member: invite.MemberID, Page: page, Name: name, Invite: invite.InviteID, Expires: invite.ExpiresAtMs, Invited: uint64(time.Now().UnixMilli())})
 	if err != nil {
 		// Without the grant the invitation opens nothing. Leave none behind.
 		s.revokeMember(context.WithoutCancel(ctx), invite.MemberID)
@@ -174,13 +175,13 @@ func (s *Server) revokeMember(ctx context.Context, member string) bool {
 
 // revokeGuests tells Remote of the removals that it has not confirmed.
 func (s *Server) revokeGuests(ctx context.Context) {
-	list, err := s.owner.Pages.Guests().Guests(ctx)
+	list, err := s.owner.Pages.Local.Guests(ctx)
 	if err != nil {
 		return
 	}
 	for _, g := range list {
 		if g.Removed != 0 && g.Revoked == 0 && s.revokeMember(ctx, g.Member) {
-			_ = s.owner.Pages.Guests().GuestRevoked(ctx, g.Member, uint64(time.Now().UnixMilli())) // or the next round does
+			_ = s.owner.Pages.Local.GuestRevoked(ctx, g.Member, uint64(time.Now().UnixMilli())) // or the next round does
 		}
 	}
 }

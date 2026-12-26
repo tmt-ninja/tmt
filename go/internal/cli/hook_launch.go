@@ -226,9 +226,9 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverAgy:
 		// Native AgyLifecycle::prepare_launch (drivers/agy.rs:518-560) and
-		// run.rs prepare_launch_hooks have no host gate: a fresh launch on any
-		// approved host (an external herdr pane too) is prepared the same.
-		if expectation != nil && (binding.Server.Host != "tmux" || expectation.IdentityID != binding.IdentityID ||
+		// run.rs prepare_launch_hooks have no host gate: a fresh launch and an
+		// exact resume are prepared the same on every host.
+		if expectation != nil && (expectation.IdentityID != binding.IdentityID ||
 			expectation.Driver != provider || !drivers.ExactSession(expectation.ProviderSession) ||
 			expectation.PendingAtMs != nil || expectation.AdmissionFence != nil ||
 			expectation.Channel != nil && *expectation.Channel) {

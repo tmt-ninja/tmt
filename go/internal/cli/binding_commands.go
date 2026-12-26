@@ -510,6 +510,8 @@ func (app application) refreshBoundWorkspace(ctx context.Context, root home.Root
 		if client, err := app.tmux(); err == nil {
 			_, _ = workspace.CaptureTmuxEvent(ctx, root, server, client)
 		}
+	default:
+		_, _ = workspace.CaptureDriverEvent(ctx, root, server.Host, server.Socket, process.Runner{})
 	}
 }
 

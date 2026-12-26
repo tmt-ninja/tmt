@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
@@ -240,7 +241,7 @@ var grammar = commandSpec{
 			operands: []operandSpec{optional("name")},
 			options:  []string{"driver", "move", "new", "retry", "show", "forget", "forget-launch", "host", "model", "effort", "channel", "no-channel", "operation", "relayed", acceptMissingOptions}, valueNames: map[string]string{"driver": "DRIVER"}},
 		{name: "restart", summary: "Restart an agent in its own place, keeping its identity, or change its tool, model or effort",
-			operands: []operandSpec{required("name")}, options: []string{"driver", "model", "effort", "new", "when-idle", "cancel", acceptMissingOptions}, valueNames: map[string]string{"driver": "DRIVER"}},
+			operands: []operandSpec{required("name")}, options: []string{"driver", "model", "effort", "new", "host", "when-idle", "cancel", acceptMissingOptions}, valueNames: map[string]string{"driver": "DRIVER"}},
 		{name: "run", summary: "Start a known agent, or bind this pane and run a command", usage: "AGENT [ARGS...] | NAME [COMMAND...]",
 			humanOnly: true, trailing: true, operands: []operandSpec{required("run-argv")},
 			options: []string{"save", "model", "effort", "isolated", "profile", "dry-run", "resume", "host", "session", "channel", "no-channel", acceptMissingOptions}, valueNames: map[string]string{"profile": "name"}},
@@ -363,6 +364,8 @@ func registerPublicGrammar() {
 		commandSpec{name: "__pty-serve", summary: "Internal built-in host member supervisor", hidden: true, trailing: true,
 			options:  []string{"terminal-owner", "member-pid", "member-start", "created-ms", "terminal-directory"},
 			operands: []operandSpec{required("directory"), required("id"), required("cols"), required("rows"), required("program")}},
+		commandSpec{name: runtime.HeadlessCommand, summary: "Internal runner of an agent without a screen", hidden: true, humanOnly: true, trailing: true,
+			operands: []operandSpec{required("provider"), required("pane"), required("start"), required("program")}},
 		commandSpec{name: "__reply-notice-worker", summary: "Internal bounded reply notice worker", hidden: true, humanOnly: true, operands: []operandSpec{required("batch-id"), required("log-id")}},
 		commandSpec{name: "__request-observer", summary: "Internal bounded request timeout observer", hidden: true, humanOnly: true, operands: []operandSpec{required("request-id")}},
 		commandSpec{name: "__completion-script", summary: "Internal shell completion script", hidden: true, humanOnly: true, operands: []operandSpec{required("shell")}},

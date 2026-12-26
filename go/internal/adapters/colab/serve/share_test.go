@@ -790,14 +790,41 @@ func TestAPageIsSharedAgainAfterItStopped(t *testing.T) {
 	}
 }
 
+func (s *runningShare) usage() page.Usage {
+	s.t.Helper()
+	v := must2(s.Server.owner.Read(s.t.Context(), id(sharedPageID)))(s.t)
+	return must2(v.Usage(s.local.ID))(s.t)
+}
+
+// fillTo writes small changes of a visitor past the service, until the page
+// holds n that nothing has combined: as after as many comments, in a moment.
+func (s *runningShare) fillTo(n int, who visitor) {
+	s.t.Helper()
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	defer s.pause(id(sharedPageID))()
+	owner := s.Server.owner
+	w := must2(owner.GuestWriter(s.t.Context(), who.signer))(s.t)
+	snap := must2(owner.Store.Snapshot(s.t.Context(), owner.Key, id(sharedPageID)))(s.t)
+	for _, e := range smallUpdates(s.t, snap, s.Space(), id(sharedPageID), w, n-s.usage().Updates) {
+		must2(owner.Store.Append(s.t.Context(), e, false))(s.t)
+	}
+	if u := s.usage(); u.Updates != n || n > u.UpdateLimit {
+		s.t.Fatal(u)
+	}
+}
+
 func TestAPageTakesCommentsBeyondWhatItHoldsUncombined(t *testing.T) {
 	dir := newShareFolder(t)
 	s := startShare(t, dir)
 	s.sharePlan()
 	agent := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
 	browser := must2(s.addresses().OpenAddress(t.Context(), id(editLink)))(t)
-	const each = 105 // together they pass the 200 changes of a page
+	const each = 12
 	for n := range each {
+		if n == 6 || n == 9 { // twice the next comments pass the 200 changes of a page
+			s.fillTo(198, s.visitorOf(browser, id(3000)))
+		}
 		must(t, agent.Comment(t.Context(), id(1000+n), pageops.Written{Block: id(typedBlock), Text: fmt.Sprint("Agent ", n)}))
 		// Six people, who have a writer each.
 		must(t, s.guestComment(t.Context(), s.visitorOf(browser, id(3000+n%6)), "Visitor", id(2000+n), page.GuestComment{Block: id(typedBlock), Body: fmt.Sprint("Person ", n)}))
@@ -813,6 +840,9 @@ func TestAPageTakesCommentsBeyondWhatItHoldsUncombined(t *testing.T) {
 		}
 	}
 	check(s)
+	if u := s.usage(); u.Updates >= 100 {
+		t.Fatal("nothing was combined", u)
+	}
 	// The first comment is combined by now, and is still its writer's.
 	of := func(threads []page.Thread, body string) int {
 		return slices.IndexFunc(threads, func(t page.Thread) bool { return t.Comments[0].Body == body })

@@ -15,3 +15,9 @@ import (
 func NotifyTermination(ctx context.Context) (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(ctx, os.Interrupt, sys.TerminationSignal)
 }
+
+// NotifyEnd cancels when the program is told to end or its terminal closes,
+// and not on Ctrl-C.
+func NotifyEnd(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, sys.TerminationSignal, sys.HangupSignal)
+}

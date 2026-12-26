@@ -11,15 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
-
-// ForTests turns the page store on and gets everything that goes wrong in it.
-// Only tests set it, and archtest holds that. An owner turns it on in the
-// settings.
-var ForTests func(error)
 
 // ErrDiffers reports a page that the two stores do not hold alike.
 var ErrDiffers = errors.New("the page store holds this page differently")
@@ -29,7 +23,7 @@ var ErrDiffers = errors.New("the page store holds this page differently")
 // space.db, compares, and answers from what it stored.
 type Set struct {
 	mu         sync.Mutex
-	store      *pagestore.Store
+	store      Store
 	space      Space
 	report     func(error)
 	pages      map[string]*Page
@@ -43,9 +37,13 @@ type Set struct {
 	tended     time.Time
 }
 
-// NewSet gets the pages that space.db lists as unwritten.
-func NewSet(store *pagestore.Store, space Space, unwritten []string, report func(error)) *Set {
+// NewSet gets the pages that space.db lists as unwritten. With nil space the
+// page store stands alone and has no write-back.
+func NewSet(store Store, space Space, unwritten []string, report func(error)) *Set {
 	s := &Set{store: store, space: space, report: report, pages: map[string]*Page{}, gates: map[string]*gate{}, used: map[string]time.Time{}, stopped: map[string]bool{}, recovered: map[string]bool{}}
+	if space == nil {
+		return s
+	}
 	for _, id := range unwritten {
 		s.recovered[id] = true
 	}
@@ -87,14 +85,6 @@ func (p *Problem) Unwrap() error { return p.Err }
 func (s *Set) Report(err error) { s.report(err) }
 
 func (s *Set) Close() error { return s.store.Close() }
-
-// Hold keeps the page store as it is now, to copy it.
-func (s *Set) Hold(ctx context.Context) (*colabstore.Moment, pagestore.KeyFile, error) {
-	return s.store.Hold(ctx)
-}
-
-// Guests is the store of the hub's grants.
-func (s *Set) Guests() *pagestore.Store { return s.store }
 
 // EndGuest ends a guest's connections to a page that is open.
 func (s *Set) EndGuest(page, member string) {
@@ -257,7 +247,7 @@ func (s *Set) follow(ctx context.Context, id string, c Content, at time.Time) (o
 	}
 	want.Blocks = colabschema.PurgeBlocks(want.Blocks, now, false)
 	p, err := s.open(ctx, id, at)
-	if errors.Is(err, pagestore.ErrNoPage) {
+	if errors.Is(err, colabpage.ErrNoPage) {
 		if s.admits != nil && !s.admits(id) {
 			return c.Page, nil
 		}
@@ -297,7 +287,7 @@ func PageState(content object) (p colabschema.PageState, err error) {
 
 var errAhead = errors.New("the page store is ahead")
 
-func create(ctx context.Context, store *pagestore.Store, id string, page colabschema.PageState, now uint64) error {
+func create(ctx context.Context, store Store, id string, page colabschema.PageState, now uint64) error {
 	empty := state{sizes: map[string]int{}}
 	result := colabschema.ReplaceContent(empty.PageState, nil, page)
 	_, step, err := empty.step(colabschema.AppliedChange{Revision: 1}, result, nil, nil, maker{}, now)
@@ -334,7 +324,7 @@ func (p *Page) follow(ctx context.Context, want colabschema.PageState, revision 
 		return want, err
 	}
 	if len(step.Parts)+len(step.Trash) > 0 {
-		if err = p.save(ctx, []*pagestore.Step{step}, next); err != nil {
+		if err = p.save(ctx, []*colabpage.Step{step}, next); err != nil {
 			return want, err
 		}
 		p.tell(applied)
@@ -399,19 +389,19 @@ func (s *Set) Unwritten(ctx context.Context, id string, now time.Time) (*colabsc
 // edited is the last edit of space.db whose maker is known.
 type edited struct {
 	from, to string
-	who      pagestore.Who
+	who      colabpage.Who
 }
 
-func (e edited) by(from, to string) pagestore.Who {
+func (e edited) by(from, to string) colabpage.Who {
 	if from == "" || e.from != from || e.to != to {
-		return pagestore.Who{}
+		return colabpage.Who{}
 	}
 	return e.who
 }
 
 // Edited says who took a page in space.db from one content to the next, before
 // the set follows it.
-func (s *Set) Edited(id, from, to string, who pagestore.Who) {
+func (s *Set) Edited(id, from, to string, who colabpage.Who) {
 	s.mu.Lock()
 	p := s.pages[id]
 	s.mu.Unlock()

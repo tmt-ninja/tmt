@@ -84,7 +84,8 @@ func (m *memberProcess) startChild(slave *os.File, path, argv0 string, args []st
 	if err := sys.StartOnPTY(child, slave); err != nil {
 		return err
 	}
-	owned := &memberChild{pid: child.Process.Pid, exited: make(chan struct{}), signals: make(chan memberSignal)}
+	owned := &memberChild{pid: child.Process.Pid, exited: make(chan struct{}), signals: make(chan memberSignal),
+		headless: HeadlessProgram(args)}
 	m.child = owned
 	go owned.watch(m.master, child.Process)
 	return nil

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 )
 
 // A whiteboard that somebody kept as a page stays where it is stored, with a
@@ -30,23 +32,34 @@ func (s *Store) findKept(ctx context.Context) error {
 	return err
 }
 
+// Kept is the mark of a loaded board.
+func (s *Store) Kept(p *colabpage.Page) Mark {
+	if h, ok := p.Handle.(*handle); ok {
+		return h.kept
+	}
+	return Mark{}
+}
+
 // Keep marks a board, in the place of an earlier mark.
-func (s *Store) Keep(ctx context.Context, p *Page, m Mark) error {
+func (s *Store) Keep(ctx context.Context, p *colabpage.Page, m Mark) error {
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
+	var h *handle
 	err = s.alone(ctx, func(tx *sql.Tx) error {
+		if h, err = s.owned(ctx, tx, p); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, keptSchema); err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, "INSERT INTO kept SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM pages WHERE page=?1 AND owner=?3) ON CONFLICT DO UPDATE SET by=excluded.by",
-			p.ID, p.keys.seal(raw, "kept", p.ID), p.owner)
-		return one(result, err, ErrNotOwner)
+		_, err := tx.ExecContext(ctx, "INSERT INTO kept VALUES(?,?) ON CONFLICT DO UPDATE SET by=excluded.by", h.ID, h.keys.seal(raw, "kept", h.ID))
+		return err
 	})
 	if err == nil {
 		s.kept.Store(true)
-		p.Kept = m
+		h.kept = m
 	}
 	return err
 }

@@ -68,6 +68,12 @@ const (
 	// FeatureShellProcess is bit 1: a member supervisor answers ShellProcess
 	// and lets that shell publish its member's next binding (#9080).
 	FeatureShellProcess uint32 = 0x2
+	// FeatureHeadless is bit 2: the running program takes messages from its
+	// runner's socket, and this terminal takes neither keys nor pasted text.
+	FeatureHeadless uint32 = 0x4
+	// FeatureKeepsHeadless is bit 3: this supervisor can keep a headless agent,
+	// for it knows to refuse that input. An older one would let it through.
+	FeatureKeepsHeadless uint32 = 0x8
 	// StopCommandLimit is the longest driver quit command StopKey types.
 	StopCommandLimit = 16
 

@@ -26,3 +26,6 @@ func (o Observer) Arguments(ctx context.Context, expected Incarnation) (argv []s
 	}
 	return argv, folder, true
 }
+
+// Folder is where a process works now. It is advice, never proof.
+func Folder(pid int) (string, bool) { return sys.ProcessCwd(pid) }

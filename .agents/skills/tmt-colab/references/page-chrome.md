@@ -54,6 +54,10 @@ without inline script or style exemptions in the parent CSP. The shell loads the
 admitted app's recovery script only when present. Otherwise the details stay visible.
 Embedding and serving these assets work offline without Node or external fetches.
 
+The page (`OpenPage` in `router.tsx`) owns the state and hands it to three parts: `page-rail.tsx` draws the
+rail, `page-discussion.tsx` the Comments panel with its caption and a new comment's window, and `page-notices.tsx`
+what a page says when its connection ended or it cannot be shown.
+
 `router.tsx` retains one active Source, Comments, Chat, Agents, Files, Export, Manage or
 About overlay. Files owns its preview/removal subview locally in `FilesSurface`:
 these dialogs replace the drawer and return focus to the selected file action.

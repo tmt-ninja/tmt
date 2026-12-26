@@ -1,5 +1,5 @@
 import type { ReplyNotification } from './reply-notifications.js';
-import type { ComposerConnectionPresentation } from './router.js';
+import type { ComposerConnectionPresentation } from './page-notices.js';
 import {
   Fragment,
   useCallback,

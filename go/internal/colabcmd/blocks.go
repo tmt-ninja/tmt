@@ -141,7 +141,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	op := object{"op": verb}
 	switch verb {
 	case "insert":
-	case "table", "move", "delete", "restore", "text", "retype", "reask", "props":
+	case "table", "move", "delete", "restore", "text", "retype", "reask", "props", "topic", "untopic":
 		if len(args) == 0 {
 			return nil, colabstore.ErrInvalid
 		}
@@ -256,6 +256,11 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 				return nil, errInputInvalid
 			}
 			op[key] = json.Number(value)
+		case "through":
+			if verb != "topic" {
+				return nil, errInputInvalid
+			}
+			op[key] = value
 		case "id", "type", "text", "parent", "after", "find", "replace":
 			op[key] = value
 		case "mark", "value", "from", "to":

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -258,10 +259,10 @@ func TestADeletedThreadsBoardGoesAfterSevenDays(t *testing.T) {
 		return len(boards)
 	}
 	const deleted = 1000
-	if n := left(deleted + pagestore.KeptFor - 1); n != 1 {
+	if n := left(deleted + colabpage.KeptFor - 1); n != 1 {
 		t.Fatal("it went before its time")
 	}
-	if n := left(deleted + 2*pagestore.KeptFor); n != 0 {
+	if n := left(deleted + 2*colabpage.KeptFor); n != 0 {
 		t.Fatal("it is still there")
 	}
 }

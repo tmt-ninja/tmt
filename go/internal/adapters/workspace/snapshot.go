@@ -28,6 +28,8 @@ type Snapshot struct {
 }
 
 type SnapshotServer struct {
+	// Host is empty for tmux, else the host whose driver described the server.
+	Host    string
 	Socket  string
 	Process core.ProcessIncarnation
 	ID      *string
@@ -68,6 +70,11 @@ type SnapshotPane struct {
 	Command  *SnapshotCommand  `json:"command"`
 	// StandsFor is the saved pane that a restore opened this one for.
 	StandsFor string `json:"standsFor,omitzero"`
+	// LeftBy is the member who had this pane and opens elsewhere, or was taken
+	// out. It is worked out at a restore and not saved.
+	LeftBy string `json:"-"`
+	// Native is the pane ID of a host other than tmux.
+	Native string `json:"native,omitzero"`
 }
 
 type SnapshotIdentity struct {
@@ -98,10 +105,11 @@ type snapshotProcessWire struct {
 
 func (s SnapshotServer) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
+		Host    string              `json:"host,omitzero"`
 		Socket  string              `json:"socket"`
 		Process snapshotProcessWire `json:"process"`
 		ID      *string             `json:"id"`
-	}{s.Socket, snapshotProcessWire(s.Process), s.ID})
+	}{s.Host, s.Socket, snapshotProcessWire(s.Process), s.ID})
 }
 
 func (c SnapshotCommand) MarshalJSON() ([]byte, error) {
@@ -267,9 +275,13 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	doc := d.object(data)
 	d.check(d.number(doc["version"]) == 1)
 	server := d.object(doc["server"])
+	host := ""
+	if value, found := server["host"]; found {
+		host = d.text(value)
+	}
 	snapshot := Snapshot{
 		CapturedAtMs: d.number(doc["capturedAtMs"]),
-		Server: SnapshotServer{Socket: d.text(server["socket"]), Process: d.process(server["process"]),
+		Server: SnapshotServer{Host: host, Socket: d.text(server["socket"]), Process: d.process(server["process"]),
 			ID: snapshotNullable(server["id"], d.text)},
 		Sessions: snapshotList(&d, doc["sessions"], func(value jsontext.Value) SnapshotSession {
 			obj := d.object(value)
@@ -291,7 +303,11 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 			if value, found := obj["standsFor"]; found {
 				standsFor = d.text(value)
 			}
-			return SnapshotPane{StandsFor: standsFor, ID: d.text(obj["id"]), Window: d.text(obj["window"]), Index: d.number(obj["index"]),
+			native := ""
+			if value, found := obj["native"]; found {
+				native = d.text(value)
+			}
+			return SnapshotPane{StandsFor: standsFor, Native: native, ID: d.text(obj["id"]), Window: d.text(obj["window"]), Index: d.number(obj["index"]),
 				Left: d.number(obj["left"]), Top: d.number(obj["top"]), Width: d.number(obj["width"]), Height: d.number(obj["height"]),
 				Cwd: d.text(obj["cwd"]), Identity: snapshotNullable(obj["identity"], d.identity),
 				Command: snapshotNullable(obj["command"], d.command)}
@@ -308,7 +324,7 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 
 func (s Snapshot) consistent() bool {
 	if s.Server.Socket == "" || len(s.Sessions) == 0 || len(s.Panes) == 0 ||
-		s.Server.ID != nil && !core.IsCanonicalIdentityID(strings.ToLower(*s.Server.ID)) {
+		s.Server.Host == "" && s.Server.ID != nil && !core.IsCanonicalIdentityID(strings.ToLower(*s.Server.ID)) {
 		return false
 	}
 	windows := make(map[string]SnapshotWindow, len(s.Windows))

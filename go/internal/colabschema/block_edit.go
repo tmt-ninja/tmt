@@ -129,19 +129,20 @@ func spreadRun(blocks fieldsMap, ops []any) map[string]string {
 		return nil
 	}
 	places := make(map[string]string, len(run))
-	var spread func(ids []string, from, next string)
-	spread = func(ids []string, from, next string) {
-		if len(ids) == 0 {
-			return
-		}
-		middle := len(ids) / 2
-		pos := between(from, next)
-		places[ids[middle]] = pos
-		spread(ids[:middle], from, pos)
-		spread(ids[middle+1:], pos, next)
-	}
-	spread(run, from, next)
+	spread(places, run, from, next)
 	return places
+}
+
+// spread gives blocks in a row positions between two, each as short as it can be.
+func spread(places map[string]string, ids []string, from, next string) {
+	if len(ids) == 0 {
+		return
+	}
+	middle := len(ids) / 2
+	pos := between(from, next)
+	places[ids[middle]] = pos
+	spread(places, ids[:middle], from, pos)
+	spread(places, ids[middle+1:], pos, next)
 }
 func plain(s string) fieldsMap { return fieldsMap{"s": s, "marks": []any{}} }
 
@@ -368,7 +369,7 @@ func (o openTexts) edit(blocks, op fieldsMap, n int, work *batchWork, receipt *B
 // text of its block. None needs that of another block.
 func readsText(op fieldsMap) bool {
 	switch to := stringOf(op["type"]); op["op"] {
-	case "move", "delete", "restore", "props":
+	case "move", "delete", "restore", "props", "topic", "untopic":
 		return false
 	case "retype":
 		return to == "question" || !RichBlock(to)
@@ -442,7 +443,7 @@ func (w *batchWork) text(block fieldsMap) error {
 
 // op counts one operation that is made by itself.
 func (w *batchWork) op(blocks, op fieldsMap) error {
-	if op["op"] == "insert" || op["op"] == "move" || op["action"] == "add-row" {
+	if slices.Contains([]string{"insert", "move", "topic", "untopic"}, stringOf(op["op"])) || op["action"] == "add-row" {
 		if err := w.add(blockWork * len(blocks)); err != nil {
 			return err
 		}
@@ -572,8 +573,6 @@ func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockRec
 	return blocks, nil
 }
 
-const topicReadOnly = "this version of Colab does not make a topic or set its fields yet"
-
 // applyBlockOp applies one operation of a batch to blocks in place.
 // An inserted block takes its position from places when it is there.
 func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap, work *batchWork, receipt *BlockReceipt) error {
@@ -592,6 +591,16 @@ func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap
 		block["props"] = props
 	}
 	switch op["op"] {
+	case "topic", "untopic":
+		change := makeTopic
+		if op["op"] == "untopic" {
+			change = unmakeTopic
+		}
+		if err := change(blocks, op, id); err != nil {
+			return err
+		}
+		receipt.note(id, op)
+		return nil
 	case "insert", "move":
 		parent := cmp.Or(stringOf(op["parent"]), stringOf(block["parent"]), blockRoot)
 		if has(op, "parent") && op["parent"] != parent || parent == id {
@@ -618,15 +627,15 @@ func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap
 				return err
 			}
 			kind = stringOf(op["type"])
-			if kind == blockTopic {
-				return refuse(topicReadOnly)
-			}
 			props = fieldsMap{}
 			if has(op, "props") {
 				props = maps.Clone(obj(op["props"]))
 				if props == nil || hasAny(props, "code", "round", "rounds") {
 					return ErrInvalid
 				}
+			}
+			if kind == blockTopic && has(props, "archived") {
+				return refuse("a topic is not archived by setting its fields")
 			}
 			block = fieldsMap{"type": kind, "props": props}
 			if blockTypes[kind].hasText {
@@ -685,11 +694,11 @@ func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap
 		if kind == blockRow {
 			return refuse("a table row has no props")
 		}
-		if kind == blockTopic {
-			return refuse(topicReadOnly)
-		}
 		set := obj(op["set"])
 		unset, ok := op["unset"].([]any)
+		if kind == blockTopic && (has(set, "archived") || slices.Contains(unset, any("archived"))) {
+			return refuse("a topic is not archived by setting its fields")
+		}
 		if has(op, "set") && set == nil || has(op, "unset") && !ok || len(set)+len(unset) == 0 || hasAny(set, "round", "rounds", "code") {
 			return ErrInvalid
 		}
@@ -1015,7 +1024,8 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, work *b
 }
 
 // TopicCodes returns live topics by ID. Even inactive headings reserve
-// their assigned code. Legacy topics claim the shortest free prefix in ID order.
+// their assigned code. Topics without one claim the shortest free prefix in ID
+// order, a topic block from six digits on: its code is its address in the space.
 func TopicCodes(blocks map[string]any) map[string]string {
 	used := map[string]bool{}
 	active := map[string]string{}
@@ -1039,8 +1049,11 @@ func TopicCodes(blocks map[string]any) map[string]string {
 	}
 	slices.Sort(missing)
 	for _, id := range missing {
-		digits := topicDigits(id)
-		for n := 4; n <= len(digits); n++ {
+		digits, shortest := topicDigits(id), 4
+		if obj(blocks[id])["type"] == blockTopic {
+			shortest = 6
+		}
+		for n := shortest; n <= len(digits); n++ {
 			code := "T-" + digits[:n]
 			if !used[code] {
 				used[code] = true

@@ -99,10 +99,10 @@ func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name
 }
 
 // forGuests reports whether a guest sees a thread: those on the page's blocks,
-// never Chat.
+// never Chat, the page's or a topic's.
 func (t Thread) forGuests() bool {
-	_, onBlock := t.Anchor.(BlockAnchor)
-	return onBlock && !t.Deleted
+	at, onBlock := t.Anchor.(BlockAnchor)
+	return onBlock && !t.Deleted && t.Id != colabschema.TopicChatID(t.Writer, at.Block)
 }
 
 func (c Conversations) guestOwn(writer, message string) (Thread, *Comment) {

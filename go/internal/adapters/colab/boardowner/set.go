@@ -225,7 +225,7 @@ func (s *Set) Check(ctx context.Context) ([]string, error) {
 		if err = b.load(ctx); err == nil {
 			err = b.checkFiles(ctx)
 		}
-		if err == nil && b.page != nil && b.page.Kept.Unreadable {
+		if err == nil && b.page != nil && b.store.Kept(b.page).Unreadable {
 			err = fmt.Errorf("whiteboard %s: %w", id, ErrMark)
 		}
 		// A kill between the making of a board and its first change leaves an

@@ -2,109 +2,63 @@ package pagestore
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"slices"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
-const (
-	day = 24 * 60 * 60 * 1000
-
-	// KeptFor is how long what left a page can come back, and the longest that
-	// anything in the list of changes stays.
-	KeptFor = colabschema.PurgeAfterMillis
-	// WriterKeptFor is how long a writer's last number is known.
-	WriterKeptFor = 30 * day
-	// TypingVersion is the time of one person's typing in one block that keeps
-	// one earlier version.
-	TypingVersion = 10 * 60 * 1000
-	// VersionBytes is the most that one page's earlier versions take. The
-	// oldest go first. Deleted blocks never go for this.
-	VersionBytes = 8 << 20
-)
-
-// Page is a loaded page. Loading takes it over: an owner from before can no
-// longer save to it.
-type Page struct {
-	ID       string
-	Revision uint64
-	Parts    map[string][]byte
-	Changes  []Change
-	Writers  map[string]Writer
-	Devices  map[string]bool
-	Left     Left
-	Kept     Mark // of a whiteboard
-	owner    uint64
-	keys     *keys
+// A load binds the store and page to the owner number issued by SQLite.
+// The page key distinguishes a deleted and recreated page at the same number.
+type handle struct {
+	store       *Store
+	ID          string
+	owner       uint64
+	keys        *keys
+	fingerprint [32]byte
+	kept        Mark // of a whiteboard
 }
 
-// Left counts what is off the page.
-type Left struct {
-	Blocks, Bytes int  // deleted blocks
-	Held          bool // some of them have no end
+func (p *handle) Hash(change []byte) []byte { return p.keys.hash(change) }
+
+func (s *Store) owned(ctx context.Context, tx *sql.Tx, page *colabpage.Page) (*handle, error) {
+	h, ok := page.Handle.(*handle)
+	if !ok || h.store != s || h.ID != page.ID {
+		return nil, colabpage.ErrNotOwner
+	}
+	var sealed []byte
+	err := tx.QueryRowContext(ctx, "SELECT key FROM pages WHERE page=? AND owner=?", h.ID, h.owner).Scan(&sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, colabpage.ErrNotOwner
+	}
+	if err != nil {
+		return nil, err
+	}
+	key, err := s.keys.open(sealed, "key", h.ID)
+	if err != nil {
+		return nil, err
+	}
+	if sha256.Sum256(key) != h.fingerprint {
+		return nil, colabpage.ErrNotOwner
+	}
+	return h, nil
 }
 
-// Change is one entry of the page's last changes.
-type Change struct {
-	Revision, At uint64
-	Value        []byte
+func (s *Store) read(ctx context.Context, page *colabpage.Page, do func(*sql.Tx, *handle) error) error {
+	return s.alone(ctx, func(tx *sql.Tx) error {
+		h, err := s.owned(ctx, tx, page)
+		if err != nil {
+			return err
+		}
+		return do(tx, h)
+	})
 }
-
-// Writer is one browser tab. The hash of its last change tells a repeat from
-// another change with the same number.
-type Writer struct {
-	Device   string
-	Number   uint64
-	Revision uint64
-	Hash     []byte
-}
-
-// Who made a change. The name is only to show, and may be empty. Guest is what
-// lets a guest bring back what they deleted.
-type Who struct {
-	Name  string `json:"name"`
-	Agent bool   `json:"agent,omitempty"`
-	Guest string `json:"guest,omitempty"` // for a guest of the page, the writer of their comments
-}
-
-// Trashed is a deleted block, and who deleted it.
-type Trashed struct {
-	colabschema.HiddenBlock
-	Value []byte
-	Who   Who
-}
-
-// Version is a block as it was before the change of Revision, which Who made.
-// Typing names the person, so that only one is kept for a while of it.
-type Version struct {
-	ID       string
-	Revision uint64
-	At       uint64
-	Person   string
-	Value    []byte
-	Who      Who
-}
-
-// Step is everything that one change stores. A nil value removes the row.
-type Step struct {
-	Change   Change
-	Writer   string // empty for a change that no tab made
-	Guest    string // the member, if the writer is a guest's
-	From     Writer
-	Parts    map[string][]byte
-	Trash    map[string]*Trashed
-	Versions []Version
-	KeepFrom uint64 // earlier changes are dropped
-}
-
-// Hash names a change for its writer. It takes the page's key, so that nobody
-// can try out texts on a copied file.
-func (p *Page) Hash(change []byte) []byte { return p.keys.hash(change) }
 
 // Create stores a new page at revision 1.
-func (s *Store) Create(ctx context.Context, page string, at uint64, parts map[string][]byte, trash map[string]*Trashed) error {
+func (s *Store) Create(ctx context.Context, page string, at uint64, parts map[string][]byte, trash map[string]*colabpage.Trashed) error {
 	key := newKey()
 	k, err := newKeys(key)
 	if err != nil {
@@ -114,19 +68,20 @@ func (s *Store) Create(ctx context.Context, page string, at uint64, parts map[st
 		if _, err := tx.ExecContext(ctx, "INSERT INTO pages VALUES(?,1,0,?)", page, s.keys.seal(key[:], "key", page)); err != nil {
 			return err
 		}
-		return (&Page{ID: page, keys: k}).rows(ctx, tx, &Step{Change: Change{Revision: 1, At: at}, Parts: parts, Trash: trash})
+		return (&handle{ID: page, keys: k}).rows(ctx, tx, &colabpage.Step{Change: colabpage.Change{Revision: 1, At: at}, Parts: parts, Trash: trash})
 	})
 }
 
 // Load takes a page over and reads what its owner keeps in memory. Of the
 // deleted blocks it reads only how many there are.
-func (s *Store) Load(ctx context.Context, page string) (*Page, error) {
-	p := &Page{ID: page, Devices: map[string]bool{}}
+func (s *Store) Load(ctx context.Context, page string) (*colabpage.Page, error) {
+	h := &handle{ID: page, store: s}
+	p := &colabpage.Page{ID: page, Handle: h, Devices: map[string]bool{}}
 	return p, s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var key []byte
-		err := tx.QueryRowContext(ctx, "UPDATE pages SET owner=owner+1 WHERE page=? RETURNING revision,owner,key", page).Scan(&p.Revision, &p.owner, &key)
+		err := tx.QueryRowContext(ctx, "UPDATE pages SET owner=owner+1 WHERE page=? RETURNING revision,owner,key", page).Scan(&p.Revision, &h.owner, &key)
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNoPage
+			return colabpage.ErrNoPage
 		}
 		if err != nil {
 			return err
@@ -134,16 +89,17 @@ func (s *Store) Load(ctx context.Context, page string) (*Page, error) {
 		if key, err = s.keys.open(key, "key", page); err != nil {
 			return err
 		}
-		if p.keys, err = newKeys([32]byte(key)); err != nil {
+		h.fingerprint = sha256.Sum256(key)
+		if h.keys, err = newKeys([32]byte(key)); err != nil {
 			return err
 		}
-		if p.Kept, err = s.readMark(ctx, tx, p.keys, page); err != nil {
+		if h.kept, err = s.readMark(ctx, tx, h.keys, page); err != nil {
 			return err
 		}
-		if err = p.readParts(ctx, tx); err != nil {
+		if p.Parts, err = h.readParts(ctx, tx); err != nil {
 			return err
 		}
-		if p.Changes, err = p.readChanges(ctx, tx); err != nil {
+		if p.Changes, err = h.readChanges(ctx, tx); err != nil {
 			return err
 		}
 		if p.Writers, err = writers(ctx, tx, page); err != nil {
@@ -162,23 +118,23 @@ func (s *Store) Load(ctx context.Context, page string) (*Page, error) {
 	})
 }
 
-func (p *Page) readParts(ctx context.Context, tx *sql.Tx) error {
-	p.Parts = map[string][]byte{}
-	return each(ctx, tx, func(rows *sql.Rows) error {
+func (p *handle) readParts(ctx context.Context, tx *sql.Tx) (map[string][]byte, error) {
+	parts := map[string][]byte{}
+	return parts, each(ctx, tx, func(rows *sql.Rows) error {
 		var id string
 		var revision int64
 		var value []byte
 		err := rows.Scan(&id, &revision, &value)
 		if err == nil {
-			p.Parts[id], err = p.keys.open(value, "part", p.ID, id, revision)
+			parts[id], err = p.keys.open(value, "part", p.ID, id, revision)
 		}
 		return err
 	}, "SELECT id,revision,value FROM parts WHERE page=?", p.ID)
 }
 
-func (p *Page) readChanges(ctx context.Context, tx *sql.Tx) (changes []Change, err error) {
+func (p *handle) readChanges(ctx context.Context, tx *sql.Tx) (changes []colabpage.Change, err error) {
 	return changes, each(ctx, tx, func(rows *sql.Rows) error {
-		var c Change
+		var c colabpage.Change
 		err := rows.Scan(&c.Revision, &c.At, &c.Value)
 		if err == nil {
 			c.Value, err = p.keys.open(c.Value, "change", p.ID, c.Revision, c.At)
@@ -188,48 +144,56 @@ func (p *Page) readChanges(ctx context.Context, tx *sql.Tx) (changes []Change, e
 	}, "SELECT revision,at,value FROM changes WHERE page=? ORDER BY revision", p.ID)
 }
 
-func writers(ctx context.Context, tx *sql.Tx, page string) (map[string]Writer, error) {
-	known := map[string]Writer{}
+func writers(ctx context.Context, tx *sql.Tx, page string) (map[string]colabpage.Writer, error) {
+	known := map[string]colabpage.Writer{}
 	return known, each(ctx, tx, func(rows *sql.Rows) error {
 		var name string
-		var w Writer
+		var w colabpage.Writer
 		err := rows.Scan(&name, &w.Device, &w.Number, &w.Hash, &w.Revision)
 		known[name] = w
 		return err
 	}, "SELECT writer,device,number,hash,revision FROM writers WHERE page=?", page)
 }
 
-func left(ctx context.Context, tx *sql.Tx, page string) (l Left, err error) {
+func left(ctx context.Context, tx *sql.Tx, page string) (l colabpage.Left, err error) {
 	err = tx.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(size),0),count(*)>count(until) FROM trash INDEXED BY trash_size WHERE page=?", page).Scan(&l.Blocks, &l.Bytes, &l.Held)
 	return l, err
 }
 
 // Reread reads the parts again as they are stored.
-func (s *Store) Reread(ctx context.Context, p *Page) (map[string][]byte, error) {
-	again := &Page{ID: p.ID, keys: p.keys}
-	return again.Parts, s.alone(ctx, func(tx *sql.Tx) error { return again.readParts(ctx, tx) })
+func (s *Store) Reread(ctx context.Context, p *colabpage.Page) (map[string][]byte, error) {
+	var parts map[string][]byte
+	err := s.read(ctx, p, func(tx *sql.Tx, h *handle) (err error) {
+		parts, err = h.readParts(ctx, tx)
+		return err
+	})
+	return parts, err
 }
 
 // Save stores changes of a page, in their order, all or none. In the same
 // transaction it refuses an owner from before and a device that was removed.
-func (s *Store) Save(ctx context.Context, p *Page, steps []*Step) error {
+func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.Step) error {
 	after := p.Left
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		h, err := s.owned(ctx, tx, p)
+		if err != nil {
+			return err
+		}
 		counted := true
 		for _, step := range steps {
-			result, err := tx.ExecContext(ctx, "UPDATE pages SET revision=? WHERE page=? AND revision=? AND owner=?", step.Change.Revision, p.ID, step.Change.Revision-1, p.owner)
-			if err = one(result, err, ErrNotOwner); err != nil {
+			result, err := tx.ExecContext(ctx, "UPDATE pages SET revision=? WHERE page=? AND revision=? AND owner=?", step.Change.Revision, p.ID, step.Change.Revision-1, h.owner)
+			if err = one(result, err, colabpage.ErrNotOwner); err != nil {
 				return err
 			}
 			if step.Writer != "" {
 				result, err = tx.ExecContext(ctx, "UPDATE writers SET number=@number,hash=@hash,revision=@revision,at=@at WHERE page=@page AND writer=@writer AND device=@device AND number=@number-1 AND "+s.may(step.Guest),
 					sql.Named("number", step.From.Number), sql.Named("hash", step.From.Hash), sql.Named("revision", step.Change.Revision), sql.Named("at", step.Change.At),
 					sql.Named("page", p.ID), sql.Named("writer", step.Writer), sql.Named("device", step.From.Device), sql.Named("guest", step.Guest))
-				if err = one(result, err, ErrDenied); err != nil {
+				if err = one(result, err, colabpage.ErrDenied); err != nil {
 					return err
 				}
 			}
-			if err = p.rows(ctx, tx, step); err != nil {
+			if err = h.rows(ctx, tx, step); err != nil {
 				return err
 			}
 			counted = counted && len(step.Trash) == 0
@@ -237,7 +201,6 @@ func (s *Store) Save(ctx context.Context, p *Page, steps []*Step) error {
 		if counted {
 			return nil
 		}
-		var err error
 		after, err = left(ctx, tx, p.ID)
 		return err
 	})
@@ -248,7 +211,7 @@ func (s *Store) Save(ctx context.Context, p *Page, steps []*Step) error {
 }
 
 // rows writes a step's rows.
-func (p *Page) rows(ctx context.Context, tx *sql.Tx, step *Step) error {
+func (p *handle) rows(ctx context.Context, tx *sql.Tx, step *colabpage.Step) error {
 	run := func(query string, args ...any) error {
 		_, err := tx.ExecContext(ctx, query, args...)
 		return err
@@ -283,14 +246,14 @@ func (p *Page) rows(ctx context.Context, tx *sql.Tx, step *Step) error {
 	}
 	for _, v := range step.Versions {
 		err := run(`INSERT INTO versions(page,id,revision,at,person,size,value,who) SELECT ?1,?2,?3,?4,?5,?6,?7,?9 WHERE ?5='' OR NOT EXISTS(SELECT 1 FROM versions WHERE page=?1 AND id=?2 AND person=?5 AND at>?4-?8)`,
-			p.ID, v.ID, revision, at, v.Person, len(v.Value), p.keys.seal(v.Value, "version", p.ID, v.ID, revision, at, v.Person), TypingVersion, p.keys.sealWho(v.Who, "version", p.ID, v.ID, revision))
+			p.ID, v.ID, revision, at, v.Person, len(v.Value), p.keys.seal(v.Value, "version", p.ID, v.ID, revision, at, v.Person), colabpage.TypingVersion, p.keys.sealWho(v.Who, "version", p.ID, v.ID, revision))
 		if err != nil {
 			return err
 		}
 	}
 	if len(step.Versions) > 0 {
 		if err := run(`DELETE FROM versions WHERE page=?1 AND (id,revision) IN (SELECT id,revision FROM
- (SELECT id,revision,sum(size) OVER (ORDER BY at DESC,revision DESC,id) AS held FROM versions WHERE page=?1) WHERE held>?2)`, p.ID, VersionBytes); err != nil {
+ (SELECT id,revision,sum(size) OVER (ORDER BY at DESC,revision DESC,id) AS held FROM versions WHERE page=?1) WHERE held>?2)`, p.ID, colabpage.VersionBytes); err != nil {
 			return err
 		}
 	}
@@ -304,33 +267,36 @@ func (p *Page) rows(ctx context.Context, tx *sql.Tx, step *Step) error {
 }
 
 // InTrash reports whether any of these blocks is deleted, from the index alone.
-func (s *Store) InTrash(ctx context.Context, p *Page, ids []string) (found bool, err error) {
-	for _, id := range ids {
-		if err = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM trash WHERE page=? AND id=?)", p.ID, id).Scan(&found); found || err != nil {
-			return found, err
+func (s *Store) InTrash(ctx context.Context, p *colabpage.Page, ids []string) (found bool, err error) {
+	err = s.read(ctx, p, func(tx *sql.Tx, _ *handle) error {
+		for _, id := range ids {
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM trash WHERE page=? AND id=?)", p.ID, id).Scan(&found); found || err != nil {
+				return err
+			}
 		}
-	}
-	return false, nil
+		return nil
+	})
+	return found, err
 }
 
 // Trash reads a page's deleted blocks. One whose time has passed is gone, also
 // if its row was not removed yet.
-func (s *Store) Trash(ctx context.Context, p *Page, now uint64) (map[string]*Trashed, error) {
-	out := map[string]*Trashed{}
-	return out, s.alone(ctx, func(tx *sql.Tx) error {
+func (s *Store) Trash(ctx context.Context, p *colabpage.Page, now uint64) (map[string]*colabpage.Trashed, error) {
+	out := map[string]*colabpage.Trashed{}
+	return out, s.read(ctx, p, func(tx *sql.Tx, h *handle) error {
 		return each(ctx, tx, func(rows *sql.Rows) error {
 			var id string
-			var t Trashed
+			var t colabpage.Trashed
 			var revision int64
 			var who []byte
 			err := rows.Scan(&id, &t.Root, &t.Until, &revision, &t.Value, &who)
 			if err != nil {
 				return err
 			}
-			if t.Value, err = p.keys.open(t.Value, "trash", p.ID, id, t.Root, int64(t.Until), revision); err != nil {
+			if t.Value, err = h.keys.open(t.Value, "trash", p.ID, id, t.Root, int64(t.Until), revision); err != nil {
 				return err
 			}
-			if t.Who, err = p.keys.openWho(who, "trash", p.ID, id, revision); err == nil && (t.Until == 0 || now <= t.Until) {
+			if t.Who, err = h.keys.openWho(who, "trash", p.ID, id, revision); err == nil && (t.Until == 0 || now <= t.Until) {
 				out[id] = &t
 			}
 			return err
@@ -340,29 +306,29 @@ func (s *Store) Trash(ctx context.Context, p *Page, now uint64) (map[string]*Tra
 
 // Versions reads the earlier versions of a block that can still come back, the
 // newest first.
-func (s *Store) Versions(ctx context.Context, p *Page, id string, now uint64) (list []Version, err error) {
+func (s *Store) Versions(ctx context.Context, p *colabpage.Page, id string, now uint64) (list []colabpage.Version, err error) {
 	return s.versions(ctx, p, now, " AND id=? ORDER BY revision DESC", id)
 }
 
 // AllVersions also checks versions of blocks no longer on the page. The
 // migration reads one page at a time, in stable order for its verification.
-func (s *Store) AllVersions(ctx context.Context, p *Page, now uint64) ([]Version, error) {
+func (s *Store) AllVersions(ctx context.Context, p *colabpage.Page, now uint64) ([]colabpage.Version, error) {
 	return s.versions(ctx, p, now, " ORDER BY id,revision")
 }
 
-func (s *Store) versions(ctx context.Context, p *Page, now uint64, suffix string, args ...any) (list []Version, err error) {
-	return list, s.alone(ctx, func(tx *sql.Tx) error {
+func (s *Store) versions(ctx context.Context, p *colabpage.Page, now uint64, suffix string, args ...any) (list []colabpage.Version, err error) {
+	return list, s.read(ctx, p, func(tx *sql.Tx, h *handle) error {
 		return each(ctx, tx, func(rows *sql.Rows) error {
-			var v Version
+			var v colabpage.Version
 			var who []byte
 			err := rows.Scan(&v.ID, &v.Revision, &v.At, &v.Person, &v.Value, &who)
 			if err != nil {
 				return err
 			}
-			if v.Value, err = p.keys.open(v.Value, "version", p.ID, v.ID, int64(v.Revision), int64(v.At), v.Person); err != nil {
+			if v.Value, err = h.keys.open(v.Value, "version", p.ID, v.ID, int64(v.Revision), int64(v.At), v.Person); err != nil {
 				return err
 			}
-			if v.Who, err = p.keys.openWho(who, "version", p.ID, v.ID, int64(v.Revision)); err == nil && now <= v.At+KeptFor {
+			if v.Who, err = h.keys.openWho(who, "version", p.ID, v.ID, int64(v.Revision)); err == nil && now <= v.At+colabpage.KeptFor {
 				list = append(list, v)
 			}
 			return err
@@ -384,21 +350,31 @@ func (s *Store) may(guest string) string {
 
 // Know notes a new writer of a device that may change the page. guest is the
 // member whose device it is, or empty for one of the owner's.
-func (s *Store) Know(ctx context.Context, p *Page, writer, device, guest string, at uint64) error {
+func (s *Store) Know(ctx context.Context, p *colabpage.Page, writer, device, guest string, at uint64) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		h, err := s.owned(ctx, tx, p)
+		if errors.Is(err, colabpage.ErrNotOwner) {
+			return colabpage.ErrDenied
+		}
+		if err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, "INSERT INTO writers SELECT @page,@writer,@device,0,x'',0,@at WHERE EXISTS(SELECT 1 FROM pages WHERE page=@page AND owner=@owner) AND "+s.may(guest),
-			sql.Named("page", p.ID), sql.Named("writer", writer), sql.Named("device", device), sql.Named("at", int64(at)), sql.Named("owner", p.owner), sql.Named("guest", guest))
-		return one(result, err, ErrDenied)
+			sql.Named("page", p.ID), sql.Named("writer", writer), sql.Named("device", device), sql.Named("at", int64(at)), sql.Named("owner", h.owner), sql.Named("guest", guest))
+		return one(result, err, colabpage.ErrDenied)
 	})
 }
 
 // Admit lets a device change the page, or ends that.
-func (s *Store) Admit(ctx context.Context, p *Page, device string, may bool) error {
+func (s *Store) Admit(ctx context.Context, p *colabpage.Page, device string, may bool) error {
 	query := "INSERT INTO devices VALUES(?,?) ON CONFLICT DO NOTHING"
 	if !may {
 		query = "DELETE FROM devices WHERE page=? AND device=?"
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := s.owned(ctx, tx, p); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, query, p.ID, device)
 		return err
 	})
@@ -410,9 +386,9 @@ func (s *Store) Expire(ctx context.Context, now uint64) error {
 	old := func(age uint64) int64 { return int64(now) - int64(age) }
 	return s.remove(ctx, []removal{
 		{"DELETE FROM trash WHERE until<?", []any{int64(now)}},
-		{"DELETE FROM versions WHERE at<?", []any{old(KeptFor)}},
-		{"DELETE FROM changes WHERE at<?", []any{old(KeptFor)}},
-		{"DELETE FROM writers WHERE at<?", []any{old(WriterKeptFor)}},
+		{"DELETE FROM versions WHERE at<?", []any{old(colabpage.KeptFor)}},
+		{"DELETE FROM changes WHERE at<?", []any{old(colabpage.KeptFor)}},
+		{"DELETE FROM writers WHERE at<?", []any{old(colabpage.WriterKeptFor)}},
 	})
 }
 
@@ -476,8 +452,8 @@ func (s *Store) clean(ctx context.Context) (err error) {
 }
 
 // Recount reads again what is off the page, and its writers, after Expire.
-func (s *Store) Recount(ctx context.Context, p *Page) (known map[string]Writer, err error) {
-	return known, s.alone(ctx, func(tx *sql.Tx) (err error) {
+func (s *Store) Recount(ctx context.Context, p *colabpage.Page) (known map[string]colabpage.Writer, err error) {
+	return known, s.read(ctx, p, func(tx *sql.Tx, _ *handle) (err error) {
 		if p.Left, err = left(ctx, tx, p.ID); err == nil {
 			known, err = writers(ctx, tx, p.ID)
 		}

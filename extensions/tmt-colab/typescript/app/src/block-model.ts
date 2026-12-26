@@ -27,7 +27,7 @@ export const canTake = (
   holder: { type: EntryType; props: Record<string, unknown> },
   child: EntryType,
 ) => canHold(holder.type, child) && !isArchived(holder);
-export const isArchived = (block: { type: EntryType; props: Record<string, unknown> }) =>
+export const isArchived = (block: { type: string; props: Record<string, unknown> }) =>
   block.type === 'topic' && block.props.archived !== undefined;
 /** Types with a text body (`text`, a Y.Text in the page document). */
 export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([
@@ -236,6 +236,19 @@ export type BlockOp =
    * `props` is the complete props of the new type (an undo's); without it the props both types
    * have stay, as the serve holds them when it applies the op, and `level` sets a heading's. Into
    * code, its marks go. */
+  | {
+      /** A heading of level 2 on the page becomes a topic that holds what follows it: up to the next
+       * such heading or topic, or up to `through`; `through` the heading itself holds nothing
+       * (#9479). IDs and order stay. */
+      readonly op: 'topic';
+      readonly id: string;
+      readonly through?: string;
+    }
+  | {
+      /** The topic is a heading again, and what it held follows it. */
+      readonly op: 'untopic';
+      readonly id: string;
+    }
   | {
       readonly op: 'retype';
       readonly id: string;

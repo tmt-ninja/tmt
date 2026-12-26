@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 )
 
@@ -78,7 +79,7 @@ func (s *Set) reserve(ctx context.Context, b *Board, by string) (string, error) 
 	if b.page == nil || len(b.now.items) == 0 {
 		return "", ErrEmpty
 	}
-	m := b.page.Kept
+	m := b.store.Kept(b.page)
 	if m.Unreadable {
 		return "", ErrMark
 	}
@@ -104,7 +105,7 @@ func (b *Board) mark(ctx context.Context, m pagestore.Mark) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.page == nil {
-		return pagestore.ErrNoPage
+		return colabpage.ErrNoPage
 	}
 	return b.store.Keep(ctx, b.page, m)
 }
@@ -120,7 +121,7 @@ func (s *Set) Keeper(ctx context.Context, page, conversation string) (string, er
 	b.mu.Lock()
 	var m pagestore.Mark
 	if b.page != nil {
-		m = b.page.Kept
+		m = b.store.Kept(b.page)
 	}
 	b.mu.Unlock()
 	switch {

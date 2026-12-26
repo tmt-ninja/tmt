@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -101,7 +102,7 @@ func TestAPictureGoesOnceNothingNamesIt(t *testing.T) {
 	if ann.has(unused) || !ann.has(id) {
 		t.Fatal("a deleted thing lost its picture, or an unused one stays")
 	}
-	tend(start + pagestore.KeptFor + 1)
+	tend(start + colabpage.KeptFor + 1)
 	if ann.has(id) {
 		t.Fatal("the picture outlived what it was on")
 	}

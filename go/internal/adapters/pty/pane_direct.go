@@ -84,7 +84,7 @@ func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text st
 		if err := refuse(); err != nil {
 			return ports.DeliveryNotStarted, err
 		}
-		if outcome, err := paneInput(ctx, path, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)}); err != nil {
+		if outcome, err := paneInput(ctx, root, pane.PaneID, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)}); err != nil || outcome == ports.DeliveryDelivered {
 			if outcome == ports.DeliveryUncertain {
 				err = delivery.AtStage(delivery.StagePaste, err)
 			}
@@ -98,7 +98,7 @@ func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text st
 	if err := refuse(); err != nil {
 		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 	}
-	if _, err := paneInput(ctx, path, ptyprotocol.Control{Tag: ptyprotocol.ControlEnter}); err != nil {
+	if _, err := paneInput(ctx, root, pane.PaneID, ptyprotocol.Control{Tag: ptyprotocol.ControlEnter}); err != nil {
 		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 	}
 	return ports.DeliveryDelivered, nil
@@ -106,7 +106,9 @@ func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text st
 
 // paneInput is native host/pty.rs connection then one control: a connection
 // failure is unsent, and a sent control without Applied(true) is uncertain.
-func paneInput(ctx context.Context, path string, control ptyprotocol.Control) (ports.DeliveryOutcome, error) {
+// A headless member gets pasted text as a message, which is then delivered.
+func paneInput(ctx context.Context, root home.Root, pane string, control ptyprotocol.Control) (ports.DeliveryOutcome, error) {
+	path, whole := filepath.Join(root.Dir, "pty", pane+".sock"), ctx
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
 	client, err := dialMember(ctx, path, 0)
@@ -116,6 +118,13 @@ func paneInput(ctx context.Context, path string, control ptyprotocol.Control) (p
 	defer client.Close()
 	if err := client.withDeadline(ctx, client.hello); err != nil {
 		return ports.DeliveryNotStarted, err
+	}
+	if control.Tag == ptyprotocol.ControlPaste {
+		if headless, err := client.headless(ctx); err != nil {
+			return ports.DeliveryNotStarted, err
+		} else if headless {
+			return messageHeadless(whole, root, pane, string(control.Data))
+		}
 	}
 	return ports.DeliveryUncertain, sendMemberInput(ctx, client, control)
 }
