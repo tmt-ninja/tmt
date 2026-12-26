@@ -625,7 +625,7 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		// Its settings are not in the session's own state before its first turn.
 		operation.Model, operation.Effort = cmp.Or(operation.Model, last.Model), cmp.Or(operation.Effort, last.Effort)
 	}
-	if operation.WhenIdle && view.working() {
+	if operation.WhenIdle && view.place() != core.HeadlessHost && view.working() {
 		operation.State = core.OperationWaiting
 	}
 	return operation, nil
@@ -1024,10 +1024,10 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 // A runner that does not answer is no reason to wait longer here; replace asks
 // it once more and stops nothing without its word.
 func (w restartWorker) working(ctx context.Context, view *restartView) bool {
-	if view.working() {
-		return true
+	if view.place() != core.HeadlessHost {
+		return view.working()
 	}
-	if view.binding == nil || view.place() != core.HeadlessHost || !processAlive(ctx, view.binding.Session.Runtime) {
+	if view.binding == nil || !processAlive(ctx, view.binding.Session.Runtime) {
 		return false
 	}
 	working, err := headless.Working(ctx, w.root, view.binding.PaneID)
@@ -1068,6 +1068,10 @@ func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) 
 		if unstarted {
 			began = now.begun(*view.operation)
 			return !began, nil
+		}
+		// A headless runner already granted Rest for this exact incarnation.
+		if now.place() == core.HeadlessHost && view.place() == core.HeadlessHost && now.binding != nil && view.binding != nil && now.binding.ID == view.binding.ID && reflect.DeepEqual(now.binding.Session.Runtime, view.binding.Session.Runtime) {
+			return true, nil
 		}
 		return !now.working(), nil
 	}}

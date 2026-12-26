@@ -102,7 +102,8 @@ func Questions(ctx context.Context, root home.Root, pane string) ([]Question, er
 
 // Asked is what one runner answered to QuestionsOf.
 type Asked struct {
-	Questions []Question
+	Answered, Working bool
+	Questions         []Question
 	// Silent: it listens, but did not answer, so it may have questions.
 	Silent bool
 }
@@ -119,8 +120,12 @@ func QuestionsOf(ctx context.Context, root home.Root, panes []string) []Asked {
 		readers.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			questions, err := Questions(bounded, root, pane)
-			all[at] = Asked{questions, err != nil && !errors.Is(err, ErrNoRunner)}
+			answer, err := ask(bounded, root, pane, request{Do: "questions"})
+			if err == nil && answer.Stream != nil {
+				all[at] = Asked{Answered: true, Working: answer.Stream.Working, Questions: answer.Stream.Questions}
+			} else {
+				all[at].Silent = !errors.Is(err, ErrNoRunner)
+			}
 		})
 	}
 	readers.Wait()
