@@ -64,7 +64,7 @@ var refusals = map[string]string{
 	"COLAB_READ_TOO_LARGE":               "This part of the page is too long to print. Ask for fewer lines with --lines FIRST:LAST, or write the page to a file with --out FILE.",
 	"COLAB_TOPIC_ARCHIVED":               "This page holds an archived topic, so it was not changed. Bring the topic back with tmt colab topic unarchive PAGE TOPIC, and change it on its page.",
 	"COLAB_TOPIC_BUSY":                   "Somebody is writing in this topic, so it stayed as it is. Run the command again in a moment.",
-	"COLAB_TOPIC_DELETED":                "The page that held this topic's content was deleted, or belongs to another page, so nothing was changed. Copy the topic, and archive the copy.",
+	"COLAB_TOPIC_DELETED":                "The page that held what this topic had was deleted, so nothing can be brought back from it. To archive a topic that is open, copy it and archive the copy.",
 	"COLAB_TOPIC_FILES":                  "The topic's files, or the record of its comments, could not be moved, so nothing was changed. This needs tmt remote: start it with tmt remote up, then run the command again.",
 	"COLAB_TOPIC_LOCKED":                 "An agent is at work in this topic, so it stayed as it is. tmt colab show PAGE --json shows who, in locks. Run the command again when that is done.",
 	"COLAB_TOPIC_UNKNOWN":                "The page has no such topic. tmt colab block ls PAGE --topics lists them.",

@@ -68,6 +68,7 @@ var (
 	errTopicUnknown = codedError{http.StatusNotFound, "COLAB_TOPIC_UNKNOWN", colabstore.ErrInvalid}
 	errTopicLocked  = codedError{http.StatusConflict, "COLAB_TOPIC_LOCKED", colabstore.ErrConflict}
 	errTopicMoving  = codedError{http.StatusConflict, "COLAB_TOPIC_BUSY", colabstore.ErrConflict}
+	errTopicDeleted = codedError{http.StatusConflict, "COLAB_TOPIC_DELETED", colabstore.ErrInvalid}
 	errTopicNoRoom  = codedError{http.StatusConflict, "COLAB_CAPACITY", colabstore.ErrCapacity}
 )
 
@@ -238,12 +239,8 @@ func moved(l *leavingTopic) *TopicMoved {
 func (s *Server) topicPage(ctx context.Context, l *leavingTopic, ask TopicAsk) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	gone, err := s.owner.Store.PageDeleted(ctx, s.owner.Key, ask.Topic)
-	if err != nil {
+	if err := s.topicPageKept(ctx, ask.Topic); err != nil {
 		return err
-	}
-	if gone {
-		return codedError{http.StatusConflict, "COLAB_TOPIC_DELETED", colabstore.ErrInvalid}
 	}
 	known, err := s.pageThere(ctx, ask.Topic)
 	if err != nil {
@@ -260,9 +257,17 @@ func (s *Server) topicPage(ctx context.Context, l *leavingTopic, ask TopicAsk) e
 		return err
 	}
 	if !restsFor(v, ask.Page) {
-		return codedError{http.StatusConflict, "COLAB_TOPIC_DELETED", colabstore.ErrInvalid}
+		return errTopicDeleted
 	}
 	return nil
+}
+
+func (s *Server) topicPageKept(ctx context.Context, topic string) error {
+	gone, err := s.owner.Store.PageDeleted(ctx, s.owner.Key, topic)
+	if err == nil && gone {
+		err = errTopicDeleted
+	}
+	return err
 }
 
 // pageThere also finds an archived page.
@@ -494,6 +499,9 @@ func (s *Server) commitPages(ctx context.Context, pubs []*page.Publication) erro
 }
 
 func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved, error) {
+	if err := s.topicPageKept(ctx, ask.Topic); err != nil {
+		return nil, err
+	}
 	there, err := s.pageThere(ctx, ask.Topic)
 	if err != nil {
 		return nil, err

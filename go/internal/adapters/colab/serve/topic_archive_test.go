@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -397,5 +399,45 @@ func TestAnOpenQuestionWaitsWithItsTopic(t *testing.T) {
 	f.topic(t, "unarchive", false, 200)
 	if after := open(); before != 1 || during != 0 || after != 1 {
 		t.Fatal(before, during, after)
+	}
+}
+
+// Both pages are written, or none: a refusal of the second leaves the first.
+func TestPagesAreCommittedTogetherOrNotAtAll(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	must(t, f.owner.Create(t.Context(), id(2), f.local, object{"html": "", "meta": object{"title": "Second", "pageType": "blocks"}, "blocks": object{}}))
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	title := func(of, to string) *page.Publication {
+		v, err := f.owner.ReadToWrite(t.Context(), of)
+		must(t, err)
+		meta := maps.Clone(v.Content["meta"].(object))
+		meta["title"] = to
+		p, err := f.wholeText(t.Context(), v, object{"html": "", "meta": meta, "blocks": v.Content["blocks"]})
+		must(t, err)
+		return p
+	}
+	first, late := title(id(1), "Moved"), title(id(2), "Too late")
+	must(t, f.commitPages(t.Context(), []*page.Publication{title(id(2), "Earlier")}))
+	if err := f.commitPages(t.Context(), []*page.Publication{first, late}); !errors.Is(err, errTopicMoving) && !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal(err)
+	}
+	if one, two := f.contentOf(t, id(1))["meta"].(object)["title"], f.contentOf(t, id(2))["meta"].(object)["title"]; one != "Typed" || two != "Earlier" {
+		t.Fatal(one, two)
+	}
+	must(t, f.commitPages(t.Context(), []*page.Publication{title(id(1), "Moved"), title(id(2), "With it")}))
+	if one, two := f.contentOf(t, id(1))["meta"].(object)["title"], f.contentOf(t, id(2))["meta"].(object)["title"]; one != "Moved" || two != "With it" {
+		t.Fatal(one, two)
+	}
+}
+
+func TestATopicWhosePageIsDeletedSaysSo(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
+	if _, raw := f.topic(t, "unarchive", false, 409); !strings.Contains(raw, `"COLAB_TOPIC_DELETED"`) {
+		t.Fatal(raw)
 	}
 }
