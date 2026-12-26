@@ -187,6 +187,8 @@ jobs:
     permissions:
       # Drafts are only visible to a token that can push, and a hold marker is uploaded to the draft.
       contents: write
+      # The main gate reads the full run of the release commit.
+      actions: read
       pull-requests: read
       checks: read
     outputs:
@@ -232,7 +234,7 @@ jobs:
           workspaces: rust
           shared-key: native-rust
           save-if: false
-      - name: Evaluate the commit, immutability, monotonic and migration gates
+      - name: Evaluate the commit, main, immutability, monotonic and migration gates
         id: gates
         env:
           GH_TOKEN: ${{ github.token }}

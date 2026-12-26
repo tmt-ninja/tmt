@@ -24,23 +24,24 @@ scoped distribution decision. Historical v4 publishing follows that branch's rul
 
 ## Cut allocation
 
-`release.yml` runs on main pushes, the hourly backup schedule (minute 17 UTC) and
-manual dispatch. Under the serialized `release-cut` group, a push proceeds only
-when no admitted live cut started within the preceding 55 minutes. The gate reads
+`release.yml` runs when a full main run ends green, on the hourly backup schedule (minute 17 UTC)
+and on manual dispatch. A push starts no cut, because its commit is not verified yet; nor does a CI
+run of another event, branch, repository or result. Under the serialized `release-cut` group, a cut
+after a main run proceeds only when no admitted live cut started within the preceding 55 minutes. The gate reads
 `release.yml` runs created within the preceding three hours through bounded,
 paginated REST requests, so accumulated older history does not grow request cost.
-Within that window, schedule and live owner dispatch runs count, as do pushes with the successful
+Within that window, schedule and live owner dispatch runs count, as do main-run cuts with the successful
 `Admit live release cut` step and deferred cuts at their actual admission time.
-Dry dispatches and cadence-skipped pushes do not count. A cancelled push
+Dry dispatches and cadence-skipped runs do not count. A cancelled run
 with a complete zero-job attempt never reached admission and does not count;
 other missing or ambiguous job evidence still fails closed. Dispatch run names
 record dry/live mode because the runs API does not expose dispatch inputs. A
 recent legacy dispatch without mode evidence blocks admission until it ages out.
 The current run and pending runs that have not started are excluded. API errors,
-missing evidence or incomplete pagination fail the push closed with a clear
+missing evidence or incomplete pagination fail the run closed with a clear
 message; no draft or native dispatch follows. A recent live cut instead exits
 successfully as `cadence`, reports the skip in the summary and skips cut work.
-Only a successful cadence skip on main enqueues a deferred run. Its push summary
+Only a successful cadence skip on main enqueues a deferred run. Its summary
 links the run and the `release-cut-deferred-main` key. A second skip joins the
 existing pending run with its original timer. The protected `release-deferred`
 environment waits 55 minutes outside the cut lock, without holding a runner.
@@ -50,9 +51,12 @@ successful skip attempt, and independently checks 55 elapsed minutes.
 A newer live admission supersedes it. Otherwise it verifies the checkout remains
 on main's history and uses the usual allocation path, including the no-change exit. Missing protection or
 incomplete history fails closed.
-Schedule and owner dispatch keep their existing behavior and bypass push cadence.
+Schedule and owner dispatch keep their existing behavior and bypass the cadence.
 
-An admitted run captures main HEAD, complete draft/tag allocation metadata,
+An admitted run reads main HEAD and cuts the newest commit up to it that has its own green
+[full main run](ci-selection.md#trusted-main-verification), also when HEAD is red, waiting or
+unverified (#9238). Without one in reach the run ends without a change and says why; a product whose
+newest cut is a later commit is `not-newer`. The run captures complete draft/tag allocation metadata,
 the component map and Go dependencies at that cut. Inspect
 its summary and `release-cut-plan` artifact for proposed tag, notes, linked SHAs,
 cut and skip reason. Missing draft visibility, pagination or history is a
@@ -216,19 +220,14 @@ The live coordinator shares 180 requests / 360 seconds, reserving the last three
 reads / 30 seconds for dispatch reconciliation (normal work stops at 177 calls /
 330 seconds). MEASURED in #4098: 67 seconds to the first draft, then 29/28/28/27
 seconds between drafts; total step wall 181 seconds. MODELED six-row provision:
-67 + 3×5.6 for the earlier-run lookup, browser dispatch and readback + 6×28 = 251.8 seconds, plus
-78.2 seconds margin and 30 seconds read-back reserve.
+67 + 5×5.6 for the verified-main reads, earlier-run lookup, browser dispatch and readback + 6×28 = 263 seconds, plus 67 seconds margin and 30 seconds read-back reserve.
 These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and
 dispatch are never retried inside the cut. An empty or invalid answer to the draft
 POST means unknown: the cut reads that exact tag once through the shared reader and continues with
 the draft only when its tag, target and body match; with no draft, or a failed read, the row is
-`failed` and the next cut decides. A push rechecks main immediately
-before Colab dispatch. If main moved, it skips the POST and exits as
-`superseded` without drafts only when the new head is still main, descends
-from the cut and has a newer pending or successful main push of `release.yml`.
-Otherwise it fails closed. After POST, up to eight GETs of the returned run ID
+`failed` and the next cut decides. After the Colab dispatch POST, up to eight GETs of the returned run ID
 within 15 seconds allow the title and other identity fields to settle. The
 [Colab gate](#publication-gates-and-recovery) binds the captured cut even if
 main advances during dispatch. A native dispatch transport timeout, HTTP
@@ -346,8 +345,9 @@ Once a draft's bundle is attached, the run evaluates the publication gates in or
 label such as `beta` or `rc` is held, and releasing that hold is refused: the owner publishes it
 by hand), `commit` (the release's commit is on `main` and the pull request that produced it passed
 `Code quality`, `Unit tests`, `Docker E2E` and `Native package matrix`, with
-scope-unselected `Unit tests` skips admitted only by the
-[CI aggregate proof](ci-selection.md)), `immutability` (the
+scope-unselected `Unit tests` skips admitted only by the [CI aggregate proof](ci-selection.md)), `main` (the release commit's own
+[full main run](ci-selection.md#trusted-main-verification) finished green; a rehearsal only reports it),
+`immutability` (the
 repository's newest published release is immutable, which shows that the setting was on; the
 workflow token cannot read the setting itself), `monotonic` (an alpha has a unique unpublished tag and version; stable
 publication remains newer than every published release of its product), `migration` (no commit of the release carries `!` or a

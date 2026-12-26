@@ -35,7 +35,9 @@ export const WATCH_LIMITS = Object.freeze({
   maxSignatures: 2000,
   maxNoticeBytes: 24_000,
 });
-const events = ['push', 'merge_group', 'workflow_dispatch', 'schedule'];
+const events = ['push', 'merge_group', 'workflow_dispatch', 'schedule', 'workflow_run'];
+/** Of the runs that another run starts, only a release cut is the team's own work. */
+const CUT_WORKFLOW = 'release.yml';
 const clean = (value, limit = 240) =>
   String(value)
     .replace(/\p{Cc}/gu, ' ')
@@ -107,6 +109,7 @@ export function watchedRun(run) {
   const ref = run.head_branch ?? '';
   return (
     events.includes(run.event) &&
+    (run.event !== 'workflow_run' || run.path === `.github/workflows/${CUT_WORKFLOW}`) &&
     (!BRANCH_EVENTS.includes(run.event) || ref === 'main' || productOfTag(ref) !== undefined)
   );
 }
@@ -448,7 +451,8 @@ export function collectWatchCycle({
           page: String(page),
           ...(event === 'push' ? { branch: 'main' } : {}),
         });
-        const data = readPage(state, api, `repos/${repo}/actions/runs?${query}`, repo);
+        const scope = event === 'workflow_run' ? `workflows/${CUT_WORKFLOW}/` : '';
+        const data = readPage(state, api, `repos/${repo}/actions/${scope}runs?${query}`, repo);
         total ??= data.total;
         assert(
           total === data.total && total < 1000,
@@ -611,7 +615,7 @@ export function createWatchApi({ execute = command, clock = Date.now, progress =
       );
       assert(
         endpoint === 'rate_limit' ||
-          /^repos\/[\w.-]+\/[\w.-]+\/actions\/runs(?:\?[^#]*|\/[1-9][0-9]*(?:\/attempts\/[1-9][0-9]*\/jobs\?[^#]*)?)?$/.test(
+          /^repos\/[\w.-]+\/[\w.-]+\/actions\/(?:workflows\/release\.yml\/)?runs(?:\?[^#]*|\/[1-9][0-9]*(?:\/attempts\/[1-9][0-9]*\/jobs\?[^#]*)?)?$/.test(
             endpoint
           ) ||
           endpoint.startsWith('search/issues?'),

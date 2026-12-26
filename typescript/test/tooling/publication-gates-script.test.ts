@@ -20,6 +20,7 @@ import { componentMap } from '../../scripts/ci-scope.mjs';
 import { publishDraft } from '../../scripts/release-publish.mjs';
 import { planReleaseBuilds } from '../../scripts/plan-release-builds.mjs';
 import type { DraftRelease } from '../../scripts/release-draft-assets.mjs';
+import { MAIN_FULL_JOB } from '../../scripts/main-verification.mjs';
 import { COLAB_CUT_JOBS, REQUIRED_CONTEXTS } from '../../scripts/publication-gates.mjs';
 
 import { writeReleaseWorkspace } from '../support/release-workspace-fixture.js';
@@ -138,6 +139,11 @@ if (method === 'POST') {
   const ancestor = read.stdout.trim();
   out({ status: base === head ? 'identical' : ancestor === base ? 'ahead' : ancestor === head ? 'behind' : 'diverged',
     base_commit: { sha: base }, merge_base_commit: { sha: ancestor } });
+} else if (args[1].includes('/actions/runs/8000/')) {
+  out({ total_count: state.mainJobs.length, jobs: state.mainJobs });
+} else if (joined.includes('/actions/workflows/ci.yml/runs?')) {
+  // Answer every stored row: the gate, not the query, decides which run counts.
+  out({ workflow_runs: state.mainRuns });
 } else if (/\\/actions\\/runs\\/\\d+\\/attempts\\/\\d+\\/jobs\\?/.test(args[1])) {
   out({ total_count: state.colabJobs.length, jobs: state.colabJobs });
 } else if (joined.includes('/actions/workflows/colab-browser.yml/runs?')) {
@@ -186,6 +192,9 @@ interface Scenario {
   published?: boolean;
   draftTag?: string;
   colab?: { status?: string; conclusion?: string | null; attempt?: number }[];
+  /** Changes to the candidate's green full main run; null means that there is no run. */
+  main?: Record<string, unknown> | null;
+  mainJob?: string;
   /** The one cut job that did not succeed in those runs. */
   colabSkippedJob?: string;
 }
@@ -359,6 +368,24 @@ function scenario(options: Scenario = {}) {
       name,
       conclusion: name === options.colabSkippedJob ? 'skipped' : 'success',
     })),
+    mainJobs: [{ name: MAIN_FULL_JOB, conclusion: options.mainJob ?? 'success' }],
+    mainRuns:
+      options.main === null
+        ? []
+        : [
+            {
+              id: 8000,
+              head_sha: candidate,
+              head_branch: 'main',
+              event: 'push',
+              path: '.github/workflows/ci.yml',
+              status: 'completed',
+              conclusion: 'success',
+              run_attempt: 1,
+              html_url: 'https://github.test/wkh237/tmt/actions/runs/8000',
+              ...options.main,
+            },
+          ],
     // The candidate's release-dispatched Colab browser runs, oldest first.
     colabRuns: (options.colab ?? [{}]).map((run, index) => ({
       id: 9000 + index,
@@ -562,7 +589,7 @@ describe('publication-gates.mjs early', () => {
     const result = run(early);
     expect(result.status, result.stderr).toBe(0);
     expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
-    for (const gate of ['channel', 'commit', 'immutability', 'monotonic', 'migration']) {
+    for (const gate of ['channel', 'commit', 'main', 'immutability', 'monotonic', 'migration']) {
       expect(result.summary).toContain(`- passed \`${gate}\``);
     }
     expect(result.summary).toContain(
@@ -570,6 +597,27 @@ describe('publication-gates.mjs early', () => {
     );
     expect(uploaded('publication-held.json')).toBeNull();
     expect(calls().filter(isWrite)).toEqual([]);
+  });
+
+  it.each([
+    ['missing', { main: null }, 'main has no full run of'],
+    ['red', { main: { conclusion: 'failure' } }, 'concluded failure'],
+    ['cancelled', { main: { conclusion: 'cancelled' } }, 'concluded cancelled'],
+    ['running', { main: { status: 'in_progress', conclusion: null } }, 'is in_progress'],
+    ['another commit', { main: { head_sha: 'c'.repeat(40) } }, 'main has no full run of'],
+    ['another workflow', { main: { path: '.github/workflows/go.yml' } }, 'main has no full run of'],
+    ['pull request', { main: { event: 'pull_request' } }, 'main has no full run of'],
+    ['merge group', { main: { event: 'merge_group' } }, 'main has no full run of'],
+    ['another branch', { main: { head_branch: 'topic' } }, 'main has no full run of'],
+    ['incomplete', { mainJob: 'skipped' }, 'concluded skipped'],
+  ])('holds a draft whose commit has no green full main run: %s', (_name, options, reason) => {
+    const { run, uploaded, candidate } = scenario({ hold: null, ...options });
+    const result = run(early);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output).toBe('held=main\nskip=\n');
+    const hold = uploaded('publication-held.json');
+    expect(hold).toMatchObject({ tag: 'v5.0.0-alpha.9', sha: candidate, gate: 'main' });
+    expect(hold.reason).toContain(reason);
   });
 
   it('passes a scope-skipped required check using the same-suite native aggregate from REST', () => {

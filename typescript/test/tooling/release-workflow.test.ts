@@ -460,7 +460,9 @@ describe('independent release-tag concurrency guard', () => {
       const groups = [...workflow.matchAll(/^\s*group:\s*(.+)$/gm)].map((match) => match[1]);
       if (file === 'release.yml') {
         expect(groups).toEqual([
-          "${{ github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && 'release-cut-deferred-main' || 'release-cut' }}",
+          expect.stringMatching(
+            /^\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.deferred_origin != '' && 'release-cut-deferred-main' \|\| .+ \|\| 'release-cut' \}\}$/
+          ),
           "${{ needs.deferred-wait.result == 'success' && 'release-cut' || format('release-cut-job-{0}', github.run_id) }}",
         ]);
       } else if (file === 'release-index-bootstrap.yml') {
@@ -1208,8 +1210,12 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
 
 describe('live main release cuts (release.yml)', () => {
   const release = read('.github/workflows/release.yml');
-  it('cuts on main push with cadence, hourly backup and unchanged manual dry run', () => {
-    expect(release).toMatch(/^  push:\n    branches: \[main\]$/m);
+  it('cuts after a green main run with cadence, hourly backup and unchanged manual dry run', () => {
+    expect(release).toMatch(
+      /^  workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]\n    branches: \[main\]$/m
+    );
+    expect(read('.github/workflows/ci.yml')).toMatch(/^name: CI$/m);
+    expect(release).not.toMatch(/^  push:/m);
     expect(release).toContain('Release cut (dry dispatch)');
     expect(release).toContain('Release cut (live dispatch)');
     expect(release.split(/^jobs:/m)[0]).toContain('workflow_dispatch:');
@@ -1218,6 +1224,56 @@ describe('live main release cuts (release.yml)', () => {
     expect(release).toMatch(/dry_run:\n(?: {8}[^\n]*\n)*? {8}default: true/);
     expect(release).toContain("|| 'release-cut' }}");
     expect(release).toContain('cancel-in-progress: false');
+  });
+  it('starts a cut only for a green push run of main and keeps every other CI run out of the queue', () => {
+    const evaluate = (expression: string, run: Record<string, unknown>) =>
+      new Function(
+        'github',
+        'inputs',
+        'needs',
+        'cancelled',
+        'format',
+        `return (${expression.replace(/^\$\{\{\s*|\s*\}\}$/g, '').replaceAll('deferred-wait', 'wait')})`
+      )(
+        {
+          event_name: 'workflow_run',
+          ref: 'refs/heads/main',
+          repository: 'tmt-ninja/tmt',
+          run_id: 9,
+          event: { workflow_run: run },
+        },
+        {},
+        { wait: { result: 'skipped' } },
+        () => false,
+        (text: string, value: number) => text.replace('{0}', String(value))
+      );
+    const condition = job(release, 'cut')
+      .split('if: >-\n')[1]
+      .split(/\n {4}\S/)[0];
+    const group = /^ {2}group: (.+)$/m.exec(release)![1];
+    const run = {
+      conclusion: 'success',
+      event: 'push',
+      head_branch: 'main',
+      path: '.github/workflows/ci.yml',
+      head_repository: { full_name: 'tmt-ninja/tmt' },
+    };
+    expect(evaluate(condition, run)).toBe(true);
+    expect(evaluate(group, run)).toBe('release-cut');
+    for (const changed of [
+      { conclusion: 'failure' },
+      { conclusion: 'cancelled' },
+      { event: 'merge_group' },
+      { event: 'pull_request' },
+      { event: 'schedule' },
+      { event: 'workflow_dispatch' },
+      { head_branch: 'feature' },
+      { path: '.github/workflows/colab-browser.yml' },
+      { head_repository: { full_name: 'someone/tmt' } },
+    ]) {
+      expect(evaluate(condition, { ...run, ...changed }), JSON.stringify(changed)).toBe(false);
+      expect(evaluate(group, { ...run, ...changed })).toBe('release-cut-none-9');
+    }
   });
   it('records admission after the gate and skips all cut work on cadence', () => {
     const cut = job(release, 'cut');
@@ -1233,7 +1289,7 @@ describe('live main release cuts (release.yml)', () => {
       "if: always() && (steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true')"
     );
   });
-  it('requests a protected deferred run only from a cadence-skipped push', () => {
+  it('requests a protected deferred run only from a cadence-skipped main run', () => {
     const wait = job(release, 'deferred-wait');
     const cut = job(release, 'cut');
     expect(wait).toContain(
@@ -1251,7 +1307,7 @@ describe('live main release cuts (release.yml)', () => {
       "inputs.deferred_origin != '' && needs.deferred-wait.result == 'success'"
     );
     expect(cut).toContain(
-      "name: Request deferred release cut\n        if: github.event_name == 'push' && steps.mode.outputs.reason == 'cadence'"
+      "name: Request deferred release cut\n        if: github.event_name == 'workflow_run' && steps.mode.outputs.reason == 'cadence'"
     );
     expect(cut).toContain('node typescript/scripts/release-mode.mjs enqueue');
   });
@@ -1826,6 +1882,7 @@ describe('publication gates (native-release-bundle.yml)', () => {
     );
     expect(gates).toMatch(/^ {6}pull-requests: read$/m);
     expect(gates).toMatch(/^ {6}checks: read$/m);
+    expect(gates).toMatch(/^ {6}actions: read$/m);
     expect(finish).not.toMatch(/pull-requests|checks:/);
     expect(gates).toContain('pnpm install --frozen-lockfile --ignore-scripts');
     expect(gates).not.toMatch(/cargo build|cargo test/);

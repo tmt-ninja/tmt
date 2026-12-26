@@ -218,6 +218,10 @@ describe('finished-run coverage and ETag observations', () => {
     expect(result.examined.map((x) => x.run)).toEqual([4, 7, 8, 40072107154]);
     expect(watchedRun(dispatch(9, 'v5.0.0-alpha.9'))).toBe(true);
     expect(watchedRun(run({ event: 'schedule', head_branch: 'main' }))).toBe(true);
+    // Of the runs that another run starts, only a release cut is watched.
+    const started = { event: 'workflow_run', head_branch: 'main' };
+    expect(watchedRun(run({ ...started, path: '.github/workflows/release.yml' }))).toBe(true);
+    expect(watchedRun(run({ ...started, path: '.github/workflows/colab-batch.yml' }))).toBe(false);
   });
   it('checks an old tracked rerun when it leaves active page one, once per attempt', () => {
     const state = newWatchState(now);
@@ -1039,7 +1043,7 @@ else if (endpoint.startsWith('search/issues?')) {
  if (!url.searchParams.get('q').includes('is:open')) process.exit(78);
  body = {incomplete_results:false,total_count:0,items:[]};
 } else if (endpoint.includes('/jobs?')) body = {total_count:4,jobs:${JSON.stringify(failures)}};
-else if (endpoint.startsWith('repos/pj-tmt/tmt/actions/runs?')) {
+else if (/^repos\/pj-tmt\/tmt\/actions\/(?:workflows\/release\.yml\/)?runs\?/.test(endpoint)) {
  const rows = url.searchParams.get('event') === 'merge_group' ? [${JSON.stringify(sample)}] : [];
  body = {total_count:rows.length,workflow_runs:rows};
 } else process.exit(79);
