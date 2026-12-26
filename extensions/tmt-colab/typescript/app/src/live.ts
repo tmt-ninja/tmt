@@ -1698,11 +1698,13 @@ export class Live implements PageBinding {
     }
     settled(result);
     // A serve that names what the batch applied through (#6735) ends the wait when this tab holds
-    // it; one that does not (an older serve, or a status reply) is waited out by revision.
-    if (result.appliedThrough) await this.#holds(result.appliedThrough, operationId);
-    else await this.#showsRevision(result.revision);
-    // The objects show the commit once it is admitted; its content may still be folding.
-    await c.applied();
+    // it; one that does not (an older serve, or a status reply) is waited out by revision. The
+    // objects hold the commit before the page shows it: a line that is cut in between leaves that
+    // to the next connection, and until then the page has the batch only from its sender.
+    do {
+      if (result.appliedThrough) await this.#holds(result.appliedThrough, operationId);
+      else await this.#showsRevision(result.revision);
+    } while (!(await this.#published()));
     if (this.canWork()) this.#retryTodoNumbers();
     // A status reply carries no receipt: the page's text then shows what landed.
     return { droppedHunks: result.receipt?.droppedHunks ?? [], seq: this.texts.order };
@@ -1955,11 +1957,15 @@ export class Live implements PageBinding {
       if (c === this.#connection && c.active) return c;
     }
   }
+  /** Whether the page ended. One that waits to come back has not. */
+  get #over() {
+    return this.#closed || (this.#error && !(this.#error instanceof RecoveryRequiredError));
+  }
   /** The next connection of the page, however long it takes; none when the page is closed, or stopped
    * for a reason that it cannot mend itself. After a cut it opens again (`reconnect`), and its error
    * is gone then. */
   async #opensAgain(lost?: Connection): Promise<Connection | undefined> {
-    while (!this.#closed && (!this.#error || this.#error instanceof RecoveryRequiredError)) {
+    while (!this.#over) {
       // Not `#current`: one that is given up for another opening never ends.
       const next = this.#connection;
       if (next && next !== lost && next.active && !this.#opening?.pending) return next;
@@ -2018,7 +2024,7 @@ export class Live implements PageBinding {
    * line says so and the queue moves on. */
   async #holds(through: AppliedThrough, operationId: string) {
     for (;;) {
-      if (this.#closed || this.#error) return;
+      if (this.#over) return;
       const c = this.#connection;
       if (c && c.objects.head(through.streamId).seq >= through.seq) return;
       if (!c?.objects.noticeCovers(through.streamId, through.seq)) {
@@ -2027,7 +2033,7 @@ export class Live implements PageBinding {
       }
       // One catch-up, never a loop: the caught-up connection holds the commit or it is reported.
       const next = await this.#settled().catch(() => undefined);
-      if (this.#closed || this.#error) return;
+      if (this.#over) return;
       // Cut again: what the page took is not in doubt for that.
       if (!next) continue;
       if (next.objects.head(through.streamId).seq < through.seq)
@@ -2035,12 +2041,17 @@ export class Live implements PageBinding {
       return;
     }
   }
+  /** Whether the page has what its connection holds. If not, it may be worth asking again. */
+  async #published(): Promise<boolean> {
+    if (this.#over || ((await this.#connection?.applied()) && !this.#error)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return false;
+  }
   async #showsRevision(revision: string | undefined) {
     if (revision === undefined) return;
     const deadline = Date.now() + SAVE_REOPEN_MS;
     while (
-      !this.#closed &&
-      !this.#error &&
+      !this.#over &&
       Date.now() < deadline &&
       (await this.#connection?.objects.revision().catch(() => null)) !== revision
     )

@@ -31,6 +31,46 @@ export async function slowLine(page: Page, sockets: RegExp, ms: number) {
   };
 }
 
+/** Holds what the page's decoder says: then the page has an update and does not show it yet. Call it
+ * before the page opens. */
+export async function slowDecoder(page: Page) {
+  await page.addInitScript(() => {
+    const state = { hold: false, waiting: [] as { worker: Worker; go(): void }[] };
+    Object.assign(window, { decoder: state });
+    const { prototype } = Worker;
+    const { set } = Object.getOwnPropertyDescriptor(prototype, 'onmessage')!;
+    Object.defineProperty(prototype, 'onmessage', {
+      set(this: Worker, heard: (event: MessageEvent) => void) {
+        set!.call(this, (event: MessageEvent) => {
+          if (state.hold) state.waiting.push({ worker: this, go: () => heard.call(this, event) });
+          else heard.call(this, event);
+        });
+      },
+    });
+    const { terminate } = prototype;
+    // One that ended says nothing more.
+    prototype.terminate = function () {
+      state.waiting = state.waiting.filter(({ worker }) => worker !== this);
+      terminate.call(this);
+    };
+  });
+  type Held = { decoder: { hold: boolean; waiting: { go(): void }[] } };
+  return {
+    hold: () =>
+      page.evaluate(() => {
+        (window as unknown as Held).decoder.hold = true;
+      }),
+    /** How many answers wait. */
+    waiting: () => page.evaluate(() => (window as unknown as Held).decoder.waiting.length),
+    release: () =>
+      page.evaluate(() => {
+        const { decoder } = window as unknown as Held;
+        decoder.hold = false;
+        for (const { go } of decoder.waiting.splice(0)) go();
+      }),
+  };
+}
+
 /** What `typeLines` leaves behind the text that it starts at the end of. */
 export const typedLines = [' four five', '', 'delta', 'epsilon six', 'zeta'];
 
