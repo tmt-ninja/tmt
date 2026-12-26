@@ -719,6 +719,18 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 				t.Fatalf("faulted correlated prompt changed activity: %+v", rolledBack)
 			}
 			editResumeFixture(t, store, "DROP TRIGGER fail_codex_input")
+			if mode == core.ResumeRuntimeEmbedded {
+				start := turn
+				start.Prompt = nil
+				observeCodexFixture(t, store, start, true)
+				input := turn
+				input.RunnerInput = true
+				stale := input
+				stale.Turn = "old"
+				observeCodexFixture(t, store, stale, false)
+				observeCodexFixture(t, store, input, true)
+				observeCodexFixture(t, store, input, false)
+			}
 			observeCodexFixture(t, store, turn, true)
 			var attached int
 			if err := store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM capture_entries e
@@ -759,7 +771,12 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 
 			prepare := func(at uint64, continued, interrupted bool) *core.HookCaptureEvent {
 				t.Helper()
+				var final *core.HookFinalText
+				if mode == core.ResumeRuntimeEmbedded && !continued && !interrupted {
+					final = &core.HookFinalText{Text: "stored final", OriginalBytes: 12}
+				}
 				capture, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
+					Final:    final,
 					Expected: turn.Expected, Owner: turn.Owner, Runtime: turn.Runtime, Driver: core.DriverCodex,
 					ProviderSession: turn.Session, Turn: &turn.Turn,
 					Continuation: continued, Interrupted: interrupted, ObservedAtMs: at,
@@ -779,6 +796,16 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 			}
 			finished := prepare(2870, false, false)
 			commit(finished)
+			if mode == core.ResumeRuntimeEmbedded {
+				var answer string
+				if err := store.db.QueryRowContext(t.Context(), `SELECT answer_text FROM request_passthrough WHERE request_id='typed-codex' AND state='answered'`).Scan(&answer); err != nil || answer != "stored final" {
+					t.Fatalf("recorded reply = %q, %v", answer, err)
+				}
+				late := turn
+				late.RunnerInput = true
+				late.ObservedAtMs = 2871
+				observeCodexFixture(t, store, late, false)
+			}
 			idle := resumeFixtureSnapshot(t, store, bindingOwnerID)
 			if state := readDriverState(idle.Selected.State); state == nil || state.activity == nil ||
 				state.activity.State != "idle" || state.activity.LastActivityMs != 2870 {
@@ -960,5 +987,87 @@ func TestManagedCodexReplySession(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE bindings SET observed_provider_session_id='93a3d016-9454-468b-8a6a-cfbc44bc1b87'")
 	if got, err := ManagedCodexReplySession(t.Context(), root, event.Session); err != nil || got != nil {
 		t.Fatalf("stale session: %+v %v", got, err)
+	}
+}
+
+func TestCodexHookAndRunnerKeepOneReply(t *testing.T) {
+	for _, first := range []string{"hook", "runner"} {
+		t.Run(first+" first", func(t *testing.T) {
+			store, intent, event := codexHookFixture(t)
+			createCodexHookIntent(t, store, intent)
+			event.Expected = *admitCodexFixture(t, store, intent, event.Runtime)
+			event.ObservedAtMs = 2850
+			observeCodexFixture(t, store, event, true)
+			event.Expected = *resumeFixtureSnapshot(t, store, bindingOwnerID).PriorBinding
+			event.Kind, event.Turn = core.CodexHookTurnStarted, "both"
+			event.Prompt = new("one prompt")
+			seedPiPromptRequest(t, store, "both", *event.Prompt, 2855)
+			editResumeFixture(t, store, "INSERT INTO request_passthrough(request_id,delivered_at_ms,state) VALUES ('both',2855,'pending')")
+			for i := range 2 {
+				runner := (first == "runner") == (i == 0)
+				start := event
+				start.ObservedAtMs = 2860 + uint64(i)*2
+				if runner {
+					start.Prompt = nil
+				}
+				observeCodexFixture(t, store, start, true)
+				if runner {
+					start.RunnerInput, start.Prompt = true, event.Prompt
+					start.ObservedAtMs++
+					observeCodexFixture(t, store, start, i == 0)
+				}
+			}
+			// Exercise a full answer and one beyond the hook limit.
+			final := core.HookFinalText{Text: "one answer", OriginalBytes: 10}
+			if first == "runner" {
+				final.Text = strings.Repeat("x", 16*1024)
+				final.OriginalBytes = 16*1024 + 1
+			}
+			submit := func(at uint64, answer core.HookFinalText, want core.HookCaptureOutcome) {
+				t.Helper()
+				capture, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
+					Expected: event.Expected, Owner: event.Owner, Runtime: event.Runtime, Driver: core.DriverCodex,
+					ProviderSession: event.Session, Turn: &event.Turn, ObservedAtMs: at,
+					Final: &answer,
+				})
+				if err != nil || capture == nil {
+					t.Fatalf("prepare at %d: %v, %v", at, capture, err)
+				}
+				receipt, err := store.CommitCapture(t.Context(), *capture)
+				if err != nil || receipt.Outcome != want {
+					t.Fatalf("final at %d: %+v, %v, want %v", at, receipt, err, want)
+				}
+			}
+			submit(2870, final, core.HookCaptureCommitted)
+			repeated := final
+			if first == "runner" {
+				repeated.OriginalBytes++
+			}
+			submit(2871, repeated, core.HookCaptureDuplicate)
+			var facts string
+			err := store.db.QueryRowContext(t.Context(), `SELECT json_array(
+ (SELECT count(*) FROM capture_batches),
+ (SELECT count(*) FROM capture_entries),
+ (SELECT count(*) FROM capture_entries WHERE kind='input' AND request_id='both'),
+ (SELECT count(*) FROM capture_entries e JOIN recent_responses r ON r.sequence=e.response_sequence WHERE e.kind='final' AND r.text=?),
+ (SELECT count(*) FROM recent_responses),
+ (SELECT count(*) FROM request_passthrough WHERE request_id='both' AND state='answered' AND answer_text=?))`, final.Text, final.Text[:min(8192, len(final.Text))]).Scan(&facts)
+			if err != nil || facts != `[1,2,1,1,1,1]` {
+				t.Fatalf("timeline = %s, %v", facts, err)
+			}
+			// A second final can share the turn ID if a prompt boundary was missed.
+			different := core.HookFinalText{Text: "new answer", OriginalBytes: 10}
+			submit(2872, different, core.HookCaptureCommitted)
+			submit(2873, different, core.HookCaptureDuplicate)
+			err = store.db.QueryRowContext(t.Context(), `SELECT json_array(
+ (SELECT count(*) FROM capture_entries),
+ (SELECT count(*) FROM recent_responses),
+ (SELECT count(*) FROM capture_entries e JOIN recent_responses r ON r.sequence=e.response_sequence WHERE e.kind='final' AND r.text=?),
+ (SELECT count(*) FROM request_passthrough WHERE request_id='both' AND state='answered' AND answer_text=?))`, different.Text, final.Text[:min(8192, len(final.Text))]).Scan(&facts)
+			if err != nil || facts != `[3,2,1,1]` {
+				t.Fatalf("distinct final = %s, %v", facts, err)
+			}
+
+		})
 	}
 }

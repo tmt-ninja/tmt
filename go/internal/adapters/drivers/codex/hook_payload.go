@@ -174,11 +174,7 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 		}
 		var answer string
 		if len(wire.Answer) != 0 && json.Unmarshal(wire.Answer, &answer) == nil && answer != "" {
-			end := min(16*1024, len(answer))
-			for end < len(answer) && !utf8.RuneStart(answer[end]) {
-				end--
-			}
-			event.Final = &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
+			event.Final = FinalText(answer)
 		}
 		event.Transcript = transcript()
 	case "Interrupt":
@@ -263,4 +259,16 @@ func validHookModel(value string) bool {
 		}
 	}
 	return true
+}
+
+// FinalText applies the same byte limit to a Stop hook and a runner.
+func FinalText(answer string) *core.HookFinalText {
+	if answer == "" {
+		return nil
+	}
+	end := min(16*1024, len(answer))
+	for end < len(answer) && !utf8.RuneStart(answer[end]) {
+		end--
+	}
+	return &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
 }

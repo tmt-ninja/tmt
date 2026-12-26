@@ -257,6 +257,8 @@ type LaunchActivityObservation struct {
 // TurnStarted requires Turn. CaptureStore owns terminal turn events.
 // A false observation leaves storage unchanged; errors retain their cause.
 type CodexHookObservation struct {
+	// RunnerInput is the first userMessage item of an already observed turn.
+	RunnerInput          bool
 	Expected             core.Binding
 	Owner, Runtime       core.ProcessIncarnation
 	Session, Turn, Model string

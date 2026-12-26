@@ -86,7 +86,7 @@ func fakeCodex(dir string) {
 			ask(13, "mcpServer/elicitation/request", map[string]any{"serverName": "trial", "mode": "url", "url": "https://example.invalid"})
 		case "say":
 			note("item/agentMessage/delta", map[string]any{"itemId": "text-1", "delta": rest[:1]})
-			item("item/completed", map[string]any{"type": "agentMessage", "id": "text-1", "text": rest})
+			item("item/completed", map[string]any{"type": "agentMessage", "id": "text-1", "phase": "final_answer", "text": rest})
 			end("completed")
 		case "command":
 			item("item/started", command)

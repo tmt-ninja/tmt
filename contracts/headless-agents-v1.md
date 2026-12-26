@@ -15,6 +15,9 @@ admission path as a provider hook. The pane, live launch owner and admitted proc
 match. A later hook may confirm that conversation but cannot replace it with a different ID.
 A live runner reports working, waiting for an answer or idle to the list and board. Its report
 wins over late hooks, including when an interrupted turn ends without a Stop hook.
+For the kept timeline the runner matches the first completed user message to the open turn.
+On success it submits the explicit final answer through the same capture path as Stop.
+Commentary, tool output and interrupted turns never supply a final answer.
 
 The identity metadata key `member.headless` says where the member lived last. Each start writes or
 clears it, so a plain `restart` or `resume` and a relaunch return the
