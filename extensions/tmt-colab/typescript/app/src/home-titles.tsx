@@ -21,13 +21,18 @@ export class HomeTitleHints {
   #attempted = new Set<string>();
   #pending = new Map<string, () => boolean>();
   #running: Promise<void> | undefined;
+  #retired = false;
   constructor(
     private readonly read: NonNullable<PageTransport['readTitle']>,
     private readonly publish: (id: string, title: string) => void,
+    /** The pages whose title was read or is being read, kept from one list to the next (#9407). */
+    private readonly known = new Set<string>(),
   ) {}
   enqueue(id: string, visible: () => boolean) {
     if (
       this.#lifetime.signal.aborted ||
+      this.#retired ||
+      this.known.has(id) ||
       this.#attempted.has(id) ||
       this.#attempted.size >= HOME_TITLE_PAGES ||
       this.#pending.size >= HOME_TITLE_PAGES
@@ -55,14 +60,24 @@ export class HomeTitleHints {
       // Observer delivery can trail scrolling: admit the actual row, not its old callback.
       if (!visible()) continue;
       this.#attempted.add(id);
+      this.known.add(id);
+      let title: string | undefined;
       try {
-        const title = await this.read(id, this.#budget, this.#lifetime.signal);
-        if (!this.#lifetime.signal.aborted && title !== undefined) this.publish(id, title);
+        title = await this.read(id, this.#budget, this.#lifetime.signal);
       } catch {
         // A title is optional. Failed reads consume their page/byte budget and keep the label.
       }
+      // The next list may ask again for a page that gave no title.
+      if (title === undefined) this.known.delete(id);
+      else if (!this.#lifetime.signal.aborted) this.publish(id, title);
     }
     this.#pending.clear();
+  }
+  /** A newer list took over: the read that runs still counts, and no other starts. */
+  retire(): Promise<void> {
+    this.#retired = true;
+    this.#pending.clear();
+    return this.#running ?? Promise.resolve();
   }
   close(): Promise<void> {
     this.#lifetime.abort();

@@ -40,6 +40,9 @@ const seek = (page: Page, part: number) =>
       else animation.currentTime = Number(duration) * part;
     }
   }, part);
+/** The layout gives a place as a float that can be a hair short of it, 899.99994 for 900 (#9412).
+ * A tenth of a pixel is nothing that a person sees. */
+const HAIR = 0.1;
 const places = (page: Page) =>
   page.evaluate(() => {
     const box = (selector: string) => {
@@ -67,7 +70,7 @@ test('the column takes its width once and moves with the panel both ways', async
   const start = await places(page);
   // The first frame: the column stands where it was, in the width it will keep.
   expect(start.stage.left).toBeCloseTo(closed.stage.left, 0);
-  expect(start.panel.left).toBeGreaterThanOrEqual(1440);
+  expect(start.panel.left).toBeGreaterThanOrEqual(1440 - HAIR);
   await seek(page, 0.5);
   const middle = await places(page);
   await seek(page, 1);
@@ -242,7 +245,7 @@ test('a phone gets the panel as a sheet from below', async ({ page }) => {
   await chatAction(page).click();
   await seek(page, 0);
   const start = await places(page);
-  expect(start.panel.top).toBeGreaterThanOrEqual(900);
+  expect(start.panel.top).toBeGreaterThanOrEqual(900 - HAIR);
   expect(start.panel.left).toBe(10);
   expect(start.stage).toEqual(closed.stage);
   await seek(page, 1);

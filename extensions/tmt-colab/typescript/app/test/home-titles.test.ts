@@ -104,3 +104,25 @@ it('starts a row added while an empty drain is settling', async () => {
   await vi.waitFor(() => expect(publish).toHaveBeenCalledExactlyOnceWith('visible', 'Title'));
   await queue.close();
 });
+
+it('lets a newer list ask only for titles that were not read (#9407)', async () => {
+  const gate = deferred<string>();
+  const read = vi.fn((id: string) =>
+    id === 'slow' ? gate.promise : Promise.resolve(id === 'none' ? undefined : `Title ${id}`),
+  );
+  const publish = vi.fn();
+  const known = new Set<string>();
+  const first = new HomeTitleHints(read, publish, known);
+  for (const id of ['read', 'none', 'slow', 'waiting']) first.enqueue(id, () => true);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  // The list is read again while a title is on its way.
+  const ended = first.retire();
+  const next = new HomeTitleHints(read, publish, known);
+  for (const id of ['read', 'none', 'slow', 'waiting']) next.enqueue(id, () => true);
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledWith('waiting', 'Title waiting'));
+  gate.resolve('Title slow');
+  await ended;
+  await next.close();
+  expect(read.mock.calls.map(([id]) => id)).toEqual(['read', 'none', 'slow', 'none', 'waiting']);
+  expect(publish.mock.calls.map(([id]) => id)).toEqual(['read', 'waiting', 'slow']);
+});
