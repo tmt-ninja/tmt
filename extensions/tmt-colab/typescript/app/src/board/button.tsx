@@ -29,7 +29,10 @@ export function BoardButton({
     [key, chat, passage],
   );
   useEffect(
-    () => (conversation ? registerBox(conversation, (given) => void draft.add(given)) : undefined),
+    () =>
+      conversation
+        ? registerBox(conversation, (given) => void draft.addTogether(given))
+        : undefined,
     [conversation, draft],
   );
   const drawn = useDrawnByAgent(key);
