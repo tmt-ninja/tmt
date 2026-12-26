@@ -177,7 +177,7 @@ export const drawOn = (drawing: Drawing) => {
 const boxes = new Map<string, (files: readonly File[]) => void>();
 export function registerBox(conversation: Conversation, take: (files: readonly File[]) => void) {
   boxes.set(conversation.key, take);
-  if (!atHand || conversation.key.startsWith('chat:')) atHand = conversation;
+  if (!atHand || conversation.label === 'Chat') atHand = conversation;
   if (arriving) {
     const drawing = arriving;
     arriving = undefined;
