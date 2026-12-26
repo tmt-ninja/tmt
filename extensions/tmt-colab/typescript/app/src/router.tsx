@@ -206,7 +206,10 @@ import { cardOrder, listedThreads, threadKey } from './comments-listing.js';
 import { useThreadFilter } from './use-thread-filter.js';
 import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
-import { WorkHome } from './work-home.js';
+// Keep the cascade in place when opening a page before visiting the overview.
+import '@tmt/browser-ui/work.css';
+import './work-home.css';
+import './team-work.css';
 import { WorkFrame, WorkSurface } from './work-frame.js';
 import { validateWorkSearch } from './work-home-model.js';
 import { HomeReadFailure, isOrdinaryListReadFailure } from './home-load-error.js';
@@ -789,7 +792,11 @@ const workOverview = createRoute({
   getParentRoute: () => work,
   path: WORK_HOME_PATH,
   validateSearch: validateWorkSearch,
-  component: () => <Recovering view={WorkHome} />,
+  // Fetch the overview with its catalog. A direct page visit needs neither its tree nor its order editor.
+  component: lazyRouteComponent(async () => {
+    const { WorkHome } = await import('./work-home.js');
+    return { default: () => <Recovering view={WorkHome} /> };
+  }),
 });
 const oldWork = createRoute({
   getParentRoute: () => root,
