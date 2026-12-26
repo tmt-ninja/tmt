@@ -217,6 +217,34 @@ test('the list has every page, also when some do not answer', async () => {
   await mode(2, 'well');
 });
 
+/** A service that has not asked for the keys of the sign-in yet. */
+async function cold(t, keysAfter) {
+  const own = mkdtempSync(join(tmpdir(), 'colab-sign-in-'));
+  const fresh = await local(own, process.argv[2], owner, false, false, keysAfter);
+  t.after(async () => {
+    await fresh.stop();
+    rmSync(own, { recursive: true, force: true });
+  });
+  return fresh;
+}
+test('all who come at a cold start wait for the same keys', async (t) => {
+  const fresh = await cold(t, 500);
+  const all = await Promise.all(Array.from({ length: 40 }, () => fresh.ask('/signed-in')));
+  assert.deepEqual([...new Set(all.map(({ status }) => status))], [200]);
+});
+test('nobody waits for keys that somebody else asked for and left', async (t) => {
+  const fresh = await cold(t, 60000);
+  const left = fetch(fresh.base + '/signed-in', { signal: AbortSignal.timeout(1000) });
+  await assert.rejects(left, { name: 'TimeoutError' });
+  assert.equal((await fresh.ask('/signed-in')).status, 200);
+});
+test('the start of a sign-in is a number', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  for (const nbf of ['0', String(now), null, false, [now], now + 3600])
+    await check(403, '/signed-in', 'GET', { 'X-Trial-Access': token('person', 60, { nbf }) });
+  await check(200, '/signed-in', 'GET', { 'X-Trial-Access': token('person', 60, { nbf: now }) });
+});
+
 test('the list is for the person alone', async () => {
   for (const who of ['owner', 'agent'])
     await check(403, '/api/pages', 'GET', { 'X-Trial-Access': token(who) });

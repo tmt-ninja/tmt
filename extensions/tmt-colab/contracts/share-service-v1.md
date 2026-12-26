@@ -301,6 +301,8 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 - The Worker has no logs, traces, log exports or source maps, and no `workers.dev`, version or preview address.
 - **`close` says that it is shut down only after a guest was refused by the service.** It resets open pages at once. Otherwise it says that this is not confirmed, and how to
   delete the Worker in the dashboard. Later deployments keep it shut.
+- **`open` says that it is open again only after the service said so itself:** it answers a request without a person with 403 `SIGN_IN`, every page has the change, and `publishing` is
+  `open` or `daily`. Any other answer, or none, leaves the workspace shut down here.
 - `remove` is refused while a page is shared there or may be, and while the service still answers.
 - **Another computer takes the service over** with the same commands and the same HOST. Before anything is uploaded, `deploy`, `access`, `close` and `open` read what the Worker holds: whether
   it has an owner's key, and the registration in force. What cannot be read stops the command. `deploy` on a computer that the service does not listen to asks first and uploads nothing.

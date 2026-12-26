@@ -279,7 +279,8 @@ export default {fetch(req,env){
 }};
 `;
 
-export async function local(dir, bundle, owner, closed = false, full = false) {
+/** keysAfter is how long the first answer with the keys of the sign-in takes, in milliseconds. */
+export async function local(dir, bundle, owner, closed = false, full = false, keysAfter = 0) {
   const modules = [
     'adapter.mjs',
     'worker.mjs',
@@ -303,7 +304,11 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
   writeFileSync(join(dir, 'adapter.mjs'), adapter);
   writeFileSync(
     join(dir, 'keys.mjs'),
-    `export default { fetch(req) {
+    `let after = ${keysAfter};
+    export default { async fetch(req) {
+      const wait = after;
+      after = 0;
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
       return req.url === 'https://${signIn.ACCESS_TEAM}/cdn-cgi/access/certs'
         ? new Response(${JSON.stringify(certs)}) : new Response(null, { status: 404 });
     } };`

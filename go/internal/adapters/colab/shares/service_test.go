@@ -154,3 +154,41 @@ func TestAWorkspaceStaysWhileAPageIsThere(t *testing.T) {
 		t.Fatal(w, err)
 	}
 }
+
+func TestAServiceIsOpenOrShutOnlyByItsOwnWord(t *testing.T) {
+	for _, one := range []struct {
+		status       int
+		body         string
+		known, shuts bool
+	}{
+		{503, `{"code":"SHARE_CLOSED"}`, true, true},
+		{403, `{"code":"SIGN_IN"}`, true, false},
+		{403, `{"code":"SHARE_CLOSED"}`, false, false},
+		{503, `{"code":"UNAVAILABLE"}`, false, false},
+		{429, `{"code":"BUSY"}`, false, false},
+		{403, `{"code":"SHARE_DOOR"}`, false, false},
+		{200, `{"code":"SIGN_IN"}`, false, false},
+		{403, `not a refusal of the service`, false, false},
+	} {
+		w := served(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(one.status)
+			_, _ = io.WriteString(w, one.body)
+		})
+		w.Hosted, w.Access = true, &Access{}
+		if shut, err := w.GuestsRefused(t.Context()); (err == nil) != one.known || shut != one.shuts {
+			t.Errorf("%d %s: %v %v", one.status, one.body, shut, err)
+		}
+	}
+	for publishing, want := range map[string]error{"open": nil, "daily": nil, "closed": ErrClosed, "": ErrUnreachable, "soon": ErrUnreachable} {
+		w := served(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+key || r.URL.Path != "/owner/pages" {
+				t.Error(r.URL, r.Header)
+			}
+			_, _ = io.WriteString(w, `{"version":1,"pages":[],"publishing":"`+publishing+`"}`)
+		})
+		w.Hosted, w.Access = true, &Access{}
+		if err := w.Opened(t.Context()); !errors.Is(err, want) || (want == nil) != (err == nil) {
+			t.Errorf("%q: %v", publishing, err)
+		}
+	}
+}

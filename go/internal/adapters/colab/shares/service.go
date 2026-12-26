@@ -174,8 +174,9 @@ func (w Workspace) list(ctx context.Context) (answer there, err error) {
 	return answer, nil
 }
 
-// GuestsRefused reports whether a guest is told that the service is shut down. Any other
-// answer, or none, is an error, unless the service itself gave it.
+// GuestsRefused reports whether a guest is told that the service is shut down. An open
+// one tells this computer, which is no guest, to sign in. Any other answer, or none, is
+// an error.
 func (w Workspace) GuestsRefused(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -194,7 +195,29 @@ func (w Workspace) GuestsRefused(ctx context.Context) (bool, error) {
 	if err != nil || json.Unmarshal(raw, &refusal) != nil || refusal.Code == "" {
 		return false, fmt.Errorf("%w: status %d", ErrUnreachable, reply.StatusCode)
 	}
-	return reply.StatusCode == http.StatusServiceUnavailable && refusal.Code == "SHARE_CLOSED", nil
+	switch {
+	case reply.StatusCode == http.StatusServiceUnavailable && refusal.Code == "SHARE_CLOSED":
+		return true, nil
+	case reply.StatusCode == http.StatusForbidden && refusal.Code == "SIGN_IN":
+		return false, nil
+	}
+	return false, &Refused{Status: reply.StatusCode, Code: refusal.Code}
+}
+
+// Opened asks a hosted service with its key whether it is open. ErrClosed is its own no,
+// and any other error leaves it unknown.
+func (w Workspace) Opened(ctx context.Context) error {
+	answer, err := w.list(ctx)
+	if err != nil {
+		return err
+	}
+	switch answer.Publishing {
+	case "open", "daily":
+		return nil
+	case "closed":
+		return ErrClosed
+	}
+	return ErrUnreachable
 }
 
 // Has reports whether the service has a page.

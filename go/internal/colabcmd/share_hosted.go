@@ -28,6 +28,8 @@ type hosting struct {
 	// answers asks the service with its key, and refuses asks as a guest.
 	answers func(context.Context, shares.Workspace) error
 	refuses func(context.Context, shares.Workspace) (bool, error)
+	// opened asks with the key whether the service is open.
+	opened func(context.Context, shares.Workspace) error
 	// fenced asks as a stranger, and enters as this computer, for the value of
 	// the last upload.
 	fenced func(context.Context, shares.Workspace) error
@@ -44,6 +46,7 @@ type hosting struct {
 
 var cloudflare = hosting{sharehost.Installed, func(ctx context.Context, w shares.Workspace) error { return w.Reach(ctx) },
 	func(ctx context.Context, w shares.Workspace) (bool, error) { return w.GuestsRefused(ctx) },
+	func(ctx context.Context, w shares.Workspace) error { return w.Opened(ctx) },
 	func(ctx context.Context, w shares.Workspace) error { return w.Fenced(ctx) }, func(ctx context.Context, w shares.Workspace, proof string) error { return w.Enters(ctx, proof) },
 	func(ctx context.Context, w shares.Workspace, open bool) ([]string, error) { return w.Apply(ctx, open) },
 	func(ctx context.Context, w shares.Workspace, list shares.Workspaces) ([]shares.Online, error) {
@@ -636,11 +639,16 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 	} else if err != nil {
 		return err
 	}
+	if !shut {
+		if err = c.until(ctx, func() error { return cloudflare.opened(ctx, w) }); err != nil {
+			return unconfirmedClose(shut, site, err)
+		}
+	}
 	if err = keep(true); err != nil {
 		return err
 	}
 	if !shut {
-		return c.say(object{"workspace": w.Name, "state": "open"}, "Open again: the addresses at https://%s work as before.", site.Host)
+		return c.say(object{"workspace": w.Name, "state": "open"}, "Open again: the service at https://%s says so itself. Its pages open after a sign-in, as before.", site.Host)
 	}
 	return c.say(object{"workspace": w.Name, "state": "shut down"}, "Shut down: https://%s refuses every guest now, and takes no page. Its pages are still there. tmt page share stop PAGE takes one home, and tmt page share hosted open %s opens it again.", site.Host, w.Name)
 }

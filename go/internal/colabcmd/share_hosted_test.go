@@ -34,6 +34,7 @@ type standIn struct {
 	breaks  string // the verb that ends with an error, after it was done
 	stale   bool   // the change does not spread
 	blocked bool   // Cloudflare itself refuses the requests
+	opened  error  // what the service says of itself, once it was deployed open
 	door    bool   // the empty Worker is there
 	vars    struct{ TEAM, AUD string }
 	who     sharehost.Entrants
@@ -149,6 +150,15 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 				return false, shares.ErrUnreachable
 			}
 			return s.closed != s.stale, nil
+		},
+		func(_ context.Context, w shares.Workspace) error {
+			if strconv.FormatUint(w.Registration, 10) != s.registration {
+				return &shares.Refused{Status: 409, Code: "SHARE_REPLACED"}
+			}
+			if s.closed || s.shut {
+				return shares.ErrClosed
+			}
+			return s.opened
 		},
 		func(context.Context, shares.Workspace) error { return s.fenced },
 		func(_ context.Context, w shares.Workspace, proof string) error {
@@ -597,6 +607,24 @@ func TestAHostedServiceRefusesInsteadOfGuessing(t *testing.T) {
 	}
 	if workspaceNow(t, c).Ready() != nil {
 		t.Fatal("a refused command changed the workspace")
+	}
+}
+
+func TestOpenSaysSoOnlyWhenTheServiceDoes(t *testing.T) {
+	c, s, run := hostedTest(t)
+	made(t, c, run)
+	if _, err := run("close", "trial"); err != nil {
+		t.Fatal(err)
+	}
+	for _, said := range []error{shares.ErrClosed, shares.ErrUnreachable, &shares.Refused{Status: 429, Code: "BUSY"}} {
+		s.opened = said
+		if text, err := run("open", "trial"); err == nil || !strings.HasPrefix(text, "It was not confirmed that") || !workspaceNow(t, c).Closed {
+			t.Errorf("%v: %v %s", said, err, text)
+		}
+	}
+	s.opened = nil
+	if text, err := run("open", "trial"); err != nil || !strings.HasPrefix(text, "Open again") || workspaceNow(t, c).Closed {
+		t.Fatal(text, err)
 	}
 }
 
