@@ -1634,6 +1634,33 @@ for (const width of [390, 900])
       );
   });
 
+// The browser scrolls to whole pixels, so a heading stands up to half a pixel beside its place.
+for (const width of [1440, 390])
+  test(`the outline marks the heading that a link brought to the top at ${width} (#9381)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await load(page);
+    await run(page, 'mount', { structuredOutline: true, outlineSections: 16 });
+    const stage = page.locator('.structured-page-stage');
+    for (let section = 4; section <= 12; section++) {
+      const heading = stage.getByRole('heading', { name: `Section ${section}`, exact: true });
+      // Each heading a little further below its place, up to the half pixel.
+      await heading.evaluate(
+        (element, below) => {
+          const block = element.closest<HTMLElement>('[data-block-id]')!;
+          block.scrollIntoView({ block: 'start', behavior: 'instant' });
+          const place = parseFloat(getComputedStyle(block).scrollMarginTop);
+          const now = block.getBoundingClientRect().top;
+          block.style.translate = `0 ${place + below - now}px`;
+          window.dispatchEvent(new Event('scroll'));
+        },
+        (section - 4) / 16,
+      );
+      await expectCurrent(page, width, `Section ${section}`, section - 1);
+    }
+  });
+
 test('phone outline keeps the tapped heading through a long smooth jump', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
