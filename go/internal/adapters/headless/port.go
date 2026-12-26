@@ -81,12 +81,9 @@ const (
 
 // Event is one thing that happened. Cursor rises by one with each.
 type Event struct {
-	// The provider identifies the turn and phase of an item. Kept private
-	// so a reader cannot supply evidence for a stored reply.
-	turn, phase string
-	Cursor      uint64    `json:"cursor"`
-	AtMs        uint64    `json:"atMs"`
-	Kind        EventKind `json:"kind"`
+	Cursor uint64    `json:"cursor"`
+	AtMs   uint64    `json:"atMs"`
+	Kind   EventKind `json:"kind"`
 	// ID ties the events of one text, work, question or turn together.
 	ID   string `json:"id,omitempty"`
 	Text string `json:"text,omitempty"`
@@ -98,6 +95,10 @@ type Event struct {
 	Question *core.ProviderForm `json:"question,omitempty"`
 	// Answer is what was said to a question that was answered.
 	Answer *Given `json:"answer,omitempty"`
+
+	// The provider identifies the turn and phase of an item. Kept private
+	// so a reader cannot supply evidence for a stored reply.
+	turn, phase string
 }
 
 // Given is an answer in the words of forms.answer.
