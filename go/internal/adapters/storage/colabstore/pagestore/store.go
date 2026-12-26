@@ -80,6 +80,22 @@ func OpenBoards(ctx context.Context, root, space string, file KeyFile) (*Store, 
 	return open(ctx, root, space, file, BoardsName, DatabaseName)
 }
 
+// AnyStore says whether the space has one of the two stores. Then its key is
+// never replaced.
+func AnyStore(root string) (bool, error) {
+	pages, err := there(filepath.Join(root, "colab", DatabaseName))
+	boards, other := there(filepath.Join(root, "colab", BoardsName))
+	return pages || boards, errors.Join(err, other)
+}
+
+func there(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // open opens one of the two stores. The other one has the same key.
 func open(ctx context.Context, root, space string, file KeyFile, name, other string) (_ *Store, err error) {
 	files := []string{name, name + "-wal", name + "-shm"}
@@ -115,9 +131,7 @@ func open(ctx context.Context, root, space string, file KeyFile, name, other str
 		}
 	}
 	s := &Store{path: filepath.Join(layout.Directory, files[0]), space: space, file: file, boards: name == BoardsName}
-	if _, err = os.Lstat(filepath.Join(layout.Directory, other)); err == nil {
-		s.shared = true
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if s.shared, err = there(filepath.Join(layout.Directory, other)); err != nil {
 		return nil, err
 	}
 	if s.db, err = openPageStore(s.path, s.boards); err != nil {
@@ -248,10 +262,20 @@ func (s *Store) dropNext() error {
 }
 
 // ChangeKey seals the page keys with a new key. The old file goes only after
-// the store has changed, so a crash leaves one key that works.
+// the store has changed, so a crash leaves one key that works. It seals only
+// this store, so it refuses while the other one is there, with the same key.
 func (s *Store) ChangeKey(ctx context.Context) error {
 	if s.file.Given {
 		return &KeyError{Path: s.file.Path, Reason: "is handed in, so it is changed where it comes from"}
+	}
+	other := BoardsName
+	if s.boards {
+		other = DatabaseName
+	}
+	if shared, err := there(filepath.Join(filepath.Dir(s.path), other)); err != nil {
+		return err
+	} else if shared {
+		return &KeyError{Path: s.file.Path, Reason: "also opens " + other + ", so it is not changed for one of them"}
 	}
 	key := newKey()
 	next, err := newKeys(key)

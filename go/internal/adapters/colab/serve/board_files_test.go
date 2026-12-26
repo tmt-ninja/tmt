@@ -167,3 +167,43 @@ func TestBoardsWithoutTheirKeyAreNotTakenForNone(t *testing.T) {
 	}
 	must(t, os.Rename(key.Path+".away", key.Path))
 }
+
+// While either file is there, a key that is away for a moment is not replaced.
+func TestNeitherStoreMakesAKeyWhileTheOtherIsThere(t *testing.T) {
+	for _, there := range []string{pagestore.BoardsName, pagestore.DatabaseName} {
+		t.Run(there, func(t *testing.T) {
+			w := newSwitchSpace(t)
+			space := w.s.Space()
+			w.stop()
+			key, err := PreparePageStore(w.root)
+			must(t, err)
+			open, other := pagestore.OpenBoards, pagestore.Open
+			if there == pagestore.DatabaseName {
+				open, other = other, open
+			}
+			for _, name := range []string{pagestore.BoardsName, pagestore.DatabaseName} {
+				if err = os.Remove(filepath.Join(w.root, "colab", name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			store, err := open(t.Context(), w.root, space, key)
+			must(t, err)
+			must(t, store.Close())
+			must(t, os.Rename(key.Path, key.Path+".away"))
+			var missing *pagestore.KeyError
+			if _, err = PreparePageStore(w.root); !errors.As(err, &missing) {
+				t.Errorf("turning the page store on: %v", err)
+			}
+			if _, err = other(t.Context(), w.root, space, key); !errors.As(err, &missing) {
+				t.Errorf("opening the other store: %v", err)
+			}
+			if _, err = os.Lstat(key.Path); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal("there is a new key:", err)
+			}
+			must(t, os.Rename(key.Path+".away", key.Path))
+			store, err = open(t.Context(), w.root, space, key)
+			must(t, err)
+			must(t, store.Close())
+		})
+	}
+}

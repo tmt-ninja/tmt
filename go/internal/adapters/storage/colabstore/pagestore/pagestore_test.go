@@ -466,6 +466,26 @@ func TestNoMessageShowsTheKey(t *testing.T) {
 	}
 }
 
+// Both stores have one key, so changing it for one would lock the other.
+func TestTheKeyIsNotChangedWhileTheOtherStoreIsThere(t *testing.T) {
+	root := newRoot(t)
+	pages := openAt(t, root)
+	defer pages.Close()
+	boards, err := OpenBoards(t.Context(), root, space, keyFile(t, root)) // made after the other was opened
+	must(t, err)
+	defer boards.Close()
+	before, err := os.ReadFile(pages.KeyPath())
+	must(t, err)
+	for name, s := range map[string]*Store{BoardsName: pages, DatabaseName: boards} {
+		if err := s.ChangeKey(t.Context()); !strings.Contains(reason(err), "also opens "+name) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if after, err := os.ReadFile(pages.KeyPath()); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("the key changed:", err)
+	}
+}
+
 // Wherever a change of the key stops, one key opens the store afterwards.
 func TestAChangeOfTheKeyCanStopAnywhere(t *testing.T) {
 	stop := errors.New("stop")
