@@ -706,6 +706,25 @@ IDs are never reused. A removed case leaves a gap.
   reaches the agent once, adds no second answer, and the notice leaves. After a change, only the
   answer on show can be asked again. An unconfirmed delivery offers no resend.
 
+### QA-412 Answer a question with the mouse
+
+- **Kind:** visual
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks with an open question that has choices. Press the words of a choice, Other,
+     Discuss, the arrow that folds it, and Send.
+  2. Before each press, hold the pointer still on the button. Do it in light and in dark.
+  3. Press an empty place of the question, and look at its buttons again under the pointer.
+- **Expected:** Only step 3 selects the block (it turns blue). Every button shows its words at rest, under the
+  pointer, with keyboard focus, while pressed, while it works and when it is off.
+- **Reproduce:** On a version without the fix, a press on the words of a choice turns the block blue, and Send is
+  an empty dark box under the pointer.
+- **Verify:** Each control once in both themes, at 1440 and 390 px.
+- **Automated by:** "a press on a control of a question never selects the block" in
+  `e2e/structured-page.spec.ts`, and `e2e/button-states.spec.ts`, which measures the contrast of every
+  button variant in every state.
+- **Origin:** #9465
+
 ## Work, page lists and Design
 
 ### QA-013 Follow a filtered list link

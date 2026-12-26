@@ -6727,6 +6727,43 @@ test('an answer from before stays answered, though no record of its Ask is there
   await expect(question.getByTestId('recipient-failure')).toHaveCount(0);
 });
 
+// QA-412: what is pressed is the control, and the block around it stays as it was.
+test('a press on a control of a question never selects the block (#9465)', async ({ page }) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { failAsks: 0 });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  const chosen = page.locator('#structured-page-fixture [data-chosen]');
+  const controls = question.locator('.tmt-block-question-content').locator('label, button:enabled');
+  await question.getByLabel('圖片', { exact: true }).check();
+  // The last one is Send, which ends the question.
+  const count = await controls.count();
+  expect(count).toBeGreaterThan(4);
+  for (let n = 0; n < count; n++) {
+    const control = controls.nth(n);
+    if (!(await control.isVisible())) continue;
+    const name = (await control.innerText()) || (await control.getAttribute('aria-label')) || '';
+    if (/^Send$/.test(name)) continue;
+    await test.step(name, async () => {
+      // The words, not the mark before them.
+      const box = (await control.boundingBox())!;
+      await control.click({ position: { x: box.width / 2, y: box.height / 2 } });
+      await expect(chosen, name).toHaveCount(0);
+      if (/fold|collapse/i.test((await control.getAttribute('class')) ?? '')) await control.click();
+      await page.keyboard.press('Escape');
+    });
+  }
+  await question.getByText('圖片', { exact: true }).click();
+  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await expect(chosen).toHaveCount(0);
+  // The block itself is still selected where it has no control.
+  await question.locator('.tmt-block-question-mark').click();
+  await expect(chosen).toHaveCount(1);
+});
+
 test('an answer is not called answered, and leaving asks first, until its agent was asked (#9353)', async ({
   page,
 }) => {

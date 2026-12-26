@@ -13,9 +13,9 @@ const SCROLL_PX = 900;
 /** A press beside the text that moves less is a click. */
 const SLACK_PX = 5;
 
-/** What takes its own press and click inside a block. */
+/** What takes its own press and click inside a block. The words of a choice are its label. */
 export const OWN_CLICK =
-  '[data-slot="block-handle"], [data-slot="block-menu"], input, textarea, button, a[href], summary';
+  '[data-slot="block-handle"], [data-slot="block-menu"], input, label, textarea, select, button, a[href], summary';
 
 const blockOf = (target: EventTarget | null) =>
   target instanceof Element ? target.closest<HTMLElement>('[data-block-id]') : null;
