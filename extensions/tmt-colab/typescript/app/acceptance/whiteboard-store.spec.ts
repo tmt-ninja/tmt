@@ -25,9 +25,9 @@ const same = (one: Page, other: Page) =>
     .toBe(true);
 const waits = (page: Page) => page.getByText('Not stored yet: waiting for the connection');
 
-async function openBoard(page: Page) {
-  if (!(await button(page, 'Whiteboard').isVisible()))
-    await page.getByRole('button', { name: /^Chat/ }).first().click();
+/** Chat opens by itself on a page where it was open before, so a click then would close it. */
+async function openBoard(page: Page, chat: 'closed' | 'opens by itself' = 'closed') {
+  if (chat === 'closed') await page.getByRole('button', { name: /^Chat/ }).first().click();
   await button(page, 'Whiteboard').click();
   await expect(button(page, 'Give to agent')).toBeEnabled({ timeout: 30_000 });
   // It slides in, and a stroke lands where the board is.
@@ -90,7 +90,7 @@ test('two people draw on one board, and it survives a reload and a serve that is
     await test.step('a reload shows the same board', async () => {
       const before = await items(ann);
       await ann.reload();
-      await openBoard(ann);
+      await openBoard(ann, 'opens by itself');
       expect(await items(ann)).toEqual(before);
     });
 
