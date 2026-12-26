@@ -4,7 +4,7 @@ import {
   type BlockOp,
   type BlockRecord,
   type BlockType,
-  canHold,
+  canTake,
   isArchived,
   CONTAINER_TYPES,
   isBlockType,
@@ -35,16 +35,11 @@ function afterAt(tree: BlockTree, parent: Parent, index: number, moving?: string
  * so a copied topic is a heading and its blocks (#9479). */
 export const newTopics = { allowed: false };
 
-/** Whether a topic was archived: its line stays, and nothing goes into it. */
-export const isArchived = ({ type, props }: Pick<BlockRecord, 'props'> & { type: string }) =>
-  type === 'topic' && props.archived !== undefined;
-/** Whether `holder` takes a block of this type now. */
-export const takes = (holder: BlockRecord, type: BlockRecord['type']) =>
-  canHold(holder.type, type) && !isArchived(holder);
+/** Why `holder` does not take a block. */
 function refusedIn(holder: BlockRecord | undefined): Error {
   if (!holder || !CONTAINER_TYPES.has(holder.type))
     return new Error('That block cannot hold blocks.');
-  if (isArchived(holder)) return new Error('An archived topic takes no blocks.');
+  if (isArchived(holder)) return new Error('That topic is archived.');
   return new Error(
     holder.type === 'topic' ? 'A topic cannot hold a topic.' : 'A card cannot hold a card.',
   );
@@ -67,7 +62,7 @@ export function insertBlock(
   if (parent === undefined) throw new Error('That block is not on the page.');
   if (parent !== PAGE_PARENT) {
     const holder = tree.get(parent);
-    if (!holder || !takes(holder, input.type)) throw refusedIn(holder);
+    if (!holder || !canTake(holder, input.type)) throw refusedIn(holder);
   }
   return {
     op: 'insert',
@@ -90,7 +85,7 @@ export function moveBlock(tree: BlockTree, id: string, parent: Parent, index: nu
     if (!holder || !tree.visible(parent) || !CONTAINER_TYPES.has(holder.type))
       throw refusedIn(undefined);
     if (tree.within(parent, id)) throw new Error('A block cannot go inside itself.');
-    if (!takes(holder, tree.get(id)!.type)) throw refusedIn(holder);
+    if (!canTake(holder, tree.get(id)!.type)) throw refusedIn(holder);
   }
   const from = tree.parentOf(id);
   const current = tree.indexOf(id);
