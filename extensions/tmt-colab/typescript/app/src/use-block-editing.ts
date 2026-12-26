@@ -3362,6 +3362,9 @@ export function useBlockEditing(
       });
       void out(undefined, sent, undefined, true, false, listing).then((landed) => {
         if (landed) return;
+        // The step's text for a block that is not here any more is nobody's unsent typing.
+        for (const { id, cell } of sentTexts(sent))
+          if (!pageRef.current.get(cell?.table ?? id)) void recovery?.forget(id, cell);
         // Refused: the step is not taken, and what was typed since stays.
         for (const { text, was, now } of steps) {
           const from = text.text;
@@ -3371,7 +3374,7 @@ export function useBlockEditing(
         }
       });
     },
-    [edit, out, over, open, questionRefused, drawRest, dropLine],
+    [edit, out, over, open, questionRefused, drawRest, dropLine, recovery],
   );
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);

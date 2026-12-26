@@ -10,7 +10,7 @@ import {
   run,
   sendChat,
 } from './harness/ask.js';
-import { pairBrowser, startDoor } from './harness/browser.js';
+import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { until } from './harness/process.js';
 import { textEnd } from './harness/structured-page.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -195,6 +195,186 @@ for (const pageStore of [false, true])
         await page.goBack();
         await alone();
         expect(errors).toEqual([]);
+      },
+      undefined,
+      { pageStore },
+    );
+  });
+
+// What is done in a topic is about the topic, and stays in it.
+for (const pageStore of [false, true])
+  test(`a topic on its own changes nothing outside it${pageStore ? ' on the page store' : ''}`, async () => {
+    test.setTimeout(240_000);
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort());
+        const agent = await world.startAgent('topic-agent');
+        const { context } = await pairBrowser(world, 'here', { talk: true });
+        const cli = (...args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+        const { pageId, path: address } = cli(
+          'page',
+          'create',
+          '--title',
+          'The page',
+          '--structured',
+          '--no-open',
+        ) as { pageId: string; path: string };
+        const add = (type: string, words: string): string =>
+          cli('block', 'insert', pageId, '--type', type, '--text', words).blockIds[0];
+        const outside = add('paragraph', 'Outside');
+        const topic = add('heading', 'Billing');
+        const last = add('paragraph', 'Last words');
+        cli('block', 'topic', pageId, topic);
+        cli(
+          'block',
+          'props',
+          pageId,
+          topic,
+          '--set',
+          `owner=${JSON.stringify({ id: agent.id, name: agent.name })}`,
+        );
+        type Kept = {
+          id: string;
+          type: string;
+          parent?: string;
+          text?: unknown;
+          deleted?: unknown;
+        };
+        const kept = (): Kept[] => cli('block', 'ls', pageId, '--all').blocks;
+        const at = (to: string) => new URL(to, `${door.address}/`).href;
+        const alone = at(`/colab/p/T-${topic.replaceAll('-', '').slice(0, 6).toUpperCase()}`);
+        const undo = 'ControlOrMeta+z';
+        const page = await context.newPage();
+        await page.goto(alone);
+        const block = page.locator(`[data-block-id="${last}"]`);
+        await expect(block).toBeVisible();
+
+        await test.step('its menu is about the topic', async () => {
+          await page.getByRole('button', { name: 'More', exact: true }).click();
+          const items = page.getByRole('menuitem');
+          // The topic's own deleted blocks are listed too, once the page store has said so.
+          await expect
+            .poll(async () =>
+              (await items.allTextContents())
+                .map((name) => name.trim())
+                .filter((name) => !name.startsWith('Remote') && name !== 'Removed blocks…'),
+            )
+            .toEqual(['Open the page', 'Rename…']);
+          await capture(page, 'more');
+          await items.filter({ hasText: 'Open the page' }).click();
+          await expect(page.getByText('Outside')).toBeVisible();
+          await page.goBack();
+          await expect(page.getByText('Outside')).toHaveCount(0);
+          await expect(block).toBeVisible();
+        });
+
+        const images = page.locator('[data-block-id] img');
+        await test.step('a file is in the topic, after Undo and Redo and a reload too', async () => {
+          await block.getByText('Last words').click();
+          await block.evaluate((element) => {
+            const png =
+              'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwnwEJMOAQBACsjQf5o4qoqgAAAABJRU5ErkJggg==';
+            const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+            const clipboardData = new DataTransfer();
+            clipboardData.items.add(new File([bytes], 'dots.png', { type: 'image/png' }));
+            element
+              .querySelector('[contenteditable="true"]')!
+              .dispatchEvent(
+                new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+              );
+          });
+          const inTopic = () =>
+            kept()
+              .filter(({ type, deleted }) => type === 'image' && !deleted)
+              .map(({ parent }) => parent);
+          await expect.poll(inTopic, { timeout: 30_000 }).toEqual([topic]);
+          await expect(images).toHaveCount(1);
+          await page.keyboard.press(undo);
+          await expect.poll(inTopic).toEqual([]);
+          await page.keyboard.press('ControlOrMeta+Shift+z');
+          await expect.poll(inTopic).toEqual([topic]);
+          await page.reload();
+          await expect(images).toHaveCount(1);
+        });
+
+        await test.step('Undo leaves alone what has left the topic', async () => {
+          await block.getByText('Last words').click();
+          await block.locator('[contenteditable="true"]').press(textEnd);
+          await page.keyboard.press('Enter');
+          await page.keyboard.type('Made here');
+          const made = page.locator('[data-block-id]').filter({ hasText: /^Made here$/ });
+          await expect.poll(() => JSON.stringify(kept())).toContain('Made here');
+          const id = (await made.getAttribute('data-block-id'))!;
+          await page.keyboard.press('Escape');
+          cli('block', 'move', pageId, id, '--parent', 'root', '--after', outside);
+          await expect(made).toHaveCount(0);
+          const before = JSON.stringify(kept());
+          await page.keyboard.press(undo);
+          await expect(page.getByText('That block is no longer in this topic.')).toBeVisible();
+          expect(JSON.stringify(kept())).toBe(before);
+        });
+
+        await test.step('an unsent text of the page is offered on the page only', async () => {
+          const whole = await context.newPage();
+          for (const tab of [page, whole])
+            await tab.addInitScript(() => {
+              addEventListener('colab:block-drafts-offered', (event) =>
+                Object.assign(window, {
+                  offered: (event as CustomEvent<{ count: number }>).detail.count,
+                }),
+              );
+              addEventListener('colab:block-draft-durable', () =>
+                Object.assign(window, { durable: true }),
+              );
+            });
+          const offered = (tab: Page) =>
+            tab.evaluate(() => (window as Window & { offered?: number }).offered);
+          await whole.goto(at(address));
+          const text = whole.locator(`[data-block-id="${outside}"]`);
+          await expect(text).toBeVisible();
+          await restartColab(world, door, async () => {
+            await expect(whole.locator('[data-attention="reconnecting"]').first()).toBeAttached({
+              timeout: 30_000,
+            });
+            await text.click();
+            await text.locator('[contenteditable="true"]').press(textEnd);
+            await whole.keyboard.type(' unsent');
+            await whole.waitForFunction(() => (window as Window & { durable?: boolean }).durable);
+            await whole.goto('about:blank');
+          });
+          const notice = (tab: Page) =>
+            tab.getByRole('status').filter({ hasText: 'Your unsaved text was restored' });
+          await page.goto('about:blank');
+          await page.goto(alone);
+          await expect.poll(() => offered(page), { timeout: 30_000 }).toBe(0);
+          await expect(notice(page)).toHaveCount(0);
+          await whole.goto(at(address));
+          await expect.poll(() => offered(whole), { timeout: 30_000 }).toBe(1);
+          await expect(notice(whole)).toBeVisible();
+          await whole.close();
+        });
+
+        await test.step('a drawing goes to the Chat of this browser only', async () => {
+          await page.bringToFront();
+          const drawOn = (tab: Page) => tab.getByRole('button', { name: 'Draw on this' });
+          await images.hover();
+          await expect(drawOn(page)).toHaveCount(0);
+          await openChat(page);
+          await sendChat(page, await composeChat(page, agent, 'About billing'));
+          await until(() => agent.received().length === 1, 'the turn delivered');
+          await page.mouse.move(2, 2);
+          await images.hover();
+          await expect(drawOn(page)).toBeVisible();
+          // Another browser sees that Chat, and has none of its own yet.
+          const other = await pairBrowser(world, 'there', { talk: true });
+          const there = await other.context.newPage();
+          await there.goto(alone);
+          await openChat(there);
+          await expect(there.getByTestId('chat-panel').getByText('About billing')).toBeVisible();
+          await there.locator('[data-block-id] img').hover();
+          await expect(drawOn(there)).toHaveCount(0);
+        });
       },
       undefined,
       { pageStore },

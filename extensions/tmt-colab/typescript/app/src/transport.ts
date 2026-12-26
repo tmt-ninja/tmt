@@ -22,6 +22,7 @@ import type {
   SubpageBatchResult,
   WorkAction,
 } from './save.js';
+import type { BlockDraft } from './block-drafts.js';
 import type { BlockOp } from './block-model.js';
 export interface AloneTopic {
   readonly id: string;
@@ -208,6 +209,8 @@ export interface PageBinding {
   blocks?(ops: readonly BlockOp[], attachments?: attachment.DocumentChange): Promise<BlocksOutcome>;
   /** The page is one topic of a page, opened on its own (`topic-alone.ts`). */
   readonly inTopic?: boolean;
+  /** Those of the page's drafts that are of this topic's blocks; the others wait on the page. */
+  topicDrafts?(drafts: readonly BlockDraft[]): Promise<BlockDraft[]>;
   /** Metadata writes belong only to the authenticated owner device, independently of Work. */
   canMetadata?(): boolean;
   /** Invalidate optional owner progress after an already-observed child state changes. */

@@ -5,6 +5,8 @@ import { BlockTree } from '../src/block-tree.js';
 import type { BlockEntry } from '../src/blocks.js';
 import { isChatThread, topicChatId } from '../src/thread-records.js';
 import { mayBeTopic } from '../src/use-block-editing.js';
+import type { BlockDraft } from '../src/block-drafts.js';
+import { LiveDocumentFiles, type DocumentFilesOptions } from '../src/document-files.js';
 import { aloneBinding, aloneBlocks, aloneView, pageOps } from '../src/topic-alone.js';
 import type { PageBinding, PageView } from '../src/transport.js';
 
@@ -183,6 +185,101 @@ describe('the binding of a topic opened on its own', () => {
       'lostCard',
       'under',
     ]);
+  });
+  it('writes nothing to a block that has left the topic, however late the write comes', async () => {
+    const { binding, show } = page();
+    const alone = aloneBinding(binding as unknown as PageBinding, T, PAGE);
+    alone.subscribe(vi.fn(), vi.fn());
+    const undo: BlockOp[] = [{ op: 'delete', id: 'one' }];
+    await alone.blocks!(undo);
+    show({ ...VIEW, blocks: { ...PAGE, one: { ...PAGE.one!, parent: 'root' } } });
+    binding.blocks.mockClear();
+    const refused: BlockOp[][] = [
+      undo,
+      [{ op: 'text', id: 'one', set: 'x', base: 'one', overlap: 'both' }],
+      [{ op: 'delete', id: 'deep' }, ...undo],
+      [{ op: 'move', id: 'deep', parent: 'root', after: 'one' }],
+      [{ op: 'insert', id: 'x', type: 'paragraph', parent: 'before', after: null }],
+    ];
+    for (const ops of refused)
+      await expect(alone.blocks!(ops)).rejects.toMatchObject({ code: 'COLAB_BLOCK_NOT_FOUND' });
+    expect(binding.blocks).not.toHaveBeenCalled();
+    // The page may not show yet what this tab has just made, and a deleted block comes back.
+    await alone.blocks!([{ op: 'text', id: 'new', set: 'x', base: '', overlap: 'both' }]);
+    await alone.blocks!([{ op: 'restore', id: 'gone' }]);
+    await alone.blocks!([{ op: 'move', id: 'deep', parent: 'root', after: 'card' }]);
+    expect(binding.blocks).toHaveBeenCalledTimes(3);
+  });
+  it('puts a block with a file in the topic, and asks where it is once the file is ready', async () => {
+    let ready = () => {};
+    const blocks = vi.fn(async () => ({ droppedHunks: [], seq: 1 }));
+    const { binding, show } = page();
+    const files = new LiveDocumentFiles({
+      service: { publication: () => new Promise<[]>((done) => (ready = () => done([]))) },
+      source: () => '',
+      publish: async () => {},
+      blocks,
+      page: () => ({ blocks: PAGE }),
+    } as unknown as DocumentFilesOptions);
+    const alone = aloneBinding({ ...binding, blocks, files } as unknown as PageBinding, T, PAGE);
+    alone.subscribe(vi.fn(), vi.fn());
+    expect(alone.files).toBe(alone.files);
+    const image = (after: string | null): BlockOp => ({
+      op: 'insert',
+      id: 'x',
+      type: 'image',
+      parent: 'root',
+      after,
+    });
+    const descriptor = { attachmentId: 'file' };
+    const stored = [{ original: { descriptor } }] as never;
+    const added = alone.files!.addToBlocks!(stored, [image('one')]);
+    ready();
+    await added;
+    expect(blocks.mock.lastCall).toEqual([[{ ...image('one'), parent: T }], { set: [descriptor] }]);
+    // An Undo of a file's deletion, with the file still to be listed.
+    await alone.files!.changeWithBlocks!([image(null)], { set: [descriptor] } as never);
+    expect(blocks.mock.lastCall).toEqual([[{ ...image(null), parent: T }], { set: [descriptor] }]);
+    blocks.mockClear();
+    const late = alone.files!.addToBlocks!(stored, [image('one')]);
+    show({ ...VIEW, blocks: { ...PAGE, one: { ...PAGE.one!, parent: 'root' } } });
+    ready();
+    await expect(late).rejects.toMatchObject({ code: 'COLAB_BLOCK_NOT_FOUND' });
+    await expect(
+      alone.files!.changeWithBlocks!([{ op: 'delete', id: 'one' }], { remove: ['file'] }),
+    ).rejects.toMatchObject({ code: 'COLAB_BLOCK_NOT_FOUND' });
+    expect(blocks).not.toHaveBeenCalled();
+  });
+  it('offers the drafts of its own blocks, deleted ones too', async () => {
+    const draft = (id: string, table?: string) =>
+      ({ target: id, id, ...(table && { cell: { table, column: 'c' } }) }) as BlockDraft;
+    const drafts = [
+      draft('one'),
+      draft('before'),
+      draft('gone'),
+      draft('row', 'card'),
+      draft('row2', 'after'),
+      draft('stored'),
+      draft('elsewhere'),
+    ];
+    const removed = [
+      { id: 'stored', block: entry('paragraph', 'card', 'x') },
+      { id: 'elsewhere', block: entry('paragraph', 'root', 'x') },
+    ];
+    const { binding, show } = page();
+    const alone = aloneBinding(
+      { ...binding, earlier: { removed: async () => removed } } as unknown as PageBinding,
+      T,
+      PAGE,
+    );
+    alone.subscribe(vi.fn(), vi.fn());
+    const own = async () => (await alone.topicDrafts!(drafts)).map(({ id }) => id);
+    expect(await own()).toEqual(['one', 'gone', 'row', 'stored']);
+    show({ ...VIEW, blocks: { ...PAGE, one: { ...PAGE.one!, parent: 'root' } } });
+    expect(await own()).toEqual(['gone', 'row', 'stored']);
+    // Without the list of deleted blocks it says nothing about one that is not there.
+    const plain = aloneBinding(binding as unknown as PageBinding, T, PAGE);
+    expect((await plain.topicDrafts!(drafts)).map(({ id }) => id)).toEqual(['one', 'gone', 'row']);
   });
   it('is the page in everything else', () => {
     const { binding } = page();

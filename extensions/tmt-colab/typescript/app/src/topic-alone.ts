@@ -1,8 +1,12 @@
 import { type BlockOp, PAGE_PARENT } from './block-model.js';
+import type { BlockDraft } from './block-drafts.js';
 import type { BlockEntry } from './blocks.js';
+import { SaveRefused } from './save.js';
+import { text } from './strings.js';
+import type { BlocksWrite, DocumentFiles } from './document-files.js';
 import { topicOfChat, type ThreadView } from './thread-records.js';
 import type { ThreadBinding } from './thread-store.js';
-import { topicCodes } from './topics.js';
+import { topicCode } from './topics.js';
 import type { PageBinding, PageSnapshot, PageView } from './transport.js';
 
 /** What topic `id` holds, deleted blocks too, as a page of its own (#9479): the topic is the page
@@ -54,16 +58,8 @@ export function pageOps(ops: readonly BlockOp[], id: string): BlockOp[] {
   );
 }
 
-/** A topic's code on its page. */
-export const topicCode = (blocks: Readonly<Record<string, BlockEntry>>, id: string) =>
-  topicCodes(
-    Object.entries(blocks).map(([at, { type, props, deleted }]) => ({
-      id: at,
-      type,
-      props,
-      deleted: deleted !== undefined,
-    })),
-  ).get(id)!;
+/** The members of an operation that hold the ID of a block. */
+const NAMES_A_BLOCK = new Set(['id', 'parent', 'after', 'through']);
 
 /** A thread of the page's as the topic's Chat. Kept with it, so a turn is drawn once. */
 const chats = new WeakMap<ThreadView, ThreadView>();
@@ -94,6 +90,7 @@ export function aloneView(view: PageView, id: string): PageView | undefined {
     title: topic.text?.s ?? '',
     owner: (topic.props.owner as PageView['owner']) ?? view.owner,
     icon: undefined,
+    template: undefined,
     team: undefined,
     work: undefined,
     priority: undefined,
@@ -115,6 +112,26 @@ export function aloneBinding(
   opened: PageView['blocks'],
 ): PageBinding {
   let blocks = opened ?? {};
+  const at = (block: string) => (Object.hasOwn(blocks, block) ? blocks[block] : undefined);
+  /** Every write goes through here. A block can have left the topic since the change was made, by an
+   * Undo of long ago too: then nothing is written. One that the page does not have is the serve's to
+   * judge: this tab may have just made it. */
+  const write: BlocksWrite = async (ops, files) => {
+    const sent = pageOps(ops, id);
+    const inside = isInside(id, at);
+    for (const op of sent)
+      for (const [key, name] of Object.entries(op))
+        if (NAMES_A_BLOCK.has(key) && at(name as string) && !inside(name as string))
+          throw new SaveRefused('COLAB_BLOCK_NOT_FOUND', text.topic.left);
+    return binding.blocks!(sent, files);
+  };
+  const removed = async () => {
+    const all = (await binding.earlier?.removed()) ?? [];
+    // The page store has a deleted block here only, not in the page.
+    const gone = new Map(all.map(({ id: block, block: entry }) => [block, entry]));
+    const inside = isInside(id, (block) => gone.get(block) ?? at(block));
+    return all.filter((entry) => entry.id !== id && inside(entry.id));
+  };
   const changed: Partial<PageBinding> = {
     subscribe: (publish, failed) =>
       binding.subscribe((view) => {
@@ -124,7 +141,17 @@ export function aloneBinding(
         else failed(new Error('This topic is no longer on its page.'));
       }, failed),
     blocksOver: binding.blocksOver && ((ops) => binding.blocksOver!(pageOps(ops, id))),
-    blocks: binding.blocks && ((ops, files) => binding.blocks!(pageOps(ops, id), files)),
+    blocks: binding.blocks && write,
+    topicDrafts: async (drafts) => {
+      const inside = isInside(id, at);
+      const of = ({ id: block, cell }: BlockDraft) => cell?.table ?? block;
+      const gone = drafts.every((draft) => at(of(draft)))
+        ? []
+        : (await removed().catch(() => [])).map((entry) => entry.id);
+      return drafts.filter((draft) =>
+        at(of(draft)) ? inside(of(draft)) : gone.includes(of(draft)),
+      );
+    },
     // Its title is the topic's text. The revision is the title that was read.
     metadataRevision: binding.blocks && (async (shown) => shown.title ?? ''),
     metadata:
@@ -138,13 +165,7 @@ export function aloneBinding(
     inTopic: true,
     earlier: binding.earlier && {
       texts: (block) => binding.earlier!.texts(block),
-      removed: async () => {
-        const all = await binding.earlier!.removed();
-        // The page store has a deleted block here only, not in the page.
-        const gone = new Map(all.map(({ id: block, block: entry }) => [block, entry]));
-        const inside = isInside(id, (block) => gone.get(block) ?? blocks[block]);
-        return all.filter((entry) => entry.id !== id && inside(entry.id));
-      },
+      removed,
     },
     // These are of the whole page.
     work: undefined,
@@ -164,6 +185,22 @@ export function aloneBinding(
           }),
         };
       return of && chat!.as;
+    },
+  });
+  let files: { of: DocumentFiles; as: DocumentFiles } | undefined;
+  Object.defineProperty(changed, 'files', {
+    get() {
+      const of = binding.files;
+      if (of && files?.of !== of)
+        files = {
+          of,
+          as: over(of, {
+            addToBlocks: of.addToBlocks && ((stored, ops) => of.addToBlocks!(stored, ops, write)),
+            changeWithBlocks:
+              of.changeWithBlocks && ((ops, change) => of.changeWithBlocks!(ops, change, write)),
+          }),
+        };
+      return of && files!.as;
     },
   });
   return over(binding, changed);

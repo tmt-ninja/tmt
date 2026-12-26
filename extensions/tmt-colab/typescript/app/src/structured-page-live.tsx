@@ -208,6 +208,7 @@ export function LiveStructuredPage({
     else if (!held) for (const waiter of waiting.current.splice(0)) waiter.fail();
   }, [write, held]);
   const [restored, setRestored] = useState<BlockDraft[]>([]);
+  const topicDrafts = binding?.topicDrafts;
   const ownerRoot = recovery?.store.recoveryOwner?.();
   const [offerScope, setOfferScope] = useState<
     DraftOfferScope & { issues: DraftRecoveryIssue[] }
@@ -242,6 +243,10 @@ export function LiveStructuredPage({
             ? recovery.store.recover(recovery.page)
             : { drafts: await recovery.store.load(recovery.page), issues: [] };
         })
+        .then(async (result) =>
+          // What is wrong with the page's drafts is told on the page.
+          result && topicDrafts ? { drafts: await topicDrafts(result.drafts), issues: [] } : result,
+        )
         .then(
           (result) => {
             if (!result || !stillCurrent()) return;
@@ -272,7 +277,7 @@ export function LiveStructuredPage({
           () => {},
         );
     },
-    [ownerRoot, ownerSession, recovery, setOfferScope, shared],
+    [ownerRoot, ownerSession, recovery, setOfferScope, shared, topicDrafts],
   );
   useEffect(() => {
     let active = true;
@@ -495,6 +500,8 @@ export function LiveStructuredPage({
     busy.current.add(draft.target);
     try {
       if (!live.current) throw new SaveHeld();
+      // Its block has left the topic: the draft waits on the page.
+      if (topicDrafts && !(await topicDrafts([draft])).length) return;
       const current = present(draft);
       if (current === undefined || !heldByPage(draft, current)) {
         if (current === undefined) {
@@ -544,6 +551,14 @@ export function LiveStructuredPage({
       if (block && heldByPage(draft, shown ?? '')) void dismiss(draft);
     }
   }, [offerReady, records, restored, dismiss]);
+  useEffect(() => {
+    if (!topicDrafts || !restored.length) return;
+    let active = true;
+    void topicDrafts(restored).then((own) => {
+      if (active && own.length < restored.length) setRestored(own);
+    });
+    return () => void (active = false);
+  }, [records, restored, topicDrafts]);
   useEffect(() => {
     onDrawn?.(tree.flat());
   }, [tree, onDrawn]);

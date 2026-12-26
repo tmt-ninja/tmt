@@ -128,12 +128,14 @@ function showConversation(key: string) {
   show?.(kind === 'thread' ? { writer: writer!, id: id! } : undefined);
 }
 let pageOpen: string | undefined;
-let pageChat: Conversation | undefined;
-/** `inTopic`: one topic of the page, whose Chat is a thread and not the page's Chat (#9479). */
-export function onPage(page: string, opens: Show, inTopic = false) {
+let chat: Conversation | undefined;
+/** The Chat of this page or topic in which this device writes, once there is one. */
+export const setChat = (key: string | undefined) => {
+  chat = key ? { key, label: 'Chat' } : undefined;
+};
+export function onPage(page: string, opens: Show) {
   show = opens;
   pageOpen = page;
-  pageChat = inTopic ? undefined : chatOf(page);
   const deaf = onDrawn((of, board) => {
     const name = `${of}/${board}`;
     if (open && !open.aside && nameOf(open.conversation.key) === name) return;
@@ -147,21 +149,22 @@ export function onPage(page: string, opens: Show, inTopic = false) {
     marked.clear();
     show = undefined;
     pageOpen = undefined;
-    pageChat = undefined;
     arriving = undefined;
     closeBoard();
   };
 }
-/** "Draw on this": on the board of the conversation at hand, else on that of the page's Chat. */
+/** "Draw on this": on the board of the conversation at hand, else on that of Chat. */
 let atHand: Conversation | undefined;
-let arriving: Drawing | undefined;
+let arriving: { readonly key: string; readonly drawing: Drawing } | undefined;
 export const drawOn = (drawing: Drawing) => {
   // On a phone the board covers Chat, so it does not wait until Chat has opened.
-  const conversation = open?.conversation ?? atHand ?? (phone() ? pageChat : undefined);
+  const conversation = open?.conversation ?? atHand ?? (phone() ? chat : undefined);
   if (conversation) openBoard(conversation, { drawing });
-  else arriving = drawing;
-  if (!conversation) show?.();
-  return !!conversation || !!show;
+  else if (chat && show) {
+    arriving = { key: chat.key, drawing };
+    show();
+  } else return false;
+  return true;
 };
 
 /** The message box of a conversation takes the board's picture and structure as files. */
@@ -169,8 +172,9 @@ const boxes = new Map<string, (files: readonly File[]) => void>();
 export function registerBox(conversation: Conversation, take: (files: readonly File[]) => void) {
   boxes.set(conversation.key, take);
   if (!atHand || conversation.label === 'Chat') atHand = conversation;
-  if (arriving) {
-    const drawing = arriving;
+  // Another conversation's box can come first: the drawing waits for its own.
+  if (arriving?.key === conversation.key) {
+    const { drawing } = arriving;
     arriving = undefined;
     // This runs while the box is mounted; the board opens once that is done.
     queueMicrotask(() => openBoard(conversation, { drawing }));

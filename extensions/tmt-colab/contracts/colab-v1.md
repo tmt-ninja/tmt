@@ -4489,6 +4489,9 @@ refuses every type that it does not know.
   the topic's: their digits, one XOR the other, as a version 4 UUID. It asks the topic's `owner`, else the page's. The topic on
   its own shows these threads as its Chat; the page and an older app show them as comments on the topic. As Chat, it makes no
   to-do, its messages take times after all that this Chat has, and a guest does not get it.
+- What a person changes in the topic on its own goes to the page as one batch, with the topic as the parent of its top blocks. The
+  browser refuses a batch, an Undo too, that names a block of the page outside the topic when it is sent. Drafts of
+  such blocks, and what is about the whole page, are offered on the page only.
 - A guest edits its title and what it holds, and moves it. They do not make, delete or archive one, nor set its code or owner.
 - The page draws its title as a level 2 heading and its blocks after it, without a frame. Its code, owner and menu show at the
   title, for the pointer or the caret. An archived one is one line. Its section counts what it holds and nothing after it. The outline lists it with

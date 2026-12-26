@@ -1,4 +1,4 @@
-import { aloneSnapshot, topicCode } from './topic-alone.js';
+import { topicCode } from './topics.js';
 import { addressedTopics } from './topic-address.js';
 import { TopicPlace } from './topic-place.js';
 import { blockNode, laterTop } from './later-blocks.js';
@@ -1110,6 +1110,7 @@ const topicPage = createRoute({
     // An archived topic is a page of its own.
     if (open.archived) throw openShortPage(open.pageId, location);
     const snapshot = await loadPage(context, open.pageId, signal);
+    const { aloneSnapshot } = await import('./topic-alone.js');
     const alone = aloneSnapshot(snapshot, open.topicId);
     if (!alone) {
       snapshot.binding?.close();
@@ -1136,7 +1137,8 @@ const shortPage = createRoute({
   }),
   // A number names one page for good, so a known one opens without reading the catalog again.
   beforeLoad: ({ context, params, location }) => {
-    const pageId = context.numberedPage?.(params.prefix);
+    // One that is a topic's code too is looked up again: a topic may have it now.
+    const pageId = !topicSelector(params.prefix) && context.numberedPage?.(params.prefix);
     if (pageId) throw openShortPage(pageId, location);
   },
   loader: async ({ context, params, location }) => {
@@ -3785,7 +3787,7 @@ function OpenPage({
     showsComputedStatus(archived || liveError ? undefined : snapshot.binding);
   // Without a status chip to open, the bar offers the sub-pages alone (#6652): a chip up to the
   // phone width, then the page menu's Sub-pages (N), which opens them as a sheet.
-  const viewerSubpages = workControls && !barStatus && hierarchy.hasSubpages;
+  const viewerSubpages = workControls && !view.topic && !barStatus && hierarchy.hasSubpages;
   // The page's section progress beside its status (#6619): done sections over counted ones.
   const pageSectionTotals = pageSections?.length ? sectionTotals(pageSections) : undefined;
   const projectControls = (
@@ -3892,7 +3894,7 @@ function OpenPage({
             : text.archiveAnnouncement)
         }
         actions={
-          archived && transport.management ? (
+          archived && transport.management && !view.topic ? (
             <BrowserAction
               type="button"
               variant="secondary"
@@ -4671,6 +4673,7 @@ function OpenPage({
         end={
           design ? undefined : (
             <PageHeaderActions
+              topic={!!view.topic}
               attention={{
                 ready:
                   !discussionPending &&
@@ -4804,6 +4807,8 @@ function OpenPage({
                   setViewerSheet(true);
                 } else if (action === 'open-parent' && hierarchy.parentPage) {
                   routing.open(`/pages/${hierarchy.parentPage.id}`);
+                } else if (action === 'open-page') {
+                  routing.open(`/pages/${snapshot.id}`);
                 } else if (action === 'add-subpage') {
                   setAddingSubpage(true);
                 } else if (action === 'team-work-page') {
@@ -5005,7 +5010,8 @@ function OpenPage({
       )}
       <Boards
         page={snapshot.id}
-        inTopic={!!snapshot.topic}
+        topic={snapshot.topic?.id}
+        device={snapshot.binding?.discussion?.deviceId}
         archived={archived}
         threads={view.threads}
         show={(thread) =>
@@ -5357,7 +5363,7 @@ function OpenPage({
                 result={pageResources}
                 view={view}
                 binding={pageBinding}
-                blocked={archived || !!liveError}
+                blocked={archived || !!liveError || !!view.topic}
                 openLink={(href, trigger) =>
                   requestPageLink(
                     {
@@ -5374,7 +5380,7 @@ function OpenPage({
               />
             ) : null,
           footer:
-            panel === 'resources' && pageOwner && !archived ? (
+            panel === 'resources' && pageOwner && !archived && !view.topic ? (
               <PageAgentSend
                 label={text.resources.askAgent}
                 disabled={pageAgentSendBlocked !== undefined}

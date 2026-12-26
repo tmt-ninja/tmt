@@ -1243,6 +1243,9 @@ export const text = {
     linkCopied: 'Topic link copied.',
     /** The first entry of a topic's menu. */
     open: 'Open on its own',
+    /** The first entry of the More menu of a topic opened on its own. */
+    openPage: 'Open the page',
+    left: 'That block is no longer in this topic. Open the page to change it.',
     untitled: 'Untitled topic',
     /** An address that names more than one thing. */
     choose: (pages: boolean) => (pages ? 'Choose a topic or a page' : 'Choose a topic'),
