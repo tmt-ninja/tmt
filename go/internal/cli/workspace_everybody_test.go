@@ -7,6 +7,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -173,6 +174,41 @@ func TestAMemberOfAnOlderWorkspaceIsNamed(t *testing.T) {
 	for _, want := range []string{"Known (no pane)", "run " + flavor.Binary + " resume -- Known", "Unlearned (no pane)", "run " + flavor.Binary + " resume --new -- Unlearned"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+}
+
+// What a restore into a named host leaves out names a command for that host.
+func TestARestoreIntoAHostNamesItInEveryCommand(t *testing.T) {
+	later := restorePart{source: workspace.Source{Host: "tmux", Socket: "/tmp/old.sock"}}
+	if command := laterCommand(later); command != flavor.Binary+" workspace restore --socket '/tmp/old.sock'" {
+		t.Errorf("without a host: %s", command)
+	}
+	later.where = "rex"
+	if command := laterCommand(later); command != flavor.Binary+" workspace restore --socket '/tmp/old.sock' --host rex" {
+		t.Errorf("with a host: %s", command)
+	}
+	smaller := restorePart{source: workspace.Source{Host: "pty", Document: workspace.Document{Digest: "d", RequiresConfirmation: true,
+		Generation: &workspace.Generation{ID: "g:small"}, Baseline: &workspace.Generation{ID: "g:whole"}}}}
+	report := application{}.restorePart(t.Context(), home.Root{}, invocation{options: map[string]string{"host": "tmux"}}, smaller, nil, nil)
+	if failure, refused := report.(*output.Failure); !refused || !strings.Contains(failure.Message, " --host tmux.") {
+		t.Errorf("the consent for the smaller workspace names another host: %+v", report)
+	}
+}
+
+func TestARestoreInRexSaysWhatBecomesOfTheOldPanes(t *testing.T) {
+	const old = "In rex members open in new tabs. The old panes stay as they are; close one when nothing in it is needed."
+	for _, from := range []string{"rex", "tmux"} {
+		report := workspaceOpenReport{Host: "rex", From: openSource{Host: from}, Panes: []workspace.OpenedPane{{Name: "a", Status: "started"}}}
+		var text strings.Builder
+		if err := report.Human(&text); err != nil || strings.Contains(text.String(), old) != (from == "rex") {
+			t.Errorf("from %s (%v): %s", from, err, text.String())
+		}
+		text.Reset()
+		found := everybody{parts: []restorePart{{source: savedPlaces(from, "/socket", "pty", "a")}}}
+		ask := guide{in: strings.NewReader("\n"), out: &text}
+		if _, _, err := ask.place(found, nil, "", false); err != nil || strings.Contains(text.String(), "each where they were  (in rex in new tabs)") != (from == "rex") {
+			t.Errorf("question for %s (%v): %s", from, err, text.String())
 		}
 	}
 }

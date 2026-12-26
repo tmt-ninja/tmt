@@ -674,3 +674,48 @@ func TestLiveLaunchOpensAPaneThatCloses(t *testing.T) {
 		t.Fatalf("closing the last pane ended the session: %+v, %v", sessions, err)
 	}
 }
+
+func TestLiveLayoutOutlivesARestart(t *testing.T) {
+	r := startRex(t)
+	r.rex("new", "work", "--shell=none", "--json", "--", "/bin/cat")
+	for _, split := range [][2]string{{"right", "63"}, {"below", "40"}, {"right", "75"}} {
+		r.rex("split", "-s", "work", "--split", split[0], "--ratio", split[1], "--shell=none", "--json", "--", "/bin/cat")
+	}
+	lone := r.pane("work", "/bin/cat")
+	d := newDriver(process.Runner{}, "0.0.0-test")
+	read := func() driverprotocol.LayoutResponse {
+		t.Helper()
+		got, err := d.Layout(request(driverprotocol.LayoutRequest{Socket: r.socket}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := got.Check(d.grammar); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	before := read()
+	if len(before.Sessions) != 1 || len(before.Sessions[0].Windows) != 2 || before.Sessions[0].Name != "work" {
+		t.Fatalf("layout %+v", before)
+	}
+	root := before.Sessions[0].Windows[0].Root
+	inner := root.Second
+	if root.Split != driverprotocol.LayoutColumns || root.Ratio != 0.37 || inner.Split != driverprotocol.LayoutRows || inner.Ratio != 0.6 ||
+		inner.Second.Split != driverprotocol.LayoutColumns || inner.Second.Ratio != 0.25 || len(root.Panes()) != 4 {
+		t.Fatalf("three nested splits became %+v", root)
+	}
+	if got := before.Sessions[0].Windows[1].Root.Pane; got != lone {
+		t.Fatalf("the second window shows %q, want %q", got, lone)
+	}
+
+	r.stopServer(r.server)
+	r.start()
+	after := read()
+	if after.ServerID == nil || *after.ServerID != *before.ServerID {
+		t.Fatalf("the server ID changed over a restart: %v, %v", before.ServerID, after.ServerID)
+	}
+	want, _ := json.Marshal(before.Sessions)
+	if got, _ := json.Marshal(after.Sessions); !bytes.Equal(got, want) {
+		t.Fatalf("after the restart\n%s\nbefore it\n%s", got, want)
+	}
+}

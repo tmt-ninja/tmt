@@ -212,13 +212,13 @@ type DamagedFile struct {
 	Agents       *uint16 `json:"agents,omitempty"`
 }
 
-// DamagedFiles names every file of one store that cannot be used. Host is tmux
-// or pty.
+// DamagedFiles names every file of one store that cannot be used.
 func DamagedFiles(root home.Root, host, socket string) []DamagedFile {
-	if host == "tmux" {
-		return damagedInStore(root, digestHex([]byte(socket)), socket)
+	if host == builtinStoreKey {
+		return damagedInStore(root, builtinStoreKey, "")
 	}
-	return damagedInStore(root, builtinStoreKey, "")
+	address := ServerAddress(host, socket)
+	return damagedInStore(root, storeKey(address), address)
 }
 
 func damagedInStore(root home.Root, key, socket string) []DamagedFile {

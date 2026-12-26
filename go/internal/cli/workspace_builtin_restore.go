@@ -140,9 +140,7 @@ func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root,
 	}
 	defer end()
 	entry, _ := choice.Selection()
-	rows := choice.Restore(ctx, root, fresh, func(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
-		return app.observeWorkspaceRestoreBinding(ctx, root, identity, binding)
-	}, func(ctx context.Context, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
+	rows := choice.Restore(ctx, root, fresh, app.memberRunning(root), func(ctx context.Context, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
 		return startWorkspaceBuiltinMember(ctx, root, id, folder, fresh)
 	})
 	choice.Confirm(ctx, root, rows)

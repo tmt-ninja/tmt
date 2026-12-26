@@ -598,6 +598,7 @@ func TestWorkspaceRefreshFollowsNativeCommandEligibility(t *testing.T) {
 func TestOwnedChildIsForegroundWithoutLeaseOrNpmOwner(t *testing.T) {
 	tmux := core.Binding{Server: core.ServerEvidence{Host: "tmux"}}
 	pty := core.Binding{Server: core.ServerEvidence{Host: "pty"}}
+	rex := core.Binding{Server: core.ServerEvidence{Host: "rex"}}
 	resume := &core.ResumeExpectation{}
 	for _, tc := range []struct {
 		intent      hookLaunchIntent
@@ -612,7 +613,8 @@ func TestOwnedChildIsForegroundWithoutLeaseOrNpmOwner(t *testing.T) {
 		{hookLaunchIntent{Driver: core.DriverClaude, Resume: resume}, false, false, true},
 		{hookLaunchIntent{Driver: core.DriverClaude, Resume: resume}, true, false, false},
 		{hookLaunchIntent{Driver: core.DriverAgy, Expected: tmux, Resume: resume}, false, false, true},
-		{hookLaunchIntent{Driver: core.DriverAgy, Expected: pty, Resume: resume}, false, false, false},
+		{hookLaunchIntent{Driver: core.DriverAgy, Expected: pty, Resume: resume}, false, false, true},
+		{hookLaunchIntent{Driver: core.DriverAgy, Expected: rex, Resume: resume}, false, false, true},
 		{hookLaunchIntent{Driver: "pi"}, false, false, false},
 	} {
 		if got := ownedChildIsForeground(tc.intent, tc.leased, tc.npm); got != tc.want {
