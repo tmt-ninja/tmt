@@ -1,0 +1,61 @@
+/* What a conversation shows of its board while no board is open (#9466). */
+.board-open {
+  position: relative;
+  display: inline-flex;
+}
+/* An agent drew on it while it was closed. */
+.board-open[data-drawn]::after {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tmt-ui-color-mark-blue);
+  content: '';
+  pointer-events: none;
+}
+
+/* A board in a message, and in the message box before it is sent. */
+.board-tag {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+  font-size: 12px;
+  pointer-events: none;
+}
+.board-tag svg {
+  width: 12px;
+  height: 12px;
+}
+.attachment-pending-item[data-board] {
+  position: relative;
+  width: 248px;
+  max-width: 100%;
+  height: 136px;
+  padding: 0;
+}
+.attachment-pending-item[data-board] img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.attachment-pending-item[hidden] {
+  display: none;
+}
+/* The whole board shows, also a tall one. */
+.attachment-thumbnail:has(+ .board-tag, > .board-tag) {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.board-tag svg {
+  flex: none;
+}

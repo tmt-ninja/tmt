@@ -2,7 +2,7 @@
 // drawing component. The trial keeps boards in this browser; the record comes in step 2.
 import { useSyncExternalStore } from 'react';
 import type { BoardView, KeptBoard } from './canvas.js';
-import { parseBoard, type Board, type BoardEdit } from './structure.js';
+import type { Board, BoardEdit } from './structure.js';
 
 export interface Conversation {
   /** `chat:<page>` or `thread:<id>`. */
@@ -53,8 +53,6 @@ export type FromAgent = ({ readonly board: Board } | { readonly edit: BoardEdit 
 };
 const fromAgent = new Map<string, FromAgent[]>();
 export function agentDraws(key: string, drawing: FromAgent) {
-  // Refused here, so that the agent hears why and nobody sees half a board.
-  if ('board' in drawing) parseBoard(drawing.board);
   fromAgent.set(key, [...(fromAgent.get(key) ?? []), drawing]);
   set(open && { ...open });
 }

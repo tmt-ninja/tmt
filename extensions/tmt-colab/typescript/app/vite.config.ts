@@ -2,7 +2,7 @@ import { lintConfig } from '../../../../typescript/scripts/lint-config.mjs';
 import { bundledLicenseOutput } from '../../../../typescript/scripts/bundled-license-output.mjs';
 import { build, defineConfig, minifySync } from 'vite-plus';
 import { RENDERER_POLICY } from './test/document-policy.js';
-import { boardAssets } from './board-assets.ts';
+import { boardAssets, boardChunk } from './board-assets.ts';
 import { componentPreview } from './component-preview.ts';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -61,6 +61,7 @@ const diagramChunk = {
         test: /[\\/]mermaid[\\/]dist[\\/]chunks[\\/]mermaid\.core[\\/]/,
         priority: 1,
       },
+      boardChunk,
       // An icon that two chunks draw is otherwise a file of its own, and the native app takes 160.
       { name: 'icons', test: /lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/]/, minShareCount: 2 },
     ],

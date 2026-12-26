@@ -4,9 +4,18 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-/** The hand's letters and the calm ones; another font falls back to the reader's own. */
-const KEPT = /\/(?:Excalifont|Nunito)\//;
+/** The Latin letters of the hand and of the calm look. All others are the reader's own. */
+const KEPT = /\/(?:Excalifont-Regular-a88b72a2|Nunito-Regular-\w+TQ3j6zb)/;
+/** Cuts fonts for an SVG. The board makes PNG only, and this carries 1.8 MB. */
+const SUBSET = /\/subset-(?:shared|worker)\.chunk\.js$/;
 const NOT_HERE = 'virtual:colab-board-not-here';
+
+/** The component and what only it uses, in one file that loads with the first open board. */
+export const boardChunk = {
+  name: 'board-canvas',
+  test: /[\\/]node_modules[\\/](?:@excalidraw|browser-fs-access|canvas-roundrect-polyfill|es6-promise-pool|fractional-indexing|fuzzy|image-blob-reduce|jotai|jotai-scope|open-color|perfect-freehand|pica|png-chunk-text|png-chunks-encode|png-chunks-extract|points-on-curve|tunnel-rat)[\\/]|virtual:colab-board/,
+  priority: 1,
+};
 
 export function boardAssets() {
   const root = path.join(
@@ -27,7 +36,8 @@ export function boardAssets() {
       if (!building || !importer?.startsWith(root)) return;
       const language = /\/locales\/(?!en-)/.test(source);
       if (language) languages++;
-      if (language || source === '@excalidraw/mermaid-to-excalidraw') return NOT_HERE;
+      if (language || SUBSET.test(source) || source === '@excalidraw/mermaid-to-excalidraw')
+        return NOT_HERE;
     },
     // Pasted Mermaid text stays text: the component catches this and goes on.
     load: (id: string) =>
@@ -35,7 +45,11 @@ export function boardAssets() {
         ? "export const parseMermaidToExcalidraw = () => { throw new Error('Not on the board'); };"
         : undefined,
     transform(source: string, id: string) {
-      if (!building || !id.startsWith(root) || !source.includes('ASSETS_FALLBACK_URL')) return;
+      if (!building || !id.startsWith(root)) return;
+      // The letters of the component's own bars, which the board does not show.
+      if (/\.css(?:$|\?)/.test(id))
+        return { code: source.replace(/@font-face\s*{[^}]*}/g, ''), map: null };
+      if (!source.includes('ASSETS_FALLBACK_URL')) return;
       const imports: string[] = [];
       const code = source
         .replace(/"\.\/(fonts\/[^"]+\.woff2)"/g, (_, file: string) => {
