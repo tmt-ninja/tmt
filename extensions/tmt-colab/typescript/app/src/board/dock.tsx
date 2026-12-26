@@ -181,7 +181,7 @@ export function BoardDock() {
             type="button"
             className="board-of"
             aria-expanded={!!areas}
-            disabled={count < 2 && !areas}
+            disabled={!ready}
             onClick={async () => setAreas(areas ? undefined : await ready?.areas())}
           >
             {conversation.label === 'Chat' ? 'This Chat’s board' : 'This comment’s board'}

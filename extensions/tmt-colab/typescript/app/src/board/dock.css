@@ -1,7 +1,8 @@
 /* The board beside its conversation (#9466). All that lies on it is a sheet with one shadow. */
 .board-dock {
   position: fixed;
-  z-index: 49;
+  /* Over the page's own bars, below its dialogs. */
+  z-index: 57;
   inset: var(--tmt-ui-space-m) var(--board-end, 12px) var(--tmt-ui-space-m) auto;
   display: flex;
   flex-direction: column;
@@ -166,10 +167,7 @@
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: 14px;
   background: var(--tmt-ui-surface-sheet);
-  box-shadow: 0 6px 22px color-mix(in srgb, var(--tmt-ui-color-text) 13%, transparent);
-}
-:root[data-theme='dark'] .board-float {
-  box-shadow: 0 6px 22px rgb(0 0 0 / 40%);
+  box-shadow: var(--tmt-ui-shadow-elevation-2);
 }
 .board-pill {
   bottom: 74px;
@@ -318,6 +316,14 @@
   height: 100%;
   background: #fff;
   object-fit: contain;
+}
+
+.attachment-pending-item[hidden] {
+  display: none;
+}
+/* The whole board shows, also a tall one. */
+.attachment-thumbnail:has(+ .board-tag, > .board-tag) {
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .board-switch {

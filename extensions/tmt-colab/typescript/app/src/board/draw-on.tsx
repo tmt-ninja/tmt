@@ -61,15 +61,41 @@ export function DrawOn() {
   const [at, setAt] = useState<{ target: Element; top: number; right: number }>();
   const [state, setState] = useState<'busy' | 'failed'>();
   useEffect(() => {
+    const place = (target: Element) => {
+      const box = target.getBoundingClientRect();
+      setAt({ target, top: Math.max(box.top, 60) + 8, right: innerWidth - box.right + 8 });
+    };
+    // Without a pointer that hovers, the button stands on the picture in the middle of the window.
+    if (matchMedia('(hover: none)').matches) {
+      let frame = 0;
+      let last = '';
+      const look = () => {
+        frame = requestAnimationFrame(look);
+        const middle = innerHeight / 2;
+        const seen = [...document.querySelectorAll(PLACES)].find((one) => {
+          const { top, bottom, height } = one.getBoundingClientRect();
+          return (
+            height > 80 && top < middle && bottom > middle && one.closest('.canvas-structured')
+          );
+        });
+        const box = seen?.getBoundingClientRect();
+        const now = box ? `${Math.round(box.top)} ${Math.round(box.right)}` : '';
+        if (now === last) return;
+        last = now;
+        if (seen) place(seen);
+        else setAt(undefined);
+      };
+      look();
+      return () => cancelAnimationFrame(frame);
+    }
     const over = (event: Event) => {
       const node = event.target as Element | null;
       if (node?.closest('.board-draw-on')) return;
       const block = node?.closest('.tmt-block-images figure, .tmt-block-mockup');
       const target = block?.closest('.canvas-structured') && block.querySelector(PLACES);
       if (!target) return setAt(undefined);
-      const box = target.getBoundingClientRect();
       setState(undefined);
-      setAt({ target, top: Math.max(box.top, 60) + 8, right: innerWidth - box.right + 8 });
+      place(target);
     };
     const away = () => setAt(undefined);
     document.addEventListener('pointerover', over);

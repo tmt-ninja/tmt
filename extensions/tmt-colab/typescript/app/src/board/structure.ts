@@ -288,23 +288,23 @@ export function textSize(text: string): readonly [number, number] {
   const width = Math.max(
     0,
     ...lines.map((line) =>
-      [...line].reduce((sum, letter) => sum + (letter.codePointAt(0)! > 0x2e7f ? 20 : 11), 0),
+      [...line].reduce((sum, letter) => sum + (letter.codePointAt(0)! > 0x2e7f ? 16 : 9), 0),
     ),
   );
-  return [width, lines.length * 25];
+  return [width, lines.length * 20];
 }
 
 /** Every item with a place. Things without one stand in columns, in the direction of their arrows,
- * below what is there already. */
+ * beside what is there already, or below it once that is wide. */
 export function placeItems(items: readonly BoardItem[]): (BoardItem & { readonly at?: Place })[] {
   const size = (item: BoardItem): readonly [number, number] => {
     if (item.at?.length === 4) return [item.at[2]!, item.at[3]!];
     if (Array.isArray(item.size)) return item.size as unknown as readonly [number, number];
     const [width, height] = textSize(item.text ?? '');
-    if (item.kind === 'words') return [Math.max(width, 20), Math.max(height, 25)];
+    if (item.kind === 'words') return [Math.max(width, 16), Math.max(height, 20)];
     if (item.kind === 'picture') return [240, 160];
     const wide = item.shape ? 1.5 : 1;
-    return [Math.max(140, (width + 40) * wide), Math.max(70, (height + 40) * wide)];
+    return [Math.max(150, (width + 36) * wide), Math.max(58, (height + 36) * wide)];
   };
   const things = items.filter(({ kind }) => kind !== 'arrow' && kind !== 'mark');
   const loose = things.filter(({ at }) => !at);
@@ -323,15 +323,18 @@ export function placeItems(items: readonly BoardItem[]): (BoardItem & { readonly
     }
     if (!moved) break;
   }
-  const taken = things.flatMap((item) =>
-    item.at ? [[...item.at.slice(0, 2), ...size(item)] as unknown as Place] : [],
-  );
-  const left = taken.length ? Math.min(...taken.map(([x]) => x)) : 40;
-  const top = taken.length ? Math.max(...taken.map(([, y, , height]) => y + height)) + 80 : 40;
+  const area = boardAreas(items).at(-1)?.at;
+  const beside = !area || area[2] < 1000;
+  const left = area ? (beside ? area[0] + area[2] + 80 : area[0]) : 40;
+  const top = area ? (beside ? area[1] : area[1] + area[3] + 80) : 40;
   const placed = new Map<string, Place>();
   let x = left;
   for (let at = 0; at <= Math.max(0, ...column.values()); at++) {
-    const stack = loose.filter(({ id }) => column.get(id) === at);
+    // What an arrow holds stands in its row; the rest comes below.
+    const held = ({ id }: BoardItem) => arrows.some(({ from, to }) => from === id || to === id);
+    const stack = loose
+      .filter(({ id }) => column.get(id) === at)
+      .toSorted((a, b) => Number(held(b)) - Number(held(a)));
     let y = top;
     for (const item of stack) {
       const [width, height] = size(item);

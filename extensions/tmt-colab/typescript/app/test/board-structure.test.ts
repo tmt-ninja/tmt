@@ -73,7 +73,7 @@ it('says what a pen mark means only where the drawing is clear', () => {
   expect(readMark(line([210, 130], [390, 130]), items)).toEqual({});
 });
 
-it('places what has no place in the direction of the arrows, below the rest', () => {
+it('places what has no place in the direction of the arrows, beside the rest', () => {
   const at = Object.fromEntries(
     placeItems([
       { id: 'old', kind: 'box', at: [40, 40, 200, 100] },
@@ -86,7 +86,7 @@ it('places what has no place in the direction of the arrows, below the rest', ()
     ]).map((item) => [item.id, item.at]),
   );
   expect(at.old).toEqual([40, 40, 200, 100]);
-  for (const id of ['a', 'b', 'c']) expect(at[id]![1]).toBeGreaterThan(140);
+  for (const id of ['a', 'b', 'c']) expect(at[id]![0]).toBeGreaterThan(240);
   expect(new Set(['a', 'b', 'c'].map((id) => at[id]![0])).size).toBe(3);
   expect(arrowBetween([0, 0, 100, 60], [300, 0, 100, 60])).toEqual([
     [106, 30],
@@ -113,6 +113,14 @@ it('changes items by their id, keeps an unknown kind, and refuses what it cannot
   expect(() => parseBoard({ board: 1, items: [{ id: 'x', kind: 'arrow', to: 'y' }] })).toThrow(
     'goes to "y"',
   );
+});
+
+it('goes below what is there once that is wide', () => {
+  const [, under] = placeItems([
+    { id: 'wide', kind: 'box', at: [0, 0, 1200, 100] },
+    { id: 'new', kind: 'box', text: 'New' },
+  ]);
+  expect(under!.at!.slice(0, 2)).toEqual([0, 180]);
 });
 
 it('finds areas by the empty room between them, and tidies only what no mark is about', () => {

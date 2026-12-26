@@ -56,7 +56,10 @@ a:not(
    filters and parts do (#6474). */
 button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
     .needs-filter-button
-  ):not(.tmt-block-segments > button):not(.work-home *)[aria-pressed='true'] {
+  ):not(.tmt-block-segments > button):not(.work-home *):not(
+    .board-dock *,
+    .board-switch *
+  )[aria-pressed='true'] {
   border-color: var(--tmt-ui-color-accent);
   background: var(--tmt-ui-surface-selection);
 }

@@ -10,6 +10,7 @@ import {
   Frame,
   Hand,
   Image as ImageIcon,
+  Keyboard,
   LayoutGrid,
   Minus,
   MousePointer2,
@@ -23,6 +24,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  X,
   Zap,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -219,6 +221,41 @@ export function BoardTools({
   );
 }
 
+const COMMAND = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
+const KEYS: readonly (readonly [string, string])[] = [
+  ...TOOLS.map(([, label], at) => [label, `${(at + 1) % 10}`] as const),
+  ['Note', 'N'],
+  ['Frame', 'F'],
+  ['Laser pointer', 'K'],
+  ['Move the board', 'Space + drag'],
+  ['Nearer, farther', `${COMMAND}+  ${COMMAND}−`],
+  ['See everything', 'Shift 1'],
+  ['Write in a box', 'Enter'],
+  ['Duplicate', `${COMMAND}D`],
+  ['Undo', `${COMMAND}Z`],
+  ['Delete', 'Delete'],
+  ['Let go, then close', 'Esc'],
+];
+/** The keys of the board. It lies on the board, so the page and the conversation stay in sight. */
+export function KeyList({ close }: { close(): void }) {
+  return (
+    <div className="board-list board-float" role="group" aria-label="Keys of the board">
+      <b>Keys</b>
+      <button type="button" className="board-icon" aria-label="Close the keys" onClick={close}>
+        <X aria-hidden="true" />
+      </button>
+      <dl>
+        {KEYS.map(([label, key]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{key}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export function MenuRow({
   icon: Icon = PanelsTopLeft,
   label,
@@ -241,7 +278,13 @@ export function MenuRow({
     </button>
   );
 }
-export const MENU_ICONS = { tidy: LayoutGrid, copy: Copy, mockup: PanelsTopLeft, hand: Spline };
+export const MENU_ICONS = {
+  tidy: LayoutGrid,
+  copy: Copy,
+  mockup: PanelsTopLeft,
+  keys: Keyboard,
+  hand: Spline,
+};
 
 export interface Selected {
   /** The selection on the board's surface, in its pixels. */

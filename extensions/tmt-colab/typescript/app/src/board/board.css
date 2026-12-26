@@ -19,11 +19,6 @@
 .board-canvas .excalidraw .context-menu {
   display: none;
 }
-/* The links of the component's own help lead out of the app. */
-.excalidraw .HelpDialog__header {
-  display: none;
-}
-
 .board-rule {
   flex: none;
   width: 1px;
@@ -167,6 +162,33 @@
 }
 .board-dock .board-line:is(:hover, [aria-pressed='true']) {
   background: var(--tmt-ui-surface-selection);
+}
+.board-list {
+  top: 14px;
+  right: 14px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  box-sizing: border-box;
+  width: 250px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 96px);
+  padding: 10px 14px 12px;
+  overflow: auto;
+}
+.board-list dl {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+}
+.board-list dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.board-list dd {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
 }
 /* A narrow board: the tools keep a size that can be hit, and the rest moves under More. */
 @container board (max-width: 590px) {

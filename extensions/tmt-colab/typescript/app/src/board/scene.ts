@@ -30,9 +30,9 @@ const make = (skeletons: unknown[]) =>
 function drawItem(item: BoardItem, places: ReadonlyMap<string, Place>, hand: boolean) {
   const style = lineStyle(hand);
   const strokeColor = COLORS[item.color ?? 'ink'];
-  const base = { id: item.id, strokeColor, strokeWidth: 2, roughness: style.roughness };
+  const base = { id: item.id, strokeColor, strokeWidth: 1.6, roughness: style.roughness };
   const label = (text: string | undefined) =>
-    text ? { label: { text, strokeColor, fontFamily: style.fontFamily, fontSize: 20 } } : {};
+    text ? { label: { text, strokeColor, fontFamily: style.fontFamily, fontSize: 16 } } : {};
   if (item.kind === 'arrow') {
     const from = item.from ? places.get(item.from) : undefined;
     const to = item.to ? places.get(item.to) : undefined;
@@ -77,7 +77,7 @@ function drawItem(item: BoardItem, places: ReadonlyMap<string, Place>, hand: boo
         y,
         strokeColor,
         fontFamily: style.fontFamily,
-        fontSize: 20,
+        fontSize: 16,
       },
     ]);
   if (item.kind === 'picture' && item.file)

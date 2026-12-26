@@ -11,7 +11,15 @@ import {
 import type { ExcalidrawElement, FileId } from '@excalidraw/excalidraw/element/types';
 import type { BinaryFileData, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
-import { BoardTools, MENU_ICONS, MenuRow, StyleBar, type Selected, type Tool } from './bars.js';
+import {
+  BoardTools,
+  KeyList,
+  MENU_ICONS,
+  MenuRow,
+  StyleBar,
+  type Selected,
+  type Tool,
+} from './bars.js';
 import { drawable, takeDrawing } from './draw-on.js';
 import { closedKey, isWriting, physicalKey } from './keys.js';
 import { editScene, lineStyle } from './scene.js';
@@ -114,6 +122,7 @@ export function BoardCanvas({
   const [filled, setFilled] = useState(false);
   const [tool, setTool] = useState<string>('freedraw');
   const [selected, setSelected] = useState<Selected>();
+  const [list, setList] = useState(false);
   const [room, setRoom] = useState<readonly [number, number]>([0, 0]);
   const names = useRef(
     new Map(Object.values(kept?.files ?? {}).map((one) => [one.id as string, one.name])),
@@ -135,7 +144,8 @@ export function BoardCanvas({
           zoom: { value: kept.view.zoom as never },
         }),
         currentItemStrokeColor: COLORS.ink,
-        currentItemStrokeWidth: 2,
+        currentItemStrokeWidth: 1.6,
+        currentItemFontSize: 16,
         currentItemRoughness: lineStyle(hand).roughness,
         currentItemFontFamily: lineStyle(hand).fontFamily,
       },
@@ -199,6 +209,26 @@ export function BoardCanvas({
         change([...left, ...removed] as ExcalidrawElement[]);
       };
     };
+    /** What somebody else drew must not appear out of sight. */
+    const inSight = (ids: readonly string[]) => {
+      const { items } = readBoard(api.getSceneElements() as never);
+      const { scrollX, scrollY, zoom, width, height } = api.getAppState();
+      const out = items.some(({ id, at }) => {
+        if (!ids.includes(id) || at?.length !== 4) return false;
+        const [x, y] = [(at[0]! + scrollX) * zoom.value, (at[1]! + scrollY) * zoom.value];
+        return (
+          x < 0 ||
+          y < 0 ||
+          x + at[2]! * zoom.value > width ||
+          // The tools lie on the foot of the board.
+          y + at[3]! * zoom.value > height - 70
+        );
+      });
+      const seen = boardAreas(items).findLast(({ at: [x, , across] }) =>
+        items.some(({ id, at }) => ids.includes(id) && at && at[0]! >= x && at[0]! <= x + across),
+      );
+      if (out && seen) made.show(seen.at);
+    };
     const made: BoardHandle = {
       async give(only = false) {
         const ids = api.getAppState().selectedElementIds;
@@ -234,8 +264,13 @@ export function BoardCanvas({
           captureUpdate: CaptureUpdateAction.NEVER,
         });
       },
-      edit: (edit) =>
-        reversible(() => change(editScene(api.getSceneElements(), edit, handRef.current))),
+      edit: (edit) => {
+        const back = reversible(() =>
+          change(editScene(api.getSceneElements(), edit, handRef.current)),
+        );
+        inSight([...(edit.put ?? []), ...(edit.change ?? [])].map(({ id }) => id));
+        return back;
+      },
       replace: (value) =>
         reversible(() => {
           const board = parseBoard(value);
@@ -253,11 +288,7 @@ export function BoardCanvas({
               handRef.current,
             ),
           );
-          api.scrollToContent(undefined, {
-            fitToViewport: true,
-            viewportZoomFactor: 0.8,
-            maxZoom: 1,
-          });
+          inSight(board.items.map(({ id }) => id));
         }),
       async picture(file, name, [width, height]) {
         const id = crypto.randomUUID() as string as FileId;
@@ -280,7 +311,9 @@ export function BoardCanvas({
         };
         change(editScene(api.getSceneElements(), { put: [item] }, handRef.current));
         const added = api.getSceneElements().filter((one) => one.id === item.id);
-        api.scrollToContent(added, { fitToViewport: true, viewportZoomFactor: 0.7, maxZoom: 1 });
+        const [one] = added;
+        // Room beside it for the first remark, where the board is wide enough.
+        if (one) made.show([one.x, one.y, one.width + (one.width < 480 ? 300 : 0), one.height]);
         api.setActiveTool({ type: 'freedraw' });
       },
       area() {
@@ -332,8 +365,7 @@ export function BoardCanvas({
         return (
           Object.keys(state.selectedElementIds).length > 0 ||
           state.activeTool.type !== 'selection' ||
-          !!state.editingTextElement ||
-          !!state.openDialog
+          !!state.editingTextElement
         );
       },
       where(id) {
@@ -362,6 +394,18 @@ export function BoardCanvas({
     surface.current?.querySelector<HTMLElement>('.excalidraw-container')?.focus({
       preventScroll: true,
     });
+  // The pen is for remarks, so it begins red and thin; things begin in ink. Each keeps its color.
+  const colors = useRef<{ pen: Color; rest: Color }>({ pen: 'red', rest: 'ink' });
+  useEffect(() => {
+    if (!api || !filled) return;
+    const pen = tool === 'freedraw';
+    api.updateScene({
+      appState: {
+        currentItemStrokeColor: COLORS[colors.current[pen ? 'pen' : 'rest']],
+        currentItemStrokeWidth: pen ? 0.8 : 1.6,
+      } as never,
+    });
+  }, [api, filled, tool]);
   const pick = (next: Tool) => {
     api?.setActiveTool({ type: next } as never);
     focus();
@@ -396,6 +440,14 @@ export function BoardCanvas({
   };
   const keyDown = (event: ReactKey) => {
     if (readonly || event.nativeEvent.isComposing || isWriting(event.target)) return;
+    // The component's own list covers the window and does not know our keys.
+    const ends = event.key === 'Escape' && list;
+    if (ends || event.key === '?' || (event.shiftKey && event.code === 'Slash')) {
+      event.preventDefault();
+      event.stopPropagation();
+      setList(!list);
+      return;
+    }
     if (closedKey(event)) {
       event.preventDefault();
       event.stopPropagation();
@@ -532,6 +584,14 @@ export function BoardCanvas({
                 }}
               />
             )}
+            {list && (
+              <KeyList
+                close={() => {
+                  setList(false);
+                  focus();
+                }}
+              />
+            )}
             <BoardTools
               tool={tool}
               pick={(next) => (next === 'image' ? chooser.current?.click() : pick(next))}
@@ -584,6 +644,16 @@ export function BoardCanvas({
                     label="Draw everything by hand"
                     pressed={hand}
                     onPress={onHand}
+                  />
+                  <MenuRow
+                    icon={MENU_ICONS.keys}
+                    label="Keys"
+                    keyName="?"
+                    onPress={() => {
+                      close();
+                      setList(true);
+                      focus();
+                    }}
                   />
                 </>
               )}
