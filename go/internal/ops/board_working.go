@@ -590,6 +590,9 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 	if glance != nil && glance.menu != nil || a.chatOnly(id) && a.menuOf(id) != nil {
 		return "" // the form card says what it waits for
 	}
+	if _, line := a.stateLine(id); line != "" {
+		return line
+	}
 	var turn *uint64
 	if snapshot := a.snapshot(); snapshot != nil {
 		if member := snapshot.Roster.Members[id]; member != nil && member.Activity.Phase == PhaseWorking {
@@ -811,6 +814,10 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 	if isQuiet {
 		role = clistyle.RoleWaiting
 	}
+	state, _ := a.stateLine(member)
+	if state != nil && state.kind != "command" {
+		role, isQuiet = clistyle.RoleWaiting, true
+	}
 	ink := a.role(role).WithModifier(tui.ModifierBold)
 	strength := 9
 	if now := nowMS(); a.motionAllowed(target) && now-min(now, working.newMS) < workingFlashMS {
@@ -834,13 +841,23 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 	if isQuiet {
 		motion, mark = false, cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "~")
 	}
+	if state != nil && !motion {
+		mark = state.mark(a.asciiGlyphs)
+	}
 	x := r.X + 1
 	buffer.SetString(x, r.Y, mark, ink.Patch(wash))
 	if motion && !a.modalOpen() && a.menu == nil && !a.searching && a.kept.picker == nil && a.palette == nil {
 		a.pulse.spinner = workingPulse{at: tui.Position{X: x, Y: r.Y}, glyph: mark}
 	}
 	w := int(r.Width) - 4
-	if len(working.items) > workingNotesShown && session.rendered != nil && len(session.rendered.updateRows) > 0 {
+	if state != nil && state.busy {
+		span := " s  " + stateStop + " "
+		if w-len(span) > 18 {
+			a.glance.stopHit = tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
+			buffer.SetString(a.glance.stopHit.X, r.Y, span, a.look.keycap(a.pointerCue == a.glance.stopHit))
+			w -= len(span)
+		}
+	} else if len(working.items) > workingNotesShown && session.rendered != nil && len(session.rendered.updateRows) > 0 {
 		hint := "All updates"
 		if session.allUpdates {
 			hint = "Fold updates"

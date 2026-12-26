@@ -165,7 +165,7 @@ func (a *boardApp) checkPlace(owner *newMemberForm) {
 // leaveChatOnly offers the way out of every state: the same conversation in a
 // terminal, also in the middle of a turn or a question.
 func (a *boardApp) leaveChatOnly(id string) {
-	name, asks := a.memberName(id), a.menuOf(id) != nil || len(a.openForms(a.snapshot(), id)) > 0
+	name, asks := a.memberName(id), a.asksNow(id)
 	busy := asks || inTurn(a.references.agents[id].parameters)
 	lines := []string{"It starts in TMT's own terminal and goes on with this conversation."}
 	if busy {
@@ -175,21 +175,25 @@ func (a *boardApp) leaveChatOnly(id string) {
 		lines = append(lines, "Its question closes without an answer; it can ask again there.")
 	}
 	a.confirmWith("Go on with "+name+" in a terminal?", lines, "Go on in a terminal", false, func(a *boardApp) {
-		request := restartRequest{identity: id, host: placeTerminal}
-		a.submit("", func(core *Core) func(*boardApp) {
-			if busy {
-				// The turn may have ended meanwhile. The restart waits for its end
-				// and says why when it cannot.
-				_, _ = core.APIWithin("member.interrupt", Obj("identityId", id), interruptWithin)
+		a.sendRestart(name, restartRequest{identity: id, host: placeTerminal}, busy)
+	})
+}
+
+// sendRestart asks for one restart; stops ends the running turn before it.
+func (a *boardApp) sendRestart(name string, request restartRequest, stops bool) {
+	a.submit("", func(core *Core) func(*boardApp) {
+		if stops {
+			// The turn may have ended meanwhile. The restart waits for its end
+			// and says why when it cannot.
+			_, _ = core.APIWithin("member.interrupt", Obj("identityId", request.identity), interruptWithin)
+		}
+		_, _, err := request.attempt(core)
+		return func(a *boardApp) {
+			if err != nil {
+				a.restartsRefused([]refusedRestart{{request: request, name: name, err: err}}, err.Message)
 			}
-			_, _, err := request.attempt(core)
-			return func(a *boardApp) {
-				if err != nil {
-					a.restartsRefused([]refusedRestart{{request: request, name: name, err: err}}, err.Message)
-				}
-				a.refreshWanted = true
-			}
-		})
+			a.refreshWanted = true
+		}
 	})
 }
 
@@ -206,6 +210,10 @@ func (a *boardApp) stopTurn(id string) {
 				a.notice = &boardNotice{text: "✕ Not stopped: " + singleLine(err.Message), failed: true}
 				return
 			}
+			if a.glance.stopped == nil {
+				a.glance.stopped = map[string]uint64{}
+			}
+			a.glance.stopped[id] = nowMS()
 			a.notice = &boardNotice{text: "✓ " + name + " stopped. Its conversation stays; write to it to go on."}
 		}
 	})
@@ -217,7 +225,7 @@ func (a *boardApp) chatOnlyChoices(target OpsTarget) []boardMenuEntry {
 		return nil
 	}
 	var choices []boardMenuEntry
-	if inTurn(a.references.agents[target.Identity].parameters) || a.menuOf(target.Identity) != nil {
+	if inTurn(a.references.agents[target.Identity].parameters) || a.asksNow(target.Identity) {
 		choices = append(choices, boardMenuEntry{label: "Stop this turn", rowAction: &rowAction{target: target, stopTurn: true}})
 	}
 	return append(choices, boardMenuEntry{label: "Go on in a terminal…", rowAction: &rowAction{target: target, leave: true}})

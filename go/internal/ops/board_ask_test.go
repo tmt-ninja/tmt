@@ -170,3 +170,65 @@ func TestTheAnswersOfAMemberWithoutATerminal(t *testing.T) {
 		}
 	}
 }
+
+// Every state of Core's list has its line and an action on the board, and the
+// way out; what only informs takes no card.
+func TestEveryStateOfAChatOnlyMemberHasALineAndAnAction(t *testing.T) {
+	const line = "The line from Core."
+	for _, each := range []struct{ kind, actions, row, want string }{
+		{"input", `"reply","moveNow"`, "◆ waits for you", stateLeave},
+		{"plan", `"reply","moveNow"`, "◆ plan", stateLeave},
+		{"usageLimit", `"reply","moveNow"`, "✕ usage limit", stateGoOn},
+		{"signedOut", `"reply","moveNow"`, "✕ signed out", stateLeave},
+		{"contextFull", `"reply","moveNow"`, "✕ context full", stateLeave},
+		{"failed", `"reply","moveNow"`, "✕ turn failed", stateGoOn},
+		{"network", `"reply","moveNow"`, "✕ no connection", stateGoOn},
+		{"network", `"interrupt","moveNow"`, "✕ no connection", stateStop},
+		{"retrying", `"interrupt","moveNow"`, "◆ tries again", stateStop},
+		{"command", `"interrupt","moveNow"`, "", stateStop},
+		{"unknownRequest", `"interrupt","moveNow"`, "◆ waits for you", stateStop},
+		{"somethingNew", `"reply"`, "◆ waits for you", stateLeave},
+		{"mcpSignIn", `"reply","moveNow"`, "◆ MCP sign-in", ""},
+		{"mcpFailed", `"reply","moveNow"`, "✕ MCP failed", ""},
+		{"updated", `"reply","moveNow"`, "", ""},
+		{"notice", `"reply","moveNow"`, "", ""},
+	} {
+		a, draw := askScene(t)
+		wait, err := Decode([]byte(`{"kind":"` + each.kind + `","line":"` + line + `","sinceMs":` + itoa(int(a.nowMS)-240_000) + `,"actions":[` + each.actions + `]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.references.agents[sceneMember].parameters.Set("wait", wait)
+		screen := draw()
+		show(t, screen)
+		for _, want := range []string{line, each.row, each.want} {
+			if !strings.Contains(screen, want) {
+				t.Errorf("%s: no %q:\n%s", each.kind, want, screen)
+			}
+		}
+		a.glance.armedMS = 0
+		pressKey(a, tui.CharKey('t').Kind, 0)
+		typeText(a, "t")
+		if a.confirm == nil {
+			t.Errorf("%s: t does not lead to a terminal", each.kind)
+		}
+	}
+}
+
+func TestAStoppedTurnThatDoesNotEndSaysSo(t *testing.T) {
+	a, draw := askScene(t)
+	parameters := a.references.agents[sceneMember].parameters
+	working, err := Decode([]byte(`{"activity":{"state":"working"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parameters.Set("session", working)
+	a.glance.stopped = map[string]uint64{sceneMember: nowMS() - stopEndsWithin}
+	if screen := draw(); !strings.Contains(screen, "its turn did not end yet") || !strings.Contains(screen, stateLeave) {
+		t.Fatal(screen)
+	}
+	parameters.Set("session", nil)
+	if screen := draw(); strings.Contains(screen, "did not end") || len(a.glance.stopped) != 0 {
+		t.Fatal(screen)
+	}
+}

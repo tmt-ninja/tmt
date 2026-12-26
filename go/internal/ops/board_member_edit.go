@@ -749,7 +749,7 @@ func (a *boardApp) openMemberEdit() {
 		dialog: tui.NewDialogState([]tui.FieldKind{tui.FieldText}, []tui.Button{tui.PrimaryButton("Cancel")})}
 	if target.squad == nil {
 		edit.failed = Path(a.references.agents[target.id].parameters, "operation")
-		edit.asks = len(a.openForms(snapshot, target.id)) > 0 || a.menuOf(target.id) != nil
+		edit.asks = a.asksNow(target.id)
 	}
 	edit.hidden = target.squad != nil && snapshot.Preferences.Hidden[target.squad.id]
 	for index := range edit.initial {

@@ -62,7 +62,7 @@ func (a *boardApp) askMenu(identity string) *glanceMenu {
 	}
 	forms := a.openForms(snapshot, identity)
 	if len(forms) == 0 {
-		return nil
+		return a.stateMenu(identity)
 	}
 	form := &forms[0]
 	menu := &glanceMenu{id: form.formID, state: form.formID, ask: form, waiting: len(forms)}
@@ -147,6 +147,10 @@ func (a *boardApp) answerAsk(member string, menu *glanceMenu) {
 		return
 	}
 	option, text := menu.options[g.choice], ""
+	if menu.ask.kind == stateForm {
+		a.actOnState(member, option.label)
+		return
+	}
 	if option.text {
 		if !g.editing {
 			g.editing = true
@@ -199,7 +203,7 @@ func (a *boardApp) askAnswered(member, formID, done string, outcome formOutcome)
 // its turn ended, or somebody answered it elsewhere.
 func (a *boardApp) askGone(forms []providerForm) {
 	g := &a.glance
-	if g.menu == "" || !a.chatOnly(g.member) || g.done[g.menu] || g.sending == g.member ||
+	if g.menu == "" || strings.HasPrefix(g.menu, stateFormID) || !a.chatOnly(g.member) || g.done[g.menu] || g.sending == g.member ||
 		slices.ContainsFunc(forms, func(form providerForm) bool { return form.formID == g.menu }) {
 		return
 	}
@@ -252,6 +256,8 @@ func (f providerFile) title() string {
 // askQuestion is the line above the choices.
 func (f *providerForm) askQuestion() string {
 	switch {
+	case f.kind == stateForm:
+		return ""
 	case f.kind == "question":
 		return f.questions[0].text
 	case f.kind == "planApproval":
@@ -337,7 +343,13 @@ func (a *boardApp) askCard(identity string, menu *glanceMenu) *formCard {
 	form := menu.ask
 	card := &formCard{kind: map[string]string{"question": "QUESTION", "permission": "PERMISSION", "planApproval": "PLAN"}[form.kind],
 		question: form.askQuestion(), options: menu.options, choice: g.choice, live: true, ask: form}
-	if card.kind == "" {
+	switch {
+	case form.kind == stateForm:
+		card.kind = strings.ToUpper(a.stateOf(identity).word())
+		if now := nowMS(); form.openedMS > 0 && now > form.openedMS {
+			card.tabs = "for " + workingElapsed((now-form.openedMS)/1000)
+		}
+	case card.kind == "":
 		card.kind = "FORM"
 	}
 	if menu.waiting > 1 {

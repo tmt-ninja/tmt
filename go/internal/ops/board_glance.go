@@ -78,6 +78,10 @@ type glanceState struct {
 	// moved is when each working screen last showed something new.
 	moved map[string]screenMove
 	ask   askView
+	// stopHit is Stop this turn in the row above the message field.
+	stopHit tui.Rect
+	// stopped is when the person stopped the turn of a member that still runs.
+	stopped map[string]uint64
 }
 
 type glanceHit struct {
@@ -391,6 +395,18 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 		a.focus = 1
 		a.glance.armedMS = nowMS() + glanceArmMS
 	}
+	if menu == nil && a.input == nil && !a.searching && !a.modalOpen() && a.menu == nil && key.Kind == tui.KeyPress && key.Modifiers == 0 && a.focused() == PaneReplies {
+		if id, ok := a.conversationMemberID(); ok && a.chatOnly(id) {
+			switch state := a.stateOf(id); {
+			case key.Code == tui.CharKey('t'):
+				a.leaveChatOnly(id)
+				return true
+			case key.Code == tui.CharKey('s') && state != nil && state.busy:
+				a.stopTurn(id)
+				return true
+			}
+		}
+	}
 	if menu == nil || a.input != nil || a.searching || a.modalOpen() || a.menu != nil || key.Kind == tui.KeyRelease {
 		return false
 	}
@@ -546,6 +562,12 @@ func (a *boardApp) glanceMouse(event tui.MouseEvent) bool {
 	if (event.Kind == tui.MouseScrollUp || event.Kind == tui.MouseScrollDown) && !a.modalOpen() && a.menu == nil &&
 		a.glance.ask.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
 		return a.askScroll(map[bool]int{true: -3, false: 3}[event.Kind == tui.MouseScrollUp])
+	}
+	if !a.modalOpen() && a.menu == nil && left(event, tui.MouseDown) && a.glance.stopHit.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		if id, ok := a.conversationMemberID(); ok {
+			a.stopTurn(id)
+			return true
+		}
 	}
 	if menu == nil || a.modalOpen() || a.menu != nil || !left(event, tui.MouseDown) {
 		return false
@@ -912,7 +934,7 @@ func (a *boardApp) formRows(card *formCard, inner int) (head, rows, foot []formR
 		add(&head, -1, false)
 	}
 	bodyRows = len(head)
-	if head = append(head, card.lines...); len(card.lines) > 0 && card.question != "" {
+	if head = append(head, card.lines...); len(card.lines) > 0 && (card.question != "" || len(card.options) > 0) {
 		add(&head, -1, false)
 	}
 	if card.question != "" {

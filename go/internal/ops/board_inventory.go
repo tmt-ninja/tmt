@@ -59,7 +59,7 @@ type inventoryAgent struct {
 	hue string
 }
 
-var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume", "location", "session", "plainProgram", "operation", "headless"}
+var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume", "location", "session", "plainProgram", "operation", "headless", "wait"}
 
 // inventoryFromListed reads `identities` rows with an id and a name.
 func inventoryFromListed(listed *Object) boardInventory {

@@ -454,6 +454,8 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					width := clistyle.DisplayWidth(marker)
 					state = tui.LineFromSpans(tui.StyledSpan(marker, look.role(clistyle.RoleWaiting)), tui.StyledSpan(" "+glanceBrief(glance.menu), look.role(clistyle.RoleText)))
 					primaryWidth, attention = &width, []bool{true, false}
+				} else if line, width, ok := a.stateRow(row.Target.Identity); ok && len(a.openForms(snapshot, row.Target.Identity)) == 0 {
+					state, primaryWidth, attention = line, &width, []bool{true, false}
 				} else if forms := a.openForms(snapshot, row.Target.Identity); len(forms) > 0 {
 					marker, role := "◆ form", clistyle.RoleWaiting
 					if a.chatOnly(row.Target.Identity) {
@@ -507,6 +509,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			var label *BoardLabel
 			if row.Target.Kind == TargetMember {
 				session = safe(a.memberSessionEvidence(row.Target.Identity).compact())
+				if a.chatOnly(row.Target.Identity) {
+					session = "chat"
+				}
 				label = snapshot.Preferences.Labels.assigned(row.Target.Identity)
 			}
 			a.tinted = a.tinted || inConversation
