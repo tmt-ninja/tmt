@@ -58,6 +58,10 @@ type Item struct {
 	Turn      uint64
 	Text      string
 	Truncated bool
+	// AtMs is when the provider wrote it, 0 when it does not say.
+	AtMs uint64
+	// TurnMs is when its turn started, 0 when that was not read.
+	TurnMs uint64
 }
 
 // State is one identity's working state. It lives only in the reading
@@ -71,6 +75,8 @@ type State struct {
 	// the final answer, so it is never an item.
 	Draft string
 	Turn  uint64
+	// started is when the current turn started, 0 when that was not read.
+	started uint64
 	// Steps counts the tools the current turn has started.
 	Steps uint64
 	// Seq numbers items; Generation changes on every reset, so a client
@@ -86,7 +92,7 @@ func (s *State) Apply(read *Appended, events []Event) {
 		return
 	}
 	if read.Reset || s.Cursor == nil {
-		s.Items, s.Dropped, s.Tool, s.Turn, s.Steps, s.seen, s.pending = nil, false, nil, 0, 0, nil, nil
+		s.Items, s.Dropped, s.Tool, s.Turn, s.started, s.Steps, s.seen, s.pending = nil, false, nil, 0, 0, 0, nil, nil
 		s.Generation++
 	}
 	next := read.Next
@@ -98,6 +104,7 @@ func (s *State) Apply(read *Appended, events []Event) {
 		switch event.Kind {
 		case TurnStart:
 			s.Turn++
+			s.started = event.AtMs
 			s.Steps = 0
 			s.Tool, s.pending = nil, nil
 		case TurnEnd:
@@ -142,7 +149,7 @@ func (s *State) add(event Event) {
 	}
 	s.seen[event.ID] = true
 	s.Seq++
-	s.Items = append(s.Items, Item{ID: event.ID, Seq: s.Seq, Turn: s.Turn, Text: text, Truncated: truncated})
+	s.Items = append(s.Items, Item{ID: event.ID, Seq: s.Seq, Turn: s.Turn, Text: text, Truncated: truncated, AtMs: event.AtMs, TurnMs: s.started})
 	for len(s.Items) > MaxItems || s.itemBytes() > MaxItemBytes {
 		delete(s.seen, s.Items[0].ID)
 		s.Items, s.Dropped = s.Items[1:], true
