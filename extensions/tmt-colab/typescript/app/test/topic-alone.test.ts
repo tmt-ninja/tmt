@@ -3,6 +3,7 @@ import type { BlockOp } from '../src/block-model.js';
 import { blockRecords } from '../src/block-projection.js';
 import { BlockTree } from '../src/block-tree.js';
 import type { BlockEntry } from '../src/blocks.js';
+import { mayBeTopic } from '../src/use-block-editing.js';
 import { aloneBinding, aloneBlocks, aloneView, pageOps } from '../src/topic-alone.js';
 import type { PageBinding, PageView } from '../src/transport.js';
 
@@ -45,6 +46,17 @@ describe('a topic opened on its own', () => {
     expect(tree.children().map(({ id }) => id)).toEqual(['one', 'card']);
     expect(tree.children('card').map(({ id }) => id)).toEqual(['deep']);
   });
+  it('holds no other topic, on its own and on the page', () => {
+    const tree = new BlockTree(blockRecords(PAGE).records);
+    expect(['before', 'one', 'deep'].map((id) => mayBeTopic(tree, id))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(
+      mayBeTopic(new BlockTree(blockRecords(aloneBlocks(PAGE, T)!).records), 'one', true),
+    ).toBe(false);
+  });
   it('keeps an entry that did not change, so it is not drawn again', () => {
     const [a, b] = [aloneBlocks(PAGE, T)!, aloneBlocks({ ...PAGE }, T)!];
     for (const id of Object.keys(a)) expect(b[id]).toBe(a[id]);
@@ -58,6 +70,7 @@ describe('a topic opened on its own', () => {
   it('has its title, its agent and the comments on it', () => {
     const view = aloneView(VIEW, T)!;
     expect([view.title, view.owner, view.icon]).toEqual(['The topic', owner, undefined]);
+    expect(view.topic).toEqual({ id: T, code: 'T-AAAA', page: 'The page' });
     expect(view.threads!.map(({ ref }) => ref.id)).toEqual(['title', 'in']);
     expect(view.asks!.map(({ thread }) => thread)).toEqual(['in']);
     const page = { ...PAGE, [T]: { ...PAGE[T]!, props: {} } };

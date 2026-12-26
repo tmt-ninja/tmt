@@ -23,6 +23,13 @@ import type {
   WorkAction,
 } from './save.js';
 import type { BlockOp } from './block-model.js';
+export interface AloneTopic {
+  readonly id: string;
+  /** Its `T-...` name. */
+  readonly code: string;
+  /** The title of the page. */
+  readonly page: string;
+}
 export interface PageView extends Projection {
   /** Unsigned owner-local work observations; absent on readers or when unavailable. */
   readonly workFacts?: import('./reading-details.js').WorkFactView;
@@ -31,6 +38,8 @@ export interface PageView extends Projection {
   /** The local, per-binding order of the content this view shows: higher is newer. It orders views
    * of one binding only and is never sent over the wire (#6005). */
   readonly seq?: number;
+  /** The topic that is all of this page, opened on its own, and the page it is in (#9479). */
+  readonly topic?: AloneTopic;
   /** Verified only after catch-up; false once a non-owner content writer is admitted. */
   readonly ownerOnlyContent?: boolean;
   /** Verified owner-only content including a proven prior-epoch baseline. */
@@ -82,6 +91,7 @@ export interface PageSummary extends Partial<RetentionInfo> {
   readonly pageType?: Projection['pageType'];
 }
 export interface PageSnapshot extends PageSummary {
+  readonly topic?: PageView['topic'];
   /** Validated mounted-owner hint, absent from documents and reader projections. */
   readonly ticketRepository?: string;
   readonly attachments?: Projection['attachments'];
@@ -196,6 +206,8 @@ export interface PageBinding {
   /** What left a page of the page store and can come back (#8101), while this tab may ask. */
   readonly earlier?: import('./page-channel.js').EarlierContent;
   blocks?(ops: readonly BlockOp[], attachments?: attachment.DocumentChange): Promise<BlocksOutcome>;
+  /** The page is one topic of a page, opened on its own (`topic-alone.ts`). */
+  readonly inTopic?: boolean;
   /** Metadata writes belong only to the authenticated owner device, independently of Work. */
   canMetadata?(): boolean;
   /** Invalidate optional owner progress after an already-observed child state changes. */
