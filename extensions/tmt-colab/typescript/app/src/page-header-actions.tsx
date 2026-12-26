@@ -2,7 +2,7 @@ import { RemoteMoreMenu, useRemoteHeaderSource } from './remote-header.js';
 import { Ellipsis, MessagesSquare, Library, ListChecks, MousePointer2 } from 'lucide-react';
 import { useDocumentStrip } from './document-tabs.js';
 import { createPortal } from 'react-dom';
-import { useContext, useState, useSyncExternalStore } from 'react';
+import { type Ref, useContext, useState, useSyncExternalStore } from 'react';
 import { PageMenu as BrowserMenu } from './page-menu.js';
 import { BrowserIconAction, type BrowserMenuItem } from '@tmt/browser-ui/react';
 import {
@@ -97,10 +97,12 @@ function TabPin() {
 export function ChatHeading({
   name,
   state,
+  closeButton,
   close,
 }: {
   name?: string;
   state?: string;
+  closeButton?: Ref<HTMLButtonElement>;
   close(): void;
 }) {
   return (
@@ -124,6 +126,7 @@ export function ChatHeading({
       </div>
       <span className="page-chat-back">
         <BrowserIconAction
+          buttonRef={closeButton}
           type="button"
           variant="text"
           label={text.discussionClose}

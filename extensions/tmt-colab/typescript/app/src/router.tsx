@@ -1664,6 +1664,7 @@ function OpenPage({
     setActiveThread,
   } = panels;
   const floatingChat = useRef<HTMLButtonElement>(null);
+  const chatClose = useRef<HTMLButtonElement>(null);
   const chatOpener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (panel !== 'chat') chatOpener.current = null;
@@ -3772,6 +3773,15 @@ function OpenPage({
     if (panel === 'chat') return closeChat();
     chatOpener.current = floatingChat.current;
     toggle('chat');
+    // The launcher disappears and the tab strip is hidden. Wait for the panel to be
+    // visible, preserving any focus already moved into the message or back to the page.
+    const origin = document.activeElement;
+    requestAnimationFrame(() => {
+      if (panelsRef.current.panel !== 'chat') return;
+      const active = document.activeElement;
+      if (active === origin || active === document.body)
+        chatClose.current?.focus({ preventScroll: true });
+    });
   };
   /** Comments again as it was (#7064). A thread's view that shows again is seen: like opening it,
    * this acknowledges its new status, so its New and the rail's dot clear. A selection's window
@@ -5049,6 +5059,7 @@ function OpenPage({
                   caption: pageHead ? (
                     <>
                       <ChatHeading
+                        closeButton={chatClose}
                         name={ownerName}
                         state={
                           ownerActivity?.state ??

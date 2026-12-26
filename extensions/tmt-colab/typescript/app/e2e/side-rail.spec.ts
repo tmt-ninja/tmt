@@ -64,6 +64,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(chatRegion(page)).toBeVisible();
     await expect(rail(page)).toBeHidden();
     await expect(chatAction(page)).toHaveAccessibleName('Close (Esc)');
+    await expect(chatAction(page)).toBeFocused();
     await expect(commentsRegion(page)).toBeHidden();
     const panel = (await sidePanel(page).boundingBox())!;
     expect(panel).toMatchObject({
@@ -140,6 +141,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(sidePanel(page).locator('.tmt-side-panel-grip')).toBeHidden();
     await expect(rail(page)).toBeHidden();
     await expect(page.locator('.tmt-ui-shell-bar')).toBeHidden();
+    await expect(chatAction(page)).toBeFocused();
     await page.screenshot({ path: capturePath(`side-rail-sheet-390-${theme}.png`) });
     // Escape puts the sheet away and focus returns to the bar's Chat button.
     await page.keyboard.press('Escape');

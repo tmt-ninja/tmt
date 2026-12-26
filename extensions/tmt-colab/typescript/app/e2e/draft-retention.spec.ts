@@ -315,19 +315,24 @@ test('switching to Chat and back keeps an unsent new-thread window and its text'
   const composer = page.getByRole('dialog', { name: 'Annotate selection' });
   const input = await annotationInput(composer, 'Agent 1');
   await input.fill('Unsent words that a tab switch must keep.');
+  const original = await input.elementHandle();
   const tabs = page.locator('.tmt-side-panel:not([hidden])').getByRole('tablist');
   await tabs.getByRole('tab', { name: /^Chat/ }).click();
   await expect(composer).toBeHidden();
-  await tabs.getByRole('tab', { name: /^Comments/ }).click();
+  await expect(tabs).toBeHidden();
+  await expect(page.locator('.page-chat-heading:visible')).toHaveCount(1);
+  await (await commentsAction(page)).click();
   await expect(composer).toBeVisible();
+  expect(await input.evaluate((node, original) => node === original, original)).toBe(true);
   await expect(input).toHaveText('Unsent words that a tab switch must keep.', {
     useInnerText: true,
   });
-  // The rail's own buttons, Chat then Comments, keep it too.
+  // Opening Chat from the rail and returning through More keeps it too.
   await chatAction(page).click();
   await expect(composer).toBeHidden();
   await (await commentsAction(page)).click();
   await expect(composer).toBeVisible();
+  expect(await input.evaluate((node, original) => node === original, original)).toBe(true);
   await expect(input).toHaveText('Unsent words that a tab switch must keep.', {
     useInnerText: true,
   });
