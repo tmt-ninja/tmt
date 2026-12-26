@@ -158,7 +158,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return fail(updateFailure(err, resumeStoreFailure()))
+			return fail(storeOpenFailure(err, resumeStoreFailure()))
 		}
 		closeStore = sync.OnceValue(opened.Close)
 		store = opened

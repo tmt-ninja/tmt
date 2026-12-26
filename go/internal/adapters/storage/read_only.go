@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"modernc.org/sqlite/vfs"
 )
 
@@ -98,6 +99,7 @@ func readOnlySQLiteSnapshot(ctx context.Context, dsn string, read func(*sql.Tx) 
 }
 
 func readOnlySQLiteConn(ctx context.Context, dsn string, use func(*sql.Conn, *sql.Tx) error) (err error) {
+	defer sys.HoldSuspend()()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return err
