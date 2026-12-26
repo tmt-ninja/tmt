@@ -34,6 +34,10 @@ type hosting struct {
 	enters func(ctx context.Context, w shares.Workspace, proof string) error
 	// applies has every page take over a change, and returns those that did not.
 	applies func(ctx context.Context, w shares.Workspace, open bool) ([]string, error)
+	// others are the pages there that this computer did not share, and home takes
+	// one of them home.
+	others func(context.Context, shares.Workspace, shares.Workspaces) ([]shares.Online, error)
+	home   func(ctx context.Context, c *command, w shares.Workspace, remote string) (sharing, error)
 	// A new address and a new version take a while to be everywhere.
 	every, within time.Duration
 }
@@ -41,7 +45,10 @@ type hosting struct {
 var cloudflare = hosting{sharehost.Installed, func(ctx context.Context, w shares.Workspace) error { return w.Reach(ctx) },
 	func(ctx context.Context, w shares.Workspace) (bool, error) { return w.GuestsRefused(ctx) },
 	func(ctx context.Context, w shares.Workspace) error { return w.Fenced(ctx) }, func(ctx context.Context, w shares.Workspace, proof string) error { return w.Enters(ctx, proof) },
-	func(ctx context.Context, w shares.Workspace, open bool) ([]string, error) { return w.Apply(ctx, open) }, 2 * time.Second, 90 * time.Second}
+	func(ctx context.Context, w shares.Workspace, open bool) ([]string, error) { return w.Apply(ctx, open) },
+	func(ctx context.Context, w shares.Workspace, list shares.Workspaces) ([]shares.Online, error) {
+		return w.Others(ctx, list)
+	}, takesHome, 2 * time.Second, 90 * time.Second}
 
 const hostWanted = "It is a new name below a domain that you have at Cloudflare, such as pages.example.com, for this service alone."
 
@@ -128,6 +135,8 @@ func (c *command) hosted(ctx context.Context, args []string) error {
 		return c.deployHosted(ctx, in, w, false, dir)
 	case "access":
 		return c.accessHosted(ctx, w, dir)
+	case "home":
+		return c.homeHosted(ctx, w)
 	case "remove":
 		return c.removeHosted(ctx, w, list.Uses(w.Name), dir)
 	}
@@ -136,7 +145,7 @@ func (c *command) hosted(ctx context.Context, args []string) error {
 
 func parseHosted(args []string) (in hostedAsk, err error) {
 	args = withoutJSON(args)
-	if len(args) < 2 || !slices.Contains([]string{"deploy", "access", "close", "open", "remove"}, args[0]) {
+	if len(args) < 2 || !slices.Contains([]string{"deploy", "access", "home", "close", "open", "remove"}, args[0]) {
 		return in, errInputInvalid
 	}
 	in.verb, args = args[0], args[1:]
@@ -145,7 +154,7 @@ func parseHosted(args []string) (in hostedAsk, err error) {
 		name, value, joined := strings.Cut(args[0], "=")
 		to := words[name]
 		switch {
-		case args[0] == "--dry-run" && in.verb != "remove" && in.verb != "access":
+		case args[0] == "--dry-run" && in.verb != "remove" && in.verb != "access" && in.verb != "home":
 			in.dry = true
 		case args[0] == "--new-key" && in.verb == "deploy":
 			in.newKey = true
@@ -322,7 +331,7 @@ func (c *command) takeOver(ctx context.Context, w shares.Workspace, now sharehos
 	if c.ask == nil {
 		return says(errConfirm, "Nothing was changed: another computer shares at https://%s. This asks whether this one takes its place. Run the command in a terminal, without --json.", w.Host())
 	}
-	yes, err := c.ask(fmt.Sprintf("Another computer shares at https://%s. What runs there was put there at %s.\nIf this computer takes its place, the other one can share, change and take back nothing there any more. The pages stay online and keep their addresses. On the other computer they stay read-only.\nIf it still works, take its pages home there first. Take its place? [y/N] ", w.Host(), now.Since))
+	yes, err := c.ask(fmt.Sprintf("Another computer shares at https://%s. What runs there was put there at %s.\nIf this computer takes its place, the other one can share, change and take back nothing there any more. The pages stay online and keep their addresses. On the other computer they stay read-only.\nIf it still works, take its pages home there first. If not, this one can do it afterwards, as new pages. Take its place? [y/N] ", w.Host(), now.Since))
 	if err != nil {
 		return err
 	}
@@ -496,8 +505,8 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 			return err
 		}
 		if w.Takes {
-			return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Closed: w.Closed})},
-				"This computer shares at https://%s now, and the other one cannot any more. The pages that were online there stay as they are. Now delete the other computer's service token in Cloudflare's dashboard.", w.Host())
+			return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Closed: w.Closed}), "next": "tmt colab share hosted home " + w.Name},
+				"This computer shares at https://%[1]s now, and the other one cannot any more. The pages that were online there stay as they are. Now delete the other computer's service token in Cloudflare's dashboard. Then tmt colab share hosted home %[2]s takes those pages home, as new pages here.", w.Host(), w.Name)
 		}
 		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "closed to others"}, "Changed at https://%s: strangers are turned away, and this computer gets in with its new token.", w.Host())
 	}
