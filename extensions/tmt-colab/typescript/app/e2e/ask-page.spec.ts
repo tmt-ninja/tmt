@@ -961,7 +961,18 @@ test('an open Discussion leaves the low block comment reachable at each width, t
         await expect(strip).toHaveCount(headings ? 1 : 0);
       }
       const before = (await stage.boundingBox())!;
+      // A marker opens in the document. The Comments list opens the same thread in the panel.
       await first.click();
+      const inline = stage.locator('.inline-discussion');
+      await expect(inline.getByText('Comment on paragraph 0.', { exact: true })).toBeVisible();
+      await expect(
+        stage.locator(`[data-block-id="${id(102)}"] + .inline-discussion`),
+      ).toBeVisible();
+      await expect(discussion).toHaveCount(0);
+      await inline.getByRole('button', { name: 'Close (Esc)' }).click();
+      await expect(first).toBeFocused();
+      await (await commentsAction(page)).click();
+      await openCard(page, 'Comment on paragraph 0.');
       await expect(discussion.getByText('Comment on paragraph 0.', { exact: true })).toBeVisible();
       const card = (await discussion.boundingBox())!;
       if (width === 390) {
@@ -1010,7 +1021,12 @@ test('an open Discussion leaves the low block comment reachable at each width, t
       expect(hit.marker, JSON.stringify({ ...hit, card })).toBe(true);
       if (collapsed) expect(hit.at.right).toBeLessThan(card.x);
       await low.click();
-      await expect(discussion.getByText('Comment on paragraph 1.', { exact: true })).toBeVisible();
+      await expect(
+        stage.locator(`[data-block-id="${id(106)}"] + .inline-discussion`),
+      ).toBeVisible();
+      await expect(inline.getByText('Comment on paragraph 1.', { exact: true })).toBeVisible();
+      await expect(discussion).toHaveCount(0);
+      await expect(low).toHaveAttribute('data-colab-selected', '');
     });
 });
 
@@ -2920,7 +2936,7 @@ test('the expanded blocks and HTML outlines keep their place beside Chat and Com
           const viewport = Math.round(available - 28);
           expect(await frame.locator('html').evaluate((node) => node.clientWidth)).toBe(viewport);
           expect(reading.width).toBe(viewport - 28 - 2 * 16);
-        } else expect(reading.width).toBeCloseTo(Math.min(790, available - 96), 0);
+        } else expect(reading.width).toBeCloseTo(Math.min(800, available - 96), 0);
         expect(reading.width).toBeGreaterThanOrEqual(560);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         if (kind === 'html') {
@@ -3235,10 +3251,7 @@ test('a full-screen mockup view paints above the open side panel at each width (
       await load(page);
       await run(page, 'mount', { structured: true, structuredKind: 'mockup', creator: true });
       await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-      await page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: 'Tidy to-dos', exact: true })
-        .click();
+      await (await toolAction(page, /^To-dos\b/)).click();
       const tab = page
         .getByRole('complementary', { name: 'Page panel', exact: true })
         .getByRole('tab', { name: 'To-dos', exact: true });
@@ -3304,7 +3317,7 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
       await run(page, 'retypeStructuredBlock', { block: id(99), type: 'code', props: {} });
       await expect(page.getByRole('group', { name: 'code: Edited block text' })).toBeVisible();
       await chosen.getByRole('button', { name: 'Open comment 1' }).click();
-      const discussion = page.getByRole('complementary', { name: 'Page panel', exact: true });
+      const discussion = page.locator(`[data-block-id="${id(99)}"] + .inline-discussion`);
       await expect(discussion.getByText('Review this block', { exact: true })).toBeVisible();
       await discussion.getByRole('button', { name: 'Close (Esc)' }).click();
       await expect(discussion).toHaveCount(0);
@@ -3780,6 +3793,9 @@ for (const [width, theme] of [
     // field's row (#7089, m3).
     const dismiss = thread.getByRole('button', { name: 'Cancel', exact: true });
     await expect(thread.getByRole('button', { name: 'Comment', exact: true })).toBeVisible();
+    const draft = thread.getByRole('combobox', { name: 'Message' });
+    await draft.fill('Keep this selection draft');
+    const original = await draft.elementHandle();
     await dismiss.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
@@ -3788,13 +3804,15 @@ for (const [width, theme] of [
       await page.screenshot({ path: capturePath(`2722-thread-${width}-${theme}.png`) });
     await page.keyboard.press('Shift+@');
     await expect(input).toBeFocused();
-    // The window is Comments' and stays there, mounted, while Chat shows (#7026, m3).
+    // The annotation stays mounted behind Chat. Close returns to the invoking control.
     await expect(thread).toBeHidden();
-    await page
-      .locator('.tmt-side-panel:not([hidden])')
-      .getByRole('tab', { name: /^Comments/ })
-      .click();
+    if (width === 390) {
+      await close.click();
+      await expect(dismiss).toBeFocused();
+    } else await (await commentsAction(page)).click();
     await expect(thread).toBeVisible();
+    await expect(draft).toHaveText('Keep this selection draft');
+    expect(await draft.evaluate((node, before) => node === before, original)).toBe(true);
     expect((await run(page, 'proof')).sends).toEqual([]);
   });
   test(`all shared drawer gutters preserve the author frame ${width}`, async ({ page }) => {

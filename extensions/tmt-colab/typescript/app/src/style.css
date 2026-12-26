@@ -41,8 +41,12 @@ button:where(:not(.tmt-ui-document-tabs *)) {
 /* The page tools travel with the inside edge of the panel. The shell reserves the
    entire group, while the panel itself sits against the outside edge. */
 @media (min-width: 901px) {
+  /* A list and a pending page keep the same tab budget as the loaded page. */
+  .tmt-ui-shell:has(.colab-document-tabs),
   .tmt-ui-shell[data-side-rail]:has(.workspace ~ .tmt-side-rail) {
     --tmt-ui-side-rail-width: 70px;
+  }
+  .tmt-ui-shell[data-side-rail]:has(.workspace ~ .tmt-side-rail) {
     --tmt-side-panel-end: calc(var(--tmt-ui-side-rail-width) + 10px);
   }
   .tmt-ui-shell[data-side-rail] .workspace ~ .tmt-side-panel {
@@ -841,8 +845,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--tmt-ui-color-secondary);
   font-size: 12px;
 }
-/* The page's More menu is the side rail's last control (Ben, 12-02) and takes the rail's look; on
-   the phone bar it fills its item, as the other tools do. */
+/* An empty outline slot takes no room beside the Chat launcher. */
 .tmt-side-rail-end:has(> .page-outline-slot:empty) {
   display: none;
 }
@@ -904,6 +907,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .page-title-row .page-header-actions .tmt-ui-menu > .tmt-ui-icon-action > button {
   padding: 0;
   width: 34px;
+  background: transparent;
+}
+.page-title-row .page-header-actions .tmt-ui-menu > .tmt-ui-icon-action {
+  background: var(--tmt-ui-surface-sheet);
+  border-radius: var(--tmt-ui-radius-pill);
 }
 .page-title-row .page-tab-pin {
   min-width: 92px;
@@ -925,8 +933,12 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .page-more-reserve {
   width: 34px;
 }
-.page-more-sticky .tmt-ui-icon-action-control {
+.page-more-sticky .tmt-ui-icon-action {
   background: var(--tmt-ui-surface-sheet);
+  border-radius: 50%;
+}
+.page-more-sticky .tmt-ui-icon-action-control {
+  background: transparent;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: 50%;
 }
@@ -1008,6 +1020,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     --page-chat-clearance: calc(72px + env(safe-area-inset-bottom));
     padding-bottom: var(--page-chat-clearance);
   }
+  .page:has(.page-title-row > .page-header-actions) .tmt-block-toast-place {
+    inset-block-end: var(--page-chat-clearance);
+  }
   .page:has(.page-title-row > .page-header-actions) > .tmt-side-panel[data-above-rail] {
     --tmt-side-panel-phone-bottom: var(--page-chat-clearance);
   }
@@ -1065,6 +1080,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   .page-title-row[data-number]:has(> .page-header-actions) {
     position: relative;
   }
+  [data-page-frame] .page-title-row[data-number] .page-title-number,
   .page-title-row[data-number]:has(> .page-header-actions) .page-title-number {
     min-height: 42px;
     display: inline-flex;
@@ -1077,8 +1093,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
   .page-title-row
     .page-header-actions
-    :is(.page-tab-pin, .page-share, .tmt-ui-menu > .tmt-ui-icon-action > button):not(
-      [aria-pressed='true']
+    :is(.page-tab-pin, .page-share, .tmt-ui-menu > .tmt-ui-icon-action):not(
+      [aria-pressed='true'],
+      :hover
     ) {
     background: transparent;
   }
@@ -1131,7 +1148,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   .page-mobile-title .page-meta-state {
     min-inline-size: 0;
   }
-  .tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-shell-open-module {
+  .tmt-ui-topbar:has(.colab-document-tabs)
+    .tmt-ui-shell-open:not(:has(.tmt-ui-shell-brand-machine:not([hidden])))
+    .tmt-ui-shell-open-module {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1145,17 +1164,25 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
       .tmt-ui-topbar-navigation,
       .tmt-ui-topbar-controls,
       .tmt-ui-topbar-title,
-      .tmt-ui-shell-open,
+      .tmt-ui-shell-open:not(:has(.tmt-ui-shell-brand-machine:not([hidden]))),
       .page-state-chip
     ) {
     gap: var(--tmt-ui-space-xs);
   }
-  .tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-shell-open, .page-state-chip) {
+  /* A remote machine's pill keeps the width reserved by the shell before this module loads. */
+  .tmt-ui-topbar:has(.colab-document-tabs)
+    :is(.tmt-ui-shell-open:not(:has(.tmt-ui-shell-brand-machine:not([hidden]))), .page-state-chip) {
     padding-inline: var(--tmt-ui-space-s);
   }
   .page-state-chip .page-bar-status-progress {
     margin-inline-start: 0;
   }
+}
+.page-header-actions
+  .tmt-ui-menu
+  > .tmt-ui-icon-action
+  > button:is(:hover, [aria-expanded='true']) {
+  background: var(--tmt-ui-surface-hover);
 }
 .page-header-actions {
   position: relative;
@@ -4115,14 +4142,16 @@ button.structured-topic-code:hover {
     > .page-mobile-title {
     padding-inline-end: var(--colab-reading-tail);
   }
-  /* The strip now sits beside Chat. Keep only the block handles and comment markers
-     beside the reading column, even before the first heading arrives. */
-  .tmt-ui-shell[data-side-rail]
+  /* The rail is present before its ref marks the shell. Give a block link its final
+     text measure on that first layout, so a long paragraph above it never rewraps. */
+  .tmt-ui-shell
     .workspace:has(.structured-layout > .page-outline[data-strip]):has(~ .tmt-side-rail) {
     --colab-outline-position: 0px;
     --colab-outline-track: 0px;
     /* BlockDocument reserves the handles and marker lane inside its own bounds. */
     --colab-text-width: 800px;
+    /* Centre the text between the window and the rail, allowing for the unequal gutters. */
+    --colab-reading-end: calc(var(--colab-block-inset) - var(--colab-lane) - 8px);
     --colab-stage-width: calc(
       var(--colab-text-width) + var(--colab-block-inset) + var(--colab-lane)
     );
@@ -4137,7 +4166,6 @@ button.structured-topic-code:hover {
   }
   .tmt-ui-shell[data-side-rail][data-side-panel]
     .workspace:has(.structured-layout > .page-outline[data-strip]):has(~ .tmt-side-rail) {
-    --colab-text-width: 790px;
     --colab-reading-end: 4px;
   }
   .workspace:has(~ .tmt-side-rail) .structured-layout:has(> .page-outline[data-strip]) {

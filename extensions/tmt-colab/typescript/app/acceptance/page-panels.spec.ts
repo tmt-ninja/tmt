@@ -55,7 +55,17 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
         if (width === 390) {
           const add = page.locator('.page-meta-tags .page-meta-add');
           await expect(add).toBeVisible();
-          expect((await add.boundingBox())!.x).toBeCloseTo((await header.boundingBox())!.x, 0);
+          // The phone picker replaces the desktop popover. Read both edges from the
+          // same layout, once the phone's enabled trigger is in place.
+          await expect(add).toBeEnabled();
+          await expect
+            .poll(() =>
+              add.evaluate((button) => {
+                const row = button.closest('.page-mobile-title')!.querySelector('.page-title-row')!;
+                return button.getBoundingClientRect().left - row.getBoundingClientRect().left;
+              }),
+            )
+            .toBeCloseTo(0, 0);
         } else {
           desktopTop = await titleTop();
           const size = await page.evaluate(() => ({

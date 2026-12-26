@@ -61,6 +61,7 @@ export async function dismissOpen(host: Page | Locator): Promise<boolean> {
     if ((await comments.isVisible()) || (await chat.isVisible())) {
       await commentsClose(page, 'empty').click();
       await page.locator('.tmt-side-panel:not([hidden])').waitFor({ state: 'detached' });
+      await sidePanelAtRest(page);
       return;
     }
     // The first covered-header press dismisses only; the action needs a second press.

@@ -273,18 +273,10 @@ for (const width of [1440, 390])
     await (await pageAction(page.locator('#ask-page-fixture'), 'Projects…')).click();
     const picker = page.locator('dialog[open]:has([role="menuitemcheckbox"])');
     await expect(picker).toBeVisible();
-    // The floating desktop rail leaves room below More. The phone bar still flips the picker up.
+    // More is in the heading at both widths. The picker starts just below its trigger.
     const more = (await moreAction(page).boundingBox())!;
-    if (width === 1440) {
-      await expect.poll(async () => (await picker.boundingBox())!.y).toBe(more.y + more.height);
-    } else {
-      await expect
-        .poll(async () => {
-          const placed = (await picker.boundingBox())!;
-          return placed.y + placed.height;
-        })
-        .toBeLessThanOrEqual(more.y + 2);
-    }
+    await expect.poll(async () => (await picker.boundingBox())!.y).toBe(more.y + more.height);
+    await expect(picker).toBeInViewport({ ratio: 1 });
     const box = (await picker.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(more.x + more.width + 2);

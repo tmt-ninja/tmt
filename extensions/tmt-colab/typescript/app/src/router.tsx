@@ -1691,6 +1691,16 @@ function OpenPage({
   const closeChat = () => {
     const opener = chatOpener.current;
     chatOpener.current = null;
+    // An @ shortcut from a new comment temporarily covers its editor. Return to
+    // that same window without closing Comments and discarding its selection.
+    if (opener && popover.current?.contains(opener)) {
+      show('comments');
+      requestAnimationFrame(() => {
+        if (panelsRef.current.panel === 'comments' && popover.current?.contains(opener))
+          opener.focus({ preventScroll: true });
+      });
+      return;
+    }
     close();
     // The conversation hides its own opener until the panel has closed.
     requestAnimationFrame(() => {
@@ -4178,7 +4188,7 @@ function OpenPage({
           }
           actions={
             <>
-              {pageHead && (stickyMore || !compactBar) && (
+              {pageHead && (stickyMore || (!compactBar && !view.template)) && (
                 <div
                   className={
                     stickyMore ? 'page-header-actions page-more-sticky' : 'page-more-reserve'

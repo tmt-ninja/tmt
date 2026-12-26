@@ -152,6 +152,10 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
       await expect(thread.locator('.thread-state')).toHaveAttribute('title', quote);
       await expect(thread).toContainText(message);
     }
+    // Saving updates the other tabs while Source stays open over the heading.
+    const source = a.locator('dialog[data-panel="source"]');
+    await source.getByRole('button', { name: 'Close Source', exact: true }).click();
+    await expect(source).toBeHidden();
     const comments = await commentsAction(a);
     await expect(comments).toBeVisible();
     await comments.click();

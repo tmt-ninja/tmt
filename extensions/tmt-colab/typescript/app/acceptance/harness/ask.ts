@@ -1,4 +1,5 @@
 import { chatAction, pageAction } from '../../test/page-actions.js';
+import { chatRegion } from '../../test/comments-region.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -390,14 +391,15 @@ export async function openChat(page: Page) {
   const rail = chatAction(page);
   await expect(rail).toBeAttached();
   if (
-    !(await page.getByTestId('chat-panel').isVisible()) &&
+    // The outgoing sheet can still be painted after it has become inert.
+    !(await chatRegion(page).isVisible()) &&
     (await rail.getAttribute('aria-expanded')) !== 'true'
   ) {
     const toggle = await pageAction(page, 'Chat');
     await expect(toggle).toBeAttached();
     await toggle.click();
   }
-  await expect(page.getByTestId('chat-panel')).toBeVisible();
+  await expect(chatRegion(page).getByTestId('chat-panel')).toBeVisible();
 }
 /**
  * The composer's own line, which names who a send asks. The panel can show other status hints
