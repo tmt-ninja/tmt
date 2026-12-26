@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,7 +74,7 @@ func TestAPageNearItsLimitComesHomeWithItsComments(t *testing.T) {
 			}
 			h.Unlock()
 			h.saidThere("Third.", "Sec\x00ond\r\nline <&>.", "First.")
-			// The answer to the first try is lost on its way to the service.
+			// The service does not delete its copy at once.
 			h.Lock()
 			h.fail = func(method, path string) int {
 				if method == "DELETE" && !strings.HasSuffix(path, "addresses") {
@@ -82,13 +83,16 @@ func TestAPageNearItsLimitComesHomeWithItsComments(t *testing.T) {
 				return 0
 			}
 			h.Unlock()
-			f.guestAction(t, 101, "share.stop", object{}, 409)
+			first := f.guestAction(t, 101, "share.stop", object{}, 200)
+			if first["undeleted"] != true {
+				t.Fatal(first)
+			}
 			h.Lock()
 			h.fail = nil
 			h.Unlock()
 			stopped := f.guestAction(t, 102, "share.stop", object{}, 200)
 			pages, _ := stopped["comments"].([]any)
-			if stopped["saved"] != nil || len(pages) != 1 || stopped["share"].(object)["shared"] != nil {
+			if stopped["saved"] != nil || stopped["undeleted"] != nil || len(pages) != 1 || !reflect.DeepEqual(first["comments"], stopped["comments"]) || stopped["share"].(object)["shared"] != nil {
 				t.Fatal(stopped)
 			}
 			if blocks := f.blocks(t); len(blocks) != count || text(blocks[id(typedBlock)]) != "Changed there." {

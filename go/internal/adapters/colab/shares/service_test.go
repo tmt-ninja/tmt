@@ -73,7 +73,7 @@ func TestAPageGoesOutWithItsFilesAndHashesOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(sent), &page); err != nil || page.Title != "Plan" || len(page.Addresses) != 2 || page.Addresses[1].Name != "Robin" || !page.Addresses[0].Edit || page.Addresses[1].Edit {
 		t.Fatal(sent, err)
 	}
-	if noted != `{"receipt":"`+hashOf([]byte(sent))+`"}` { // before anything of the page
+	if noted != `{"receipt":"`+HashOf([]byte(sent))+`"}` { // before anything of the page
 		t.Fatal(noted)
 	}
 	for i, a := range p.Addresses {

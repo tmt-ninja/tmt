@@ -198,6 +198,15 @@ func cutEachStep(t *testing.T, service *ownerline.Carrier, how string) {
 		if stopped["saved"] != nil || stopped["share"].(object)["shared"] != nil {
 			t.Fatalf("%s at %q: %v", how, cut, stopped)
 		}
+		if stopped["undeleted"] == true {
+			// All is home and open. The copy there is closed, until it is asked for again.
+			if s := ownerline.StateOf(t, service.Workspace, p.Remote); s.State != ownerline.Frozen && s.State != ownerline.Retired {
+				t.Fatalf("%s at %q: open here, and there it is %+v", how, cut, s)
+			}
+			if again := f.asks(t, line, "share.stop", `{}`, oneHome); again["undeleted"] != nil {
+				t.Fatal(again)
+			}
+		}
 		if s := ownerline.StateOf(t, service.Workspace, p.Remote); s.State != ownerline.Retired {
 			t.Fatalf("%s at %q: home, and there it is %+v", how, cut, s)
 		}
