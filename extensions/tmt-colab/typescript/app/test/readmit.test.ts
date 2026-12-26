@@ -71,6 +71,26 @@ it('stops at once when the access ended, and after the last delay otherwise', as
   expect(waits).toEqual([1000, 3000, 8000, 15_000]);
 });
 
+it('waits out a Colab that is away longer than the delays (#8174)', async () => {
+  const waits: number[] = [];
+  let calls = 0;
+  const result = await reopenWithBackoff(
+    async () => {
+      calls += 1;
+      if (calls < 5) throw new TypeError('Failed to fetch');
+      if (calls < 9) throw new Error('REMOTE_RATE_LIMITED');
+      return 'page';
+    },
+    {
+      signal: new AbortController().signal,
+      retryable,
+      wait: async (ms) => void waits.push(ms),
+    },
+  );
+  expect(result).toEqual({ value: 'page' });
+  expect(waits).toEqual([1000, 3000, 8000, 15_000, 15_000, 15_000, 15_000, 15_000]);
+});
+
 it('does not open again once aborted', async () => {
   const controller = new AbortController();
   let calls = 0;

@@ -529,6 +529,93 @@ it.each(['position pruned', 'revoked during recovery'] as const)(
   },
 );
 
+it('a reconnect whose line drops again before its page is read goes on with the next (#8174)', async () => {
+  connections.length = 0;
+  const registration = {
+    deviceId: 'device',
+    keys: { sign: {}, signPublic: new Uint8Array(32) },
+  } as unknown as Registration;
+  const reconnect = vi.fn(async () => ({ registration: { ...registration }, remote: null }));
+  // Reading the page waits here, once `held` is set.
+  let held: Promise<void> | undefined;
+  const rememberTitle = vi.fn(async () => held);
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
+    registration,
+    {
+      pageId: '10000000-0000-4000-8000-000000000001',
+      epoch: '1',
+      sharing: 'private',
+    } as PageInfo,
+    undefined,
+    null,
+    { reconnect, rememberTitle },
+  );
+  const failed = vi.fn();
+  live.subscribe(() => {}, failed);
+  try {
+    await live.snapshot();
+    let read = () => {};
+    held = new Promise((resolve) => (read = resolve));
+    const before = rememberTitle.mock.calls.length;
+    const back = live.reconnect();
+    await vi.waitFor(() => expect(rememberTitle.mock.calls.length).toBeGreaterThan(before));
+    held = undefined;
+    connections[1]!.failed(new Error(SYNC_DISCONNECTED));
+    read();
+    expect(await back).toBe(true);
+    expect(connections).toHaveLength(3);
+    expect(connections[2]!.close).not.toHaveBeenCalled();
+    expect(reconnect).toHaveBeenCalledOnce();
+    // Only the first stop was told.
+    expect(failed).toHaveBeenCalledOnce();
+  } finally {
+    live.close();
+  }
+});
+
+it.each(['the fresh session', 'the fresh sharing'])(
+  'waits when %s does not answer in time (#8174)',
+  async (which) => {
+    connections.length = 0;
+    const registration = {
+      deviceId: 'device',
+      keys: { sign: {}, signPublic: new Uint8Array(32) },
+    } as unknown as Registration;
+    const late = () => Promise.reject(new DOMException('signal timed out', 'TimeoutError'));
+    const session = which === 'the fresh session';
+    const live = new Live(
+      new URL('https://example.test/colab/'),
+      { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
+      registration,
+      {
+        pageId: '10000000-0000-4000-8000-000000000001',
+        epoch: '1',
+        sharing: 'private',
+      } as PageInfo,
+      undefined,
+      null,
+      {
+        reconnect: session ? late : async () => ({ registration, remote: null }),
+        refreshSharing: late,
+      },
+    );
+    const failed = vi.fn();
+    live.subscribe(() => {}, failed);
+    try {
+      await live.snapshot();
+      if (session) expect(await live.reconnect()).toBe(false);
+      else connections[0]!.failed(new Error('RESYNC_REQUIRED'));
+      await vi.waitFor(() => expect(failed).toHaveBeenCalled());
+      expect(failed.mock.lastCall![0]).toBeInstanceOf(RecoveryRequiredError);
+      expect((failed.mock.lastCall![0] as Error).cause).toMatchObject({ name: 'TimeoutError' });
+    } finally {
+      live.close();
+    }
+  },
+);
+
 it('goes on from the state of a page left before, and leaves its own behind (#8815)', async () => {
   connections.length = 0;
   const pageId = '10000000-0000-4000-8000-000000000001';

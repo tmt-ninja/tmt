@@ -1,3 +1,4 @@
+import { CodeUnavailableError } from './code-unavailable.js';
 import { sessionLimit } from './session-limit-error.js';
 import type { RemoteDevicePage } from './remote-presence.js';
 import {
@@ -83,9 +84,15 @@ export interface Registration {
   /** Absent for a read-only link device, which has no member issuer to verify. */
   issuer?: statement.Envelope;
 }
+/** The web app that holds this tab runs on the same file, so one that is missing here is no stop of
+ * Colab, and waiting would not bring it. */
 export async function remoteSdk(): Promise<RemoteSdk> {
   const path = '/sdk/remote-v1.js';
-  return import(/* @vite-ignore */ path) as Promise<RemoteSdk>;
+  try {
+    return (await import(/* @vite-ignore */ path)) as RemoteSdk;
+  } catch (error) {
+    throw new CodeUnavailableError(error);
+  }
 }
 /** An HTTP admission refusal retains its bounded body; a status alone is not revoke proof. */
 export class AdmissionRefusedError extends Error {

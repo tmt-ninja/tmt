@@ -6,7 +6,7 @@ import { inShell } from './entry.js';
 import type { DeviceKeyError } from './keyring.js';
 import { startMounted, type MountedRuntime } from './mounted-runtime.js';
 import { text } from './strings.js';
-import { NoticeCard } from './notice-card.js';
+import { NoticeCard, RecoveryBody } from './notice-card.js';
 import { SessionLimitError } from './session-limit-error.js';
 import { SessionLimitBody } from './session-limit.js';
 import { UpdateNotice } from './update-notice.js';
@@ -38,6 +38,7 @@ export function MountedView({ runtime }: { runtime: MountedRuntime }) {
           <MountedNotice
             state={snapshot.state}
             retrying={snapshot.state === 'failed' && snapshot.retrying}
+            waiting={snapshot.state === 'failed' && snapshot.waiting}
             limit={snapshot.state === 'failed' ? snapshot.limit : undefined}
             keys={snapshot.state === 'failed' ? snapshot.keys : undefined}
             clock={snapshot.state === 'failed' ? snapshot.clock : undefined}
@@ -56,6 +57,7 @@ export function MountedNotice({
   keys,
   clock,
   retrying,
+  waiting = false,
 }: {
   state: 'loading' | 'failed' | 'ready';
   /** Why a failed open was refused, when the device is at its Remote session limit. */
@@ -65,6 +67,8 @@ export function MountedNotice({
   /** How far this device's clock is ahead of the machine's, when that is why it was refused. */
   clock?: number;
   retrying?: boolean;
+  /** Colab does not answer; the tab opens by itself once it does. */
+  waiting?: boolean;
 }) {
   const title =
     state !== 'failed'
@@ -114,7 +118,10 @@ export function MountedNotice({
             ) : clock !== undefined ? (
               <p>{text.clockBody(clock)}</p>
             ) : (
-              <p>{retrying ? text.registrationRetry : text.registrationFailed}</p>
+              <RecoveryBody
+                trying={waiting}
+                fallback={retrying ? text.registrationRetry : text.registrationFailed}
+              />
             ))}
         </NoticeCard>
       </main>

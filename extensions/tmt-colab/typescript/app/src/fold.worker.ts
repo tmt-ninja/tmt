@@ -331,6 +331,7 @@ async function step(id: number, command: FoldCommand) {
         throw new Error('Own batch capacity');
       const doc = writerDoc(command.writer);
       const vector = Y.encodeStateVector(doc);
+      let held = false;
       for (const record of command.records) {
         if (!['threads', 'messages', 'intents', 'replies'].includes(record.root))
           throw new Error('Invalid own root');
@@ -340,12 +341,16 @@ async function step(id: number, command: FoldCommand) {
           previous !== undefined &&
           JSON.stringify(previous) !== JSON.stringify(record.value) &&
           !advancesEditLock(previous, record.value, record.root, record.key)
-        )
-          throw new Error('Own record is immutable or its lock revision is stale');
+        ) {
+          held = true;
+          break;
+        }
         if (previous === undefined || JSON.stringify(previous) !== JSON.stringify(record.value))
           map.set(record.key, record.value);
       }
-      update = new Uint8Array(Y.encodeStateAsUpdate(doc, vector));
+      // A key that holds another value refuses this write alone, with an empty answer: another tab
+      // of this device wrote it first, and that must not end the decoder and the page (#8174).
+      if (!held) update = new Uint8Array(Y.encodeStateAsUpdate(doc, vector));
       if (update.length > UPDATE_BYTES) throw new Error('Own record exceeds update capacity');
     } else throw new Error('Invalid decoder command');
     // A writer checkpoint may depend on another writer's checkpoint. Final tail

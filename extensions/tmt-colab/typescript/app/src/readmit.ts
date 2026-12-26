@@ -1,4 +1,4 @@
-import { classify } from './connection-state.js';
+import { classify, passes } from './connection-state.js';
 
 /** At most `limit` automatic reopens inside `windowMs`; a page that keeps failing then stops. */
 export class ReadmitBudget {
@@ -27,14 +27,15 @@ export function nextMountProbeDelay(delayMs: number): number {
 /** A failed reopen worth another attempt: a readmittable refusal or a cause nobody classified. */
 export function retryableReopen(error: Error): boolean {
   const { recovery, cause } = classify(error);
-  return recovery === 'reopen' || cause === 'generic';
+  return recovery === 'reopen' || cause === 'generic' || passes(error);
 }
 
 export type Reopened<T> = { readonly value: T } | { readonly error: Error };
 
 /**
  * Reopen a page for its new epoch, retrying a lagging epoch or a transient refusal with the
- * delays above. A refusal that says the access ended, or the last failed attempt, is the answer.
+ * delays above. A refusal that says the access ended, or the last failed attempt, is the answer; a
+ * failure that passes is no answer.
  */
 export async function reopenWithBackoff<T>(
   open: () => Promise<T>,
@@ -48,7 +49,9 @@ export async function reopenWithBackoff<T>(
   const delays = options.delays ?? READMIT_DELAYS_MS;
   const wait = options.wait ?? waitReadmitDelay;
   let last = new Error('Reopen aborted');
-  for (const delay of delays) {
+  // One that passes is waited out, however long Colab is away (#8174).
+  for (let index = 0; index < delays.length || passes(last); index++) {
+    const delay = delays[Math.min(index, delays.length - 1)]!;
     if (delay > 0) await wait(delay, options.signal);
     if (options.signal.aborted) return { error: last };
     try {

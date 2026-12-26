@@ -88,6 +88,81 @@ test('Keep and continue only adds the unsaved end of a partially landed insertio
   });
 });
 
+test('a page whose code is missing when Colab stops opens by itself once Colab is back (#8174)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const { page } = await pairBrowser(world, 'late-code');
+    const colab = world.binaries.colab;
+    const { pageId, path } = JSON.parse(
+      run(world, colab, ['page', 'create', '--title', 'Late code', '--no-open', '--json']),
+    ) as { pageId: string; path: string };
+    run(world, colab, ['block', 'insert', pageId, '--type', 'paragraph', '--text', 'Here']);
+    let asked = 0;
+    let cut = () => {};
+    const stopped = new Promise<void>((resolve) => (cut = resolve));
+    await page.route(/structured-page-live-[^/]*\.js$/, async (route) => {
+      if (asked++) return route.continue();
+      await stopped;
+      await route.abort();
+    });
+    const live = page.locator('.page-connection .status-label');
+    // The page itself is read before the stop, so only its code is missing.
+    let read = false;
+    page.on('websocket', (socket) =>
+      socket.on('framesent', (frame) => (read ||= String(frame.payload).includes('"subscribe"'))),
+    );
+    await page.goto(new URL(path, door.address).href);
+    await expect.poll(() => asked).toBe(1);
+    await expect.poll(() => read).toBe(true);
+    await restartColab(world, door, async () => {
+      // Without its code the page does not say that it is Live.
+      await expect(live).toHaveCount(0);
+      cut();
+      await expect(page.getByTestId('page-open-failure')).toBeVisible();
+    });
+    await expect(page.getByText('Here', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(live).toHaveText('Live');
+  });
+});
+
+// Each request is one step of an open: the web app loads Colab's module and waits for it
+// itself, Colab starts, it reads the list, the address is resolved.
+for (const [request, nth] of [
+  ['assets/colab-module.js', 1],
+  ['api/session', 1],
+  ['api/pages', 1],
+  ['api/pages', 2],
+] as const)
+  test(`a page whose ${request} request ${nth} is cut when Colab stops opens by itself once Colab is back (#8174)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const { page } = await pairBrowser(world, 'late-read');
+      const colab = world.binaries.colab;
+      const { pageId, path } = JSON.parse(
+        run(world, colab, ['page', 'create', '--title', 'Late read', '--no-open', '--json']),
+      ) as { pageId: string; path: string };
+      run(world, colab, ['block', 'insert', pageId, '--type', 'paragraph', '--text', 'Here']);
+      // Nothing comes back for that request until Colab stops.
+      let asked = 0;
+      let cut = () => {};
+      const stopped = new Promise<void>((resolve) => (cut = resolve));
+      await page.route(new RegExp(`/${request}$`), async (route) => {
+        if (++asked !== nth) return route.continue();
+        await stopped;
+        await route.abort();
+      });
+      await page.goto(new URL(path, door.address).href);
+      await expect.poll(() => asked).toBe(nth);
+      await restartColab(world, door, async () => {
+        cut();
+        if (request.startsWith('api/'))
+          await expect(page.getByText('This view will come back on its own.')).toBeVisible();
+      });
+      await expect(page.getByText('Here', { exact: true })).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
+    });
+  });
+
 test('a replacement owner pairing offers the old device’s kept typing without sending it', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
