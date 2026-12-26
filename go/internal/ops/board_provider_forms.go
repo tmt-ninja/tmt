@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,7 +23,17 @@ type providerQuestion struct {
 	freeText bool
 }
 
-type providerTool struct{ name, summary string }
+type providerTool struct {
+	name, summary string
+	// What an allowed permission does, whole. Only a headless member's form
+	// has them.
+	command, folder, reason *string
+	files                   []providerFile
+}
+
+type providerFile struct{ path, change, to, diff string }
+
+type providerField struct{ name, title, kind string }
 
 type providerForm struct {
 	formID, identityID string
@@ -31,6 +42,8 @@ type providerForm struct {
 	questions          []providerQuestion
 	tool               *providerTool
 	plan               *string
+	message            *string
+	fields             []providerField
 	truncated          bool
 	answerable         bool
 	answerIn           string
@@ -53,10 +66,19 @@ func (f providerForm) object() *Object {
 	}
 	var tool any
 	if f.tool != nil {
-		tool = Obj("name", f.tool.name, "summary", f.tool.summary)
+		var files []any
+		for _, file := range f.tool.files {
+			files = append(files, Obj("path", file.path, "change", file.change, "to", file.to, "diff", file.diff))
+		}
+		tool = Obj("name", f.tool.name, "summary", f.tool.summary, "command", nullableText(f.tool.command),
+			"folder", nullableText(f.tool.folder), "reason", nullableText(f.tool.reason), "files", files)
+	}
+	var fields []any
+	for _, field := range f.fields {
+		fields = append(fields, Obj("name", field.name, "title", field.title, "type", field.kind))
 	}
 	return Obj("formId", f.formID, "identityId", f.identityID, "openedMs", Num(f.openedMS), "kind", f.kind, "questions", questions,
-		"tool", tool, "plan", nullableText(f.plan), "truncated", f.truncated, "answerable", f.answerable, "answerIn", f.answerIn)
+		"tool", tool, "plan", nullableText(f.plan), "message", nullableText(f.message), "fields", fields, "truncated", f.truncated, "answerable", f.answerable, "answerIn", f.answerIn)
 }
 
 func nullableText(value *string) any {
@@ -67,23 +89,16 @@ func nullableText(value *string) any {
 }
 
 func (f providerForm) valid() bool {
-	fits := func(value string, limit int) bool { return len(value) <= limit }
-	if !uuidLike(f.formID) || !uuidLike(f.identityID) || f.kind != "question" && f.kind != "permission" && f.kind != "planApproval" ||
-		f.answerIn != "client" && f.answerIn != "terminal" || f.answerable != (f.answerIn == "client") || len(f.questions) > 4 {
+	if !uuidLike(f.formID) || !uuidLike(f.identityID) || !slices.Contains([]string{"question", "permission", "planApproval", "form"}, f.kind) ||
+		f.answerIn != "client" && f.answerIn != "terminal" || f.answerable && f.answerIn != "client" {
 		return false
 	}
 	for _, question := range f.questions {
-		if !fits(question.text, 2048) || question.header != nil && !fits(*question.header, 256) ||
-			question.choice != "single" && question.choice != "multiple" || len(question.options) > 8 {
+		if question.choice != "single" && question.choice != "multiple" {
 			return false
 		}
-		for _, option := range question.options {
-			if !fits(option.label, 256) || option.description != nil && !fits(*option.description, 2048) {
-				return false
-			}
-		}
 	}
-	return (f.tool == nil || fits(f.tool.name, 256) && fits(f.tool.summary, 2048)) && (f.plan == nil || fits(*f.plan, 64*1024))
+	return true
 }
 
 func (f providerForm) summary() string {
@@ -105,7 +120,19 @@ func (f providerForm) summary() string {
 		if f.tool == nil {
 			return "Permission"
 		}
+		if f.tool.command != nil {
+			return "$ " + *f.tool.command
+		}
+		if len(f.tool.files) > 0 {
+			return changedFiles(f.tool.files)
+		}
 		return f.tool.name + " · " + strings.SplitN(toolRequest(f.tool.summary), "\n", 2)[0]
+	}
+	if f.kind == "form" {
+		if f.message == nil {
+			return "Form"
+		}
+		return *f.message
 	}
 	if f.plan == nil {
 		return "Plan approval"
@@ -128,6 +155,15 @@ func optionalTextField(value any, key string) (*string, bool) {
 		return nil, false
 	}
 	return &text, true
+}
+
+// optionalList reads key as absent, null or a list; false for anything else.
+func optionalList(value any, key string) ([]any, bool) {
+	field := Path(value, key)
+	if field == nil {
+		return nil, true
+	}
+	return Arr(field)
 }
 
 // parseProviderForms is observe.rs provider_forms: the whole list or nothing.
@@ -191,18 +227,58 @@ func parseProviderForm(row any) (providerForm, bool) {
 		if !okName || !okSummary {
 			return form, false
 		}
-		form.tool = &providerTool{name, summary}
+		read := providerTool{name: name, summary: summary}
+		var okCommand, okFolder, okReason bool
+		read.command, okCommand = optionalTextField(tool, "command")
+		read.folder, okFolder = optionalTextField(tool, "folder")
+		read.reason, okReason = optionalTextField(tool, "reason")
+		files, okFiles := optionalList(tool, "files")
+		if !okCommand || !okFolder || !okReason || !okFiles {
+			return form, false
+		}
+		for _, item := range files {
+			var file providerFile
+			var okPath, okChange, okDiff bool
+			file.path, okPath = Str(Path(item, "path"))
+			file.change, okChange = Str(Path(item, "change"))
+			file.diff, okDiff = Str(Path(item, "diff"))
+			to, okTo := optionalTextField(item, "to")
+			if !okPath || !okChange || !okDiff || !okTo {
+				return form, false
+			}
+			if to != nil {
+				file.to = *to
+			}
+			read.files = append(read.files, file)
+		}
+		form.tool = &read
 	}
-	var okID, okIdentity, okOpened, okKind, okTruncated, okAnswerable, okIn, okPlan bool
+	fields, ok := optionalList(row, "fields")
+	if !ok {
+		return form, false
+	}
+	for _, item := range fields {
+		var field providerField
+		var okName, okTitle, okType bool
+		field.name, okName = Str(Path(item, "name"))
+		field.title, okTitle = Str(Path(item, "title"))
+		field.kind, okType = Str(Path(item, "type"))
+		if !okName || !okTitle || !okType {
+			return form, false
+		}
+		form.fields = append(form.fields, field)
+	}
+	var okID, okIdentity, okOpened, okKind, okTruncated, okAnswerable, okIn, okPlan, okMessage bool
 	form.formID, okID = Str(Path(row, "formId"))
 	form.identityID, okIdentity = Str(Path(row, "identityId"))
 	form.openedMS, okOpened = U64(Path(row, "openedMs"))
 	form.kind, okKind = Str(Path(row, "kind"))
 	form.plan, okPlan = optionalTextField(row, "plan")
+	form.message, okMessage = optionalTextField(row, "message")
 	form.truncated, okTruncated = Path(row, "truncated").(bool)
 	form.answerable, okAnswerable = Path(row, "answerable").(bool)
 	form.answerIn, okIn = Str(Path(row, "answerIn"))
-	return form, okID && okIdentity && okOpened && okKind && okPlan && okTruncated && okAnswerable && okIn
+	return form, okID && okIdentity && okOpened && okKind && okPlan && okMessage && okTruncated && okAnswerable && okIn
 }
 
 // readProviderForms is one forms.list read; false when it failed or is unsupported.

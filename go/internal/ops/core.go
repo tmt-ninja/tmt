@@ -213,6 +213,7 @@ func resourceError(document any) *SquadError {
 	}
 	failure.Request, _ = Str(Path(document, "requestId"))
 	failure.Suggestion, _ = Str(Path(document, "error", "suggestion"))
+	failure.Fix, _ = Str(Path(document, "error", "fix"))
 	return failure
 }
 

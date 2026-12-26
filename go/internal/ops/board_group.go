@@ -1,5 +1,7 @@
 package ops
 
+import "slices"
+
 // A roster revision owns the group order and status marks. Unread counts
 // are sampled only as each mark reaches the visible strip.
 type groupProjections struct {
@@ -13,6 +15,9 @@ type groupProjection struct {
 	over    int
 	working bool
 	usage   *groupUsage
+	// held has the members without a terminal that need the person. It comes
+	// from the inventory, which has no roster revision.
+	held map[string]string
 }
 
 func (a *boardApp) group(squad *OpsSquad) *groupProjection {
@@ -24,11 +29,11 @@ func (a *boardApp) group(squad *OpsSquad) *groupProjection {
 	if squad != nil {
 		room = squad.RoomID
 	}
-	if p := cache.groups[room]; p != nil {
+	if p := cache.groups[room]; p != nil && !slices.ContainsFunc(p.ids, func(id string) bool { return p.held[id] != a.heldUp(id) }) {
 		return p
 	}
 	snapshot := a.snapshot()
-	p := &groupProjection{}
+	p := &groupProjection{held: map[string]string{}}
 	cache.groups[room] = p
 	seen := map[string]bool{}
 	add := func(id string) {
@@ -48,6 +53,9 @@ func (a *boardApp) group(squad *OpsSquad) *groupProjection {
 				}
 			}
 			label := agentSummary(state, activity.Waiting, activity.label(a.activityStale(), a.nowMS))
+			if held := a.heldUp(id); held != "" {
+				p.held[id], label = held, activityLabel{state: held}
+			}
 			entry.state, entry.over = &label.state, label.idleOver
 			if entry.over {
 				p.over++

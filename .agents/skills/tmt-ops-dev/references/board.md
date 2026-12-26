@@ -537,6 +537,21 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   (`unread`, `read`), and the guard counts from the frame that first draws a card. A request with
   `cut` offers no choice, except a question that takes text or marks. An open form shows in the row
   before a restart that waits for the turn.
+- A member without a terminal ("chat only" on the screen, never "headless") uses the same card.
+  `board_ask.go` makes its menu from `forms.list`: nothing is chosen at first, letters and digits
+  choose nothing, and choices come only with the last page of a long text. `board_ask_state.go` paints
+  Core's `wait.line` as it is: a card when the member cannot go on by itself, else the row above the
+  message field. Every state, also of an unknown kind, keeps "go on in a terminal". `heldUp` is the one
+  answer to "does it need the person": the squad's marks, Blocked and Waiting above, also for a folded
+  squad, and the attention list use it.
+  `board_member_place.go` owns the move in Edit, the stop and the way out. A letter key (`s`, `t`)
+  only opens a question that any further letter closes, since it may start a message. QA-421 plays them.
+  `sendRestart` asks Core for the restart before it interrupts, so a refusal has stopped nothing; missing
+  start options are named and need the person's own yes.
+- What a chat only member says comes from its `member.stream` when Core's record lacks it
+  (`board_said.go`), for a provider may run no hooks there. `convSession.timeline` joins the two and
+  shows each answer once; read that, not the page of Core, for what the chat shows. The runner keeps
+  the stream in memory only: after a restart the chat has what Core recorded.
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape
