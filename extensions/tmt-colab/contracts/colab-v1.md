@@ -2530,8 +2530,8 @@ panics, a child makes the edit. A decode in this process cannot be stopped: one 
 a child may is the page's last one here until the process starts again, and is logged.
 
 The two documents of up to 8 pages (8 MiB of input together) stay open for the next edit, until five
-minutes without one. Each is found by the digest of the exact bytes it was made from. After a cleanup,
-a new epoch, another writer's change, an edit that was not stored or a restart nothing has that digest,
+minutes without one. Each is found by the digest of the exact bytes it was made from, and a page keeps
+only the last one. After a cleanup, a new epoch, another writer's change, an edit that was not stored or a restart nothing has that digest,
 and the page is decoded again from what is stored.
 
 #### Output of a child or Worker
