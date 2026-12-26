@@ -12,7 +12,13 @@ import {
   type ShellRouteModule,
   type ShellSlot,
 } from '@tmt/browser-ui/shell-host';
-import { mountShell, rememberedShellAnswer, type ShellAnswer } from '@tmt/browser-ui/shell';
+import {
+  mountShell,
+  pageBase,
+  pageHome,
+  rememberedShellAnswer,
+  type ShellAnswer,
+} from '@tmt/browser-ui/shell';
 import home from '../../../assets/home.html?raw';
 import landing from '../../../assets/landing.html?raw';
 import settings from '../../../assets/settings.html?raw';
@@ -662,7 +668,7 @@ export const routes: ShellRoute[] = [
   },
   {
     id: 'colab',
-    paths: ['/colab', '/colab/'],
+    paths: [pageBase, pageHome],
     rail: 'colab',
     // Colab is kept while another route shows: its session, pages and frames stay (#5954).
     keep: true,

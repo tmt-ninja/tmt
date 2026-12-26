@@ -406,8 +406,8 @@ test('mounted owner discovers a pinned space; registration failure stays blocked
   await page.goto(mount);
   // A bare owner mount opens Work; the list has its own address.
   await expect(workLanding(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/colab\/$/);
-  await page.goto(new URL('/colab/?work=list', page.url()).href);
+  await expect(page).toHaveURL(/\/page\/$/);
+  await page.goto(new URL('/page/?work=list', page.url()).href);
   await expect(homeList(page)).toBeVisible();
   await showAllPages(page);
   await expect(page.locator(`[data-page-id="${pageId}"] a`)).toBeVisible();
@@ -426,7 +426,7 @@ test('a list from a newer version tells an open tab to reload', async ({ page, c
   const f = await fixture(page);
   let upgraded = false;
   await context.route(
-    (url) => url.pathname === mount || url.pathname === '/colab/',
+    (url) => url.pathname === mount || url.pathname === '/page/',
     async (route) => {
       const response = await route.fetch();
       const entry = `${upgraded ? newEntry : oldEntry}?fixture=upgrade`;
@@ -442,7 +442,7 @@ test('a list from a newer version tells an open tab to reload', async ({ page, c
   await openMountedList(page, mount);
   await showAllPages(page);
   await page.locator(`[data-page-id="${pageId}"] a`).click();
-  await expect(page).toHaveURL(/\/p\//);
+  await expect(page).toHaveURL(/\/page\//);
   const notice = page.locator('[data-update-notice]');
   await expect(notice).toHaveCount(0);
   // The upgrade comes right after the tab last asked which version is served.
@@ -470,7 +470,7 @@ test('discovery cannot silently replace an existing mount pin or conflicting fra
 }) => {
   await fixture(page);
   await page.goto(mount);
-  await expect(page).toHaveURL(/\/colab\/$/);
+  await expect(page).toHaveURL(/\/page\/$/);
   // Work; the list opens in the same document, and Back returns to Work, so the fragment
   // below lands on the running app as it did on the list.
   await expect(workLanding(page)).toBeVisible();
@@ -479,8 +479,8 @@ test('discovery cannot silently replace an existing mount pin or conflicting fra
   await showAllPages(page);
   await expect(page.locator(`[data-page-id="${pageId}"] a`)).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL(/\/colab\/$/);
-  await page.goto(`/colab/#space=${'a'.repeat(32)}`);
+  await expect(page).toHaveURL(/\/page\/$/);
+  await page.goto(`/page/#space=${'a'.repeat(32)}`);
   await expect(page.getByRole('alert')).toContainText('does not match the pinned space');
   await expect(page.locator('iframe')).toHaveCount(0);
   await page.goto(`${mount}#space=${'a'.repeat(32)}`);
@@ -539,7 +539,7 @@ test('verified metadata with no wraps keeps the page blocked and opens no render
   await page.locator(`[data-page-id="${pageId}"] a`).click();
   await expect(page.getByRole('alert')).toContainText('no verified page key');
   // The visible location keeps the short page path, with no space or route in the fragment.
-  expect(new URL(page.url()).pathname).toBe(`/p/${pageId.slice(0, 8)}`);
+  expect(new URL(page.url()).pathname).toBe(`/page/${pageId.slice(0, 8)}`);
   expect(new URL(page.url()).hash).toBe('');
   await expect(page.locator('iframe')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Source', exact: true })).toHaveCount(0);
@@ -1125,7 +1125,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await page.getByRole('menu').press('Escape');
   await expect(row(pageId).getByRole('link')).toHaveCount(1);
   // The two catalog IDs differ only in the last character, so the shortest unique prefix is the ID.
-  await expect(row(pageId).getByRole('link')).toHaveAttribute('href', `/p/${pageId}`);
+  await expect(row(pageId).getByRole('link')).toHaveAttribute('href', `/page/${pageId}`);
   await row(pageId)
     .getByRole('button', { name: /^More for/ })
     .click();
@@ -1330,7 +1330,7 @@ test.describe('page retention', () => {
   });
 });
 
-// A mounted address names the list as `/colab/` and no more, so the tab it was left on lives in its
+// A mounted address names the list as `/page/` and no more, so the tab it was left on lives in its
 // history entry: a reload, Back and Forward return to it, and a fresh visit opens All.
 test('the list keeps its tab across a reload, Back and Forward, and a fresh visit opens All', async ({
   page,
@@ -1348,12 +1348,12 @@ test('the list keeps its tab across a reload, Back and Forward, and a fresh visi
   await page.reload();
   await expect(discussion).toHaveAttribute('aria-selected', 'true');
   await page.goto(new URL(href!, page.url()).href);
-  await expect(page).toHaveURL(/\/p\//);
+  await expect(page).toHaveURL(/\/page\//);
   await page.goBack();
   await expect(page).toHaveURL(LIST_ADDRESS);
   await expect(discussion).toHaveAttribute('aria-selected', 'true');
   await page.goForward();
-  await expect(page).toHaveURL(/\/p\//);
+  await expect(page).toHaveURL(/\/page\//);
   await openMountedList(page, mount);
   await expect(page.getByRole('tab', { name: /^All, \d+\+?$/ })).toHaveAttribute(
     'aria-selected',
@@ -1372,7 +1372,7 @@ for (const status of [403])
     await openMountedList(page, mount);
     await showAllPages(page);
     await page.locator(`[data-page-id="${pageId}"] a`).click();
-    await expect(page).toHaveURL(/\/p\//);
+    await expect(page).toHaveURL(/\/page\//);
     let reads = 0;
     await page.route(`**${mount}api/pages`, (route) =>
       reads++ === 0 ? route.fulfill({ status, json: { code: 'DENIED' } }) : route.fallback(),
@@ -1405,7 +1405,7 @@ test('Back to the list still ends in the error when a refreshed session is refus
   await openMountedList(page, mount);
   await showAllPages(page);
   await page.locator(`[data-page-id="${pageId}"] a`).click();
-  await expect(page).toHaveURL(/\/p\//);
+  await expect(page).toHaveURL(/\/page\//);
   let reads = 0;
   await page.route(`**${mount}api/pages`, (route) => {
     reads++;

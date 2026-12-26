@@ -11,11 +11,11 @@ const colab: ShellModule = {
 it('makes Design a Colab-owned destination with its own rail label and no duplicated attention', () => {
   const answer: ShellAnswer = { version: 1, modules: [colab] };
   for (const host of [undefined, colab]) {
-    const rail = shellRail(answer, { origin, href: `${origin}/colab/design/` }, host);
+    const rail = shellRail(answer, { origin, href: `${origin}/page/design/` }, host);
     expect(rail.main.find((item) => item.id === 'design')).toMatchObject({
       label: 'Design',
       icon: 'palette',
-      href: `${origin}/colab/design/`,
+      href: `${origin}/page/design/`,
       current: true,
     });
     expect(rail.main.find((item) => item.id === 'design')?.count).toBeUndefined();
@@ -23,13 +23,13 @@ it('makes Design a Colab-owned destination with its own rail label and no duplic
   }
 });
 it('inherits Colab availability and keeps normal Colab pages current', () => {
-  const place = { origin, href: `${origin}/colab/design/tui/list` };
+  const place = { origin, href: `${origin}/page/design/tui/list` };
   expect(shellRail(undefined, place).main.find((item) => item.id === 'design')?.disabled).toBe(
     true,
   );
   const hosted = shellRail(undefined, place, colab).main;
   expect(hosted.find((item) => item.id === 'design')?.disabled).toBeUndefined();
   expect(hosted.filter((item) => item.current).map((item) => item.id)).toEqual(['design']);
-  const normal = shellRail(undefined, { origin, href: `${origin}/colab/pages/p1` }, colab).main;
+  const normal = shellRail(undefined, { origin, href: `${origin}/page/p1` }, colab).main;
   expect(normal.filter((item) => item.current).map((item) => item.id)).toEqual(['colab']);
 });

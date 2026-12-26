@@ -44,7 +44,7 @@ import {
 } from './document-tabs.js';
 import { teamTree } from './team-work-model.js';
 
-/** The TMT app's slot when Colab runs as its `/colab/` route; the app owns the rail then. */
+/** The TMT app's slot when Colab runs as its `/page/` route; the app owns the rail then. */
 export const ShellHostSlot = createContext<ShellSlot | null>(null);
 const NO_PAGES: readonly PageSummary[] = [];
 /** The Teams rows open in this browser (#7522): row ids, Teams open until first closed. */

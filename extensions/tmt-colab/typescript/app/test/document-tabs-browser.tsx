@@ -1,4 +1,4 @@
-/** Document tabs (#7522) over the real router as the TMT app hosts it at `/colab/`. Every page opens
+/** Document tabs (#7522) over the real router as the TMT app hosts it at `/page/`. Every page opens
  * through a binding that only counts, so a test can see which pages hold a live connection. */
 import { createRoot, type Root } from 'react-dom/client';
 import { RouterProvider } from '@tanstack/react-router';
@@ -201,7 +201,7 @@ export function mountTabs(
           }
         : {
             layout: 'column' as const,
-            source: `<h1>${row.title}</h1><p>Body of ${row.title}</p>${row.id === lead ? `<a href="/colab/pages/${id(4)}">Plan</a>` : ''}<div style="height:2400px"></div>`,
+            source: `<h1>${row.title}</h1><p>Body of ${row.title}</p>${row.id === lead ? `<a href="/page/${id(4)}">Plan</a>` : ''}<div style="height:2400px"></div>`,
           }),
     })),
   );

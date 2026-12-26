@@ -18,7 +18,7 @@ async function mount(page: Page) {
     page,
     'mountPageList',
     'shells',
-    '/colab/settings',
+    '/page/settings',
     undefined,
     true,
     undefined,

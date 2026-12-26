@@ -27,7 +27,7 @@ function routing(base: string) {
 
 describe('Design page links', () => {
   it('keeps tree pages in Design with their anchor at either mount', () => {
-    for (const base of ['/design', '/colab/design']) {
+    for (const base of ['/design', '/page/design']) {
       const { routed, calls } = routing(base);
       routed.open('/pages/button', 'button:primary');
       expect(calls).toEqual([`design ${base}/systems/root/button#button%3Aprimary`]);
@@ -37,12 +37,12 @@ describe('Design page links', () => {
   it('opens other pages at their Colab address under the root /design mount', () => {
     const { routed, calls } = routing('/design');
     routed.open('/pages/note', 'intro');
-    expect(calls).toEqual(['leave /colab/pages/note?anchor=intro']);
-    expect(routed.pageHref('note')).toBe('/colab/pages/note');
-    expect(routed.pageHref('note', { read: 'r1' })).toBe('/colab/pages/note?read=r1');
+    expect(calls).toEqual(['leave /page/note?anchor=intro']);
+    expect(routed.pageHref('note')).toBe('/page/note');
+    expect(routed.pageHref('note', { read: 'r1' })).toBe('/page/note?read=r1');
   });
   it('leaves other pages to Colab routing under its own mount', () => {
-    const { routed, calls } = routing('/colab/design');
+    const { routed, calls } = routing('/page/design');
     routed.open('/pages/note');
     expect(calls).toEqual(['colab /pages/note']);
     expect(routed.pageHref('note')).toBe('/pages/note');

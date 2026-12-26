@@ -115,7 +115,7 @@ signed catalog/default read or client factory is shipped.
 
 ## The one web app and public entries
 
-Every app route (`/`, `/settings`, `/remote/` and its current-door tabs, `/digest`, `/colab/…`)
+Every app route (`/`, `/settings`, `/remote/` and its current-door tabs, `/digest`, `/page/…`)
 is the static `assets/shell.html`; `shell-app.ts` routes inside it, adopting each page's markup
 from `assets/*.html` and loading Colab's module from the composed shell's `entry`. The pairing
 page stays its own document and mounts the rail only.
@@ -135,14 +135,14 @@ extra management admission; later management reads retain their bounded identity
 Unknown access has its own text. The existing composed-shell observation supplies Needs-you counts.
 A document-level registry modal remains visible from every tab and is removed on route abort;
 late validation cannot write or reopen it.
-`/p/<id>` still answers 308 to `/colab/p/<id>`.
+The door redirects old `/colab` and `/p/<id>` addresses directly into `/page/` under the public route contract.
 Remote forwards only `/read/<id>` in place to Colab's public mount socket, with the
 Remote-computed `tmt-mount` header.
 For that entry it owns no Colab catalog, capability or CSP; no cookie/session lookup occurs.
 The [contract](../../../../contracts/remote-channel-v1.md#transport-binding-loopback-http)
 owns grammar, admission and reply policy. Real-door tests pin exact extension paths,
 header isolation, generic unavailable refusals and unchanged SDK mapping. Browser seam
-fixtures assert no Remote redirect, unchanged short URLs on reload and fragment secrecy;
+fixtures assert one redirect for old page links, no redirect for reader entries and fragment secrecy.
 Colab's integrated app-routing acceptance remains Colab-owned.
 
 ## Owner reads in the app

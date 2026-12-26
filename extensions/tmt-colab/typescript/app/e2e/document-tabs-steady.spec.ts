@@ -27,8 +27,7 @@ const SETS: Record<number, number[]> = {
 };
 /** The pages of blocks (`crowd` in the fixture); the rest are HTML. */
 const BLOCKS = [3, 11, 15];
-const at = (count: number) =>
-  `/colab/pages/${id(1)}?tabs=-,${SETS[count]!.slice(1).map(id).join(',')}`;
+const at = (count: number) => `/page/${id(1)}?tabs=-,${SETS[count]!.slice(1).map(id).join(',')}`;
 
 interface Frame {
   at: number;
@@ -51,7 +50,7 @@ async function mount(page: Page, url: string, options: object = {}, unread?: str
   await page.goto('/');
   const origin = new URL(page.url()).origin;
   await page.unrouteAll({ behavior: 'wait' });
-  await page.route('**/colab/renderer.html', async (route) =>
+  await page.route('**/page/renderer.html', async (route) =>
     route.fulfill({ response: await route.fetch({ url: `${origin}/renderer.html` }) }),
   );
   await page.evaluate(
@@ -201,7 +200,7 @@ for (const [width, theme] of [
           modules: [
             {
               extension: 'colab',
-              rail: { label: 'Colab', icon: 'file-text', path: '/colab/', order: 1 },
+              rail: { label: 'Colab', icon: 'file-text', path: '/page/', order: 1 },
               menu: [],
               settings: [],
             },
@@ -211,7 +210,7 @@ for (const [width, theme] of [
     }, theme);
     await page.emulateMedia({ colorScheme: theme });
     const pages = [1, 2, 4, 3];
-    await mount(page, `/colab/pages/${id(1)}?tabs=-,${pages.slice(1).map(id).join(',')}`, {
+    await mount(page, `/page/${id(1)}?tabs=-,${pages.slice(1).map(id).join(',')}`, {
       wait: 200,
       agents: { 1: 'working', 2: 'idle', 4: 'working' },
     });
@@ -338,7 +337,7 @@ for (const [width, theme] of [
       [16, 'archived'],
     ] as const)
       await test.step(what, async () => {
-        await mount(page, `/colab/pages/${id(n)}`, { wait: 600, listWait: 900 });
+        await mount(page, `/page/${id(n)}`, { wait: 600, listWait: 900 });
         const own = tab(page, n);
         await expect(own).toHaveAttribute('aria-selected', 'true');
         const body = page.locator('#tabs-fixture');
@@ -374,7 +373,7 @@ for (const [width, theme] of [
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await mount(page, `/colab/pages/${id(3)}`, { large: true });
+    await mount(page, `/page/${id(3)}`, { large: true });
     await shown(page, 3);
     const view = page.locator('#tabs-fixture');
     const own =
@@ -550,7 +549,7 @@ for (const wait of [0, 600])
     // The window opens every page with the panel its reader keeps open.
     await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
     // The room beside a panel is small: both pages stand first.
-    const url = `/colab/pages/${id(1)}?tabs=-,${[3, 10, 5, 11].map(id).join(',')}`;
+    const url = `/page/${id(1)}?tabs=-,${[3, 10, 5, 11].map(id).join(',')}`;
     await mount(page, url, { wait, large: true });
     await shown(page, 1);
     const panel = page.locator('#tabs-fixture').getByRole('complementary', { name: 'Page panel' });

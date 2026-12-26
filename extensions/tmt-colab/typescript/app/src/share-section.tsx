@@ -1,3 +1,4 @@
+import { pagePath } from '@tmt/browser-ui/shell';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { PageMenu } from './page-menu.js';
 import {
@@ -15,8 +16,7 @@ const KINDS = ['browser edit', 'browser view', 'mcp edit', 'mcp view'] as const;
 type Kind = (typeof KINDS)[number];
 const kindOf = ({ client, right }: Omit<ShareAddress, 'id'>) => `${client} ${right}` as Kind;
 
-const pageHref = (id: string) =>
-  new URL(`/colab/pages/${encodeURIComponent(id)}`, location.href).href;
+const pageHref = (id: string) => new URL(pagePath(id), location.href).href;
 
 /** The refusals that a person can do something about. */
 const REASONS: Record<string, string> = {

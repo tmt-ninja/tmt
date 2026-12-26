@@ -160,7 +160,7 @@ for (const kind of ['link', 'member'] as Kind[])
     vi.stubGlobal('WebSocket', Socket);
     const connection = new Connection(
       w.admission as unknown as Admission,
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       'private',
       vi.fn(),
       vi.fn(),
@@ -294,7 +294,7 @@ async function answered(kind: Kind, reader: boolean, waiting: boolean, code: str
   const failed = vi.fn();
   const connection = new Connection(
     w.admission as unknown as Admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     vi.fn(),
     failed,
@@ -379,7 +379,7 @@ it("refuses an owner device's own checkpoint alone when the serve answers CONFLI
   const failed = vi.fn();
   const connection = new Connection(
     w.admission as unknown as Admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     vi.fn(),
     failed,
@@ -654,7 +654,7 @@ it('resolves a leader append only once its entry is admitted, before any later q
   vi.stubGlobal('WebSocket', Socket);
   const connection = new Connection(
     w.admission as unknown as Admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     vi.fn(),
     vi.fn(),

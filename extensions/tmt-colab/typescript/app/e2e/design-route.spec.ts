@@ -8,7 +8,7 @@ const brandShape = readFileSync(
   new URL('../../../../../design/browser-ui/src/brand/light-16.svg', import.meta.url),
   'utf8',
 ).match(/<path[^>]* d="([^"]+)"/)![1]!;
-const base = '/colab/design';
+const base = '/page/design';
 // A new system creates one page per section and one for each document in that section.
 const templateSections = JSON.parse(
   readFileSync(
@@ -40,7 +40,7 @@ async function open(
   }: { at?: string; holdHome?: boolean; libraryIntake?: boolean; libraryProposals?: boolean } = {},
 ) {
   // Match the native door's renderer entries; Vite otherwise returns the parent SPA.
-  await page.route(/\/colab\/(renderer\.html|mockup-renderer\.html)$/, async (route) => {
+  await page.route(/\/page\/(renderer\.html|mockup-renderer\.html)$/, async (route) => {
     const file = new URL(route.request().url()).pathname.endsWith('/mockup-renderer.html')
       ? '/mockup-renderer.html'
       : '/renderer.html';
@@ -864,7 +864,7 @@ for (const width of [1440, 390])
       await expect(designFrame(page).locator('table')).toContainText('variant');
       await expect(page.getByRole('link', { name: 'Open in Work', exact: true })).toHaveAttribute(
         'href',
-        /\/colab\/pages\/[0-9a-f-]+$/,
+        /\/page\/[0-9a-f-]+$/,
       );
       const bundlePaint = await designFrame(page)
         .locator('[data-ds-example="button:primary"]')
@@ -970,7 +970,7 @@ for (const width of [1440, 390])
         .getByText('Work', { exact: true })
         .click();
       await expect(page.locator('.design-workspace')).toHaveCount(0);
-      await expect(page).toHaveURL(/\/colab\/$/);
+      await expect(page).toHaveURL(/\/page\/$/);
       await railMenu(page);
       // Colab's bare address is Work: no list row is current there.
       await expect(page.locator('[data-work-home] .work-landing')).toBeVisible();
@@ -1184,7 +1184,7 @@ test('standalone Design keeps its docs, system cards and editing links on their 
   ).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open in Work', exact: true })).toHaveAttribute(
     'href',
-    /^http:\/\/127\.0\.0\.1:[0-9]+\/colab\/pages\/[0-9a-f-]+$/,
+    /^http:\/\/127\.0\.0\.1:[0-9]+\/page\/[0-9a-f-]+$/,
   );
 });
 

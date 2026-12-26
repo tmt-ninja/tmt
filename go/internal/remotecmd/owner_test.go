@@ -58,12 +58,12 @@ func verifyOwnerCommands(t *testing.T, root, origin string, run runCommand) {
 			t.Fatal(args, " suppression failed")
 		}
 	}
-	for _, target := range []string{"/", "/settings", "/colab/", "/p/abcd"} {
+	for _, target := range []string{"/", "/settings", "/page/", "/page/W-7", "/colab/", "/p/abcd"} {
 		if d := checkDocument(t, run(true, "open", target, "--no-open", "--json")); d.text("link") != origin+target {
 			t.Error(target)
 		}
 	}
-	for _, target := range []string{"https://foreign.example/", "/home", "/colab/a.b", "/x/colab/"} {
+	for _, target := range []string{"https://foreign.example/", "/home", "/page/a.b", "/colab/a.b", "/x/colab/"} {
 		if d := checkDocument(t, run(false, "launch", target, "--open")); string(d["version"]) != "1" || d.object("error").text("code") != "REMOTE_INPUT_INVALID" {
 			t.Error(target)
 		}

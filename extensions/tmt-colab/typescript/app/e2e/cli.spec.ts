@@ -290,12 +290,12 @@ test('a public short URL opens the native owner page with mounted assets', async
   const server = await native();
   try {
     await keys(context, server.fixture);
-    await page.goto(`${server.origin}/p/${server.fixture.pageId.slice(0, 8)}`);
+    await page.goto(`${server.origin}/page/${server.fixture.pageId.slice(0, 8)}`);
     await expect(page.getByRole('heading', { name: 'CLI page', exact: true })).toBeVisible();
     await expect(
       page.frameLocator('iframe').getByRole('heading', { name: 'Before CLI' }),
     ).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/p/${server.fixture.pageId.slice(0, 8)}$`));
+    await expect(page).toHaveURL(new RegExp(`/page/${server.fixture.pageId.slice(0, 8)}$`));
     await page.reload();
     await expect(
       page.frameLocator('iframe').getByRole('heading', { name: 'Before CLI' }),
@@ -321,7 +321,7 @@ test('a public short URL opens the native owner page with mounted assets', async
         }
       }
     }
-    await page.goto(`${server.origin}/p/99999999`);
+    await page.goto(`${server.origin}/page/99999999`);
     await expect(page.getByRole('alert')).toContainText('Page unavailable');
   } finally {
     await page.goto('about:blank');

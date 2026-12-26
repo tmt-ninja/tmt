@@ -47,13 +47,13 @@ Disclosure, field and code:
 ## Text
 
 ```html
-<section><h2>Heading</h2><p>Read <a href="/p/10000000">the plan</a>.</p><ul><li>One</li></ul></section>
+<section><h2>Heading</h2><p>Read <a href="/page/10000000">the plan</a>.</p><ul><li>One</li></ul></section>
 ```
 
 ## Links
 
 Plain `a[href]` links open through the trusted app, without navigating the page's isolated frame.
-Use `/p/PAGE_PREFIX` for another page in the same space, optionally followed by `#element-id`.
+Use `/page/PAGE_PREFIX` for another page in the same space, optionally followed by `#element-id`.
 Use `https://example.com/path` for an outside destination: the app shows its full URL and asks
 the reader to Open or Cancel before opening a new tab. Same-page `#element-id` links scroll
 inside the page. Do not script `location` changes or `window.open`; direct frame navigation still

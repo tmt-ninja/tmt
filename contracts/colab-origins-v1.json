@@ -17,22 +17,37 @@
       {
         "path": "/p/abcd",
         "kind": "page",
-        "route": "/colab/p/abcd"
+        "route": "/page/abcd"
       },
       {
         "path": "/p/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f",
         "kind": "page",
-        "route": "/colab/p/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f"
+        "route": "/page/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f"
       },
       {
         "path": "/colab/p/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f",
         "kind": "page",
-        "route": "/colab/p/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f"
+        "route": "/page/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f"
       },
       {
         "path": "/read/Ab_9-xyz",
         "kind": "reader",
         "route": "/read/Ab_9-xyz"
+      },
+      {
+        "path": "/page/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f",
+        "kind": "page",
+        "route": "/page/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f"
+      },
+      {
+        "path": "/page/W-116",
+        "kind": "page",
+        "route": "/page/W-116"
+      },
+      {
+        "path": "/page/12345678",
+        "kind": "page",
+        "route": "/page/12345678"
       }
     ],
     "refused": [
@@ -45,7 +60,11 @@
       "/read/",
       "/colab/p/ab cd",
       "/P/abcd",
-      "/r/abcdefghijklmnop/x/colab/p/abcd"
+      "/r/abcdefghijklmnop/x/colab/p/abcd",
+      "/page/settings",
+      "/page/work/list",
+      "/page/W-116/extra",
+      "/page/ab%2Fcd"
     ]
   }
 }

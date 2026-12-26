@@ -16,8 +16,8 @@ import {
 } from './isolated-door.js';
 
 /**
- * Conditions for Colab as a route of the one TMT web app at `/colab/...` (#3937; feat-lead's and
- * tmt-lead's conditions): every link form printed so far lands on `/colab/...` with its search
+ * Conditions for Colab as a route of the one TMT web app at `/page/...` (#3937; feat-lead's and
+ * tmt-lead's conditions): every link form printed so far lands on `/page/...` with its search
  * keys, a reload of a page route works, the app document's policy is no looser than today's,
  * the renderer stays a separate sandboxed opaque frame, and unmounting releases what Colab started.
  *
@@ -39,11 +39,11 @@ test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'wait' });
 });
 
-/** The door answers `/colab/renderer.html` with the renderer document and its policy; the dev
+/** The door answers `/page/renderer.html` with the renderer document and its policy; the dev
  * server serves the same file at `/renderer.html`. */
 async function serveRendererLikeTheDoor(page: Page) {
   const origin = new URL(page.url()).origin;
-  await page.route('**/colab/renderer.html', async (route) =>
+  await page.route('**/page/renderer.html', async (route) =>
     route.fulfill({ response: await route.fetch({ url: `${origin}/renderer.html` }) }),
   );
 }
@@ -52,7 +52,7 @@ async function serveRendererLikeTheDoor(page: Page) {
  * own URL does, and until then the frame is still `about:blank`. */
 async function rendererFrame(page: Page): Promise<Frame> {
   const find = () =>
-    page.frames().find((candidate) => candidate.url().endsWith('/colab/renderer.html'));
+    page.frames().find((candidate) => candidate.url().endsWith('/page/renderer.html'));
   await expect.poll(find).toBeDefined();
   return find()!;
 }
@@ -69,40 +69,40 @@ const here = (page: Page) => page.evaluate(() => location.pathname + location.se
 
 const owner = `#space=${space}&path=${encodeURIComponent(`/pages/${page1}`)}`;
 const forms: [string, string, string][] = [
-  ['the printed short link', '/colab/p/12345678', `/colab/pages/${page1}`],
+  ['the printed short link', '/page/12345678', `/page/${page1}`],
   [
     'a short link with a reading',
-    `/colab/p/12345678#read=${reading}`,
-    `/colab/pages/${page1}?read=${reading}`,
+    `/page/12345678#read=${reading}`,
+    `/page/${page1}?read=${reading}`,
   ],
   [
     'a short link with an anchor',
-    '/colab/p/12345678#anchor=digest-matrix',
-    `/colab/pages/${page1}?anchor=digest-matrix`,
+    '/page/12345678#anchor=digest-matrix',
+    `/page/${page1}?anchor=digest-matrix`,
   ],
-  ['a short link with a thread', `/colab/p/12345678#t=${reading}`, `/colab/pages/${page1}`],
-  ['an owner link on the moved mount', `/colab/${owner}`, `/colab/pages/${page1}`],
+  ['a short link with a thread', `/page/12345678#t=${reading}`, `/page/${page1}`],
+  ['an owner link on the moved mount', `/page/${owner}`, `/page/${page1}`],
   [
     'an owner link with a reading',
-    `/colab/${owner}&read=${reading}`,
-    `/colab/pages/${page1}?read=${reading}`,
+    `/page/${owner}&read=${reading}`,
+    `/page/${page1}?read=${reading}`,
   ],
   [
     'an owner link with an anchor',
-    `/colab/${owner}&anchor=digest-matrix`,
-    `/colab/pages/${page1}?anchor=digest-matrix`,
+    `/page/${owner}&anchor=digest-matrix`,
+    `/page/${page1}?anchor=digest-matrix`,
   ],
   [
     'an owner link that kept its query',
-    `/colab/?read=${reading}${owner}`,
-    `/colab/pages/${page1}?read=${reading}`,
+    `/page/?read=${reading}${owner}`,
+    `/page/${page1}?read=${reading}`,
   ],
-  ['the preview hash path', `/colab/#/pages/${page1}`, `/colab/pages/${page1}`],
-  ['the page route itself', `/colab/pages/${page1}`, `/colab/pages/${page1}`],
+  ['the preview hash path', `/page/#/pages/${page1}`, `/page/${page1}`],
+  ['the page route itself', `/page/${page1}`, `/page/${page1}`],
   [
     'a page route with a reading',
-    `/colab/pages/${page1}?read=${reading}`,
-    `/colab/pages/${page1}?read=${reading}`,
+    `/page/${page1}?read=${reading}`,
+    `/page/${page1}?read=${reading}`,
   ],
 ];
 for (const [name, start, landing] of forms) {
@@ -116,13 +116,13 @@ for (const [name, start, landing] of forms) {
 }
 
 const numberedForms: [string, string, string][] = [
-  ['its number', '/colab/p/W-116', '/colab/p/W-116'],
-  ['its ID route', `/colab/pages/${page1}`, '/colab/p/W-116'],
-  ['its ID prefix', '/colab/p/12345678', '/colab/p/W-116'],
+  ['its number', '/page/W-116', '/page/W-116'],
+  ['its ID route', `/page/${page1}`, '/page/W-116'],
+  ['its ID prefix', '/page/12345678', '/page/W-116'],
   [
     'its number and an anchor',
-    '/colab/p/W-116#anchor=digest-matrix',
-    '/colab/p/W-116?anchor=digest-matrix',
+    '/page/W-116#anchor=digest-matrix',
+    '/page/W-116?anchor=digest-matrix',
   ],
 ];
 for (const [name, start, landing] of numberedForms) {
@@ -141,7 +141,7 @@ for (const [name, start, landing] of numberedForms) {
     await expect.poll(() => here(page)).toBe(landing);
     await backToPageList(page);
     await expect(content).toHaveCount(0);
-    await expect.poll(() => here(page)).toBe('/colab/work/list');
+    await expect.poll(() => here(page)).toBe('/page/work/list');
     // Work, then the list: the page's entry is two back.
     await page.goBack();
     await page.goBack();
@@ -149,7 +149,7 @@ for (const [name, start, landing] of numberedForms) {
     await expect.poll(() => here(page)).toBe(landing);
     await page.goForward();
     await page.goForward();
-    await expect.poll(() => here(page)).toBe('/colab/work/list');
+    await expect.poll(() => here(page)).toBe('/page/work/list');
   });
 }
 
@@ -158,20 +158,20 @@ test('a page link in a body opens in the one document, not as a new load', async
   await serveRendererLikeTheDoor(page);
   await page.evaluate(
     async ({ fixture, url }) =>
-      (await import(fixture)).mountAt(url, 'See [the proposal](/p/12345678#digest-matrix) now'),
+      (await import(fixture)).mountAt(url, 'See [the proposal](/page/12345678#digest-matrix) now'),
     {
       fixture,
-      url: '/colab/',
+      url: '/page/',
     },
   );
   const link = page.locator('#spa-body').getByRole('link', { name: 'the proposal' });
   // Inside the app the printed link is the app's own short location.
-  await expect(link).toHaveAttribute('href', '/colab/p/12345678#digest-matrix');
+  await expect(link).toHaveAttribute('href', '/page/12345678#digest-matrix');
   await page.evaluate(() => {
     (window as unknown as { __document: string }).__document = 'same';
   });
   await link.click();
-  await expect.poll(() => here(page)).toBe(`/colab/pages/${page1}?anchor=digest-matrix`);
+  await expect.poll(() => here(page)).toBe(`/page/${page1}?anchor=digest-matrix`);
   // The same document: its own state survived, and no navigation was recorded after the first.
   expect(await page.evaluate(() => (window as unknown as { __document?: string }).__document)).toBe(
     'same',
@@ -180,16 +180,16 @@ test('a page link in a body opens in the one document, not as a new load', async
 });
 
 test('a short link with a thread keeps the thread fragment on the page route', async ({ page }) => {
-  await open(page, `/colab/p/12345678#t=${reading}`);
-  await expect.poll(() => here(page)).toBe(`/colab/pages/${page1}`);
+  await open(page, `/page/12345678#t=${reading}`);
+  await expect.poll(() => here(page)).toBe(`/page/${page1}`);
   // The page route carries the fragment the deep-thread handler reads.
   expect(await page.evaluate(() => location.hash)).toBe(`#t=${reading}`);
 });
 
 test('the printed space link and a bare mount land on Work', async ({ page }) => {
-  for (const start of ['/colab/', `/colab/#space=${space}`]) {
+  for (const start of ['/page/', `/page/#space=${space}`]) {
     await open(page, start);
-    await expect.poll(() => here(page)).toBe('/colab/');
+    await expect.poll(() => here(page)).toBe('/page/');
     await expect(page.getByRole('heading', { name: 'Work', exact: true })).toBeVisible();
     await expect(
       page
@@ -202,24 +202,24 @@ test('the printed space link and a bare mount land on Work', async ({ page }) =>
 test('an owner link to the old list lands on All pages without retaining the alias', async ({
   page,
 }) => {
-  await open(page, `/colab/#space=${space}&path=%2Fall`);
-  await expect.poll(() => here(page)).toBe('/colab/work/list');
+  await open(page, `/page/#space=${space}&path=%2Fall`);
+  await expect.poll(() => here(page)).toBe('/page/work/list');
 });
 
 test('an open key on a link survives to the page route', async ({ page }) => {
-  await open(page, `/colab/p/12345678#open=${page1}`);
-  await expect.poll(() => here(page)).toBe(`/colab/pages/${page1}?open=${page1}`);
+  await open(page, `/page/12345678#open=${page1}`);
+  await expect.poll(() => here(page)).toBe(`/page/${page1}?open=${page1}`);
 });
 
 test('the renderer is still a separate sandboxed frame with an opaque origin', async ({ page }) => {
-  await open(page, `/colab/pages/${page1}`);
+  await open(page, `/page/${page1}`);
   const frame = page.locator('iframe');
   await expect(frame).toHaveCount(1);
   // Scripts run, and nothing else: never the app's origin, forms, popups or navigation.
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
   await expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
   const src = new URL((await frame.getAttribute('src'))!, page.url());
-  expect(src.pathname).toBe('/colab/renderer.html');
+  expect(src.pathname).toBe('/page/renderer.html');
   // The frame is its own document, not the app's, and its origin is opaque.
   const inside = await rendererFrame(page);
   expect(await inside.evaluate(() => window.origin)).toBe('null');
@@ -229,7 +229,7 @@ test('the renderer is still a separate sandboxed frame with an opaque origin', a
   ).toBe('');
 });
 
-test('a page that opts in to the runtime renders in the shell with the runtime from /colab/assets/', async ({
+test('a page that opts in to the runtime renders in the shell with the runtime from /page/assets/', async ({
   page,
 }) => {
   const fetched: string[] = [];
@@ -248,19 +248,19 @@ test('a page that opts in to the runtime renders in the shell with the runtime f
         '<meta name="tmt-colab-runtime" content="react tailwind"><p id="opted">Marker</p>' +
           '<script>document.getElementById("opted").dataset.tmt = String(typeof window.tmt.html === "function")</script>',
       ),
-    { fixture, url: `/colab/pages/${page1}` },
+    { fixture, url: `/page/${page1}` },
   );
-  // The renderer and the runtime it loads share one base: beside /colab/, not the page's route.
+  // The renderer and the runtime it loads share one base: beside /page/, not the page's route.
   const frame = page.locator('iframe');
-  await expect(frame).toHaveAttribute('src', /\/colab\/renderer\.html/);
+  await expect(frame).toHaveAttribute('src', /\/page\/renderer\.html/);
   const inside = await rendererFrame(page);
   await expect(inside.locator('#opted')).toHaveAttribute('data-tmt', 'true');
   // A React page loads the base, Tailwind compiler and React (#6077, #8064) and nothing else.
   expect(fetched.sort()).toEqual([
-    expect.stringMatching(/^\/colab\/assets\/colab-runtime-base-[0-9a-f]{16}\.js$/),
-    expect.stringMatching(/^\/colab\/assets\/colab-runtime-react-[0-9a-f]{16}\.js$/),
-    expect.stringMatching(/^\/colab\/assets\/colab-runtime-tailwind-[0-9a-f]{16}\.js$/),
-    '/colab/assets/colab-runtime.css',
+    expect.stringMatching(/^\/page\/assets\/colab-runtime-base-[0-9a-f]{16}\.js$/),
+    expect.stringMatching(/^\/page\/assets\/colab-runtime-react-[0-9a-f]{16}\.js$/),
+    expect.stringMatching(/^\/page\/assets\/colab-runtime-tailwind-[0-9a-f]{16}\.js$/),
+    '/page/assets/colab-runtime.css',
   ]);
 });
 
@@ -296,7 +296,7 @@ test.describe('the door serving the TMT app', () => {
   test('the app document of a short link has a policy no looser than today’s app document', async ({
     request,
   }) => {
-    const response = await request.get(`${origin}/colab/p/12345678`);
+    const response = await request.get(`${origin}/page/12345678`);
     expect(response.ok()).toBe(true);
     const policy = response.headers()['content-security-policy'];
     expect(policy, 'the document carries a Content-Security-Policy').toBeTruthy();
@@ -305,12 +305,7 @@ test.describe('the door serving the TMT app', () => {
 
   test('every Colab route serves that same app document, unpaired', async ({ request }) => {
     const policies = new Set<string>();
-    for (const path of [
-      '/colab/',
-      '/colab/p/12345678',
-      `/colab/pages/${page1}`,
-      '/colab/settings',
-    ]) {
+    for (const path of ['/page/', '/page/12345678', `/page/${page1}`, '/page/settings']) {
       const response = await request.get(`${origin}${path}`);
       expect(response.status(), path).toBe(200);
       policies.add(response.headers()['content-security-policy'] ?? '');
@@ -327,26 +322,26 @@ test.describe('the door serving the TMT app', () => {
     expect(renderer.headers()['content-security-policy']).toBe(RENDERER_POLICY);
     expect(await renderer.text()).toContain('Work page renderer');
     // The app origin has no renderer of its own: the frame never loads from the app document's path.
-    expect((await request.get(`${origin}/colab/renderer.html`)).status()).toBe(404);
+    expect((await request.get(`${origin}/page/renderer.html`)).status()).toBe(404);
   });
 
-  test('the old short entry redirects into /colab/ and keeps its path', async ({ request }) => {
+  test('the old short entry redirects into /page/ and keeps its path', async ({ request }) => {
     const short = await request.get(`${origin}/p/12345678`, { maxRedirects: 0 });
     expect(short.status()).toBe(308);
-    expect(short.headers().location).toBe('/colab/p/12345678');
+    expect(short.headers().location).toBe('/page/12345678');
   });
 
   test('a reload of a page route serves the TMT app, unpaired', async ({ page }) => {
-    await page.goto(`${origin}/colab/pages/${page1}`);
+    await page.goto(`${origin}/page/${page1}`);
     // The app's shell leads its bar with the pill (#7026).
     await expect(shellPill(page)).toBeVisible();
     await page.reload();
     await expect(shellPill(page)).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe(`/colab/pages/${page1}`);
+    expect(new URL(page.url()).pathname).toBe(`/page/${page1}`);
   });
 
   test.describe('with a paired browser', () => {
-    test('an old link to the Colab mount opens its page in /colab/ and keeps its keys', async ({
+    test('an old link to the Colab mount opens its page in /page/ and keeps its keys', async ({
       page,
     }) => {
       // The door refuses a query on mount paths (unchanged), so old owner links carry their keys
@@ -365,14 +360,14 @@ test.describe('the door serving the TMT app', () => {
       await page.goto(
         `${door!.mount}#space=${other}&path=${encodeURIComponent(`/pages/${id}`)}&read=${reading}`,
       );
-      await expect.poll(() => here(page)).toBe('/colab/blocked');
+      await expect.poll(() => here(page)).toBe('/page/blocked');
       await expect(page.frameLocator('iframe').getByText('Foreign content')).toHaveCount(0);
     });
 
     test('a reload of a page route opens the same page in the TMT app', async ({ page }) => {
       const id = await door!.createPage('Reload page', '<h1>Reload content</h1>');
       await door!.pair(page);
-      await page.goto(`${door!.origin}/colab/pages/${id}`);
+      await page.goto(`${door!.origin}/page/${id}`);
       await expect(page.locator('.colab-route')).toBeVisible();
       await page.reload();
       await expect(page.locator('.colab-route')).toBeVisible();
@@ -387,7 +382,7 @@ test.describe('the door serving the TMT app', () => {
       await door!.pair(page);
       await door!.restartRemote();
       // The door's sessions ended; the route reopens this browser's session from its pairing.
-      await page.goto(`${door!.origin}/colab/pages/${id}`);
+      await page.goto(`${door!.origin}/page/${id}`);
       await expect(page.locator('.colab-route')).toBeVisible();
       await expect(
         page.frameLocator('iframe').getByRole('heading', { name: 'Restart content' }),
@@ -421,7 +416,7 @@ test.describe('the door serving the TMT app', () => {
           await route.fulfill({ response, body: html });
         },
       );
-      await page.goto(`${door!.origin}/colab/pages/${id}`);
+      await page.goto(`${door!.origin}/page/${id}`);
       await expect(page.locator('.colab-route')).toBeVisible();
       // The shell's notices row is the bar's last line, under the header Colab adopted on mount.
       const row = page.locator('.tmt-ui-shell-bar > .tmt-ui-shell-notices > [data-update-notice]');
@@ -466,7 +461,7 @@ test.describe('the door serving the TMT app', () => {
         (response) =>
           new URL(response.url()).pathname === mount && !response.request().isNavigationRequest(),
       );
-      await page.goto(`${door!.origin}/colab/pages/${id}`);
+      await page.goto(`${door!.origin}/page/${id}`);
       await expect(page.locator('.colab-route')).toBeVisible();
       // The check has read the served build; give its result two frames to reach the shell.
       await (await read).finished();
@@ -482,7 +477,7 @@ test.describe('the door serving the TMT app', () => {
     test('the list tab survives reload, Back and Forward in the TMT app', async ({ page }) => {
       const id = await door!.createPage('Tab page', '<h1>Tab content</h1>');
       await door!.pair(page);
-      await page.goto(`${door!.origin}/colab/work/list`);
+      await page.goto(`${door!.origin}/page/work/list`);
       // A fresh visit to the bare list opens the default tab, All.
       await expect(page.getByRole('tab', { name: /^All, \d+\+?$/ })).toHaveAttribute(
         'aria-selected',
@@ -495,7 +490,7 @@ test.describe('the door serving the TMT app', () => {
       await discussion.click();
       await page.reload();
       await expect(discussion).toHaveAttribute('aria-selected', 'true');
-      await page.goto(`${door!.origin}/colab/pages/${id}`);
+      await page.goto(`${door!.origin}/page/${id}`);
       await expect.poll(() => here(page)).toBe(door!.pagePath(id));
       await page.goBack();
       await expect(discussion).toHaveAttribute('aria-selected', 'true');
@@ -515,7 +510,7 @@ test.describe('the door serving the TMT app', () => {
       // Colab claims the shell's Home. Re-read it until the owner has folded the new page summary.
       await expect(async () => {
         await page.goto(`${door!.origin}/`);
-        await expect.poll(() => here(page), { timeout: 2000 }).toBe('/colab/');
+        await expect.poll(() => here(page), { timeout: 2000 }).toBe('/page/');
         await expect(card).toBeVisible({ timeout: 1000 });
       }).toPass({ timeout: 20000 });
       // Module links stay stable; the active module adds its own nested pages. The closed menu keeps
@@ -576,7 +571,7 @@ test.describe('the door serving the TMT app', () => {
         await go('/remote/my-devices');
         await expect(thisDevice).toBeVisible();
         await expect(page.locator('#access')).not.toContainText('connection limit');
-        await go('/colab/work/list');
+        await go('/page/work/list');
         await expect(page.locator('.colab-route')).toBeVisible();
         await expect(page.getByRole('tab', { name: /^Discussion/ })).toBeVisible();
         await go('/remote/my-devices');
@@ -602,7 +597,7 @@ test.describe('the door serving the TMT app', () => {
           await door!.pair(pairing);
           await pairing.close();
           const page = await context.newPage();
-          await page.goto(`${door!.origin}/colab/pages/${id}`);
+          await page.goto(`${door!.origin}/page/${id}`);
           await expect(
             page
               .frameLocator('.colab-route iframe')
@@ -747,7 +742,7 @@ test.describe('the door serving the TMT app', () => {
           `,
         }),
       );
-      await page.goto(`${door!.origin}/colab/`);
+      await page.goto(`${door!.origin}/page/`);
       await expect(page.getByText('Search route')).toBeVisible();
       await (await menuSearch(page)).click();
       const proof = () =>
@@ -790,7 +785,7 @@ test.describe('the door serving the TMT app', () => {
           }`,
         }),
       );
-      await page.goto(`${door!.origin}/colab/`);
+      await page.goto(`${door!.origin}/page/`);
       await expect(page.getByText('One shared session')).toBeVisible();
       expect(admissions).toBe(1);
     });
@@ -822,7 +817,7 @@ test.describe('the door serving the TMT app', () => {
           }`,
         }),
       );
-      await page.goto(`${door!.origin}/colab/`);
+      await page.goto(`${door!.origin}/page/`);
       await expect(page.getByText('Kept route')).toBeVisible();
       expect(
         await page.evaluate(() => {
@@ -862,7 +857,7 @@ test.describe('the door serving the TMT app', () => {
         (window as unknown as { originalHistory: History['pushState'] }).originalHistory =
           history.pushState;
       });
-      await page.goto(`${door!.origin}/colab/pages/${id}`);
+      await page.goto(`${door!.origin}/page/${id}`);
       await expect(
         page.frameLocator('.colab-route iframe').getByRole('heading', { name: 'Disposal content' }),
       ).toBeVisible();
@@ -896,7 +891,7 @@ test.describe('the door serving the TMT app', () => {
       await page.route(catalog, (route) => route.continue(), { times: 1 });
       try {
         await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
-        await expect.poll(() => here(page)).toBe('/colab/');
+        await expect.poll(() => here(page)).toBe('/page/');
         const work = page.locator('.colab-route [data-work-home]');
         await expect(work.getByRole('tablist', { name: 'Page views' })).toBeVisible();
         const menu = await openShellMenu(page);
@@ -939,7 +934,7 @@ test.describe('the door serving the TMT app', () => {
       test(`a page keeps its frame when returning via ${returnBy}`, async ({ page }) => {
         const id = await door!.createPage('Return page', '<h1>Return content</h1>');
         await door!.pair(page);
-        await page.goto(`${door!.origin}/colab/work/list`);
+        await page.goto(`${door!.origin}/page/work/list`);
         await showAllPages(page);
         await page.locator(`[data-page-id="${id}"] a`).click();
         await expect.poll(() => here(page)).toBe(door!.pagePath(id));
@@ -1000,7 +995,7 @@ test.describe('the door serving the TMT app', () => {
           // Other requests may carry non-JSON bodies.
         }
       });
-      const url = `${door!.origin}/colab/pages/${id}`;
+      const url = `${door!.origin}/page/${id}`;
       await page.goto(`${door!.origin}/`);
       await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
       // The rail opens Work once Colab has mounted (#7457); its All pages tab opens the list.
@@ -1180,7 +1175,7 @@ test('a rail switch keeps Colab in place and brings it back without opening agai
   await page.goto('/');
   await serveRendererLikeTheDoor(page);
   await page.evaluate(
-    async (fixture) => (await import(fixture)).mountKeptHostApp('/colab/'),
+    async (fixture) => (await import(fixture)).mountKeptHostApp('/page/'),
     fixture,
   );
   const route = page.locator('#spa-slot .colab-route');
@@ -1208,7 +1203,7 @@ test('a rail switch keeps Colab in place and brings it back without opening agai
     expect(
       await route.evaluate((node) => node.closest<HTMLElement>('.tmt-ui-shell-kept')!.inert),
     ).toBe(true);
-    await go('/colab/');
+    await go('/page/');
     await expect(route.locator('> *').first()).toBeVisible();
     await expect(page.getByText('Digest activity')).toHaveCount(0);
     await expect(page.getByText('Opening space')).toHaveCount(0);
@@ -1231,7 +1226,7 @@ test('unmounting Colab closes what it started', async ({ page }) => {
   await page.evaluate(async (fixture) => (await import(fixture)).trackStarted(), fixture);
   await page.evaluate(async ({ fixture, url }) => (await import(fixture)).mountModule(url), {
     fixture,
-    url: `/colab/pages/${page1}`,
+    url: `/page/${page1}`,
   });
   // The local preview has no pages of its own: the route is the Colab home inside the slot.
   await expect(page.locator('#spa-slot .colab-route > *').first()).toBeVisible();

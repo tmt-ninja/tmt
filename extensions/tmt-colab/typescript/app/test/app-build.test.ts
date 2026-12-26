@@ -246,7 +246,7 @@ async function moduleIn(options: {
   href?: string;
 }) {
   vi.resetModules();
-  const href = options.href ?? 'https://door.example/colab/pages/x';
+  const href = options.href ?? 'https://door.example/page/x';
   const requests: string[] = [];
   vi.stubGlobal('location', new URL(href));
   vi.stubGlobal('document', { baseURI: href, querySelectorAll: () => [] });

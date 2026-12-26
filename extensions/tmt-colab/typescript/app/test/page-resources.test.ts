@@ -11,12 +11,11 @@ const block = '20000000-0000-4000-8000-000000000001';
 const origin = 'https://colab.example';
 const issue = 'https://github.com/example/project/issues/12';
 const context = {
-  base: `${origin}/colab/pages/${page}`,
+  base: `${origin}/page/${page}`,
   shell: true,
   space: 'the-space',
   page,
-  hrefForPage: (id: string, anchor?: string) =>
-    `${origin}/colab/pages/${id}${anchor ? `#${anchor}` : ''}`,
+  hrefForPage: (id: string, anchor?: string) => `${origin}/page/${id}${anchor ? `#${anchor}` : ''}`,
 };
 
 function thread(writer: string, chat: boolean, body: string, at: number): ThreadView {
@@ -189,7 +188,7 @@ it('#7570 ranks each page by its newest source and resolves only unambiguous liv
         props: {},
         deleted: false,
         type: 'paragraph',
-        text: `${origin}/colab/p/W-116`,
+        text: `${origin}/page/W-116`,
         marks: [],
       },
     ],

@@ -146,7 +146,7 @@ func (c Conversations) pageResource(prefix, anchor string) Resource {
 		id = c.PageID
 	}
 	key, _ := json.Marshal([]string{c.SpaceID, id, anchor})
-	title := "/p/" + prefix
+	title := "/page/" + prefix
 	if anchor != "" {
 		title += "#" + anchor
 	}
@@ -227,7 +227,7 @@ func (c Conversations) destination(base, raw string) Resource {
 	}
 	host := strings.ToLower(u.Hostname())
 	relative := u.Scheme == "" && u.Host == ""
-	if relative && !strings.HasPrefix(raw, "/p/") && !strings.HasPrefix(raw, "/colab/p/") {
+	if relative && !strings.HasPrefix(raw, "/page/") && !strings.HasPrefix(raw, "/p/") && !strings.HasPrefix(raw, "/colab/p/") {
 		return Resource{}
 	}
 	if !relative {
@@ -274,7 +274,7 @@ func (c Conversations) destination(base, raw string) Resource {
 		if query != "" {
 			return Resource{}
 		}
-		for _, prefix := range []string{"/p/", "/colab/p/"} {
+		for _, prefix := range []string{"/page/", "/p/", "/colab/p/"} {
 			if id, ok := strings.CutPrefix(path, prefix); ok {
 				anchor := strings.TrimPrefix(u.Fragment, "anchor=")
 				if fragment && hash != "" && anchor == "" {

@@ -267,8 +267,8 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     assertWorkCounts(2, 0);
     await page.setViewportSize(compactViewport);
     await assertCompactProgress('Done');
-    await page.goto(new URL('/colab/?view=pages', door.origin).href);
-    await expect(page).toHaveURL(/\/colab\/\?view=pages$/);
+    await page.goto(new URL('/page/?view=pages', door.origin).href);
+    await expect(page).toHaveURL(/\/page\/\?view=pages$/);
     await expect(
       page
         .locator('.work-home-row')

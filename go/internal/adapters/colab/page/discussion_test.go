@@ -371,7 +371,13 @@ func TestResourceIdentities(t *testing.T) {
 			t.Errorf("%s got %+v want %s", tc.Name, got, tc.Key)
 		}
 	}
-	for _, bad := range []string{"http://example.org/", "http://127.1:2217/", "https://user:secret@example.org/", "/p/12345678#anchor=", "//example.org/p/12345678", "https://example.org:65536/", "/p/W-0", "/colab/p/W-01"} {
+	for _, old := range []string{"/p/W-116", "/colab/p/W-116"} {
+		current := c.destination(v.Base, "/page/W-116")
+		if current.Key == "" || current.Title != "/page/W-116" || current.Key != c.destination(v.Base, old).Key {
+			t.Errorf("resource changed for %s: %+v", old, current)
+		}
+	}
+	for _, bad := range []string{"/page/settings", "/page/W-01", "http://example.org/", "http://127.1:2217/", "https://user:secret@example.org/", "/p/12345678#anchor=", "//example.org/p/12345678", "https://example.org:65536/", "/p/W-0", "/colab/p/W-01"} {
 		if r := c.destination(v.Base, bad); r.Key != "" {
 			t.Errorf("admitted %s", bad)
 		}

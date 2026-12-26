@@ -1,4 +1,5 @@
 import {
+  pageHome,
   forgetShellAnswer,
   loadShellAnswer,
   mountShell,
@@ -35,7 +36,7 @@ export interface ShellSlot {
   readonly main: HTMLElement;
   /** The header slot (`.tmt-ui-shell-bar`); the module renders its one header here. */
   readonly bar: HTMLElement;
-  /** The route's path prefix, such as `/colab/`; `/` for Home. */
+  /** The route's path prefix, such as `/page/`; `/` for Home. */
   readonly basePath: string;
   /** The composed shell this page read, if any (display data only). */
   answer(): ShellAnswer | undefined;
@@ -104,7 +105,7 @@ export interface ShellRouteModule {
 
 export interface ShellRoute {
   id: string;
-  /** Path prefixes this route owns, such as `['/colab', '/colab/']`; `'/'` alone matches Home only. */
+  /** Path prefixes this route owns, such as `['/page', '/page/']`; `'/'` alone matches Home only. */
   paths: readonly string[];
   /** The rail item this route lights: a module's extension, or `home` / `settings`. */
   rail: string;
@@ -298,7 +299,7 @@ function linkTo(href: string): HTMLAnchorElement {
 
 /**
  * Where this app opens `href`: a path under a module's mount opens the same path under that
- * module's route (`…/x/colab/pages/<id>` is `/colab/pages/<id>`), and a rail item `id` the app
+ * module's route (`…/x/colab/pages/<id>` is `/page/<id>`), and a rail item `id` the app
  * has a route for opens that route. Anything else is left as it is.
  */
 export function appHref(routes: readonly ShellRoute[], href: string, id?: string): string {
@@ -309,6 +310,10 @@ export function appHref(routes: readonly ShellRoute[], href: string, id?: string
   const base = owner?.paths.at(-1);
   if (!base) return href;
   if (!mounted) return `${url.origin}${base}`;
+  if (base === pageHome && mounted.module === 'colab') {
+    const rest = mounted.rest.replace(/^(?:pages|short|p)\/([^/]+)$/, '$1');
+    return `${url.origin}${pageHome}${rest}${url.search}${url.hash}`;
+  }
   return `${url.origin}${base.replace(/\/?$/, '/')}${mounted.rest}${url.search}${url.hash}`;
 }
 

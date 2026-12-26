@@ -46,7 +46,7 @@ test('real Colab keeps public short entries across admission, reload and history
     await expect(proof()).toHaveText('Short route content');
     expect(page.url()).toBe(canonical);
     // The page's ID route opens it too, and shows the same address (#8075).
-    await page.goto(new URL(`/colab/pages/${created.pageId}`, door.origin).href);
+    await page.goto(new URL(`/page/${created.pageId}`, door.origin).href);
     await expect(proof()).toHaveText('Short route content');
     await expect(page).toHaveURL(canonical);
     await selectInRenderer(page, '#proof');
@@ -61,6 +61,19 @@ test('real Colab keeps public short entries across admission, reload and history
     const threadId = await thread.getAttribute('data-thread-id');
     expect(threadId).not.toBeNull();
     const threadUrl = `${canonical}#t=${threadId}`;
+    // Bookmarks and signed messages keep their old URL. The door preserves the thread
+    // and the paired browser opens the target without another admission.
+    for (const path of [
+      `/colab/p/${created.workNumber}`,
+      `/colab/pages/${created.pageId}`,
+      `/p/${created.pageId}`,
+    ]) {
+      await page.goto(door.origin + path + '#t=' + threadId);
+      await expect(page.getByTestId('comment-thread').locator('.comment-body')).toHaveText(
+        'Short thread proof',
+      );
+      await expect(page).toHaveURL(threadUrl);
+    }
     await page.goto(threadUrl);
     await expect(page.getByTestId('comment-thread').locator('.comment-body')).toHaveText(
       'Short thread proof',
@@ -73,21 +86,21 @@ test('real Colab keeps public short entries across admission, reload and history
     await expect(
       page.locator(`[data-page-id="${created.pageId}"]`).getByRole('link'),
     ).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe('/colab/work/list');
+    expect(new URL(page.url()).pathname).toBe('/page/work/list');
     await page.goBack();
     await expect(workLanding(page)).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe('/colab/');
+    expect(new URL(page.url()).pathname).toBe('/page/');
     await page.goBack();
     await expect(proof()).toHaveText('Short route content');
     expect(page.url()).toBe(canonical);
     await page.goForward();
     await expect(workLanding(page)).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe('/colab/');
+    expect(new URL(page.url()).pathname).toBe('/page/');
     await page.goForward();
     await expect(
       page.locator(`[data-page-id="${created.pageId}"]`).getByRole('link'),
     ).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe('/colab/work/list');
+    expect(new URL(page.url()).pathname).toBe('/page/work/list');
     await page.goto(
       `${door.mounts}colab/#space=${shown.spaceId}&path=%2Fpages%2F${created.pageId}`,
     );
@@ -96,7 +109,7 @@ test('real Colab keeps public short entries across admission, reload and history
     await page.reload();
     await expect(proof()).toHaveText('Short route content');
     expect(page.url()).toBe(canonical);
-    for (const route of ['/colab', '/colab/']) {
+    for (const route of ['/page', '/page/']) {
       await page.goto(new URL(route, door.origin).href);
       // Bare entries open Work. Check the exact entry before All pages changes the route.
       await expect(workLanding(page)).toBeVisible();
@@ -218,7 +231,7 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
         ),
       ).toBeVisible();
       const returnLink = unavailable.getByRole('link', { name: 'Return to space', exact: true });
-      await expect(returnLink).toHaveAttribute('href', '/colab/');
+      await expect(returnLink).toHaveAttribute('href', '/page/');
       await returnLink.click({ trial: true });
       await expect
         .poll(() =>
@@ -238,14 +251,14 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
     await restartColab(world, door, async () => {
       await page.bringToFront();
       await page.goBack();
-      await expect(page).toHaveURL(new URL('/colab/', door.origin).href);
+      await expect(page).toHaveURL(new URL('/page/', door.origin).href);
       await page.goBack();
       await waitForOutage(page, 'page');
       await expect(page).toHaveURL(pageUrl);
 
       await home.bringToFront();
       await home.goForward();
-      await expect(home).toHaveURL(new URL('/colab/', door.origin).href);
+      await expect(home).toHaveURL(new URL('/page/', door.origin).href);
       await home.goForward();
       await waitForOutage(home, 'home');
       await expect(home).toHaveURL(homeUrl);
@@ -257,7 +270,7 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
         .getByRole('link', { name: 'Work', exact: true })
         .and(menu.locator('a.tmt-ui-rail-item[data-id="colab"]'))
         .click();
-      await expect(overview).toHaveURL(new URL('/colab/', door.origin).href);
+      await expect(overview).toHaveURL(new URL('/page/', door.origin).href);
       await expect(
         workUnavailable.getByRole('heading', { name: 'Page unavailable', exact: true }),
       ).toBeVisible();
@@ -266,7 +279,7 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
       ).toBeVisible();
       await expect(
         workUnavailable.getByRole('link', { name: 'Return to space', exact: true }),
-      ).toHaveAttribute('href', '/colab/');
+      ).toHaveAttribute('href', '/page/');
       await expect(workTabs(overview)).toHaveCount(0);
       await page.bringToFront();
     });

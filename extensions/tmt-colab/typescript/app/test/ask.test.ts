@@ -110,7 +110,7 @@ it('accepts legacy page-ID inputs but emits a short Ask link', () => {
   const skill = readFileSync(new URL('../../../guides/links.md', import.meta.url), 'utf8');
   const documentedFragment = skill.match(/`(#space=SPACE&path=%2Fpages%2FPAGE)`/)?.[1];
   expect(documentedFragment).toBeDefined();
-  expect(url.pathname).toBe(`/p/${selected.page}`);
+  expect(url.pathname).toBe(`/page/${selected.page}`);
   expect(url.hash).toBe('');
   const legacy = new URL(
     `https://example.test/${documentedFragment!.replace('SPACE', selected.space).replace('PAGE', selected.page)}`,
@@ -130,7 +130,7 @@ it('keeps the shipped skill short-link instructions consistent with delivered As
   const message = FrozenAsk.capture(selected, destination()).view.message;
   const url = new URL(message.match(/^Link: (.+)$/m)![1]);
   const skill = readFileSync(new URL('../../../guides/links.md', import.meta.url), 'utf8');
-  const documentedPath = skill.match(/`(\/p\/SHORT)`/)?.[1];
+  const documentedPath = skill.match(/`(\/page\/SHORT)`/)?.[1];
   expect(documentedPath).toBeDefined();
   expect(url.pathname).toBe(documentedPath!.replace('SHORT', selected.shortId!));
   expect(url.hash).toBe('');
@@ -180,7 +180,7 @@ it('copies scopes and bytes before asynchronous signing, including paused-source
   const signed = await signing;
   expect(decodeText(binary(signed.finalBytes, REQUEST_BYTES))).toBe(frozen.view.message);
   expect(frozen.view.message).toContain(selection().quote);
-  expect(frozen.view.message).toContain('Link: https://example.test/p/00000000\n');
+  expect(frozen.view.message).toContain('Link: https://example.test/page/00000000\n');
   expect(frozen.view.agent).toBe(id(6));
   expect(
     await strictVerify(
@@ -193,7 +193,7 @@ it('copies scopes and bytes before asynchronous signing, including paused-source
 });
 it('accepts the fragment a short public link carries and still sends the plain short link', () => {
   const thread = selection().thread;
-  const base = 'https://example.test/p/00000000';
+  const base = 'https://example.test/page/00000000';
   // Selecting a thread rewrites the page's own address to this form (the issue is the Ask that follows).
   for (const fragment of [`#t=${thread}`, `#read=${id(9)}`]) {
     const message = FrozenAsk.capture({ ...selection(), url: `${base}${fragment}` }, destination())
@@ -289,7 +289,7 @@ it('reservation conflicts preserve immutable metadata', async () => {
 it('emits the full page ID in a short path when no admitted prefix is supplied', () => {
   const legacy = { ...selection(), shortId: undefined };
   expect(FrozenAsk.capture(legacy, destination()).view.message).toContain(
-    `Link: https://example.test/p/${legacy.page}\n`,
+    `Link: https://example.test/page/${legacy.page}\n`,
   );
 });
 
@@ -297,7 +297,7 @@ it('accepts only the declared owner reading hint and removes it from the admitte
   const read = '10000000-0000-4000-8000-000000000401';
   const selected = { ...selection(), shortId: undefined, url: `${pageLink()}&read=${read}` };
   expect(FrozenAsk.capture(selected, destination()).view.message).toContain(
-    `Link: https://example.test/p/${selected.page}\n`,
+    `Link: https://example.test/page/${selected.page}\n`,
   );
   expect(FrozenAsk.capture(selected, destination()).view.message).not.toContain(`read=${read}`);
   for (const suffix of ['&read=bad', `&read=${read}&read=${read}`, `&read=${read}&seed=AAAA`])
@@ -307,7 +307,7 @@ it('accepts only the declared owner reading hint and removes it from the admitte
 });
 
 it('builds the same admitted Ask link regardless of the tab display target', () => {
-  const base = 'https://example.test/colab/pages/' + id(1);
+  const base = 'https://example.test/page/' + id(1);
   for (const suffix of [
     '?anchor=decisions',
     '#block-' + id(3),
@@ -316,7 +316,7 @@ it('builds the same admitted Ask link regardless of the tab display target', () 
     const url = askMountUrl(new URL(base + suffix));
     expect(url).toBe(base);
     const preview = FrozenAsk.capture({ ...selection(), url }, destination());
-    expect(preview.view.message).toContain('Link: https://example.test/p/00000000\n');
+    expect(preview.view.message).toContain('Link: https://example.test/page/00000000\n');
     expect(preview.view.message).not.toContain(suffix);
   }
 });

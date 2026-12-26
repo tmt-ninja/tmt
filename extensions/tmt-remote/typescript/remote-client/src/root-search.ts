@@ -6,7 +6,7 @@ import {
   type SearchRegistry,
   type SearchSnapshot,
 } from '@tmt/browser-ui/search';
-import type { ShellAnswer, ShellItem } from '@tmt/browser-ui/shell';
+import { pageHome, pagePath, type ShellAnswer, type ShellItem } from '@tmt/browser-ui/shell';
 
 export interface SearchSession {
   open(opener: HTMLButtonElement): Promise<void>;
@@ -174,15 +174,14 @@ export class RootSearch {
       if (!current() || !opener.isConnected) return;
       if (!this.session) {
         this.host = this.options.container();
-        const pageHref = (id: string) => `/colab/pages/${encodeURIComponent(id)}`;
         const go = async (href: string) => this.options.navigate(href);
         this.session = module.mountSearchSession(this.host, {
           registry: this.registry,
           session: this.options.session,
-          navigate: (id) => go(pageHref(id)),
-          pageHref,
+          navigate: (id) => go(pagePath(id)),
+          pageHref: pagePath,
           go,
-          projectHref: (name) => `/colab/?scope=${encodeURIComponent(name)}`,
+          projectHref: (name) => `${pageHome}?scope=${encodeURIComponent(name)}`,
           placeholder: 'Search TMT…',
         });
       }

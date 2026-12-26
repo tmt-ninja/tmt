@@ -699,7 +699,7 @@ describe('template, publish and the renderer source', () => {
         sections[index]!.pages.map((doc) => doc.title),
       );
       // Each section lists its pages in that order.
-      const links = [...pages.get(sectionId)!.source.matchAll(/href="\/p\/([^"]+)"/g)];
+      const links = [...pages.get(sectionId)!.source.matchAll(/href="\/page\/([^"]+)"/g)];
       expect(links.map((link) => link[1])).toEqual(pages.get(sectionId)!.order);
       // Every page is written following the draft, so publishing re-walks no page.
       for (const id of [sectionId, ...pages.get(sectionId)!.order])

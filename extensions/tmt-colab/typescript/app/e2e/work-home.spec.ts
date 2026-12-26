@@ -12,9 +12,9 @@ for (const width of [1440, 390]) {
     await page.evaluate(async () => {
       const path = '/test/page-list-browser.tsx';
       localStorage.setItem('tmt-colab-work-home-view-2', 'team');
-      await (await import(path)).mountPageList('work-landing', '/colab/');
+      await (await import(path)).mountPageList('work-landing', '/page/');
     });
-    await expect(page).toHaveURL(/\/colab\/$/);
+    await expect(page).toHaveURL(/\/page\/$/);
     const host = page.locator('#list-fixture');
     const landing = host.locator('.work-landing');
     await expect(landing).toBeVisible();
@@ -115,10 +115,10 @@ for (const width of [1440, 390]) {
       host
         .getByRole('navigation', { name: 'Work views' })
         .getByRole('link', { name: /^All pages \d+$/ }),
-    ).toHaveAttribute('href', '/colab/work/list');
+    ).toHaveAttribute('href', '/page/work/list');
     await expect(landing.getByRole('link', { name: 'All pages', exact: true })).toHaveAttribute(
       'href',
-      '/colab/work/list',
+      '/page/work/list',
     );
   });
 }
@@ -132,7 +132,7 @@ for (const width of [1440, 390]) {
     await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
     await page.evaluate(async () => {
       const path = '/test/page-list-browser.tsx';
-      await (await import(path)).mountPageList('work-needs-you', '/colab/');
+      await (await import(path)).mountPageList('work-needs-you', '/page/');
     });
     const host = page.locator('#list-fixture');
     const waiting = host.getByRole('region', { name: 'Needs you', exact: true });
@@ -164,7 +164,7 @@ test('Work offers New page in a zero-page space and shows recent pages in a quie
   await page.goto('/');
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('none', '/colab/');
+    await (await import(path)).mountPageList('none', '/page/');
   });
   const host = page.locator('#list-fixture');
   const empty = host.locator('.work-landing-empty');
@@ -176,7 +176,7 @@ test('Work offers New page in a zero-page space and shows recent pages in a quie
   await page.goto('/');
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('quiet', '/colab/');
+    await (await import(path)).mountPageList('quiet', '/page/');
   });
   const recent = host.getByRole('region', { name: 'Recently updated', exact: true });
   await expect(recent.getByRole('link', { name: 'Gamma notes', exact: true })).toBeVisible();
@@ -218,9 +218,9 @@ test('the To-dos view survives reload and opens its blocks on the parent page', 
   const mount = () =>
     page.evaluate(async () => {
       const path = '/test/page-list-browser.tsx';
-      const current = location.pathname.startsWith('/colab/')
+      const current = location.pathname.startsWith('/page/')
         ? location.pathname + location.search
-        : '/colab/';
+        : '/page/';
       await (await import(path)).mountPageList('work-home', current);
     });
   await page.goto('/');
@@ -308,7 +308,7 @@ for (const width of [390, 1440])
     await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
     await page.evaluate(async () => {
       const path = '/test/page-list-browser.tsx';
-      await (await import(path)).mountPageList('work-home', '/colab/?view=pages');
+      await (await import(path)).mountPageList('work-home', '/page/?view=pages');
     });
     const home = page.locator('#list-fixture');
     const rows = home.locator('.tmt-ui-work-row');
@@ -328,7 +328,7 @@ for (const width of [390, 1440])
     await expect(rows).toHaveCount(3);
     await expect(page).toHaveURL(/status=working/);
     await home.getByRole('link', { name: 'Mockup toolbar has no spacing' }).click();
-    await expect(page).toHaveURL(/\/colab\/p\/COLAB-143$/);
+    await expect(page).toHaveURL(/\/page\/COLAB-143$/);
     await page.goBack();
     await expect(rows).toHaveCount(3);
     await expect(home.getByRole('button', { name: '3 In progress' })).toHaveAttribute(
@@ -355,7 +355,7 @@ for (const width of [390, 1440])
 async function mountOrder(page: import('@playwright/test').Page) {
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('work-order', '/colab/?view=pages&project=Colab');
+    await (await import(path)).mountPageList('work-order', '/page/?view=pages&project=Colab');
   });
   await expect(page).toHaveURL(/[?&]view=pages/);
   const order = page.getByRole('button', { name: 'Project order', exact: true });
@@ -452,7 +452,7 @@ test('Notify sends once to each explicitly chosen recipient', async ({ page }) =
   expect(messages[0].agentId).toBe('c0000501-1111-4111-8111-000000000001');
   expect(messages[0].message).toBe(
     'The work order for Colab has changed. Please arrange your work in the current order.\n' +
-      new URL('/colab/?view=pages&project=Colab&order=true', page.url()).href,
+      new URL('/page/?view=pages&project=Colab&order=true', page.url()).href,
   );
 });
 
@@ -506,9 +506,9 @@ for (const width of [1440, 390])
             true,
           );
         }, url);
-      await openWork('/colab/all?stage=all&q=Mockup');
+      await openWork('/page/all?stage=all&q=Mockup');
       const branch = page.locator('#list-fixture');
-      await expect(page).toHaveURL(/\/colab\/work\/list\?/);
+      await expect(page).toHaveURL(/\/page\/work\/list\?/);
       await expect(
         branch
           .getByRole('navigation', { name: 'Work views', exact: true })
@@ -600,7 +600,7 @@ for (const width of [1440, 390])
       await opener.press('Enter');
       await expect(module).toBeFocused();
       await module.press('Enter');
-      await expect(page).toHaveURL(/\/colab\/$/);
+      await expect(page).toHaveURL(/\/page\/$/);
       await expect(branch.locator('[data-work-home] .work-home-title')).toBeVisible();
       await expect(overview).toHaveAttribute('aria-current', 'page');
       await expect(list).not.toHaveAttribute('aria-current', 'page');
@@ -747,7 +747,7 @@ for (const width of [1440, 390])
       await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
       await page.evaluate(async () => {
         const path = '/test/page-list-browser.tsx';
-        await (await import(path)).mountPageList('work-home', '/colab/?view=pages');
+        await (await import(path)).mountPageList('work-home', '/page/?view=pages');
       });
       const home = page.locator('#list-fixture');
       // The label's colour against the first opaque background behind it, as a WCAG ratio.
@@ -808,7 +808,7 @@ for (const width of [1440, 390]) {
         name: 'Colab in progress',
         search: { project: ['Colab'], state: ['in-progress'] },
       });
-      await mountPageList('work-needs-you', '/colab/');
+      await mountPageList('work-needs-you', '/page/');
     });
     const host = page.locator('#list-fixture');
     const header = host.locator('.work-frame > header');
@@ -822,8 +822,8 @@ for (const width of [1440, 390]) {
     for (const [name, url] of [
       ['Team', /[?&]view=team/],
       ['To-dos', /[?&]view=todos/],
-      [/^All pages/, /\/colab\/work\/list/],
-      ['Overview', /\/colab\/$/],
+      [/^All pages/, /\/page\/work\/list/],
+      ['Overview', /\/page\/$/],
     ] as const) {
       const tab = tabs.getByRole('link', { name, exact: true });
       await tab.click();
