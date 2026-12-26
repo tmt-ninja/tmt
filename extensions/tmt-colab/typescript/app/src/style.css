@@ -994,10 +994,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 @media (max-width: 760px) {
   .tmt-ui-shell[data-side-rail]:has(.page-title-row > .page-header-actions) {
     --tmt-ui-side-rail-bottom: 0px;
-    padding-bottom: calc(72px + env(safe-area-inset-bottom));
+    --page-chat-clearance: calc(72px + env(safe-area-inset-bottom));
+    padding-bottom: var(--page-chat-clearance);
   }
   .page:has(.page-title-row > .page-header-actions) > .tmt-side-panel[data-above-rail] {
-    --tmt-side-panel-phone-bottom: calc(72px + env(safe-area-inset-bottom));
+    --tmt-side-panel-phone-bottom: var(--page-chat-clearance);
   }
   .tmt-ui-shell
     :is([data-page-frame], .page:has(.page-title-row > .page-header-actions))
@@ -2913,6 +2914,14 @@ button.discussion-quote:focus-visible {
         var(--tmt-ui-side-rail-bottom, 0px) - env(safe-area-inset-bottom)
     );
   }
+}
+/* Keep the scrollable queue below the title actions and above the phone's Chat button. */
+.page:has(.page-title-row > .page-header-actions) .tmt-ui-notifications {
+  --queue-top: calc(var(--tmt-ui-header-height) + 72px + env(safe-area-inset-top));
+  inset-block-start: var(--queue-top);
+  max-block-size: calc(
+    100dvh - var(--queue-top) - var(--page-chat-clearance, var(--tmt-ui-space-s))
+  );
 }
 @media (max-width: 480px) {
   .page .tmt-ui-notifications {

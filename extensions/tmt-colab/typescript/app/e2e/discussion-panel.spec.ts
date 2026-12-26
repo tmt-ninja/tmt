@@ -6,6 +6,7 @@ import {
   commentsAction,
   commentsStatus,
   pageAction,
+  sidePanelAtRest,
   chooseThreadFilter,
 } from '../test/page-actions.js';
 import { sheetMarkers } from './sheet-markers.js';
@@ -175,11 +176,19 @@ for (const viewport of [
 
 test('Chat and Comments share the panel and the page stays interactive', async ({ page }) => {
   const { frame, panel } = await openFirst(page, 1440);
-  const comments = (await panel.boundingBox())!;
+  await sidePanelAtRest(page);
+  const shell = sidePanel(page);
+  const original = await shell.elementHandle();
+  const comments = (await shell.boundingBox())!;
   await chatAction(page).click();
   const chat = chatRegion(page);
   await expect(chat).toBeVisible();
-  expect((await chat.boundingBox())!).toEqual(comments);
+  await sidePanelAtRest(page);
+  // The same panel replaces the tabs with the agent heading inside its original bounds.
+  expect(await shell.evaluate((node, original) => node === original, original)).toBe(true);
+  expect(await shell.boundingBox()).toEqual(comments);
+  await expect(shell.getByRole('tablist')).toBeHidden();
+  await expect(chat.locator('.page-chat-heading')).toBeVisible();
   await expect(page.locator('#ask-page-fixture .tmt-ui-drawer[open]')).toHaveCount(0);
   await frame.getByText('Keep the preview focused.', { exact: true }).click();
   await expect(chat).toBeVisible();
