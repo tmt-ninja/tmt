@@ -64,6 +64,11 @@ func TestTheChatHasWhatAChatOnlyMemberSays(t *testing.T) {
 		f.asks("two", timelineViewer, "Ben", "question-two")
 		f.says("run", 8, turnEvents("2", "question-two", "Which color do you want, answer-two?")...)
 		f.order("question-one", "the answer-one", "question-two", "answer-two?")
+		for _, entry := range f.app.conversation.sessions[*f.app.conversation.active].timeline().entries {
+			if strings.HasPrefix(entry.id, saidPrefix) && entry.atMS == nil {
+				t.Fatal("an answer has no time, so it ends no turn for the notes: " + entry.id)
+			}
+		}
 
 		// The same answers for a board that opens now, from another reading.
 		f.app.said, f.app.working.views = saidReads{}, nil

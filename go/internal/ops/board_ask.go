@@ -403,6 +403,9 @@ func (a *boardApp) askFits(card *formCard, area tui.Rect) bool {
 func (a *boardApp) fitAsk(card *formCard, area tui.Rect) {
 	v := &a.glance.ask
 	was := v.open
+	// Who types an answer has read the text: a field that grows takes its rows
+	// from the text and never brings the reading back.
+	typing := a.glance.editing && was == card.ask.formID && v.top >= v.end
 	v.page, v.open = 0, ""
 	inner := int(area.Width) - 4
 	if inner < 20 {
@@ -411,8 +414,9 @@ func (a *boardApp) fitAsk(card *formCard, area tui.Rect) {
 		return
 	}
 	rows := a.askRows(card.ask, inner)
-	head, options, foot, _ := a.formRows(card, inner)
 	limit := formLimit(area.Height)
+	a.fitField(card, inner, limit, len(rows))
+	head, options, foot, _ := a.formRows(card, inner)
 	room := limit - 1 - len(head) - len(options) - len(foot) - 1
 	// Without blank rows and text, the choices need only this much.
 	bare := len(dropBlankRows(slices.Clone(head))) + len(dropBlankRows(slices.Clone(options))) + len(foot) + 1
@@ -433,6 +437,9 @@ func (a *boardApp) fitAsk(card *formCard, area tui.Rect) {
 		}
 		muted := a.look.role(clistyle.RoleMuted)
 		v.end = len(rows) - page
+		if typing {
+			v.top = v.end
+		}
 		v.top = min(max(v.top, 0), v.end)
 		if v.top < v.end {
 			// A small card has only the text, its place and the keys.
@@ -470,6 +477,25 @@ func (a *boardApp) fitAsk(card *formCard, area tui.Rect) {
 			a.glance.armedMS = max(a.glance.armedMS, nowMS()+glanceArmMS)
 		}
 	}
+}
+
+// fitField gives the typed answer the rows that the card can spare. In the
+// least it has one, like the choice before the typing, and scrolls in it.
+func (a *boardApp) fitField(card *formCard, inner, limit, text int) {
+	card.field = 0
+	if !a.glance.editing {
+		return
+	}
+	_, whole, _, _ := a.formRows(card, inner)
+	card.field = 1
+	head, options, foot, _ := a.formRows(card, inner)
+	typed := len(whole) - len(options) + 1
+	spare := limit - 2 - len(head) - len(options) - len(foot) - min(text, 4)
+	if spare < 0 {
+		// A small card: without blank rows, and one row says what stands above.
+		spare = limit - 1 - len(dropBlankRows(head)) - len(dropBlankRows(options)) - len(foot)
+	}
+	card.field = min(typed, 1+max(spare, 0))
 }
 
 // askScroll reads on in a form that does not fit.

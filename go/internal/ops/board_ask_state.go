@@ -144,9 +144,7 @@ func (a *boardApp) stateMenu(identity string) *glanceMenu {
 	if state == nil || !state.stands {
 		return nil
 	}
-	id := stateFormID + state.kind + ":" + itoa(int(state.sinceMS))
-	form := &providerForm{formID: id, identityID: identity, openedMS: state.sinceMS, kind: stateForm, message: &state.line, answerable: true, answerIn: "client"}
-	menu := &glanceMenu{id: id, state: id, ask: form, waiting: 1}
+	menu := &glanceMenu{waiting: 1}
 	switch {
 	case state.kind == "ended":
 		menu.options = append(menu.options, glanceOption{label: stateStart})
@@ -158,6 +156,10 @@ func (a *boardApp) stateMenu(identity string) *glanceMenu {
 		menu.options = append(menu.options, glanceOption{label: stateGoOn})
 	}
 	menu.options = append(menu.options, glanceOption{label: stateLeave})
+	// Other actions are another card: what was chosen never becomes something else.
+	menu.id = stateFormID + state.kind + ":" + itoa(int(state.sinceMS)) + ":" + menu.options[0].label
+	menu.state = menu.id
+	menu.ask = &providerForm{formID: menu.id, identityID: identity, openedMS: state.sinceMS, kind: stateForm, message: &state.line, answerable: true, answerIn: "client"}
 	return menu
 }
 
@@ -184,7 +186,11 @@ func (a *boardApp) actOnState(member, action string) {
 			}
 			a.glance.askedAgain[member] = true
 		}
-		a.sendPlainChat("Message/"+member, *a.view.meID, member, name, words, words)
+		a.sendPlainChat("Message/"+member, *a.view.meID, member, name, words, words, func(a *boardApp) {
+			if action == stateAgain {
+				delete(a.glance.askedAgain, member) // it was not asked: the card comes back
+			}
+		})
 	}
 }
 

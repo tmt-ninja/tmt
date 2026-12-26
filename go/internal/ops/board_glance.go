@@ -855,6 +855,8 @@ type formCard struct {
 	// text that shows.
 	ask   *providerForm
 	lines []formRow
+	// field is how many rows the typed answer may take; 0 is all of it.
+	field int
 	// compact: a page of the text alone, without blank rows.
 	compact bool
 }
@@ -1060,7 +1062,7 @@ func (a *boardApp) formRows(card *formCard, inner int) (head, rows, foot []formR
 	if head = append(head, card.lines...); len(card.lines) > 0 && (card.question != "" || len(card.options) > 0) {
 		add(&head, -1, false)
 	}
-	if card.question != "" {
+	if card.question != "" || card.ask == nil {
 		for _, part := range noteWrap(sanitize(card.question), inner) {
 			add(&head, -1, false, tui.StyledSpan(part, text.WithModifier(tui.ModifierBold)))
 		}
@@ -1102,7 +1104,13 @@ func (a *boardApp) formRows(card *formCard, inner int) (head, rows, foot []formR
 			editor := &a.glance.text
 			layout := editor.Layout(uint16(max(1, inner-indent)))
 			selected := editor.Selection()
-			for j, line := range *layout.Lines {
+			lines, first := *layout.Lines, 0
+			if card.field > 0 && len(lines) > card.field {
+				// The rows around the text cursor.
+				first = min(max(layout.Cursor[0]-card.field+1, 0), len(lines)-card.field)
+				lines = lines[first : first+card.field]
+			}
+			for j, line := range lines {
 				lead := []tui.Span{tui.StyledSpan(cap, capStyle), tui.RawSpan(" ")}
 				if j > 0 {
 					lead = []tui.Span{tui.RawSpan(strings.Repeat(" ", indent))}
@@ -1122,7 +1130,7 @@ func (a *boardApp) formRows(card *formCard, inner int) (head, rows, foot []formR
 					lead = append(lead, tui.StyledSpan(prompt, muted))
 				}
 				add(&rows, i, true, lead...)
-				if j == layout.Cursor[0] {
+				if first+j == layout.Cursor[0] {
 					rows[len(rows)-1].caret = indent + layout.Cursor[1]
 				}
 			}

@@ -255,6 +255,12 @@ func TestALostQuestionCanBeAskedAgain(t *testing.T) {
 	if screen := draw(); strings.Contains(screen, stateAgain) {
 		t.Fatalf("the card stays after it was asked:\n%s", screen)
 	}
+	// Core did not take it: the card comes back.
+	a.jobs[len(a.jobs)-1].work(&Core{executable: "/usr/bin/false"})(a)
+	if screen := draw(); !strings.Contains(screen, stateAgain) {
+		t.Fatalf("a send that failed took the card away:\n%s", screen)
+	}
+	a.actOnState(sceneMember, stateAgain)
 	parameters.Set("questionLost", nil)
 	draw()
 	parameters.Set("questionLost", true)
@@ -571,5 +577,86 @@ func TestChatOnlyNeverTouchesTheName(t *testing.T) {
 	}
 	if shown == 0 {
 		t.Error("the words never show")
+	}
+}
+
+// A long typed answer stays open and in view in every window that showed the
+// choices, and goes out whole.
+func TestALongTypedAnswerKeepsItsCard(t *testing.T) {
+	for _, size := range [][2]uint16{{80, 24}, {80, 30}, {100, 30}, {100, 40}, {160, 50}, {200, 50}} {
+		for _, n := range []int{0, 3, 8, 12, 16, 20, 90} {
+			lines := []string{}
+			for i := range n {
+				lines = append(lines, "+line "+itoa(i)+".")
+			}
+			a, _ := askScene(t, askForm(askID, "permission", `"tool":{"name":"Edit","summary":"x","files":[{"path":"a.go","change":"update","diff":"`+strings.Join(lines, `\n`)+`"}]}`))
+			draw := func() string { return screenOf(a, size[0], size[1]) }
+			for range 60 {
+				if strings.Contains(draw(), "Allow once") {
+					break
+				}
+				pressKey(a, tui.KeyPageDown, 0)
+			}
+			for range 3 {
+				pressKey(a, tui.KeyDown, 0)
+				draw()
+			}
+			said, seen := "", 0
+			for i := range 80 {
+				word := "word " + string(rune(0x2800+i)) // one cell, so no wrap splits it
+				said += word
+				typeText(a, word)
+				if screen := draw(); !a.glance.editing || a.confirm != nil || !strings.Contains(screen, "Allow once") {
+					t.Fatalf("%v, %d lines: the answer is lost after %d characters:\n%s", size, n, len(said), screen)
+				} else if strings.Contains(screen, word[5:]) {
+					seen++
+				}
+			}
+			if seen < 70 { // a full last row leaves the text cursor on an empty one
+				t.Fatalf("%v, %d lines: what is typed shows %d times of 80:\n%s", size, n, seen, draw())
+			}
+			if n == 90 && size[1] == 40 {
+				show(t, draw())
+			}
+			if a.glance.text.String() != said || a.glance.ask.open != askID {
+				t.Fatalf("%v, %d lines: the field has %q, open %q", size, n, a.glance.text.String(), a.glance.ask.open)
+			}
+			a.glance.armedMS = 0
+			before := len(a.jobs)
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.jobs) == before {
+				t.Fatalf("%v, %d lines: Enter sent nothing", size, n)
+			}
+		}
+	}
+}
+
+// Other actions of a state are another card, so a chosen stop never turns into
+// a message.
+func TestAChosenActionNeverBecomesAnother(t *testing.T) {
+	a, draw := askScene(t)
+	parameters := a.references.agents[sceneMember].parameters
+	wait := func(actions string) {
+		value, err := Decode([]byte(`{"kind":"usageLimit","line":"The usage limit is reached.","sinceMs":1,"actions":[` + actions + `]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parameters.Set("wait", value)
+	}
+	wait(`"interrupt"`)
+	draw()
+	a.glance.armedMS = 0
+	pressKey(a, tui.KeyDown, 0)
+	if screen := draw(); a.glance.choice != 0 || !strings.Contains(screen, stateStop) {
+		t.Fatalf("choice %d:\n%s", a.glance.choice, screen)
+	}
+	wait("")
+	before := len(a.jobs)
+	if screen := draw(); a.glance.choice != -1 || !strings.Contains(screen, stateGoOn) {
+		t.Fatalf("choice %d:\n%s", a.glance.choice, screen)
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if len(a.jobs) != before {
+		t.Fatal("Enter for the stop sent a message")
 	}
 }

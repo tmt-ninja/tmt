@@ -285,9 +285,9 @@ func (s *convSession) withSaid(core *timelinePage) *timelinePage {
 				page.entries[index].batch = &batch
 			}
 		}
-		id := saidPrefix + turn.id
+		id, ended := saidPrefix+turn.id, turn.endedMS
 		page.responses[id] = recentItem{responseID: &id, text: text, endedMS: turn.endedMS, originalBytes: uint64(len(text))}
-		page.entries = slices.Insert(page.entries, at, timelineEntry{id: id, batch: &batch, kind: timelineFinal, responseID: id, available: true})
+		page.entries = slices.Insert(page.entries, at, timelineEntry{id: id, batch: &batch, kind: timelineFinal, responseID: id, available: true, atMS: &ended})
 		from = at + 1
 	}
 	return &page
