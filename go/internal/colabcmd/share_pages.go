@@ -26,6 +26,7 @@ func init() {
 		"share stop PAGE [--keep-local [--yes]] [--json]",
 		"share hosted deploy NAME --host HOST --worker DIR [--app-dir DIR] [--new-key] [--dry-run] [--json]",
 		"share hosted access NAME",
+		"share hosted home NAME",
 		"share hosted close NAME [--dry-run] [--json]",
 		"share hosted open NAME [--dry-run] [--json]",
 		"share hosted remove NAME [--json]",

@@ -152,6 +152,7 @@ func (w Workspace) Reach(ctx context.Context) error {
 // Addresses, not even an empty list.
 type listed struct {
 	Page      string `json:"page"`
+	Title     string `json:"title"`
 	Addresses []struct {
 		ID string `json:"id"`
 	} `json:"addresses"`
@@ -202,6 +203,23 @@ func (w Workspace) GuestsRefused(ctx context.Context) (bool, error) {
 func (w Workspace) Has(ctx context.Context, p Page) (bool, error) {
 	answer, err := w.list(ctx)
 	return slices.ContainsFunc(answer.Pages, func(x listed) bool { return x.Page == p.Remote }), err
+}
+
+// Online is a page of a service. One that does not answer now has no Title.
+type Online struct{ ID, Title string }
+
+// Others are the service's pages that this computer did not share.
+func (w Workspace) Others(ctx context.Context, list Workspaces) (pages []Online, err error) {
+	answer, err := w.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range answer.Pages {
+		if !slices.ContainsFunc(slices.Concat(list.Pages, list.Unconfirmed), func(p Page) bool { return p.Remote == x.Page }) {
+			pages = append(pages, Online{x.Page, x.Title})
+		}
+	}
+	return pages, nil
 }
 
 // Addresses lists the addresses of a page that are open now.

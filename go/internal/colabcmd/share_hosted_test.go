@@ -47,6 +47,9 @@ type standIn struct {
 	// that a person closed there.
 	pending []string
 	shut    bool
+	// online is what another computer left there.
+	online []shares.Online
+	brings func(remote string) (sharing, error)
 }
 
 func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, error) {
@@ -163,7 +166,14 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 			}
 			s.shut = s.shut && !open
 			return s.pending, nil
-		}, time.Millisecond, 0,
+		},
+		func(context.Context, shares.Workspace, shares.Workspaces) ([]shares.Online, error) {
+			return s.online, nil
+		},
+		func(_ context.Context, _ *command, _ shares.Workspace, remote string) (sharing, error) {
+			return s.brings(remote)
+		},
+		time.Millisecond, 0,
 	}
 	worker, app := t.TempDir(), t.TempDir()
 	for _, name := range []string{"worker.mjs", "door.mjs", "access.mjs", "page.wasm", "wasm_exec.js", "build.sh"} {
@@ -646,6 +656,9 @@ func TestAnotherComputerTakesAServiceOverOnlyAfterAYes(t *testing.T) {
 	if text, err := run("close", "trial"); err == nil || !strings.Contains(text, "another computer") || s.put != put {
 		t.Fatalf("closed for the other one: %v %s", err, text)
 	}
+	if text, err := run("home", "trial"); err == nil || !strings.Contains(text, "hosted access trial") {
+		t.Fatalf("pages of the other one, which still shares: %v %s", err, text)
+	}
 	s.fenced = shares.ErrOpen
 	types(t, c, signIn...)
 	if text, err := run("access", "trial"); err == nil || !strings.HasPrefix(text, "Nothing was changed") || s.put != put {
@@ -668,6 +681,7 @@ func TestAnotherComputerTakesAServiceOverOnlyAfterAYes(t *testing.T) {
 	if text, err := run("deploy", "trial"); err != nil || !strings.Contains(text, "runs at") {
 		t.Fatalf("an update from the second one: %v %s", err, text)
 	}
+	takesPagesHome(t, c, s, run)
 
 	c.root = firstRoot
 	hash, put = s.hash, s.put
@@ -688,4 +702,44 @@ func TestAnotherComputerTakesAServiceOverOnlyAfterAYes(t *testing.T) {
 	if text, err := run("remove", "trial"); err != nil || s.put != put || !s.exists {
 		t.Fatalf("forgotten: %v %s", err, text)
 	}
+}
+
+// takesPagesHome is the second computer with the pages that the first one left.
+func takesPagesHome(t *testing.T, c *command, s *standIn, run func(...string) (string, error)) {
+	t.Helper()
+	if text, err := run("home", "trial"); err != nil || !strings.HasPrefix(text, "No page of another computer") {
+		t.Fatalf("nothing is there: %v %s", err, text)
+	}
+	asked := []string{}
+	silent := true
+	s.online = []shares.Online{{ID: "first", Title: "Plan\x1b[2J\nof May"}, {ID: "second"}}
+	s.brings = func(remote string) (sharing, error) {
+		asked = append(asked, remote)
+		if remote == "first" && silent {
+			return sharing{}, refusal{503, "COLAB_SHARE_UNREACHABLE"}
+		}
+		return sharing{Saved: "here-" + remote, Undeleted: remote == "second"}, nil
+	}
+	question := ""
+	c.ask = func(q string) (bool, error) { question = q; return false, nil }
+	if text, err := run("home", "trial"); err == nil || !strings.HasPrefix(text, "Nothing was changed") || len(asked) != 0 {
+		t.Fatalf("after a no: %v %s", err, text)
+	}
+	if !strings.Contains(question, "2 pages") || !strings.Contains(question, "- Plan [2J of May\n- second\n") {
+		t.Fatalf("asked: %q", question)
+	}
+	c.ask = nil
+	if text, err := run("home", "trial"); err == nil || !strings.Contains(text, "in a terminal") || len(asked) != 0 {
+		t.Fatalf("without a terminal: %v %s", err, text)
+	}
+	c.ask = func(string) (bool, error) { return true, nil }
+	if text, err := run("home", "trial"); err == nil || !strings.HasPrefix(text, "1 page is not home") || !slices.Equal(asked, []string{"first", "second"}) {
+		t.Fatalf("one does not answer: %v %s %v", err, text, asked)
+	}
+	silent, s.online = false, s.online[:1]
+	text, err := run("home", "trial")
+	if err != nil || !strings.Contains(text, "as the page here-first") || !strings.Contains(text, "All are home") {
+		t.Fatalf("again: %v %s", err, text)
+	}
+	s.online = nil
 }

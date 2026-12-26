@@ -31,6 +31,18 @@ func newID() string {
 	b[8] = b[8]&63 | 128
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
+
+// reading opens the store of this computer for a command that changes nothing.
+func (c *command) reading(ctx context.Context, read func(*page.Owner) error) error {
+	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		if c.decoding > 0 {
+			if err := o.Decoder.SetDeadline(c.decoding); err != nil {
+				return err
+			}
+		}
+		return read(o)
+	})
+}
 func (c *command) local(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
 	if len(args) > 0 && args[0] == "work" {
@@ -49,7 +61,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if !c.json || len(args) != 2 {
 			return errInputInvalid
 		}
-		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		return c.reading(ctx, func(o *page.Owner) error {
 			out, err := o.Store.DeletedPages(ctx, o.Key, after)
 			if err != nil {
 				return err
@@ -213,7 +225,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if subpages || dashboard {
 		args = args[1:]
 	}
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	return c.reading(ctx, func(o *page.Owner) error {
 		// These also read sub-pages, so they take the catalog with the page.
 		if len(args) == 2 && (subpages || args[0] == "show") {
 			return c.inspectPage(ctx, o, args[1], subpages)
@@ -317,7 +329,7 @@ func (c *command) expandPageID(ctx context.Context, selector string) (string, er
 // owner rechecks the current snapshot using only the full ID.
 func (c *command) pageID(ctx context.Context, selector string) (string, error) {
 	var id string
-	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	err := c.reading(ctx, func(o *page.Owner) error {
 		var err error
 		id, err = resolvePage(ctx, o, selector)
 		return err
@@ -615,7 +627,7 @@ func (c *command) commitCreation(ctx context.Context, req serve.Create, door ser
 
 	id, number := req.Page, ""
 	// The page is durable. A catalog read failure leaves its full ID usable.
-	_ = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	_ = c.reading(ctx, func(o *page.Owner) error {
 		catalog, e := o.Store.Catalog(ctx, o.Key)
 		if e == nil {
 			id, number = catalog.ShortID(req.Page), catalog.Number(req.Page)
@@ -706,7 +718,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	}
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
-	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	err := c.reading(ctx, func(o *page.Owner) error {
 		type pending struct {
 			page colabstore.CatalogPage
 			row  listedPage
@@ -839,7 +851,7 @@ func (c *command) confirmDelete(ctx context.Context, args []string) (done bool, 
 // pageName is a page's title in quotes, or its ID while it cannot be read.
 func (c *command) pageName(ctx context.Context, id string) string {
 	name := id
-	_ = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	_ = c.reading(ctx, func(o *page.Owner) error {
 		v, err := o.Read(ctx, id)
 		if err != nil {
 			return err
@@ -858,7 +870,7 @@ var errConfirm = errors.New("COLAB_CONFIRMATION_REQUIRED")
 func (c *command) pin(ctx context.Context, selector string, pin bool) error {
 	var space, id string
 	var changed bool
-	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	err := c.reading(ctx, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err

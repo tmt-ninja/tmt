@@ -11,10 +11,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
+
+// heldDeadline is what a decode may take where a test is not about speed, as in
+// the tests of the serve.
+const heldDeadline = colabdecoder.RaceScale * 10 * time.Second
 
 // busySpace is a space that another process writes while this one reads it. A
 // read decodes pages after it took them from the store, so the reader's decoder
@@ -51,7 +57,7 @@ func newBusySpace(t *testing.T) *busySpace {
 	}
 	s.environment = fmt.Sprintf("/usr/bin/env -i PATH=/usr/bin:/bin HOME='%s' TMT_HOME='%s' TMT_EXECUTABLE='%s'", s.dir, root, core)
 	run := func(decoder string) *command {
-		return &command{root: root, exe: decoder, core: "/nonexistent/tmt", out: &s.out, json: true, stdin: strings.NewReader("")}
+		return &command{root: root, exe: decoder, core: "/nonexistent/tmt", out: &s.out, json: true, stdin: strings.NewReader(""), decoding: heldDeadline}
 	}
 	s.idle, s.reader = run(exe), run(hook)
 	return s

@@ -301,6 +301,9 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
   After a yes, `access` proves that strangers are turned away and then gives the service the new computer's key and a higher number. The program, the pages and their addresses stay, also a
   service that is shut down. The computer before can change nothing there; its shared pages stay read-only until a person opens them there without the shared text, or takes the service back
   with the same question. `remove` on it forgets the workspace only there.
+- **What the other computer left online comes home with `tmt colab share hosted home NAME`,** as new pages here. It lists every page of the service that this computer did not share, and asks once.
+  Each page goes the way of `tmt colab share stop`: closed there, read, stored and read back here, then deleted there. The new page's ID comes from the service's page, so another try makes no second
+  one. Once a page is home, another try only deletes the copy there, and leaves alone what was written here since. One page that does not come keeps no other.
 
 ## Errors
 
