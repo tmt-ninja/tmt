@@ -16,7 +16,9 @@ function Buttons() {
             Disabled
           </Button>{' '}
           <Button variant={variant} asChild>
-            <a href="#link">Link</a>
+            <a href="#link" onClick={(event) => event.preventDefault()}>
+              Link
+            </a>
           </Button>
         </p>
       ))}
