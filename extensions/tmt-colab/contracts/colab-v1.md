@@ -4465,8 +4465,6 @@ refuses every type that it does not know.
   its own shows these threads as its Chat; the page and an older app show them as comments on the topic. As Chat, it makes no
   to-do, its messages take times after all that this Chat has, and a guest does not get it.
 - A guest edits its title and what it holds, and moves it. They do not make, delete or archive one, nor set its code or owner.
-- Its Chat is a thread on the topic whose ID is made of the writer's ID and the topic's, one XOR the other as a version 4 UUID. No
-  program writes one yet; a guest never gets it, as no Chat.
 - The page draws its title as a level 2 heading and its blocks after it, without a frame. Its code, owner and menu show at the
   title, for the pointer or the caret. An archived one is one line. Its section counts what it holds and nothing after it. The outline lists it with
   the headings in it as one group, what follows it apart, and an archived one not at all. The export writes `<section data-topic>` with `<h2 data-topic>` and its blocks.

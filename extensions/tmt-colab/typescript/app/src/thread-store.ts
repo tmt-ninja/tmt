@@ -345,7 +345,8 @@ export class ThreadStore implements ThreadBinding {
     });
   }
   /** The first turn of this device's Chat thread, the page's or one topic's; a turn said on a page
-   * under a Work page names it (#7314). When another tab's first turn was recorded meanwhile, this one follows it (#9350). */
+   * under a Work page names it (#7314). When another tab's first turn was recorded meanwhile, this
+   * one follows it (#9350). */
   async createChat(body: string, attach?: MessageAttachments, fromPage?: FromPage, topic?: string) {
     const ref = {
         writer: this.deviceId,
