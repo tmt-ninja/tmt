@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
@@ -39,8 +40,8 @@ func TestAPageWithATopicIsSharedAndComesHome(t *testing.T) {
 
 	// A service from before topics refuses the page. It says what to do, and the page stays here.
 	h.Lock()
-	h.fail = func(method, _ string) int {
-		if method == http.MethodPost {
+	h.fail = func(method, path string) int {
+		if method == http.MethodPost && strings.Count(path, "/") == 1 { // the page itself, after it was staged
 			return http.StatusBadRequest
 		}
 		return 0
