@@ -645,6 +645,14 @@ func TestUpgradeReplacesTheRunningClock(t *testing.T) {
 	t.Setenv("HOME", filepath.Dir(w.root.Dir))
 	t.Setenv("PATH", filepath.Dir(w.launcher)+":/usr/bin:/bin")
 	t.Setenv("TMUX_PANE", "")
+	// The test process may have a version injected through GOFLAGS.
+	// The installed launcher is built separately with rehearsal flags.
+	version := w.run("", nil, "--version")
+	installed := strings.TrimSpace(string(version.Stdout))
+	if version.ExitCode != 0 || installed == "" || installed == "old" {
+		t.Fatalf("installed version: %d %q %s", version.ExitCode, version.Stdout, version.Stderr)
+	}
+	t.Logf("installed build %q, test build %q", installed, Version)
 	ctx, cancel := context.WithCancel(w.ctx)
 	done := make(chan error, 1)
 	go func() {
@@ -674,12 +682,12 @@ func TestUpgradeReplacesTheRunningClock(t *testing.T) {
 		// Standalone cannot run an installation worker. Exercise the same
 		// handoff with only this test installation and its private home.
 		starter := tick.Starter{Executable: w.launcher, Environ: w.env, Spawn: process.StartResident}
-		if err := starter.ReplaceOlder(w.root, Version); err != nil {
+		if err := starter.ReplaceOlder(w.root, installed); err != nil {
 			t.Fatal(err)
 		}
 	}
 	status, err := tick.Status(w.root, uint64(time.Now().UnixMilli()))
-	if err != nil || status.State != "running" || status.Holder == nil || status.Holder.Build != Version || len(w.processes()) != 1 {
+	if err != nil || status.State != "running" || status.Holder == nil || status.Holder.Build != installed || len(w.processes()) != 1 {
 		t.Fatalf("after upgrade: %+v holder %+v, %v", status, status.Holder, err)
 	}
 }
