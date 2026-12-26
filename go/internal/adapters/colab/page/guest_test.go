@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 func (f *fixture) comment(t *testing.T, w Writer, c GuestComment, n int) error {
@@ -103,7 +104,8 @@ func TestAGuestSeesThePagesCommentsAndNotChat(t *testing.T) {
 	chat := Thread{Writer: id(4), Id: id(4), Comments: []Comment{{Body: "Private"}}}
 	deleted := onBlock
 	deleted.Id, deleted.Deleted = id(9), true
-	got := Conversations{Threads: []Thread{onBlock, chat, deleted}}.GuestThreads()
+	ofTopic := Thread{Writer: id(4), Id: colabschema.TopicChatID(id(4), id(51)), Anchor: BlockAnchor{Block: id(51)}, Comments: []Comment{{Body: "Private"}}}
+	got := Conversations{Threads: []Thread{onBlock, chat, deleted, ofTopic}}.GuestThreads()
 	raw, err := json.Marshal(got)
 	check(t, err)
 	if len(got) != 1 || strings.Contains(string(raw), "Private") || strings.Contains(string(raw), "Taken back") || strings.Contains(string(raw), "plan.pdf") || strings.Contains(string(raw), "agent") {

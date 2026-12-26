@@ -22,6 +22,8 @@ export interface DropTarget {
 /** The share of a card's height, at its top and its bottom, that still drops beside the card;
  * the rest drops inside it. The band never reaches over the card's own children. */
 const CARD_EDGE = 0.25;
+/** The same for a topic, in pixels: it can be longer than the window (#9479). */
+const TOPIC_EDGE = 8;
 
 /**
  * The drop target for a pointer at `y` while `dragging` moves (#6005): the drawn sibling run the
@@ -40,7 +42,9 @@ export function dropTarget(
   // A card's edge band: a share of its height, but no deeper than its padding before its first
   // child (or after its last one).
   const edge = (card: string, at: BlockBox, side: 'top' | 'bottom') => {
-    const band = (at.bottom - at.top) * CARD_EDGE;
+    const height = at.bottom - at.top;
+    const share = height * CARD_EDGE;
+    const band = tree.get(card)?.type === 'topic' ? Math.min(TOPIC_EDGE, share) : share;
     const inner = tree.children(card).flatMap((block) => box.get(block.id) ?? []);
     if (!inner.length) return band;
     return side === 'top'

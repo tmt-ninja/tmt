@@ -1,6 +1,6 @@
 import { destination } from '../test/ask-fixtures.js';
 import { fixturePage } from './ask-fixture.js';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
 import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
@@ -1003,6 +1003,51 @@ test('Copy link to block copies one canonical URL by pointer and keyboard', asyn
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
+test("the code in the head of a topic's menu copies the topic's link, on a phone too (#9479)", async ({
+  page,
+}) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(fixturePage);
+    await page.evaluate(async () => {
+      const copied: string[] = [];
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (value: string) => void copied.push(value),
+          readText: async () => copied.join('\n'),
+        },
+      });
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('topic-blocks', { copyBlockLink: true });
+    });
+    const topic = page.locator('[data-block-id="billing"]');
+    await topic.getByRole('heading', { name: 'Billing' }).hover();
+    await topic.getByRole('button', { name: 'Topic actions' }).click();
+    const menu = page.getByRole('menu', { name: 'Block actions', exact: true });
+    const code = menu.getByRole('menuitem', { name: 'Copy link to T-8F4A', exact: true });
+    // The code and the agent are on one line, and the link is the first action.
+    const middle = async (at: Locator) => {
+      const box = (await at.boundingBox())!;
+      return box.y + box.height / 2;
+    };
+    expect(
+      Math.abs((await middle(code)) - (await middle(menu.locator('.structured-topic-owner')))),
+    ).toBeLessThan(2);
+    const names = await menu.locator('[id^="block-action-"]').allInnerTexts();
+    expect(names[0]).toBe('Copy link');
+    expect(names.slice(-2).map((name) => name.split('\n')[0])).toEqual([
+      'Turn into a heading',
+      'Delete',
+    ]);
+    await code.click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe('https://colab.example/p/page#anchor=block-billing');
+    await expect(menu).toHaveCount(0);
+  }
+});
+
 /** The colour the page paints at one point, read from a screenshot: what shows, not a token. */
 async function paintedAt(page: import('@playwright/test').Page, x: number, y: number) {
   const png = (
@@ -1024,7 +1069,7 @@ const channels = (colour: string) => colour.match(/\d+/g)!.slice(0, 3).map(Numbe
 // Within one step a channel: the topic tint is only 3 steps from the selection in the light theme.
 const near = (a: number[], b: number[]) => a.every((value, at) => Math.abs(value - b[at]!) <= 1);
 
-test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove topic asks nothing (#7243)', async ({
+test('an H2 becomes a topic at once, ⌘Z takes it back, and Remove topic asks nothing (#7243)', async ({
   page,
 }) => {
   const host = await mountFixture(page, 'topics');
@@ -1036,7 +1081,6 @@ test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove to
     await block(id).getByRole('button', { name: 'Block actions' }).click();
     await expect(menu).toBeVisible();
   };
-  const sent = () => page.evaluate(() => window.sent.length);
   const lastProps = () => page.evaluate(() => window.sent.filter((op) => op.op === 'props').at(-1));
   const surfaces = host.locator('.structured-topic-surface:not([hidden])');
   await expect(surfaces).toHaveCount(1);
@@ -1047,43 +1091,28 @@ test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove to
   await open('search');
   await expect(menu.getByRole('menuitem', { name: 'Remove topic' })).toHaveCount(0);
   await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
-  const ask = page.getByRole('dialog', { name: 'Mark “Search revamp” as a topic?' });
-  await expect(ask).toBeVisible();
-  await expect(ask).toContainText('a Topic chip goes before its title');
-  await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  // Cancel and Escape write nothing and go back to the heading.
-  const before = await sent();
-  await ask.getByRole('button', { name: 'Cancel' }).click();
-  await expect(ask).toHaveCount(0);
-  await expect(block('search')).toBeFocused();
-  await open('search');
-  await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
-  await expect(ask).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(ask).toHaveCount(0);
-  await expect(block('search')).toBeFocused();
-  expect(await sent()).toBe(before);
-  await expect(block('search')).not.toHaveAttribute('data-topic');
-  // Confirmed: one props op marks it; the group says topic, the chip stands before its text, and
-  // it and every block up to Billing share a second surface.
-  await open('search');
-  await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
-  await ask.getByRole('button', { name: 'Mark as topic' }).click();
-  await expect(ask).toHaveCount(0);
-  await expect.poll(lastProps).toMatchObject({ id: 'search', set: { topic: true } });
+  // One op makes it a topic that holds every block up to Billing, and the line says so.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Marked as topic')).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => window.sent.at(-1)))
+    .toEqual({ op: 'topic', id: 'search' });
   await expect(host.getByRole('group', { name: /^topic: Search revamp/ })).toHaveCount(1);
-  await expect(block('search').locator('.structured-topic-chip')).toHaveText('Topic');
-  for (const id of ['search', 'find', 'details', 'notes'])
-    await expect(block(id)).toHaveAttribute('data-topic', 'search');
-  await expect(block('intro')).not.toHaveAttribute('data-topic');
-  await expect(block('outside')).not.toHaveAttribute('data-topic');
-  await expect(surfaces).toHaveCount(2);
-  // ⌘Z takes the mark back in one step.
+  const held = () =>
+    block('search').evaluate((node) =>
+      [...node.querySelectorAll<HTMLElement>('[data-block-id]')].map((one) => one.dataset.blockId),
+    );
+  await expect.poll(held).toEqual(['find', 'details', 'notes']);
+  // ⌘Z takes it back in one step.
   await expect(block('search')).toBeFocused();
   await page.keyboard.press('ControlOrMeta+z');
-  await expect(block('search').locator('.structured-topic-chip')).toHaveCount(0);
-  await expect(block('find')).not.toHaveAttribute('data-topic');
-  await expect(surfaces).toHaveCount(1);
+  await expect.poll(held).toEqual([]);
+  await expect(block('search').getByRole('heading', { name: 'Search revamp' })).toBeVisible();
+  await expect(host.getByRole('group', { name: /^topic: Search revamp/ })).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(held).toEqual(['find', 'details', 'notes']);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(held).toEqual([]);
   // Turn into H3 on a topic clears it in the same op, with no dialog.
   await open('billing');
   await menu.getByRole('menuitem', { name: 'Turn into' }).click();
@@ -1104,70 +1133,115 @@ test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove to
   await expect(surfaces).toHaveCount(0);
 });
 
-test('a topic block looks as a marked heading does, and holds its blocks (#9479)', async ({
+test('a topic block reads as the article around it, with its details at its title (#9479)', async ({
   page,
 }) => {
-  // The same topic, once as a marked H2 and once as a block: title, blocks and surface in one place.
-  const drawn = async (content: string) => {
-    const host = await mountFixture(page, content);
-    const box = async (id: string) => {
-      const { x, y } = (await host.locator(`[data-block-id="${id}"]`).boundingBox())!;
-      return [Math.round(x), Math.round(y)];
-    };
-    return {
-      host,
-      title: await box('billing'),
-      todo: await box('invoice'),
-      text: await box('audit'),
-      after: await box('other'),
-    };
-  };
-  const marked = await drawn('topics');
-  const area = (await marked.host
-    .locator('.structured-topic-surface[data-topic="billing"]')
-    .boundingBox())!;
-  const { host, ...places } = await drawn('topic-blocks');
-  // The card that only the block holds moves what comes after it.
-  const { after, ...above } = places;
-  expect(above).toEqual({ title: marked.title, todo: marked.todo, text: marked.text });
-  const card = (await host.locator('[data-block-id="box"]').boundingBox())!;
-  const audit = (await host.locator('[data-block-id="audit"]').boundingBox())!;
-  expect(after).toEqual([
-    marked.after[0],
-    Math.round(marked.after[1]! + card.y + card.height - audit.y - audit.height),
-  ]);
+  const host = await mountFixture(page, 'topic-blocks');
+  const at = async (id: string) => (await host.locator(`[data-block-id="${id}"]`).boundingBox())!;
   const topic = host.getByRole('group', { name: 'topic: Billing' });
-  const surface = await topic.evaluate((block) => {
-    const own = block.getBoundingClientRect();
-    const drawn = getComputedStyle(block.querySelector('.structured-topic')!, '::before');
-    return {
-      x: own.left + parseFloat(drawn.left),
-      y: own.top + parseFloat(drawn.top),
-      width: parseFloat(drawn.width),
-      fill: drawn.backgroundColor,
-    };
-  });
-  expect([surface.x, surface.y, surface.width].map(Math.round)).toEqual(
-    [area.x, area.y, area.width].map(Math.round),
-  );
-  expect(surface.fill).not.toBe('rgba(0, 0, 0, 0)');
+  const title = topic.getByRole('heading', { name: 'Billing', level: 2 });
+  // Its title stands as any H2 does, and its blocks in the same column as those around it.
+  const look = (heading: Locator) =>
+    heading.evaluate((node) => {
+      const { fontSize, fontWeight, color } = getComputedStyle(node);
+      return { fontSize, fontWeight, color, x: node.getBoundingClientRect().x };
+    });
+  const other = host.locator('[data-block-id="other"]');
+  expect(await look(title)).toEqual(await look(other.getByRole('heading')));
+  const [audit, outside] = await Promise.all([at('audit'), at('outside')]);
+  expect([audit.x, audit.width]).toEqual([outside.x, outside.width]);
+  const below = async (heading: string, first: string) => {
+    const box = (await host.getByRole('heading', { name: heading }).boundingBox())!;
+    return Math.round((await at(first)).y - box.y - box.height);
+  };
+  expect(await below('Billing', 'invoice')).toBe(await below('Search revamp', 'find'));
+  // No box and no tint, on it or behind it.
+  await expect(host.locator('.structured-topic-surface, .structured-topic-chip')).toHaveCount(0);
+  for (const pseudo of [undefined, '::before'])
+    expect(
+      await topic.locator('.structured-topic').evaluate((node, pseudo) => {
+        const { backgroundColor, borderTopWidth } = getComputedStyle(node, pseudo);
+        return [backgroundColor, borderTopWidth];
+      }, pseudo),
+    ).toEqual(['rgba(0, 0, 0, 0)', '0px']);
   for (const id of ['invoice', 'audit', 'box', 'deep'])
     await expect(topic.locator(`[data-block-id="${id}"]`)).toBeVisible();
   await expect(topic.locator('[data-block-id="outside"]')).toHaveCount(0);
 
+  // Code, agent and menu come with the pointer, and nothing moves for them.
+  const details = topic.locator('.structured-topic-details');
+  const places = () => Promise.all(['billing', 'invoice', 'audit', 'other'].map(at));
+  await page.mouse.move(0, 0);
+  await expect(details).toHaveCSS('opacity', '0');
+  const quiet = [await title.boundingBox(), ...(await places())];
+  await title.hover();
+  await expect(details).toHaveCSS('opacity', '1');
+  await expect(details).toContainText('T-8F4A');
+  await expect(details).toContainText('design-agent');
+  expect([await title.boundingBox(), ...(await places())]).toEqual(quiet);
+  await topic.getByText('Two levels down.').hover();
+  await expect(details).toHaveCSS('opacity', '0');
+
+  // Its menu opens under its title, not under its last block, and keeps the details in sight.
+  await title.hover();
+  await details.getByRole('button', { name: 'Topic actions' }).click();
+  const menu = topic.locator('.tmt-block-actions');
+  await expect(menu).toBeVisible();
+  const row = (await title.boundingBox())!;
+  const opened = (await menu.boundingBox())!;
+  expect(opened.y - (row.y + row.height)).toBeLessThan(12);
+  const head = menu.locator('.structured-topic-menu-head');
+  await expect(head).toContainText('T-8F4A');
+  await expect(head).toContainText('design-agent');
+  await page.mouse.move(0, 0);
+  await expect(details).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
   // Typing in its title or in a block two levels down selects nothing.
   const typing = host.locator('[contenteditable="true"]');
-  await topic.getByRole('heading', { name: 'Billing' }).click();
+  await title.click();
   await expect(typing).toHaveText('Billing');
   await expect(topic).not.toHaveAttribute('data-selected');
   await topic.getByText('Two levels down.').click();
   await expect(typing).toHaveText('Two levels down.');
   await expect(topic).not.toHaveAttribute('data-selected');
 
-  // An archived one is its line.
+  // An archived one is a quiet line that leads to its page.
   const old = host.getByRole('group', { name: 'topic: Earlier plan' });
   await expect(old).toContainText('T-1C2D');
-  await expect(old).toContainText('Archived');
+  await expect(old).toContainText('Archived Dec 26');
+  await expect(old.getByRole('heading')).toHaveCount(0);
+  expect((await old.boundingBox())!.height).toBeLessThan(32);
+});
+
+test("a long title keeps its topic's button on its first line, clear of the handle (#9479)", async ({
+  page,
+}) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'topic-blocks');
+    const topic = host.locator('[data-block-id="billing"]');
+    const title = topic.getByRole('heading', { name: 'Billing' });
+    await title.evaluate((node) => {
+      const words = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      words.nextNode();
+      words.currentNode.textContent = 'Billing for teams that share an account. '.repeat(4);
+    });
+    await topic.getByRole('heading').first().hover();
+    const button = (await topic.getByRole('button', { name: 'Topic actions' }).boundingBox())!;
+    const text = (await topic.getByRole('heading').first().boundingBox())!;
+    const line = await topic
+      .getByRole('heading')
+      .first()
+      .evaluate((node) => parseFloat(getComputedStyle(node).lineHeight));
+    expect(text.height).toBeGreaterThan(2 * line);
+    expect(Math.abs(button.y + button.height / 2 - text.y - line / 2)).toBeLessThan(3);
+    expect(button.x).toBeGreaterThanOrEqual(text.x + text.width);
+    const handle = (await topic.locator('> [data-slot="block-handle"]').boundingBox())!;
+    const apart = handle.x + handle.width <= button.x || handle.y + handle.height <= button.y + 9; // 9: the button's own padding
+    expect(apart).toBe(true);
+  }
 });
 
 test('a topic surface follows a block moved in and out within a frame, under selection and drag (#7243)', async ({

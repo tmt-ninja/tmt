@@ -8,13 +8,13 @@ import { PageStateMenu, PageWorkBand, showsComputedStatus } from './work-band-li
 import {
   htmlOutlineSections,
   liveSections,
+  outlineHeadings,
   outlineSectionCounts,
   pageTodoGroups,
   sectionCountLabels,
   pageTodoCount,
   sectionTotals,
 } from './section-view.js';
-import { isTopic } from './topics.js';
 import { MobileWorkTitle, renameOnOpen } from './work-band.js';
 import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
@@ -3062,22 +3062,7 @@ function OpenPage({
     [pageSections],
   );
   const [outlineAgents, setOutlineAgents] = useState<ReadonlyMap<string, OutlineAgent>>();
-  const outlineHeadings = useMemo(
-    () =>
-      structuredBlocks.flatMap((block) =>
-        block.type === 'heading' && block.text?.trim()
-          ? [
-              {
-                id: block.id,
-                title: block.text.trim(),
-                level: block.props.level === 3 ? 3 : 2,
-                ...(isTopic(block) && { topic: true }),
-              },
-            ]
-          : [],
-      ),
-    [structuredBlocks],
-  );
+  const outlineTitles = useMemo(() => outlineHeadings(structuredBlocks), [structuredBlocks]);
   // Display-only counts for headings past liveSections's 64-section contract cap (#7108).
   const outlineExtraCounts = useMemo(
     () =>
@@ -4371,7 +4356,7 @@ function OpenPage({
               <PageOutline
                 /* Until the blocks are drawn the outline holds its place empty, so it never lists
                    sections beside a column that is still blank. */
-                headings={drawnBlocks ? outlineHeadings : []}
+                headings={drawnBlocks ? outlineTitles : []}
                 locate={locateStructuredHeading}
                 sections={pageSections}
                 sectionCounts={outlineExtraCounts}
@@ -4500,7 +4485,7 @@ function OpenPage({
                       stage={structuredStage}
                       locks={editLockLayer.blockLocks}
                       changed={changedLocked.current}
-                      headings={outlineHeadings}
+                      headings={outlineTitles}
                       onSections={setOutlineAgents}
                     />
                   </Suspense>

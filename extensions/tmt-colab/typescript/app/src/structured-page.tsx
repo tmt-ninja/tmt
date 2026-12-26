@@ -32,15 +32,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import {
-  BrowserAction,
-  BrowserDialog,
-  BrowserIconAction,
-  BrowserNotice,
-} from '@tmt/browser-ui/react';
-import { createPortal, flushSync } from 'react-dom';
+import { BrowserAction, BrowserIconAction, BrowserNotice } from '@tmt/browser-ui/react';
+import { flushSync } from 'react-dom';
 import { isTopic, topicMembers } from './topics.js';
-import { Copy, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
+import { Archive, Bot, Copy, Ellipsis, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
   Block,
   blockActions,
@@ -122,6 +117,7 @@ import { ownPress, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
+  mayBeTopic,
   coarsePointer,
   focusWaiting,
   inWaiting,
@@ -318,10 +314,6 @@ export interface StructuredPageProps {
   onQuestionEdit?(id: string, edit: QuestionEdit): Promise<boolean>;
   /** A question's editor opens, or closes (`undefined`). */
   onAuthor?(id: string | undefined): void;
-  /** The H2 whose topic mark waits on its confirm dialog (#7243). */
-  topicAsk?: string;
-  /** The topic dialog's answer: mark it, or leave it as it is. */
-  onAnswerTopic?(mark: boolean): void;
   /** A link in a block was activated (a click at rest, ⌘-click while typing): the page's trusted
    * open path decides, as for any page link. */
   onLink?(href: string, newTab: boolean): void;
@@ -1025,7 +1017,12 @@ export function StructuredPage(props: StructuredPageProps) {
           if (event.pointerType === 'touch') return;
           const block = (event.target as Element).closest<HTMLElement>('[data-block-id]');
           const from = event.relatedTarget;
-          if (!block || (from instanceof Node && block.contains(from))) return;
+          if (!block) return;
+          // But a topic is what its title stands for: from the blocks in it up to the title enters it.
+          const title =
+            props.tree.get(block.dataset.blockId!)?.type === 'topic' &&
+            onTitle(event.target as Element, block);
+          if (!title && from instanceof Node && block.contains(from)) return;
           enter(block);
         }}
         onPointerMove={(event) => {
@@ -1095,12 +1092,6 @@ export function StructuredPage(props: StructuredPageProps) {
         {drag && <DragGhost drag={drag} tree={props.tree} root={root.current} />}
       </BlockDocument>
       <CommentPlaces root={root} tree={props.tree} />
-      {props.topicAsk && (
-        <TopicConfirm
-          heading={props.tree.get(props.topicAsk)}
-          onAnswer={(mark) => props.onAnswerTopic?.(mark)}
-        />
-      )}
       {props.onAttach && (
         <input
           ref={picker}
@@ -1115,7 +1106,7 @@ export function StructuredPage(props: StructuredPageProps) {
         />
       )}
       {props.toast && (
-        <div className="tmt-block-toast-place" key={props.toast.id}>
+        <ToastPlace key={props.toast.id} about={props.toast.about}>
           {props.toast.notice ? (
             // A refused batch offers Retry in the toast's action place, without the Undo shortcut.
             <BlockToast onUndo={props.toast.retry} undoLabel={strings.blockEdit.retry} shortcut="">
@@ -1123,13 +1114,33 @@ export function StructuredPage(props: StructuredPageProps) {
             </BlockToast>
           ) : (
             <BlockToast onUndo={props.onUndo} undoLabel={strings.blockDelete.undo}>
-              {strings.blockDelete.deleted(props.toast.count)}
+              {props.toast.done ?? strings.blockDelete.deleted(props.toast.count)}
               {props.toast.kept && `. ${props.toast.kept}`}
             </BlockToast>
           )}
-        </div>
+        </ToastPlace>
       )}
     </CommentTooltips>
+  );
+}
+
+/** The place of a line at the bottom. It moves the page up by what it covers of the title it is
+ * `about`, which on a phone can stand there. */
+function ToastPlace({ about, children }: { about?: string; children: ReactNode }) {
+  const place = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const line = place.current?.firstElementChild;
+    const title =
+      about &&
+      document.querySelector(`[data-block-id="${CSS.escape(about)}"]`)?.querySelector('h1, h2, h3');
+    if (!line || !title) return;
+    const over = title.getBoundingClientRect().bottom - line.getBoundingClientRect().top;
+    if (over > 0) scrollBy({ top: over + 8 });
+  }, [about]);
+  return (
+    <div className="tmt-block-toast-place" ref={place}>
+      {children}
+    </div>
   );
 }
 
@@ -1517,6 +1528,41 @@ const PageBlock = memo(function PageBlock({
   const { waiting } = rest;
   const waits = waiting?.id === block.id;
   const pointer: Pointer = { hovered, drag, startDrag, wasDrag, focus };
+  // Under what a person types or points at: for a topic that is its title, not its last block.
+  const popovers = (
+    <>
+      {!rest.readonly && rest.blockMenu?.id === block.id && (
+        <ActionsPopover
+          block={block}
+          active={rest.blockMenu.active}
+          list={rest.blockMenu.list}
+          topicCode={block.type === 'topic' ? rest.topicCodes?.get(block.id) : undefined}
+          canCopy={!!rest.canCopyBlockLink?.(block.id)}
+          hasEarlier={rest.hasEarlier}
+          guest={rest.guest ? guestMay(tree, block.id) : undefined}
+          canTopic={mayBeTopic(tree, block.id)}
+          onAction={rest.onAction}
+          onHoverAction={rest.onHoverAction}
+          onClose={rest.onCloseBlockMenu}
+        />
+      )}
+      {rest.mention?.id === block.id && (
+        <MentionPopover
+          mention={rest.mention}
+          onPick={rest.onPickMention}
+          onHover={rest.onHoverMention}
+        />
+      )}
+      {rest.menu?.id === block.id && (
+        <InsertPopover
+          menu={rest.menu}
+          onPick={rest.onPick}
+          onHover={rest.onHover}
+          onCloseMenu={rest.onCloseMenu}
+        />
+      )}
+    </>
+  );
   return (
     <Block
       data-block-id={waits ? undefined : block.id}
@@ -1677,6 +1723,7 @@ const PageBlock = memo(function PageBlock({
         number={number}
         pointer={pointer}
         tree={tree}
+        popovers={block.type === 'topic' && popovers}
         {...(rest.drafts?.has(block.id) && {
           editing: rest.drafts.get(block.id)!.editing,
           onTyped: rest.onDraftChange,
@@ -1734,34 +1781,7 @@ const PageBlock = memo(function PageBlock({
           />
         </div>
       )}
-      {!rest.readonly && rest.blockMenu?.id === block.id && (
-        <ActionsPopover
-          block={block}
-          active={rest.blockMenu.active}
-          list={rest.blockMenu.list}
-          canCopy={!!rest.canCopyBlockLink?.(block.id)}
-          hasEarlier={rest.hasEarlier}
-          guest={rest.guest ? guestMay(tree, block.id) : undefined}
-          onAction={rest.onAction}
-          onHoverAction={rest.onHoverAction}
-          onClose={rest.onCloseBlockMenu}
-        />
-      )}
-      {rest.mention?.id === block.id && (
-        <MentionPopover
-          mention={rest.mention}
-          onPick={rest.onPickMention}
-          onHover={rest.onHoverMention}
-        />
-      )}
-      {rest.menu?.id === block.id && (
-        <InsertPopover
-          menu={rest.menu}
-          onPick={rest.onPick}
-          onHover={rest.onHover}
-          onCloseMenu={rest.onCloseMenu}
-        />
-      )}
+      {block.type !== 'topic' && popovers}
     </Block>
   );
 }, drawsTheSame);
@@ -1957,9 +1977,11 @@ function ActionsPopover({
   block,
   active,
   list,
+  topicCode,
   canCopy,
   hasEarlier,
   guest,
+  canTopic,
   onAction,
   onHoverAction,
   onClose,
@@ -1968,9 +1990,13 @@ function ActionsPopover({
   active?: string;
   /** Turn into's own list is open (#6742). */
   list?: 'turn-into';
+  /** A topic's code, which the menu's head shows with its agent: a touch screen and a long title
+   * have no other place for them (#9479). */
+  topicCode?: string;
   canCopy: boolean;
   hasEarlier?: boolean;
   guest?: GuestMay;
+  canTopic: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -2025,6 +2051,30 @@ function ActionsPopover({
         placement={sheet ? 'sheet' : 'below'}
         activeId={active && `block-action-${active}`}
       >
+        {topicCode && (
+          <BlockMenuGroup>
+            <span className="structured-topic-menu-head">
+              {canCopy ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="structured-topic-code"
+                  aria-label={strings.topic.copyLink(topicCode)}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    onAction?.('copy-link', block.id);
+                  }}
+                >
+                  {topicCode}
+                </button>
+              ) : (
+                <span className="structured-topic-code">{topicCode}</span>
+              )}
+              <TopicOwner block={block} />
+            </span>
+          </BlockMenuGroup>
+        )}
         {list === 'turn-into' &&
           blockMenuActions(block, list, false, false, false, guest).map((id) => {
             const turn = id.slice('turn-'.length) as keyof typeof strings.blockActions.turnTypes;
@@ -2048,7 +2098,10 @@ function ActionsPopover({
           })}
         {!list &&
           blockMenuActions(block, undefined, canComment, canCopy, hasEarlier, guest)
-            .filter((id) => !id.startsWith('progress-') && !id.startsWith('topic-'))
+            .filter(
+              (id) =>
+                !id.startsWith('progress-') && (block.type === 'topic' || !id.startsWith('topic-')),
+            )
             .map((id) => {
               // Turn into (#6742) opens its list in this menu; the rest are the catalog's actions.
               const action = actions.find((entry) => entry.id === id);
@@ -2057,13 +2110,18 @@ function ActionsPopover({
                 id === 'copy-link' ||
                 id === 'edit-question' ||
                 id === 'turn-into' ||
-                id === 'earlier-text'
+                id === 'earlier-text' ||
+                id === 'topic-off'
                   ? {
                       comment: strings.blockActions.comment,
-                      'copy-link': strings.blockActions.copyLink,
+                      'copy-link':
+                        block.type === 'topic'
+                          ? strings.blockActions.copyTopicLink
+                          : strings.blockActions.copyLink,
                       'edit-question': strings.blockActions.editQuestion,
                       'turn-into': strings.blockActions.turnInto,
                       'earlier-text': strings.blockActions.earlierText,
+                      'topic-off': strings.topic.toHeading,
                     }[id]
                   : action?.label;
               if (!label) return null;
@@ -2089,7 +2147,8 @@ function ActionsPopover({
         {/* An H2's topic mark (#7243) and a heading's section setting (#6619), after the block's own
             actions. */}
         {!list &&
-          blockMenuActions(block)
+          block.type !== 'topic' &&
+          blockMenuActions(block, undefined, false, false, false, undefined, canTopic)
             .filter((id) => id.startsWith('progress-') || id.startsWith('topic-'))
             .map((id) => (
               <BlockMenuItem
@@ -2190,54 +2249,6 @@ function TopicSurfaces({ topics }: { topics: readonly string[] }) {
 }
 /** How far a topic's surface reaches past its first and last block. */
 const TOPIC_INSET = 12;
-
-/** Marking an H2 as a topic asks first (#7243); unmarking does not. */
-function TopicConfirm({
-  heading,
-  onAnswer,
-}: {
-  heading: BlockRecord | undefined;
-  onAnswer(mark: boolean): void;
-}) {
-  const cancel = useRef<HTMLSpanElement>(null);
-  const title = (heading?.text ?? '').trim().slice(0, 80);
-  return createPortal(
-    <BrowserDialog
-      open
-      presentation="confirm"
-      title={strings.topic.confirmTitle(title)}
-      initialFocus={() => cancel.current?.querySelector('button') ?? null}
-      // Cancel and Escape go back to the heading the menu was on.
-      focusFallback={() =>
-        heading
-          ? document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(heading.id)}"]`)
-          : null
-      }
-      onDismiss={() => onAnswer(false)}
-      actions={
-        <>
-          <span ref={cancel}>
-            <BrowserAction
-              type="button"
-              variant="secondary"
-              label={strings.commentCancel}
-              onActivate={() => onAnswer(false)}
-            />
-          </span>
-          <BrowserAction
-            type="button"
-            variant="primary"
-            label={strings.topic.confirm}
-            onActivate={() => onAnswer(true)}
-          />
-        </>
-      }
-    >
-      <p>{strings.topic.confirmBody}</p>
-    </BrowserDialog>,
-    document.body,
-  );
-}
 
 /** The insert menu under the block the slash was typed in: focus stays in the editor, and the
  * active row follows the keys and the pointer. A phone gets the bottom sheet. */
@@ -2974,13 +2985,16 @@ function SectionHeading({
   block,
   chip,
   children,
+  after,
 }: {
   block: string;
-  chip: ReactNode;
+  chip?: ReactNode;
   children: ReactNode;
+  /** What stands behind the title and the count. */
+  after?: ReactNode;
 }) {
   const section = usePageFact('sections')?.get(block);
-  if (!section && !chip) return children;
+  if (!section && !chip && !after) return children;
   const view = section && sectionProgress(section);
   return (
     <div className="structured-section-heading">
@@ -2991,6 +3005,103 @@ function SectionHeading({
           {view.count}
         </span>
       )}
+      {after}
+    </div>
+  );
+}
+
+/** Whether `target` is in the title row of `block` itself, not of a block in it. */
+const onTitle = (target: Element, block: Element) =>
+  target.closest('.structured-section-heading')?.closest('[data-block-id]') === block;
+
+function TopicOwner({ block }: { block: BlockRecord }) {
+  const owner = block.props.owner as { name: string } | undefined;
+  return (
+    owner && (
+      <span className="structured-topic-owner">
+        <Bot aria-hidden />
+        {owner.name}
+      </span>
+    )
+  );
+}
+
+/** What a topic says besides its title, while the pointer or the caret is there: its code, its
+ * agent and its menu (#9479). The place is always kept, so nothing moves. */
+function TopicDetails({
+  block,
+  code,
+  menuOpen,
+  onCopy,
+  onMenu,
+}: {
+  block: BlockRecord;
+  code?: string;
+  menuOpen: boolean;
+  onCopy?(): void;
+  onMenu?(): void;
+}) {
+  return (
+    <span
+      className="structured-topic-details"
+      contentEditable={false}
+      data-open={menuOpen || undefined}
+    >
+      <span className="structured-topic-facts">
+        {code &&
+          (onCopy ? (
+            <button
+              type="button"
+              className="structured-topic-code"
+              aria-label={strings.topic.copyReference(code)}
+              onClick={onCopy}
+            >
+              {code}
+            </button>
+          ) : (
+            <span className="structured-topic-code">{code}</span>
+          ))}
+        <TopicOwner block={block} />
+      </span>
+      {onMenu && (
+        <BrowserIconAction
+          type="button"
+          variant="text"
+          label={strings.topic.menu}
+          icon={<Ellipsis />}
+          aria-expanded={menuOpen}
+          onActivate={onMenu}
+        />
+      )}
+    </span>
+  );
+}
+
+/** An archived topic is one quiet line: its blocks are on a page of their own (#9479). */
+function ArchivedTopic({
+  block,
+  code,
+  href,
+  editor,
+}: {
+  block: BlockRecord;
+  code?: string;
+  href?: string;
+  editor?: ReactNode;
+}) {
+  const { at } = block.props.archived as { at: number };
+  return (
+    <div className="structured-topic-archived">
+      <Archive aria-hidden />
+      {editor ? (
+        <div>{editor}</div>
+      ) : href ? (
+        <a href={href}>{block.text}</a>
+      ) : (
+        <span>{block.text}</span>
+      )}
+      {code && <span className="structured-topic-code">{code}</span>}
+      <span className="structured-topic-date">{strings.topic.archived(at)}</span>
     </div>
   );
 }
@@ -3058,11 +3169,14 @@ function Content({
   number,
   page,
   state,
+  popovers,
   ...rest
 }: Omit<BlockPage, 'startDrag' | 'wasDrag' | 'focus'> &
   Omit<BlockState, 'drag' | 'hovered'> &
   Pick<PageBlockProps, 'block' | 'tree' | 'number' | 'page' | 'state'> & {
     pointer: Pointer;
+    /** A topic's menus, which open under its title. */
+    popovers?: ReactNode;
   }): ReactNode {
   // Only the block being typed in shows its placeholder: an empty block at rest reads as space. A
   // page that takes no edits draws what it holds: typing that has not landed waits, kept, unshown
@@ -3134,7 +3248,50 @@ function Content({
       />
     );
   switch (block.type) {
-    case 'topic':
+    case 'topic': {
+      const code = rest.topicCodes?.get(block.id);
+      if (block.props.archived !== undefined)
+        return (
+          <ArchivedTopic
+            block={block}
+            code={code}
+            editor={typing && text}
+            href={rest.blockPageHref?.(block.id, block.id).split('#')[0]}
+          />
+        );
+      return (
+        <div className="structured-topic">
+          <div className="structured-topic-title">
+            <SectionHeading
+              block={block.id}
+              after={
+                <TopicDetails
+                  block={block}
+                  code={code}
+                  menuOpen={rest.blockMenu?.id === block.id}
+                  onCopy={
+                    rest.onCopyTopicReference && (() => rest.onCopyTopicReference?.(block.id))
+                  }
+                  onMenu={
+                    rest.readonly || !rest.onOpenBlockMenu
+                      ? undefined
+                      : () => rest.onOpenBlockMenu?.(block.id)
+                  }
+                />
+              }
+            >
+              <HeadingBlock level={2} placeholder="" editing={typing}>
+                {text}
+              </HeadingBlock>
+            </SectionHeading>
+            {popovers}
+          </div>
+          <Blocks tree={tree} parent={block.id} page={page} state={state} />
+          {rest.pointer.drag?.target?.parent === block.id &&
+            !rest.pointer.drag.target.lineBefore && <BlockDropLine />}
+        </div>
+      );
+    }
     case 'heading': {
       const heading = (
         <HeadingBlock level={headingLevel(block)} placeholder="" editing={typing}>
@@ -3166,21 +3323,7 @@ function Content({
           {heading}
         </SectionHeading>
       );
-      if (block.type === 'heading') return title;
-      // An archived topic is one line: its blocks are on a page of their own (#9479).
-      const archived = block.props.archived !== undefined;
-      return (
-        <div className="structured-topic" data-archived={archived || undefined}>
-          {title}
-          {archived ? (
-            <span className="structured-topic-archived">{strings.topic.archived}</span>
-          ) : (
-            <Blocks tree={tree} parent={block.id} page={page} state={state} />
-          )}
-          {rest.pointer.drag?.target?.parent === block.id &&
-            !rest.pointer.drag.target.lineBefore && <BlockDropLine />}
-        </div>
-      );
+      return title;
     }
     case 'list': {
       const numbered = block.props.style === 'number';

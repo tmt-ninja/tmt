@@ -826,11 +826,54 @@ func TestBlockPlacementAndTextFiles(t *testing.T) {
 		{"move", first, "--after", next, "--first"}, {"move", first, "--first", "--after", next},
 		{"retype", first, "--type", "heading", "--level", "1"}, {"retype", first, "--type", "todo", "--level", "2"},
 		{"table", first, "unknown"}, {"table", first, "add-column", "--width", "wide", "--column", "x", "--name", "X"},
-		{"table", first, "add-row", "--cell", "missing"},
+		{"table", first, "add-row", "--cell", "missing"}, {"untopic", first, "--through", next}, {"move", first, "--through", next}, {"topic"},
 	} {
 		if _, err := c.blockOps(args[0], args[1:]); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
+	}
+}
+
+func TestATopicIsMadeAndUndone(t *testing.T) {
+	_, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	add := func(kind, text string) string {
+		t.Helper()
+		return run("block", "insert", id, "--type", kind, "--text", text)["blockIds"].([]any)[0].(string)
+	}
+	launch, why, when, next := add("heading", "Launch"), add("paragraph", "Why"), add("paragraph", "When"), add("heading", "Next")
+	parents := func() string {
+		t.Helper()
+		var out []string
+		for _, block := range []string{launch, why, when, next} {
+			b := run("block", "get", id, block)["block"].(object)
+			parent := b["parent"].(string)
+			if parent == launch {
+				parent = "topic"
+			}
+			out = append(out, b["type"].(string)+" in "+parent)
+		}
+		return strings.Join(out, ", ")
+	}
+	const page = "heading in root, paragraph in root, paragraph in root, heading in root"
+	run("block", "topic", id, launch)
+	if got := parents(); got != "topic in root, paragraph in topic, paragraph in topic, heading in root" {
+		t.Fatal(got)
+	}
+	var code string
+	if topics := run("block", "ls", id, "--topics")["blocks"].([]any); len(topics) != 1 || topics[0].(object)["id"] != launch {
+		t.Fatal(topics)
+	} else {
+		code = topics[0].(object)["topicCode"].(string)
+	}
+	run("block", "props", id, launch, "--set", `owner={"id":"10000000-0000-4000-8000-000000000001","name":"writer"}`)
+	run("block", "untopic", id, code)
+	if got := parents(); got != page {
+		t.Fatal(got)
+	}
+	run("block", "topic", id, launch, "--through", "colab://block/"+id+"/"+why)
+	if got := parents(); got != "topic in root, paragraph in topic, paragraph in root, heading in root" {
+		t.Fatal(got)
 	}
 }
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { topicCodes, topicMembers } from '../src/topics.js';
-import { blockMenuActions } from '../src/use-block-editing.js';
+import { topicCodes, topicDigits, topicMembers } from '../src/topics.js';
+import type { BlockRecord } from '../src/block-model.js';
+import { outlineHeadings } from '../src/section-view.js';
+import { BlockTree } from '../src/block-tree.js';
+import { blockMenuActions, mayBeTopic } from '../src/use-block-editing.js';
 
 describe('topics (#7243)', () => {
   it('holds everything after a topic H2 up to the next H2, sub-headings included', () => {
@@ -23,10 +26,60 @@ describe('topics (#7243)', () => {
     ]);
   });
 
+  it('lists a topic block with its own headings in the outline, and what follows it apart (#9479)', () => {
+    const block = (id: string, type: string, parent = 'root', props = {}, words = id) =>
+      ({ id, type, parent, pos: id, props, text: words, deleted: false }) as unknown as BlockRecord;
+    const listed = outlineHeadings([
+      block('marked', 'heading', 'root', { level: 2, topic: true }),
+      block('under', 'heading', 'root', { level: 3 }),
+      block('billing', 'topic', 'root', {}, ' Billing '),
+      block('big', 'heading', 'billing', { level: 2 }),
+      block('box', 'card', 'billing'),
+      block('deep', 'heading', 'box', { level: 3 }),
+      block('words', 'paragraph', 'billing'),
+      block('small', 'heading', 'root', { level: 3 }),
+      block('old', 'topic', 'root', { archived: { at: 1, by: 'Ada' } }),
+      block('untitled', 'topic', 'root', {}, ' '),
+      block('last', 'heading'),
+    ]);
+    expect(listed.map(({ id, title, level, topic }) => [id, title, level, topic === true])).toEqual(
+      [
+        ['marked', 'marked', 2, true],
+        ['under', 'under', 3, false],
+        ['billing', 'Billing', 2, true],
+        ['big', 'big', 2, false],
+        ['deep', 'deep', 3, false],
+        ['small', 'small', 3, false],
+        ['last', 'last', 2, false],
+      ],
+    );
+    expect([...topicMembers(listed)]).toEqual([
+      ['marked', 'marked'],
+      ['under', 'marked'],
+      ['billing', 'billing'],
+      ['big', 'billing'],
+      ['deep', 'billing'],
+    ]);
+  });
+
   it('offers Mark as topic on an H2, Remove topic on a topic, and neither on an H3', () => {
     const heading = (props: Record<string, unknown>) => ({ type: 'heading', props });
     expect(blockMenuActions(heading({}))).toContain('topic-on');
     expect(blockMenuActions(heading({ level: 2, topic: true }))).toContain('topic-off');
+    // In a topic: it holds no other one.
+    const inTopic = blockMenuActions(heading({}), undefined, false, false, false, undefined, false);
+    expect(inTopic).not.toContain('topic-on');
+    expect(inTopic).toContain('progress-off');
+    const block = (id: string, type: string, parent: string) =>
+      ({ id, type, parent, pos: id, props: {}, deleted: false }) as unknown as BlockRecord;
+    const tree = new BlockTree([
+      block('a', 'heading', 'root'),
+      block('t', 'topic', 'root'),
+      block('b', 'heading', 't'),
+      block('c', 'card', 't'),
+      block('d', 'heading', 'c'),
+    ]);
+    expect(['a', 'b', 'd'].map((id) => mayBeTopic(tree, id))).toEqual([true, false, false]);
     expect(blockMenuActions(heading({ level: 2, topic: true }))).not.toContain('topic-on');
     const h3 = blockMenuActions(heading({ level: 3 }));
     expect(h3.filter((action) => action.startsWith('topic-'))).toEqual([]);
@@ -38,6 +91,16 @@ it('keeps an assigned short topic code when a new heading shares its prefix', ()
   const first = 'abcd1000-0000-4000-8000-000000000001';
   const second = 'abcd2000-0000-4000-8000-000000000002';
   const legacy = { id: first, type: 'heading', props: { topic: true } };
+  // A topic block's code is its address in the space, so a new one is longer; one it has stays.
+  const block = { id: first, type: 'topic', props: {} };
+  expect(topicCodes([block]).get(first)).toBe(`T-${topicDigits(first).slice(0, 6)}`);
+  expect(topicCodes([{ ...block, props: { code: 'T-ABCD' } }]).get(first)).toBe('T-ABCD');
+  const beside = {
+    id: second,
+    type: 'topic',
+    props: { code: `T-${topicDigits(first).slice(0, 6)}` },
+  };
+  expect(topicCodes([block, beside]).get(first)).toBe(`T-${topicDigits(first).slice(0, 7)}`);
   expect(topicCodes([legacy]).get(first)).toBe('T-ABCD');
   expect(
     topicCodes([

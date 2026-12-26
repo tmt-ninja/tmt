@@ -15,6 +15,7 @@ import {
   type BlockOp,
   type BlockRecord,
   type Parent,
+  isArchived,
   isBlockType,
   PAGE_PARENT,
   TEXT_TYPES,
@@ -29,13 +30,20 @@ import { filterInsert, insertType, opensInsert, type InsertEntry } from './block
 import { BlockHistory, RUN_PAUSE_MS } from './block-history.js';
 import {
   addRow,
+  allOf,
   deleteBlocks,
   duplicateBlock,
   editQuestion,
   insertBlock,
+  insertOver,
   inverseOps,
   joinBlock,
   joinTarget,
+  leaveTopic,
+  topicBefore,
+  madeAgain,
+  markTopic,
+  newTopics,
   moveBlock,
   newQuestionProps,
   nudgeBlocks,
@@ -90,7 +98,7 @@ import {
   textElement,
 } from './block-caret.js';
 import { copiedBlocks, cutBlocks, lostBlocks, type LostKind, pasteOver } from './block-copy.js';
-import { pasted, plainText, type PastedBlock } from './block-paste.js';
+import { flat, insertPasted, pasted, plainText, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
 import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
@@ -209,7 +217,7 @@ export const BLOCK_MENU_ACTIONS = ['move-up', 'move-down', 'duplicate', 'delete'
 /** A heading's section setting (#6619): not progress, or counted automatically. Progress is
  * counted from to-dos, never marked done by hand (#6997). */
 export const HEADING_MENU_ACTIONS = ['progress-off', 'progress-auto'] as const;
-/** An H2's topic mark (#7243): marking asks first; unmarking does not, since ⌘Z brings it back. */
+/** An H2's topic mark (#7243). Neither way asks first, since ⌘Z brings it back. */
 export const TOPIC_MENU_ACTIONS = ['topic-on', 'topic-off'] as const;
 /** What Turn into offers (#6742), in its list's order. */
 export const TURN_INTO: readonly TurnInto[] = [
@@ -248,6 +256,8 @@ export function blockMenuActions(
   hasEarlier = false,
   /** What a guest of the page may do with the block (`guestMay`). */
   guest?: GuestMay,
+  /** Whether a heading here can become a topic (`mayBeTopic`). */
+  canTopic = true,
 ): readonly BlockMenuAction[] {
   const retype = Boolean(block && (RETYPE_TYPES as readonly string[]).includes(block.type));
   if (list === 'turn-into' && block && retype)
@@ -274,17 +284,35 @@ export function blockMenuActions(
               ...(hasEarlier ? (['earlier-text'] as const) : []),
               'delete',
             ]
-          : BLOCK_MENU_ACTIONS;
-  const actions: readonly BlockMenuAction[] = [
-    ...(canComment ? (['comment'] as const) : []),
-    ...(canCopy ? (['copy-link'] as const) : []),
-    ...own,
-  ];
+          : block?.type === 'topic' && (!newTopics.allowed || isArchived(block))
+            ? BLOCK_MENU_ACTIONS.filter((action) => action !== 'duplicate')
+            : BLOCK_MENU_ACTIONS;
+  const comment: readonly BlockMenuAction[] = canComment ? ['comment'] : [];
+  const link: readonly BlockMenuAction[] = canCopy ? ['copy-link'] : [];
+  // A topic is a ticket: its link comes first.
+  const actions =
+    block?.type === 'topic' ? [...link, ...comment, ...own] : [...comment, ...link, ...own];
+  if (block?.type === 'topic' && newTopics.allowed && !guest && !isArchived(block))
+    // Its blocks stay, so it is no kind of Delete, which is last.
+    return [...actions.filter((action) => action !== 'delete'), 'topic-off', 'delete'];
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   const topic: readonly BlockMenuAction[] =
-    guest || block.props.level === 3 ? [] : [isTopic(block) ? 'topic-off' : 'topic-on'];
+    guest || block.props.level === 3
+      ? []
+      : isTopic(block)
+        ? ['topic-off']
+        : canTopic
+          ? ['topic-on']
+          : [];
   return [...actions, ...topic, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
+}
+
+/** A topic holds no topic (#9479), also not in a card that is in it. */
+export function mayBeTopic(tree: BlockTree, id: string): boolean {
+  for (let at = tree.parentOf(id); at !== undefined && at !== PAGE_PARENT; at = tree.parentOf(at))
+    if (tree.get(at)?.type === 'topic') return false;
+  return true;
 }
 
 export type GuestMay = 'move' | 'edit';
@@ -396,6 +424,10 @@ function formatKeyOf(event: KeyboardEvent): 'bold' | 'italic' | 'code' | 'strike
 export interface DeleteToast {
   /** How many blocks the delete took. */
   count: number;
+  /** What was done, when it was no delete: a heading marked as a topic. */
+  done?: string;
+  /** The block it was done to, which the line does not cover. */
+  about?: string;
   /** What a cut left in place, and why (#9057). */
   kept?: string;
   /** Why files were not added (#6202), or that a batch was refused (#6220); no Undo then. */
@@ -893,7 +925,7 @@ export function useBlockEditing(
     list?: 'turn-into';
   }>();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** The line of a delete is shown. Its Undo is ⌘Z, so it goes when that takes back something else:
+  /** The line of a delete, or of a topic made, is shown. Its Undo is ⌘Z, so it goes when that takes back something else:
    * with the next step of this tab, or its first typed letter (#9430). */
   const deleteShown = useRef(false);
   const endDeleteLine = useCallback(() => {
@@ -912,8 +944,6 @@ export function useBlockEditing(
   const [authoring, setAuthoring] = useState<string>();
   /** The text block whose Turn into question… editor is open (#7452). */
   const [turning, setTurning] = useState<string>();
-  /** The H2 whose topic mark waits on the confirm dialog (#7243). */
-  const [topicAsk, setTopicAsk] = useState<string>();
   /** The text block whose earlier texts are open (#8101). */
   const [earlierOf, setEarlierOf] = useState<string>();
   const menuRef = useRef(menuAt);
@@ -1675,6 +1705,13 @@ export function useBlockEditing(
     (id: string, at?: number) => {
       const block = tree.get(id);
       if (!block || block.text === undefined) return;
+      if (isArchived(block)) {
+        leave();
+        sync.current = undefined;
+        setEditing(undefined);
+        setSelection(selectBlock(id));
+        return;
+      }
       setSelection(undefined);
       if (sync.current?.id === id && !sync.current.cell) return;
       leave();
@@ -2041,6 +2078,25 @@ export function useBlockEditing(
     [edit, open, out, flush, over, recovery, mayChange, typedFirst, typedOps, giveBack],
   );
 
+  /** Enter on the empty last line of a topic: false anywhere else (`leaveTopic`). */
+  const leaveBelow = useCallback(
+    (current: BlockTextSync): boolean => {
+      const tree = treeRef.current;
+      const newId = crypto.randomUUID();
+      const ops = leaveTopic(tree, current.id, current.text, newId);
+      if (!ops.length || !mayChange()) return false;
+      // What was typed and taken out again needs no save of its own: the line goes.
+      history.current.record(tree, ops);
+      arriving.current = newId;
+      open(edit(newId, ''), 0);
+      void out(undefined, ops).then((sent) => {
+        if (!sent && arriving.current === newId) arriving.current = undefined;
+      });
+      return true;
+    },
+    [edit, open, out, mayChange],
+  );
+
   /** Backspace at the start: the text joins the end of the text block before it, focused at the
    * join, and this block is deleted. */
   const join = useCallback(
@@ -2399,6 +2455,9 @@ export function useBlockEditing(
       const scalars = [...current.text];
       const rest = scalars.slice(0, range.from).join('') + scalars.slice(range.to).join('');
       const [one] = blocks as [PastedBlock];
+      // What a topic lost on the clipboard, said once the rest of it is in (#9479).
+      const count = blocks.reduce((sum, { left = 0 }) => sum + left, 0);
+      const left = count ? strings.blockDelete.left(count) : undefined;
       // One paragraph's worth is typing, even into an empty paragraph (a linked URL, say): only
       // another type replaces an empty paragraph.
       if (
@@ -2424,6 +2483,7 @@ export function useBlockEditing(
           },
         }));
         history.current.record(before, [...typing, ...marks]);
+        if (left) noticeRef.current(left);
         await out(current, [...typing, ...marks]);
         return;
       }
@@ -2455,7 +2515,8 @@ export function useBlockEditing(
           overlap: 'both',
         };
         if (byteLength(set) <= BLOCK_TEXT_BYTES && !over?.([whole])) {
-          noticeRef.current(strings.blockEdit.pasteAsText(blocks.length));
+          const asText = strings.blockEdit.pasteAsText(blocks.length);
+          noticeRef.current([asText, left].filter(Boolean).join(' '));
           return pasteInto(current, range, [
             { type: 'paragraph', text: plainText(plain), marks: [] },
           ]);
@@ -2467,6 +2528,7 @@ export function useBlockEditing(
         flush();
         return;
       }
+      if (left) noticeRef.current(left);
       history.current.record(before, ops);
       if (focus === current.id) {
         // One block into an empty paragraph, which turned into it in place.
@@ -2516,7 +2578,7 @@ export function useBlockEditing(
   const pastable = useCallback(
     (blocks: readonly PastedBlock[]) =>
       guest
-        ? blocks.map(({ props, ...block }): PastedBlock => {
+        ? blocks.map(flat).map(({ props, ...block }): PastedBlock => {
             if (!given(props)) return { ...block, ...(props && { props }) };
             const { topic: _topic, assignee: _assignee, ...rest } = props!;
             return { ...block, props: rest };
@@ -2524,6 +2586,34 @@ export function useBlockEditing(
         : blocks,
     [guest],
   );
+  /** A topic pasted while a text on the page itself is edited stands below that text, or in the place
+   * of an empty paragraph. False where no topic can be: its text goes in as a heading. */
+  const pasteTopics = useCallback(
+    (current: BlockTextSync, text: string, blocks: readonly PastedBlock[]): boolean => {
+      const tree = treeRef.current;
+      if (guest || tree.parentOf(current.id) !== PAGE_PARENT || !mayChange()) return false;
+      const made = insertPasted(tree, current.id, blocks, () => crypto.randomUUID());
+      const empty = !text && tree.get(current.id)!.type === 'paragraph';
+      const ops: BlockOp[] = [
+        ...made.ops,
+        ...(empty ? [{ op: 'delete' as const, id: current.id }] : []),
+      ];
+      const refused = pasteRefused(tree, blocks.length, 0, over?.(ops));
+      if (refused) noticeRef.current(refused);
+      current.typed(text);
+      if (refused) return true;
+      if (!empty) leave();
+      sync.current = undefined;
+      setEditing(undefined);
+      history.current.record(treeRef.current, ops);
+      void out(undefined, ops);
+      setSelection(selectBlock(made.ids.at(-1)!));
+      if (made.left) noticeRef.current(strings.blockDelete.left(made.left));
+      return true;
+    },
+    [guest, leave, mayChange, over, out, pasteRefused],
+  );
+
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
    * own paste. */
   const pasteStructure = useCallback(
@@ -2548,11 +2638,13 @@ export function useBlockEditing(
         return true;
       }
       if (!result) return false;
+      if (result.blocks.some(({ topic }) => topic) && pasteTopics(current, text, result.blocks))
+        return true;
       current.typed(text);
-      void pasteInto(current, range, pastable(result.blocks), plain);
+      void pasteInto(current, range, pastable(result.blocks.map(flat)), plain);
       return true;
     },
-    [pasteInto, pastable],
+    [pasteInto, pasteTopics, pastable],
   );
 
   /** The insert menu's choice: the slash paragraph turns into another text type in place, and a
@@ -3069,14 +3161,21 @@ export function useBlockEditing(
       }
       // A plain block (code, a diagram's source) takes the line feed; a rich one splits.
       if (event.key === 'Enter' && !event.shiftKey && richType(block.type) && collapsed) {
+        if (leaveBelow(current)) return true;
         // The link goes out before the split, so the split carries it in the text it keeps.
         if (autolinkBefore(text, [], at)) void linkTyped(current, at);
         void split(current, at);
         return true;
       }
       if (event.key === 'Backspace' && at === 0 && collapsed && !event.shiftKey) {
-        if (!joinTarget(treeRef.current, id)) return false;
-        void join(current);
+        if (joinTarget(treeRef.current, id)) {
+          void join(current);
+          return true;
+        }
+        const end = topicBefore(treeRef.current, id);
+        if (!end) return false;
+        if (isArchived(end)) selectInstead(selectBlock(end.id));
+        else focus(end.id);
         return true;
       }
       return false;
@@ -3087,6 +3186,7 @@ export function useBlockEditing(
       focus,
       storeLine,
       split,
+      leaveBelow,
       join,
       pick,
       leave,
@@ -3128,9 +3228,7 @@ export function useBlockEditing(
       // Nothing of the step is left on the page: others replaced all of it.
       if (!recorded?.length) return;
       // Undo leaves inserted IDs as tombstones. Redo restores those same blocks.
-      const ops: BlockOp[] = recorded.map((op) =>
-        op.op === 'insert' && tree.get(op.id)?.deleted ? { op: 'restore', id: op.id } : op,
-      );
+      const ops = madeAgain(tree, recorded);
       // A step a question cannot take back (its first description) stays taken, so the next ⌘Z
       // goes on to the step before it.
       if (questionRefused(ops)) return;
@@ -3269,6 +3367,8 @@ export function useBlockEditing(
         guest &&
         ops.some(
           (op) =>
+            op.op === 'topic' ||
+            op.op === 'untopic' ||
             ('type' in op && GUEST_MAY[op.type] === 'move') ||
             (op.op === 'insert' && given(op.props)) ||
             (op.op === 'delete' && guestMay(treeRef.current, op.id) === 'move'),
@@ -3384,6 +3484,13 @@ export function useBlockEditing(
     },
     [gesture, leave],
   );
+  /** The line of a gesture just made, with its Undo for a moment. */
+  const undoLine = useCallback((line: Omit<DeleteToast, 'id'>) => {
+    clearTimeout(toastTimer.current);
+    setToast((now) => ({ ...line, id: (now?.id ?? 0) + 1 }));
+    deleteShown.current = true;
+    toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
+  }, []);
   /** Delete these blocks: they go at once, and the status line offers Undo. */
   const deleteIds = useCallback(
     (
@@ -3397,20 +3504,22 @@ export function useBlockEditing(
       // The block after the deleted ones (else the one before) takes the selection, so the keys
       // and ⌘Z stay on the page.
       const ids = readingOrder ?? before.flat().map((block) => block.id);
-      const stays = (id: string) => !ops.some((op) => before.within(id, op.id));
-      const last = Math.max(...chosen.map((id) => ids.indexOf(id)));
-      const first = Math.min(...chosen.map((id) => ids.indexOf(id)));
+      const stays = (id: string) =>
+        !ops.some((op) => op.op === 'delete' && before.within(id, op.id));
+      const at = chosen.map((id) => ids.indexOf(id)).filter((index) => index >= 0);
+      const last = Math.max(...at);
+      const first = Math.min(...at);
       // What was cut pastes after the selected block, so back where it was: beside what the cut
       // left, which may be all that the page has now (#9423).
       const next = cut?.stay.at(-1)?.id ?? neighbour(ids, first, last, stays, !!cut);
       setSelection(next ? selectBlock(drawnAs(before, next)) : undefined);
       if (!gesture(ops)) return;
-      clearTimeout(toastTimer.current);
-      setToast((now) => ({ count: ops.length, kept: cut?.kept, id: (now?.id ?? 0) + 1 }));
-      deleteShown.current = true;
-      toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
+      undoLine({
+        count: ops.filter(({ op }) => op === 'delete').length || 1,
+        kept: cut?.kept,
+      });
     },
-    [gesture, guestRefused],
+    [gesture, guestRefused, undoLine],
   );
 
   const canCopyBlockLink = useCallback(
@@ -3456,14 +3565,19 @@ export function useBlockEditing(
         setSelection(selectBlock(id));
         return;
       }
-      if (action === 'delete') return deleteIds([id]);
-      // Marking a topic asks first (#7243): the dialog's confirm sends the mark.
+      if (action === 'delete') return deleteIds(allOf(tree, id));
       if (action === 'topic-on') {
-        setTopicAsk(id);
+        const marked = gesture(markTopic(tree, id));
+        setSelection(selectBlock(id));
+        if (marked) undoLine({ count: 0, done: strings.topic.marked, about: id });
         return;
       }
       if (action === 'topic-off') {
-        gesture([{ op: 'props', id, set: {}, unset: ['topic'] }]);
+        gesture([
+          tree.get(id)!.type === 'topic'
+            ? { op: 'untopic', id }
+            : { op: 'props', id, set: {}, unset: ['topic'] },
+        ]);
         setSelection(selectBlock(id));
         return;
       }
@@ -3487,7 +3601,7 @@ export function useBlockEditing(
       const copy = gesture(ops) && ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
-    [canCopyBlockLink, copyBlockLink, deleteIds, gesture],
+    [canCopyBlockLink, copyBlockLink, deleteIds, gesture, undoLine],
   );
 
   /** A drop from the handle: `id` goes to `index` among `parent`'s children. */
@@ -3565,7 +3679,9 @@ export function useBlockEditing(
           return true;
         }
         const make = (blocks: readonly PastedBlock[]) => {
-          const made = pasteOver(tree, ids, blocks, () => crypto.randomUUID());
+          // A paste goes in after one block, also after a topic.
+          const at = selection && selection.anchor === selection.focus ? [selection.focus] : ids;
+          const made = pasteOver(tree, at, blocks, () => crypto.randomUUID());
           return { ...made, tooBig: over?.(made.ops) };
         };
         let made = make(pastable(blocks));
@@ -3575,7 +3691,7 @@ export function useBlockEditing(
           // As in a block: a page outside the page store takes what fits as one block.
           const whole = make([{ type: 'paragraph', text, marks: [] }]);
           if (!whole.tooBig) {
-            made = whole;
+            made = { ...whole, left: made.left };
             asText = strings.blockEdit.pasteAsText(blocks.length);
           }
         }
@@ -3587,7 +3703,9 @@ export function useBlockEditing(
           // The same blocks over themselves: the table among them, say, is only its text now.
           const same = plain === copiedBlocks(tree, ids).text;
           const kept = keptNotice(made.stay.length, same ? lostBlocks(tree, made.take) : []);
-          if (asText || kept) noticeRef.current([asText, kept].filter(Boolean).join(' '));
+          const left = made.left ? strings.blockDelete.left(made.left) : undefined;
+          const said = [asText, kept, left].filter(Boolean).join(' ');
+          if (said) noticeRef.current(said);
         }
         return true;
       }
@@ -3600,7 +3718,7 @@ export function useBlockEditing(
         if (kept) noticeRef.current(kept);
         return true;
       }
-      const copy = copiedBlocks(tree, cut?.take ?? ids);
+      const copy = copiedBlocks(tree, cut?.take ?? ids, !!cut);
       event.clipboardData.setData('text/plain', copy.text);
       event.clipboardData.setData('text/html', copy.html);
       if (cut) {
@@ -3609,7 +3727,7 @@ export function useBlockEditing(
       }
       return true;
     },
-    [chosen, gesture, deleteIds, guestRefused, pastable, pasteRefused, over],
+    [chosen, selection, gesture, deleteIds, guestRefused, pastable, pasteRefused, over],
   );
   const openBlockMenu = useCallback(
     (id: string) => {
@@ -3653,10 +3771,8 @@ export function useBlockEditing(
     (id: string, text: string, ids: readonly string[]) => {
       const before = treeRef.current;
       setStandIn(crypto.randomUUID());
-      const ops = [
-        insertBlock(before, { id, type: 'paragraph', after: ids[0], text }),
-        ...deleteBlocks(before, ids),
-      ];
+      const made = insertOver(before, ids, id, text);
+      const ops = [made, ...deleteBlocks(before, ids)];
       if (guestRefused(ops)) return;
       setSelection(undefined);
       setBlockMenu(undefined);
@@ -3665,7 +3781,7 @@ export function useBlockEditing(
       history.current.replaced(before, ops, {
         id,
         type: 'paragraph',
-        parent: before.parentOf(ids[0]!)!,
+        parent: made.op === 'insert' ? made.parent : PAGE_PARENT,
         pos: '',
         props: {},
         text,
@@ -3750,6 +3866,7 @@ export function useBlockEditing(
                 canCopyBlockLink(menuOn.id),
                 hasEarlier,
                 guest ? guestMay(treeRef.current, menuOn.id) : undefined,
+                mayBeTopic(treeRef.current, menuOn.id),
               ),
               menuOn.active,
               event.key,
@@ -3811,7 +3928,7 @@ export function useBlockEditing(
       if (!command && !control && [...event.key].length === 1 && event.key !== ' ') {
         // The key itself goes to the editor that waits, as any typing does: an input method needs it
         // there. Under a finger the editor waits only from this key on.
-        if (selectedIds(tree, at, ids).length > 1 && !inWaiting(target)) {
+        if (at.anchor !== at.focus && selectedIds(tree, at, ids).length > 1 && !inWaiting(target)) {
           flushSync(() => setCalled(selection));
           focusWaiting(event.currentTarget);
         }
@@ -3911,7 +4028,11 @@ export function useBlockEditing(
   );
   const selected = useMemo(() => selectedIds(tree, selection), [tree, selection]);
   const waits =
-    selected.length > 1 && !editing && !blockMenu && (called === selection || !coarsePointer());
+    selected.length > 1 &&
+    selection?.anchor !== selection?.focus &&
+    !editing &&
+    !blockMenu &&
+    (called === selection || !coarsePointer());
   // A click elsewhere takes the editor away in the middle of a composition, whose end is not heard.
   useLayoutEffect(() => {
     if (waits) return;
@@ -4018,21 +4139,9 @@ export function useBlockEditing(
     author: setAuthoring,
     turning,
     turnedIntoQuestion,
-    topicAsk,
     earlierOf,
     closeEarlier,
     restoreBlock,
-    /** The confirm dialog's answer: mark the asked H2 as a topic, or leave it as it is. */
-    answerTopic: (mark: boolean) => {
-      const id = topicAsk;
-      setTopicAsk(undefined);
-      if (!id || !mark) return;
-      const block = treeRef.current.get(id);
-      if (!block || !treeRef.current.visible(id) || block.type !== 'heading' || isTopic(block))
-        return;
-      gesture([{ op: 'props', id, set: { topic: true }, unset: [] }]);
-      setSelection(selectBlock(id));
-    },
     questionEdit,
     typed,
     flush,

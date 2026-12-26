@@ -3,6 +3,7 @@ import { SECTIONS, SECTION_TITLE, type SectionState, type SectionSummary } from 
 import type { BlockRecord } from './block-model.js';
 import { ROOT } from './blocks.js';
 import { text } from './strings.js';
+import { isTopic, type TopicItem } from './topics.js';
 
 /** How a counted section draws (#6619): one of four marks, its tone, and its count with the state
  * word when the state is more than the count says. */
@@ -306,6 +307,28 @@ function scanSections(
       else if (block.type === 'callout' && block.props.tone === 'blocked') section.blocked = true;
       for (const link of links) section.pulls.add(link);
     }
+  }
+  return found;
+}
+
+/** The titles that the page outline lists, in the page's order. An archived topic is one quiet line
+ * on the page and is not listed (#9479). */
+export function outlineHeadings(blocks: readonly BlockRecord[]) {
+  const topics = new Map<string, string>();
+  const found: (TopicItem & { title: string; level: number })[] = [];
+  for (const block of blocks) {
+    const within = block.type === 'topic' ? block.id : topics.get(block.parent);
+    if (within) topics.set(block.id, within);
+    const title = block.text?.trim();
+    if (!title || !(block.type === 'heading' || (block.type === 'topic' && !block.props.archived)))
+      continue;
+    found.push({
+      id: block.id,
+      title,
+      level: block.props.level === 3 ? 3 : 2,
+      ...(isTopic(block) && { topic: true }),
+      ...(within && { within }),
+    });
   }
   return found;
 }

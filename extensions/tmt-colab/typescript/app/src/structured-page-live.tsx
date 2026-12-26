@@ -372,8 +372,6 @@ export function LiveStructuredPage({
     author,
     turning,
     turnedIntoQuestion,
-    topicAsk,
-    answerTopic,
     earlierOf,
     closeEarlier,
     restoreBlock,
@@ -611,8 +609,6 @@ export function LiveStructuredPage({
       onAuthor={author}
       turning={turning}
       onTurnIntoQuestion={turnedIntoQuestion}
-      topicAsk={topicAsk}
-      onAnswerTopic={answerTopic}
       onQuestionEdit={questionEdit}
       onLink={onLink}
       references={references}

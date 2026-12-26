@@ -193,6 +193,7 @@ export const text = {
     editQuestion: 'Edit question',
     comment: 'Comment',
     copyLink: 'Copy link to block',
+    copyTopicLink: 'Copy link',
     linkCopied: 'Block link copied.',
     linkCopyFailed: 'Could not copy the block link.',
     commentOnBlock: 'Comment on block',
@@ -243,6 +244,11 @@ export const text = {
       count === 1
         ? '1 block stays: the clipboard holds only text and tables. To remove it, select it and press Delete.'
         : `${count} blocks stay: the clipboard holds only text and tables. To remove them, select them and press Delete.`,
+    /** After the paste of a copied topic: what the clipboard did not hold (#9479). */
+    left: (count: number) =>
+      count === 1
+        ? '1 block of the topic was not pasted: the clipboard holds only text and tables.'
+        : `${count} blocks of the topic were not pasted: the clipboard holds only text and tables.`,
     /** After a cut: what comes back as plain text, or not at all, when it is pasted. */
     lost: (kinds: readonly ('table' | 'card' | 'mention' | 'code' | 'setting')[]) => {
       const names = {
@@ -1229,15 +1235,16 @@ export const text = {
   /** An H2 marked as a topic, the page's big ticket (#7243). */
   topic: {
     chip: 'Topic',
-    archived: 'Archived',
+    archived: (at: number) =>
+      `Archived ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
+    menu: 'Topic actions',
+    copyLink: (code: string) => `Copy link to ${code}`,
     copyReference: (code: string) => `Copy reference for ${code}`,
     referenceCopied: 'Topic reference copied',
     mark: 'Mark as topic',
     unmark: 'Remove topic',
-    confirmTitle: (title: string) => (title ? `Mark “${title}” as a topic?` : 'Mark as a topic?'),
-    confirmBody:
-      'The outline and its menu mark it out, and a Topic chip goes before its title. The to-dos under it count as before. You can remove it at any time.',
-    confirm: 'Mark as topic',
+    toHeading: 'Turn into a heading',
+    marked: 'Marked as topic',
   },
   teamWorkPage: {
     item: 'Set as team Work page…',
