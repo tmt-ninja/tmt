@@ -158,8 +158,7 @@ it('opening a block link on the current page applies the hint without a reload',
     expect(router!.state.location.search).toMatchObject({ anchor: 'block-' + thread }),
   );
   // The block has positioned itself by the time the router finishes rendering.
-  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-  try {
+  const rendered = () =>
     router!.emit({
       type: 'onRendered',
       fromLocation,
@@ -168,13 +167,29 @@ it('opening a block link on the current page applies the hint without a reload',
       hrefChanged: true,
       hashChanged: false,
     });
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  try {
+    rendered();
     expect(scroll).not.toHaveBeenCalled();
+    expect(reads).toEqual([plan]);
+    // Scrolling beyond the target before Back gives Forward a position of its own.
+    vi.stubGlobal('scrollY', 2204);
+    document.dispatchEvent(new Event('scroll'));
+    history.back();
+    await at('/page/W-116', plan);
+    await vi.waitFor(() => expect(router!.state.location.search).not.toHaveProperty('anchor'));
+    rendered();
+    scroll.mockClear();
+    vi.stubGlobal('scrollY', 0);
+    history.forward();
+    await at('/page/W-116?anchor=block-' + thread, plan);
+    await vi.waitFor(() => expect(router!.state.location.search).toHaveProperty('anchor'));
+    rendered();
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 2204 }));
   } finally {
+    vi.unstubAllGlobals();
     scroll.mockRestore();
   }
-  expect(reads).toEqual([plan]);
-  history.back();
-  await at('/page/W-116', plan);
 });
 
 it('a link in the page to the page itself keeps it open', async () => {
