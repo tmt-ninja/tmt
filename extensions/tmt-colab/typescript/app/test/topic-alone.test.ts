@@ -98,7 +98,7 @@ describe('the binding of a topic opened on its own', () => {
   it('shows the topic of each view, and says when the page has it no longer', () => {
     const { binding, show } = page();
     const [seen, gone] = [vi.fn(), vi.fn()];
-    aloneBinding(binding as unknown as PageBinding, T, gone).subscribe(seen, () => {});
+    aloneBinding(binding as unknown as PageBinding, T).subscribe(seen, gone);
     show(VIEW);
     expect(seen.mock.lastCall![0].title).toBe('The topic');
     expect(gone).not.toHaveBeenCalled();
@@ -108,7 +108,7 @@ describe('the binding of a topic opened on its own', () => {
   });
   it('sends its changes to the page, a new title as the text of the topic', async () => {
     const { binding } = page();
-    const alone = aloneBinding(binding as unknown as PageBinding, T, () => {});
+    const alone = aloneBinding(binding as unknown as PageBinding, T);
     await alone.blocks!([{ op: 'move', id: 'deep', parent: 'root', after: null }]);
     expect(binding.blocks.mock.lastCall).toEqual([
       [{ op: 'move', id: 'deep', parent: T, after: null }],
@@ -123,7 +123,7 @@ describe('the binding of a topic opened on its own', () => {
   });
   it('is the page in everything else', () => {
     const { binding } = page();
-    const alone = aloneBinding(binding as unknown as PageBinding, T, () => {});
+    const alone = aloneBinding(binding as unknown as PageBinding, T);
     expect(alone.texts).toBe(binding.texts);
     expect(alone.close()).toBe('the page');
   });
