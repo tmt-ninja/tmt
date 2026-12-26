@@ -57,6 +57,10 @@ another start clears that warning. The mark contains no question or answer and c
   `failed`. Its `reason` names the new window and pane on tmux, Rex or Herdr. It says "is back"
   only when the agent has confirmed the conversation and "was started again" when the agent
   is running but confirmation needs another turn.
+- Before a return in a retained built-in terminal, its verified supervisor must report that the
+  previous program exited. If the terminal cannot confirm that in time, no return is submitted.
+  The member's reason and the restart failure give one command to recover the member on its
+  previous host.
 - A start takes the move on record before it launches an agent, and only one can. One that comes late,
   or after the member began to go back, starts nothing.
 - When a start that has taken the move does not answer and may still come, the operation is `failed` and the member is not

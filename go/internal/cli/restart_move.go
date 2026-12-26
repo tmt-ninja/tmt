@@ -114,6 +114,26 @@ func (w *restartWorker) launchMoved(ctx context.Context, view restartView, bindi
 	return builtinLaunchFailure(err)
 }
 
+// Only a verified supervisor reporting the exit of the bound child proves
+// that its terminal is free. A missing process or a failed probe does not.
+// The launch still verifies the binding again on its own connection.
+func waitForReturnTerminal(ctx context.Context, read func(context.Context) (pty.TerminalState, error)) error {
+	check, cancel := context.WithTimeout(ctx, settleLaunchLimit)
+	defer cancel()
+	for ; check.Err() == nil; waitPoll(check, endingAgentPoll) {
+		state, err := read(check)
+		if err == nil {
+			if state.Shell {
+				return errors.New("the terminal has a shell")
+			}
+			if state.Ended != nil {
+				return check.Err()
+			}
+		}
+	}
+	return check.Err()
+}
+
 // goBack takes a member whose new place failed back to the one it had, with
 // its conversation, and says so. Any other failure stays what it is.
 func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *output.Failure {
@@ -169,7 +189,7 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 	}
 	switch {
 	case again != nil:
-		failure.Message = reason + " " + name + " could not be brought back either: " + again.Message
+		failure.Message = name + " could not be brought back. " + again.Message + " " + reason
 		return failure
 	case arrived == notArrived:
 		failure.Message = reason + " " + name + " has not confirmed a return yet. Look at it with: " +

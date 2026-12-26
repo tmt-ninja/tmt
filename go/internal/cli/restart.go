@@ -1036,6 +1036,17 @@ func (w restartWorker) working(ctx context.Context, view *restartView) bool {
 
 // launch notes that a start is about to be asked for, and asks for it.
 func (w *restartWorker) launch(ctx context.Context, view restartView, binding *core.Binding, ended bool) *output.Failure {
+	// A refusal is recorded by the launcher before it exits. Its terminal
+	// can still report a running child whose ancestry is already gone.
+	if view.operation.Back && view.binding != nil && view.binding.Server.Host == core.BuiltinHost {
+		previous := *view.binding
+		err := waitForReturnTerminal(ctx, func(check context.Context) (pty.TerminalState, error) {
+			return pty.ReadTerminalState(check, w.root, view.identity, previous)
+		})
+		if err != nil {
+			return bindingFailure("LAUNCH_FAILED", "The built-in terminal did not confirm that the previous program ended. No second agent was started.", 1)
+		}
+	}
 	taken := false
 	if err := w.advance(ctx, func(o *core.MemberOperation) {
 		if taken = o.Moves() && o.Owner != nil; !taken {

@@ -11,11 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
@@ -212,6 +215,63 @@ func TestMoveShowsTheOldShellInMemberDetails(t *testing.T) {
 	}
 	var out strings.Builder
 	if err := row.writeDetail(&out); err != nil || !strings.HasSuffix(out.String(), "The last restart is done. "+strings.TrimSuffix(reason, ".")+"\n") {
+		t.Fatalf("member details: %q, %v", out.String(), err)
+	}
+}
+
+func TestReturnNeedsTheVerifiedChildExit(t *testing.T) {
+	ended := pty.TerminalState{Ended: &ptyprotocol.Exit{}}
+	reads := 0
+	err := waitForReturnTerminal(t.Context(), func(context.Context) (pty.TerminalState, error) {
+		reads++
+		switch reads {
+		case 1:
+			return pty.TerminalState{}, nil // The launcher still runs.
+		case 2:
+			return ended, pty.ErrTerminalUnverified
+		}
+		return ended, nil
+	})
+	if err != nil || reads != 3 {
+		t.Fatalf("return after %d reads: %v", reads, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := waitForReturnTerminal(ctx, func(context.Context) (pty.TerminalState, error) {
+		cancel()
+		return pty.TerminalState{}, pty.ErrTerminalUnverified
+	}); err == nil {
+		t.Fatal("unverified child allowed a return")
+	}
+	if err := waitForReturnTerminal(t.Context(), func(context.Context) (pty.TerminalState, error) {
+		return pty.TerminalState{Shell: true}, nil
+	}); err == nil {
+		t.Fatal("a shell allowed a return")
+	}
+}
+
+func TestReturnFailureNamesTheWayBack(t *testing.T) {
+	worker := moveWorld(t, func(o *core.MemberOperation) { o.FromHost = core.BuiltinHost })
+	view, err := worker.view(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A refused start has flipped the destination back, but the old
+	// terminal has not confirmed exit and no return was submitted.
+	o := *view.operation
+	o.Back, o.State, o.Host, o.FromHost = true, core.OperationFailed, o.FromHost, o.Host
+	o.Reason = "The terminal did not confirm the previous program ended."
+	view.operation = &o
+	row := bindingPresence{identity: &view.identity, operation: settledOperation(t.Context(), worker.app.store, *view)}
+	want := flavor.Binary + " restart --host pty -- worker"
+	if !strings.HasSuffix(row.operation.Reason, want) {
+		t.Fatalf("board reason %q, want %q", row.operation.Reason, want)
+	}
+	if got := projectOperation(o).command(view.identity.Name); got != want {
+		t.Fatalf("restart suggestion %q, want %q", got, want)
+	}
+	var out strings.Builder
+	if err := row.writeDetail(&out); err != nil || strings.Count(out.String(), want) != 1 || strings.Contains(out.String(), "--host headless") {
 		t.Fatalf("member details: %q, %v", out.String(), err)
 	}
 }
