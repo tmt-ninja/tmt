@@ -2146,8 +2146,9 @@ the board before you draw again.
 
 An agent uses only the board of a conversation in which a signed message went to its TMT identity; any other is refused with
 `COLAB_NOT_ASKED`. A person at the command line may use every board of a page. `by` is the agent's name. The rules and limits of a person hold for it too. The stored change carries the agent's name
-as `agent`, what takes it back as `undo`, and the things in it that a person had drawn as `others`; `board-joined` lists such changes as `drawn`. An open board offers Undo
-and Keep for them; which of them a person has answered is remembered in that browser alone. `vectors/board-words-v1.json` holds the
+as `agent`, what takes it back as `undo`, and the things in it that a person had drawn as `others`; `board-joined` lists such changes as `drawn`,
+and in `gone` the deleted things that taking them back would restore. An open board offers Undo and Keep for them. What somebody changed since stays, with
+the ends of an arrow that stays, and an Undo that the serve refuses is offered again. Which of them a person has answered is remembered in that browser alone. An agent cannot give a new thing the id of a deleted one that a person drew. `vectors/board-words-v1.json` holds the
 words and the places for Go and TypeScript.
 
 **Who may draw:** the owner's devices. A link reader and a visitor get no boards yet. Before each change the serve

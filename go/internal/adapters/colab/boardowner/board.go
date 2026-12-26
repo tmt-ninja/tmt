@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -91,6 +92,8 @@ type Joined struct {
 	Missed   []colabschema.AppliedBoardChange `json:"missed,omitempty"`
 	// Drawn are the agents' changes that are still kept, for who was away.
 	Drawn []colabschema.AppliedBoardChange `json:"drawn,omitempty"`
+	// Gone are the deleted things that taking those back would bring back.
+	Gone colabschema.Board `json:"gone,omitempty"`
 }
 
 func decode(raw []byte, into any) error {
@@ -133,7 +136,7 @@ func (b *Board) load(ctx context.Context) error {
 // join opens a connection at a revision that the tab has, or 0, and ends its
 // former one. fresh says that the writer was never here: any other unknown one
 // was forgotten, and has to go on under a new name.
-func (b *Board) join(s Sub, fresh bool, from uint64) (*Sub, Joined, error) {
+func (b *Board) join(ctx context.Context, s Sub, fresh bool, from uint64) (*Sub, Joined, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	sub := &Sub{Device: s.Device, Name: s.Name, Writer: s.Writer, Agent: s.Agent, Out: make(chan Event, 256), fresh: fresh}
@@ -150,12 +153,27 @@ func (b *Board) join(s Sub, fresh bool, from uint64) (*Sub, Joined, error) {
 			}
 		}
 	}
-	b.subs[sub] = true
+	var back []colabschema.BoardOp
 	for _, c := range b.now.changes {
 		if c.Agent != "" {
 			j.Drawn = append(j.Drawn, c.AppliedBoardChange)
+			back = append(back, c.Undo...)
 		}
 	}
+	back = slices.DeleteFunc(back, func(op colabschema.BoardOp) bool { return !op.Restore })
+	gone, err := b.trash(ctx, back, uint64(time.Now().UnixMilli()))
+	if err != nil {
+		return nil, Joined{}, err
+	}
+	for _, op := range back {
+		if item := gone[op.ID]; item != nil && b.now.items[op.ID] == nil {
+			if j.Gone == nil {
+				j.Gone = colabschema.Board{}
+			}
+			j.Gone[op.ID] = item
+		}
+	}
+	b.subs[sub] = true
 	if from == 0 || !b.now.keeps(from) {
 		j.Whole, j.Items = true, b.now.items
 		return sub, j, nil

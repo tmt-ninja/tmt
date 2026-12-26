@@ -61,6 +61,44 @@ it('leaves what somebody changed since, and what they joined an arrow to', () =>
 it('says nothing of what is gone already, and brings back what an agent removed', () => {
   expect(takeBack(start, [first, second])).toEqual([]);
   const removed = agent([{ id: 'a', delete: true }], [{ id: 'a', restore: true }]);
-  expect(takeBack(board(), [removed])).toEqual([{ id: 'a', restore: true }]);
+  expect(takeBack(board(), [removed], board(box('a')))).toEqual([{ id: 'a', restore: true }]);
+  expect(takeBack(board(), [removed])).toEqual([]); // the board has forgotten it
   expect(takeBack(start, [removed])).toEqual([]);
+});
+
+it('takes a thing back that an agent added or changed and then removed', () => {
+  const added = agent([{ id: 'b', put: by(box('b')) }], [{ id: 'b', delete: true }]);
+  const removed = agent([{ id: 'b', delete: true }], [{ id: 'b', restore: true }]);
+  expect(takeBack(board(), [added, removed], board(by(box('b'))))).toEqual([]);
+  const worded = agent([{ id: 'b', set: { text: 'New' } }], [{ id: 'b', set: { text: 'Mine' } }]);
+  const trash = board(box('b', { text: 'New' }));
+  const undo = takeBack(board(), [worded, removed], trash);
+  expect(undo).toEqual([
+    { id: 'b', restore: true },
+    { id: 'b', set: { text: 'Mine' } },
+  ]);
+  expect(applyOps(board(), undo, trash).get('b')).toEqual(box('b', { text: 'Mine' }));
+});
+
+it('leaves an arrow that a person changed with both its ends', () => {
+  const colored = applyOps(drawn, [{ id: 'ab', set: { color: 'red' } }]);
+  expect([...after(colored).keys()]).toEqual(['a', 'b', 'ab']);
+  expect(after(colored).get('a')?.text).toBeUndefined();
+});
+
+it('takes an arrow off what goes when an agent had joined it there', () => {
+  const mine = { id: 'mine', kind: 'arrow', from: 'a', to: 'c' };
+  const before = board(box('a'), box('c'), mine);
+  const change = agent(
+    [
+      { id: 'b', put: by(box('b')) },
+      { id: 'mine', set: { to: 'b' } },
+    ],
+    [
+      { id: 'b', delete: true },
+      { id: 'mine', set: { to: 'c' } },
+    ],
+  );
+  const now = applyOps(before, change.ops);
+  expect(applyOps(now, takeBack(now, [change]))).toEqual(before);
 });

@@ -36,7 +36,7 @@ func (s *Set) Join(ctx context.Context, page, conversation string, sub Sub, fres
 	if err != nil {
 		return nil, nil, Joined{}, err
 	}
-	joined, j, err := b.join(sub, fresh, from)
+	joined, j, err := b.join(ctx, sub, fresh, from)
 	return b, joined, j, err
 }
 

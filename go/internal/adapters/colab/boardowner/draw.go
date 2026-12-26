@@ -49,6 +49,9 @@ func (b *Board) Draw(ctx context.Context, from *Sub, ops []DrawOp, at uint64) (*
 	if err != nil {
 		return nil, err
 	}
+	if err = b.keepsDeleted(ctx, from, ops, at); err != nil {
+		return nil, err
+	}
 	last, _ := b.writer(from.Writer)
 	if err = b.change(ctx, from, colabschema.BoardChange{Number: last.Number + 1, Ops: plan}, at); err != nil {
 		return nil, err
@@ -60,6 +63,28 @@ func (b *Board) Draw(ctx context.Context, from *Sub, ops []DrawOp, at uint64) (*
 		}
 	}
 	return d, nil
+}
+
+// keepsDeleted refuses an agent's new thing under the id of a deleted one that a
+// person drew: that one could not be brought back any more.
+func (b *Board) keepsDeleted(ctx context.Context, by *Sub, ops []DrawOp, at uint64) error {
+	var puts []colabschema.BoardOp
+	for _, op := range ops {
+		if op.Put != nil {
+			puts = append(puts, colabschema.BoardOp{ID: op.ID, Put: op.Put})
+		}
+	}
+	trash, err := b.trash(ctx, puts, at)
+	if err != nil {
+		return err
+	}
+	agents := b.agents(by)
+	for n, op := range ops {
+		if old := trash[op.ID]; op.Put != nil && b.now.items[op.ID] == nil && old != nil && !agents[old["by"]] {
+			return wrong("operation %d (%q): something that a person drew had this id and was removed; use another id, so that it can still come back", n+1, op.ID)
+		}
+	}
+	return nil
 }
 
 // planned turns what an agent wrote into operations on the board: with a place
@@ -241,9 +266,17 @@ func sound(where string, i, old item, op DrawOp) error {
 			n, ok := v.(json.Number)
 			_, err := n.Int64()
 			return !ok || err != nil
-		}) {
-			return wrong("%s: \"at\" is [x, y] or [x, y, width, height] in whole pixels", where)
+		}) || slices.ContainsFunc(list[2:], func(v any) bool { return strings.HasPrefix(string(v.(json.Number)), "-") }) {
+			return wrong("%s: \"at\" is [x, y] or [x, y, width, height] in whole pixels, and neither width nor height is below 0", where)
 		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(i)) {
+		if v := i[key]; key != "id" && !same(v, old[key]) && !colabschema.ValidBoardField(key, v) {
+			return wrong("%s: the board does not take this value of %q", where, key)
+		}
+	}
+	if raw, err := json.Marshal(i); err != nil || len(raw) > colabschema.BoardItemBytes {
+		return wrong("%s: one thing on a board takes at most %d KiB", where, colabschema.BoardItemBytes>>10)
 	}
 	return nil
 }
@@ -259,12 +292,20 @@ func same(a, b any) bool {
 	return string(x) == string(y)
 }
 
-// others names the things in an agent's change that a person had drawn.
-func (b *Board) others(by *Sub, ops []colabschema.BoardOp) (ids []string) {
+// agents are the names of this agent and of those whose changes are still kept.
+func (b *Board) agents(by *Sub) map[any]bool {
 	agents := map[any]bool{by.Name: true}
 	for _, c := range b.now.changes {
-		agents[c.Agent] = true
+		if c.Agent != "" {
+			agents[c.Agent] = true
+		}
 	}
+	return agents
+}
+
+// others names the things in an agent's change that a person had drawn.
+func (b *Board) others(by *Sub, ops []colabschema.BoardOp) (ids []string) {
+	agents := b.agents(by)
 	for _, op := range ops {
 		if old := b.now.items[op.ID]; old != nil && !agents[old["by"]] && !slices.Contains(ids, op.ID) {
 			ids = append(ids, op.ID)

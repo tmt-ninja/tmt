@@ -82,24 +82,25 @@ export function changeOps(before: Items, after: Items, trash: Items = new Map())
 const own = (item: Item) =>
   Object.entries(item).filter(([key, value]) => !served.has(key) && value !== undefined);
 
-/** What takes some changes of agents back on the board as it is now. What somebody changed since, or
- * joined an arrow to, stays. */
-export function takeBack(items: Items, changes: readonly AppliedBoardChange[]): BoardOp[] {
+/** What takes some changes of agents back on the board as it is now. What somebody changed since stays,
+ * and so does what an arrow that stays holds on to. `trash` has what they removed. */
+export function takeBack(
+  items: Items,
+  changes: readonly AppliedBoardChange[],
+  trash: Items = new Map(),
+): BoardOp[] {
   let now = items;
-  const back: BoardOp[] = [];
-  for (const { ops, undo } of changes.toReversed()) {
+  const gone = new Map(trash);
+  for (const { ops, undo = [] } of changes.toReversed()) {
     const made = new Map<string, BoardOp>(ops.map((op) => [op.id, op]));
-    const goes = new Set((undo ?? []).flatMap((op) => ('delete' in op ? [op.id] : [])));
-    const held = new Set<unknown>(
-      [...now.values()].flatMap(({ id, from, to }) => (goes.has(id) ? [] : [from, to])),
-    );
     const untouched = (id: string) => {
       const [item, op] = [now.get(id), made.get(id)];
       return !!item && !!op && 'put' in op && same(sorted(item), sorted(op.put));
     };
-    const step = (undo ?? []).flatMap((op): BoardOp[] => {
-      if ('restore' in op) return now.has(op.id) ? [] : [op];
-      if ('delete' in op) return untouched(op.id) && !held.has(op.id) ? [op] : [];
+    const goes = new Set(undo.flatMap((op) => ('delete' in op && untouched(op.id) ? [op.id] : [])));
+    const step = undo.flatMap((op): BoardOp[] => {
+      if ('delete' in op) return [];
+      if ('restore' in op) return [op];
       if ('put' in op) return untouched(op.id) ? [op] : [];
       const [item, change] = [now.get(op.id), made.get(op.id)];
       const set =
@@ -110,10 +111,21 @@ export function takeBack(items: Items, changes: readonly AppliedBoardChange[]): 
       );
       return fields.length ? [{ id: op.id, set: Object.fromEntries(fields) }] : [];
     });
-    now = applyOps(now, step);
-    back.push(...step);
+    now = applyOps(now, step, gone);
+    // One arrow that stays can keep another one, and that one its own ends.
+    for (let count = -1; count !== goes.size;) {
+      count = goes.size;
+      for (const { id, from, to } of now.values())
+        if (!goes.has(id)) for (const end of [from, to]) goes.delete(end as string);
+    }
+    for (const id of goes) gone.set(id, now.get(id)!);
+    now = applyOps(
+      now,
+      [...goes].map((id) => ({ id, delete: true })),
+    );
   }
-  return back;
+  // Only what is different in the end: a thing that came and went in between is no change.
+  return changeOps(items, now, trash);
 }
 /** What lies over what is not a change to the thing: one that is drawn below it moves its order. */
 const sorted = (item: Item) =>

@@ -24,6 +24,7 @@ export function serveBoards(page: string) {
   const files = new Map<string, { kind: string; parts: Uint8Array[] }>();
   let parts: Uint8Array[] = [];
   let writer = '';
+  let refusal: string | undefined;
   const tell = (frame: Record<string, unknown>) => setTimeout(() => boardFrame(page, frame));
   const whole = (type: string, value: unknown) => {
     const raw = text(JSON.stringify(value));
@@ -52,7 +53,7 @@ export function serveBoards(page: string) {
       const board = fields.board as string;
       if (type === 'board-join') {
         writer = fields.writer as string;
-        const { items, revision, last, drawn } = keptOf(board);
+        const { items, gone, revision, last, drawn } = keptOf(board);
         whole('board-joined', {
           board,
           revision,
@@ -61,6 +62,7 @@ export function serveBoards(page: string) {
           whole: true,
           items: Object.fromEntries(items),
           drawn,
+          gone: Object.fromEntries(gone),
         });
       } else if (type === 'board-change') {
         if (fields.bytes) parts.push(binary(fields.bytes, PART_BYTES));
@@ -71,6 +73,11 @@ export function serveBoards(page: string) {
           ops: BoardOp[];
         };
         parts = [];
+        if (refusal) {
+          tell({ type: 'board-refused', board, number: `${number}`, code: refusal });
+          refusal = undefined;
+          return;
+        }
         const kept = keptOf(board);
         const made = ops.flatMap((op): BoardOp[] => {
           const back = 'restore' in op ? kept.gone.get(op.id) : undefined;
@@ -101,8 +108,12 @@ export function serveBoards(page: string) {
       }
     },
   });
+  /** The next change is not taken. */
+  const refuse = (code: string) => {
+    refusal = code;
+  };
   /** What an agent's command does: new things in one change, with what takes them back. */
-  return (board: string, agent: string, items: readonly Item[]) => {
+  const draw = (board: string, agent: string, items: readonly Item[]) => {
     const kept = keptOf(board);
     const change = {
       revision: ++kept.revision,
@@ -117,4 +128,5 @@ export function serveBoards(page: string) {
     whole('board-changed', { board, change });
     tell({ type: 'board-drawn', board, agent });
   };
+  return { draw, refuse };
 }
