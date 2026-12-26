@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -297,3 +299,103 @@ func TestATopicComesBackWithoutItsPageAndFromABackup(t *testing.T) {
 }
 
 func topicOfContent(content object) any { return content["meta"].(object)["topicOf"] }
+
+// What was deleted on the page is cleaned up after seven days. The topic comes
+// back whole, from a copy of the space too, and with the answer to its question.
+func TestATopicComesBackAfterACleanUpFromABackup(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	f.commentOn(t, id(73), 80)
+	f.topic(t, "archive", false, 200)
+	func() {
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		defer f.pause(id(1))()
+		v, err := f.owner.ReadToWrite(t.Context(), id(1))
+		must(t, err)
+		late := uint64(time.Now().UnixMilli()) + 2*pagestore.KeptFor
+		must(t, f.owner.DiscardHistory(t.Context(), v, f.local, late))
+		v, err = f.owner.ReadToWrite(t.Context(), id(1))
+		must(t, err)
+		if _, err = f.owner.PurgeDeleted(t.Context(), v, f.local, colabmodel.NewGeneratedID(), late); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	if blocks := f.blocks(t); blocks[id(73)] != nil || blocks[id(74)] != nil || blocks[id(71)] == nil {
+		t.Fatal(blocks)
+	}
+	if would, _ := f.topic(t, "unarchive", true, 200); would.Threads != 1 || would.Record {
+		t.Fatal(would)
+	}
+	root := f.crashed(t)
+	f.Stop()
+	must(t, <-f.done)
+	f = serveAt(t, root, f.exe, "") // without its files: the record of the comments cannot be read
+	if back, _ := f.topic(t, "unarchive", false, 200); back.Record {
+		t.Fatal("the comments are still signed on the page", back)
+	}
+	blocks := f.blocks(t)
+	if text(blocks[id(73)]) != "Two levels down." || text(blocks[id(74)]) != "Ship?" || blocks[id(72)].(object)["parent"] != id(71) {
+		t.Fatal(blocks)
+	}
+	if colabschema.TopicRecordOf(f.contentOf(t, id(71))) == "" {
+		t.Fatal("a record that could not be read is gone")
+	}
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if threads := v.Conversations().Threads; len(threads) != 1 || len(threads[0].Comments) == 0 || threads[0].Comments[0].Body != "Is it ready?" {
+		t.Fatal(threads)
+	}
+}
+
+func TestAnAnsweredQuestionIsAnsweredWhenItsTopicIsBack(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	f.commentOn(t, id(73), 80)
+	var answer object
+	must(t, json.Unmarshal(wire(t, object{"version": 1, "kind": "comment", "spaceId": f.Space(), "pageId": id(1), "epoch": "1", "senderDevice": f.local.ID, "revision": "1", "deleted": false,
+		"deviceName": "Laptop", "at": "2", "messageId": id(95), "thread": object{"writer": f.local.ID, "id": id(80)}, "questionId": id(74), "body": "Friday"}), &answer))
+	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
+		return f.owner.PrepareOwn(t.Context(), v, f.local, id(96), []page.Record{{Root: "messages", Key: id(95) + ":1", Value: answer}})
+	})
+	state := func(want string) {
+		t.Helper()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		states, err := f.owner.QuestionStates(t.Context(), v, true)
+		must(t, err)
+		if len(states) != 1 || states[0].(object)["state"] != want {
+			t.Fatal(string(wire(t, states)))
+		}
+	}
+	state("answered")
+	if would, _ := f.topic(t, "archive", true, 200); would.Questions != 0 {
+		t.Fatal(would)
+	}
+	f.topic(t, "archive", false, 200)
+	f.topic(t, "unarchive", false, 200)
+	state("answered")
+}
+
+// An archived topic asks nothing.
+func TestAnOpenQuestionWaitsWithItsTopic(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	open := func() (n int) {
+		t.Helper()
+		list, err := f.Server.listed(t.Context())
+		must(t, err)
+		var summary struct {
+			Open int `json:"needsYou"`
+		}
+		must(t, json.Unmarshal(list.Pages[0].Summary, &summary))
+		return summary.Open
+	}
+	before := open()
+	f.topic(t, "archive", false, 200)
+	during := open()
+	f.topic(t, "unarchive", false, 200)
+	if after := open(); before != 1 || during != 0 || after != 1 {
+		t.Fatal(before, during, after)
+	}
+}
