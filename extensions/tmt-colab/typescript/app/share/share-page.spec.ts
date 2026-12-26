@@ -54,21 +54,22 @@ class Published extends Service {
       props: {},
       ...more,
     });
+    const whole = JSON.stringify({
+      title: 'Plan',
+      blocks: {
+        [INTRO]: block('B', 'paragraph', { text: { s: 'Start.', marks: [] } }),
+        [SECOND]: block('C', 'paragraph', { text: { s: 'More.', marks: [] } }),
+        [HTML]: block('D', 'mockup', { props: { markup: SPY } }),
+        // Without code of its own it is drawn by the other, slimmer renderer.
+        [PLAIN]: block('E', 'mockup', { props: { markup: '<p id="plain">Plain.</p>' } }),
+      },
+      addresses: [edit.given, view.given],
+    });
+    // The service takes a page only from the request that it was told of before.
+    const receipt = createHash('sha256').update(whole).digest('hex');
+    await this.owner('POST', `pages/${this.page}/stage`, JSON.stringify({ receipt }));
     const form = new FormData();
-    form.append(
-      'page',
-      JSON.stringify({
-        title: 'Plan',
-        blocks: {
-          [INTRO]: block('B', 'paragraph', { text: { s: 'Start.', marks: [] } }),
-          [SECOND]: block('C', 'paragraph', { text: { s: 'More.', marks: [] } }),
-          [HTML]: block('D', 'mockup', { props: { markup: SPY } }),
-          // Without code of its own it is drawn by the other, slimmer renderer.
-          [PLAIN]: block('E', 'mockup', { props: { markup: '<p id="plain">Plain.</p>' } }),
-        },
-        addresses: [edit.given, view.given],
-      }),
-    );
+    form.append('page', whole);
     await this.owner('POST', `pages/${this.page}`, form);
     return { edit, view };
   }
@@ -341,6 +342,31 @@ test('an ended link closes the page at once, and the other one goes on', async (
   await typeAtEnd(sam, INTRO, ' On.');
   await sam.reload();
   await expect(block(sam, INTRO)).toContainText('Start. On.');
+});
+
+test('a page that is taken back is still read, and says what it did not store', async ({
+  browser,
+}, info) => {
+  const { edit } = await service.publish();
+  const [sam, kim] = [await visitor(browser, edit.url), await visitor(browser, edit.url)];
+  await typeAtEnd(sam, INTRO, ' Stored.');
+  await expect(block(kim, INTRO)).toContainText('Start. Stored.');
+  await service.owner('POST', `pages/${service.page}/freeze`);
+  await typeAtEnd(sam, INTRO, ' Late.');
+  const said = sam.getByRole('alert').filter({ hasText: 'this page is being taken back' });
+  await expect(said).toBeVisible();
+  // It stays in view to be copied, and reaches nobody.
+  await expect(block(sam, INTRO)).toContainText('Start. Stored. Late.');
+  expect((await service.texts())[0]).toBe('Start. Stored.');
+  await expect(block(kim, INTRO)).not.toContainText('Late.');
+  for (const [name, width, height] of [
+    ['wide', 1440, 900],
+    ['phone', 390, 844],
+  ] as const) {
+    await sam.setViewportSize({ width, height });
+    await expect(said).toBeInViewport({ ratio: 1 });
+    await sam.screenshot({ path: info.outputPath(`frozen-${name}.png`) });
+  }
 });
 
 test('a page behind a sign-in works whole, and keeps its text when the sign-in ends', async ({
