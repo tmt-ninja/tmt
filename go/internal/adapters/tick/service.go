@@ -194,7 +194,11 @@ func BeginAutomaticStart(root home.Root, need ServiceNeed, at Moment) (bool, err
 			return false, err
 		}
 	}
-	return beginStart(root, now, ChangeService, func(r *ServiceRecord, hung *Holder) (start, changed bool) {
+	clock, err := Status(root, now)
+	if err != nil || clock.occupied(now) {
+		return false, err
+	}
+	return beginStart(root, clock, now, ChangeService, func(r *ServiceRecord, hung *Holder) (start, changed bool) {
 		if r.StoppedAtMs != nil || need.Mode != ServiceAuto && !r.Kept || r.tooSoon(now) {
 			return false, false
 		}
@@ -225,7 +229,8 @@ func rest(root home.Root) error {
 
 // BeginRequestedStart is a person's start: it ends a stop, needs no schedule,
 // replaces a hung clock at once and may begin again from a damaged record.
-func BeginRequestedStart(root home.Root, mode string, now uint64) (bool, error) {
+// Without a start, wait reports whether the caller has to ask again.
+func BeginRequestedStart(root home.Root, mode string, now uint64) (begun, wait bool, err error) {
 	if _, err := ReplaceService(root, func(r *ServiceRecord) bool {
 		changed := r.StoppedAtMs != nil || mode == ServiceManual && !r.Kept
 		if r.StoppedAtMs != nil {
@@ -234,29 +239,34 @@ func BeginRequestedStart(root home.Root, mode string, now uint64) (bool, error) 
 		r.Kept = r.Kept || mode == ServiceManual
 		return changed
 	}); err != nil {
-		return false, err
-	}
-	return beginStart(root, now, ReplaceService, func(r *ServiceRecord, _ *Holder) (bool, bool) {
-		start := !r.starting(now)
-		return start, start
-	})
-}
-
-// ending reports a clock that has to be gone, or to report, before a requested
-// start is complete: one that was asked to end, one between its record and the
-// lock, or one that is starting.
-func ending(root home.Root, now uint64) (bool, error) {
-	record, err := ReadService(root)
-	if err != nil || record.StoppedAtMs != nil {
-		return false, err
+		return false, false, err
 	}
 	clock, err := Status(root, now)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	held := clock.State == "running" || clock.State == "unconfirmed"
-	// A clock takes its record away just before it gives up the lock.
-	return record.starting(now) || held && (clock.Holder == nil || clock.Holder.Token == record.EndToken), nil
+	return claimRequestedStart(root, clock, now)
+}
+
+// claimRequestedStart decides on one reading of the clock. A second one could
+// find that the clock which prevented this start is gone, and nobody would
+// start another. The caller waits for a clock that was asked to end, one
+// between its record and the lock, and one that is starting.
+func claimRequestedStart(root home.Root, clock ClockStatus, now uint64) (begun, wait bool, err error) {
+	if clock.occupied(now) {
+		record, err := ReadService(root)
+		if err != nil || record.StoppedAtMs != nil {
+			return false, false, err
+		}
+		// A clock takes its record away just before it gives up the lock.
+		return false, record.starting(now) || clock.Holder == nil || clock.Holder.Token == record.EndToken, nil
+	}
+	begun, err = beginStart(root, clock, now, ReplaceService, func(r *ServiceRecord, _ *Holder) (bool, bool) {
+		start := !r.starting(now)
+		wait = !start && r.StoppedAtMs == nil
+		return start, start
+	})
+	return begun, wait && err == nil, err
 }
 
 // declineStart takes back the attempt of a clock that a stop overtook, so a
@@ -287,18 +297,17 @@ func WantClock(root home.Root) error {
 	return err
 }
 
-// beginStart lets decide claim a start, or only change the record.
-func beginStart(root home.Root, now uint64, change func(home.Root, func(*ServiceRecord) bool) (ServiceRecord, error), decide func(*ServiceRecord, *Holder) (start, changed bool)) (bool, error) {
-	clock, err := Status(root, now)
-	if err != nil {
-		return false, err
-	}
+// occupied reports a clock that no start may replace.
+func (s ClockStatus) occupied(now uint64) bool {
+	return s.State == "running" || s.State == "unconfirmed" && s.hung(now) == nil
+}
+
+// beginStart lets decide claim a start, or only change the record. The caller
+// has seen that clock is not occupied.
+func beginStart(root home.Root, clock ClockStatus, now uint64, change func(home.Root, func(*ServiceRecord) bool) (ServiceRecord, error), decide func(*ServiceRecord, *Holder) (start, changed bool)) (bool, error) {
 	hung := clock.hung(now)
-	if clock.State == "running" || clock.State == "unconfirmed" && hung == nil {
-		return false, nil
-	}
 	begun := false
-	_, err = change(root, func(r *ServiceRecord) bool {
+	_, err := change(root, func(r *ServiceRecord) bool {
 		start, changed := decide(r, hung)
 		if begun = start; begun {
 			// Until the new clock works, somebody has to go on asking for it.

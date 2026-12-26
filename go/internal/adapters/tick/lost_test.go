@@ -175,7 +175,7 @@ func TestAStartAfterADeclinedClockNeedNotWait(t *testing.T) {
 	if err := declineStart(root); err != nil {
 		t.Fatal(err)
 	}
-	if begun, err := BeginRequestedStart(root, ServiceAuto, 1_000_002); err != nil || !begun {
+	if begun, _, err := BeginRequestedStart(root, ServiceAuto, 1_000_002); err != nil || !begun {
 		t.Fatalf("start = %t, %v", begun, err)
 	}
 }
@@ -313,6 +313,48 @@ func TestAStartSeesWhetherTheStoppedClockDecidedToEnd(t *testing.T) {
 			}
 			if !decided && (watch.decide() || watch.end.Load()) {
 				t.Fatal("the clock ends although the stop was taken back")
+			}
+		})
+	}
+}
+
+// A reading of the clock is old as soon as it is there. This holds open the
+// moment in which the clock that it shows goes away.
+func TestARequestedStartGoesOnWhenTheClockItSawIsGone(t *testing.T) {
+	const now = 1_000_000
+	for name, test := range map[string]struct {
+		state string
+		// prepare leaves the clock as the start sees it, and returns its end.
+		prepare func(t *testing.T, root home.Root, lease *Lease) (end func() error)
+	}{
+		"a stopped clock": {"running", func(t *testing.T, root home.Root, lease *Lease) func() error {
+			if adopted, err := adoptService(root, lease.holder.Token); err != nil || !adopted {
+				t.Fatal(adopted, err)
+			}
+			if err := EndBackgroundClock(root); err != nil {
+				t.Fatal(err)
+			}
+			return lease.Close
+		}},
+		"a clock without its record": {"unconfirmed", func(t *testing.T, _ home.Root, lease *Lease) func() error {
+			if err := lease.dir.Remove(recordName); err != nil {
+				t.Fatal(err)
+			}
+			return lease.lock.Close
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := home.Root{Dir: t.TempDir()}
+			end := test.prepare(t, root, holdClock(t, root, "run", now))
+			seen := checkStatus(t, root, now, test.state)
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+			if begun, wait, err := claimRequestedStart(root, seen, now); err != nil || begun || !wait {
+				t.Fatalf("start after the old reading = %t, wait %t, %v; want to ask again", begun, wait, err)
+			}
+			if begun, _, err := BeginRequestedStart(root, ServiceAuto, now); err != nil || !begun {
+				t.Fatalf("next start = %t, %v", begun, err)
 			}
 		})
 	}
