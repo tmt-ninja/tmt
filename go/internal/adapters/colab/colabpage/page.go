@@ -33,16 +33,19 @@ var (
 )
 
 // Standing is how a shared page stands with whoever shares it. It goes from
-// live to frozen to retired, and never back.
+// staged to live to frozen to retired, and never back.
 type Standing struct {
 	State    State
 	Revision uint64 // of a live or frozen page. A frozen one stays at it
+	// Receipt names the request that makes the page, whatever people did since.
+	Receipt string
 }
 
 type State string
 
 const (
-	None    State = "none" // it was never here
+	None    State = "none"   // it was never here
+	Staged  State = "staged" // the request that makes it is known, and may still come
 	Live    State = "live"
 	Frozen  State = "frozen"  // people read it, and nothing on it changes
 	Retired State = "retired" // it was here, and its ID never comes back

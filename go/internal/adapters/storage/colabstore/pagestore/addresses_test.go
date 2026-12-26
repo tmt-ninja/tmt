@@ -48,7 +48,7 @@ func TestOnlyAShareServiceHasAddresses(t *testing.T) {
 	_, err = s.FindAddress(t.Context(), page, secretOf(1), colabpage.BrowserAddress)
 	want(t, err, colabpage.ErrDenied)
 	var tables, version int
-	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name IN ('addresses','gone','threads','comments','frozen')), user_version FROM pragma_user_version").Scan(&tables, &version))
+	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name IN ('addresses','gone','threads','comments','standing')), user_version FROM pragma_user_version").Scan(&tables, &version))
 	if tables != 0 || version != schemaVersion {
 		t.Fatal("a normal store changed", tables, version)
 	}
@@ -183,8 +183,12 @@ func TestEachChangeOfASharedPageStoresFewRows(t *testing.T) {
 	fresh, err := s.Fresh(page)
 	must(t, err)
 	address.Page = page
+	rows("a page that will come", 1, func() error {
+		_, err := s.Stage(ctx, page, "receipt")
+		return err
+	})
 	rows("a page with an address", 5, func() error {
-		return s.Publish(ctx, fresh, now, parts("One"), [][32]byte{secretOf(1)}, []colabpage.Address{address})
+		return s.Publish(ctx, fresh, now, parts("One"), [][32]byte{secretOf(1)}, []colabpage.Address{address}, "receipt")
 	})
 	p := load(t, s, page)
 	step := func(changed map[string][]byte) func() error {

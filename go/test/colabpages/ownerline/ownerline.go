@@ -32,6 +32,7 @@ type Carrier struct {
 // States of a page as the service tells them.
 const (
 	None    = "none"
+	Staged  = "staged"
 	Live    = "live"
 	Frozen  = "frozen"
 	Retired = "retired"
@@ -294,8 +295,13 @@ func checkRetire(t *testing.T, l *line) {
 		must(t, l.EndAll(t.Context(), live))
 	}
 	l.freeze(live)
-	never := newPage()
-	for _, p := range []shares.Page{live, never} {
+	never, staged := newPage(), newPage()
+	if code, raw := Ask(t, l.Workspace, "POST", "/owner/pages/"+staged.Remote+"/stage", l.Key, []byte(`{"receipt":"`+strings.Repeat("a", 64)+`"}`)); code != 200 {
+		t.Fatalf("stage: %d %s", code, raw)
+	}
+	l.restart()
+	l.state(staged, Staged)
+	for _, p := range []shares.Page{live, never, staged} {
 		for range 2 {
 			must(t, l.Drop(t.Context(), p))
 			l.restart()

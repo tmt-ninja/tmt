@@ -22,8 +22,9 @@ type Beside interface {
 	Fresh(page string) (*colabpage.Page, error)
 	// Publish stores a fresh page with its first addresses, all of it or nothing.
 	// hashes are of their secrets. An address or a page whose ID another one has
-	// is ErrAddressTaken or ErrPageTaken, also when that page was deleted.
-	Publish(ctx context.Context, p *colabpage.Page, at uint64, parts map[string][]byte, hashes [][32]byte, list []colabpage.Address) error
+	// is ErrAddressTaken or ErrPageTaken, also when that page was deleted, or when
+	// Stage did not note this receipt before.
+	Publish(ctx context.Context, p *colabpage.Page, at uint64, parts map[string][]byte, hashes [][32]byte, list []colabpage.Address, receipt string) error
 	// Threads are the page's comments, the oldest thread first and each in the
 	// order of its numbers. A deleted comment has no body.
 	Threads(ctx context.Context, p *colabpage.Page) ([]colabpage.Thread, error)
@@ -33,6 +34,10 @@ type Beside interface {
 	// has the ID of any other on the page, a deleted one too, ErrNoThread if the
 	// thread is missing and ErrFull at a limit.
 	Say(ctx context.Context, p *colabpage.Page, said colabpage.Said) error
+	// Stage notes that the request with this receipt will publish the page, before
+	// anything of it is stored, and tells how the page stands. Again it changes
+	// nothing. With another receipt, or once the ID is retired, it is ErrPageTaken.
+	Stage(ctx context.Context, page, receipt string) (colabpage.Standing, error)
 	// Standing tells how a page stands, also one that is not here.
 	Standing(ctx context.Context, page string) (colabpage.Standing, error)
 	// Freeze stops every change by a guest for good, and returns the page's last
@@ -59,7 +64,7 @@ func NewSharedSet(store SharedStore, report func(error)) *Set {
 }
 
 // Publish stores a fresh page.
-func (s *Set) Publish(ctx context.Context, p *colabpage.Page, content colabschema.PageState, hashes [][32]byte, list []colabpage.Address, now time.Time) error {
+func (s *Set) Publish(ctx context.Context, p *colabpage.Page, content colabschema.PageState, hashes [][32]byte, list []colabpage.Address, receipt string, now time.Time) error {
 	if s.beside == nil {
 		return ErrDenied
 	}
@@ -70,7 +75,7 @@ func (s *Set) Publish(ctx context.Context, p *colabpage.Page, content colabschem
 	if len(step.Trash) > 0 {
 		return ErrInvalid
 	}
-	return s.beside.Publish(ctx, p, uint64(now.UnixMilli()), step.Parts, hashes, list)
+	return s.beside.Publish(ctx, p, uint64(now.UnixMilli()), step.Parts, hashes, list, receipt)
 }
 
 // Commenter is who writes a comment: the address they came through, which gives

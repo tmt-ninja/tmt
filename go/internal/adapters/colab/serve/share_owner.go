@@ -2,6 +2,8 @@ package serve
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -32,6 +34,16 @@ type givenPage struct {
 	Icon      any                      `json:"icon,omitempty"`
 	Blocks    object                   `json:"blocks"`
 	Addresses []sharepage.GivenAddress `json:"addresses"`
+	Files     []givenFile              `json:"files"`
+	receipt   string
+}
+
+// givenFile says which files come with a page, so that its receipt is of them too.
+type givenFile struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
 }
 
 func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest string) {
@@ -52,7 +64,26 @@ func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest
 	case len(parts) == 2 && r.Method == http.MethodGet:
 		out, err = h.sharedPage(r.Context(), parts[1])
 	case len(parts) == 2 && r.Method == http.MethodDelete:
-		err = h.change(func() error { return h.pages.Remove(r.Context(), parts[1]) })
+		err = h.change(func() error { return h.retire(r.Context(), parts[1]) })
+	case len(parts) == 3 && parts[2] == "state" && r.Method == http.MethodGet:
+		var at colabpage.Standing
+		at, err = h.pages.Standing(r.Context(), parts[1])
+		out = standing(at)
+	case len(parts) == 3 && parts[2] == "stage" && r.Method == http.MethodPost:
+		var given struct{ Receipt string }
+		if err = decodeOwner(http.MaxBytesReader(w, r.Body, 4096), &given); err == nil {
+			err = h.change(func() error {
+				at, err := h.pages.Stage(r.Context(), parts[1], given.Receipt)
+				out = standing(at)
+				return err
+			})
+		}
+	case len(parts) == 3 && parts[2] == "freeze" && r.Method == http.MethodPost:
+		err = h.change(func() error {
+			revision, err := h.pages.Freeze(r.Context(), parts[1])
+			out = object{"revision": revision}
+			return err
+		})
 	case len(parts) == 3 && parts[2] == "addresses" && r.Method == http.MethodPost:
 		err = h.change(func() error { return h.addAddress(w, r, parts[1]) })
 	case len(parts) == 3 && parts[2] == "addresses" && r.Method == http.MethodDelete:
@@ -74,6 +105,23 @@ func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest
 	default:
 		respond(w, http.StatusOK, out)
 	}
+}
+
+func standing(at colabpage.Standing) object {
+	return object{"state": at.State, "receipt": at.Receipt, "revision": at.Revision}
+}
+
+// retire takes a frozen page away. Its addresses end first, with what is open
+// through them; a frozen page never goes back, so none can be made meanwhile.
+func (h *ShareService) retire(ctx context.Context, id string) error {
+	at, err := h.pages.Standing(ctx, id)
+	if err == nil && at.State == colabpage.Frozen {
+		err = h.endAddresses(ctx, "", id)
+	}
+	if err != nil {
+		return err
+	}
+	return h.pages.Remove(ctx, id)
 }
 
 // change runs a write that stopping waits for.
@@ -125,7 +173,7 @@ func (h *ShareService) publishPage(w http.ResponseWriter, r *http.Request, id st
 	if err != nil || len(addresses) == 0 {
 		return errors.Join(sharepage.ErrInvalid, err)
 	}
-	return h.pages.Publish(r.Context(), sharepage.Publication{Page: id, Title: given.Title, Icon: given.Icon, Blocks: given.Blocks, Files: files, Hashes: hashes, Addresses: addresses}, time.Now())
+	return h.pages.Publish(r.Context(), sharepage.Publication{Page: id, Title: given.Title, Icon: given.Icon, Blocks: given.Blocks, Files: files, Hashes: hashes, Addresses: addresses, Receipt: given.receipt}, time.Now())
 }
 
 func readPublication(form *multipart.Reader) (given givenPage, files []sharepage.File, err error) {
@@ -142,9 +190,11 @@ func readPublication(form *multipart.Reader) (given givenPage, files []sharepage
 			if name != "page" {
 				return given, nil, sharepage.ErrInvalid
 			}
-			if err = decodeOwner(http.MaxBytesReader(nil, part, pageBytes), &given); err != nil {
+			sum := sha256.New()
+			if err = decodeOwner(io.TeeReader(http.MaxBytesReader(nil, part, pageBytes), sum), &given); err != nil {
 				return given, nil, err
 			}
+			given.receipt = hex.EncodeToString(sum.Sum(nil))
 			if given.Blocks == nil {
 				return given, nil, sharepage.ErrInvalid
 			}
@@ -161,6 +211,15 @@ func readPublication(form *multipart.Reader) (given givenPage, files []sharepage
 			return given, nil, colabstore.ErrCapacity
 		}
 		files = append(files, sharepage.File{ID: name, Name: part.FileName(), Data: data})
+	}
+	if len(given.Files) != len(files) {
+		return given, nil, sharepage.ErrInvalid
+	}
+	for i, f := range files {
+		sum := sha256.Sum256(f.Data)
+		if given.Files[i] != (givenFile{f.ID, f.Name, len(f.Data), hex.EncodeToString(sum[:])}) {
+			return given, nil, sharepage.ErrInvalid
+		}
 	}
 	if given.Blocks == nil {
 		return given, nil, sharepage.ErrInvalid
@@ -201,7 +260,7 @@ func (h *ShareService) sharedPage(ctx context.Context, id string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, _ := p.View()
+	state, revision := p.View()
 	listed, err := sharepage.FilesOf(p)
 	if err != nil {
 		return nil, err
@@ -215,7 +274,12 @@ func (h *ShareService) sharedPage(ctx context.Context, id string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, object{"id": d.AttachmentID, "name": d.Filename, "bytes": size})
+		data, err := h.pages.File(ctx, id, d.AttachmentID, false)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(data)
+		files = append(files, object{"id": d.AttachmentID, "name": d.Filename, "bytes": size, "sha256": hex.EncodeToString(sum[:])})
 	}
 	meta := object{"title": state.Meta["title"]}
 	if icon := state.Meta["icon"]; icon != nil {
@@ -225,5 +289,5 @@ func (h *ShareService) sharedPage(ctx context.Context, id string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return object{"meta": meta, "blocks": state.Blocks, "threads": colabpage.GuestThreads(threads), "replies": []object{}, "files": files}, nil
+	return object{"meta": meta, "blocks": state.Blocks, "threads": colabpage.GuestThreads(threads), "replies": []object{}, "files": files, "revision": revision}, nil
 }

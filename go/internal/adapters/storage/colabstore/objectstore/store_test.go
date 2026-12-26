@@ -141,7 +141,7 @@ func TestPageObjectSchema(t *testing.T) {
 	db := f.Reopen().(*Store).db.(*local).db
 	var names string
 	const tables = "SELECT group_concat(name, ',') FROM (SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name)"
-	if err := db.QueryRow(tables).Scan(&names); err != nil || names != "addresses,changes,comments,devices,page,parts,retired,threads,trash,versions,writers" {
+	if err := db.QueryRow(tables).Scan(&names); err != nil || names != "addresses,changes,comments,devices,page,parts,retired,standing,threads,trash,versions,writers" {
 		t.Fatal(names, err)
 	}
 	var column string

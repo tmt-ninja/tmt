@@ -527,7 +527,7 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 			all = append(all, removal{"DELETE FROM files WHERE page=?", []any{page}})
 		}
 		if s.addresses.Load() {
-			for _, table := range []string{"addresses", "threads", "comments", "frozen"} {
+			for _, table := range []string{"addresses", "threads", "comments", "standing"} {
 				all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", []any{page}})
 			}
 			all = append(all, removal{"INSERT INTO gone VALUES(?) ON CONFLICT DO NOTHING", []any{page}}) // its ID never comes back
