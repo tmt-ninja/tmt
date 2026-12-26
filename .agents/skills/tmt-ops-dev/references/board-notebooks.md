@@ -175,8 +175,10 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
   needs the room, and an open one stays open.
   While it is written nothing of it shows, so it never folds away.
 - With "You + agent", messages between agents take the place of the empty row between two shown
-  messages, and none after the last one. Notes and the last text show only for a turn that the viewer
-  asked for, and stand with that turn. A note whose message the page does not hold stays out.
+  messages, and none after the last one. The last text shows only for a turn that the viewer
+  asked for. Notes show, live and afterwards, from when the viewer's message is taken, also in a turn that others
+  started or joined (`turnBatchIds`); those of a turn that only others asked for stay out. When nothing
+  says who asked, they show while the turn runs.
 - A note waits for the read that brings its message. A turn's last text stays until its answer is
   there and then goes in the same frame. Both waits end: after two reads, and after 10 s, or 3 s
   once Core let the text go. Each `working.read` asks for at most one more read of the stream while

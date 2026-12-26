@@ -1,0 +1,85 @@
+{
+  "id": "QA-304",
+  "title": "With \"You + agent\", the steps of a turn that the person is part of are in the chat",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9489,
+    9093
+  ],
+  "start": [
+    "A member runs one turn of sixteen steps. Another agent and the person each send one message into it.",
+    "Fake providers; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Open the board with the filter on \"You + agent\" while the turn runs, and watch the chat of the member.",
+    "Let the turn end. Then open the board once more.",
+    "others: let only the other agent ask, with the chat open."
+  ],
+  "expect": [
+    "A step that was written after the message of the person is in the chat while the turn runs.",
+    "After the turn the steps stay in the chat, also in a board that is opened later.",
+    "others: no step is in the chat, during the turn and after it."
+  ],
+  "symptom": [
+    "With \"Everyone\" the steps are there; with \"You + agent\" only the message of the person is."
+  ],
+  "control": "The steps are read from the agent's own transcript, and the turn must still run when the chat is checked.",
+  "proof": {
+    "fails_on": [
+      "main 3097f147a5"
+    ],
+    "passes_on": [
+      "the change of #9489 on the same main"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 180,
+  "run": "turn_notes.py",
+  "variants": [
+    {
+      "name": "into-others-claude",
+      "runs": 3,
+      "what": "the other agent asks first, the person joins, Claude"
+    },
+    {
+      "name": "into-others-codex",
+      "runs": 3,
+      "what": "the other agent asks first, the person joins, Codex"
+    },
+    {
+      "name": "into-own-claude",
+      "runs": 3,
+      "what": "the person asks first, the other agent joins, Claude"
+    },
+    {
+      "name": "into-own-codex",
+      "runs": 3,
+      "what": "the person asks first, the other agent joins, Codex"
+    },
+    {
+      "name": "others-claude",
+      "runs": 3,
+      "what": "only the other agent asks, Claude"
+    },
+    {
+      "name": "others-codex",
+      "runs": 3,
+      "what": "only the other agent asks, Codex"
+    }
+  ],
+  "automated_by": "board_chat_stays_test.go in go/internal/ops"
+}
