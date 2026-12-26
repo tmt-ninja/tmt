@@ -10,6 +10,8 @@ export const host = 'trial.local.workers.dev';
 export const key = () => randomBytes(32).toString('base64url');
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const access = (secret) => ({ Authorization: 'Bearer ' + secret });
+/** The one grant of a page that is opened by signing in. It has no secret. */
+export const signedIn = (name = 'Robin') => ({ id: randomUUID(), kind: 'person', edit: true, name });
 export function grant(secret, kind = 'browser', edit = true) {
   return {
     id: randomUUID(),
@@ -118,6 +120,21 @@ export class Page extends LivePage {
  this.release=()=>{clearTimeout(timer);delete this.release;resolve()};
  });
  }
+ if(req.headers.has("X-Trial-Sockets"))return Response.json(this.ctx.getWebSockets().map((ws)=>ws.deserializeAttachment()));
+ // Settings that change under a page that sleeps, as a deployment does.
+ if(req.headers.has("X-Trial-Settings")){
+ this.env={...this.env,...JSON.parse(req.headers.get("X-Trial-Settings"))};
+ return new Response(null,{status:204});
+ }
+ const mode=req.headers.get("X-Trial-Mode");
+ if(mode){
+ this.trial=mode;
+ return new Response(null,{status:204});
+ }
+ if(req.headers.has("X-Colab-List")){
+ if(this.trial==="broken")return new Response(null,{status:500});
+ if(this.trial==="silent")await new Promise((resolve)=>setTimeout(resolve,20000));
+ }
  if(req.headers.has("X-Trial-Schema")){
  const storage=this.ctx.storage;
  return Response.json({tables:storage.sql.exec("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE '_cf_%'").toArray(),balance:storage.kv.get("balance")??null,alarm:await storage.getAlarm()});
@@ -212,10 +229,16 @@ export default {fetch(req,env){
  url.hostname=req.headers.get("X-Trial-URL")??env.HOST;
  const h=new Headers(req.headers);
  h.set("Host",h.get("X-Trial-Host")??url.host);
- if(h.get("Upgrade")==="websocket" && url.pathname!=="/owner/line")h.set("Origin","https://"+env.HOST);
  // What Access adds for whoever may enter that part, unless a test says otherwise.
  const given=h.get("X-Trial-Access");
  const part=url.pathname.startsWith("/owner/")?"owner":url.pathname.startsWith("/mcp/")?"agent":"person";
+ // A browser names the site that a write or a socket comes from.
+ if(part==="person" && (h.get("Upgrade")==="websocket" || req.method!=="GET"))h.set("Origin","https://"+env.HOST);
+ const site=h.get("X-Trial-Origin");
+ if(site==="none")h.delete("Origin");
+ else if(site)h.set("Origin",site);
+ if(part==="owner" && !h.has("X-Colab-Registration"))h.set("X-Colab-Registration","7");
+ if(h.get("X-Colab-Registration")==="none")h.delete("X-Colab-Registration");
  if(given!=="none")h.set("Cf-Access-Jwt-Assertion",given??JSON.parse(env.TOKENS)[part]);
  h.delete("X-Trial-Access");
  const request=new Request(url,new Request(req,{headers:h}));
@@ -326,6 +349,10 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
   }
 }
 
+/** A tab of whoever signed in: it says nothing of who it is. */
+export async function person(base, id, headers = {}) {
+  return tab(base, id, undefined, true, headers);
+}
 export async function tab(base, id, secret, edit = true, headers = {}) {
   const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/guest/' + id, {
     protocols: 'colab-guest-v1',
@@ -365,7 +392,7 @@ export async function tab(base, id, secret, edit = true, headers = {}) {
     return item.data;
   };
   await once(socket, 'open', { signal: AbortSignal.timeout(10000) });
-  send({ type: 'open', person: randomUUID(), secret });
+  if (secret) send({ type: 'open', person: randomUUID(), secret });
   send({ type: 'page-join', writer: edit ? randomUUID() : '', fresh: edit });
   const joined = await next('page-joined');
   await next('threads');
