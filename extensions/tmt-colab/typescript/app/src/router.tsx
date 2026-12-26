@@ -590,7 +590,8 @@ const root = createRootRouteWithContext<AppContext>()({
     const onList = isListPath(pathname);
     const retryRoute = useCallback(() => void router.invalidate(), [router]);
     // A short address is a page that opens too, and waits as its own address does (#8174).
-    const shortened = pathname.startsWith('/short/') && passes(error);
+    const shortened =
+      pathname.startsWith('/short/') && (error instanceof CodeUnavailableError || passes(error));
     const recovery = useMountRecovery(
       onList || opening || shortened ? error : undefined,
       pathname,
@@ -1018,6 +1019,12 @@ const SLOW_OPEN_MS = 400;
  * nothing is hidden for it (#9038). When nothing answers it does not come, and nobody may go on
  * reading and typing in the page before under this one's name. */
 const KEPT_OPEN_MS = 2000;
+/** Code that a route needs. When it does not come, the route's failure card waits until Colab answers;
+ * the router's own lazy components reload the tab at once, also while nothing answers. */
+const lateCode = <T,>(code: Promise<T>) =>
+  code.catch((error: unknown) => {
+    throw new CodeUnavailableError(error);
+  });
 async function loadPage(context: AppContext, pageId: string, signal: AbortSignal) {
   // Beside the page, as most pages are of blocks. A page says it is Live only with its code here:
   // a Colab that stops in between would take the page away (#8174).
@@ -1109,7 +1116,10 @@ const topicPage = createRoute({
     // An archived topic is a page of its own.
     if (open.archived) throw openShortPage(open.pageId, location);
     const snapshot = await loadPage(context, open.pageId, signal);
-    const { aloneSnapshot } = await import('./topic-alone.js');
+    const { aloneSnapshot } = await lateCode(import('./topic-alone.js')).catch((error: unknown) => {
+      snapshot.binding?.close();
+      throw error;
+    });
     const alone = aloneSnapshot(snapshot, open.topicId);
     if (!alone) {
       snapshot.binding?.close();
@@ -1170,10 +1180,20 @@ const shortPage = createRoute({
       ...topic,
       page: home.pages.find(({ id }) => id === topic.pageId)?.title ?? text.unknownPageTitle,
     }));
-    return { pages, topics: inPages, more: !!named?.more || moreTopics, prefix: params.prefix };
+    // Few addresses need a choice, so first paint leaves it out.
+    const { ShortPageChoice: Choice } = await lateCode(loadDialogs());
+    return {
+      pages,
+      topics: inPages,
+      more: !!named?.more || moreTopics,
+      prefix: params.prefix,
+      Choice,
+    };
   },
-  // Few addresses need a choice, so first paint leaves it out.
-  component: lazyRouteComponent(loadDialogs, 'ShortPageChoice'),
+  component: function ShortPage() {
+    const { Choice } = shortPage.useLoaderData();
+    return <Choice />;
+  },
 });
 // The Design pack is lazy: ordinary Colab pages do not load its catalog or styles. Its pages are
 // Colab pages, so the route hands it the embedded page view.
