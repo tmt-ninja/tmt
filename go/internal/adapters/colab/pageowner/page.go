@@ -46,7 +46,9 @@ var keepChanges, keepBytes = 200, 1 << 20 // tests keep fewer
 // Page is the owner of one page. What it holds is a copy of what is stored.
 type Page struct {
 	away *Away
-	// guestFiles: see Set.TakeGuestFiles.
+	// guestFiles lets the blocks of guests show every file that the page lists, as
+	// on a shared page. Without it a guest names no file that the page does not
+	// show, as the others are the owner's.
 	guestFiles bool
 	mu         sync.Mutex
 	store      Store
@@ -55,6 +57,7 @@ type Page struct {
 	subs       map[*Sub]bool
 	shared     colabpage.Together[waiting]
 	space      Space
+	beside     Beside
 	gate       *gate
 
 	// One of the two stores is ahead at a time. unwritten says that it is this

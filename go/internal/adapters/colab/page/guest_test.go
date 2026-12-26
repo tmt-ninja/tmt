@@ -44,7 +44,7 @@ func TestAGuestCommentsInAStreamOfTheirOwn(t *testing.T) {
 	}
 
 	check(t, f.comment(t, guest, GuestComment{Block: block, Quote: &Quote{Exact: "Hello"}, Body: "Is this right?"}, 1))
-	thread := Reference{guest.ID, id(701)}
+	thread := Reference{Writer: guest.ID, Id: id(701)}
 	check(t, f.comment(t, guest, GuestComment{Thread: &thread, Body: "One more thing"}, 2))
 	check(t, f.comment(t, guest, GuestComment{Message: id(802), Revision: "1", Body: "One more thing."}, 3))
 	check(t, f.comment(t, guest, GuestComment{Message: id(801), Revision: "1", Delete: true}, 4))
@@ -55,7 +55,7 @@ func TestAGuestCommentsInAStreamOfTheirOwn(t *testing.T) {
 	}{
 		"empty":                {guest, GuestComment{Block: block}, ErrInvalid},
 		"a missing block":      {guest, GuestComment{Block: id(52), Body: "x"}, ErrThreadNotFound},
-		"a missing thread":     {guest, GuestComment{Thread: &Reference{guest.ID, id(799)}, Body: "x"}, ErrThreadNotFound},
+		"a missing thread":     {guest, GuestComment{Thread: &Reference{Writer: guest.ID, Id: id(799)}, Body: "x"}, ErrThreadNotFound},
 		"both places":          {guest, GuestComment{Thread: &thread, Block: block, Body: "x"}, ErrInvalid},
 		"an older revision":    {guest, GuestComment{Message: id(802), Revision: "1", Body: "x"}, colabstore.ErrConflict},
 		"a deleted comment":    {guest, GuestComment{Message: id(801), Revision: "2", Body: "x"}, ErrThreadNotFound},

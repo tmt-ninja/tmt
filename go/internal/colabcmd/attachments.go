@@ -15,8 +15,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -246,7 +246,7 @@ func (c *command) attachmentRead(ctx context.Context, selector, attachment strin
 	if !ok {
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
 	}
-	media := objectchannel.MediaType(data)
+	media := pagefile.MediaType(data)
 	name := "attachment." + map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "application/pdf": "pdf", "text/plain": "txt"}[media]
 	if name == "attachment." {
 		name += "bin"

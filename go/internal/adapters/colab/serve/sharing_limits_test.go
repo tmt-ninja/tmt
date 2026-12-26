@@ -3,6 +3,7 @@
 package serve
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,8 +12,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
@@ -227,7 +233,7 @@ func TestCommentsGetAsManyPagesAsTheyNeed(t *testing.T) {
 		}
 		return out
 	}
-	for _, c := range []struct{ n, length, pages int }{{0, 0, 0}, {1, 5, 1}, {1500, 5, 1}, {1501, 5, 2}, {300, 16 << 10, 3}} {
+	for _, c := range []struct{ n, length, pages int }{{0, 0, 0}, {1, 5, 1}, {1500, 5, 1}, {1501, 5, 2}, {300, 16 << 10, 3}, {2000, 1 << 10, 2}} {
 		all := 0
 		var given []any
 		if c.n > 0 {
@@ -282,5 +288,112 @@ func TestCommentsThatAreHomeAlreadyComeOnce(t *testing.T) {
 	want := []string{heading, "Sam, 1970-01-01 00:01 UTC: Four.", "Sam, 1970-01-01 00:01 UTC: One.", "Sam, 1970-01-01 00:01 UTC: Three.", "Sam, 1970-01-01 00:01 UTC: Two."}
 	if !slices.Equal(said, want) {
 		t.Fatalf("%q", said)
+	}
+}
+
+// A full page still comes home whole: as much text as a page takes, every
+// comment, and as many files. These comments reach both limits, and each of their
+// letters takes more than its one byte in JSON.
+func TestAFullSharedPageComesHomeWhole(t *testing.T) {
+	const each = colabpage.CommentsText / colabpage.PageComments
+	ctx := t.Context()
+	f, _ := withFiles(t)
+	f.filesWithin = time.Hour
+	must(t, f.owner.Decoder.SetDeadline(heldDeadline)) // this is about the size, also on a busy host
+	s := startShare(t, newShareFolder(t))
+	_, err := shares.Change(ctx, f.root, func(w *shares.Workspaces) error {
+		return w.Add(shares.Workspace{Name: "home", Address: s.base, Key: s.ownerKey})
+	})
+	must(t, err)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	remote := must2(s.pages.List(ctx))(t)[0]
+	address := remote.Open[0]
+	visit := s.pages.Visit(address)
+
+	insert := func(ops []any) error {
+		_, _, err := visit.Edit(ctx, must2(visit.Read(ctx))(t).Revision, object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}})
+		return err
+	}
+	// As much text in each block as leaves room for all of them, and for the
+	// one with the files. A position is a few bytes longer here.
+	empty := len(wire(t, blocksOf(t, object{"op": "insert", "id": id(10_000), "type": "paragraph", "text": ""}))) + 16
+	length := (4<<20-8<<10)/2046 - empty
+	for added := 0; added < 2046; {
+		var ops []any
+		for n := range min(128, 2046-added) {
+			ops = append(ops, object{"op": "insert", "id": id(10_000 + added + n), "type": "paragraph", "text": strings.Repeat("x", length)})
+		}
+		must(t, insert(ops))
+		added += len(ops)
+	}
+	var shown []any
+	large := bytes.Repeat([]byte("f"), colabmodel.AttachmentPlaintextBytes)
+	for n := range 6 {
+		must(t, s.pages.AddFile(ctx, address.ID, sharepage.File{ID: id(41 + n), Name: "a.bin", Data: large}, time.Now()))
+		shown = append(shown, object{"name": "a.bin", "href": "colab-attachment:" + id(41+n)})
+	}
+	if err = s.pages.AddFile(ctx, address.ID, sharepage.File{ID: id(48), Name: "a.bin", Data: large}, time.Now()); !errors.Is(err, sharepage.ErrFiles) {
+		t.Fatal("the page takes more files:", err)
+	}
+	must(t, insert([]any{object{"op": "insert", "id": id(12), "type": "image", "props": object{"variant": "file", "files": shown}}}))
+
+	p := must2(s.pages.Page(ctx, remote.ID))(t)
+	comment := colabpage.GuestComment{Block: id(typedBlock), Body: strings.Repeat(`"`, each)}
+	say := func(n int) error {
+		return p.Comment(ctx, pageowner.Commenter{Address: address.ID, Person: id(sam), Name: "Sam"}, id(20_000+n), comment, time.Now())
+	}
+	// All but the last go straight to the store, which counts them: placing one
+	// reads all others first.
+	stored := &colabpage.Page{ID: remote.ID, Handle: p.Handle()}
+	writer := pageowner.WriterOf(p.Handle(), address.ID, id(sam))
+	for n := range colabpage.PageComments - 1 {
+		placed, err := comment.Place(nil, func(string) bool { return true }, writer, [2]string{id(20_000 + n), id(20_000 + n)})
+		must(t, err)
+		must(t, s.addresses().Say(ctx, stored, colabpage.Said{Guest: address.ID, Writer: writer, Name: "Sam", At: uint64(time.Now().UnixMilli()), Placed: placed}))
+	}
+	must(t, say(colabpage.PageComments-1))
+	if err = say(colabpage.PageComments); !errors.Is(err, colabpage.ErrFull) {
+		t.Fatal("the page takes more comments:", err)
+	}
+	there, _ := p.View()
+	size := len(wire(t, there.Blocks))
+	t.Logf("%d blocks, %d bytes, %d comments", len(there.Blocks), size, colabpage.PageComments)
+	if len(there.Blocks) != 2048 || size < 4<<20-64<<10 {
+		t.Fatal("not a page at its limits")
+	}
+
+	// Not over the test's connection, which waits six seconds only.
+	stopped, err := f.applySharing(ctx, "share.stop", id(1), []byte("{}"))
+	must(t, err)
+	home, _ := stopped["saved"].(string)
+	if home == "" {
+		home = id(1)
+	}
+	v := must2(f.owner.Read(ctx, home))(t)
+	blocks := v.Content["blocks"].(object)
+	if len(blocks) != len(there.Blocks) {
+		t.Fatal("blocks:", len(blocks))
+	}
+	for block, want := range there.Blocks {
+		if text(blocks[block]) != text(want) {
+			t.Fatal("the text of a block differs", block)
+		}
+	}
+	if files := v.AttachmentCandidates(); len(files) != 6 {
+		t.Fatal("files:", len(files))
+	}
+	said := 0
+	for _, list := range stopped["comments"].([]string) {
+		for _, one := range f.lists(t, list) {
+			if strings.HasSuffix(one, ": "+strings.Repeat(`"`, each)) {
+				said++
+			}
+		}
+	}
+	if said != colabpage.PageComments {
+		t.Fatal("comments:", said)
+	}
+	if left := must2(s.pages.List(ctx))(t); len(left) != 0 {
+		t.Fatal("the page is still there", left)
 	}
 }

@@ -1,0 +1,229 @@
+package storetest
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+)
+
+// RunBeside checks what a store keeps besides the text of shared pages.
+func RunBeside(t *testing.T, fresh func(*testing.T) Fixture) {
+	t.Run("Comments", func(t *testing.T) { checkComments(t, fresh(t)) })
+	t.Run("Publish", func(t *testing.T) { checkPublish(t, fresh(t)) })
+	t.Run("CommentLimits", func(t *testing.T) { checkCommentLimits(t, fresh(t)) })
+}
+
+const alice, bob = "20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"
+
+func uuid(n int) string { return fmt.Sprintf("30000000-0000-4000-8000-%012d", n) }
+
+// talk places a comment by the rules and stores it, as a page's owner does.
+type talk struct {
+	t     *testing.T
+	s     pageowner.Beside
+	p     *colabpage.Page
+	guest string
+}
+
+func (c talk) place(writer string, n int, g colabpage.GuestComment) colabpage.Said {
+	c.t.Helper()
+	threads, err := c.s.Threads(c.t.Context(), c.p)
+	must(c.t, err)
+	placed, err := g.Place(threads, func(id string) bool { return id == "block-0" }, writer, [2]string{uuid(n), uuid(n)})
+	must(c.t, err)
+	return colabpage.Said{Guest: c.guest, Writer: writer, Name: "Name of " + writer[34:], At: now + uint64(n), Placed: placed}
+}
+
+func (c talk) say(writer string, n int, g colabpage.GuestComment) error {
+	c.t.Helper()
+	return c.s.Say(c.t.Context(), c.p, c.place(writer, n, g))
+}
+
+// shown is a page's comments in short.
+func shown(ctx context.Context, t *testing.T, s pageowner.Beside, p *colabpage.Page) (out []string) {
+	t.Helper()
+	threads, err := s.Threads(ctx, p)
+	must(t, err)
+	for _, th := range threads {
+		at := th.Anchor.(colabpage.BlockAnchor)
+		line := at.Block
+		if at.Quote != nil {
+			line += "/" + at.Quote.Exact
+		}
+		for _, m := range th.Comments {
+			line += fmt.Sprintf(" %s:%s.%s:%s:%v@%s", m.DeviceName[8:], m.Sequence, m.Revision, m.Body, m.Deleted, m.At[len(m.At)-2:])
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func checkComments(t *testing.T, f Fixture) {
+	ctx, s := t.Context(), f.Store.(pageowner.Beside)
+	must(t, f.Create(ctx, page, now, parts("One"), nil))
+	former := load(t, f, page)
+	p := load(t, f, page)
+	guest, _ := f.Invite(page)
+	c := talk{t, s, p, guest}
+	expect := func(want ...string) {
+		t.Helper()
+		if got := shown(ctx, t, s, p); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("got  %q\nwant %q", got, want)
+		}
+	}
+	expect()
+	must(t, c.say(alice, 11, colabpage.GuestComment{Block: "block-0", Quote: &colabpage.Quote{Exact: "One"}, Body: "Why?"}))
+	thread := &colabpage.Reference{Writer: alice, Id: uuid(11)}
+	must(t, c.say(bob, 12, colabpage.GuestComment{Thread: thread, Body: "Because."}))
+	must(t, c.say(bob, 13, colabpage.GuestComment{Block: "block-0", Body: "Another"}))
+	expect("block-0/One 01:1.1:Why?:false@11 02:2.1:Because.:false@12", "block-0 02:1.1:Another:false@13")
+
+	// Two that were placed at the same moment: the later one has to look again.
+	first, second := c.place(alice, 14, colabpage.GuestComment{Thread: thread, Body: "x"}), c.place(bob, 15, colabpage.GuestComment{Thread: thread, Body: "y"})
+	must(t, s.Say(ctx, p, first))
+	want(t, s.Say(ctx, p, second), colabpage.ErrStale)
+	want(t, s.Say(ctx, p, first), colabpage.ErrStale)
+
+	change, late := c.place(bob, 16, colabpage.GuestComment{Message: uuid(12), Revision: "1", Body: "So."}), c.place(bob, 17, colabpage.GuestComment{Message: uuid(12), Revision: "1", Delete: true})
+	theirs := change
+	theirs.Writer = alice
+	want(t, s.Say(ctx, p, theirs), colabpage.ErrStale)
+	must(t, s.Say(ctx, p, change))
+	want(t, s.Say(ctx, p, late), colabpage.ErrStale)
+	must(t, c.say(alice, 18, colabpage.GuestComment{Message: uuid(14), Revision: "1", Delete: true}))
+	all := []string{"block-0/One 01:1.1:Why?:false@11 02:2.2:So.:false@16 01:3.2::true@18", "block-0 02:1.1:Another:false@13"}
+	expect(all...)
+
+	// An ID names one comment of the page, whoever writes it and also once deleted.
+	for _, n := range []int{12, 14} {
+		for _, writer := range []string{alice, bob} {
+			want(t, c.say(writer, n, colabpage.GuestComment{Thread: thread, Body: "again"}), colabpage.ErrStale)
+			want(t, c.say(writer, n, colabpage.GuestComment{Block: "block-0", Body: "again"}), colabpage.ErrStale)
+		}
+	}
+	expect(all...)
+
+	missing := c.place(alice, 19, colabpage.GuestComment{Thread: thread, Body: "z"})
+	missing.Thread.Id = uuid(99)
+	want(t, s.Say(ctx, p, missing), colabpage.ErrNoThread)
+	_, err := s.Threads(ctx, former)
+	want(t, err, colabpage.ErrNotOwner)
+	next := c.place(alice, 20, colabpage.GuestComment{Block: "block-0", Body: strings.Repeat("d", 8<<10)})
+	want(t, s.Say(ctx, former, next), colabpage.ErrNotOwner)
+	restore := f.Full()
+	for n := 0; err == nil || !f.IsFull(err); n++ {
+		if n == 100 {
+			t.Fatal("the disk never filled", err)
+		}
+		next.Thread.Id, next.ID = uuid(100+n), uuid(100+n)
+		err = s.Say(ctx, p, next)
+	}
+	restore()
+	for _, th := range must2(s.Threads(ctx, p))(t) {
+		if len(th.Comments) == 0 {
+			t.Fatal("a thread without its first comment")
+		}
+	}
+
+	// An end that comes first wins over a comment that waits.
+	waiting := c.place(alice, 21, colabpage.GuestComment{Thread: thread, Body: "too late"})
+	for _, err := range f.End(guest, func() error { return s.Say(ctx, p, waiting) }) {
+		want(t, err, colabpage.ErrDenied)
+	}
+	must(t, f.Close())
+	again := f.Reopen()
+	s, p = again.(pageowner.Beside), load(t, again, page)
+	if got := shown(ctx, t, s, p); len(got) < 2 || got[0] != all[0] || got[1] != all[1] {
+		t.Fatalf("after opening again: %q", got)
+	}
+	must(t, again.Delete(ctx, page))
+	must(t, again.Create(ctx, page, now, parts("One"), nil))
+	p = load(t, again, page)
+	expect()
+}
+
+func must2[T any](v T, err error) func(*testing.T) T {
+	return func(t *testing.T) T { t.Helper(); must(t, err); return v }
+}
+
+func checkCommentLimits(t *testing.T, f Fixture) {
+	ctx, s := t.Context(), f.Store.(pageowner.Beside)
+	fill := func(id, body string, most int) {
+		t.Helper()
+		must(t, f.Create(ctx, id, now, parts("One"), nil))
+		p := load(t, f, id)
+		guest, _ := f.Invite(id)
+		said := colabpage.Said{Guest: guest, Writer: alice, Name: "A", At: now, Placed: colabpage.Placed{Opens: &colabpage.BlockAnchor{Block: "block-0"}, Thread: colabpage.Reference{Writer: alice, Id: uuid(1)}, Revision: 1, Body: body}}
+		for n := 1; n <= most+1; n++ {
+			said.ID, said.Sequence = uuid(n), uint64(n)
+			err := s.Say(ctx, p, said)
+			if said.Opens = nil; n <= most {
+				must(t, err)
+			} else {
+				want(t, err, colabpage.ErrFull)
+			}
+		}
+		if got := must2(s.Threads(ctx, p))(t); len(got) != 1 || len(got[0].Comments) != most {
+			t.Fatal("the refused comment left something")
+		}
+		said.Body = strings.Repeat("x", colabpage.CommentBytes+1)
+		want(t, s.Say(ctx, p, said), colabpage.ErrFull)
+	}
+	fill(page, "x", colabpage.PageComments)
+	must(t, f.Delete(ctx, page))
+	fill(page, strings.Repeat("x", colabpage.CommentBytes), colabpage.CommentsText/colabpage.CommentBytes)
+}
+
+func checkPublish(t *testing.T, f Fixture) {
+	ctx, s := t.Context(), f.Store.(pageowner.Beside)
+	guest, _ := f.Invite("")
+	list := []colabpage.Address{{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}, {ID: uuid(2), Page: page, Kind: colabpage.MCPAddress, Name: "Robin", Made: now}}
+	hashes := [][32]byte{{1}, {2}}
+	fresh := func() *colabpage.Page {
+		t.Helper()
+		p, err := s.Fresh(page)
+		must(t, err)
+		return p
+	}
+	publish := func() error { return s.Publish(ctx, fresh(), now, parts("One"), hashes, list) }
+	want(t, s.Publish(ctx, fresh(), now, parts("One"), nil, nil), colabpage.ErrDenied)
+	absent(t, f)
+	restore := f.Full()
+	big := s.Publish(ctx, fresh(), now, parts(strings.Repeat("a", 128<<10)), hashes, list)
+	restore()
+	if !f.IsFull(big) {
+		t.Fatal("no capacity error", big)
+	}
+	absent(t, f)
+	list[1].ID = list[0].ID // the second address is refused, so there is no page either
+	want(t, publish(), colabpage.ErrAddressTaken)
+	absent(t, f)
+	list[1].ID = uuid(2)
+	made := fresh()
+	must(t, s.Publish(ctx, made, now, parts("One"), hashes, list))
+	want(t, publish(), colabpage.ErrPageTaken)
+	p := load(t, f, page)
+	if !bytes.Equal(made.Hash([]byte("a")), p.Hash([]byte("a"))) {
+		t.Fatal("the page has another key than its files")
+	}
+	file := func(guest string) error {
+		return f.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1, At: now}, Guest: guest, Parts: map[string][]byte{"meta": []byte(`{"title":"Two"}`)}}})
+	}
+	want(t, file(guest), colabpage.ErrDenied)
+	want(t, file(uuid(2)), colabpage.ErrDenied) // it may only view
+	must(t, file(uuid(1)))
+	for _, err := range f.End(uuid(1), func() error { return file(uuid(1)) }) {
+		want(t, err, colabpage.ErrDenied)
+	}
+	if again := load(t, f, page); again.Revision != 2 {
+		t.Fatal("a refused step was stored", again.Revision)
+	}
+	must(t, f.Delete(ctx, page))
+	want(t, publish(), colabpage.ErrPageTaken)
+	absent(t, f)
+}

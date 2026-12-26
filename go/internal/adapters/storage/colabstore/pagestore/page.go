@@ -19,6 +19,7 @@ type handle struct {
 	owner       uint64
 	keys        *keys
 	fingerprint [32]byte
+	fresh       []byte // the sealed key of a page that is not stored yet
 }
 
 func (p *handle) Hash(change []byte) []byte { return p.keys.hash(change) }
@@ -58,17 +59,20 @@ func (s *Store) read(ctx context.Context, page *colabpage.Page, do func(*sql.Tx,
 
 // Create stores a new page at revision 1.
 func (s *Store) Create(ctx context.Context, page string, at uint64, parts map[string][]byte, trash map[string]*colabpage.Trashed) error {
-	key := newKey()
-	k, err := newKeys(key)
+	p, err := s.Fresh(page)
 	if err != nil {
 		return err
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO pages VALUES(?,1,0,?)", page, s.keys.seal(key[:], "key", page)); err != nil {
-			return err
-		}
-		return (&handle{ID: page, keys: k}).rows(ctx, tx, &colabpage.Step{Change: colabpage.Change{Revision: 1, At: at}, Parts: parts, Trash: trash})
+		return p.Handle.(*handle).create(ctx, tx, at, parts, trash)
 	})
+}
+
+func (h *handle) create(ctx context.Context, tx *sql.Tx, at uint64, parts map[string][]byte, trash map[string]*colabpage.Trashed) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO pages VALUES(?,1,0,?)", h.ID, h.fresh); err != nil {
+		return err
+	}
+	return h.rows(ctx, tx, &colabpage.Step{Change: colabpage.Change{Revision: 1, At: at}, Parts: parts, Trash: trash})
 }
 
 // Load takes a page over and reads what its owner keeps in memory. Of the
@@ -186,6 +190,11 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 					sql.Named("number", step.From.Number), sql.Named("hash", step.From.Hash), sql.Named("revision", step.Change.Revision), sql.Named("at", step.Change.At),
 					sql.Named("page", p.ID), sql.Named("writer", step.Writer), sql.Named("device", step.From.Device), sql.Named("guest", step.Guest))
 				if err = one(result, err, colabpage.ErrDenied); err != nil {
+					return err
+				}
+			}
+			if step.Writer == "" && step.Guest != "" {
+				if err = s.admits(ctx, tx, p.ID, step.Guest); err != nil {
 					return err
 				}
 			}
@@ -342,6 +351,16 @@ func (s *Store) may(guest string) string {
 		return "EXISTS(SELECT 1 FROM guests g JOIN guest_devices d ON d.member=g.member WHERE g.page=@page AND d.device=@device AND g.member=@guest AND g.live=1 AND g.joined IS NOT NULL)"
 	}
 	return "@guest='' AND EXISTS(SELECT 1 FROM devices d WHERE d.page=@page AND d.device=@device)"
+}
+
+// admits refuses an address that may not change the page now.
+func (s *Store) admits(ctx context.Context, tx *sql.Tx, page, address string) error {
+	var may bool
+	err := tx.QueryRowContext(ctx, "SELECT "+s.may(address), sql.Named("page", page), sql.Named("device", address), sql.Named("guest", address)).Scan(&may)
+	if err == nil && !may {
+		err = colabpage.ErrDenied
+	}
+	return err
 }
 
 // Know notes a new writer of a device that may change the page. guest is the
@@ -502,7 +521,10 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 			all = append(all, removal{"DELETE FROM files WHERE page=?", []any{page}})
 		}
 		if s.addresses.Load() {
-			all = append(all, removal{"DELETE FROM addresses WHERE page=?", []any{page}})
+			for _, table := range []string{"addresses", "threads", "comments"} {
+				all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", []any{page}})
+			}
+			all = append(all, removal{"INSERT INTO gone VALUES(?) ON CONFLICT DO NOTHING", []any{page}}) // its ID never comes back
 		}
 		if s.guests.Load() { // the member stays until Remote revoked them
 			all = append(all, removal{"DELETE FROM guest_devices WHERE member IN (SELECT member FROM guests WHERE page=?)", []any{page}},

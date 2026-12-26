@@ -25,6 +25,7 @@ type Set struct {
 	mu         sync.Mutex
 	store      Store
 	space      Space
+	beside     Beside // of a set of shared pages
 	report     func(error)
 	pages      map[string]*Page
 	gates      map[string]*gate
@@ -49,11 +50,6 @@ func NewSet(store Store, space Space, unwritten []string, report func(error)) *S
 	}
 	return s
 }
-
-// TakeGuestFiles lets the blocks of guests show every file that a page lists.
-// Without it a guest names no file that the page does not show, as the others
-// are the owner's. Call it before the first page is opened.
-func (s *Set) TakeGuestFiles() { s.guestFiles = true }
 
 // Admit has only those pages come in that the store does not have and admits
 // answers true for. The ones in stopped stay with space.db. Without this call
@@ -117,7 +113,7 @@ func (s *Set) open(ctx context.Context, id string, now time.Time) (*Page, error)
 			p.first, p.last = now, now
 			delete(s.recovered, id)
 		}
-		p.away, p.guestFiles = s.away, s.guestFiles
+		p.away, p.guestFiles, p.beside = s.away, s.guestFiles, s.beside
 		s.pages[id] = p
 	}
 	s.used[id] = now
@@ -288,16 +284,24 @@ func PageState(content object) (p colabschema.PageState, err error) {
 var errAhead = errors.New("the page store is ahead")
 
 func create(ctx context.Context, store Store, id string, page colabschema.PageState, now uint64) error {
+	step, err := firstStep(page, now)
+	if err != nil {
+		return err
+	}
+	return store.Create(ctx, id, now, step.Parts, step.Trash)
+}
+
+func firstStep(page colabschema.PageState, now uint64) (*colabpage.Step, error) {
 	empty := state{sizes: map[string]int{}}
 	result := colabschema.ReplaceContent(empty.PageState, nil, page)
 	_, step, err := empty.step(colabschema.AppliedChange{Revision: 1}, result, nil, nil, maker{}, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if step.Parts[htmlPart] == nil {
 		step.Parts[htmlPart] = []byte(`""`)
 	}
-	return store.Create(ctx, id, now, step.Parts, step.Trash)
+	return step, nil
 }
 
 // follow makes the change that leads from what is stored to this content,
