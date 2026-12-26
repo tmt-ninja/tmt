@@ -200,20 +200,26 @@ func AcceptRestoredGeneration(root home.Root, socket, selected string, expectedP
 	return acceptRestored(root, digestHex([]byte(socket)), selected, expectedProtected)
 }
 
-// publicationWait is how long a restore waits for a capture that holds the
-// lock. Each member that a restore starts captures the workspace itself, so
-// the last of them is often still at it when the restore ends.
+// publicationWait is how long a command waits for a capture that holds the
+// lock. Every provider hook can capture the workspace: the members that a
+// restore starts are often still at it when the restore ends, and so is one
+// whose turn just ended when a person saves or removes a named snapshot.
 const publicationWait = 5 * time.Second
 
 func acceptRestored(root home.Root, key, selected string, expectedProtected *string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), publicationWait)
-	defer cancel()
-	store, err := waitPublicationKey(ctx, root, key)
+	store, err := awaitPublicationKey(root, key)
 	if err != nil {
 		return false, err
 	}
 	defer store.close()
 	return store.acceptRestoredGeneration(selected, expectedProtected)
+}
+
+// awaitPublicationKey opens the store for a command, which waits publicationWait.
+func awaitPublicationKey(root home.Root, key string) (*publicationStore, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), publicationWait)
+	defer cancel()
+	return waitPublicationKey(ctx, root, key)
 }
 
 // waitPublicationKey opens the store as soon as its lock is free, and reports

@@ -217,3 +217,69 @@ func TestALateStartTextComesWithTheNextPromptOnce(t *testing.T) {
 		})
 	}
 }
+
+// #9487: a start that came before its launch was admitted waited 500 ms for
+// another writer and then gave the member's session up, though most of its time
+// was left and no later event repeats it.
+func TestAStartWaitsForAnotherWriter(t *testing.T) {
+	tmt, bin := slowStartTools(t, "claude", "pi")
+	for _, tool := range []string{"claude", "pi"} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			w := newRestartWorld(t, tmt, bin)
+			gate := t.TempDir()
+			w.server.Run("set-environment", "-g", slowStartHookEnv, gate)
+			w.env = append(w.env, slowStartHookEnv+"="+gate)
+			pane := w.terminal()
+			conn, err := w.database().Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			exec := func(statement string) {
+				t.Helper()
+				if _, err := conn.ExecContext(t.Context(), statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.say(pane, w.tmt+" run --save worker "+tool)
+			// The launch is recorded before the agent starts and admitted after it.
+			for end := time.Now().Add(40 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+				exec("BEGIN IMMEDIATE")
+				var launches int
+				if err := conn.QueryRowContext(t.Context(), "SELECT count(*) FROM launch_observations").Scan(&launches); err != nil {
+					t.Fatal(err)
+				}
+				if launches == 1 {
+					break
+				}
+				exec("ROLLBACK")
+				if time.Now().After(end) {
+					t.Fatalf("no launch was recorded\n%s", w.screens())
+				}
+			}
+			for end := time.Now().Add(40 * time.Second); len(w.starts()) != 1; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("the agent did not start\n%s", w.screens())
+				}
+			}
+			// The other writer is busy for longer than an ordinary hook write waits.
+			time.Sleep(1500 * time.Millisecond)
+			exec("ROLLBACK")
+			var member listedMember
+			defer func() {
+				if t.Failed() {
+					t.Logf("worker is %+v", member)
+				}
+			}()
+			w.until("the member's session is known", func() bool {
+				member = w.member("worker")
+				return member.RunningDriver == tool && member.Resume.Session == w.starts()[0].Session &&
+					(tool == "pi" || member.Session.Activity.State == "idle")
+			})
+			if said, err := os.ReadFile(filepath.Join(w.dir, "hooks.log")); err == nil {
+				t.Fatalf("a hook failed: %s", said)
+			}
+		})
+	}
+}

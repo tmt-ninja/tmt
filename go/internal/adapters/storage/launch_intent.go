@@ -344,8 +344,12 @@ func (r bindingRows) matchesRacingAdmission(current *core.Binding, captured core
 	if !matchBinding(current, &next, false) {
 		return false, nil
 	}
+	admitted := "admitted"
+	if driver == piDriver {
+		admitted = "intent" // keepPiLateIntent leaves it for this start to settle.
+	}
 	launch, err := r.findLaunchIntent(ports.LaunchIntent{Expected: captured, Owner: owner})
-	if err != nil || launch == nil || launch.driver != driver || launch.status != "admitted" ||
+	if err != nil || launch == nil || launch.driver != driver || launch.status != admitted ||
 		observedAt < launch.starts || observedAt >= launch.expires {
 		return false, err
 	}
