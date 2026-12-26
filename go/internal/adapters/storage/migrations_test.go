@@ -1169,6 +1169,7 @@ var separateSQLiteStores = map[string]string{
 
 	"go/internal/adapters/storage/colabstore/pagestore/guests.go":    "Colab pages.db, only on a hub; pagestore.TestOnlyAHubHasGrants",
 	"go/internal/adapters/storage/colabstore/pagestore/addresses.go": "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",
+	"go/internal/adapters/storage/colabstore/pagestore/standing.go":  "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",
 	"go/internal/adapters/storage/colabstore/pagestore/comments.go":  "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",
 	"go/internal/adapters/storage/colabstore/page_usage.go":          "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
 	"go/internal/adapters/storage/colabstore/page_usage.sql":         "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
