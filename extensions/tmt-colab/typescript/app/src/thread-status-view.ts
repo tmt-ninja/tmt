@@ -4,7 +4,11 @@ import type { DiscussionScope, ThreadView } from './thread-records.js';
 /** Presentation only: callers pass the authenticated fold. A Chat thread never
  * contributes to status controls or the page's unresolved count. */
 export function isStatusThread(thread: ThreadView) {
-  return !thread.deleted && !(thread.anchor === null && thread.ref.id === thread.ref.writer);
+  return (
+    !thread.deleted &&
+    !thread.chat &&
+    !(thread.anchor === null && thread.ref.id === thread.ref.writer)
+  );
 }
 export function isOpenThread(thread: ThreadView) {
   return isStatusThread(thread) && !thread.resolved;

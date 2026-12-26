@@ -20,6 +20,7 @@ import {
   heldPageList,
   mountUrl,
   namedPages,
+  namedTopics,
   pageList,
 } from './bootstrap.js';
 import { PageListFeed, type PageListCoordination } from './page-list-feed.js';
@@ -674,6 +675,15 @@ export async function mountedTransport(
       namedPages(selector, signal) {
         return owned(() =>
           namedPages(
+            mount,
+            selector,
+            signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
+          ),
+        );
+      },
+      namedTopics(selector, signal) {
+        return owned(() =>
+          namedTopics(
             mount,
             selector,
             signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
