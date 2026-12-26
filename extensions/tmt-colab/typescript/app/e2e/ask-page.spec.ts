@@ -13,13 +13,14 @@ import {
   commentsAction,
   moreAction,
   selectionAction,
+  toolAction,
 } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
 import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
 import { destination, id } from '../test/ask-fixtures.js';
-import { topmostAtViewerCorner } from '../test/layer-order.js';
+import { receivesCenterHit, topmostAtViewerCorner } from '../test/layer-order.js';
 import { sheetMarkers } from './sheet-markers.js';
 /** Pages of tests whose cases run as steps, each case with one load. */
 const stepped = new WeakSet<Page>();
@@ -4197,11 +4198,8 @@ test('Resources asks the page agent through one Chat send (#7322)', async ({ pag
     presentation: ['Board agent'],
   });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-  const resources = page
-    .locator('[data-id="resources"]')
-    .getByRole('button', { name: /^Resources/ });
-  await resources.click();
-  await expect(resources).toHaveAttribute('aria-expanded', 'true');
+  await (await toolAction(page, /^Resources\b/)).click();
+  await expect(moreAction(page)).toHaveAttribute('aria-expanded', 'false');
   expect((await run(page, 'proof')).sends).toEqual([]);
   const panel = page.getByRole('complementary', { name: 'Resources', exact: true });
   const send = panel.getByRole('button', { name: 'Ask agent to update', exact: true });
@@ -4239,9 +4237,6 @@ test('Resources preserves conversation drafts and the To-dos view at each width 
       await run(page, 'seedThread', 'An existing discussion');
       const rail = page.locator('.tmt-side-rail');
       const chat = rail.getByRole('button', { name: /^Chat/ });
-      const comments = rail.getByRole('button', { name: /^Comments/ });
-      const resources = rail.getByRole('button', { name: /^Resources/ });
-      const tidy = rail.getByRole('button', { name: 'Tidy to-dos', exact: true });
       const resourcePanel = page.getByRole('complementary', { name: 'Resources', exact: true });
       await expect(rail.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(
         0,
@@ -4255,36 +4250,45 @@ test('Resources preserves conversation drafts and the To-dos view at each width 
         const sheet = (await page
           .getByRole('complementary', { name: 'Page panel', exact: true })
           .boundingBox())!;
-        const bar = (await rail.boundingBox())!;
-        expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
+        await expect(rail).toBeHidden();
+        expect(sheet).toMatchObject({ x: 0, y: 0, width, height: page.viewportSize()!.height });
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`resources-switch-chat-390-${theme}.png`) });
       }
-      await resources.click();
+      if (width === 390) await commentsClose(page, 'empty').click();
+      await (await toolAction(page, /^Resources\b/)).click();
       await expect(resourcePanel).toBeVisible();
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`resources-block-open-${width}-${theme}.png`) });
       await expect(chatInput).toBeHidden();
       await chat.click();
       await expect(chatInput).toHaveText('Keep this Chat draft');
-      await comments.click();
+      if (width === 390) await commentsClose(page, 'empty').click();
+      await (await commentsAction(page)).click();
       await openCard(page);
       const commentInput = page
         .getByTestId('comments-panel')
         .getByRole('combobox', { name: 'Message' });
       await commentInput.fill('Keep this Comments draft');
-      await resources.click();
+      const more = moreAction(page);
+      if (width === 390) {
+        await expect(page.locator('.page-more-sticky')).toBeVisible();
+        await expect.poll(() => more.evaluate(receivesCenterHit)).toBe(true);
+        await page.screenshot({ path: capturePath(`resources-switch-comments-390-${theme}.png`) });
+      }
+      await (await toolAction(page, /^Resources\b/)).click();
       await expect(resourcePanel).toBeVisible();
       await expect(commentInput).toBeHidden();
-      await comments.click();
+      await expect.poll(() => more.evaluate(receivesCenterHit)).toBe(true);
+      await (await commentsAction(page)).click();
       await expect(commentInput).toHaveText('Keep this Comments draft');
-      await tidy.click();
+      await (await toolAction(page, /^To-dos\b/)).click();
       const todoTab = page.getByRole('tabpanel', { name: 'To-dos', exact: true });
       await expect(todoTab).toBeVisible();
       const todoView = await todoTab.elementHandle();
-      await resources.click();
+      await (await toolAction(page, /^Resources\b/)).click();
       await expect(resourcePanel).toBeVisible();
-      await tidy.click();
+      await (await toolAction(page, /^To-dos\b/)).click();
       await expect(todoTab).toBeVisible();
       expect(await todoTab.evaluate((node, prior) => node === prior, todoView)).toBe(true);
       expect((await run(page, 'proof')).sends).toEqual([]);
@@ -4323,24 +4327,21 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
         .join(''),
     ),
   ).toBe('');
-  const tidy = page
-    .locator('.tmt-side-rail')
-    .getByRole('button', { name: 'Tidy to-dos', exact: true });
   const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
   const overview = panel.getByRole('region', { name: 'Overview', exact: true });
-  // The rail opens and closes the tab; pressing it again and again sends nothing.
+  // Opening and closing To-dos through More never sends a message.
   for (let press = 0; press < 3; press += 1) {
-    await tidy.click();
-    await expect(tidy).toHaveAttribute('aria-expanded', 'true');
+    await (await toolAction(page, /^To-dos\b/)).click();
+    await expect(panel).toBeVisible();
     await expect(panel.getByRole('tab', { name: 'To-dos', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    await tidy.click();
-    await expect(tidy).toHaveAttribute('aria-expanded', 'false');
+    await (await toolAction(page, /^To-dos\b/)).click();
+    await expect(panel).toBeHidden();
   }
   expect((await run(page, 'proof')).sends).toEqual([]);
-  await tidy.click();
+  await (await toolAction(page, /^To-dos\b/)).click();
   // Each to-do once, under its nearest heading, with the heading's count.
   await expect(overview.getByRole('listitem')).toHaveText([
     'Done: Write the outline',
@@ -4429,14 +4430,16 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
   expect((await run(page, 'proof')).sends[0].message).toContain("Tidy this page's checklists");
   // Archiving withdraws the To-dos tab, and the panel showing it closes with it.
-  await tidy.click();
+  await (await toolAction(page, /^To-dos\b/)).click();
   await expect(panel.getByRole('tab', { name: 'To-dos', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
   );
   await run(page, 'archive');
   await expect(page.getByRole('complementary', { name: 'Page panel', exact: true })).toHaveCount(0);
-  await expect(tidy).toHaveCount(0);
+  await moreAction(page).click();
+  await expect(page.getByRole('menuitem', { name: /^To-dos\b/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 });
 
 for (const width of [1440, 390])
@@ -4452,10 +4455,7 @@ for (const width of [1440, 390])
     await page.goto(fixturePage);
     await run(page, 'mount', { structuredOutline: true, creator: true, todoTexts: texts });
     await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-    await page
-      .locator('.tmt-side-rail')
-      .getByRole('button', { name: 'Tidy to-dos', exact: true })
-      .click();
+    await (await toolAction(page, /^To-dos\b/)).click();
     const tab = page.getByRole('tabpanel', { name: 'To-dos', exact: true });
     for (const text of texts) {
       const item = tab.getByRole('listitem').filter({ hasText: text });
@@ -4483,10 +4483,7 @@ test('the To-dos tab of a page without to-dos shows its empty state and still se
   await page.goto(fixturePage);
   await run(page, 'mount', { structured: true, creator: true });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-  await page
-    .locator('.tmt-side-rail')
-    .getByRole('button', { name: 'Tidy to-dos', exact: true })
-    .click();
+  await (await toolAction(page, /^To-dos\b/)).click();
   const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
   const empty = panel.getByTestId('tidy-empty');
   await expect(empty).toBeVisible();
@@ -4540,10 +4537,7 @@ for (const width of [1440, 390])
       await page.clock.runFor(60_000);
       await expect(mark).toHaveAttribute('title', 'Board agent is idle');
       await pill.screenshot({ path: shot('pill-idle'), animations: 'disabled' });
-      const tidy = page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: 'Tidy to-dos', exact: true });
-      await tidy.click();
+      await (await toolAction(page, /^To-dos\b/)).click();
       const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
       await expect(panel.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
       await page.screenshot({ path: shot('panel-idle'), animations: 'disabled' });
@@ -4570,8 +4564,9 @@ for (const width of [1440, 390])
       }
       await run(page, 'mount', { structured: true, creator: true });
       await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-      // The same tab remembers its open panel across mounts. Clicking again closes it.
-      await expect(tidy).toHaveAttribute('aria-expanded', 'true');
+      // A new page opens with To-dos closed. Only Chat carries over.
+      await expect(panel).toBeHidden();
+      await (await toolAction(page, /^To-dos\b/)).click();
       await expect(panel.getByTestId('tidy-empty')).toBeVisible();
       await page.screenshot({ path: shot('panel-empty'), animations: 'disabled' });
     });

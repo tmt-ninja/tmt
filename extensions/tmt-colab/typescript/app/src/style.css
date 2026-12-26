@@ -1043,6 +1043,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     width: 42px;
     height: 42px;
   }
+  .tmt-ui-shell .tmt-ui-shell-bar:has(.page-more-sticky) {
+    background: var(--tmt-ui-surface-paper);
+  }
   .page-title-row > .page-header-actions {
     gap: 0;
     align-self: flex-start;
@@ -3482,9 +3485,9 @@ p.question-history,
 }
 
 @media (max-width: 760px) {
-  /* An unsent comment adds a measured row to the shell bar. Leave its Open
-     action and the discussion tabs reachable at the same time. */
-  .tmt-ui-shell:has(.page-unsent) .tmt-side-panel[data-above-rail] {
+  /* Leave More and any unsent comment above the sheet reachable. */
+  .tmt-ui-shell:has(.page-unsent, .page-more-sticky)
+    .tmt-side-panel[data-above-rail]:not(:has(.tmt-ui-tab-panel:not([hidden]) .page-chat-heading)) {
     max-height: min(
       85dvh,
       100dvh - var(--tmt-side-panel-phone-bottom, 0px) - var(--tmt-ui-shell-bar-height)

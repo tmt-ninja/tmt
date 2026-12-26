@@ -1615,6 +1615,7 @@ function OpenPage({
   // A phone viewer's sub-pages, opened from the page menu (#6652).
   const [viewerSheet, setViewerSheet] = useState(false);
   const compactBar = useMedia('(max-width: 900px)');
+  const phoneSheet = useMedia('(max-width: 760px)');
   const wideOutline = useMedia('(min-width: 1280px)');
   // A wide screen's menu floats over the page (#6833, #7026): the bar leads with the way back and
   // the outline becomes a strip, only for the route's own page, not one hosted in a panel or Design.
@@ -4156,9 +4157,11 @@ function OpenPage({
           }
           actions={
             <>
-              {pageHead && scrolled && !headingInView && (
-                <div className="page-header-actions page-more-sticky" ref={setMenuSlot} />
-              )}
+              {pageHead &&
+                ((scrolled && !headingInView) ||
+                  (phoneSheet && sidePanelOpen && !inlineTarget && panel !== 'chat')) && (
+                  <div className="page-header-actions page-more-sticky" ref={setMenuSlot} />
+                )}
               {view.template && transport.management && !archived && (
                 <span className="page-use-template">
                   <BrowserAction
