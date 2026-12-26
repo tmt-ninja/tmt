@@ -78,6 +78,66 @@ running one, or waits for its end. The member's terminal shows the conversation 
 input: its supervisor refuses every paste and key, also from an older client. A runner that does not
 answer means that nothing was sent.
 
+## Member settings
+
+`tmt settings NAME [--model MODEL] [--effort EFFORT] [--fast on|off] [--json]` uses
+`member.settings`, the same operation a client calls through `tmt api`. Omit
+`set` to read. A write supplies only the keys to change. JSON `null` restores inheritance.
+The reply always has the same five fields. For example, a request and its result:
+
+```json
+{
+  "version": 1,
+  "operation": "member.settings",
+  "input": {
+    "identityId": "11111111-1111-4111-8111-111111111111",
+    "set": { "effort": "medium", "fast": true }
+  }
+}
+```
+
+```json
+{
+  "identityId": "11111111-1111-4111-8111-111111111111",
+  "driver": "codex",
+  "applies": "nextTurn",
+  "model": { "value": "gpt-6-luna", "source": "inherited", "supported": true },
+  "effort": { "value": "medium", "source": "own", "supported": true },
+  "fast": { "value": true, "source": "own", "supported": true },
+  "permission": {
+    "value": null,
+    "source": "inherited",
+    "supported": false,
+    "reason": "Live permission changes are unavailable."
+  },
+  "mcp": {
+    "value": null,
+    "source": "inherited",
+    "supported": false,
+    "reason": "Switching servers for one member is unavailable."
+  }
+}
+```
+
+Model and effort are tool identifiers, fast is a boolean, permission is the tool's named mode
+and MCP maps server names to booleans. A null result value means unknown. Unsupported settings
+always give a reason. Reject an invalid or unsupported patch as a whole. A person alone may
+relax permissions or enable an MCP server, including by clearing an override. Use the same
+check as for answers. Permission and MCP changes are not yet available.
+
+The tool supplies `choices` (an array of names) for model, effort and permission when known.
+Efforts belong to the chosen model. A model incompatible with the current effort or fast mode
+requires a compatible change in the same patch. A refusal names the choices. A field carries
+`running` only when the running turn uses a different value. Last write wins per key. One
+`settings` event on `member.stream` tells every reader to read again after a successful change.
+Closing a reader never stops a member. `restart --model` and `--effort` update this same record.
+
+Keep overrides in the member's existing [start options](identity-status-v1.md#start-options)
+for its driver. An absent override inherits. Never write provider defaults or store credentials.
+Restart, workspace restore and return to a terminal read this same record. A running turn,
+its questions and messages steering it keep their settings. The next turn uses the latest
+committed values. A terminal that cannot change live reports that limit.
+
 ## Reading along
 
 `member.stream` `{identityId, after?, waitMs?}` answers `{identityId, run, conversation, working,

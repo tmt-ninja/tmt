@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -188,6 +189,9 @@ func (app application) runHeadless(ctx context.Context, root home.Root, inv invo
 	}
 	left, err := headless.Serve(ctx, headless.Member{Root: root, Pane: pane, Agent: agent, Conversation: conversation,
 		Observer: observer, Screen: stdout, BelowAgent: observer.BelowAgent,
+		Settings: func(ctx context.Context, input headless.SettingsRequest) (*headless.SettingsDocument, error) {
+			return changeMemberSettings(ctx, root, pane, agent, input)
+		},
 		ObserveTurn: observe,
 		TurnEnded: func() {
 			bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -290,6 +294,51 @@ func warnCommandsLeft(stderr io.Writer, left []headless.Command) {
 
 const questionMark = "member.headless-question"
 
+// changeMemberSettings checks the same runner before reading and committing.
+// No provider call may hold a store transaction.
+func changeMemberSettings(ctx context.Context, root home.Root, pane string, agent *headless.Codex, input headless.SettingsRequest) (*headless.SettingsDocument, error) {
+	self := ownNoticeProcess(ctx)
+	if self == nil {
+		return nil, errors.New("could not identify the runner")
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		return nil, errors.New("could not open member settings")
+	}
+	defer store.Close()
+	id := input.IdentityID
+	var before core.StartOptionsRecord
+	read := func(tx ports.StoreTx) (core.StartOptionsRecord, error) {
+		b, err := tx.Bindings().FindByIdentity(id)
+		if err != nil || b == nil || b.Server.Host != core.BuiltinHost || b.PaneID != pane || b.Session.Runtime == nil || *b.Session.Runtime != *self {
+			return core.StartOptionsRecord{}, errors.New("the member changed")
+		}
+		return tx.Bindings().ReadStartOptions(id, core.DriverCodex)
+	}
+	load := func() (core.TurnOptions, error) {
+		err := store.Read(ctx, func(tx ports.StoreTx) error { var e error; before, e = read(tx); return e })
+		if err != nil || before.Options == nil {
+			return core.TurnOptions{}, errors.New("the member's start options are unknown")
+		}
+		return before.Options.Next, nil
+	}
+	save := func(next core.TurnOptions) error {
+		err := store.Write(ctx, func(tx ports.StoreTx) error {
+			now, err := read(tx)
+			if err != nil || !reflect.DeepEqual(now, before) {
+				return errors.New("the member changed")
+			}
+			now.Options.Next = next
+			return saveTurnOptions(tx, id, now)
+		})
+		if err != nil {
+			return errors.New("could not save settings for the same member")
+		}
+		return nil
+	}
+	return agent.ChangeSettings(ctx, input, load, save)
+}
+
 // Only the current runner can change the marker for its member.
 func recordWaitingQuestion(ctx context.Context, root home.Root, pane string, waiting bool) error {
 	self := ownNoticeProcess(ctx)
@@ -360,4 +409,14 @@ func afterRunner(ctx context.Context, root home.Root, pane string, status int, s
 		warnCommandsLeft(stderr, left)
 	}
 	return headless.TakeFailure(root, pane)
+}
+
+func saveTurnOptions(tx ports.StoreTx, id core.IdentityID, now core.StartOptionsRecord) error {
+	if err := tx.Bindings().RecordStartOptions(id, core.DriverCodex, *now.Options); err != nil {
+		return err
+	}
+	if now.Agreed != "" {
+		return tx.Bindings().AgreeStartOptions(id, core.DriverCodex, now.Agreed)
+	}
+	return nil
 }

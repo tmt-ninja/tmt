@@ -14,10 +14,12 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 const (
+	memberSettings  = "member.settings"
 	memberStream    = "member.stream"
 	memberInterrupt = "member.interrupt"
 	memberHeadless  = "member.headlessCheck"
@@ -49,6 +51,33 @@ func (s *requestSession) respondMemberStream(ctx context.Context, request Reques
 		return nil, memberSilent()
 	}
 	return memberStreamDocument{IdentityID: input.ID, Stream: *stream}, nil
+}
+
+func (s *requestSession) respondMemberSettings(ctx context.Context, raw jsontext.Value) (any, *Fault) {
+	var input headless.SettingsRequest
+	if !decodeObject(raw, &input) || !validOpsReferenceID(string(input.IdentityID)) {
+		return nil, invalid()
+	}
+	if fault := s.open(ctx); fault != nil {
+		return nil, fault
+	}
+	return MemberSettings(ctx, s.root, s.store, input)
+}
+
+// MemberSettings is shared by the command and API.
+func MemberSettings(ctx context.Context, root home.Root, store ports.Store, input headless.SettingsRequest) (*headless.SettingsDocument, *Fault) {
+	pane, fault := memberPane(ctx, store, input.IdentityID)
+	if fault != nil {
+		return nil, fault
+	}
+	doc, err := headless.Settings(ctx, root, pane, input)
+	if refused, ok := errors.AsType[*headless.Refusal](err); ok {
+		return nil, &Fault{Code: "MEMBER_SETTINGS_REFUSED", Message: refused.Reason}
+	}
+	if err != nil || doc == nil {
+		return nil, memberSilent()
+	}
+	return doc, nil
 }
 
 // HeadlessRefusal is what stands between a member and a headless restart.
@@ -115,9 +144,12 @@ func (s *requestSession) headlessPane(ctx context.Context, id core.IdentityID) (
 	if fault := s.open(ctx); fault != nil {
 		return "", fault
 	}
+	return memberPane(ctx, s.store, id)
+}
+func memberPane(ctx context.Context, store ports.Store, id core.IdentityID) (string, *Fault) {
 	var identity *core.Identity
 	var pane string
-	if err := s.store.Read(ctx, func(tx ports.StoreTx) error {
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if identity, err = tx.Identities().FindByID(id); err != nil || identity == nil {
 			return err

@@ -60,6 +60,7 @@ const (
 )
 
 type request struct {
+	Settings *SettingsRequest `json:"settings,omitempty"`
 	Do       string           `json:"do"` // send, interrupt, answer, stream, questions, rest
 	Message  *Message         `json:"message,omitempty"`
 	Question string           `json:"question,omitempty"`
@@ -80,10 +81,11 @@ const (
 )
 
 type response struct {
-	Refused string  `json:"refused,omitempty"`
-	Reason  string  `json:"reason,omitempty"`
-	Outcome Outcome `json:"outcome,omitempty"`
-	Stream  *Stream `json:"stream,omitempty"`
+	Settings *SettingsDocument `json:"settings,omitempty"`
+	Refused  string            `json:"refused,omitempty"`
+	Reason   string            `json:"reason,omitempty"`
+	Outcome  Outcome           `json:"outcome,omitempty"`
+	Stream   *Stream           `json:"stream,omitempty"`
 }
 
 // Stream is what happened after a cursor, and how things stand now.
@@ -109,6 +111,7 @@ type Question struct {
 
 // Member is the agent that a runner keeps, and for whom.
 type Member struct {
+	Settings     func(context.Context, SettingsRequest) (*SettingsDocument, error)
 	Root         home.Root
 	Pane         string
 	Agent        Agent // open already
@@ -481,6 +484,11 @@ func (r *runner) do(ctx context.Context, asked request, peer int) response {
 		if err != nil {
 			answer.Reason = err.Error()
 		}
+		return answer
+	case asked.Do == "settings" && asked.Settings != nil && r.Settings != nil:
+		doc, err := r.Settings(ctx, *asked.Settings)
+		answer := refusal(err)
+		answer.Settings = doc
 		return answer
 	case asked.Do == "interrupt":
 		return refusal(r.Agent.Interrupt(ctx))

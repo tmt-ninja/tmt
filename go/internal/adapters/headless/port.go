@@ -77,6 +77,7 @@ const (
 	EventQuestionOpened EventKind = "questionOpened"
 	EventQuestionGone   EventKind = "questionGone"
 	EventNotice         EventKind = "notice"
+	EventSettings       EventKind = "settings"
 )
 
 // Event is one thing that happened. Cursor rises by one with each.

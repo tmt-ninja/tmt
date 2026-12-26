@@ -110,6 +110,20 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		t.Fatalf("%+v", check)
 	}
 
+	// An API reader and a command change separate fields in one record.
+	if result := w.api("member.settings", map[string]any{"identityId": w.member("worker").ID, "set": map[string]any{"model": "small", "effort": "medium"}}); result.Error.Code != "" {
+		t.Fatalf("%+v", result)
+	}
+	checkSettings := func(args ...string) {
+		t.Helper()
+		var doc headless.SettingsDocument
+		raw := w.run(0, append([]string{"settings", "worker", "--json"}, args...)...)
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil || doc.Model.Value != "small" || doc.Model.Source != "own" || doc.Effort.Value != "medium" || doc.Fast.Value != true || doc.Fast.Source != "own" {
+			t.Fatalf("settings: %v %s", err, raw)
+		}
+	}
+	checkSettings("--fast", "on")
+
 	// A message starts a turn, and nothing reaches the terminal.
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask")
 	stream := func() *headless.Stream {
@@ -154,6 +168,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	w.until("the member to be idle", func() bool { return w.member("worker").Session.Activity.State == "idle" })
 
 	lives("headless")
+	checkSettings()
 
 	// A runner that says nothing may be in a turn, so it is not stopped.
 	socket := headless.SocketPath(w.root, w.member("worker").Pane)

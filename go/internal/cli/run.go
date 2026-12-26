@@ -471,6 +471,15 @@ func applyRememberedOptions(inv *invocation, options *startOptionsPlan, typed bo
 		return nil
 	}
 	dir, _ := os.Getwd()
+	if inv.options == nil {
+		inv.options = map[string]string{}
+	}
+	if options.next.Model != nil && !inv.has("model") {
+		inv.options["model"] = *options.next.Model
+	}
+	if options.next.Effort != nil && !inv.has("effort") {
+		inv.options["effort"] = *options.next.Effort
+	}
 	words, ok := options.give(dir, nil)
 	if !ok {
 		return startOptionsUnavailable()

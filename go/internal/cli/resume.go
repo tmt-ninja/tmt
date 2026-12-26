@@ -967,6 +967,14 @@ func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapsh
 		return runPlan{}, resumeConflict()
 	}
 	model, effort := resumeSettings(inv, snapshot, driver.Name())
+	if session.Driver == core.DriverCodex {
+		if options.next.Model != nil && !inv.has("model") {
+			model = *options.next.Model
+		}
+		if options.next.Effort != nil && !inv.has("effort") {
+			effort = *options.next.Effort
+		}
+	}
 	launch := ports.AgentLaunch{
 		Identity: snapshot.Identity.ID, Name: snapshot.Identity.Name, Dir: dir, HomeDir: root.Dir,
 		Resume: session.ProviderSession, Model: model, Effort: effort,
@@ -1077,10 +1085,4 @@ func resumeEnvironment(base []string, saved map[string]string) []string {
 	return invoke.OverlayEnv(base, additions)
 }
 
-func validResumeSetting(value string) bool {
-	return value != "" && len(value) <= 128 && value[0] != '-' &&
-		!strings.ContainsFunc(value, func(c rune) bool {
-			return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-				strings.ContainsRune("-._:/[]@", c))
-		})
-}
+func validResumeSetting(value string) bool { return core.ValidTurnSetting(value) }

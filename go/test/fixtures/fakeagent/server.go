@@ -83,6 +83,10 @@ func (a *agent) serve(args []string) error {
 			}
 			config := map[string]any{"projects": projects, "sandbox_mode": "read-only", "approval_policy": "on-request"}
 			reply(map[string]any{"config": config, "layers": []any{map[string]any{"name": map[string]string{"type": "user"}, "config": config}}})
+		case "model/list":
+			reply(map[string]any{"data": []any{map[string]any{"model": "small", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "medium"}, map[string]string{"reasoningEffort": "low"}}, "serviceTiers": []any{map[string]string{"id": "priority"}}}}})
+		case "thread/settings/update":
+			reply(map[string]any{})
 		case "thread/start", "thread/resume":
 			if a.is("refuse") {
 				say(map[string]any{"id": message.ID, "error": map[string]any{"code": -32600, "message": "the test refuses it"}})
