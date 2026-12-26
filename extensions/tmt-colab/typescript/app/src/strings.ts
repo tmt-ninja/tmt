@@ -1240,6 +1240,8 @@ export const text = {
     menu: 'Topic actions',
     /** Before the name of the page that a topic opened on its own is in. */
     placeIn: 'Topic in',
+    /** The first entry of a topic's menu. */
+    open: 'Open on its own',
     untitled: 'Untitled topic',
     /** An address that names more than one thing. */
     choose: (pages: boolean) => (pages ? 'Choose a topic or a page' : 'Choose a topic'),

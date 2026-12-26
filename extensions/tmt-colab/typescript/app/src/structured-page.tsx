@@ -393,6 +393,8 @@ export interface StructuredPageProps {
   hasEarlier?: boolean;
   topicCodes?: ReadonlyMap<string, string>;
   onCopyTopicReference?(id: string): void;
+  /** The menu of a topic opens it on its own (#9479). */
+  canOpenTopic?: boolean;
   anchorBlock?: string;
   /** Files dropped or pasted on the page, after the block they landed on (#6202). */
   onAttach?(files: File[], after?: string): void;
@@ -431,6 +433,7 @@ const BLOCK_HANDLERS = [
   'onCloseBlockMenu',
   'onCloseMenu',
   'onColumnAction',
+  'canOpenTopic',
   'onCopyTopicReference',
   'onDiscardDraft',
   'onDownloadFile',
@@ -1545,6 +1548,7 @@ const PageBlock = memo(function PageBlock({
           hasEarlier={rest.hasEarlier}
           guest={rest.guest ? guestMay(tree, block.id) : undefined}
           canTopic={mayBeTopic(tree, block.id, rest.inTopic)}
+          canOpen={rest.canOpenTopic}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1986,6 +1990,7 @@ function ActionsPopover({
   hasEarlier,
   guest,
   canTopic,
+  canOpen,
   onAction,
   onHoverAction,
   onClose,
@@ -2001,6 +2006,7 @@ function ActionsPopover({
   hasEarlier?: boolean;
   guest?: GuestMay;
   canTopic: boolean;
+  canOpen?: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -2101,7 +2107,7 @@ function ActionsPopover({
             );
           })}
         {!list &&
-          blockMenuActions(block, undefined, canComment, canCopy, hasEarlier, guest)
+          blockMenuActions(block, undefined, canComment, canCopy, hasEarlier, guest, true, canOpen)
             .filter(
               (id) =>
                 !id.startsWith('progress-') && (block.type === 'topic' || !id.startsWith('topic-')),
@@ -2112,6 +2118,7 @@ function ActionsPopover({
               const label =
                 id === 'comment' ||
                 id === 'copy-link' ||
+                id === 'open-topic' ||
                 id === 'edit-question' ||
                 id === 'turn-into' ||
                 id === 'earlier-text' ||
@@ -2122,6 +2129,7 @@ function ActionsPopover({
                         block.type === 'topic'
                           ? strings.blockActions.copyTopicLink
                           : strings.blockActions.copyLink,
+                      'open-topic': strings.topic.open,
                       'edit-question': strings.blockActions.editQuestion,
                       'turn-into': strings.blockActions.turnInto,
                       'earlier-text': strings.blockActions.earlierText,

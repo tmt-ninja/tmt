@@ -54,7 +54,8 @@ export function pageOps(ops: readonly BlockOp[], id: string): BlockOp[] {
   );
 }
 
-const codeOf = (blocks: Readonly<Record<string, BlockEntry>>, id: string) =>
+/** A topic's code on its page. */
+export const topicCode = (blocks: Readonly<Record<string, BlockEntry>>, id: string) =>
   topicCodes(
     Object.entries(blocks).map(([at, { type, props, deleted }]) => ({
       id: at,
@@ -89,7 +90,7 @@ export function aloneView(view: PageView, id: string): PageView | undefined {
   const shown = new Set(threads?.map(({ threadId }) => threadId));
   return {
     ...view,
-    topic: { id, code: codeOf(view.blocks!, id), page: view.title },
+    topic: { id, code: topicCode(view.blocks!, id), page: view.title },
     title: topic.text?.s ?? '',
     owner: (topic.props.owner as PageView['owner']) ?? view.owner,
     icon: undefined,

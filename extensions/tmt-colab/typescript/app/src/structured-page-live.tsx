@@ -103,6 +103,7 @@ export function LiveStructuredPage({
   blockPageHref,
   onCopyBlockLink,
   onCopyTopicReference,
+  onOpenTopic,
   onAnnotateBlock,
   onOpenAnnotation,
   onDrawn,
@@ -147,6 +148,7 @@ export function LiveStructuredPage({
   blockPageHref?(page: string, block: string): string;
   onCopyBlockLink?(id: string): void;
   onCopyTopicReference?(id: string): void;
+  onOpenTopic?(id: string): void;
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
   onOpenAnnotation?(id: string): void;
   /** The page as this tab draws it, its own changes on their way included (#6687): what the page
@@ -349,6 +351,7 @@ export function LiveStructuredPage({
     !!earlier,
     guest,
     binding?.inTopic,
+    onOpenTopic,
   );
   const {
     tree,
@@ -589,6 +592,7 @@ export function LiveStructuredPage({
       onLockedChange={onLockedChange}
       topicCodes={codes}
       onCopyTopicReference={onCopyTopicReference}
+      canOpenTopic={!!onOpenTopic}
       onAnnotateBlock={onAnnotateBlock}
       onOpenAnnotation={onOpenAnnotation}
       editing={editing}
