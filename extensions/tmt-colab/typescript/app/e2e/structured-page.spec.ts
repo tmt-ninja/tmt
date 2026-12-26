@@ -6771,6 +6771,8 @@ for (const content of ['spec', 'layout', 'charts', 'diagrams'])
   }) => {
     const host = await mountFixture(page, content);
     await expect(host.locator('[data-block-id]').first()).toBeVisible();
+    // A diagram has its controls only once it is drawn or refused.
+    if (content === 'diagrams') await allDrawn(page);
     const selecting = await host.evaluate(async (root) => {
       const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
       const controls = [
