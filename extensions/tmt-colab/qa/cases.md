@@ -1712,3 +1712,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** the tests of #9432 and "a page whose height follows the window" in
   `e2e/card-in-its-space.spec.ts`.
 - **Origin:** #9432
+
+### QA-409 Add files in the Files panel and take them off again
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks that is longer than the window and its Files panel. Choose a picture and a text
+     file, and press Add to page. Read what the panel says and close it.
+  2. Click in a text and press Command+Z (Ctrl+Z on Windows and Linux), then redo. Load the page again.
+  3. In the panel, remove the text file. Read the question, cancel, then confirm.
+  4. Show the picture in a mockup too, and try to remove it in the panel.
+  5. Do steps 1 and 3 on an HTML page.
+- **Expected:** In step 1 a picture and a file card stand at the end of the page, in view, and the panel
+  says so. One undo takes both files and blocks away, and one redo brings them back; they stay after
+  the reload. In step 3 the question says that the card goes too, and nothing is left that cannot open. In
+  step 4 the panel says to take the picture out of the mockup first. On an HTML page only the list changes.
+- **Reproduce:** On a version without the fix, step 1 ends with "Files were not added. The page could not be
+  saved; add them again."
+- **Automated by:** "the Files panel adds files to a page of blocks" and the tests of page files in
+  `acceptance/attachments.spec.ts`.
+- **Origin:** #9447

@@ -4233,6 +4233,12 @@ vectors [`block-attachments-v1.json`](vectors/block-attachments-v1.json) (`kept`
 referenced-live, referenced-deleted, purged and unreferenced cases and, with a `source`, the
 converted page that keeps every descriptor.
 
+**Files panel (#9447).** On a page of blocks, Add to page inserts one image block or file card for each file
+after the last block, in the batch that lists them, as a dropped file does: a file that no
+block shows would be swept. The step's undo deletes the blocks and removes the files from the list, except
+one that another live block shows, and redo restores both. Remove takes the file with the image blocks that show nothing else,
+after a confirmation that says so. A file that a gallery, a mockup or its screens show among other things is not removed.
+
 `tmt colab attachment attach PAGE FILE` adds a file to a page of blocks through this batch (it
 publishes the creation proof, then the list change); `tmt colab block detach PAGE ATTACHMENT`
 removes one. The vectors [`block-attachments-v1.json`](vectors/block-attachments-v1.json) run
