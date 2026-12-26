@@ -27,6 +27,15 @@ export function workNumber(value: string): string | undefined {
 export function pageSelector(value: string): string | undefined {
   return validPagePrefix(value) ? value : workNumber(value);
 }
+/** What an address names a topic by (#9479): its code, or more of its ID, in its canonical upper case,
+ * such as `T-8F4A`; undefined when the value is not one. A work number of a project `T` can read the
+ * same, so whoever opens an address asks for a page too. */
+export function topicSelector(value: string): string | undefined {
+  const upper = value.toUpperCase();
+  return /^T-[0-9A-F]{4,32}$/.test(upper) ? upper : undefined;
+}
+/** The code that names one topic for certain: with all of its ID. */
+export const longTopicCode = (id: string) => `T-${id.replaceAll('-', '').toUpperCase()}`;
 /** What a listed page is called in an address. */
 export interface ListedPage {
   readonly pageId: string;
@@ -67,7 +76,7 @@ export function listedPage(pages: readonly ListedPage[], selector: string): stri
 /** The short location of a page: `/p/<selector>` on its own origin, `/colab/p/<selector>` as a route
  * of the one TMT web app, where a click stays in the open document. */
 export function shortLocation(selector: string, shell: boolean): string {
-  requireValue(pageSelector(selector) === selector);
+  requireValue([pageSelector, topicSelector].some((names) => names(selector) === selector));
   return `${shell ? '/colab' : ''}/p/${selector}`;
 }
 /** The selector a short location names, as written: `/p/<selector>` anywhere, `/colab/p/<selector>`
@@ -85,7 +94,9 @@ export function carriesThreadFragment(pathname: string, shell: boolean): boolean
   return shell
     ? /^\/colab\/(?:pages|short)\/[0-9a-f-]+$/.test(pathname) ||
         (pathname.startsWith('/colab/p/') &&
-          workNumber(shortLocationPrefix(pathname, true) ?? '') !== undefined)
+          [workNumber, topicSelector].some((names) =>
+            names(shortLocationPrefix(pathname, true) ?? ''),
+          ))
     : shortLocationPrefix(pathname, false) !== undefined;
 }
 export function shortPageUrl(origin: string, page: string, prefix: string): string {
