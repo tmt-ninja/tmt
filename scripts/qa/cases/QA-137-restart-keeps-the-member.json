@@ -5,7 +5,8 @@
   "severity": "high",
   "origin": [
     8858,
-    9054
+    9054,
+    9510
   ],
   "start": [
     "Poet, a saved member in its own project folder, with a squad and a task, notes, a checklist item and a question of Ada that waits. For the options variants it was started with an option of the person.",
@@ -15,20 +16,24 @@
     "Run `tmt restart Poet`.",
     "Restart it with another model and effort.",
     "Restart it with the other tool (`--driver codex`), and back.",
-    "On the board, open Edit agent (`e`) and choose Restart."
+    "On the board, open Edit agent (`e`) and choose Restart.",
+    "Start Poet with an older release, upgrade TMT to one that changes the store, and restart Poet, with the same tool and with the other one."
   ],
   "expect": [
     "The identity, place, folder, squad, task, notes, checklist and open question are the same after each step.",
     "The conversation goes on, also when the first tool comes back. The new model and effort are used.",
-    "The options that the person gave at the start stay, or TMT names them and says that they do not."
+    "The options that the person gave at the start stay, or TMT names them and says that they do not.",
+    "After an upgrade too, Poet comes back in its own terminal. No other terminal opens, and none is left at an empty shell."
   ],
   "symptom": [
-    "A member comes back without the options of the person, and nothing says so."
+    "A member comes back without the options of the person, and nothing says so.",
+    "After an upgrade a restarted member is in a new window with the name of a shell; its old terminal says \"this exit was not recorded\"."
   ],
-  "control": "Before the restart the member runs with the option.",
+  "control": "Before the restart the member runs with the option. For the older variants: with --old of a release with the same store the test says so and does not count.",
   "proof": {
     "fails_on": [
-      "5.0.0-alpha.936 (fa24af41e2) with Ops alpha.461 for options-claude, options-codex, options-board"
+      "5.0.0-alpha.936 (fa24af41e2) with Ops alpha.461 for options-claude, options-codex, options-board",
+      "5.0.0-alpha.977 (b495a6e13b), Poet started with 5.0.0-alpha.973, for older-tmux, older-tmux-codex, older-built-in and older-built-in-codex"
     ],
     "passes_on": [
       "the same for keeps-tmux and keeps-built-in"
@@ -75,6 +80,26 @@
       "name": "options-board",
       "runs": 3,
       "what": "the same through Edit agent on the board"
+    },
+    {
+      "name": "older-tmux",
+      "runs": 3,
+      "what": "started before an upgrade that changed the store, in tmux; needs --old"
+    },
+    {
+      "name": "older-tmux-codex",
+      "runs": 3,
+      "what": "the same, and restarted as Codex"
+    },
+    {
+      "name": "older-built-in",
+      "runs": 3,
+      "what": "started before such an upgrade, in the built-in terminal; needs --old"
+    },
+    {
+      "name": "older-built-in-codex",
+      "runs": 3,
+      "what": "the same, and restarted as Codex"
     }
   ],
   "automated_by": "Go tests cover the steps of a restart, not what the person gave at the start. Not covered here: a change of the squad in the form, and a real Claude or Codex"

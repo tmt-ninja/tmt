@@ -1,7 +1,7 @@
 """QA-137: a member that is restarted or edited keeps what it had, or TMT says what is gone."""
-import json, os, re, subprocess, sys, uuid
+import json, os, re, subprocess, sys, time, uuid
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from world import Board, Failed, main, until
+from world import Board, Failed, NotTested, main, until
 
 OPTIONS = {'claude': ['--permission-mode', 'acceptEdits'], 'codex': ['--ask-for-approval', 'untrusted']}
 QUESTION = 'Which tree is the oldest?'
@@ -102,6 +102,32 @@ def options(tool):
     return case
 
 
+def older(host, *change):
+    """Poet runs since before an upgrade that changed the store. The program that started Poet is still the old one."""
+    def case(w):
+        if not w.old:
+            raise NotTested('needs --old: a folder with an older release')
+        store = lambda: w.query('SELECT max(version) FROM _migrations')[0][0]
+        w.install(w.old)  # Nothing of the new version may touch the store before the upgrade.
+        poet = Member(w, host, 'claude')
+        before, places = store(), panes(w)
+        w.install(w.binaries)
+        w.must('ls')
+        if store() == before:
+            raise NotTested(f'the store did not change with the upgrade: {before}')
+        now = poet.restarted(*change)
+        time.sleep(2)  # What the old program says after the end of the agent comes now.
+        w.check(panes(w) == places, 'no terminal came or went', f'before {places}\nnow {panes(w)}')
+        w.check(f"pid={now['pid']} " in w.screen(poet.pane), 'the terminal of Poet shows the agent that runs now', w.screen(poet.pane)[-900:])
+        w.check('was not recorded' not in w.screen(poet.pane), 'the terminal of Poet has no message that its end was not recorded', w.screen(poet.pane)[-900:])
+        poet.keeps('a restart after an upgrade')
+    return case
+
+
+def panes(w):
+    return sorted(w.tmux('list-panes', '-a', '-F', '#{pane_id} #{window_id}').split('\n'))
+
+
 def board(w):
     """Edit agent on the board, and its Restart button."""
     poet = Member(w, 'tmux', 'claude', OPTIONS['claude'])
@@ -123,4 +149,5 @@ def board(w):
 
 
 if __name__ == '__main__':
-    main({'keeps-tmux': keeps('tmux'), 'keeps-built-in': keeps('pty'), 'options-claude': options('claude'), 'options-codex': options('codex'), 'options-board': board}, __doc__)
+    main({'keeps-tmux': keeps('tmux'), 'keeps-built-in': keeps('pty'), 'options-claude': options('claude'), 'options-codex': options('codex'), 'options-board': board,
+          'older-tmux': older('tmux'), 'older-tmux-codex': older('tmux', '--driver', 'codex'), 'older-built-in': older('pty'), 'older-built-in-codex': older('pty', '--driver', 'codex')}, __doc__)
