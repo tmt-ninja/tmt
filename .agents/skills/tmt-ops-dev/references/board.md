@@ -391,7 +391,7 @@ operation review. Public Config and `ls --tab` projections remain independent of
 interactive navigation; tab/pick/reorder and factory-view bindings report
 migration notices instead of providing a legacy UI.
 
-`board::work_references` owns one bounded Colab owner-list read for Talk
+`board::work_references` owns one bounded `tmt page ls --work` read for Talk
 numbered references and the Agents ticket chips. The read retains the existing
 worker, deduplication and cancellation. The shared opener validates the chosen
 page or block on the action lane. Retired Work settings remain in user TOML,
@@ -693,7 +693,7 @@ the frozen parity approval/regeneration gate. Relevant tests live in `view/tests
 the member is paused, whether its agent ended (`exit N`/`signal N`) and whether a shell runs in
 its place; a `TERMINAL_STREAM_UNAVAILABLE` refusal means no frame, any other failure is retried.
 `discovery::act` runs the frame's Core actions: `terminal.resume`, `terminal.relaunch` (`resume`,
-`new` or `shell`) and the Colab link. `stream` runs one thread per open frame that owns the Unix
+`new` or `shell`) and the Pages link. `stream` runs one thread per open frame that owns the Unix
 socket: `Hello`, `Welcome`, one `Snapshot`, then live output applied on top of the snapshot
 (frames before `SnapshotStart` are superseded, a second `SnapshotStart` discards an unfinished
 one). The board queues commands and signals the worker through a nonblocking local wake socket.
@@ -742,7 +742,7 @@ The header shows the member's name and state (`◌ connecting…` before the fir
 `◌ reconnecting…` while a lost stream retries, `● connected`, `■ paused` with Resume,
 `○ ended` with Resume/New after the program ended, `◌ starting…`, `○ shell`, or the member's
 waiting operation), its Digest backlog, the
-`▾ Members`, `▾ Session` and `▾ Checklist N` menus, Colab, and the back key on the right. The
+`▾ Members`, `▾ Session` and `▾ Checklist N` menus, Pages, and the back key on the right. The
 header and its menus answer the mouse; an open menu also takes ↑↓, ⏎, Esc and its rows' letters.
 Members lists the other roster members with the Agents tree's STATE dot (`state_cell::glyph`
 with `columns::activity_style`, ✕ in the Blocked role), then Back to board and `n` Next member

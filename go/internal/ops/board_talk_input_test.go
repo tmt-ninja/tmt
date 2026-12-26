@@ -374,9 +374,9 @@ func TestAChosenMentionIsAnExpandedFoldNamingTheIdentityAndEscDismissesIt(t *tes
 	}
 }
 
-// colabPickerCase is conversation_checklist overlay reference_case for the
-// Colab pickers: two checklist to-dos, the work index, Enter, then # or ##.
-func colabPickerCase(t *testing.T, scene string, look Look) *boardApp {
+// pagePickerCase is conversation_checklist overlay reference_case for the
+// Pages pickers: two checklist to-dos, the work index, Enter, then # or ##.
+func pagePickerCase(t *testing.T, scene string, look Look) *boardApp {
 	app := sceneBoard(t, look)
 	app.view.home.workspace.SquadLooks = nil
 	app.tab = TabAgents
@@ -396,7 +396,7 @@ func colabPickerCase(t *testing.T, scene string, look Look) *boardApp {
 func skillReportFixture(syntax string) *skillReport {
 	document, _ := Decode([]byte(`{"syntax":` + syntax + `,"skills":[
 		{"name":"tmt-checklist","description":"Add an item to the conversation Checklist, or mark it done","source":{"group":"tmt"}},
-		{"name":"tmt-colab","description":"Create and update Colab pages, answer page comments","source":{"group":"tmt"}},
+		{"name":"tmt-page","description":"Create and update pages, answer page comments","source":{"group":"tmt"}},
 		{"name":"code-review","description":"Review the current change for correctness bugs","source":{"group":"user"}},
 		{"name":"tmt-dev","description":"The development workflow to read before changing this repository","source":{"group":"project"}}],
 		"truncated":false,"rootsStamp":"` + strings.Repeat("a", 64) + `","observedAtMs":1}`))
@@ -429,7 +429,7 @@ func skillsCase(t *testing.T, scene string, look Look) *boardApp {
 	default:
 		app.skills.hold(sceneMember, skillReportFixture(`{"kind":"prefix","sigil":"/"}`), time.Now())
 	}
-	text := map[string]string{"skills-filtered": "/colab", "skills-project": "/dev", "skills-dismissed": "/tmt-colab", "skills-mid-message": "Please /colab"}[scene]
+	text := map[string]string{"skills-filtered": "/page", "skills-project": "/dev", "skills-dismissed": "/tmt-page", "skills-mid-message": "Please /page"}[scene]
 	if text == "" {
 		text = "/"
 	}
@@ -459,9 +459,9 @@ func TestSlashOpensSkillsOnlyWhileTheTokenIsSkillShapedAndTabInsertsAFold(t *tes
 	}
 	app := skillsCase(t, "skills-codex", boardLooks()[0].look)
 	app.input.text = tui.Editor{}
-	app.paste("ask /colab")
+	app.paste("ask /page")
 	app.key(plainKey(tui.KeyCode{Kind: tui.KeyTab}))
-	if folds := app.input.text.Folds(); app.input.text.String() != "ask /tmt-colab " || len(folds) != 1 || folds[0].Label != skillFold+"tmt-colab" {
+	if folds := app.input.text.Folds(); app.input.text.String() != "ask /tmt-page " || len(folds) != 1 || folds[0].Label != skillFold+"tmt-page" {
 		t.Fatalf("%q %+v", app.input.text.String(), folds)
 	}
 }
