@@ -125,7 +125,7 @@ title.
   `by <name>` (original author only) replace the default left group. Attribution is display-only, with no
   switcher or menu; full labels remain accessible. Hide author below 900 px, then
   attribution text below 640 px; keep the Remote mark, title and state chip. At
-  every width, More remains (Comments and Chat are the page dock's actions, not the header's); Agent
+  every width, More offers Comments. Chat opens from the right column or phone launcher. Agent
   status, Files (count), Source and Export live in More with their current authority and disabled
   states. Agent status is writer-only; its secondary Recheck uses a decorative refresh icon that yields to the busy mark. The title truncates within the shared-height row. Reader and native
   guidance headers retain the default mark and caption layout.
@@ -492,13 +492,13 @@ and still reaches the host's active menu, drawer or dialog.
 
 ### Overlay
 
-Chat, Source, Share and settings panels (Comments is the non-modal panel below).
+Source, Share and settings panels. Chat and Comments use the non-modal panel below.
 
 - Opens over the page without moving it, closes with its own `×`, Esc or a backdrop press. Focus moves into it and returns to the opener.
 - One overlay at a time; opening another replaces it.
 - Shared owner: [BrowserDrawer](browser-ui/README.md#drawer-and-menu), with native HTML dialog containment at every width.
 - Source uses the shared header action slot for primary Save before Close (11px/620 type, 7px/10px padding and canonical 8px radius), with a truthful draft explanation, paper-toned bordered monospace editor and lower draft-equality metadata. The owner and editor-link save contracts and real notice states remain unchanged. No equality state claims a confirmed save.
-- Colab shared page drawers (Chat, Source, Agents, Files, Export and About) leave an 8 px gutter below the header and at the right and bottom edges; through 480 px use 4 px. Keep the header visible, an opaque rounded surface and one 1 px rule on every edge. Source may be wider; regular drawers are at most 430 px (viewport minus 18 px), and use viewport minus 12 px through 640 px. Compact drawers fill the available width between gutters. The scrim covers the visible header and author iframe; the first press only dismisses, with no click-through, and the second press acts. The drawer body contains overscroll; there is no body scroll lock. Neither changes the author frame width. The modal scrim dims and blurs the page using the shared scrim role and 3 px overlay blur.
+- Colab shared page drawers (Source, Agents, Files, Export and About) leave an 8 px gutter below the header and at the right and bottom edges; through 480 px use 4 px. Keep the header visible, an opaque rounded surface and one 1 px rule on every edge. Source may be wider; regular drawers are at most 430 px (viewport minus 18 px), and use viewport minus 12 px through 640 px. Compact drawers fill the available width between gutters. The scrim covers the visible header and author iframe; the first press only dismisses, with no click-through, and the second press acts. The drawer body contains overscroll; there is no body scroll lock. Neither changes the author frame width. The modal scrim dims and blurs the page using the shared scrim role and 3 px overlay blur.
 
 ### Non-modal side panel
 
@@ -509,12 +509,14 @@ the heading; Escape inside and Close request dismissal, then return focus to the
 opener. There is no scrim, trap or inert page. The host coordinates it with modal
 drawers and retains content, drafts and breakpoints.
 
-Colab uses `BrowserSideRail` with a rounded, inset `BrowserSidePanel` for Chat, Comments and
-Resources. The rail groups the tools above a short separator and More. The panel pushes the
-page from 1280 px and overlays it at 761–1279 px. At 760 px and below, a labelled bottom bar
-sits below the rounded sheet. Escape inside closes the panel. `Show in the page` scrolls and
-leaves it open. The panel slides from its edge and the page column moves with it in one movement;
-the line at the top of the window stays there ([Motion](browser-ui/README.md#motion)).
+Colab documents use `BrowserSideRail` for Chat and the outline. The chevron replaces the
+ticks with a column, alone or beside Chat on one surface. Collapsing restores the hover
+preview. More in the page heading opens Comments, To-dos and Resources. A block marker
+opens its discussion below the block. The inset `BrowserSidePanel` pushes the document
+above 900 px and overlays it at 761–900 px. Through 760 px Chat fills the screen, and other
+sheets leave its launcher clear. Escape closes one level. `Show in the page` scrolls and
+leaves the panel open. The page moves with the panel and keeps the line at the top in place
+([Motion](browser-ui/README.md#motion)).
 
 ### BrowserNotifications
 
@@ -551,7 +553,7 @@ Basis: own.
 
 ### Page Chat
 
-- Shared Drawer header: Chat and Close, with no caption (#7194). A turn is the
+- The document Chat heading shows the Owner, activity and Close. A turn is the
   website's: the shared avatar, the name (identities come from verified metadata) and the muted
   time at the end of that row, then the text in a filled bubble under the name. Space separates
   messages; day rules use admitted timestamps.
@@ -624,7 +626,7 @@ The small input at a selection or an item: annotation, follow-up, quick reply.
   Chat, annotation, thread reply and comment edit. Its plaintext/history
   extensions preserve undo, IME and exact message bytes; the source editor stays separate.
 - Candidate lists use available viewport space and the browser popover layer, including
-  inside modal Chat. The field grows to a bounded height, then scrolls. Lists and the
+  inside Chat. The field grows to a bounded height, then scrolls. Lists and the
   field use the rounded tokens and existing ink/accent tokens. Basis: own parent chrome
   with Lexical editing.
 

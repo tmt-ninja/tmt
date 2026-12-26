@@ -110,13 +110,19 @@ button:where(:not(.tmt-ui-document-tabs *)) {
   .page-outline-slot .page-outline-strip > .page-outline-strip-ticks {
     width: 100%;
     align-items: center;
-    padding: 7px 0 12px;
+    padding: 8px 0;
     gap: 0;
     max-height: min(44dvh, 400px);
     overscroll-behavior: contain;
   }
   .page-outline-slot .page-outline-strip-ticks .page-outline-topic {
-    display: contents;
+    align-items: center;
+    margin-inline: 0;
+    gap: 0;
+    padding-block: 0;
+  }
+  .page-outline-slot .page-outline[data-strip] > .page-outline-strip[aria-expanded='true'] {
+    background: var(--tmt-ui-surface-hover);
   }
   :is(.tmt-side-rail, .chat-outline-dock)
     .page-outline-slot
@@ -129,6 +135,14 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     margin-inline: 0;
     height: 3px;
     transform-origin: center;
+  }
+  .page-outline-slot
+    .page-outline[data-strip]
+    > .page-outline-strip
+    .page-outline-strip-ticks
+    .page-outline-bar[data-topic] {
+    --page-outline-tick-width: 26px;
+    height: 5px;
   }
   .page-outline-slot
     .page-outline[data-strip]
@@ -162,7 +176,7 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     background: transparent;
   }
   .page-outline-slot .page-outline-strip-ticks .page-outline-bar:hover {
-    transform: scaleX(1.28);
+    background-color: var(--tmt-ui-color-secondary);
   }
   .page-outline-slot .page-outline-bar > .page-outline-ask {
     font-size: 0;
@@ -213,6 +227,7 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     font-variant-numeric: tabular-nums;
   }
   :is(.page-outline-slot, .chat-outline-dock) .page-outline-list {
+    --page-outline-current: var(--tmt-ui-surface-selection);
     scrollbar-width: thin;
     overscroll-behavior: contain;
   }
@@ -220,7 +235,6 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     min-height: 32px;
     font-size: 13px;
     border-radius: 8px;
-    background-color: transparent;
   }
   :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li[data-level='2'] button {
     color: var(--tmt-ui-color-text);
@@ -231,7 +245,6 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     color: var(--tmt-ui-color-text);
   }
   :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li button[aria-current] {
-    background-color: var(--tmt-ui-surface-selection);
     color: var(--tmt-ui-color-text);
     font-weight: 650;
   }
@@ -241,7 +254,8 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     width: 2px;
   }
   .tmt-ui-shell[data-side-rail]:has(.workspace ~ .tmt-side-rail) {
-    --outline-column: clamp(216px, 18vw, 284px);
+    /* Reserve 408px for Chat and 656px for the document and its gutters at 1280px. */
+    --outline-column: clamp(216px, min(18vw, 100vw - 1064px), 284px);
     --outline-space: 0px;
   }
   .tmt-ui-shell[data-side-rail]:not([data-side-panel]):has(
@@ -362,6 +376,7 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     display: none;
   }
   .page-outline-slot .page-outline-float[popover] {
+    --page-outline-row-inset: 8px;
     position: fixed;
     width: clamp(288px, 21vw, 352px);
     height: calc(100dvh - 32px);
@@ -385,9 +400,13 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     padding-block: 7px;
     min-height: 36px;
   }
-  .page-outline-slot .page-outline-float[popover] .page-outline-list li button[data-pointed] {
+  .page-outline-slot
+    .page-outline-float[popover]
+    .page-outline-list
+    li
+    button[data-pointed]:not([aria-current]) {
     color: var(--tmt-ui-color-text);
-    background: var(--tmt-ui-surface-hover);
+    background-color: var(--tmt-ui-surface-hover);
   }
   .page-outline-slot .page-outline-float[popover] .page-outline-section-count {
     font-size: 11px;
@@ -401,9 +420,6 @@ button:where(:not(.tmt-ui-document-tabs *)) {
   }
   .chat-outline-dock .page-outline-slot .page-outline-strip-ticks {
     max-height: calc(100dvh - 96px);
-  }
-  .chat-outline-dock .page-outline-slot .page-outline-strip:hover {
-    background: var(--tmt-ui-surface-hover);
   }
   .workspace ~ .tmt-side-panel:has(.tmt-ui-tab-panel:not([hidden]) .chat-outline-dock) {
     width: calc(var(--tmt-ui-side-panel-width) + var(--outline-space));
@@ -1111,8 +1127,20 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .tmt-ui-topbar:has(.colab-document-tabs) .page-bar-status-progress {
-    display: none;
+  /* Keep the title, state count and More on one line down to 320px. */
+  .tmt-ui-topbar:has(.colab-document-tabs) {
+    padding-inline: var(--tmt-ui-space-s);
+    --tmt-ui-header-gap: var(--tmt-ui-space-xs);
+  }
+  .tmt-ui-topbar:has(.colab-document-tabs)
+    :is(.tmt-ui-topbar-controls, .tmt-ui-topbar-title, .tmt-ui-shell-open, .page-state-chip) {
+    gap: var(--tmt-ui-space-xs);
+  }
+  .tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-shell-open, .page-state-chip) {
+    padding-inline: var(--tmt-ui-space-s);
+  }
+  .page-state-chip .page-bar-status-progress {
+    margin-inline-start: 0;
   }
 }
 .page-header-actions {
@@ -4075,19 +4103,24 @@ button.structured-topic-code:hover {
     .workspace:has(.structured-layout > .page-outline[data-strip]):has(~ .tmt-side-rail) {
     --colab-outline-position: 0px;
     --colab-outline-track: 0px;
+    /* BlockDocument reserves the handles and marker lane inside its own bounds. */
     --colab-text-width: 800px;
+    --colab-stage-width: calc(
+      var(--colab-text-width) + var(--colab-block-inset) + var(--colab-lane)
+    );
     --colab-reading-start: max(
       var(--tmt-ui-space-s),
-      (100% - var(--colab-text-width) - var(--colab-block-inset) - var(--colab-reading-end)) / 2
+      (100% - var(--colab-stage-width) - var(--colab-reading-end)) / 2
     );
     --colab-reading-tail: max(
       var(--colab-reading-end),
-      100% - var(--colab-reading-start) - var(--colab-block-inset) - var(--colab-text-width)
+      100% - var(--colab-reading-start) - var(--colab-stage-width)
     );
   }
   .tmt-ui-shell[data-side-rail][data-side-panel]
     .workspace:has(.structured-layout > .page-outline[data-strip]):has(~ .tmt-side-rail) {
     --colab-text-width: 790px;
+    --colab-reading-end: 4px;
   }
   .workspace:has(~ .tmt-side-rail) .structured-layout:has(> .page-outline[data-strip]) {
     grid-template-columns: 0 0 var(--colab-reading-start) minmax(0, 1fr) var(--colab-reading-tail);
@@ -4158,6 +4191,11 @@ button.structured-topic-code:hover {
         2 * var(--colab-html-reading-min) - 100% + var(--colab-lane) + 1280px
       )
     );
+  }
+  .tmt-ui-shell[data-side-rail]
+    .workspace:has(~ .tmt-side-rail)
+    .canvas[data-layout='column']:has(> .html-outline > .page-outline[data-placeholder]) {
+    --colab-html-frame-start: var(--colab-lane);
   }
   .tmt-ui-shell
     .canvas[data-layout='column']:has(> .html-outline > .page-outline[data-inline-pinned]) {

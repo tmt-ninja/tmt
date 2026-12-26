@@ -565,7 +565,7 @@
 :is(.page-outline[data-inline-pinned], .page-outline-float)
   .page-outline-list
   button[aria-current] {
-  background-color: var(--tmt-ui-surface-hover);
+  background-color: var(--page-outline-current, var(--tmt-ui-surface-hover));
 }
 
 /* A section waiting on the reader (#6997): "?" beside its strip tick, "? N" on its row and the phone

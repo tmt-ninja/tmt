@@ -341,7 +341,9 @@ for (const width of [390, 320])
     expect(await title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
     await page.keyboard.press('Escape');
     await moreAction(page).click();
-    await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toBeVisible();
+    await expect(
+      page.getByRole('menuitem', { name: /^(Pin to Home|Unpin from Home)$/ }),
+    ).toBeVisible();
     await page.keyboard.press('Escape');
     await reviewScreenshot(page, `shared-long-title-bar-${width}.png`);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

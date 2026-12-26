@@ -805,12 +805,14 @@ IDs are never reused. A removed case leaves a gap.
   1. Publish three HTML pages without a column layout: one with a colored banner from edge to edge, one
      with a dark background, one plain white. Give each three headings and three comments.
   2. Open each at 1440, 980 and 390 px, in the light and the dark theme.
-  3. Hover the outline's strip, choose a heading, pin the outline, open Chat and close it.
+  3. On desktop, hover the outline strip, choose a heading, expand the outline, open Chat and close it.
+     Collapse the outline and hover the ticks again. On a phone, use the outline toggle.
   4. Select text and comment on it. Click a comment marker.
   5. Repeat on a phone with a page whose words reach its very edge.
 - **Expected:** The page is one sheet with the same space at both sides, round corners and a thin line
   that shows in both themes; its background reaches every edge. Colab's title and the sheet share one left
-  edge. The outline is at the left, the markers are at the right, each level with its passage. The commented
+  edge. The desktop outline shares the right column with Chat. The markers sit between the sheet
+  and that column, each level with its passage. The commented
   passage is marked in both themes. The sheet does not move or change its width while the page loads, or
   when a comment arrives. On a phone it has the full width and no marker covers a word.
 - **Reproduce:** the browser tests below fail on a version without the change.
@@ -952,17 +954,21 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. In an installed Colab, not a dev server, open a page of blocks in a window 1440 wide. The system
      must not ask for reduced motion.
-  2. Open and close Chat, Comments and Resources from the rail.
-  3. Press Chat twice, the second time while the panel is still on its way.
-  4. Repeat on a long page with many threads, and at 390 wide.
+  2. Open Chat and type a draft. Expand and collapse the outline, then close Chat.
+     Open Comments and Resources from More. Reopen Chat and check the draft.
+  3. Close Chat while the panel is still on its way in.
+  4. Repeat on a long page with many threads. At 390 wide, test the outline before
+     opening Chat and after closing it.
 - **Expected:** The panel slides from its edge and back in about 200 ms and the page's column moves
   with it; at 390 it comes from below. The panel itself is seen all the way out as well. The second
-  press turns it round from where it is.
+  press turns it round from where it is. The desktop outline replaces the ticks without
+  moving Chat or resetting the draft. The phone outline leaves the page in place and
+  Chat fills the screen. Neither control opens the other.
 - **Reproduce:** Read the time of `--tmt-ui-motion-base` with `parseFloat` alone in
   `design/browser-ui/src/side-rail/side-motion.ts`. A build writes 180 ms as `.18s`, so the panel
   stands in its place at once, while a dev server still shows it slide.
 - **Automated by:** `the side panel is seen on its way in and out` in
-  `typescript/app/acceptance/layout-shift.spec.ts`
+  `typescript/app/acceptance/layout-shift.spec.ts` and `typescript/app/acceptance/page-panels.spec.ts`.
 - **Origin:** #9128
 
 ## Devices and open pages
@@ -1193,8 +1199,10 @@ IDs are never reused. A removed case leaves a gap.
   1. Open four pages as tabs, with short, long and Chinese titles, on a slow connection.
   2. Switch between them, go to Work and back, and use Back and Forward. Watch the top bar.
   3. Open more tabs until "+N" shows. Choose a page from that list, then a tab on the row.
+  4. Open Chat and switch to another slow page. Repeat with Chat closed and the outline expanded.
 - **Expected:** One tab bar shows at all times. Every tab is equally wide and stays where it is during
   every switch. The page from "+N" takes the row's last place and keeps it when another tab is chosen.
+  The opening frame reserves the chosen panel space. The old tool row never appears.
 
 ### QA-078 Change pages while their agents work
 
@@ -1222,10 +1230,13 @@ IDs are never reused. A removed case leaves a gap.
   1. Open one page. Find its tab, then choose "+" and pick another page.
   2. Choose "+" again and pick the first page. Choose "+" once more and press Escape.
   3. Scroll each page down and up. Repeat step 1 on a phone with the tabs button.
+  4. Visit a page from the list. Pin its italic preview from the heading. Visit two more pages
+     from the list. Check the tab strip and the Home pins.
 - **Expected:** One page has a tab with no close button. "+" lists recent pages first; the chosen page
   opens in its own tab and shows at once. A page that is open already is shown, not opened twice. Escape
   returns to "+". Once a page's heading has scrolled away, its state and to-do count show at the right
-  end of the bar, and no tab moves.
+  end of the bar, and no tab moves. The pinned tab stays. Only the last ordinary visit replaces
+  the preview. The Home pins stay unchanged.
 
 ### QA-046 Put open tabs in another order
 

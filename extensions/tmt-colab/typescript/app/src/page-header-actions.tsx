@@ -220,7 +220,11 @@ export function PageHeaderActions({
   const waiting = count
     ? [{ key: 'needs-you', label: text.needsYouLabel(count), leadingIcon: <CircleHelp /> }]
     : [];
-  const pinItem = pinMenuItem(pin, canProjects, readOnly);
+  const homePin = pinMenuItem(pin, canProjects, readOnly);
+  const pinItem =
+    homePin && tools
+      ? { ...homePin, label: pin?.pinned ? 'Unpin from Home' : 'Pin to Home' }
+      : homePin;
   // After Pin and before About, set apart (#5077).
   const templateItems: BrowserMenuItem[] =
     template === 'save'
@@ -312,7 +316,6 @@ export function PageHeaderActions({
           ? [
               {
                 ...pinItem,
-                label: tools ? (pin?.pinned ? 'Unpin from Home' : 'Pin to Home') : pinItem.label,
                 leadingIcon: <Pin />,
               },
             ]
