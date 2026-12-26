@@ -243,7 +243,7 @@ func TestChatFilterReadsUntilThePaneIsFull(t *testing.T) {
 	}
 	t.Run("the filter goes off", func(t *testing.T) {
 		f := newChatFilm(t, [2]uint16{160, 44}, true, 0)
-		f.entries = append(f.entries[:0], f.input("mine", "mine", timelineViewer, "Ben", "question-mine"))
+		f.entries = append(f.entries[:0], incidentInput("mine", timelineViewer, "Ben", "question-mine"))
 		f.responses = nil
 		document := f.document()
 		document.Set("nextBefore", "ce_9")

@@ -46,6 +46,7 @@ type ResponseTimelineEntry struct {
 	ResponseSequence          *uint64
 	Delivery                  string
 	Failure                   *string
+	CreatedMs                 uint64
 	Retained                  bool
 	Sender                    *ResponseTimelineSender
 	Body                      *ResponseTimelineBody
@@ -98,7 +99,7 @@ func (s *Storage) ReadResponseTimeline(ctx context.Context, q ResponseTimelineQu
 	}
 	cutoff := q.NowMs - min(q.NowMs, responseTimelineRetentionMs)
 	err := s.transact(ctx, true, func(r records) error {
-		rows, err := scanRows(r, `SELECT sequence,batch_id,kind,request_id,source,delivery,response_sequence,failure
+		rows, err := scanRows(r, `SELECT sequence,batch_id,kind,request_id,source,delivery,response_sequence,failure,created_ms
 			FROM capture_entries JOIN identities i ON i.id=identity_id AND i.retired_at_ms IS NULL
 			WHERE identity_id=?1 AND sequence<?2
 				AND (delivery!='pending' AND created_ms>?3 OR ?5 AND `+messageStillWaits("?6")+`)
@@ -158,7 +159,7 @@ type responseTimelineKey struct {
 func scanResponseTimelineKey(row scanner) (responseTimelineKey, error) {
 	var key responseTimelineKey
 	err := row.Scan(&key.Sequence, &key.InputBatchID, &key.Kind, &key.RequestID, &key.source,
-		&key.Delivery, &key.ResponseSequence, &key.Failure)
+		&key.Delivery, &key.ResponseSequence, &key.Failure, &key.CreatedMs)
 	if err == nil && (!core.ValidJSSafeInteger(key.Sequence) || !validTimelineNatural(key.ResponseSequence) ||
 		!validRecentText(key.InputBatchID) || !validRecentText(key.RequestID) || !validRecentText(key.Failure)) {
 		err = errTimelineEvidence

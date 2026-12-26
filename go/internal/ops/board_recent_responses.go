@@ -231,6 +231,10 @@ type timelineEntry struct {
 	body       *timelineBody
 	code       string
 
+	// atMS is when an answer or a failure was recorded, nil when Core does
+	// not say.
+	atMS *uint64
+
 	acknowledgements          []timelineAcknowledgement
 	acknowledgementsTruncated bool
 }
@@ -364,6 +368,9 @@ func parseTimeline(identity string, value any) *timelinePage {
 			return nil
 		}
 		entry := timelineEntry{id: id, batch: batch}
+		if at, ok := U64(value.Get("atMs")); ok {
+			entry.atMS = &at
+		}
 		switch kind, _ := Str(value.Get("kind")); kind {
 		case "input":
 			sender, isObject := value.Get("sender").(*Object)
