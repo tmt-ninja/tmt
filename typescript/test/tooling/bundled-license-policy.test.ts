@@ -151,6 +151,7 @@ describe('redistributed npm license policy', () => {
       'CDLA-Permissive-2.0',
       'Zlib',
       '0BSD',
+      'CC0-1.0',
     ]);
     const { root } = fixture();
     writeFileSync(
