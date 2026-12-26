@@ -556,15 +556,23 @@ export function madeAgain(tree: BlockTree, ops: readonly BlockOp[]): BlockOp[] {
     const restore: BlockOp = { op: 'restore', id: op.id };
     const { id, parent, after } = op;
     const known = after === null || tree.get(after)?.parent === parent;
-    return was.parent !== parent || !known || placeBefore(tree, parent, id) === after
-      ? [restore]
-      : [restore, { op: 'move', id, parent, after }];
+    // A topic that was made meanwhile may have taken it along.
+    const there = was.parent === parent;
+    if (there && (!known || placeBefore(tree, parent, id) === after)) return [restore];
+    const place = known ? after : (placesIn(tree, parent).at(-1) ?? null);
+    return [restore, { op: 'move', id, parent, after: place }];
   });
 }
 
 /** All that has a place under each parent that `ops` move blocks to, in order. */
 export function placesFor(tree: BlockTree, ops: readonly BlockOp[]): ReadonlyMap<string, string[]> {
-  const parents = new Set(ops.flatMap((op) => (op.op === 'move' ? [op.parent] : [])));
+  const parents = new Set(
+    ops.flatMap((op) => {
+      if (op.op === 'move') return [op.parent];
+      if (op.op === 'untopic') return [op.id];
+      return op.op === 'delete' && tree.get(op.id)?.type === 'topic' ? [PAGE_PARENT] : [];
+    }),
+  );
   return new Map([...parents].map((parent) => [parent, placesIn(tree, parent)]));
 }
 
@@ -576,7 +584,7 @@ export function placedNow(
   ops: readonly BlockOp[],
   places: ReadonlyMap<string, readonly string[]>,
 ): BlockOp[] {
-  if (!ops.some(({ op }) => op === 'move' || op === 'restore')) return [...ops];
+  if (!ops.some(({ op }) => ['move', 'restore', 'topic', 'untopic'].includes(op))) return [...ops];
   const parents = new Map<string, string>();
   const parentOf = (id: string) => parents.get(id) ?? tree.get(id)?.parent;
   const back = new Set(ops.flatMap((op) => (op.op === 'restore' ? [op.id] : [])));
@@ -592,7 +600,7 @@ export function placedNow(
     parents.set(id, parent);
     return { op: 'move', id, parent, after };
   };
-  return ops.flatMap((op): BlockOp[] => {
+  const placed = ops.flatMap((op): BlockOp[] => {
     if (op.op === 'restore') {
       const { id } = op;
       const parent = parentOf(id);
@@ -600,6 +608,22 @@ export function placedNow(
       if (!parent || tree.get(id)!.type === ROW_TYPE || !tree.get(parent) || open(parent))
         return [op];
       return [op, move(id, PAGE_PARENT, outer(parent))];
+    }
+    // A heading that others moved into a topic, or a topic they took away or archived, stays as it is.
+    const was = tree.get(op.id);
+    const heading = was?.type === 'heading' && !was.deleted && was.parent === PAGE_PARENT;
+    if (op.op === 'topic' && !heading) return [];
+    if (op.op === 'untopic' && (was?.type !== 'topic' || was.deleted || isArchived(was))) return [];
+    if (op.op === 'props' && !heading && ops.some((one) => one.op === 'topic' && one.id === op.id))
+      return [];
+    if (op.op === 'topic' && op.through !== undefined && op.through !== op.id) {
+      // Up to the last one that still follows the heading, before any other topic.
+      const page = placesIn(tree, PAGE_PARENT).map((id) => tree.get(id)!);
+      const rest = page.slice(page.findIndex((block) => block.id === op.id) + 1);
+      const end = rest.findIndex((block) => block.type === 'topic' && !block.deleted);
+      const held = new Set(places.get(op.id));
+      const last = (end < 0 ? rest : rest.slice(0, end)).findLast(({ id }) => held.has(id));
+      return [{ ...op, through: last?.id ?? op.id }];
     }
     if (op.op !== 'move' || !tree.get(op.id)) return [op];
     const { id, parent, after } = op;
@@ -611,6 +635,20 @@ export function placedNow(
       .findLast((one) => one !== id && parentOf(one) === parent);
     return [move(id, parent, near ?? null)];
   });
+  // Blocks that went into a topic and out again meanwhile may stand on the other side of one that
+  // comes back, so the topics take their places again, in the order they had.
+  const order = places.get(PAGE_PARENT) ?? [];
+  const topics = order.filter((id) => back.has(id) && tree.get(id)?.type === 'topic');
+  let now = topics.length ? placesIn(tree, PAGE_PARENT) : [];
+  for (const id of topics) {
+    const known = now.filter((one) => order.includes(one));
+    const near = order.slice(0, order.indexOf(id)).findLast((one) => now.includes(one)) ?? null;
+    if (near === (known[known.indexOf(id) - 1] ?? null)) continue;
+    placed.push(move(id, PAGE_PARENT, near));
+    now = now.filter((one) => one !== id);
+    now.splice(near === null ? 0 : now.indexOf(near) + 1, 0, id);
+  }
+  return placed;
 }
 
 /** The ops that undo `ops`, made from the tree before they were applied, in reverse order. */
@@ -738,6 +776,19 @@ export function inverseOps(before: BlockTree, ops: readonly BlockOp[]): BlockOp[
             { op: 'retype', id: op.id, type: block.type as BlockType, props: { ...block.props } },
             ...(op.type === 'code' || op.type === 'question'
               ? markOps(op.id, block.marks, 0, [...(block.text ?? '')].length, 0)
+              : []),
+          ];
+        }
+        case 'topic':
+          return { op: 'untopic', id: op.id };
+        case 'untopic': {
+          // Through its last block, also a deleted one, since a heading may be in it; then who it was
+          // given to.
+          const { owner } = before.get(op.id)!.props;
+          return [
+            { op: 'topic', id: op.id, through: placesIn(before, op.id).at(-1) ?? op.id },
+            ...(owner !== undefined
+              ? [{ op: 'props' as const, id: op.id, set: { owner }, unset: [] }]
               : []),
           ];
         }

@@ -82,6 +82,36 @@ export function applyOps(blocks: readonly BlockRecord[], ops: readonly BlockOp[]
         });
         break;
       }
+      case 'topic': {
+        const current = held(op.id);
+        const takes = topicTakes(siblingsOf(PAGE_PARENT), op.id, op.through);
+        if (!takes) throw new Error(`${op.id} cannot become a topic there`);
+        map.set(op.id, { ...current, type: 'topic', props: topicProps(current.props) });
+        for (const id of takes) map.set(id, { ...held(id), parent: op.id });
+        break;
+      }
+      case 'untopic': {
+        const current = held(op.id);
+        if (current.type !== 'topic' || current.deleted || current.props.archived)
+          throw new Error(`${op.id} is not an open topic`);
+        const next = siblingsOf(PAGE_PARENT).find(
+          (b) => b.pos > current.pos && !(b.deleted && b.type === 'topic'),
+        )?.pos;
+        const children = siblingsOf(op.id);
+        // Right after the heading, before a deleted block of the page too, so that a topic made of
+        // it again takes only these. Their places stay when they fit there.
+        const fit = children.every(
+          ({ pos }, at) =>
+            pos > (children[at - 1]?.pos ?? current.pos) && (next === undefined || pos < next),
+        );
+        let last = current.pos;
+        for (const child of children) {
+          last = fit ? child.pos : posBetween(last, next);
+          map.set(child.id, { ...child, parent: PAGE_PARENT, pos: last });
+        }
+        map.set(op.id, { ...current, type: 'heading', props: topicProps(current.props) });
+        break;
+      }
       case 'props': {
         const current = held(op.id);
         const props = { ...current.props, ...op.set };
@@ -111,6 +141,38 @@ export function applyOps(blocks: readonly BlockRecord[], ops: readonly BlockOp[]
     }
   }
   return [...map.values()];
+}
+
+/** What a heading and a topic both have. */
+const topicProps = ({ code, progress }: BlockRecord['props']): BlockRecord['props'] => ({
+  ...(code !== undefined && { code }),
+  ...(progress !== undefined && { progress }),
+});
+
+/** The blocks that heading `id` takes when it becomes a topic, or nothing when it cannot, as the
+ * serve's `TopicHolds` says. `siblings` are the page's own blocks in order. */
+export function topicTakes(
+  siblings: readonly BlockRecord[],
+  id: string,
+  through?: string,
+): string[] | undefined {
+  const heading = ({ type, props, deleted }: BlockRecord) =>
+    type === 'heading' && props.level !== 3 && !deleted;
+  const at = siblings.findIndex((block) => block.id === id);
+  if (at < 0 || !heading(siblings[at]!)) return undefined;
+  if (through === id) return [];
+  const ids: string[] = [];
+  for (const block of siblings.slice(at + 1)) {
+    // A deleted one goes along, so it comes back where it was; a deleted topic has no place in one.
+    if (block.type === 'topic') {
+      if (block.deleted) continue;
+      break;
+    }
+    if (through === undefined && heading(block)) break;
+    ids.push(block.id);
+    if (block.id === through) return ids;
+  }
+  return through === undefined ? ids : undefined;
 }
 
 /** All that has a place under `parent`, in order. A deleted block keeps its place there, as on the
