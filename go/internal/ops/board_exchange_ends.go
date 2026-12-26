@@ -26,6 +26,7 @@ const lateQuote = 21
 // readExchanges notes who asked for each turn, and where each message of the
 // viewer has its answer.
 func (p *convPaint) readExchanges(page *timelinePage, viewer *string) {
+	p.whose = newAskedTurns(page, viewer)
 	p.senders, p.replies = map[string]timelineSender{}, map[string][]timelineEntry{}
 	p.asked, p.answers, p.left, p.linked = map[string][]timelineEntry{}, map[string]answerPlace{}, map[string]bool{}, map[string]int{}
 	asked := map[string][]timelineEntry{}

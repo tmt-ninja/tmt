@@ -167,7 +167,9 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
   that has not reached the agent stays at the end; any other stands by its time, also when Core's
   stream does not hold it.
 - For whom a text is, is decided in one place (`board_reports.go`): `timelineSender.other` for a message,
-  `addressees` for a reply, `reportAfter` for a turn's last text. Header, colour and filter all use it, and
+  `addressees` for a reply, `reportAfter` for a turn's last text. Who asked for a turn is decided in
+  `askedTurns.own`, for notes, last text and report: whoever wrote a part of it, whoever began it. A last text for
+  the viewer hides the same words as a reply to another agent (`repeats`). Header, colour and filter all use it, and
   nothing is hidden, muted or folded when Core does not know the sender.
 - With "You + agent", the last text of a turn that only others started is one row: its first line, then after
   whom and when. The names yield to a number, then only the age stays. A click opens and closes it, and Enter

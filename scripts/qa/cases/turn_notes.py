@@ -1,8 +1,9 @@
-"""QA-304: what an agent writes between its steps is in the chat of the person who asked, while it works and afterwards."""
+"""QA-304 and QA-306: what an agent writes between its steps is in the chat of the person who asked, while it works and afterwards."""
 import json, os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, main, until
 
+SAYS = 'The export is ready for you.'
 SAID = re.compile(r'ask-[a-z]+|Step \d+ of the work')
 
 
@@ -110,6 +111,42 @@ def others(provider):
     return run
 
 
+def answer(provider, others_first):
+    def run(w):
+        """Two messages go into one turn, one of the person and one of another agent. Its last text is for the person."""
+        start(w, provider, 3)
+        w.must('identity', 'create', 'colleague')
+        with open(f'{w.home}/report', 'w') as told:
+            told.write('ask\n' + SAYS + '\n')
+        senders = ('colleague', 'qa-person') if others_first else ('qa-person', 'colleague')
+        live = only_us(w)
+        for number, sender in enumerate(senders):
+            until('the step before', lambda: sum('Step' in text for text in happened(w)) >= number, 20)
+            how, text = ('--passthrough', 'ask-mine') if sender == 'qa-person' else ('--detach', 'ask-other')
+            w.must('talk', 'worker', text, '--identity', sender, how)
+            until(f'the message of {sender}', lambda: len(w.turns()) == number + 1, 20)
+        ended(w, 1)
+
+        def right(text):
+            return text.count(SAYS) == 1 and 'worker → qa-person' in text and '▸' not in text and 'worker → colleague' not in text
+        for opened in ('in the open chat', 'on a board that is opened later'):
+            board = live if opened == 'in the open chat' else only_us(w)
+            for shows in ('You + agent', 'Everyone'):
+                end = time.time() + 8
+                while time.time() < end and not right(chat_text(board)):
+                    time.sleep(.2)
+                w.check(right(chat_text(board)), f'{opened}, {shows}: the answer is there once, in full, to the person', chat_text(board))
+                board.send('\x0f')
+                time.sleep(.5)
+            board.close()
+    return run
+
+
+def chat_text(board):
+    """The chat beside the list, or below it."""
+    return '\n'.join(line.split('│', 1)[1] if '│' in line else line for line in board.lines()[6:])
+
+
 if __name__ == '__main__':
     main({
         'into-others-claude': filtered('claude', True),
@@ -118,4 +155,7 @@ if __name__ == '__main__':
         'into-own-codex': filtered('codex', False),
         'others-claude': others('claude'),
         'others-codex': others('codex'),
+        'answer-others-codex': answer('codex', True),
+        'answer-own-codex': answer('codex', False),
+        'answer-others-claude': answer('claude', True),
     }, __doc__)
