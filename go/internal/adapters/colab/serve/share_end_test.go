@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -185,18 +186,28 @@ func TestAnEndLeavesNoAnswerOnItsWay(t *testing.T) {
 				s, l := startStuck(t, c.mark)
 				r := c.ask(s)
 				whole := make(chan bool, 1)
+				instead := make(chan string, 1)
 				go func() {
 					resp, err := http.DefaultClient.Do(r)
 					if err != nil {
+						instead <- err.Error()
 						whole <- false
 						return
 					}
 					defer resp.Body.Close()
 					var got bytes.Buffer
 					_, err = got.ReadFrom(resp.Body)
+					instead <- fmt.Sprint(resp.Status, " ", err, " ", got.String())
 					whole <- err == nil && resp.StatusCode == 200 && bytes.Contains(got.Bytes(), l.mark)
 				}()
-				l.wait(t, l.begun)
+				select {
+				case <-l.begun:
+				case said := <-instead:
+					t.Fatal("the answer was not held, but came as: ", said)
+				case <-time.After(receiveWait):
+					all := make([]byte, 1<<20)
+					t.Fatalf("no answer began; what runs:\n%s", all[:runtime.Stack(all, true)])
+				}
 				end := viewLink
 				if ended {
 					end = c.link
