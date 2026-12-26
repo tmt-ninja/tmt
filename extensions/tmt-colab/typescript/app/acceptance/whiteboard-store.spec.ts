@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { trialPage } from '../board-trial/page.js';
+import { boardPage } from './harness/board-page.js';
 import { freePort, run } from './harness/ask.js';
 import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -75,7 +75,7 @@ test('two people draw on one board, and it survives a reload and a serve that is
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const link = trialPage(world, door.address);
+    const link = boardPage(world, door.address);
     const ann = await person(world, 'ann', link);
     const bob = await person(world, 'bob', link);
 
@@ -121,7 +121,7 @@ test('a lost connection takes nothing off the board, and an Undo without it hold
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const link = trialPage(world, door.address);
+    const link = boardPage(world, door.address);
     const ann = await person(world, 'ann', link);
     await draws(ann, '2', 200, 160);
     await expect(waits(ann)).toBeHidden();
@@ -169,7 +169,7 @@ test('an archived page keeps its board, takes no stroke and says why', async () 
   test.setTimeout(180_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const link = trialPage(world, door.address);
+    const link = boardPage(world, door.address);
     const ann = await person(world, 'ann', link);
     await draws(ann, '2', 200, 160);
     await expect(waits(ann)).toBeHidden();
@@ -177,7 +177,7 @@ test('an archived page keeps its board, takes no stroke and says why', async () 
     const pages = JSON.parse(run(world, world.binaries.colab, ['ls', '--json'])) as {
       pages: { pageId: string; title: string }[];
     };
-    const { pageId } = pages.pages.find(({ title }) => title === 'Whiteboard trial')!;
+    const { pageId } = pages.pages.find(({ title }) => title === 'Two screens')!;
     run(world, world.binaries.colab, ['archive', pageId]);
 
     // The tab may not know it yet. The serve decides.
@@ -207,7 +207,7 @@ test('a picture on the board is there for the other person, and after the serve 
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const link = trialPage(world, door.address);
+    const link = boardPage(world, door.address);
     const ann = await person(world, 'ann', link);
     const bob = await person(world, 'bob', link);
     await ann.bringToFront();
@@ -224,17 +224,15 @@ test('a picture on the board is there for the other person, and after the serve 
       dataTransfer.items.add(new File([blob], 'red.png', { type: 'image/png' }));
       const at = document.querySelector('.board-surface')!.getBoundingClientRect();
       const [clientX, clientY] = [at.left + 300, at.top + 300];
-      document
-        .elementFromPoint(clientX, clientY)!
-        .dispatchEvent(
-          new DragEvent('drop', {
-            bubbles: true,
-            cancelable: true,
-            dataTransfer,
-            clientX,
-            clientY,
-          }),
-        );
+      document.elementFromPoint(clientX, clientY)!.dispatchEvent(
+        new DragEvent('drop', {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer,
+          clientX,
+          clientY,
+        }),
+      );
     });
     await expect.poll(() => red(ann)).toBeGreaterThan(5_000);
     await bob.bringToFront();
