@@ -51,6 +51,9 @@ func (s *Store) Say(ctx context.Context, p *colabpage.Page, c colabpage.Said) er
 		if err != nil {
 			return err
 		}
+		if err = s.thawed(ctx, tx, p.ID, c.Guest); err != nil {
+			return err
+		}
 		if err = s.admits(ctx, tx, p.ID, c.Guest); err != nil {
 			return err
 		}

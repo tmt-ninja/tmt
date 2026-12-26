@@ -16,6 +16,7 @@ func RunBeside(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("Comments", func(t *testing.T) { checkComments(t, fresh(t)) })
 	t.Run("Publish", func(t *testing.T) { checkPublish(t, fresh(t)) })
 	t.Run("Person", func(t *testing.T) { checkPerson(t, fresh(t)) })
+	t.Run("Freeze", func(t *testing.T) { checkFreeze(t, fresh(t)) })
 	t.Run("CommentLimits", func(t *testing.T) { checkCommentLimits(t, fresh(t)) })
 }
 
@@ -266,4 +267,69 @@ func checkPerson(t *testing.T, f Fixture) {
 	}
 	_, err = g.FindAddress(ctx, page, hash, colabpage.PersonAddress)
 	want(t, err, colabpage.ErrDenied)
+}
+
+// maker stores more addresses, as the store of a share service does.
+type maker interface {
+	MakeAddresses(ctx context.Context, hashes [][32]byte, list []colabpage.Address) error
+}
+
+func checkFreeze(t *testing.T, f Fixture) {
+	ctx, s := t.Context(), f.Store.(pageowner.Beside)
+	f.Invite("")
+	stands := func(want colabpage.State, revision uint64) {
+		t.Helper()
+		if at := must2(s.Standing(ctx, page))(t); at != (colabpage.Standing{State: want, Revision: revision}) {
+			t.Fatalf("it stands %+v, want %s at %d", at, want, revision)
+		}
+	}
+	stands(colabpage.None, 0)
+	_, err := s.Freeze(ctx, page)
+	want(t, err, colabpage.ErrNoPage)
+	stands(colabpage.None, 0)
+
+	list := []colabpage.Address{{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}, {ID: uuid(2), Page: page, Kind: colabpage.BrowserAddress, Made: now}}
+	must(t, s.Publish(ctx, must2(s.Fresh(page))(t), now, parts("One"), [][32]byte{{1}, {2}}, list))
+	p := load(t, f, page)
+	must(t, f.Know(ctx, p, "early", uuid(1), uuid(1), now))
+	write := func(writer, guest string, number uint64) error {
+		return f.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1, At: now, Value: []byte("{}")}, Writer: writer, Guest: guest, From: colabpage.Writer{Device: guest, Number: number, Hash: []byte("h")}}})
+	}
+	file := func(guest string) error {
+		return f.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1, At: now}, Guest: guest, Parts: map[string][]byte{"meta": []byte(`{"title":"Two"}`)}}})
+	}
+	c := talk{t, s, p, uuid(1)}
+	must(t, write("early", uuid(1), 1))
+	must(t, c.say(alice, 11, colabpage.GuestComment{Block: "block-0", Body: "Why?"}))
+	stands(colabpage.Live, 2)
+	late := c.place(alice, 12, colabpage.GuestComment{Block: "block-0", Body: "late"})
+
+	for range 2 { // again changes nothing
+		if at := must2(s.Freeze(ctx, page))(t); at != 2 {
+			t.Fatal("frozen at", at)
+		}
+		stands(colabpage.Frozen, 2)
+	}
+	want(t, write("early", uuid(1), 2), colabpage.ErrFrozen)
+	want(t, file(uuid(1)), colabpage.ErrFrozen)
+	want(t, s.Say(ctx, p, late), colabpage.ErrFrozen)
+	want(t, f.Know(ctx, p, "new", uuid(1), uuid(1), now), colabpage.ErrFrozen)
+	want(t, f.Store.(maker).MakeAddresses(ctx, [][32]byte{{3}}, []colabpage.Address{{ID: uuid(3), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}}), colabpage.ErrFrozen)
+	want(t, file(uuid(2)), colabpage.ErrDenied) // it may only view
+	for _, err := range f.End(uuid(1), func() error { return file(uuid(1)) }) {
+		want(t, err, colabpage.ErrDenied) // an ended one hears no more than that
+	}
+
+	must(t, f.Close())
+	again := f.Reopen()
+	s = again.(pageowner.Beside)
+	stands(colabpage.Frozen, 2)
+	p = load(t, again, page) // it is read all the same
+	if got := shown(ctx, t, s, p); p.Revision != 2 || len(got) != 1 {
+		t.Fatal(p.Revision, got)
+	}
+	must(t, again.Delete(ctx, page))
+	stands(colabpage.Retired, 0)
+	_, err = s.Freeze(ctx, page)
+	want(t, err, colabpage.ErrNoPage)
 }

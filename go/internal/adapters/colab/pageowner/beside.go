@@ -33,6 +33,13 @@ type Beside interface {
 	// has the ID of any other on the page, a deleted one too, ErrNoThread if the
 	// thread is missing and ErrFull at a limit.
 	Say(ctx context.Context, p *colabpage.Page, said colabpage.Said) error
+	// Standing tells how a page stands, also one that is not here.
+	Standing(ctx context.Context, page string) (colabpage.Standing, error)
+	// Freeze stops every change by a guest for good, and returns the page's last
+	// revision. A guest's Save, Know and Say, and a new address, are refused from
+	// then on with ErrFrozen, in their own transaction. A page that is not here is
+	// ErrNoPage, and one that is frozen stays as it is.
+	Freeze(ctx context.Context, page string) (revision uint64, err error)
 }
 
 // SharedStore keeps pages that live nowhere else. A step of its Save that names
