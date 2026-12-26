@@ -38,6 +38,7 @@ export function BoardDock() {
   const [count, setCount] = useState(0);
   const key = open?.conversation.key;
   const region = useRef<HTMLElement>(null);
+  const stood = useRef<readonly [number, number]>(undefined);
   /** Whether the board, and not the conversation or the page, has the keys. */
   const [keys, setKeys] = useState(false);
   useEffect(() => {
@@ -104,10 +105,17 @@ export function BoardDock() {
       const style = region.current?.style;
       if (style && style.getPropertyValue('--board-end') !== next)
         style.setProperty('--board-end', next);
+      // The component measures its own place only when its size changes. The board also slides in and
+      // moves along with Chat, and a stroke would land where the pointer is not.
+      const { left = 0, top = 0 } = region.current?.getBoundingClientRect() ?? {};
+      if (!ready || (left === stood.current?.[0] && top === stood.current[1])) return;
+      stood.current = [left, top];
+      ready.moved();
     };
+    stood.current = undefined;
     place();
     return () => cancelAnimationFrame(frame);
-  }, [open]);
+  }, [open, ready]);
   if (!open) return null;
   const { conversation, aside } = open;
   const hands = conversation.key.startsWith('chat:') ? 'Give to agent' : 'Add to comment';

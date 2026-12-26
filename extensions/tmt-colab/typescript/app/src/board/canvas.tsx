@@ -77,6 +77,8 @@ export interface BoardHandle {
   /** Put a picture into an empty place and look at it. */
   picture(file: Blob, name: string, size: readonly [number, number]): Promise<void>;
   look(view: BoardView): void;
+  /** The board stands somewhere else in the window. */
+  moved(): void;
   /** Where an item stands on the surface now, in its pixels. */
   where(id: string): Place | undefined;
 }
@@ -441,6 +443,7 @@ export function BoardCanvas({
         const { x, y, zoom } = view();
         return one && [(one.x + x) * zoom, (one.y + y) * zoom, one.width * zoom, one.height * zoom];
       },
+      moved: () => api.refresh(),
       look: ({ x, y, zoom }) =>
         api.updateScene({
           appState: { scrollX: x, scrollY: y, zoom: { value: zoom as never } } as never,
