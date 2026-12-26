@@ -29,7 +29,7 @@ func TestHeadlessTerminalTakesNoInput(t *testing.T) {
 	for _, tc := range []struct {
 		host string
 		took bool
-	}{{HeadlessHost, false}, {"pty", true}} {
+	}{{core.HeadlessHost, false}, {"pty", true}} {
 		t.Run(tc.host, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
@@ -136,7 +136,7 @@ func TestDeliveryToAHeadlessMemberGoesToItsRunner(t *testing.T) {
 	defer cancel()
 	root, size := shortMemberRoot(t), ptyprotocol.Size{Cols: 80, Rows: 24}
 	member, err := startMemberProcess(ctx, root, "quiet", size, ports.ProcessSpec{
-		Path: "/bin/sh", Args: []string{"-c", `stty -echo; printf ready; read line; printf "read:$line"; sleep 30`, "run", "--host", HeadlessHost, "--", "name"},
+		Path: "/bin/sh", Args: []string{"-c", `stty -echo; printf ready; read line; printf "read:$line"; sleep 30`, "run", "--host", core.HeadlessHost, "--", "name"},
 	})
 	if err != nil {
 		t.Fatal(err)

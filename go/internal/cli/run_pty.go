@@ -336,6 +336,11 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	if err != nil {
 		return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1)), false)
 	}
+	if inv.headless && !resume {
+		if failure := app.checkHeadlessRun(ctx, dir, inv); failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
+	}
 	folder, failure := app.checkBuiltInStart(ctx, root, inv, resume, name, stderr)
 	if failure != nil {
 		return publish(stdout, stderr, wrap(failure), false)

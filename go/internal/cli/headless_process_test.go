@@ -1,0 +1,152 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+// A member goes headless and comes back, with one conversation all the way.
+// What a headless start would miss is said before its agent is stopped, and a
+// start that fails brings it back where it was.
+func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
+	// The built-in terminal's socket has to fit its short limit.
+	dir, err := os.MkdirTemp("", "tmt-hl-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	bin, world := filepath.Join(dir, "bin"), filepath.Join(dir, "w")
+	for _, each := range []string{bin, world} {
+		if err := os.Mkdir(each, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmt := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
+	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "codex"), "../../test/fixtures/fakeagent")
+	w := newRestartWorldIn(t, world, tmt, bin)
+	settings := filepath.Join(w.dir, "codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(settings), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte("# mine\nmodel = \"x\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.start("worker", "codex")
+	session := w.member("worker").Resume.Session
+	refused := func(code string, words ...string) {
+		t.Helper()
+		starts := len(w.starts())
+		res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.tmt, Args: append([]string{"restart", "--host", "headless"}, words...), Env: w.env, Dir: w.dir, Timeout: 20 * time.Second, MaxOut: 1 << 20})
+		if err != nil || res.ExitCode == 0 || !strings.Contains(string(res.Stderr), code) {
+			t.Fatalf("exit %d (%v), want %q: %s%s", res.ExitCode, err, code, res.Stdout, res.Stderr)
+		}
+		if len(w.starts()) != starts || len(w.ended()) != 0 || w.member("worker").Operation != nil {
+			t.Fatalf("a refusal changed the member: %+v", w.records())
+		}
+	}
+	refused("switched off", "worker")
+	w.run(0, "config", "set", "experimental.headless", "true", "--global")
+	w.mode("codex-untrusted", true)
+	refused("trust", "worker")
+	w.mode("codex-untrusted", false)
+
+	t.Cleanup(func() {
+		if t.Failed() {
+			files, _ := filepath.Glob(filepath.Join(w.root.Dir, "run", "*"))
+			listed, _ := json.Marshal(w.member("worker"))
+			t.Logf("%s\n%q", listed, files)
+		}
+	})
+	lives := func(place string, states ...string) listedMember {
+		t.Helper()
+		starts := len(w.starts())
+		member := w.restart("worker", states...)
+		if member.Operation.State != "done" {
+			t.Fatalf("to %s: %+v\n%+v\n%s", place, member.Operation, w.records(), w.screens())
+		}
+		last := w.starts()[len(w.starts())-1]
+		if len(w.starts()) != starts+1 || last.Session != session || !last.Resumed || (last.Prompt == "headless") != (place == "headless") {
+			t.Fatalf("to %s: %+v", place, w.starts())
+		}
+		return member
+	}
+	lives("headless", "--host", "headless")
+
+	// A message starts a turn, and nothing reaches the terminal.
+	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask")
+	stream := func() *headless.Stream {
+		answer, err := headless.ReadStream(w.ctx, w.root, w.member("worker").Pane, 0, 0)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, w.screens())
+		}
+		return answer
+	}
+	w.until("the question", func() bool { return len(stream().Questions) == 1 })
+	question := stream().Questions[0]
+	if tool := question.Form.Tool; tool == nil || tool.Command == nil || *tool.Command != "touch x" {
+		t.Fatalf("%+v", question)
+	}
+	// This test may itself run below an agent. The tmux server does not.
+	answer := map[string]any{"formId": question.ID, "answer": map[string]any{"decision": "allow"}}
+	request, _ := json.Marshal(map[string]any{"version": 1, "operation": "forms.answer", "input": answer})
+	if err := os.WriteFile(filepath.Join(w.dir, "answer.json"), request, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	person := w.person()
+	if status, screen := person.ran(flavor.Binary + " api < answer.json"); status != "0" || !strings.Contains(screen, `"delivered":true`) {
+		t.Fatalf("exit %s: %s", status, screen)
+	}
+	if status, screen := person.ran(flavor.Binary + " api < answer.json"); status == "0" || !strings.Contains(screen, "FORM_CLOSED") && !strings.Contains(screen, "FORM_NOT_FOUND") {
+		t.Fatalf("a second answer, exit %s: %s", status, screen)
+	}
+	w.until("the turn to end", func() bool { return !stream().Working })
+
+	lives("headless")
+	lives("pty", "--host", "pty")
+
+	w.mode("codex-refuse", true)
+	member := w.restart("worker", "--host", "headless")
+	if member.Operation.State != "failed" || !strings.Contains(member.Operation.Reason, "the test refuses it") ||
+		!strings.Contains(member.Operation.Reason, "is back where it was") {
+		t.Fatalf("%+v\n%s", member.Operation, w.screens())
+	}
+	last := w.starts()[len(w.starts())-1]
+	if last.Session != session || !last.Resumed || last.Prompt == "headless" || member.RunningDriver != "codex" {
+		t.Fatalf("not back: %+v %+v", last, member)
+	}
+	if body, err := os.ReadFile(settings); err != nil || string(body) != "# mine\nmodel = \"x\"\n" {
+		t.Fatalf("Codex's settings changed: %q %v", body, err)
+	}
+	named, err := os.ReadFile(filepath.Join(w.dir, "named.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(named)) {
+		var start struct{ Params map[string]any }
+		if err := json.Unmarshal([]byte(line), &start); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"cwd", "sandbox", "approvalPolicy", "approvalsReviewer"} {
+			if text, _ := start.Params[field].(string); text == "" {
+				t.Errorf("a start does not name its %s: %s", field, line)
+			}
+		}
+	}
+	if !slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool { return r.Kind == "answer" }) {
+		t.Errorf("no answer arrived: %+v", w.records())
+	}
+	w.run(0, "stop", "worker")
+}

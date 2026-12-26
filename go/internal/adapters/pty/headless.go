@@ -15,11 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
-// HeadlessHost is what a person types after --host for a member without a
-// terminal program. Inside it is the built-in host: the supervisor keeps the
-// member as ever, and TMT's runner has the place of the agent's own screen.
-const HeadlessHost = "headless"
-
 const headlessInputRefused = "this agent is headless: it takes messages, not keys or pasted text"
 
 // ErrHeadlessKeys refuses keys for a member that has nothing to read them.
@@ -33,7 +28,7 @@ func HeadlessProgram(args []string) bool {
 		args = args[:end]
 	}
 	at := slices.Index(args, "--host")
-	return at >= 0 && at+1 < len(args) && args[at+1] == HeadlessHost
+	return at >= 0 && at+1 < len(args) && args[at+1] == core.HeadlessHost
 }
 
 // Headless reports whether a member's supervisor keeps a headless agent now.

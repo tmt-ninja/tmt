@@ -10,13 +10,14 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -34,18 +35,13 @@ const headlessSetting = "experimental.headless"
 // here on it is the built-in host with headless set, so that nothing else has
 // to ask which host it is.
 func (inv *invocation) settleHeadless() {
-	if inv.options["host"] == pty.HeadlessHost {
-		inv.options["host"], inv.headless = "pty", true
+	if inv.options["host"] == core.HeadlessHost {
+		inv.options["host"], inv.headless = core.BuiltinHost, true
 	}
 }
 
 // builtinHostWord is what a re-entry of this launch says after --host.
-func (inv invocation) builtinHostWord() string {
-	if inv.headless {
-		return pty.HeadlessHost
-	}
-	return "pty"
-}
+func (inv invocation) builtinHostWord() string { return core.BuiltinHostWord(inv.headless) }
 
 func headlessDisabled() *output.Failure {
 	failure := bindingFailure("HEADLESS_DISABLED", "Headless agents are an experiment that is switched off. Nothing was started or changed.", 1)
@@ -57,6 +53,36 @@ func headlessUnsupported(driver string) *output.Failure {
 	failure := bindingFailure("HEADLESS_UNSUPPORTED", fmt.Sprintf("Only Codex can run headless so far, not %s. Nothing was started or changed.", driver), 1)
 	failure.Suggestion = "Start it in a terminal: use the same command without --host headless"
 	return failure
+}
+
+func headlessOptions(effect string) *output.Failure {
+	failure := bindingFailure("HEADLESS_UNSUPPORTED", "A headless Codex takes its model, effort, sandbox, approval policy, folder and -c settings, "+
+		"and no first message or other option. "+effect, 1)
+	failure.Suggestion = "Leave the others out, and send a first message with: " + flavor.Binary + " talk"
+	return failure
+}
+
+func headlessStartFailure(err error, effect string) *output.Failure {
+	var untrusted *headless.NotTrustedError
+	if errors.As(err, &untrusted) {
+		failure := bindingFailure("FOLDER_NOT_TRUSTED", untrusted.Error()+". Nothing was recorded there. "+effect, 1)
+		failure.Suggestion = "If you trust the folder, run codex in it once in a terminal, answer its question and leave it. Then do this again."
+		return failure
+	}
+	return bindingFailure("HEADLESS_FAILED", "Codex could not start headless: "+strings.TrimSuffix(err.Error(), ".")+". "+effect, 1)
+}
+
+// checkHeadlessRun refuses here, where the person is, and not in a terminal
+// that nobody looks at. A run without a tool takes the member's last one, and
+// is checked by its own launcher.
+func (app application) checkHeadlessRun(ctx context.Context, folder string, inv invocation) *output.Failure {
+	if len(inv.operands) < 2 {
+		return nil
+	}
+	if driver := filepath.Base(inv.operands[1]); driver != string(core.DriverCodex) {
+		return headlessUnsupported(driver)
+	}
+	return checkCodexHeadless(ctx, folder, inv.operands[2:], "No agent was launched.")
 }
 
 // headlessCommand puts TMT's runner in the place of the agent's screen.
@@ -80,8 +106,7 @@ func headlessCommand(pane string, command ports.ProcessSpec, resume *core.Resume
 	}
 	plan, err := channel.PlanCodexLaunch(command, folder, session)
 	if err != nil {
-		return refuse("A headless Codex takes its model, effort, sandbox, approval policy, folder and -c settings, " +
-			"and no first message or other option. No agent was launched. Leave those out, and send the message with " + flavor.Binary + " talk.")
+		return ports.ProcessSpec{}, headlessOptions("No agent was launched.")
 	}
 	executable, err := invoke.CoreExecutable()
 	if err != nil {
@@ -101,7 +126,10 @@ func headlessCommand(pane string, command ports.ProcessSpec, resume *core.Resume
 // the end of everything it began.
 func (app application) runHeadless(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	pane, observer := inv.operands[1], runtime.Observer{Process: process.Runner{}}
-	fail := func(failure *output.Failure) int { return publish(stdout, stderr, failure, false) }
+	fail := func(failure *output.Failure) int {
+		headless.NoteFailure(root, pane, failure.Message)
+		return publish(stdout, stderr, failure, false)
+	}
 	host, valid := (core.HostTargets{}).PaneIDHost(pane)
 	var start headless.Start
 	if inv.operands[0] != "codex" || !valid || host != "pty" || json.Unmarshal([]byte(inv.operands[2]), &start) != nil || start.Folder == "" {
@@ -118,18 +146,12 @@ func (app application) runHeadless(ctx context.Context, root home.Root, inv invo
 	agent, err := headless.StartCodex(ctx, ports.ProcessSpec{Path: inv.operands[3], Args: inv.operands[4:],
 		Dir: start.Folder, Env: os.Environ()}, diagnostics)
 	if err != nil {
-		return fail(bindingFailure("HEADLESS_FAILED", err.Error()+".", 1))
+		return fail(headlessStartFailure(err, "No conversation was opened."))
 	}
 	conversation, err := agent.Open(ctx, start)
 	if err != nil {
 		agent.Stop()
-		var untrusted *headless.NotTrustedError
-		if errors.As(err, &untrusted) {
-			failure := bindingFailure("FOLDER_NOT_TRUSTED", untrusted.Error()+". No conversation was opened, and nothing was recorded.", 1)
-			failure.Suggestion = "If you trust it, run codex in that folder once, answer its question, leave it, and start the agent again"
-			return fail(failure)
-		}
-		return fail(bindingFailure("HEADLESS_FAILED", "Codex did not open the conversation: "+strings.TrimSuffix(err.Error(), ".")+".", 1))
+		return fail(headlessStartFailure(err, "No conversation was opened."))
 	}
 	_, _ = fmt.Fprintln(stdout, "Headless: this terminal only shows. Write to the agent on the board ("+flavor.Binary+" ops) or with "+flavor.Binary+" talk.")
 	left, err := headless.Serve(ctx, headless.Member{Root: root, Pane: pane, Agent: agent, Conversation: conversation,
@@ -152,4 +174,35 @@ func warnCommandsLeft(stderr io.Writer, left []headless.Command) {
 	}
 	_ = warn(stderr, flavor.Binary+": commands of the agent still run and could not be ended: "+strings.Join(names, ", "))
 	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "look at each, then end it with: kill PROCESS")
+}
+
+// recordHeadless keeps where this member lives from this start on.
+func (app application) recordHeadless(ctx context.Context, store ports.Store, id core.IdentityID, stderr io.Writer) {
+	err := store.Write(ctx, func(tx ports.StoreTx) error {
+		metadata, err := tx.Identities().ReadMetadata(id)
+		if err != nil || (metadata[core.MemberHeadlessKey] != "") == app.headless() {
+			return err
+		}
+		change := core.MetadataChange{Key: core.MemberHeadlessKey}
+		if app.headless() {
+			change.Value = new("true")
+		}
+		_, err = tx.Identities().ApplyMetadata(id, []core.MetadataChange{change})
+		return err
+	})
+	if err != nil {
+		_ = warn(stderr, flavor.Binary+": could not remember where this member runs; name it with --host at its next start.")
+	}
+}
+
+// afterRunner does what a runner that was killed could not do itself, and
+// answers why one did not start.
+func afterRunner(ctx context.Context, root home.Root, pane string, status int, stderr io.Writer) string {
+	if status > 128 {
+		bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		left, _ := headless.EndLeftCommands(bounded, root, pane, runtime.Observer{Process: process.Runner{}})
+		warnCommandsLeft(stderr, left)
+	}
+	return headless.TakeFailure(root, pane)
 }

@@ -102,35 +102,58 @@ func StartCodex(ctx context.Context, server ports.ProcessSpec, stderr *os.File) 
 func (c *Codex) PID() int             { return c.child.Process.Pid }
 func (c *Codex) Events() <-chan Event { return c.events }
 
+type codexSettings struct {
+	Sandbox  string          `json:"sandbox_mode"`
+	Approval json.RawMessage `json:"approval_policy"`
+	Projects map[string]struct {
+		Trust string `json:"trust_level"`
+	} `json:"projects"`
+}
+
+// settings reads what Codex has on record for a folder, and writes nothing.
+func (c *Codex) settings(ctx context.Context, folder string) (codexSettings, error) {
+	var read struct {
+		Config codexSettings `json:"config"`
+	}
+	if err := c.wire.call(ctx, "config/read", map[string]any{"cwd": folder, "includeLayers": false}, &read); err != nil {
+		return codexSettings{}, fmt.Errorf("could not read Codex's settings: %w", err)
+	}
+	if !slices.ContainsFunc(trustPlaces(folder), func(place string) bool { return read.Config.Projects[place].Trust == "trusted" }) {
+		return codexSettings{}, &NotTrustedError{Folder: folder}
+	}
+	return read.Config, nil
+}
+
+// CheckCodex says why Codex could not start headless in a folder. It opens no
+// conversation, so nothing is recorded.
+func CheckCodex(ctx context.Context, server ports.ProcessSpec) error {
+	agent, err := StartCodex(ctx, server, nil)
+	if err != nil {
+		return err
+	}
+	defer agent.Stop()
+	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
+	defer cancel()
+	_, err = agent.settings(ctx, server.Dir)
+	return err
+}
+
 // Open names the folder, the sandbox, the approval policy and who approves in
 // every start. What the member's options leave out is read from Codex first.
 func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
 	defer cancel()
-	var settings struct {
-		Config struct {
-			Sandbox  string          `json:"sandbox_mode"`
-			Approval json.RawMessage `json:"approval_policy"`
-			Projects map[string]struct {
-				Trust string `json:"trust_level"`
-			} `json:"projects"`
-		} `json:"config"`
-	}
-	if err := c.wire.call(ctx, "config/read", map[string]any{"cwd": start.Folder, "includeLayers": false}, &settings); err != nil {
-		return "", fmt.Errorf("could not read Codex's settings: %w", err)
-	}
-	if !slices.ContainsFunc(trustPlaces(start.Folder), func(place string) bool {
-		return settings.Config.Projects[place].Trust == "trusted"
-	}) {
-		return "", &NotTrustedError{Folder: start.Folder}
+	settings, err := c.settings(ctx, start.Folder)
+	if err != nil {
+		return "", err
 	}
 	params := map[string]any{"cwd": start.Folder, "approvalsReviewer": "user"}
-	params["sandbox"] = first(start.Sandbox, settings.Config.Sandbox, "workspace-write")
+	params["sandbox"] = first(start.Sandbox, settings.Sandbox, "workspace-write")
 	switch {
 	case start.Approval != "":
 		params["approvalPolicy"] = start.Approval
-	case len(settings.Config.Approval) != 0 && string(settings.Config.Approval) != "null":
-		params["approvalPolicy"] = settings.Config.Approval
+	case len(settings.Approval) != 0 && string(settings.Approval) != "null":
+		params["approvalPolicy"] = settings.Approval
 	default:
 		params["approvalPolicy"] = "on-request"
 	}

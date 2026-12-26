@@ -5,6 +5,7 @@ package headless
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +28,8 @@ import (
 )
 
 const (
-	directory = "headless"
+	// As short as the terminals' own "pty": a socket's path has a small limit.
+	directory = "run"
 
 	// What the board can still read. An older cursor is told so, and the
 	// conversation itself is read from the provider's own files.
@@ -72,6 +74,8 @@ type response struct {
 
 // Stream is what happened after a cursor, and how things stand now.
 type Stream struct {
+	// Run changes with each runner, whose cursors begin anew.
+	Run          string  `json:"run"`
 	Conversation string  `json:"conversation"`
 	Working      bool    `json:"working"`
 	Events       []Event `json:"events"`
@@ -82,9 +86,12 @@ type Stream struct {
 }
 
 type Question struct {
+	// ID is TMT's own, and never comes back for another question.
 	ID       string            `json:"id"`
 	OpenedMs uint64            `json:"openedMs"`
 	Form     core.ProviderForm `json:"form"`
+	asked    string            // the provider's ID
+	answered bool
 }
 
 // Member is the agent that a runner keeps, and for whom.
@@ -101,6 +108,7 @@ type Member struct {
 
 type runner struct {
 	Member
+	run string
 	dir *privatedir.Dir
 
 	mu        sync.Mutex
@@ -140,7 +148,7 @@ func Serve(ctx context.Context, member Member) ([]Command, error) {
 		agent.Stop()
 		return nil, err
 	}
-	runner := &runner{Member: member, dir: dir, changed: make(chan struct{})}
+	runner := &runner{Member: member, run: newID(), dir: dir, changed: make(chan struct{})}
 	serving, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	workers.Go(func() { runner.accept(serving, listener, &workers) })
@@ -245,9 +253,19 @@ func (r *runner) take(event Event) {
 	case EventTurnEnded:
 		r.working = false
 	case EventQuestionOpened:
-		r.questions = append(r.questions, Question{ID: event.ID, OpenedMs: event.AtMs, Form: *event.Question})
+		asked := event.ID
+		event.ID = newID()
+		r.questions = append(r.questions, Question{ID: event.ID, OpenedMs: event.AtMs, Form: *event.Question, asked: asked})
 	case EventQuestionGone:
-		r.questions = slices.DeleteFunc(r.questions, func(open Question) bool { return open.ID == event.ID })
+		at := slices.IndexFunc(r.questions, func(open Question) bool { return open.asked == event.ID })
+		if at < 0 {
+			break
+		}
+		event.ID, event.State = r.questions[at].ID, "over"
+		if r.questions[at].answered {
+			event.State = "answered"
+		}
+		r.questions = slices.Delete(r.questions, at, at+1)
 	}
 	r.events = append(r.events, event)
 	r.bytes += eventBytes(event)
@@ -306,7 +324,7 @@ func (r *runner) stream(ctx context.Context, after uint64, wait time.Duration) *
 	defer timer.Stop()
 	for {
 		r.mu.Lock()
-		stream := &Stream{Conversation: r.Conversation, Working: r.working, Cursor: after,
+		stream := &Stream{Run: r.run, Conversation: r.Conversation, Working: r.working, Cursor: after,
 			Events: []Event{}, Questions: append([]Question{}, r.questions...)}
 		if after > r.cursor {
 			// A cursor of another runner: begin anew.
@@ -405,7 +423,7 @@ func (r *runner) do(ctx context.Context, asked request, peer int) response {
 		} else if below {
 			return response{Refused: RefusedAgent, Reason: "an agent's program asked for it"}
 		}
-		if err := r.Agent.Answer(ctx, asked.Question, *asked.Answer); err != nil {
+		if err := r.answer(ctx, asked.Question, *asked.Answer); err != nil {
 			return refusal(err)
 		}
 		if asked.Answer.Reason != nil && strings.TrimSpace(*asked.Answer.Reason) != "" {
@@ -414,10 +432,47 @@ func (r *runner) do(ctx context.Context, asked request, peer int) response {
 			_, _ = r.Agent.Send(ctx, Message{ID: "answer-" + asked.Question, Text: *asked.Answer.Reason})
 		}
 		return response{}
+	case asked.Do == "questions":
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return response{Stream: &Stream{Run: r.run, Conversation: r.Conversation, Working: r.working, Cursor: r.cursor,
+			Events: []Event{}, Questions: append([]Question{}, r.questions...)}}
 	case asked.Do == "stream":
 		return response{Stream: r.stream(ctx, asked.After, time.Duration(min(asked.WaitMs, uint64(streamWait.Milliseconds())))*time.Millisecond)}
 	}
 	return response{Refused: RefusedWrong}
+}
+
+// answer marks the question first, for the provider can say that it is gone
+// before Answer returns.
+func (r *runner) answer(ctx context.Context, id string, answer core.FormAnswer) error {
+	mark := func(answered bool) (string, bool) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		at := slices.IndexFunc(r.questions, func(open Question) bool { return open.ID == id })
+		if at < 0 || answered && r.questions[at].answered {
+			return "", false
+		}
+		r.questions[at].answered = answered
+		return r.questions[at].asked, true
+	}
+	asked, open := mark(true)
+	if !open {
+		return ErrQuestionGone
+	}
+	err := r.Agent.Answer(ctx, asked, answer)
+	if errors.Is(err, ErrAnswerUnfit) {
+		mark(false)
+	}
+	return err
+}
+
+// newID is a UUID, as every reference that a client sends back has to be.
+func newID() string {
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
+	raw[6], raw[8] = raw[6]&0x0f|0x40, raw[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[:4], raw[4:6], raw[6:8], raw[8:10], raw[10:])
 }
 
 func refusal(err error) response {

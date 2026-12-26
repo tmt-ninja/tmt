@@ -162,7 +162,7 @@ func (s *requestSession) openOpsAuxiliary(ctx context.Context, id core.IdentityI
 			directory = "/"
 		}
 	}
-	shell, _ := opsRelaunchProgram(id, ptyprotocol.RelaunchShell)
+	shell, _ := opsRelaunchProgram(id, ptyprotocol.RelaunchShell, false)
 	terminal, err := pty.OpenAuxiliary(ctx, s.root, executable, pty.AuxiliaryOwner{Identity: id, Member: member}, directory, shell)
 	var unconfirmed *pty.AuxiliaryOpenUnconfirmed
 	switch {

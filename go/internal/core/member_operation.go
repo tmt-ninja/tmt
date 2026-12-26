@@ -59,6 +59,12 @@ type MemberOperation struct {
 	Blank bool `json:"blank,omitempty"`
 	// WhenIdle never stops the member inside a turn, however long it queued.
 	WhenIdle bool `json:"whenIdle,omitempty"`
+	// Host is HeadlessHost or BuiltinHost when the member runs there
+	// afterwards. FromHost is where it ran, when that is another place, and
+	// Back says that Host failed and the member returns there.
+	Host     string `json:"host,omitempty"`
+	FromHost string `json:"fromHost,omitempty"`
+	Back     bool   `json:"back,omitempty"`
 	// Accepted stands for the start options that a person agreed to miss.
 	Accepted      string `json:"accepted,omitempty"`
 	Reason        string `json:"reason,omitempty"`
@@ -82,6 +88,10 @@ func (o MemberOperation) Working() bool {
 	}
 	return false
 }
+
+// Moves reports an operation that takes the member to another place: no
+// launcher of the old place may start the new agent there.
+func (o MemberOperation) Moves() bool { return o.FromHost != "" }
 
 // Finished reports a state nothing changes any more.
 func (o MemberOperation) Finished() bool {

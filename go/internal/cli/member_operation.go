@@ -34,6 +34,8 @@ type memberOperationDocument struct {
 	Model         string                    `json:"model,omitempty"`
 	Effort        string                    `json:"effort,omitempty"`
 	Fresh         bool                      `json:"fresh,omitempty"`
+	Host          string                    `json:"host,omitempty"`
+	FromHost      string                    `json:"fromHost,omitempty"`
 	Reason        string                    `json:"reason,omitempty"`
 	RequestedAtMs uint64                    `json:"requestedAtMs"`
 	SinceMs       uint64                    `json:"sinceMs"`
@@ -51,6 +53,9 @@ func (o memberOperationDocument) command(name core.Name) string {
 			words = append(words, option[0], core.CommandWord(option[1]))
 		}
 	}
+	if o.FromHost != "" {
+		words = append(words, "--host", o.Host)
+	}
 	if o.Fresh {
 		words = append(words, "--new")
 	}
@@ -62,7 +67,7 @@ func (o memberOperationDocument) command(name core.Name) string {
 
 func projectOperation(o core.MemberOperation) *memberOperationDocument {
 	return &memberOperationDocument{ID: o.ID, Kind: o.Kind, State: o.State, Driver: o.Driver, From: o.From, Model: o.Model,
-		Effort: o.Effort, Fresh: o.Fresh, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs, whenIdle: o.WhenIdle}
+		Effort: o.Effort, Fresh: o.Fresh, Host: o.Host, FromHost: o.FromHost, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs, whenIdle: o.WhenIdle}
 }
 
 func readOperation(tx ports.StoreTx, id core.IdentityID) (*core.MemberOperation, error) {
@@ -233,6 +238,13 @@ func (app application) continueWaitingOperations(ctx context.Context, root home.
 type operationLaunch struct {
 	identity core.IdentityID
 	refusal  *output.Failure
+	// headless: this launch gives the agent no screen.
+	headless bool
+}
+
+// headless reports a launch without a screen.
+func (app application) headless() bool {
+	return app.operationLaunch != nil && app.operationLaunch.headless
 }
 
 // refuseLaunch prints a launch refusal, which also names the result of the
@@ -254,6 +266,7 @@ func (app application) runMemberLaunch(ctx context.Context, root home.Root, inv 
 	if app.operationLaunch == nil {
 		app.operationLaunch = &operationLaunch{}
 	}
+	app.operationLaunch.headless = inv.headless
 	var terminal *term.State
 	if app.stdin != nil {
 		terminal, _ = term.GetState(int(app.stdin.Fd()))
@@ -320,7 +333,9 @@ func (app application) settleOperationLaunch(ctx context.Context, root home.Root
 		if operation.Finished() || operation.Owner != nil {
 			return false
 		}
-		operation.State = core.OperationFailed
+		if !operation.Moves() || operation.Back {
+			operation.State = core.OperationFailed
+		} // Else the worker reads the reason, and takes the member back.
 		operation.Reason = fmt.Sprintf("%s ended before it was ready (exit status %d). Its pane shows why.", operation.Driver, status)
 		if refusal := app.operationLaunch.refusal; refusal != nil {
 			operation.Reason = refusal.Message
@@ -351,6 +366,11 @@ func (app application) takeOver(ctx context.Context, root home.Root, id core.Ide
 	}
 	operation := *view.operation
 	waited := operation.State == core.OperationWaiting
+	if waited && operation.Moves() {
+		// The next agent starts in another place, which is the worker's to do.
+		_ = startMemberOperation(bounded, root, id, operation.ID)
+		return nil
+	}
 	switch {
 	case operation.State == core.OperationStarting && operation.Owner != nil && *operation.Owner == owner:
 		// The worker is still recording the stop, which the resume builds on.

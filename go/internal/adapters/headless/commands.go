@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/privatedir"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/verifiedstop"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -205,4 +206,29 @@ func readCommands(dir *privatedir.Dir, pane string) ([]Command, error) {
 	}
 	var commands []Command
 	return commands, json.Unmarshal(body, &commands)
+}
+
+// NoteFailure keeps why a runner did not start, for the launcher above it.
+func NoteFailure(root home.Root, pane, reason string) {
+	if dir, err := privatedir.Open(root.Dir, directory, true); err == nil {
+		_ = dir.Replace(pane+".failed", []byte(reason))
+		_ = dir.Close()
+	}
+}
+
+// TakeFailure is that reason, once; empty when the runner did start.
+func TakeFailure(root home.Root, pane string) string {
+	dir, err := privatedir.Open(root.Dir, directory, false)
+	if err != nil {
+		return ""
+	}
+	defer dir.Close()
+	file, err := dir.Open(pane+".failed", os.O_RDONLY)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	reason, _ := io.ReadAll(io.LimitReader(file, 4096))
+	_ = dir.Remove(pane + ".failed")
+	return string(reason)
 }

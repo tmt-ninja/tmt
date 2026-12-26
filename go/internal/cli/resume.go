@@ -32,7 +32,6 @@ import (
 )
 
 func (app application) runResume(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	app.headless = inv.headless
 	// Native resume_command.rs prepare (:85-87): an unnamed resume, show or
 	// forget refuses a shared runtime host before anything else.
 	if len(inv.operands) == 0 {

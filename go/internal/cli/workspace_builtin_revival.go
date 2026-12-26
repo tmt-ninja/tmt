@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -19,7 +20,7 @@ func startWorkspaceBuiltinMember(ctx context.Context, root home.Root, id core.Id
 	if err != nil {
 		return workspaceBuiltinStartFailure(err.Error())
 	}
-	started, err := pty.StartMember(ctx, root, executable, pty.RelaunchArguments(id, fresh), folder)
+	started, err := pty.StartMember(ctx, root, executable, pty.RelaunchArguments(id, fresh, storage.MemberHeadless(ctx, root, id)), folder)
 	var exited *pty.LaunchExited
 	var unconfirmed *pty.LaunchUnconfirmed
 	switch {

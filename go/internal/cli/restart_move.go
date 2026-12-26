@@ -1,0 +1,134 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+// checkHeadless says what a headless start would miss, before anything of the
+// member is stopped.
+func (app application) checkHeadless(ctx context.Context, root home.Root, view restartView, plan *startOptionsPlan) *output.Failure {
+	settings, err := loadSettings(root)
+	if err != nil {
+		return configFileFailure(err)
+	}
+	if settings[headlessSetting].value != true {
+		return headlessDisabled()
+	}
+	folder := app.memberFolder(root, view)
+	if folder == "" {
+		return restartRefusal("RESUME_UNAVAILABLE", "TMT does not know the folder of "+string(view.identity.Name)+". Nothing was stopped.")
+	}
+	words, ok := plan.give(folder, nil)
+	if !ok {
+		return startOptionsUnavailable()
+	}
+	return checkCodexHeadless(ctx, folder, words, "Nothing was stopped.")
+}
+
+// checkCodexHeadless asks Codex itself, which records nothing for it.
+func checkCodexHeadless(ctx context.Context, folder string, options []string, effect string) *output.Failure {
+	path, err := exec.LookPath(string(core.DriverCodex))
+	if err != nil {
+		return bindingFailure("LAUNCH_FAILED", "codex is not installed here. "+effect, 1)
+	}
+	plan, err := channel.PlanCodexLaunch(ports.ProcessSpec{Path: path, Args: options, Dir: folder, Env: os.Environ()}, folder, "")
+	if err != nil {
+		return headlessOptions(effect)
+	}
+	if err := headless.CheckCodex(ctx, plan.Headless().Server); err != nil {
+		return headlessStartFailure(err, effect)
+	}
+	return nil
+}
+
+// memberFolder is the folder of the running agent, or the last one recorded.
+func (app application) memberFolder(root home.Root, view restartView) string {
+	if view.binding != nil && view.binding.Session.Runtime != nil {
+		if folder, ok := sys.ProcessCwd(int(view.binding.Session.Runtime.PID)); ok {
+			return folder
+		}
+	}
+	if folder, err := workspace.BuiltinMemberFolder(root, view.identity.ID); err == nil && folder != nil {
+		return *folder
+	}
+	return ""
+}
+
+// launchMoved starts the next agent on the built-in host, in a terminal or
+// headless, whatever place the member had. The supervisor learns which from
+// the program that it is told to start, so no launcher of the old place does.
+func (w *restartWorker) launchMoved(ctx context.Context, view restartView, binding *core.Binding, executable string) *output.Failure {
+	outside := binding != nil && binding.Server.Host != core.BuiltinHost
+	args := append(restartArguments(*view.operation, true, outside), "--", string(w.id))
+	folder := w.folder
+	if folder == "" {
+		var err error
+		if folder, err = invoke.HomeDir(); err != nil {
+			return builtinLaunchFailure(err)
+		}
+	}
+	_, err := w.app.launchBuiltIn(ctx, w.root, executable, args, string(w.id), string(view.identity.Name), filepath.Clean(folder), !view.operation.Fresh, io.Discard)
+	return builtinLaunchFailure(err)
+}
+
+// goBack takes a member whose new place failed back to the one it had, with
+// its conversation, and says so. Any other failure stays what it is.
+func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *output.Failure {
+	view, err := w.view(ctx)
+	if err != nil || !view.operation.Moves() || view.operation.Back || !view.operation.Stopped {
+		return failure
+	}
+	reason, name := failure.Message, string(view.identity.Name)
+	if view.operation.Reason != "" {
+		reason = view.operation.Reason
+	}
+	if w.advance(ctx, func(o *core.MemberOperation) {
+		o.Host, o.FromHost, o.Back = o.FromHost, o.Host, true
+		o.State, o.Owner, o.Reason = core.OperationStarting, nil, ""
+		if view.binding != nil {
+			o.Runtime = view.binding.Session.Runtime
+		}
+	}) != nil {
+		return failure
+	}
+	if view, err = w.view(ctx); err != nil {
+		return failure
+	}
+	again := w.launchElsewhere(ctx, *view, w.was, false)
+	if again == nil {
+		again = w.watch(ctx)
+	}
+	if again != nil {
+		failure.Message = reason + " " + name + " could not be brought back either: " + again.Message
+		return failure
+	}
+	failure.Message = reason + " " + name + " is back where it was, with its conversation."
+	// watch has finished the operation as done: what was asked for was not.
+	_ = w.app.updateOperation(ctx, w.id, w.operationID, func(o *core.MemberOperation) bool {
+		o.State, o.Reason = core.OperationFailed, failure.Message
+		return true
+	})
+	return failure
+}
+
+// runnerAnswers: the runner listens only once its agent has the conversation.
+func runnerAnswers(ctx context.Context, root home.Root, view restartView) bool {
+	_, err := headless.ReadStream(ctx, root, view.binding.PaneID, 0, 0)
+	return err == nil
+}

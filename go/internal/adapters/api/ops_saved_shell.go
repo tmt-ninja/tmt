@@ -97,7 +97,7 @@ func (s *requestSession) openOpsSavedShell(ctx context.Context, input opsSavedRe
 	if err != nil {
 		return nil, notStarted
 	}
-	shell, _ := opsRelaunchProgram(core.IdentityID(state.ID), ptyprotocol.RelaunchShell)
+	shell, _ := opsRelaunchProgram(core.IdentityID(state.ID), ptyprotocol.RelaunchShell, false)
 	shellID := pty.NewSavedShellID()
 	state, err = s.store.ReserveSavedShell(ctx, state.ID, state.Revision, shellID)
 	if err != nil {

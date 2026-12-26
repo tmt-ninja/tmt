@@ -68,13 +68,15 @@ func TestOpsTerminalRelaunchBuildsNativeArguments(t *testing.T) {
 	const id core.IdentityID = "11111111-1111-4111-8111-111111111111"
 	t.Setenv("TMT_EXECUTABLE", "/untrusted/tmt")
 	for _, tc := range []struct {
-		kind ptyprotocol.RelaunchKind
-		want []string
+		kind     ptyprotocol.RelaunchKind
+		headless bool
+		want     []string
 	}{
-		{ptyprotocol.RelaunchResume, []string{"resume", "--host", "pty", "--", string(id)}},
-		{ptyprotocol.RelaunchNew, []string{"resume", "--host", "pty", "--new", "--", string(id)}},
+		{ptyprotocol.RelaunchResume, false, []string{"resume", "--host", "pty", "--", string(id)}},
+		{ptyprotocol.RelaunchResume, true, []string{"resume", "--host", "headless", "--", string(id)}},
+		{ptyprotocol.RelaunchNew, false, []string{"resume", "--host", "pty", "--new", "--", string(id)}},
 	} {
-		got, fault := opsRelaunchProgram(id, tc.kind)
+		got, fault := opsRelaunchProgram(id, tc.kind, tc.headless)
 		if fault != nil || len(got) == 0 || !filepath.IsAbs(got[0]) || got[0] == "/untrusted/tmt" || !slices.Equal(got[1:], tc.want) {
 			t.Fatalf("program %v: %q, %v", tc.kind, got, fault)
 		}
@@ -82,7 +84,7 @@ func TestOpsTerminalRelaunchBuildsNativeArguments(t *testing.T) {
 	// Only a shell that can run is taken from the caller; else the account's.
 	for _, shell := range []string{"/bin/sh", "relative", "/private/fixture/shell"} {
 		t.Setenv("SHELL", shell)
-		got, fault := opsRelaunchProgram(id, ptyprotocol.RelaunchShell)
+		got, fault := opsRelaunchProgram(id, ptyprotocol.RelaunchShell, false)
 		if fault != nil || len(got) != 2 || !filepath.IsAbs(got[0]) || got[1] != "-l" || got[0] == "/private/fixture/shell" {
 			t.Fatalf("login shell of %q: %q, %v", shell, got, fault)
 		}

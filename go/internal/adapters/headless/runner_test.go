@@ -382,7 +382,7 @@ func TestAMessageJoinsWaitsOrBeginsATurn(t *testing.T) {
 	f := newFixture(t, "trusted")
 	f.serve()
 	f.say("command", false)
-	f.until(EventQuestionOpened)
+	opened := f.until(EventQuestionOpened)
 	f.say("more", false)
 	f.say("later", true)
 	if len(f.received("turn/steer")) != 1 || len(f.received("thread/queue/add")) != 1 {
@@ -393,7 +393,7 @@ func TestAMessageJoinsWaitsOrBeginsATurn(t *testing.T) {
 	if len(f.received("turn/start")) != 2 {
 		t.Fatal("the late message began no turn")
 	}
-	if gone := f.until(EventQuestionGone); gone.ID != "7" {
+	if gone := f.until(EventQuestionGone); gone.ID != opened.ID || gone.State != "over" {
 		t.Fatal(gone)
 	}
 }

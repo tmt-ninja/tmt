@@ -27,3 +27,18 @@ func HasWaitingMemberOperation(ctx context.Context, root home.Root) bool {
 	})
 	return err == nil && waiting
 }
+
+// MemberHeadless is whether the member's agent ran headless last.
+func MemberHeadless(ctx context.Context, root home.Root, id core.IdentityID) bool {
+	var marks []string
+	err := withCurrentReadOnlyDatabase(ctx, root, "headless members", callerContextWaitMs, func(r records) error {
+		var err error
+		marks, err = scanRows(r, `SELECT value FROM identity_metadata WHERE identity_id=? AND key=?`, func(row scanner) (string, error) {
+			var mark string
+			err := row.Scan(&mark)
+			return mark, err
+		}, string(id), core.MemberHeadlessKey)
+		return err
+	})
+	return err == nil && len(marks) != 0
+}

@@ -108,6 +108,19 @@ type restartView struct {
 	operation *core.MemberOperation
 	// untouched: the bound Claude surely has taken nothing yet.
 	untouched bool
+	// headless: the member's agent ran without a screen last.
+	headless bool
+}
+
+// place is where the member runs, or ran last, as --host names it.
+func (v restartView) place() string {
+	switch {
+	case v.binding != nil && v.binding.Server.Host != core.BuiltinHost:
+		return v.binding.Server.Host
+	case v.binding != nil || v.headless:
+		return core.BuiltinHostWord(v.headless)
+	}
+	return ""
 }
 
 func readRestartView(ctx context.Context, store ports.Store, id core.IdentityID) (view *restartView, err error) {
@@ -137,9 +150,11 @@ func restartViewIn(tx ports.StoreTx, id core.IdentityID) (*restartView, error) {
 	if view.display, err = tx.Bindings().ReadRuntimeDisplay(id); err != nil {
 		return nil, err
 	}
-	if view.operation, err = readOperation(tx, id); err != nil {
+	metadata, err := tx.Identities().ReadMetadata(id)
+	if err != nil {
 		return nil, err
 	}
+	view.operation, view.headless = core.ReadMemberOperation(metadata[core.MemberOperationKey]), metadata[core.MemberHeadlessKey] != ""
 	if view.idleSinceStart() {
 		ended, err := tx.Bindings().MayHaveEndedTurn(id, view.display.Activity.SinceMs, uint64(time.Now().UnixMilli()))
 		if err != nil {
@@ -263,6 +278,11 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 	plan, failure := app.checkRestartOptions(ctx, root, *view, operation, inv, os.Stderr)
 	if failure != nil {
 		return failure
+	}
+	if operation.Host == core.HeadlessHost {
+		if failure := app.checkHeadless(ctx, root, *view, plan); failure != nil {
+			return failure
+		}
 	}
 	operation.Accepted = plan.missing
 	endOccupant, failure := app.terminalOccupant(ctx, root, view.identity, view.binding,
@@ -532,6 +552,12 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 	if inv.has("driver") {
 		target = core.DriverName(inv.options["driver"])
 	}
+	place, host := view.place(), ""
+	if inv.has("host") {
+		host = inv.builtinHostWord()
+	} else if place == core.HeadlessHost {
+		host = place
+	}
 	switch {
 	case target == "":
 		return nil, bindingFailure("RESUME_UNAVAILABLE", fmt.Sprintf("No agent is recorded for %s, so there is nothing to restart. Start one in its pane with: %s run -- %s <agent>",
@@ -540,7 +566,11 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		return nil, bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf("%s cannot start %s for a member; nothing was stopped.", flavor.Binary, target), 1)
 	case target == core.DriverAgy && inv.options["effort"] != "":
 		return nil, bindingFailure("RESUME_SETTINGS_INVALID", "agy has no effort setting; nothing was stopped.", 1)
-	case view.binding != nil && view.binding.Server.Host == "pty" && target != core.DriverClaude && target != core.DriverCodex:
+	case host == core.HeadlessHost && target != core.DriverCodex:
+		failure := headlessUnsupported(string(target))
+		failure.Suggestion = "Give it a terminal with: " + flavor.Binary + " restart --host pty -- " + core.CommandWord(name)
+		return nil, failure
+	case (host == core.BuiltinHost || host == "" && view.place() == core.BuiltinHost) && target != core.DriverClaude && target != core.DriverCodex:
 		return nil, bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf(
 			"The built-in terminal can start only Claude and Codex. Nothing was stopped. For %s, use a tmux, Herdr or Rex pane.", target), 1)
 	}
@@ -558,7 +588,11 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 	now := uint64(wallClock{}.NowMs())
 	operation := &core.MemberOperation{ID: talkUUID(), Kind: core.MemberRestart, State: core.OperationQueued,
 		Driver: target, From: current, Model: inv.options["model"], Effort: inv.options["effort"],
-		FreshAsked: inv.has("new"), WhenIdle: inv.has("when-idle"), RequestedAtMs: now, SinceMs: now}
+		FreshAsked: inv.has("new"), WhenIdle: inv.has("when-idle"), Host: host, RequestedAtMs: now, SinceMs: now}
+	if host != "" && host != place {
+		// A move never cuts a turn short.
+		operation.FromHost, operation.WhenIdle = place, true
+	}
 	if view.binding != nil {
 		operation.Runtime = view.binding.Session.Runtime
 	}
@@ -567,7 +601,7 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		// Its settings are not in the session's own state before its first turn.
 		operation.Model, operation.Effort = cmp.Or(operation.Model, last.Model), cmp.Or(operation.Effort, last.Effort)
 	}
-	if inv.has("when-idle") && view.working() {
+	if operation.WhenIdle && view.working() {
 		operation.State = core.OperationWaiting
 	}
 	return operation, nil
@@ -706,8 +740,9 @@ func (app application) runMemberOperationWorker(ctx context.Context, root home.R
 		return 1
 	}
 	defer closeStore()
-	worker := restartWorker{app: app, root: root, id: id, operationID: operationID, self: ownNoticeProcess(ctx)}
+	worker := &restartWorker{app: app, root: root, id: id, operationID: operationID, self: ownNoticeProcess(ctx)}
 	if failure := worker.run(ctx); failure != nil {
+		failure = worker.goBack(ctx, failure)
 		_ = app.failOperation(ctx, id, operationID, failure.Message)
 		return 1
 	}
@@ -720,6 +755,9 @@ type restartWorker struct {
 	id          core.IdentityID
 	operationID string
 	self        *core.ProcessIncarnation
+	// was is where the member ran before a move, and folder its agent's.
+	was    *core.Binding
+	folder string
 }
 
 var errOperationTaken = errors.New("another process owns this operation")
@@ -752,7 +790,7 @@ func (w restartWorker) advance(ctx context.Context, change func(*core.MemberOper
 	})
 }
 
-func (w restartWorker) run(ctx context.Context) *output.Failure {
+func (w *restartWorker) run(ctx context.Context) *output.Failure {
 	unavailable := bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
 	if w.self == nil {
 		return bindingFailure("PROCESS_ERROR", "The restart could not prove its own process; nothing was stopped.", 1)
@@ -827,7 +865,7 @@ func (w restartWorker) idle(ctx context.Context, view *restartView) bool {
 // replace asks for the handoff, stops the old agent once and starts the new
 // one. It returns once the new agent's launch has begun, or with again when the
 // operation has to be read anew: its member began a turn that has to end first.
-func (w restartWorker) replace(ctx context.Context) (again bool, refused *output.Failure) {
+func (w *restartWorker) replace(ctx context.Context) (again bool, refused *output.Failure) {
 	view, err := w.view(ctx)
 	if errors.Is(err, errOperationTaken) {
 		return false, nil
@@ -870,8 +908,9 @@ func (w restartWorker) replace(ctx context.Context) (again bool, refused *output
 		}
 		binding = view.binding
 	}
+	w.was, w.folder = binding, w.app.memberFolder(w.root, *view)
 	var owner *core.ProcessIncarnation
-	if alive && binding.Session.LaunchOwner != nil && processAlive(ctx, binding.Session.LaunchOwner) {
+	if alive && !operation.Moves() && binding.Session.LaunchOwner != nil && processAlive(ctx, binding.Session.LaunchOwner) {
 		owner = binding.Session.LaunchOwner
 	}
 	if err := w.advance(ctx, func(o *core.MemberOperation) {
@@ -1029,6 +1068,9 @@ func (w restartWorker) launchElsewhere(ctx context.Context, view restartView, bi
 	if err != nil {
 		return bindingFailure("LAUNCH_FAILED", "The new agent was not started: the "+flavor.Binary+" executable could not be located.", 1)
 	}
+	if op := view.operation; op.Moves() && (op.Host == core.HeadlessHost || op.Host == core.BuiltinHost) {
+		return w.launchMoved(ctx, view, binding, executable)
+	}
 	if binding != nil && binding.Server.Host == "pty" {
 		program := append([]string{executable}, append(restartArguments(*view.operation, true, false), "--", string(w.id))...)
 		return w.launchBuiltin(ctx, view, *binding, program)
@@ -1139,7 +1181,7 @@ func builtinLaunchFailure(err error) *output.Failure {
 func restartArguments(operation core.MemberOperation, builtin, elsewhere bool) []string {
 	args := []string{"--operation", operation.ID}
 	if builtin {
-		args = append(args, "--host", "pty")
+		args = append(args, "--host", core.BuiltinHostWord(operation.Host == core.HeadlessHost))
 	}
 	// The conversation was looked for before anything was stopped, as far as its
 	// folder is known. Now its driver decides.
@@ -1181,22 +1223,26 @@ func (w restartWorker) watch(ctx context.Context) *output.Failure {
 			return nil
 		}
 		if err == nil {
-			running := view.replaced()
+			running, headless := view.replaced(), view.operation.Host == core.HeadlessHost
+			if view.operation.Moves() && !view.operation.Back && view.operation.Reason != "" {
+				return bindingFailure("LAUNCH_FAILED", view.operation.Reason, 1)
+			}
 			switch {
 			case running && launchedAt.IsZero():
 				launchedAt = time.Now()
 			case !running && launchedAt.IsZero() && time.Since(started) > restartLaunchWithin:
 				return bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1)
 			}
-			if running && view.ready() ||
-				running && !view.reportsStart() && time.Since(launchedAt) > restartSettled && processAlive(ctx, view.binding.Session.Runtime) {
+			if running && headless && runnerAnswers(ctx, w.root, *view) ||
+				running && !headless && view.ready() ||
+				running && !headless && !view.reportsStart() && time.Since(launchedAt) > restartSettled && processAlive(ctx, view.binding.Session.Runtime) {
 				_ = w.advance(ctx, func(o *core.MemberOperation) { o.State, o.Reason = core.OperationDone, "" })
 				return nil
 			}
 			if running && !processAlive(ctx, view.binding.Session.Runtime) {
 				return bindingFailure("LAUNCH_FAILED", string(view.operation.Driver)+" ended before it was ready.", 1)
 			}
-			if running && view.operation.State != core.OperationNeedsYou && time.Since(launchedAt) > restartReadyWithin {
+			if running && !headless && view.operation.State != core.OperationNeedsYou && time.Since(launchedAt) > restartReadyWithin {
 				_ = w.advance(ctx, func(o *core.MemberOperation) {
 					o.State = core.OperationNeedsYou
 					o.Reason = fmt.Sprintf("%s waits. Its pane may ask for a login or trust.", o.Driver)

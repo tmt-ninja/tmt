@@ -101,8 +101,6 @@ type application struct {
 	stdin     *os.File
 	requests  ports.RequestService
 	store     ports.Store
-	// headless: this launch gives the agent no screen.
-	headless bool
 	// hookStarted replaces a provider callback's budget start in tests.
 	hookStarted        time.Time
 	caller             callerSelector

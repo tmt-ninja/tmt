@@ -26,6 +26,9 @@ type opsFormAnswer struct {
 	Choices  *[][]*uint64 `json:"choices"`
 	Other    *[]*string   `json:"other"`
 	Decision *string      `json:"decision"`
+	// Reason and Values are for the forms of headless members.
+	Reason *string        `json:"reason"`
+	Values map[string]any `json:"values"`
 }
 
 type opsFormAnswerInput struct {
@@ -102,6 +105,14 @@ func (s *requestSession) respondOpsFormsList(ctx context.Context, raw jsontext.V
 			document.AnswerIn = "client"
 		}
 		open = append(open, document)
+	}
+	asked, err := s.headlessForms(ctx, input.ID)
+	if err != nil {
+		return nil, unavailable()
+	}
+	person := len(asked) != 0 && answersAsPerson(ctx)
+	for _, form := range asked {
+		open = append(open, form.document(person))
 	}
 	return map[string]any{"forms": open}, nil
 }
@@ -228,6 +239,15 @@ func (s *requestSession) respondOpsFormsAnswer(ctx context.Context, raw jsontext
 		return nil, unavailable()
 	}
 	if form == nil {
+		asked, err := s.headlessForms(ctx, nil)
+		if err != nil {
+			return nil, unavailable()
+		}
+		for _, form := range asked {
+			if form.question.ID == input.FormID {
+				return s.answerHeadless(ctx, form, *input.Answer)
+			}
+		}
 		return nil, &Fault{Code: "FORM_NOT_FOUND", Message: "No form has this ID."}
 	}
 	session, err := readOpsOpenForm(ctx, s.store, *form)
@@ -236,6 +256,9 @@ func (s *requestSession) respondOpsFormsAnswer(ctx context.Context, raw jsontext
 	}
 	if session == nil {
 		return nil, formClosed()
+	}
+	if input.Answer.Reason != nil || input.Answer.Values != nil {
+		return nil, formAnswerInvalid("A form in a terminal takes no reason and no values.")
 	}
 	answer, fault := validateOpsFormAnswer(form.Form, *input.Answer)
 	if fault != nil {

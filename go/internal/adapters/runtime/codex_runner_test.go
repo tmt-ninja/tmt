@@ -101,3 +101,38 @@ func TestBelowAgentLooksAtEveryParent(t *testing.T) {
 		})
 	}
 }
+
+// Stop, restart and the hooks ask for a member's main process. Without a
+// screen that is the runner, seen from below it and from itself.
+func TestTheRunnerIsTheMainProcess(t *testing.T) {
+	ours := "/fixture/" + flavor.Binary
+	rows := "10 1 sh\n18 10 " + ours + "\n20 18 codex\n40 20 " + flavor.Binary
+	for _, tc := range []struct {
+		name, args, provider, rows string
+		caller, want               int
+	}{
+		{"its hook", " __headless codex", "codex", rows, 40, 18},
+		{"itself", " __headless codex", "codex", rows, 18, 18},
+		{"another program of ours above", " run codex", "codex", rows, 40, 20},
+		{"another program of ours itself", " run codex", "codex", rows, 18, 0},
+		{"another provider's hook", " __headless codex", "claude", rows, 40, 0},
+		{"a runner below an agent", " __headless codex", "codex", strings.Replace(rows, "10 1 sh", "10 1 claude", 1), 18, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := codexHookProbeRunner(func(spec ports.ProcessSpec) (ports.Bounded, error) {
+				line := strings.Join(spec.Args, " ")
+				switch {
+				case spec.Args[0] == "-A":
+					return ports.Bounded{Stdout: []byte(tc.rows)}, nil
+				case strings.Contains(line, "args="):
+					return ports.Bounded{Stdout: []byte(ours + tc.args)}, nil
+				}
+				return ports.Bounded{Stdout: []byte("Sun Nov 29 10:30:00 2026 S")}, nil
+			})
+			got, err := (Observer{Process: runner}).MainInPane(t.Context(), tc.caller, 10, tc.provider)
+			if err != nil || got.PID != tc.want {
+				t.Fatalf("main = %+v, %v, want PID %d", got, err, tc.want)
+			}
+		})
+	}
+}

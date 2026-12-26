@@ -241,7 +241,7 @@ var grammar = commandSpec{
 			operands: []operandSpec{optional("name")},
 			options:  []string{"driver", "move", "new", "retry", "show", "forget", "forget-launch", "host", "model", "effort", "channel", "no-channel", "operation", "relayed", acceptMissingOptions}, valueNames: map[string]string{"driver": "DRIVER"}},
 		{name: "restart", summary: "Restart an agent in its own place, keeping its identity, or change its tool, model or effort",
-			operands: []operandSpec{required("name")}, options: []string{"driver", "model", "effort", "new", "when-idle", "cancel", acceptMissingOptions}, valueNames: map[string]string{"driver": "DRIVER"}},
+			operands: []operandSpec{required("name")}, options: []string{"driver", "model", "effort", "new", "host", "when-idle", "cancel", acceptMissingOptions}, valueNames: map[string]string{"driver": "DRIVER"}},
 		{name: "run", summary: "Start a known agent, or bind this pane and run a command", usage: "AGENT [ARGS...] | NAME [COMMAND...]",
 			humanOnly: true, trailing: true, operands: []operandSpec{required("run-argv")},
 			options: []string{"save", "model", "effort", "isolated", "profile", "dry-run", "resume", "host", "session", "channel", "no-channel", acceptMissingOptions}, valueNames: map[string]string{"profile": "name"}},

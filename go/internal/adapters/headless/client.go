@@ -4,6 +4,7 @@ package headless
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,6 +66,15 @@ func ReadStream(ctx context.Context, root home.Root, pane string, after uint64, 
 		err = errNoReply
 	}
 	return answer.Stream, err
+}
+
+// Questions reads only what is open now.
+func Questions(ctx context.Context, root home.Root, pane string) ([]Question, error) {
+	answer, err := ask(ctx, root, pane, request{Do: "questions"})
+	if err != nil || answer.Stream == nil {
+		return nil, cmp.Or(err, errNoReply)
+	}
+	return answer.Stream.Questions, nil
 }
 
 func ask(ctx context.Context, root home.Root, pane string, asked request) (response, error) {

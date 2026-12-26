@@ -27,6 +27,25 @@ func (o Observer) isRunner(ctx context.Context, parent int, command string) bool
 	return err == nil && runnerCommand(command, args)
 }
 
+// mainOrRunner is findMain for a member that may have no screen: there the
+// runner is the main process, for the provider below it and for itself.
+func (o Observer) mainOrRunner(ctx context.Context, rows map[int]processRow, caller, pane int, provider string) int {
+	main := findMain(rows, caller, pane, provider)
+	if main == 0 {
+		row := rows[caller]
+		if !o.isRunner(ctx, caller, row.rawCommand) {
+			return 0
+		}
+		row.command = provider
+		rows[caller] = row
+		return findMain(rows, caller, pane, provider)
+	}
+	if runner := rows[main].parent; main != pane && o.isRunner(ctx, runner, rows[runner].rawCommand) {
+		return runner
+	}
+	return main
+}
+
 func runnerCommand(command, args string) bool {
 	if filepath.Base(command) != flavor.Binary {
 		return false
