@@ -2393,6 +2393,216 @@
       },
       "deleted": {},
       "restored": []
+    },
+    {
+      "name": "an Undo that goes out with its delete",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "delete": true
+        },
+        {
+          "id": "a",
+          "restore": true
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "delete": true
+        },
+        {
+          "id": "a",
+          "put": {
+            "id": "a",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ],
+            "order": "a1",
+            "text": "Order",
+            "by": "Ann"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "put does not undo a delete before it",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "delete": true
+        },
+        {
+          "id": "a",
+          "put": {
+            "id": "a",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ],
+            "order": "a1",
+            "text": "Order"
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "delete": true
+        }
+      ],
+      "result": {
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        }
+      },
+      "restored": []
     }
   ]
 }
