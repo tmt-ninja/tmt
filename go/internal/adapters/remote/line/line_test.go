@@ -251,6 +251,23 @@ func TestALostLineComesBack(t *testing.T) {
 	s.line(t)
 }
 
+// The service lets a line in for 15 minutes, whatever goes over it.
+func TestALineIsOpenedAgainInTime(t *testing.T) {
+	if l := New(nil); l.Renew >= 15*time.Minute || l.Renew < 10*time.Minute {
+		t.Errorf("a new line after %v", l.Renew)
+	}
+	s := newService(t)
+	start(t, fixed(s.target()), func(l *Line) { l.Renew, l.Ping, l.PingWait = 100*time.Millisecond, 10*time.Millisecond, time.Second })
+	for range 3 {
+		o := s.line(t)
+		o.next(t)
+		o.say(t, websocket.MessageText, welcome)
+		if code := o.ended(t); code != websocket.StatusNormalClosure {
+			t.Errorf("closed with %d", code)
+		}
+	}
+}
+
 // A line that is dead without a close, as after a sleep, is found by its ping.
 func TestALineWhosePingIsNotAnsweredIsOpenedAgain(t *testing.T) {
 	s := newService(t)
