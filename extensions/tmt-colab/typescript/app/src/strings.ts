@@ -243,6 +243,11 @@ export const text = {
       count === 1
         ? '1 block stays: the clipboard holds only text and tables. To remove it, select it and press Delete.'
         : `${count} blocks stay: the clipboard holds only text and tables. To remove them, select them and press Delete.`,
+    /** After the paste of a copied topic: what the clipboard did not hold (#9479). */
+    left: (count: number) =>
+      count === 1
+        ? '1 block of the topic was not pasted: the clipboard holds only text and tables.'
+        : `${count} blocks of the topic were not pasted: the clipboard holds only text and tables.`,
     /** After a cut: what comes back as plain text, or not at all, when it is pasted. */
     lost: (kinds: readonly ('table' | 'card' | 'mention' | 'code' | 'setting')[]) => {
       const names = {

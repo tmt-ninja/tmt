@@ -29,6 +29,7 @@ import { filterInsert, insertType, opensInsert, type InsertEntry } from './block
 import { BlockHistory, RUN_PAUSE_MS } from './block-history.js';
 import {
   addRow,
+  allOf,
   deleteBlocks,
   duplicateBlock,
   editQuestion,
@@ -92,7 +93,7 @@ import {
   textElement,
 } from './block-caret.js';
 import { copiedBlocks, cutBlocks, lostBlocks, type LostKind, pasteOver } from './block-copy.js';
-import { pasted, plainText, type PastedBlock } from './block-paste.js';
+import { flat, pasted, plainText, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
 import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
@@ -297,7 +298,6 @@ const GUEST_MAY: Readonly<Record<EntryType, GuestMay>> = {
   quote: 'edit',
   divider: 'edit',
   heading: 'edit',
-  topic: 'move',
   list: 'edit',
   todo: 'edit',
   table: 'edit',
@@ -2519,7 +2519,7 @@ export function useBlockEditing(
   const pastable = useCallback(
     (blocks: readonly PastedBlock[]) =>
       guest
-        ? blocks.map(({ props, ...block }): PastedBlock => {
+        ? blocks.map(flat).map(({ props, ...block }): PastedBlock => {
             if (!given(props)) return { ...block, ...(props && { props }) };
             const { topic: _topic, assignee: _assignee, ...rest } = props!;
             return { ...block, props: rest };
@@ -2552,7 +2552,7 @@ export function useBlockEditing(
       }
       if (!result) return false;
       current.typed(text);
-      void pasteInto(current, range, pastable(result.blocks), plain);
+      void pasteInto(current, range, pastable(result.blocks.map(flat)), plain);
       return true;
     },
     [pasteInto, pastable],
@@ -3400,15 +3400,20 @@ export function useBlockEditing(
       const ids = readingOrder ?? before.flat().map((block) => block.id);
       const stays = (id: string) =>
         !ops.some((op) => op.op === 'delete' && before.within(id, op.id));
-      const last = Math.max(...chosen.map((id) => ids.indexOf(id)));
-      const first = Math.min(...chosen.map((id) => ids.indexOf(id)));
+      const at = chosen.map((id) => ids.indexOf(id)).filter((index) => index >= 0);
+      const last = Math.max(...at);
+      const first = Math.min(...at);
       // What was cut pastes after the selected block, so back where it was: beside what the cut
       // left, which may be all that the page has now (#9423).
       const next = cut?.stay.at(-1)?.id ?? neighbour(ids, first, last, stays, !!cut);
       setSelection(next ? selectBlock(drawnAs(before, next)) : undefined);
       if (!gesture(ops)) return;
       clearTimeout(toastTimer.current);
-      setToast((now) => ({ count: ops.length, kept: cut?.kept, id: (now?.id ?? 0) + 1 }));
+      setToast((now) => ({
+        count: ops.filter(({ op }) => op === 'delete').length || 1,
+        kept: cut?.kept,
+        id: (now?.id ?? 0) + 1,
+      }));
       deleteShown.current = true;
       toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
     },
@@ -3458,7 +3463,7 @@ export function useBlockEditing(
         setSelection(selectBlock(id));
         return;
       }
-      if (action === 'delete') return deleteIds([id]);
+      if (action === 'delete') return deleteIds(allOf(tree, id));
       // Marking a topic asks first (#7243): the dialog's confirm sends the mark.
       if (action === 'topic-on') {
         setTopicAsk(id);
@@ -3567,7 +3572,9 @@ export function useBlockEditing(
           return true;
         }
         const make = (blocks: readonly PastedBlock[]) => {
-          const made = pasteOver(tree, ids, blocks, () => crypto.randomUUID());
+          // A paste goes in after one block, also after a topic.
+          const at = selection && selection.anchor === selection.focus ? [selection.focus] : ids;
+          const made = pasteOver(tree, at, blocks, () => crypto.randomUUID());
           return { ...made, tooBig: over?.(made.ops) };
         };
         let made = make(pastable(blocks));
@@ -3589,7 +3596,9 @@ export function useBlockEditing(
           // The same blocks over themselves: the table among them, say, is only its text now.
           const same = plain === copiedBlocks(tree, ids).text;
           const kept = keptNotice(made.stay.length, same ? lostBlocks(tree, made.take) : []);
-          if (asText || kept) noticeRef.current([asText, kept].filter(Boolean).join(' '));
+          const left = made.left ? strings.blockDelete.left(made.left) : undefined;
+          const said = [asText, kept, left].filter(Boolean).join(' ');
+          if (said) noticeRef.current(said);
         }
         return true;
       }
@@ -3611,7 +3620,7 @@ export function useBlockEditing(
       }
       return true;
     },
-    [chosen, gesture, deleteIds, guestRefused, pastable, pasteRefused, over],
+    [chosen, selection, gesture, deleteIds, guestRefused, pastable, pasteRefused, over],
   );
   const openBlockMenu = useCallback(
     (id: string) => {
@@ -3811,7 +3820,7 @@ export function useBlockEditing(
       if (!command && !control && [...event.key].length === 1 && event.key !== ' ') {
         // The key itself goes to the editor that waits, as any typing does: an input method needs it
         // there. Under a finger the editor waits only from this key on.
-        if (selectedIds(tree, at, ids).length > 1 && !inWaiting(target)) {
+        if (at.anchor !== at.focus && selectedIds(tree, at, ids).length > 1 && !inWaiting(target)) {
           flushSync(() => setCalled(selection));
           focusWaiting(event.currentTarget);
         }
@@ -3911,7 +3920,11 @@ export function useBlockEditing(
   );
   const selected = useMemo(() => selectedIds(tree, selection), [tree, selection]);
   const waits =
-    selected.length > 1 && !editing && !blockMenu && (called === selection || !coarsePointer());
+    selected.length > 1 &&
+    selection?.anchor !== selection?.focus &&
+    !editing &&
+    !blockMenu &&
+    (called === selection || !coarsePointer());
   // A click elsewhere takes the editor away in the middle of a composition, whose end is not heard.
   useLayoutEffect(() => {
     if (waits) return;

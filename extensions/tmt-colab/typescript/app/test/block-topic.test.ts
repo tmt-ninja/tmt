@@ -1,9 +1,12 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vite-plus/test';
 import { applyOps } from '../src/block-apply.js';
+import { copiedBlocks, cutBlocks, lostBlocks, pasteOver } from '../src/block-copy.js';
 import { dropTarget } from '../src/block-drop.js';
 import { BlockHistory } from '../src/block-history.js';
 import { type BlockOp, type BlockRecord, PAGE_PARENT, type Parent } from '../src/block-model.js';
 import {
+  allOf,
   deleteBlocks,
   duplicateBlock,
   insertOver,
@@ -17,6 +20,7 @@ import {
   splitBlock,
 } from '../src/block-ops.js';
 import { extendSelection, selectBlock, selectedIds } from '../src/block-selection.js';
+import { pasted } from '../src/block-paste.js';
 import { BlockTree } from '../src/block-tree.js';
 
 // #9479: a topic is a block that holds blocks, and the page still reads and edits as one text.
@@ -68,11 +72,11 @@ describe('a selection over the border of a topic', () => {
     expect(ids(below)).toEqual(ids(page()).filter((id) => id !== 'two' && id !== 'below'));
     expect(new BlockTree(below).get('T')!.text).toBe('T');
   });
-  it('takes the topic when all of it is selected, or it is the one block selected', () => {
+  it('takes the topic when all of it is selected, and a topic selected by itself is all of it', () => {
     const rest = ['above', 'below', 'S', 's1', 'Old', 'end'];
     const tree = new BlockTree(page());
     expect(ids(after(deleteBlocks(tree, run('T', 'two'))))).toEqual(rest);
-    expect(ids(after(deleteBlocks(tree, ['T'])))).toEqual(rest);
+    expect(ids(after(deleteBlocks(tree, allOf(tree, 'T'))))).toEqual(rest);
     expect(run('T', 'T')).toEqual(['T', 'one', 'card', 'in1', 'in2', 'two']);
   });
   it('goes on beside a topic that is selected by itself', () => {
@@ -208,6 +212,98 @@ it('a copy of a topic holds all of it and has no code or agent yet; an archived 
   ]);
   expect(new BlockTree(made).get('n0')!.props).toEqual({});
   expect(duplicateBlock(tree, 'Old', () => 'x')).toEqual([]);
+});
+
+describe('a topic on the clipboard', () => {
+  const pictured = () => [
+    ...page(),
+    block('pic', 'cc', 'T', { type: 'image', text: undefined, props: {} }),
+  ];
+  const clip = (tree: BlockTree, chosen: readonly string[]) => {
+    const { html, text } = copiedBlocks(tree, chosen);
+    return pasted('paragraph', html, text)!.blocks;
+  };
+  const newIds = () => {
+    let n = 0;
+    return () => `n${n++}`;
+  };
+  it('cut and pasted on its page is the same topic with all that is in it, and undo takes both back', () => {
+    const start = pictured();
+    const history = new BlockHistory();
+    const tree = new BlockTree(start);
+    const whole = allOf(tree, 'T');
+    const { take, stay } = cutBlocks(tree, whole);
+    expect([take, stay, lostBlocks(tree, take)]).toEqual([whole, [], []]);
+    const blocks = clip(tree, take);
+    const cut = deleteBlocks(tree, take);
+    history.record(tree, cut);
+    const without = applyOps(start, cut);
+    const gone = new BlockTree(without);
+    const { ops, last, left } = pasteOver(gone, ['below'], blocks, newIds());
+    expect([last, left]).toEqual(['T', 0]);
+    history.record(gone, ops);
+    let now = applyOps(without, ops);
+    expect(drawn(now).slice(0, 8)).toEqual([
+      'root/above:above',
+      'root/below:below',
+      'root/T:T',
+      'T/one:one',
+      'T/card:',
+      'card/in1:in1',
+      'card/in2:in2',
+      'T/pic:',
+    ]);
+    expect(new BlockTree(now).get('T')!.props).toEqual({ code: 'T-1234', owner: 'o' });
+    for (const expected of [drawn(without), drawn(start)]) {
+      now = applyOps(now, history.undo(new BlockTree(now))!);
+      expect(drawn(now)).toEqual(expected);
+    }
+  });
+  it('copied is a new topic, and says what the clipboard did not hold', () => {
+    const start = pictured();
+    const tree = new BlockTree(start);
+    const { ops, left } = pasteOver(tree, ['end'], clip(tree, allOf(tree, 'T')), newIds());
+    expect(left).toBe(1);
+    const now = applyOps(start, ops);
+    expect(drawn(now).slice(-6)).toEqual([
+      'root/end:end',
+      'root/n0:T',
+      'n0/n1:one',
+      'n0/n2:in1',
+      'n0/n3:in2',
+      'n0/n4:two',
+    ]);
+    expect(new BlockTree(now).get('n0')).toMatchObject({ type: 'topic', props: {} });
+  });
+  it('is a heading and its blocks in another topic, and for a part of it', () => {
+    const tree = new BlockTree(page());
+    const { ops } = pasteOver(tree, ['s1'], clip(tree, allOf(tree, 'T')), newIds());
+    const now = new BlockTree(after(ops));
+    expect(now.children('S').map(({ text }) => text)).toEqual([
+      's1',
+      'T',
+      'one',
+      'in1',
+      'in2',
+      'two',
+    ]);
+    expect(now.get('n0')).toMatchObject({ type: 'heading', props: { level: 2 } });
+    expect(clip(tree, run('T', 'one')).map(({ type }) => type)).toEqual(['heading', 'paragraph']);
+  });
+  it('pastes in the place of a selection that begins with the title of a topic that stays', () => {
+    const tree = new BlockTree(page());
+    const blocks = [{ type: 'paragraph' as const, text: 'x', marks: [] }];
+    const { ops } = pasteOver(tree, run('T', 'one'), blocks, newIds());
+    expect(drawn(after(ops)).slice(1, 4)).toEqual(['root/T:', 'T/n0:x', 'T/card:']);
+  });
+  it('a cut of a part leaves what the clipboard cannot hold, and the topic', () => {
+    const start = pictured();
+    const tree = new BlockTree(start);
+    const { take, stay } = cutBlocks(tree, ['T', 'one', 'card', 'in1', 'in2', 'pic']);
+    expect(stay.map(({ id }) => id)).toEqual(['pic']);
+    const now = applyOps(start, deleteBlocks(tree, take));
+    expect(drawn(now).slice(1, 4)).toEqual(['root/T:', 'T/pic:', 'T/two:two']);
+  });
 });
 
 /** Numbers that are the same on every run. */
