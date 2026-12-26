@@ -351,6 +351,14 @@ export class AcceptanceWorld {
     }
   }
 
+  /** The next start of Remote is another build of it, as after an upgrade. */
+  replaceRemote(file: string): void {
+    this.live('replace Remote');
+    this.binaries.remote = file;
+    fs.rmSync(path.join(this.wrapperDirectory, 'tmt-remote'), { force: true });
+    this.linkExtensions();
+  }
+
   /**
    * A test that times out is abandoned, not cancelled: its scenario keeps running while the
    * world is torn down. Once dispose() has begun, nothing may add a child or a closer that no
