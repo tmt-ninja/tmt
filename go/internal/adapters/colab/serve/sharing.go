@@ -439,10 +439,20 @@ func (s *Server) leave(ctx context.Context, p shares.Page) (*outgoing, error) {
 }
 
 func (s *Server) withdraw(ctx context.Context, w shares.Workspace, p shares.Page) error {
-	if err := w.EndAll(ctx, p); err != nil {
+	if err := endForGood(ctx, w, p); err != nil {
 		return err
 	}
 	return w.Drop(ctx, p)
+}
+
+// endForGood stops every change to the shared page and then ends its addresses.
+// A page that is not there has none.
+func endForGood(ctx context.Context, w shares.Workspace, p shares.Page) error {
+	var refused *shares.Refused
+	if _, err := w.Freeze(ctx, p); err != nil && !(errors.As(err, &refused) && refused.Status == http.StatusNotFound) {
+		return err
+	}
+	return w.EndAll(ctx, p)
 }
 
 func (s *Server) addAddress(ctx context.Context, id string, in sharingAsk) (string, error) {
@@ -518,7 +528,7 @@ func (s *Server) stopSharing(ctx context.Context, id string) (p shares.Page, err
 		return p, s.back(ctx, id)
 	}
 	if p.State != shares.AtHome {
-		if err = w.EndAll(ctx, p); err != nil {
+		if err = endForGood(ctx, w, p); err != nil {
 			return p, err
 		}
 		p.State, p.Addresses = shares.Stopping, nil

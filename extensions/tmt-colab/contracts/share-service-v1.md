@@ -125,21 +125,30 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 | Request                                        | What it does                                                                                                                             |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /owner/pages`                             | `{version:1, pages:[{page, title, addresses:[{id, edit, kind, name, made}]}]}`, the open addresses only. A page without any is there too |
+| `POST /owner/pages/<page ID>/stage`            | `{receipt}` notes a page that will come, and answers as `state` does. Again it changes nothing                                           |
 | `POST /owner/pages/<page ID>`                  | Publishes a page of blocks, below                                                                                                        |
-| `GET /owner/pages/<page ID>`                   | `{meta, blocks, threads, replies, files:[{id, name, bytes}]}`                                                                            |
+| `GET /owner/pages/<page ID>`                   | `{meta, blocks, threads, replies, revision, files:[{id, name, bytes, sha256}]}`                                                          |
+| `GET /owner/pages/<page ID>/state`             | `{state, receipt, revision}`, also of a page that is not there                                                                           |
+| `POST /owner/pages/<page ID>/freeze`           | `{revision}`. Stops every change to the page for good. Again it changes nothing                                                          |
 | `GET /owner/pages/<page ID>/files/<id>`        | A file's bytes                                                                                                                           |
 | `POST /owner/pages/<page ID>/addresses`        | `{id, hash, edit, kind[, name]}` makes an address                                                                                        |
 | `DELETE /owner/pages/<page ID>/addresses/<id>` | Ends one. Again it changes nothing                                                                                                       |
 | `DELETE /owner/pages/<page ID>/addresses`      | Ends every address of the page in one step                                                                                               |
-| `DELETE /owner/pages/<page ID>`                | Removes the page with its files. 409 `SHARE_OPEN` while an address is open. Again it changes nothing                                     |
+| `DELETE /owner/pages/<page ID>`                | Removes a frozen page with its files and ends its addresses. 409 `SHARE_OPEN` while it is live. Again it changes nothing                 |
 
 - **Whoever shares makes the secret** and sends its hash. They store the address first, so a lost answer loses none.
-- **Publishing** is one `multipart/form-data` request. The first part, `page`, is JSON `{title[, icon], blocks, addresses}` with at least one
-  address. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files and
+- **A page is** `staged`, then `live`, then `frozen`, then `retired`, and never goes back; `none` is an ID that nobody asked for yet, which proves nothing about a request under way. In a frozen page people can still read, and a change, a comment,
+  a file or a new address is refused with `SHARE_FROZEN`, checked in the transaction that would store it. `revision` is that of its text, and stays from then on.
+  Removing an ID retires it for good.
+- **The receipt** is the SHA-256 of the JSON that made the page, in hex. Whoever shares can compute it before they send, and tells from it after a lost answer whether the page is there. They
+  stage the page with it first. Files and the page itself are taken only then, and only the request with this receipt makes the page.
+- **Publishing** is one `multipart/form-data` request. The first part, `page`, is JSON `{title[, icon], blocks, addresses, files:[{id, name, bytes, sha256}]}` with at least one
+  address and the files in the order of their parts. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files and
   addresses or not at all: the files are stored first, then the page with its addresses in one transaction. Files of no page, which a kill can leave, are removed at the next start. The page ID is new and chosen by
-  whoever shares. The same request again is no error. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
-- **To stop sharing** they end every address, read the page and its files, store them at home, read them back there, and then remove the page here. Nobody writes
-  once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.
+  whoever shares. The same request again is no error, whatever people did meanwhile. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
+- **To stop sharing** they freeze the page and end every address, read the page and its files, store them at home, read them back there, and then remove the page here. Nobody writes
+  once it is frozen. If reading or storing fails, the page is still here, closed, and they can do it again.
+- A file that does not match its `sha256` is not taken home.
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
 - **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
   panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt colab share` asks the same operations
@@ -199,11 +208,10 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   asks this first. When it is not `open`, or the page is above a limit, nothing of the page is sent, and the refusal names its size and the limit.
 - **A page has at most 4 MiB:** its title and icon and its blocks as JSON, and 2 KiB for each file.
 - **Publishing in pieces.** `PUT /owner/pages/<page ID>/files/<id>` brings the bytes of one file with `X-Content-SHA256` in lowercase hex. Then
-  `POST /owner/pages/<page ID>` with JSON `{title[, icon], blocks, addresses, files:[{id, name, bytes, sha256}]}` makes all of it visible at once. Each may be sent
+  `POST /owner/pages/<page ID>` with that JSON alone makes all of it visible at once. Each may be sent
   again. Files whose page never comes go 24 hours after the last one. 409 `SHARE_INCOMPLETE` means that a file did not come.
 - **A visitor's file** comes as bytes too: `PUT /api/guest/<page ID>/files/<id>` with `X-Content-SHA256` and the percent-encoded name in `X-Colab-Name`. `GET /api/guest/<page ID>`
   says so with `stream:true`.
-- `GET /owner/pages/<page ID>` has `sha256` for each file, and a file that does not match is not taken home.
 - **Its own daily limits** end with 429 `SHARE_DAILY_LIMIT` and `Retry-After` until midnight UTC, before Cloudflare's.
 - **When a day is used up**, the service's or Cloudflare's, ending and taking home count as unanswered. The end is said to be unconfirmed, and the page here
   stays read-only until its text came home and the copy there was removed.
@@ -253,7 +261,8 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 | 403, hosted      | `SIGN_IN`           | Not signed in, or not for this part                                        |
 | 403              | `SHARE_VIEW_ONLY`   | A file sent with an address to view                                        |
 | 404              | `NOT_FOUND`         | Not in the lists above, or no such page for whoever shares                 |
-| 409              | `SHARE_OPEN`        | An address of the page is still open                                       |
+| 409              | `SHARE_OPEN`        | The page is not frozen                                                     |
+| 409              | `SHARE_FROZEN`      | Whoever shares the page takes it back, so nothing on it changes            |
 | 409              | `SHARE_EXISTS`      | The ID or hash is taken by something else                                  |
 | 409              | `FILES_FULL`        | The page has 128 files, or 55 MiB                                          |
 | 413              | `CAPACITY`          | Larger than a limit                                                        |

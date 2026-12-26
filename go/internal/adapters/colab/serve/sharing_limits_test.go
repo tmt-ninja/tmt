@@ -164,7 +164,7 @@ func TestFourMegabytesOfTextComeHome(t *testing.T) {
 			// The new page is as large, and the service cannot make it at once.
 			h.Lock()
 			h.fail = func(method, path string) int {
-				if method == "POST" {
+				if makesAPage(method, path) {
 					return 503
 				}
 				return 0

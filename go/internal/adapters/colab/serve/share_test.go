@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -89,6 +90,7 @@ type sharer struct {
 	dir      string
 	base     string
 	ownerKey string
+	receipt  string // of the last publishForm
 }
 
 type runningShare struct {
@@ -188,8 +190,20 @@ func (s *sharer) publishForm(page object, files map[string][]byte) (io.Reader, h
 	s.t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	must(s.t, form.WriteField("page", string(wire(s.t, page))))
-	for file, data := range files {
+	names := slices.Sorted(maps.Keys(files))
+	page = maps.Clone(page)
+	if len(names) > 0 {
+		list := []givenFile{}
+		for _, file := range names {
+			list = append(list, givenFile{file, "plan.png", len(files[file]), hashOf(files[file])})
+		}
+		page["files"] = list
+	}
+	raw := wire(s.t, page)
+	s.receipt = hashOf(raw)
+	must(s.t, form.WriteField("page", string(raw)))
+	for _, file := range names {
+		data := files[file]
 		part, err := form.CreateFormFile(file, "plan.png")
 		must(s.t, err)
 		_, err = part.Write(data)
@@ -199,9 +213,23 @@ func (s *sharer) publishForm(page object, files map[string][]byte) (io.Reader, h
 	return &body, http.Header{"Content-Type": {form.FormDataContentType()}}
 }
 
+func hashOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// stage notes the page of the last publishForm.
+func (s *sharer) stage(n int) (int, []byte) {
+	s.t.Helper()
+	return s.ask("POST", "/owner/pages/"+id(n)+"/stage", s.ownerKey, bytes.NewReader(wire(s.t, object{"receipt": s.receipt})), nil)
+}
+
 func (s *sharer) post(n int, page object, files map[string][]byte) (int, []byte) {
 	s.t.Helper()
 	body, header := s.publishForm(page, files)
+	if code, raw := s.stage(n); code != 200 {
+		return code, raw
+	}
 	return s.ask("POST", "/owner/pages/"+id(n), s.ownerKey, body, header)
 }
 
@@ -616,6 +644,7 @@ func TestAnAddressOpensOnePageUntilItEnds(t *testing.T) {
 	if !strings.Contains(blockText(home.Blocks, 34), "Still here.") {
 		t.Fatalf("%+v", home.Blocks)
 	}
+	s.owner("POST", "pages/"+id(sharedPageID)+"/freeze", nil, 200)
 	for range 2 {
 		s.owner("DELETE", "pages/"+id(sharedPageID), nil, 204)
 	}
@@ -723,6 +752,7 @@ func TestAPageIsSharedAgainAfterItStopped(t *testing.T) {
 	tab.changed()
 	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
 	home := s.read(200)
+	s.owner("POST", "pages/"+id(sharedPageID)+"/freeze", nil, 200)
 	s.owner("DELETE", "pages/"+id(sharedPageID), nil, 204)
 
 	files := map[string][]byte{id(pictureID): picture}
@@ -1107,6 +1137,7 @@ func TestAShareServiceKeepsWhatIsLeftOfALostPageStore(t *testing.T) {
 		t.Fatal(code)
 	}
 	again.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
+	again.owner("POST", "pages/"+id(sharedPageID)+"/freeze", nil, 200)
 	again.owner("DELETE", "pages/"+id(sharedPageID), nil, 204)
 	again.stop()
 	must(t, os.WriteFile(filepath.Join(kept, id(77)), []byte("left by a kill"), 0o600))
@@ -1232,6 +1263,9 @@ func TestAKillBetweenAPagesFilesAndItsTextLeavesNoPage(t *testing.T) {
 	page := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []sharepage.GivenAddress{givenLink(editLink, true, "browser", "")}}
 	files := map[string][]byte{id(pictureID): picture}
 	body, header := s.publishForm(page, files)
+	if code, raw := s.stage(sharedPageID); code != 200 {
+		t.Fatal(code, string(raw))
+	}
 	r, err := http.NewRequestWithContext(t.Context(), "POST", s.base+"/owner/pages/"+id(sharedPageID), body)
 	must(t, err)
 	r.Header = header.Clone()

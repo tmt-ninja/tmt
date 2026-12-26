@@ -8,17 +8,47 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 )
 
-// A row stands for a page of a share service that whoever shares it takes back.
-const frozenSchema = `
-CREATE TABLE IF NOT EXISTS frozen(page TEXT PRIMARY KEY, revision INTEGER NOT NULL) STRICT, WITHOUT ROWID;`
+// How a page of a share service stands: which request makes it, noted before the
+// page is there, and its last revision once whoever shares it takes it back.
+const standingSchema = `
+CREATE TABLE IF NOT EXISTS standing(page TEXT PRIMARY KEY, receipt TEXT NOT NULL, frozen INTEGER) STRICT, WITHOUT ROWID;`
 
 func (s *Store) Standing(ctx context.Context, page string) (at colabpage.Standing, err error) {
 	if !s.addresses.Load() {
 		return at, colabpage.ErrDenied
 	}
 	err = s.alone(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS(SELECT 1 FROM frozen WHERE page=?1) THEN 'frozen' WHEN EXISTS(SELECT 1 FROM pages WHERE page=?1) THEN 'live'
-			WHEN EXISTS(SELECT 1 FROM gone WHERE page=?1) THEN 'retired' ELSE 'none' END, coalesce((SELECT revision FROM pages WHERE page=?1),0)`, page).Scan(&at.State, &at.Revision)
+		at, err = standing(ctx, tx, page)
+		return err
+	})
+	return at, err
+}
+
+func standing(ctx context.Context, tx *sql.Tx, page string) (at colabpage.Standing, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS(SELECT 1 FROM gone WHERE page=?1) THEN 'retired' WHEN EXISTS(SELECT 1 FROM standing WHERE page=?1 AND frozen IS NOT NULL) THEN 'frozen'
+		WHEN EXISTS(SELECT 1 FROM pages WHERE page=?1) THEN 'live' WHEN EXISTS(SELECT 1 FROM standing WHERE page=?1) THEN 'staged' ELSE 'none' END,
+		coalesce((SELECT revision FROM pages WHERE page=?1),0), coalesce((SELECT receipt FROM standing WHERE page=?1),'')`, page).Scan(&at.State, &at.Revision, &at.Receipt)
+	return at, err
+}
+
+// Stage notes a page that will come. See pageowner.Beside.
+func (s *Store) Stage(ctx context.Context, page, receipt string) (at colabpage.Standing, err error) {
+	if !s.addresses.Load() || receipt == "" {
+		return at, colabpage.ErrDenied
+	}
+	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if at, err = standing(ctx, tx, page); err != nil {
+			return err
+		}
+		if at.State == colabpage.None {
+			at = colabpage.Standing{State: colabpage.Staged, Receipt: receipt}
+			_, err = tx.ExecContext(ctx, "INSERT INTO standing VALUES(?,?,NULL)", page, receipt)
+			return err
+		}
+		if at.Receipt != receipt {
+			return colabpage.ErrPageTaken
+		}
+		return nil
 	})
 	return at, err
 }
@@ -29,10 +59,10 @@ func (s *Store) Freeze(ctx context.Context, page string) (revision uint64, err e
 		return 0, colabpage.ErrDenied
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO frozen SELECT page,revision FROM pages WHERE page=? ON CONFLICT DO NOTHING", page); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE standing SET frozen=coalesce(frozen,(SELECT revision FROM pages p WHERE p.page=standing.page)) WHERE page=?", page); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, "SELECT revision FROM frozen WHERE page=?", page).Scan(&revision)
+		err := tx.QueryRowContext(ctx, "SELECT frozen FROM standing WHERE page=? AND frozen IS NOT NULL", page).Scan(&revision)
 		if errors.Is(err, sql.ErrNoRows) {
 			return colabpage.ErrNoPage
 		}
@@ -48,7 +78,7 @@ func (s *Store) thawed(ctx context.Context, tx *sql.Tx, page, address string) er
 		return nil
 	}
 	var frozen bool
-	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM frozen f JOIN addresses a ON a.page=f.page WHERE f.page=? AND a.id=? AND a.edit=1 AND a.ended IS NULL)", page, address).Scan(&frozen)
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM standing f JOIN addresses a ON a.page=f.page WHERE f.page=? AND f.frozen IS NOT NULL AND a.id=? AND a.edit=1 AND a.ended IS NULL)", page, address).Scan(&frozen)
 	if err == nil && frozen {
 		err = colabpage.ErrFrozen
 	}

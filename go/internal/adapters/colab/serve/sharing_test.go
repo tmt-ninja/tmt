@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -25,11 +26,12 @@ import (
 // fakeShare answers as a share service does, and can be down.
 type fakeShare struct {
 	sync.Mutex
-	pages map[string]object
-	open  map[string][]string
-	files map[string][]byte // of every page, by ID
-	asked []string
-	fail  func(method, path string) int
+	pages    map[string]object
+	receipts map[string]string
+	open     map[string][]string
+	files    map[string][]byte // of every page, by ID
+	asked    []string
+	fail     func(method, path string) int
 }
 
 func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,12 +73,22 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		form, _ := r.MultipartReader()
 		part, _ := form.NextPart()
 		var given object
-		_ = json.NewDecoder(part).Decode(&given)
-		h.pages[parts[1]] = given
+		raw, _ := io.ReadAll(part)
+		_ = json.Unmarshal(raw, &given)
+		h.pages[parts[1]], h.receipts[parts[1]] = given, hashOf(raw)
 		for _, a := range given["addresses"].([]any) {
 			h.open[parts[1]] = append(h.open[parts[1]], a.(object)["id"].(string))
 		}
 		w.WriteHeader(204)
+	case what == "POST pages" && parts[2] == "stage":
+		answer(shares.Standing{State: "staged"})
+	case what == "POST pages" && parts[2] == "freeze":
+		if h.pages[parts[1]] == nil {
+			w.WriteHeader(404)
+			answer(object{"code": "NOT_FOUND"})
+			return
+		}
+		answer(object{"revision": 1})
 	case what == "POST pages":
 		var a object
 		_ = json.NewDecoder(r.Body).Decode(&a)
@@ -85,6 +97,12 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case what == "DELETE pages" && len(parts) == 4:
 		h.open[parts[1]] = slices.DeleteFunc(h.open[parts[1]], func(a string) bool { return a == parts[3] })
 		w.WriteHeader(204)
+	case what == "GET pages" && len(parts) == 3:
+		at := shares.Standing{State: "none"}
+		if h.pages[parts[1]] != nil {
+			at = shares.Standing{State: "live", Receipt: h.receipts[parts[1]], Revision: 1}
+		}
+		answer(at)
 	case h.pages[parts[1]] == nil && r.Method == "DELETE":
 		w.WriteHeader(204)
 	case h.pages[parts[1]] == nil:
@@ -106,14 +124,19 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		p, files := h.pages[parts[1]], []any{}
 		for id, data := range h.files {
-			files = append(files, object{"id": id, "name": "photo.png", "bytes": len(data)})
+			files = append(files, object{"id": id, "name": "photo.png", "bytes": len(data), "sha256": hashOf(data)})
 		}
 		threads := p["threads"]
 		if threads == nil {
 			threads = []any{}
 		}
-		answer(object{"meta": object{"title": p["title"]}, "blocks": p["blocks"], "threads": threads, "replies": []any{}, "files": files})
+		answer(object{"meta": object{"title": p["title"]}, "blocks": p["blocks"], "threads": threads, "replies": []any{}, "files": files, "revision": 1})
 	}
+}
+
+// makesAPage tells the request that publishes a page from the others.
+func makesAPage(method, path string) bool {
+	return method == "POST" && strings.Count(path, "/") == 1
 }
 
 func sharingFixture(t *testing.T) (*fixture, *fakeShare) {
@@ -125,7 +148,7 @@ func sharingFixture(t *testing.T) (*fixture, *fakeShare) {
 // sharesWith gives a Colab a workspace whose service is a fake one.
 func sharesWith(t *testing.T, f *fixture) *fakeShare {
 	t.Helper()
-	h := &fakeShare{pages: map[string]object{}, open: map[string][]string{}}
+	h := &fakeShare{pages: map[string]object{}, receipts: map[string]string{}, open: map[string][]string{}}
 	service := httptest.NewServer(h)
 	t.Cleanup(service.Close)
 	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
@@ -468,7 +491,7 @@ func TestAShareThatFailsLeavesThePageAsItWas(t *testing.T) {
 	f, h := sharingFixture(t)
 	f.guestAction(t, 100, "share.start", object{"workspace": "wrok"}, 404)
 	h.fail = func(method, path string) int {
-		if method == "POST" {
+		if makesAPage(method, path) {
 			return 503
 		}
 		return 0
