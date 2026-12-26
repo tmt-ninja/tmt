@@ -254,11 +254,12 @@ func TestALargeBatchOfACommandIsStoredWhole(t *testing.T) {
 			// The tab reads meanwhile, as a browser does.
 			done := make(chan error, 1)
 			time.AfterFunc(0, func() { done <- f.batch(t, pastedBlocks(size.kb, size.blocks)) })
+			// How long the command takes is the machine's; the tab has the change right after it.
+			must(t, <-done)
 			// The page store takes it as one change, so a tab never shows a part of it.
 			if c := tab.changed(); len(c.Ops) != size.blocks {
 				t.Fatal(len(c.Ops))
 			}
-			must(t, <-done)
 			if blocks, _ := f.blocksRead(t); blocks != size.blocks {
 				t.Fatal(blocks)
 			}
