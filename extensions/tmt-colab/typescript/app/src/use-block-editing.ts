@@ -818,6 +818,23 @@ export function useBlockEditing(
   }, [laid, line]);
   const treeRef = useRef(tree);
   treeRef.current = tree;
+  /** The batches that went out since the page was drawn last. A key can come before that drawing
+   * does, and what it does belongs to the text as it is by then (#9549). */
+  const undrawn = useRef<readonly { key: number; ops: readonly BlockOp[] }[]>([]);
+  undrawn.current = undrawn.current.filter(({ key }) => !pending.some((one) => one.key === key));
+  /** A block with all that this tab did to its text, drawn yet or not. */
+  const textedBlock = useCallback((id: string): BlockRecord | undefined => {
+    const drawn = treeRef.current.get(id);
+    const ops = undrawn.current.flatMap((batch) =>
+      batch.ops.filter((op) => op.op === 'text' && op.id === id),
+    );
+    if (!drawn || !ops.length) return drawn;
+    try {
+      return applyOps([drawn], ops)[0];
+    } catch {
+      return drawn;
+    }
+  }, []);
   // A batch the page's view shows now is the page's own: it is no longer drawn on top (#6249).
   useEffect(() => {
     if (seq === undefined) return;
@@ -1207,6 +1224,7 @@ export function useBlockEditing(
       const deleted = ops.flatMap((op) => (op.op === 'delete' ? [op.id] : []));
       const key = ++batchKey.current;
       setPending((now) => [...now, { key, ops }]);
+      undrawn.current = [...undrawn.current, { key, ops }];
       // This tab's batches commit in the order it made them (a column's rename after its add): each
       // goes once the one before it settles, and is drawn at once meanwhile. A stale batch is sent
       // again inside its own turn (`resendStale`), so a later batch never lands before it.
@@ -1272,7 +1290,10 @@ export function useBlockEditing(
         if (error instanceof SaveRefused && error.code === 'COLAB_SHARED')
           window.dispatchEvent(new Event(SHARED_ELSEWHERE));
       });
-      const drop = () => setPending((now) => now.filter((batch) => batch.key !== key));
+      const drop = () => {
+        undrawn.current = undrawn.current.filter((batch) => batch.key !== key);
+        setPending((now) => now.filter((batch) => batch.key !== key));
+      };
       // The live page resolves a batch when its commit is admitted, a little before the view that
       // shows it reaches `records`: dropping the batch then would take its block away and bring it
       // back. It stays drawn until the view's order reaches the commit's (or `VIEW_WAIT_MS` passes).
@@ -1363,7 +1384,7 @@ export function useBlockEditing(
         return [op];
       }
       if (op.op !== 'text' || !('set' in op)) return [op];
-      const from = [treeRef.current.get(op.id), pageRef.current.get(op.id)].find(
+      const from = [textedBlock(op.id), pageRef.current.get(op.id)].find(
         (block) => block?.text === op.base,
       );
       if (record && from) {
@@ -1375,7 +1396,7 @@ export function useBlockEditing(
       const plainAt = closed?.id === op.id && closed.text === op.base ? closed.at : undefined;
       return [op, ...typedMarks(op.id, op.base, op.set, from?.marks, plainAt)];
     },
-    [],
+    [textedBlock],
   );
   const flush = useCallback(() => {
     clearTimeout(timer.current);
@@ -2152,7 +2173,7 @@ export function useBlockEditing(
       toggle = true,
     ) => {
       if (range.from >= range.to || !mayChange()) return;
-      const block = treeRef.current.get(current.id);
+      const block = textedBlock(current.id);
       if (!block) return;
       const ops = typedOps(current);
       let local: BlockRecord;
@@ -2178,14 +2199,14 @@ export function useBlockEditing(
       history.current.record(new BlockTree([local]), [op]);
       await out(current, [...ops, op]);
     },
-    [out, typedOps, mayChange],
+    [out, typedOps, mayChange, textedBlock],
   );
   /** A space or Enter typed after a bare URL links it (#7202). The typing goes out first and the
    * link is a step of its own, so ⌘Z takes the link back before the text. */
   const linkTyped = useCallback(
     async (current: BlockTextSync, at: number) => {
       if (!mayChange()) return;
-      const block = treeRef.current.get(current.id);
+      const block = textedBlock(current.id);
       if (!block) return;
       const ops = typedOps(current);
       let local: BlockRecord;
@@ -2211,7 +2232,7 @@ export function useBlockEditing(
       history.current.record(new BlockTree([local]), [op]);
       await out(current, [...ops, op]);
     },
-    [out, typedOps, mayChange],
+    [out, typedOps, mayChange, textedBlock],
   );
   /** Where a typed Markdown conversion left the caret, in the text it made (#7218): typing right
    * there starts plain text instead of taking the closed construct's marks. */
@@ -2223,7 +2244,7 @@ export function useBlockEditing(
   const markdownTyped = useCallback(
     async (current: BlockTextSync, at: number) => {
       if (!mayChange()) return;
-      const block = treeRef.current.get(current.id);
+      const block = textedBlock(current.id);
       const literal = current.text;
       const base = block?.text ?? '';
       const typing = current.operation(literal, base);
@@ -2288,7 +2309,7 @@ export function useBlockEditing(
       });
       await out(current, ops);
     },
-    [flush, out, typedOps, mayChange],
+    [flush, out, typedOps, mayChange, textedBlock],
   );
   /** Tab or Shift+Tab in a list item or to-do: its indent moves, with the typing not sent yet. */
   const indent = useCallback(
@@ -4127,7 +4148,7 @@ export function useBlockEditing(
       if (!current || !fits) return true;
       const op = current.operation(value);
       if (op.op !== 'text' || !('set' in op)) return fits([op]);
-      const from = [treeRef.current.get(op.id), pageRef.current.get(op.id)].find(
+      const from = [textedBlock(op.id), pageRef.current.get(op.id)].find(
         (block) => block?.text === op.base,
       );
       return fits([op, ...typedMarks(op.id, op.base, value, from?.marks)]);
