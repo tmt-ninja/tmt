@@ -20,7 +20,7 @@ func remoteOwnerRoute(method, name string) bool {
 		return true
 	}
 	_, _, details := summaryDetailsPage(name)
-	return method == http.MethodGet && (details || strings.HasPrefix(name, "/api/pages/after/") || strings.HasPrefix(name, namedPagesPath))
+	return method == http.MethodGet && (details || strings.HasPrefix(name, "/api/pages/after/") || strings.HasPrefix(name, namedPagesPath) || strings.HasPrefix(name, namedTopicsPath))
 }
 
 func remoteOwnerFrame(f frame) bool {
