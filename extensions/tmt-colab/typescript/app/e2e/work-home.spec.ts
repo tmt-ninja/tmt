@@ -11,7 +11,7 @@ test('Work keeps the pinned tab and replaces only the preview, including a to-do
     const path = '/test/page-list-browser.tsx';
     await (
       await import(path)
-    ).mountPageList('work-home', '/colab/pages/c0000001-1111-4111-8111-000000000001');
+    ).mountPageList('work-home', '/page/c0000001-1111-4111-8111-000000000001');
   });
   const pin = page.getByRole('button', { name: 'Pin tab', exact: true });
   await pin.click();
