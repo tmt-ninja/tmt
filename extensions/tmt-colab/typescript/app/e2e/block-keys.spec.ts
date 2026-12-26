@@ -914,6 +914,46 @@ test.describe('with the clipboard', () => {
     await expect.poll(() => drawn(page)).toEqual(before);
   });
 
+  test('the line of a delete goes with the next change of this person (#9430)', async ({
+    page,
+  }) => {
+    await mount(page);
+    const before = await drawn(page);
+    const line = page.locator('[data-slot="block-toast"]').filter({ hasText: 'Deleted' });
+    const undo = line.getByRole('button', { name: 'Undo' });
+    const cut = async () => {
+      await block(page, 'end').click();
+      await press(page, 'Shift+ArrowUp', 2);
+      await press(page, 'ControlOrMeta+x');
+      await expect(line).toBeVisible();
+    };
+    const back = async (steps: number) => {
+      await press(page, 'ControlOrMeta+z', steps);
+      await expect.poll(() => drawn(page)).toEqual(before);
+    };
+    // Its Undo takes back the latest step, so it stands only while that is the delete.
+    await cut();
+    await press(page, 'ControlOrMeta+v');
+    await expect(page.getByText('The last words')).toBeVisible();
+    await expect(line).toHaveCount(0);
+    await back(2);
+
+    await cut();
+    await block(page, 'han').click();
+    await expect(line).toBeVisible();
+    await page.keyboard.type('x');
+    await expect(line).toHaveCount(0);
+    await back(2);
+
+    // A change by somebody else leaves it, and its Undo still brings the deleted blocks back.
+    await cut();
+    await page.evaluate(() => window.agentBatch([{ op: 'delete', id: 'short' }]));
+    await expect(block(page, 'short')).toHaveCount(0);
+    await undo.click();
+    await expect(line).toHaveCount(0);
+    await expect.poll(() => drawn(page)).toEqual(before.filter((id) => id !== 'short'));
+  });
+
   test('a paste over blocks leaves what the clipboard cannot hold, and says so', async ({
     page,
   }) => {

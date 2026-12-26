@@ -842,6 +842,15 @@ export function useBlockEditing(
     list?: 'turn-into';
   }>();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The line of a delete is shown. Its Undo is ⌘Z, so it goes when that takes back something else:
+   * with the next step of this tab, or its first typed letter (#9430). */
+  const deleteShown = useRef(false);
+  const endDeleteLine = useCallback(() => {
+    if (!deleteShown.current) return;
+    deleteShown.current = false;
+    setToast((now) => (now?.notice === undefined ? undefined : now));
+  }, []);
+  history.current.onStep = endDeleteLine;
   /** The block the insert menu is open on, and its active entry. */
   const [menuAt, setMenuAt] = useState<{ id: string; query: string; active?: string }>();
   const [insertAt, setInsertAt] = useState<{ after?: string; active?: string }>();
@@ -1645,6 +1654,7 @@ export function useBlockEditing(
   storeRef.current = storeLine;
   const typed = useCallback(
     (id: string, text: string, at: number) => {
+      endDeleteLine();
       const stored = !!text && lineRef.current?.id === id;
       if (stored) storeLine(text, at);
       const current = sync.current;
@@ -1682,7 +1692,7 @@ export function useBlockEditing(
         ),
       );
     },
-    [flush, recovery, storeLine],
+    [flush, recovery, storeLine, endDeleteLine],
   );
 
   /** The person focused a table cell: its text is edited as a block's is, and goes out as
@@ -3270,10 +3280,11 @@ export function useBlockEditing(
       // left, which may be all that the page has now (#9423).
       const next = cut?.stay.at(-1)?.id ?? neighbour(ids, first, last, stays, !!cut);
       setSelection(next ? selectBlock(drawnAs(before, next)) : undefined);
+      if (!gesture(ops)) return;
       clearTimeout(toastTimer.current);
       setToast((now) => ({ count: ops.length, kept: cut?.kept, id: (now?.id ?? 0) + 1 }));
+      deleteShown.current = true;
       toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
-      gesture(ops);
     },
     [gesture, guestRefused],
   );
