@@ -1025,7 +1025,12 @@ export function StructuredPage(props: StructuredPageProps) {
           if (event.pointerType === 'touch') return;
           const block = (event.target as Element).closest<HTMLElement>('[data-block-id]');
           const from = event.relatedTarget;
-          if (!block || (from instanceof Node && block.contains(from))) return;
+          if (!block) return;
+          // But a topic is what its title stands for: from the blocks in it up to the title enters it.
+          const title =
+            props.tree.get(block.dataset.blockId!)?.type === 'topic' &&
+            onTitle(event.target as Element, block);
+          if (!title && from instanceof Node && block.contains(from)) return;
           enter(block);
         }}
         onPointerMove={(event) => {
@@ -3005,6 +3010,10 @@ function SectionHeading({
     </div>
   );
 }
+
+/** Whether `target` is in the title row of `block` itself, not of a block in it. */
+const onTitle = (target: Element, block: Element) =>
+  target.closest('.structured-section-heading')?.closest('[data-block-id]') === block;
 
 /** What a topic says besides its title, while the pointer or the caret is there: its code, its
  * agent and its menu (#9479). The place is always kept, so nothing moves. */
