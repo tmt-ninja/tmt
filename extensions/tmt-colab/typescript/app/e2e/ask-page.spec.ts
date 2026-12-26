@@ -1586,6 +1586,34 @@ for (const width of [1280, 1440, 1920, 2560])
   });
 
 for (const width of [390, 900])
+  test(`outline marks a heading that a link brought to the top at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(fixturePage);
+    await run(page, 'mount', { structuredOutline: true });
+    const outline = page.getByRole('navigation', { name: 'Page outline' });
+    const toggle = outline.locator('.page-outline-toggle');
+    const details = outline.getByRole('button', { name: 'Details' });
+    const block = page.locator('.structured-page-stage [data-block-id]', {
+      has: page.getByRole('heading', { name: 'Details' }),
+    });
+    if (width === 390) await expect(toggle).toContainText('Overview');
+    else await expect(details).not.toHaveAttribute('aria-current', 'location');
+    // The window scrolls by whole pixels: the heading stops 0.4 px below its place.
+    const below = await block.evaluate((node) => {
+      const stage = node.closest<HTMLElement>('.structured-page-stage')!;
+      const place = () => parseFloat(getComputedStyle(node).scrollMarginTop);
+      const depth = node.getBoundingClientRect().top + scrollY - place();
+      stage.style.paddingTop = `${parseFloat(getComputedStyle(stage).paddingTop) + Math.ceil(depth) - depth + 0.4}px`;
+      node.scrollIntoView({ block: 'start', behavior: 'instant' });
+      return node.getBoundingClientRect().top - place();
+    });
+    expect(below).toBeGreaterThan(0.3);
+    expect(below).toBeLessThan(0.5);
+    if (width === 390) await expect(toggle).toContainText('Details');
+    else await expect(details).toHaveAttribute('aria-current', 'location');
+  });
+
+for (const width of [390, 900])
   test(`outline keeps the tapped heading after scrollend until the page moves at ${width}`, async ({
     page,
   }) => {

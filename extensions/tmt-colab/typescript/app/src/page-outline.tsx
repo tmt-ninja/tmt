@@ -333,7 +333,9 @@ export function PageOutline({
           jump.current = null;
         }
       }
-      const edge = viewportTop + (innerWidth <= 640 ? 64 : 24);
+      // A heading brought to the top stands up to half a pixel beside its place, as the window scrolls
+      // by whole pixels (#9381).
+      const edge = viewportTop + (innerWidth <= 640 ? 64 : 24) + 1;
       let active = 0;
       tops.forEach((top, index) => {
         // The browser scrolls to whole pixels: a heading that a link, a mention or a return brought
