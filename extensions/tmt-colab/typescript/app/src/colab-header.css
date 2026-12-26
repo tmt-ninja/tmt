@@ -316,6 +316,11 @@ button.colab-work-number:focus-visible {
   }
 }
 @media (max-width: 900px) {
+  /* Keep the exact width of the dot and live count beside More while the page
+     heading owns the visible state. The phone bar sizes itself to its contents. */
+  .tmt-ui-topbar:has(.colab-topbar-identity[data-block-title][data-title-away]) .page-state-chip {
+    visibility: hidden;
+  }
   .colab-topbar-identity[data-block-title][data-title-away] .tmt-ui-topbar-title-current {
     display: none;
   }

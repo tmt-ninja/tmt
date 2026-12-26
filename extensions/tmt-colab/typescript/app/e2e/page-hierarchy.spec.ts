@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { moreAction } from '../test/page-actions.js';
 import { capturePath, reviewScreenshot } from './captures.js';
@@ -10,6 +10,13 @@ const PAGE = { remote: id(1), launch: id(53), elsewhere: id(54) };
 
 /** Pages of tests whose cases run as steps, each case with one mount. */
 const stepped = new WeakSet<Page>();
+
+async function expectStateInHeading(chip: Locator, width: number) {
+  if (width > 900) return expect(chip).toHaveCount(0);
+  // The phone sizes its bar from the chip, but only the page heading announces the state.
+  await expect(chip).toHaveCSS('visibility', 'hidden');
+  await expect(chip).toBeHidden();
+}
 async function mount(
   page: Page,
   scenario: 'tree' | 'empty' | 'filled' | 'work-fields' = 'tree',
@@ -473,7 +480,7 @@ for (const width of [1440, 390])
       await page.keyboard.press('Escape');
       await expect(capsule).toHaveAttribute('aria-expanded', 'false');
       await page.evaluate(() => window.scrollTo(0, 0));
-      await expect(bar.locator('.page-state-chip')).toHaveCount(0);
+      await expectStateInHeading(bar.locator('.page-state-chip'), width);
       await expect(topNumber).toHaveCount(0);
       await expect(pageNumber).toBeVisible();
 
@@ -859,7 +866,7 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
             animations: 'disabled',
           });
 
-        await expect(chip).toHaveCount(0);
+        await expectStateInHeading(chip, width);
         await expect(crumb).toHaveCount(0);
         await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await frame('top');
@@ -913,7 +920,7 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
         };
         await page.evaluate(() => window.scrollTo(0, 1));
         await expectBareChrome();
-        await expect(chip).toHaveCount(0);
+        await expectStateInHeading(chip, width);
 
         const mid = await h1.evaluate((node) => {
           const bar = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
@@ -922,7 +929,7 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
           return Math.max(1, Math.floor((titleBottom - barBottom) / 2));
         });
         await page.evaluate((y) => window.scrollTo(0, y), mid);
-        await expect(chip).toHaveCount(0);
+        await expectStateInHeading(chip, width);
         await expectBareChrome();
         await frame('mid');
 
@@ -988,7 +995,7 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
         await page.keyboard.press('Escape');
         await expect(pill).toHaveAttribute('aria-expanded', 'false');
         await page.evaluate(() => window.scrollTo(0, 0));
-        await expect(chip).toHaveCount(0);
+        await expectStateInHeading(chip, width);
         await expect(crumb).toHaveCount(0);
         await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         if (width === 1440 && colorScheme === 'light') {
