@@ -132,7 +132,7 @@ func (p *deliveryProjector) projectFacts(facts core.DeliveryFacts) (core.Deliver
 }
 
 func (p *deliveryProjector) sendNowOpen(attempt core.RequestAttempt) (bool, error) {
-	if attempt.Kind != core.RequestKindRequest || attempt.Route.Kind != core.RequestRouteInbox || !liveWakeRequest(attempt, p.now) {
+	if attempt.Kind != core.RequestKindRequest || attempt.Route.Kind != core.RequestRouteInbox || !sendNowLive(attempt, p.now) {
 		return false, nil
 	}
 	if rows, known := p.page[attempt.RequestID]; known {

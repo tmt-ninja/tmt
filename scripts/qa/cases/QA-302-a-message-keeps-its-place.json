@@ -14,13 +14,15 @@
     "While the agent is away, write two messages, let it come back, and press Ctrl-S once.",
     "While the agent is away, write a message, let 70 others come after it, open a board and go up.",
     "Do the same with four own messages among 120 others, open a board and turn \"You + agent\" on.",
-    "Write a message while the agent is away and one after it is back, then press Ctrl-S and open another board."
+    "Write a message while the agent is away and one after it is back, then press Ctrl-S and open another board.",
+    "While the agent is away, write three messages, make them eight days, three hours and two hours old in the private store, open a board, let the agent come back, and press Ctrl-S once."
   ],
   "expect": [
     "The button says Send 2 waiting. Nothing is sent before the press; then both arrive once, the oldest first.",
     "The person's message is in the chat.",
     "The chat fills with the four messages of the person.",
-    "The first message stays above the second. Its answer is at the end and says which message it answers."
+    "The first message stays above the second. Its answer is at the end and says which message it answers.",
+    "The button says Send 2 waiting. The two of today arrive once, the oldest first. The one of eight days says that it will not be sent any more, and it is not sent."
   ],
   "symptom": [
     "A message of one's own is missing in a board that is opened later, only the newest waiting message can be sent, or a message moves when the agent takes it."
@@ -28,10 +30,12 @@
   "control": "The newest message is in the chat before the search starts.",
   "proof": {
     "fails_on": [
-      "a build of the main branch with #9384 and without this change, all four variants on macOS"
+      "a build of the main branch with #9384 and without this change, all four variants on macOS",
+      "#9399 at fe965e060f, the variant hours on macOS: Core closed Send now one hour after the message"
     ],
     "passes_on": [
-      "the change of #9365, one stream and one order, all four variants 10 times on macOS"
+      "the change of #9365, one stream and one order, all four variants 10 times on macOS",
+      "the follow-up of #9399 with the longer time for Send now, the variant hours 10 times on macOS"
     ],
     "by": "tui-claude-25"
   },
@@ -69,6 +73,11 @@
     {
       "name": "late",
       "what": "A later message is taken first.",
+      "runs": 3
+    },
+    {
+      "name": "hours",
+      "what": "Two messages wait for hours behind one that is too old.",
       "runs": 3
     }
   ],
