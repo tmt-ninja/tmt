@@ -4499,6 +4499,7 @@ refuses every type that it does not know.
 or the ID. The owner's serve does it: `POST /.tmt/colab/local/topics`, and `POST /api/topics` for an owner's browser, with
 `{version: 1, operation, pageId, topicId, by, check?}`. The answer is `{pageId, topicId, title, archived, changed, blocks, files,
 threads, questions, record, apart}`; a repeat answers `changed: false`.
+For a browser the serve sets `by` to the name of its device, whatever the request says.
 
 - **Archive.** The topic's page is made first, empty, with `meta.topicOf`. It gets the files that the topic shows and a file
   `conversations.json`. Then one transaction of the space writes both pages: the blocks are on the topic's page with their IDs,

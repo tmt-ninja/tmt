@@ -19,8 +19,6 @@ export interface ArchivedTopics {
   /** How many cannot be read now. */
   unread: number;
 }
-/** Where a topic is after it was brought back, or why it was not. */
-export type TopicBack = { pageId: string } | { refused: string };
 
 const LIST_BYTES = 2 * 1024 * 1024;
 
@@ -44,32 +42,6 @@ export async function readArchivedTopics(mount: URL, signal?: AbortSignal) {
   );
   validateArchivedTopics(value);
   return value;
-}
-
-/** Asks again where the time of one request was over, as with many files: the next one goes on
- * from there (contract: `COLAB_TOPIC_UNFINISHED`). */
-export async function bringTopicBack(mount: URL, topic: ArchivedTopic): Promise<TopicBack> {
-  for (let asked = 1; ; asked++) {
-    const back = await askBack(mount, topic);
-    if (asked === 10 || !('refused' in back) || back.refused !== 'COLAB_TOPIC_UNFINISHED')
-      return back;
-  }
-}
-
-async function askBack(mount: URL, topic: ArchivedTopic): Promise<TopicBack> {
-  const { pageId, topicId } = topic;
-  const response = await fetch(new URL('api/topics', mount), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ version: 1, operation: 'unarchive', pageId, topicId }),
-  });
-  if (!response.ok) {
-    const { code } = (await response.json().catch(() => ({}))) as { code?: unknown };
-    return { refused: typeof code === 'string' ? code : '' };
-  }
-  const moved = (await jsonResponse(response, 64 * 1024)) as Record<string, unknown>;
-  generatedId(moved.pageId as string);
-  return { pageId: moved.pageId as string };
 }
 
 /** The archived topics, read again whenever `when` changes. Undefined until they are known, or when

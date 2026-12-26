@@ -16,6 +16,7 @@ import {
 } from '../src/management.js';
 import type { TemplateEntry } from '../src/templates.js';
 import type { ArchivedTopics } from '../src/archived-topics.js';
+import type { TopicRefusal } from '../src/topic-archive.js';
 import { AdmissionRefusedError } from '../src/registration.js';
 import { SessionEndedError } from '../src/ask-remote.js';
 import type { ProjectChange, ProjectManage } from '../src/projects.js';
@@ -68,7 +69,7 @@ declare global {
     /** The archived topics of the space (#9479); absent, the owner's program is an older one. */
     __archivedTopics?: ArchivedTopics;
     /** The owner refuses the next topic that is brought back with this code. */
-    __topicRefusal?: string;
+    __topicRefusal?: TopicRefusal;
   }
 }
 /** The templates of the fixture space, as the owner lists them (#5077): TMT's six and two of the
@@ -959,16 +960,35 @@ export async function mountPageList(
       return name;
     },
     archivedTopics: async () => window.__archivedTopics ?? { topics: [], unread: 0 },
-    bringTopicBack: async (topic) => {
-      const refused = window.__topicRefusal;
-      window.__topicRefusal = undefined;
-      if (refused) return { refused };
-      const { topics, unread } = window.__archivedTopics!;
-      window.__archivedTopics = {
-        topics: topics.filter((row) => row.topicId !== topic.topicId),
-        unread,
-      };
-      return { pageId: topic.pageGone ? topic.topicId : topic.pageId };
+    topicArchive: {
+      check: async () => ({ refused: '' }),
+      archive: async () => ({ refused: '' }),
+      unarchive: async (_, topicId) => {
+        const refused = window.__topicRefusal;
+        window.__topicRefusal = undefined;
+        if (refused) return { refused };
+        const { topics, unread } = window.__archivedTopics!;
+        window.__archivedTopics = {
+          topics: topics.filter((row) => row.topicId !== topicId),
+          unread,
+        };
+        const topic = topics.find((row) => row.topicId === topicId)!;
+        return {
+          moved: {
+            pageId: topic.pageGone ? topicId : topic.pageId,
+            topicId,
+            title: topic.title,
+            archived: false,
+            changed: true,
+            blocks: 1,
+            files: 0,
+            threads: 0,
+            questions: 0,
+            record: false,
+            apart: topic.pageGone,
+          },
+        };
+      },
     },
     agents: async () => {
       if (window.__agentsUnavailable) throw new Error('Remote is not running');

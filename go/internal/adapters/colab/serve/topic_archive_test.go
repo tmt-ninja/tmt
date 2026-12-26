@@ -51,6 +51,21 @@ func (f *fixture) topic(t *testing.T, operation string, check bool, want int) (T
 	return out, string(raw)
 }
 
+// The line says which browser archived it: the serve knows that, so nothing the
+// browser sends counts.
+func TestABrowserArchivesATopicUnderItsName(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	f.register(t, 2)
+	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Somebody else"}
+	var out TopicMoved
+	must(t, json.Unmarshal(f.request(t, "POST", browserTopicsPath, wire(t, ask), device(t, 2), 200), &out))
+	line := f.blocks(t)[id(71)].(object)["props"].(object)["archived"].(object)
+	if !out.Archived || !out.Changed || line["by"] != "Laptop" {
+		t.Fatal(out, line)
+	}
+}
+
 func (f *fixture) contentOf(t *testing.T, id string) object {
 	t.Helper()
 	v, err := f.owner.Read(t.Context(), id)

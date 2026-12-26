@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@tmt/browser-ui/ui';
 import { bringBackFailure, text } from './strings.js';
-import type { ArchivedTopic, ArchivedTopics, TopicBack } from './archived-topics.js';
+import type { ArchivedTopic, ArchivedTopics } from './archived-topics.js';
+import type { TopicAnswer } from './topic-archive.js';
 import './archived-topics-list.css';
 
 const t = text.archivedTopics;
@@ -17,7 +18,7 @@ export function ArchivedTopicsList({
   list: ArchivedTopics;
   /** Those of the list that the search and the projects leave. */
   topics: readonly ArchivedTopic[];
-  bringBack(topic: ArchivedTopic): Promise<TopicBack>;
+  bringBack(topic: ArchivedTopic): Promise<TopicAnswer>;
   onBack(): void;
 }) {
   const [busy, setBusy] = useState<string>();
@@ -25,19 +26,16 @@ export function ArchivedTopicsList({
   async function back(topic: ArchivedTopic) {
     if (busy) return;
     setBusy(topic.topicId);
-    let result: TopicBack;
-    try {
-      result = await bringBack(topic);
-    } catch {
-      result = { refused: '' };
-    }
+    const result = await bringBack(topic);
     setBusy(undefined);
     if ('refused' in result) {
       setSaid({ words: bringBackFailure(result.refused), failed: true });
       return;
     }
-    const words = topic.pageGone ? t.backAlone(topic.title) : t.back(topic.title, topic.pageTitle);
-    setSaid({ words, failed: false, pageId: result.pageId });
+    const words = result.moved.apart
+      ? t.backAlone(topic.title)
+      : t.back(topic.title, topic.pageTitle);
+    setSaid({ words, failed: false, pageId: result.moved.pageId });
     onBack();
   }
   if (!topics.length && !list.unread && !said) return null;

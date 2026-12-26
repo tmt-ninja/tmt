@@ -1282,7 +1282,7 @@ export function Home() {
           </Empty>
         </UiTheme>
       )}
-      {archived && port?.bringTopicBack && topics.list && (
+      {archived && port?.topicArchive && topics.list && (
         <UiTheme theme={theme}>
           <ArchivedTopicsList
             list={topics.list}
@@ -1291,7 +1291,7 @@ export function Home() {
                 .toLowerCase()
                 .includes(filter.text.trim().toLowerCase()),
             )}
-            bringBack={(topic) => port.bringTopicBack!(topic)}
+            bringBack={(topic) => port.topicArchive!.unarchive(topic.pageId, topic.topicId)}
             onBack={() => {
               void topics.read();
               void router.invalidate();
