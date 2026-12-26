@@ -4370,6 +4370,27 @@ The block editor writes the existing block mark, and a conversation composer ins
 block reference. A cross-page topic chip uses the owner's admitted page and visible topic.
 Unknown or inaccessible targets stay literal.
 
+#### Topic blocks (#9479)
+
+A block of type `topic` stands on the page and holds other blocks. **This release reads it; no operation makes one or sets
+its fields yet**: `insert`, `retype` and `props` with it are refused, `block types` does not list it, and nothing converts a
+marked heading. A program from before it refuses a page that has one, as it refuses every type that it does not know.
+
+- Its `text` is its title, with marks. Its parent is always `root`. It holds every block but another topic; a card in it holds
+  what a card holds. So a block can be two levels under it, and a deleted block takes off the page all that is under it, at
+  any depth.
+- Props, all optional: `code`, by the rule of a marked heading above, and unique together with those codes; `owner`
+  `{id, name}`, as a page's owner; `archived` `{at, by}`, a time in milliseconds and a name.
+- With `archived` it is the line that is left on the page, and the page and the export show it so. Its blocks are on a page with
+  the topic's ID.
+- Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
+  another place with its ID.
+- A guest edits its title and what it holds, and moves it. They do not make, delete or archive one, nor set its code or owner.
+- The page draws it as a marked topic: chip, title, progress and surface. Its section counts what it holds and nothing after
+  it. The export writes `<section data-topic>` with `<h2 data-topic>` and its blocks.
+- Sharing, taking a page home, the export and the check of a backup read it. A share service that is too old for it answers
+  `COLAB_SHARE_SERVICE_OLD`, see [share-service-v1.md](share-service-v1.md).
+
 #### Block text merge
 
 `merge(base, remote, local)` applies an agent's whole-text replacement of one block to the text the

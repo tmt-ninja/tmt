@@ -158,6 +158,16 @@ func topicSpec() BlockSpec {
 	}}
 }
 
+// HasTopicBlock reports a page that a program from before topic blocks refuses.
+func HasTopicBlock(blocks map[string]any) bool {
+	for _, b := range blocks {
+		if obj(b)["type"] == blockTopic {
+			return true
+		}
+	}
+	return false
+}
+
 func validTopicArchived(value any) bool {
 	archived, ok := closedObject(value, []string{"at", "by"}, nil)
 	if !ok {

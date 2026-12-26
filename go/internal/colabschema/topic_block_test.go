@@ -71,4 +71,12 @@ func TestATopicIsReadAndNotMadeYet(t *testing.T) {
 	if back, err := apply(gone, fieldsMap{"op": "restore", "id": testID(1)}); err != nil || !asks(back) {
 		t.Fatal("a question did not come back with its topic", err)
 	}
+	// Cut and paste of a whole topic keeps it: back and to another place at once.
+	pasted, err := applyBlocks(gone, fieldsMap{"ops": []any{
+		fieldsMap{"op": "restore", "id": testID(1)},
+		fieldsMap{"op": "move", "id": testID(1), "parent": "root", "after": testID(6)},
+	}}, fieldsMap{}, attr, nil)
+	if err != nil || BlockHidden(pasted, testID(3)) || stringOf(obj(pasted[testID(1)])["pos"]) <= "a4" {
+		t.Fatal("a cut topic was not pasted", err)
+	}
 }

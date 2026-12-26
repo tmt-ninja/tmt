@@ -162,7 +162,8 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 - **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The files that visitors
   added come back first, then the text as one change of the same page, followed by a list of the comments made meanwhile. Blocks that were deleted
   meanwhile do not come back. Every page comes home, also one that is at the limits of a page. A page that is too large for the service to make is
-  refused with `COLAB_SHARE_TOO_LARGE`.
+  refused with `COLAB_SHARE_TOO_LARGE`. A service from before topic blocks (#9479) refuses a page that has one: the serve then answers
+  `COLAB_SHARE_SERVICE_OLD`, nothing is shared, and the page stays open here.
 - **A service that is gone** must not keep the local page closed. `share.stop` with `{keepLocal:true, confirmed:true}`, in the command
   `share stop PAGE --keep-local --yes`, opens it with the text from before the sharing. It is refused with `COLAB_SHARE_STILL_THERE` when the service
   answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`. The answer has `unconfirmed:true` when the service

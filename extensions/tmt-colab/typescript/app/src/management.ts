@@ -904,6 +904,7 @@ export class ManagementClient implements ManagementPort {
           COLAB_SHARE_FILE_MISSING: 409,
           COLAB_SHARE_BLOCKS_ONLY: 409,
           COLAB_SHARE_TOO_LARGE: 409,
+          COLAB_SHARE_SERVICE_OLD: 409,
           COLAB_SHARE_NO_ROOM: 409,
           COLAB_SHARE_LOST: 409,
           COLAB_SHARE_DISK: 409,
