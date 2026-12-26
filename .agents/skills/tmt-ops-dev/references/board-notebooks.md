@@ -131,6 +131,9 @@ of them come from the committed stream, read with `includeWaiting` (`timelinePag
 message is there from the moment it was sent, whoever sent it, page by page like the rest. A state
 that is stale reads the newest page again. Further back, to the oldest held message that waits, it reads
 at most once in `farReadMS`, and after the person's own send-now; a skipped one follows by itself.
+Between two refreshes `board_chat_watch.go` looks at `changes.cursor` once a second while a chat is
+open, without a frame before it. When the cursor moved, it reads the newest page alone, never further
+back; a page that says the same paints nothing.
 Only for a Core that refuses `includeWaiting` does the board keep the list beside the stream
 (`sentKey.readWith`): one `requests.list` of the agent's recipient history, the newest 20 own sends
 and the messages of others that still wait (`waitsForDelivery`), with at most five full prompts a read.

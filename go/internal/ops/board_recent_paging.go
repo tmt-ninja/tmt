@@ -27,6 +27,8 @@ type answerRead struct {
 	// messages asks for the messages that wait, too; far reads back to the
 	// oldest held one of them.
 	messages, far bool
+	// newest: only the change watch asks, for the newest page alone.
+	newest bool
 }
 
 func cursorsEqual(a, b *recentCursor) bool {

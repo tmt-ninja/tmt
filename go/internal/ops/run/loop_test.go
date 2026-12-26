@@ -15,6 +15,7 @@ import (
 // fakeBoard records what the loop asks of it. Tick and Apply say whether
 // anything visible changed, as the real board does.
 type fakeBoard struct {
+	watches                bool
 	inputs, applied, ticks int
 	// takesText: plain text goes into a draft now.
 	takesText       bool
@@ -30,16 +31,19 @@ func (f *fakeBoard) RunJobs() []ops.LaneJob                { return nil }
 func (f *fakeBoard) ReadJobs() []ops.LaneJob               { return nil }
 func (f *fakeBoard) WantsReload() bool                     { return false }
 func (f *fakeBoard) ViewJob(time.Time) (ops.LaneJob, bool) { return ops.LaneJob{}, false }
-func (f *fakeBoard) Quit() bool                            { return f.quitAfterInputs > 0 && f.inputs >= f.quitAfterInputs }
-func (f *fakeBoard) ReloadDue(time.Time, time.Time) bool   { return false }
-func (f *fakeBoard) OverlayOpen() bool                     { return false }
-func (f *fakeBoard) Refresh() *time.Duration               { return nil }
-func (f *fakeBoard) AnimationDelay() time.Duration         { return 0 }
-func (f *fakeBoard) Animate(uint64) *tui.Buffer            { return nil }
-func (f *fakeBoard) SetKeyboardEnhanced(bool)              {}
-func (f *fakeBoard) TakesText() bool                       { return f.takesText }
-func (f *fakeBoard) Apply(ops.BoardEvent) bool             { f.applied++; return f.applyChanges }
-func (f *fakeBoard) Tick(time.Time) bool                   { f.ticks++; return f.tickChanges }
+func (f *fakeBoard) WatchJob(time.Time) (ops.LaneJob, bool) {
+	return ops.LaneJob{}, f.watches
+}
+func (f *fakeBoard) Quit() bool                          { return f.quitAfterInputs > 0 && f.inputs >= f.quitAfterInputs }
+func (f *fakeBoard) ReloadDue(time.Time, time.Time) bool { return false }
+func (f *fakeBoard) OverlayOpen() bool                   { return false }
+func (f *fakeBoard) Refresh() *time.Duration             { return nil }
+func (f *fakeBoard) AnimationDelay() time.Duration       { return 0 }
+func (f *fakeBoard) Animate(uint64) *tui.Buffer          { return nil }
+func (f *fakeBoard) SetKeyboardEnhanced(bool)            {}
+func (f *fakeBoard) TakesText() bool                     { return f.takesText }
+func (f *fakeBoard) Apply(ops.BoardEvent) bool           { f.applied++; return f.applyChanges }
+func (f *fakeBoard) Tick(time.Time) bool                 { f.ticks++; return f.tickChanges }
 func (f *fakeBoard) HoverTarget() ops.BoardHover {
 	if len(f.seen) > 0 {
 		event := f.seen[len(f.seen)-1]
@@ -278,5 +282,24 @@ func TestHoverBurstPaintsBeforePress(t *testing.T) {
 	h.input <- slices.Concat(events, []tui.Event{quitKey()})
 	if status := h.loop.run(); status != 0 || !slices.Equal(h.draws, []int{0, 2, 3}) {
 		t.Fatalf("status %d, draws after %v inputs", status, h.draws)
+	}
+}
+
+// An idle second paints nothing, and still looks for news in the open chat.
+func TestIdleTickLooksForNewsWithoutAFrame(t *testing.T) {
+	board := &fakeBoard{watches: true}
+	h := newLoopHarness(board)
+	looks := 0
+	h.loop.submitReads = func(jobs ...ops.LaneJob) { looks += len(jobs) }
+	h.loop.afterIdle = func() bool {
+		if board.ticks == 3 {
+			close(h.input)
+			return false
+		}
+		h.ticks <- time.Now()
+		return true
+	}
+	if status := h.loop.run(); status != 0 || len(h.draws) != 1 || looks != 4 {
+		t.Fatalf("status %d, %d frames, %d looks", status, len(h.draws), looks)
 	}
 }

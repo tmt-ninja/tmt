@@ -26,6 +26,8 @@ type loopBoard interface {
 	RunJobs() []ops.LaneJob
 	WantsReload() bool
 	ViewJob(now time.Time) (ops.LaneJob, bool)
+	// WatchJob looks for news in the open chat; it needs no frame before it.
+	WatchJob(now time.Time) (ops.LaneJob, bool)
 	Quit() bool
 	ReloadDue(now, lastInput time.Time) bool
 	OverlayOpen() bool
@@ -274,6 +276,11 @@ func (l *boardLoop) run() int {
 		}
 		if job, ok := board.ViewJob(time.Now()); ok && l.submitActions != nil {
 			l.submitActions(job)
+		}
+		if l.submitReads != nil {
+			if job, ok := board.WatchJob(time.Now()); ok {
+				l.submitReads(job)
+			}
 		}
 		if board.Quit() {
 			return 0
