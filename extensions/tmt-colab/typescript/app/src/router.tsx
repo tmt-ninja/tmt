@@ -5353,7 +5353,8 @@ function shellHistory(pages: () => KnownPages) {
   const routed = (pathname: string) => {
     const written = addressSelector(pathname);
     if (!written) return pathname;
-    const id = listedPage(pages(), written);
+    // A complete page ID already names the page, even before the catalog arrives.
+    const id = written.length === 36 ? written : listedPage(pages(), written);
     return id ? `/page/pages/${id}` : `/page/short/${workNumber(written) ?? written}`;
   };
   const createHref = (path: string) =>
