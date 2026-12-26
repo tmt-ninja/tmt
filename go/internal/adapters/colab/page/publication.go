@@ -105,6 +105,9 @@ type Publication struct {
 	packet []byte
 	// Agent names who makes a command's edit, for a page's earlier texts.
 	Agent string
+	// EndsTopic says that the page of an archived topic becomes an ordinary one.
+	// Only CommitTogether does that.
+	EndsTopic bool
 }
 
 func (p *Publication) Manifest() colabmodel.Manifest {
@@ -137,7 +140,7 @@ func (o *Owner) CommitBatch(ctx context.Context, p *Publication, batch colabstor
 func (o *Owner) CommitTogether(ctx context.Context, all ...*Publication) ([]colabstore.Outcome, colabstore.Accepted, error) {
 	joint := make([]colabstore.Joint, len(all))
 	for i, p := range all {
-		joint[i] = colabstore.Joint{Base: p.base, Job: p.job, Packet: p.packet}
+		joint[i] = colabstore.Joint{Base: p.base, Job: p.job, Packet: p.packet, EndsTopic: p.EndsTopic}
 	}
 	raws, accepted, err := o.Store.PublishTogether(ctx, o.Key, joint)
 	if err != nil {

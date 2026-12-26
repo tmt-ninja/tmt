@@ -135,8 +135,34 @@ type leavingTopic struct {
 	block  object
 	held   object
 	files  []colabmodel.AttachmentDescriptor
+	kept   page.Conversations
 	record []byte
 	out    TopicMoved
+}
+
+// remember makes the record of the comments. earlier is a record that the
+// topic's page still has: what only that one knows goes on into the new one, and
+// more says that there is such a thing.
+func (l *leavingTopic) remember(earlier page.Conversations) (more bool, err error) {
+	signed := map[[2]string]bool{}
+	for _, t := range l.view.Conversations().Threads {
+		signed[[2]string{t.Writer, t.Id}] = true
+	}
+	kept, only := l.kept, map[string]bool{}
+	for _, t := range earlier.Threads {
+		if !signed[[2]string{t.Writer, t.Id}] {
+			kept.Threads, only[t.Id] = append(kept.Threads, t), true
+		}
+	}
+	for _, a := range earlier.Asks {
+		if only[a.Thread] {
+			kept.Asks = append(kept.Asks, a)
+		}
+	}
+	if len(kept.Threads) > 0 {
+		l.record, err = json.Marshal(kept)
+	}
+	return len(only) > 0, err
 }
 
 func (l *leavingTopic) sameBeside(next *leavingTopic) bool {
@@ -166,14 +192,8 @@ func (s *Server) readTopic(ctx context.Context, ask TopicAsk) (*leavingTopic, er
 	if l.held, err = colabschema.ArchivedTopic(blocks, ask.Topic); err != nil {
 		return nil, err
 	}
-	for _, lock := range v.EditLocks() {
-		if lock["released"] == true {
-			continue
-		}
-		target, _ := lock["target"].(object)
-		if pageops.Clash(blocks, lock, map[string]bool{ask.Topic: true}) || slices.ContainsFunc(slices.Collect(maps.Keys(pageops.TargetBlocks(target))), func(id string) bool { return l.held[id] != nil }) {
-			return nil, errTopicLocked
-		}
+	if lockedIn(v, ask.Topic, l.held) {
+		return nil, errTopicLocked
 	}
 	for _, c := range v.AttachmentCandidates() {
 		if c.Source == "document" && colabschema.GuestFile(l.held, c.Descriptor.AttachmentID) {
@@ -184,12 +204,7 @@ func (s *Server) readTopic(ctx context.Context, ask TopicAsk) (*leavingTopic, er
 	for id := range l.held {
 		about[id] = true
 	}
-	kept := v.Conversations().About(about)
-	if len(kept.Threads) > 0 {
-		if l.record, err = json.Marshal(kept); err != nil {
-			return nil, err
-		}
-	}
+	l.kept = v.Conversations().About(about)
 	states, err := s.owner.QuestionStates(ctx, v, false)
 	if err != nil {
 		return nil, err
@@ -200,13 +215,87 @@ func (s *Server) readTopic(ctx context.Context, ask TopicAsk) (*leavingTopic, er
 			l.out.Questions++
 		}
 	}
-	l.out.Blocks, l.out.Files, l.out.Threads, l.out.Changed = len(l.held), len(l.files), len(kept.Threads), true
+	l.out.Blocks, l.out.Files, l.out.Threads, l.out.Changed = len(l.held), len(l.files), len(l.kept.Threads), true
 	return l, nil
+}
+
+// lockedIn reports an agent's lock on a topic, around it or on what it holds.
+func lockedIn(v *page.View, topic string, held object) bool {
+	blocks, _ := v.Content["blocks"].(object)
+	return slices.ContainsFunc(v.EditLocks(), func(lock map[string]any) bool {
+		target, _ := lock["target"].(object)
+		return lock["released"] != true && (pageops.Clash(blocks, lock, map[string]bool{topic: true}) ||
+			slices.ContainsFunc(slices.Collect(maps.Keys(pageops.TargetBlocks(target))), func(id string) bool { return held[id] != nil }))
+	})
+}
+
+// earlierRecord is the record that the topic's page has from the last time, if
+// any. It may be the only copy of a comment, so nothing replaces it unread.
+func (s *Server) earlierRecord(ctx context.Context, topic string) (id string, size uint64, record page.Conversations, err error) {
+	there, err := s.pageThere(ctx, topic)
+	if err != nil || !there {
+		return "", 0, record, err
+	}
+	own, err := s.owner.Read(ctx, topic)
+	if err != nil {
+		return "", 0, record, err
+	}
+	id = colabschema.TopicRecordOf(own.Content)
+	for _, c := range own.AttachmentCandidates() {
+		if c.Descriptor.AttachmentID == id {
+			size, _ = colabmodel.Decimal(c.Descriptor.PlaintextBytes, true)
+		}
+	}
+	if record, err = s.topicRecord(ctx, topic, own); err != nil {
+		err = codedError{http.StatusServiceUnavailable, "COLAB_TOPIC_FILES", err}
+	}
+	return id, size, record, err
+}
+
+// filesFit is asked before the topic gets a page, so that a refusal leaves none.
+func (s *Server) filesFit(ctx context.Context, l *leavingTopic, earlier uint64) error {
+	sizes := []uint64{}
+	for _, d := range l.files {
+		size, _ := colabmodel.Decimal(d.PlaintextBytes, true)
+		sizes = append(sizes, size)
+	}
+	if l.record != nil {
+		sizes = append(sizes, uint64(len(l.record)))
+	}
+	if len(sizes) == 0 {
+		return nil
+	}
+	if earlier > 0 { // it stays until the new one is in its place
+		sizes = append(sizes, earlier)
+	}
+	if room, err := objectchannel.Room(nil, objectchannel.PageBytes, sizes...); err != nil {
+		return err
+	} else if !room {
+		return errTopicNoRoom
+	}
+	if s.objectClient(ctx) == nil {
+		return objectchannel.ErrUnavailable
+	}
+	return nil
 }
 
 func (s *Server) archiveTopic(ctx context.Context, ask TopicAsk) (*TopicMoved, error) {
 	l, err := s.readTopic(ctx, ask)
-	if err != nil || !l.out.Changed || ask.Check {
+	if err != nil || !l.out.Changed {
+		return moved(l), err
+	}
+	earlierID, size, earlier, err := s.earlierRecord(ctx, ask.Topic)
+	if err != nil {
+		return nil, err
+	}
+	more, err := l.remember(earlier)
+	if err != nil {
+		return nil, err
+	}
+	if !more { // such as the one of a try that was cut off
+		earlierID, size = "", 0
+	}
+	if err = s.filesFit(ctx, l, size); err != nil || ask.Check {
 		return moved(l), err
 	}
 	if err = s.topicPage(ctx, l, ask); err != nil {
@@ -214,11 +303,11 @@ func (s *Server) archiveTopic(ctx context.Context, ask TopicAsk) (*TopicMoved, e
 	}
 	for try := 0; try < topicTries; try++ {
 		// The files take time, so the page takes changes meanwhile.
-		names, record, err := s.topicFiles(ctx, ask.Topic, l)
+		names, record, err := s.topicFiles(ctx, ask.Topic, l, earlierID)
 		if err != nil {
 			return nil, err
 		}
-		done, next, err := s.commitArchive(ctx, ask, l, names, record)
+		done, next, err := s.commitArchive(ctx, ask, l, names, record, earlier)
 		if err != nil || done {
 			return moved(next), err
 		}
@@ -305,18 +394,72 @@ func (l *leavingTopic) meta(ask TopicAsk, was object) object {
 
 // topicFiles gives the topic's page the files that its blocks show and the
 // record of its comments. names has those that needed another ID there.
-func (s *Server) topicFiles(ctx context.Context, topic string, l *leavingTopic) (names map[string]string, record string, err error) {
+// The record's ID comes from what it says, so a try that was cut off is used again.
+func (s *Server) topicFiles(ctx context.Context, topic string, l *leavingTopic, earlier string) (names map[string]string, record string, err error) {
 	var files []wantedFile
 	for _, d := range l.files {
 		size, _ := colabmodel.Decimal(d.PlaintextBytes, true)
 		files = append(files, wantedFile{d.AttachmentID, d.Filename, size, func() ([]byte, error) { return s.fileOf(ctx, l.out.Page, d.AttachmentID) }})
 	}
 	if l.record != nil {
-		record = colabmodel.NewGeneratedID()
+		record = workID("topic-record", topic, string(l.record))
 		files = append(files, wantedFile{record, colabschema.TopicRecord, uint64(len(l.record)), func() ([]byte, error) { return bytes.Clone(l.record), nil }})
+	}
+	if err = s.dropFiles(ctx, topic, files, earlier); err != nil {
+		return nil, "", err
 	}
 	names, err = s.putFiles(ctx, topic, files)
 	return names, record, err
+}
+
+// dropFiles takes from the page of a topic that is open what a try listed that was
+// cut off, unless it is wanted now. keep is the record that is there already.
+func (s *Server) dropFiles(ctx context.Context, topic string, wanted []wantedFile, keep string) error {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	defer s.pause(topic)()
+	own, err := s.owner.ReadToWrite(ctx, topic)
+	if err != nil {
+		return err
+	}
+	cut, err := nativePage{s}.Capture(ctx, topic)
+	if err != nil {
+		return err
+	}
+	stay := map[string]bool{keep: true}
+	for _, f := range wanted {
+		stay[nameOn(cut, topic, f.id)] = true
+	}
+	meta, _ := own.Content["meta"].(object)
+	meta = maps.Clone(meta)
+	was, _ := meta["attachments"].([]any)
+	left := []any{}
+	for _, value := range was {
+		if file, _ := value.(object); stay[str(file["attachmentId"])] {
+			left = append(left, value)
+		}
+	}
+	if len(left) == len(was) {
+		return nil
+	}
+	if delete(meta, "attachments"); len(left) > 0 {
+		meta["attachments"] = left
+	}
+	pub, err := s.wholeText(ctx, own, object{"html": "", "meta": meta, "blocks": own.Content["blocks"]})
+	if err != nil || pub == nil {
+		return err
+	}
+	return s.commitPages(ctx, []*page.Publication{pub})
+}
+
+// nameOn is the ID that a file gets on a page: its own, or another one if that was
+// used there and is not listed any more.
+func nameOn(cut objectchannel.Cut, id, file string) string {
+	name := file
+	for n := 0; cut.Used(name); n++ {
+		name = workID("topic-file", id, file+strconv.Itoa(n))
+	}
+	return name
 }
 
 type wantedFile struct {
@@ -344,10 +487,7 @@ func (s *Server) putFiles(ctx context.Context, id string, files []wantedFile) (n
 	var missing []wantedFile
 	var sizes []uint64
 	for _, f := range files {
-		name := f.id
-		for n := 0; cut.Used(name); n++ {
-			name = workID("topic-file", id, f.id+strconv.Itoa(n))
-		}
+		name := nameOn(cut, id, f.id)
 		if name != f.id {
 			names[f.id] = name
 		}
@@ -407,7 +547,7 @@ func (s *Server) fileOf(ctx context.Context, id, file string) ([]byte, error) {
 
 // commitArchive moves the text if the topic still has the files and the comments
 // that its page got. If not, it returns what the topic has now.
-func (s *Server) commitArchive(ctx context.Context, ask TopicAsk, was *leavingTopic, names map[string]string, record string) (bool, *leavingTopic, error) {
+func (s *Server) commitArchive(ctx context.Context, ask TopicAsk, was *leavingTopic, names map[string]string, record string, earlier page.Conversations) (bool, *leavingTopic, error) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	defer s.pause(ask.Page)()
@@ -415,6 +555,11 @@ func (s *Server) commitArchive(ctx context.Context, ask TopicAsk, was *leavingTo
 	l, err := s.readTopic(ctx, ask)
 	if err != nil {
 		return false, nil, err
+	}
+	if l.out.Changed {
+		if _, err = l.remember(earlier); err != nil {
+			return false, nil, err
+		}
 	}
 	if !l.out.Changed || !was.sameBeside(l) {
 		return !l.out.Changed, l, nil
@@ -553,6 +698,9 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 		out.Changed = false
 		return out, nil
 	}
+	if lockedIn(v, ask.Topic, held) {
+		return nil, errTopicLocked
+	}
 	have := map[[2]string]bool{}
 	for _, t := range v.Conversations().Threads {
 		have[[2]string{t.Writer, t.Id}] = true
@@ -573,6 +721,9 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 	defer s.pause(ask.Topic)()
 	if v, err = s.owner.ReadToWrite(ctx, ask.Page); err != nil {
 		return nil, err
+	}
+	if lockedIn(v, ask.Topic, held) { // taken while the files came
+		return nil, errTopicLocked
 	}
 	if own, err = s.owner.ReadToWrite(ctx, ask.Topic); err != nil {
 		return nil, err
@@ -627,13 +778,10 @@ func (s *Server) ownPage(ctx context.Context, id string) error {
 	meta, _ := v.Content["meta"].(object)
 	meta = maps.Clone(meta)
 	delete(meta, "topicOf")
-	// First, so that no page that is an ordinary one stays out of the lists.
-	if err = s.owner.Store.ForgetTopicPage(ctx, id); err != nil {
-		return err
-	}
 	pub, err := s.wholeText(ctx, v, object{"html": "", "meta": meta, "blocks": v.Content["blocks"]})
 	if err != nil || pub == nil {
 		return err
 	}
+	pub.EndsTopic = true
 	return s.commitPages(ctx, []*page.Publication{pub})
 }
