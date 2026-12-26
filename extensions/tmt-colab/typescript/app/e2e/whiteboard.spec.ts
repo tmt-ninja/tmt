@@ -62,6 +62,41 @@ const capture = async (page: Page, name: string) => {
     await page.screenshot({ path: capturePath(`whiteboard-${name}.png`) });
 };
 
+test('a board whose code does not come says so, and the page stays as it is', async ({ page }) => {
+  await openPage(page, [1440, 900]);
+  let refused = 0;
+  await page.route(/\/dock-[^/]*\.js$/, (route) => {
+    refused++;
+    return route.abort();
+  });
+  await openChat(page);
+  const box = page.locator('.discussion-region [contenteditable=true]').first();
+  await box.fill('Half a sentence');
+  await box.evaluate((element) => Object.assign(element, { sameBox: true }));
+  await button(page, 'Whiteboard').click();
+  const said = page.getByRole('alert').filter({ hasText: 'The whiteboard could not be shown.' });
+  await expect(said).toBeVisible();
+  expect(refused).toBe(1);
+  await capture(page, 'no-code-1440-light');
+  // Nothing of the page was drawn again: it is the same message box, with its words.
+  expect(await box.evaluate((element) => 'sameBox' in element)).toBe(true);
+  await expect(box).toHaveText('Half a sentence');
+  await said.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(said).toBeHidden();
+  // The browser does not ask for the code again, so a second press says the same.
+  await button(page, 'Whiteboard').click();
+  await expect(said.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
+  for (const [name, width, theme] of [
+    ['no-code-390-light', 390, 'light'],
+    ['no-code-390-dark', 390, 'dark'],
+    ['no-code-1440-dark', 1440, 'dark'],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+    await capture(page, name);
+  }
+});
+
 test('a mockup is drawn on with Chat closed, given, sent, and leads back', async ({ page }) => {
   await openPage(page, [1440, 900]);
   await page.locator('.tmt-block-mockup iframe').first().hover();
