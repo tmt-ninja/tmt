@@ -1,0 +1,96 @@
+// "Draw on this" (#9466): a picture or a mockup of the page goes onto the board of the conversation.
+import { PenLine } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { framePictures } from '../renderer.js';
+import { drawOn, type Drawing } from './boards.js';
+
+const PLACES = '.tmt-block-images img, .tmt-block-mockup iframe';
+
+const png = (canvas: HTMLCanvasElement) =>
+  new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Not drawn.'))), 'image/png'),
+  );
+async function draw(image: HTMLImageElement, width: number, height: number, scale: number) {
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const pen = canvas.getContext('2d')!;
+  pen.fillStyle = '#fff';
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return png(canvas);
+}
+
+async function take(target: Element): Promise<Drawing | undefined> {
+  if (target instanceof HTMLImageElement) {
+    const { naturalWidth: width, naturalHeight: height } = target;
+    if (!width) return undefined;
+    const by = Math.min(1, 2000 / Math.max(width, height));
+    return {
+      file: await draw(target, width, height, by),
+      name: target.alt || 'Picture',
+      size: [width * by, height * by],
+    };
+  }
+  const drawn = await framePictures.get(target as HTMLIFrameElement)?.();
+  if (!drawn) return undefined;
+  const image = new Image();
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(drawn.svg)}`;
+  const scale = Math.min(2, 4000 / Math.max(drawn.width, drawn.height));
+  return {
+    file: await draw(image, drawn.width, drawn.height, scale),
+    name:
+      target.closest('.tmt-block-mockup')?.querySelector('.tmt-block-mockup-name')?.textContent ||
+      'Mockup',
+    size: [drawn.width, drawn.height],
+  };
+}
+
+export function DrawOn() {
+  const [at, setAt] = useState<{ target: Element; top: number; right: number }>();
+  const [state, setState] = useState<'busy' | 'failed'>();
+  useEffect(() => {
+    const over = (event: Event) => {
+      const node = event.target as Element | null;
+      if (node?.closest('.colab-board-draw-on')) return;
+      const block = node?.closest('.tmt-block-images figure, .tmt-block-mockup');
+      const target = block?.closest('.canvas-structured') && block.querySelector(PLACES);
+      if (!target) return setAt(undefined);
+      const box = target.getBoundingClientRect();
+      setState(undefined);
+      setAt({ target, top: Math.max(box.top, 60) + 8, right: innerWidth - box.right + 8 });
+    };
+    const away = () => setAt(undefined);
+    document.addEventListener('pointerover', over);
+    document.addEventListener('focusin', over);
+    addEventListener('scroll', away, true);
+    return () => {
+      document.removeEventListener('pointerover', over);
+      document.removeEventListener('focusin', over);
+      removeEventListener('scroll', away, true);
+    };
+  }, []);
+  if (!at) return null;
+  return (
+    <button
+      type="button"
+      className="colab-board-draw-on"
+      style={{ top: at.top, right: at.right }}
+      disabled={state === 'busy'}
+      onClick={async () => {
+        setState('busy');
+        try {
+          const drawing = await take(at.target);
+          if (!drawing || !drawOn(drawing)) throw new Error('Nothing to draw on.');
+          setAt(undefined);
+        } catch {
+          setState('failed');
+        }
+      }}
+    >
+      <PenLine aria-hidden="true" />{' '}
+      {state === 'failed' ? 'This cannot go on a board' : 'Draw on this'}
+    </button>
+  );
+}

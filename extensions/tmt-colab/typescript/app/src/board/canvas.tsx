@@ -110,6 +110,8 @@ export function BoardCanvas({
   onReady(handle: BoardHandle | undefined): void;
 }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI>();
+  // The component hands itself out before it has read what is kept; an edit made then is lost.
+  const [filled, setFilled] = useState(false);
   const [tool, setTool] = useState<string>('freedraw');
   const [color, setColor] = useState<Color>('ink');
   const names = useRef(
@@ -141,7 +143,7 @@ export function BoardCanvas({
   );
 
   useEffect(() => {
-    if (!api) return;
+    if (!api || !filled) return;
     const { roughness, fontFamily } = lineStyle(hand);
     const elements = api.getSceneElements().map((one) =>
       one.type === 'freedraw' || one.type === 'image'
@@ -159,10 +161,10 @@ export function BoardCanvas({
       appState: { currentItemRoughness: roughness, currentItemFontFamily: fontFamily } as never,
       captureUpdate: CaptureUpdateAction.NEVER,
     });
-  }, [api, hand]);
+  }, [api, filled, hand]);
 
   useEffect(() => {
-    if (!api) return;
+    if (!api || !filled) return;
     if (!readonly && !kept?.elements.length) api.setActiveTool({ type: 'freedraw' });
     const view = (): BoardView => {
       const { scrollX: x, scrollY: y, zoom } = api.getAppState();
@@ -252,7 +254,7 @@ export function BoardCanvas({
       onReady(undefined);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api]);
+  }, [api, filled]);
 
   const pick = (next: Tool) => api?.setActiveTool({ type: next });
   const paint = (name: Color) => {
@@ -387,6 +389,8 @@ export function BoardCanvas({
             },
           }}
           onChange={(elements, state, files) => {
+            if (state.isLoading) return;
+            setFilled(true);
             setTool(state.activeTool.type);
             onKeep({
               elements,

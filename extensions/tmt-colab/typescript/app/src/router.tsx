@@ -319,6 +319,8 @@ import { mountAnswers } from './mount-probe.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
+import { BoardDock } from './board/dock.js';
+import { DrawOn } from './board/draw-on.js';
 import { mayContainWorkNumber } from './ticket-links.js';
 import './panel-layout.css';
 import { useAnnotations } from './use-annotations.js';
@@ -5327,6 +5329,8 @@ function OpenPage({
           focusFallback={environment.focusFallback}
         />
       )}
+      <DrawOn />
+      <BoardDock />
       <BrowserSidePanel
         id={sidePanelId}
         aboveRail

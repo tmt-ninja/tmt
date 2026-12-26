@@ -1064,6 +1064,49 @@
               tag.setAttribute('data-scheme', scheme);
             parent.postMessage({ type: 'colab.render.scheme', renderId, scheme }, '*');
           }
+          const drawnPage = () => {
+            const root = document.documentElement;
+            const width = Math.min(8000, Math.ceil(root.clientWidth));
+            const height = Math.min(8000, Math.ceil(document.body.scrollHeight));
+            const rules = [...document.styleSheets, ...document.adoptedStyleSheets]
+              .map((sheet) => {
+                try {
+                  return [...sheet.cssRules].map((rule) => rule.cssText).join('\n');
+                } catch {
+                  return '';
+                }
+              })
+              .join('\n');
+            const page = root.cloneNode(true);
+            for (const node of page.querySelectorAll('script, style, link, head > *'))
+              node.remove();
+            // What a person typed or ticked is a property, not in the markup.
+            const typed = document.body.querySelectorAll('input, textarea, option');
+            page.querySelectorAll('input, textarea, option').forEach((node, at) => {
+              const now = typed[at];
+              if (node.localName === 'textarea') node.textContent = now.value;
+              else if (node.localName === 'option') node.toggleAttribute('selected', now.selected);
+              else {
+                node.setAttribute('value', now.value);
+                node.toggleAttribute('checked', now.checked);
+              }
+            });
+            const style = document.createElement('style');
+            style.textContent = rules;
+            page.querySelector('head')?.append(style);
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('width', width);
+            svg.setAttribute('height', height);
+            // The rules for `:root` meet the SVG, whose page inherits them.
+            for (const { name, value } of root.attributes) svg.setAttribute(name, value);
+            svg.setAttribute('width', width);
+            const box = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
+            box.setAttribute('width', '100%');
+            box.setAttribute('height', '100%');
+            box.append(page);
+            svg.append(box);
+            return { svg: new XMLSerializer().serializeToString(svg), width, height };
+          };
           const scheduleScheme = () => {
             if (!stopped && schemeTimer === undefined) schemeTimer = setTimeout(measureScheme, 100);
           };
@@ -1344,6 +1387,19 @@
             ) {
               document.documentElement.dataset.theme = v.theme;
               scheduleScheme();
+              return true;
+            }
+            // A picture of what stands here, for a board to draw on (#9466): the page itself with its
+            // styles, as an SVG that asks for nothing.
+            if (
+              v &&
+              typeof v === 'object' &&
+              !Array.isArray(v) &&
+              Object.keys(v).length === 2 &&
+              v.type === 'colab.render.picture' &&
+              v.renderId === renderId
+            ) {
+              port.postMessage({ type: 'colab.render.picture', renderId, ...drawnPage() });
               return true;
             }
             // A block preview's Auto stage turned on or off in place (#7354 follow-up): layout only,

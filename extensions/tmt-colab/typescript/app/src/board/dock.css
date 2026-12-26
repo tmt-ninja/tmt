@@ -1,0 +1,71 @@
+/* A plain working look; the look itself follows the drafts. */
+.colab-board-dock {
+  position: fixed;
+  z-index: 49;
+  inset: var(--tmt-ui-space-m)
+    calc(var(--tmt-side-panel-end, 60px) + var(--tmt-ui-side-panel-width) + 8px)
+    var(--tmt-ui-space-m) auto;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(
+    760px,
+    100vw - var(--tmt-side-panel-end, 60px) - var(--tmt-ui-side-panel-width) - 24px
+  );
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-sheet);
+  box-shadow: var(--tmt-ui-shadow-elevation-2);
+  overflow: clip;
+}
+.colab-board-dock[data-wide] {
+  width: auto;
+  left: var(--tmt-ui-space-m);
+}
+.colab-board-dock .colab-board {
+  flex: 1;
+  min-height: 0;
+}
+.colab-board-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.colab-board-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.colab-board-space {
+  flex: 1;
+}
+.colab-board-back {
+  display: none;
+}
+@media (max-width: 760px) {
+  .colab-board-dock,
+  .colab-board-dock[data-wide] {
+    z-index: 60;
+    inset: 0;
+    width: auto;
+    border: 0;
+    border-radius: 0;
+  }
+  .colab-board-dock[data-aside] {
+    visibility: hidden;
+  }
+  .colab-board-back {
+    display: flex;
+  }
+  .colab-board-wider,
+  .colab-board-of {
+    display: none;
+  }
+}
+.colab-board-draw-on {
+  position: fixed;
+  z-index: 48;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

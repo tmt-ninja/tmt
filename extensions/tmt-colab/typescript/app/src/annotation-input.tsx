@@ -6,13 +6,15 @@ import { ConversationPresentation } from './components/conversation-presentation
 import { attachmentInputHandlers, useAttachmentDropTarget } from './attachment-drop.js';
 import { BrowserAction, BrowserIconAction, type BrowserActionProps } from '@tmt/browser-ui/react';
 import { BrowserChatComposer } from '@tmt/browser-ui/chat';
-import { ArrowUp } from 'lucide-react';
+import { ArrowUp, PenLine } from 'lucide-react';
+import { openBoard, registerBox } from './board/boards.js';
 import {
   Fragment,
   useCallback,
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -321,6 +323,18 @@ export function AnnotationInput({
     attachments.current = discussion?.attachments;
   }, [discussion?.attachments]);
   const [files] = useState(() => new AttachmentDraft(() => attachments.current));
+  // The board of this conversation (#9466): the page's Chat, or the thread that is replied to.
+  const conversationKey = chat
+    ? `chat:${discussion?.scope?.pageId ?? 'page'}`
+    : thread && `thread:${thread.ref.writer}:${thread.ref.id}`;
+  const conversation = useMemo(
+    () => conversationKey && { key: conversationKey, label: chat ? 'Chat' : 'Comment' },
+    [conversationKey, chat],
+  );
+  useEffect(
+    () => (conversation ? registerBox(conversation, (given) => void files.add(given)) : undefined),
+    [conversation, files],
+  );
   const staged = useSyncExternalStore(files.subscribe, files.getSnapshot);
   // Leaving unsent releases what the composer stored; the local bytes just drop.
   useEffect(() => () => files.dispose(), [files]);
@@ -922,7 +936,23 @@ export function AnnotationInput({
     );
   const toolbar = (sendAction?: ReactNode) => (
     <MessageToolbar
-      attach={discussion?.attachments && <AttachButton draft={files} disabled={!attachable} />}
+      attach={
+        discussion?.attachments && (
+          <>
+            <AttachButton draft={files} disabled={!attachable} />
+            {conversation && (
+              <BrowserIconAction
+                type="button"
+                variant="text"
+                label="Whiteboard"
+                icon={<PenLine aria-hidden="true" />}
+                disabled={!attachable}
+                onActivate={() => openBoard(conversation)}
+              />
+            )}
+          </>
+        )
+      }
       send={sendAction}
       asked={asked}
       candidates={agents}

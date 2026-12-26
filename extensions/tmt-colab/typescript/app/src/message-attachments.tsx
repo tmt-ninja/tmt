@@ -1,3 +1,4 @@
+import { isBoardPicture, openPlace } from './board/boards.js';
 import { visibleElement } from './visible-element.js';
 import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
 import { Download, ImageOff } from 'lucide-react';
@@ -189,7 +190,11 @@ function ImageTile({
         aria-label={`Preview ${item.filename}`}
         title={item.filename}
         onClick={(event) => {
-          if (event.isTrusted) open?.(event.currentTarget);
+          if (!event.isTrusted) return;
+          const { currentTarget } = event;
+          // A board's picture leads back to its place on the board (#9466).
+          if (!isBoardPicture(item.filename)) return open?.(currentTarget);
+          void openPlace(item.filename).then((found) => found || open?.(currentTarget));
         }}
       >
         <TileImage

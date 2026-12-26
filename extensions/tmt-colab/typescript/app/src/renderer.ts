@@ -333,6 +333,18 @@ async function pageDataElements(
   return { lists: written(design?.pageViewTags), data: written(design?.pageDataTags) };
 }
 
+/** A frame's page as an image that carries its own styles. It is untrusted: it is only ever drawn. */
+export interface FramePicture {
+  readonly svg: string;
+  readonly width: number;
+  readonly height: number;
+}
+/** How to ask an open frame for its picture. */
+export const framePictures = new WeakMap<
+  HTMLIFrameElement,
+  () => Promise<FramePicture | undefined>
+>();
+
 export async function mountRenderer(
   host: HTMLElement,
   /** The page's source, or its markup when the caller has read it already. */
@@ -937,6 +949,21 @@ export async function mountRenderer(
       options.onAnchors?.([]);
     }
   };
+  let pendingPicture: ((svg: FramePicture | undefined) => void) | undefined;
+  const picture = () =>
+    new Promise<FramePicture | undefined>((resolve) => {
+      if (stopped || !ready) return resolve(undefined);
+      pendingPicture?.(undefined);
+      const timer = setTimeout(() => settle(undefined), 4_000);
+      const settle = (value: FramePicture | undefined) => {
+        clearTimeout(timer);
+        if (pendingPicture === settle) pendingPicture = undefined;
+        resolve(value);
+      };
+      pendingPicture = settle;
+      channel.port1.postMessage({ type: 'colab.render.picture', renderId: snapshot.renderId });
+    });
+  framePictures.set(frame, picture);
   const stop = (state: RenderState) => {
     destroy();
     options.onState(state);
@@ -1372,6 +1399,17 @@ export async function mountRenderer(
   channel.port1.onmessage = (event: MessageEvent<unknown>) => {
     if (stopped || !snapshot) return;
     const value = event.data as Record<string, unknown> | null;
+    if (value?.type === 'colab.render.picture' && value.renderId === snapshot.renderId) {
+      const { svg, width, height } = value;
+      const sane = (side: unknown): side is number =>
+        typeof side === 'number' && side > 0 && side <= 8_000;
+      pendingPicture?.(
+        typeof svg === 'string' && svg.length <= 16 * 1024 * 1024 && sane(width) && sane(height)
+          ? { svg, width, height }
+          : undefined,
+      );
+      return;
+    }
     if (value?.type === 'colab.render.outline') {
       const admitted = admitOutline(value, snapshot.renderId, outline.snapshot);
       if (admitted) {
