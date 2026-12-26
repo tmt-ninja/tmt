@@ -213,7 +213,8 @@ export function drawBoard({ items }: Board): ExcalidrawElement[] {
   return tie(sorted.flatMap((item) => drawItem(item, all, new Set())));
 }
 
-/** Tell each thing which arrows and words hold on to it, as the component keeps it on both sides. */
+/** Tell each thing which arrows and words hold on to it, as the component keeps it on both sides. One
+ * that knows already stays the same object: the component knows by that what a person draws now. */
 function tie(elements: readonly ExcalidrawElement[]): ExcalidrawElement[] {
   const held = new Map<string, { id: string; type: 'arrow' | 'text' }[]>();
   const hold = (id: string | null | undefined, one: { id: string; type: 'arrow' | 'text' }) => {
@@ -225,7 +226,15 @@ function tie(elements: readonly ExcalidrawElement[]): ExcalidrawElement[] {
       for (const end of new Set([one.startBinding?.elementId, one.endBinding?.elementId]))
         hold(end, { id: one.id, type: 'arrow' });
   }
-  return elements.map((one) => ({ ...one, boundElements: held.get(one.id) ?? null }));
+  const names = (list: ExcalidrawElement['boundElements'] | undefined) =>
+    (list ?? [])
+      .map(({ id }) => id)
+      .toSorted()
+      .join();
+  return elements.map((one) => {
+    const now = held.get(one.id);
+    return names(now) === names(one.boundElements) ? one : { ...one, boundElements: now ?? null };
+  });
 }
 
 /** The drawing after an edit: only the items it names, and the arrows that hold on to them, are
