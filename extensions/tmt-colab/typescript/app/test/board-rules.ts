@@ -26,6 +26,14 @@ const field = (key: string, value: unknown) => {
     const { length } = value as number[];
     need(wholes(value, -2e7) && length >= 4 && length % 2 === 0);
   }
+  if (key === 'order') {
+    const order = String(value);
+    const size =
+      order >= 'a' ? order.charCodeAt(0) - 95 : order >= 'A' ? 92 - order.charCodeAt(0) : 999;
+    need(/^[A-Za-z0-9]{1,128}$/.test(order) && order.length >= size);
+    need(order.length === size || !order.endsWith('0'));
+    need(order !== `A${'0'.repeat(26)}`);
+  }
   if (['kind', 'color', 'shape'].includes(key))
     need(typeof value === 'string' && value.length > 0 && value.length <= 32);
 };

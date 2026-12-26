@@ -120,7 +120,7 @@ func validBoardField(key string, v any) bool {
 		return ok && len(list) > 0 && len(list) <= 16 && !slices.ContainsFunc(list, func(v any) bool { return !id(v) })
 	case "order":
 		s, _ := v.(string)
-		return boardOrder.MatchString(s)
+		return validBoardOrder(s)
 	case "angle":
 		return whole(v, 1, 359)
 	case "fromAt", "toAt":
@@ -131,6 +131,23 @@ func validBoardField(key string, v any) bool {
 		return v == true
 	}
 	return boardKey.MatchString(key) && !slices.Contains(served, key) && !slices.Contains(workedOut, key)
+}
+
+// validBoardOrder takes only what the drawing component can sort: it draws
+// nothing at all of a board that has another order. The first letter says how
+// long the number is, and the fraction after it does not end in 0.
+func validBoardOrder(s string) bool {
+	if !boardOrder.MatchString(s) {
+		return false
+	}
+	size := 0
+	switch first := s[0]; {
+	case first >= 'a':
+		size = int(first-'a') + 2
+	case first >= 'A':
+		size = int('Z'-first) + 2
+	}
+	return size > 0 && len(s) >= size && (len(s) == size || s[len(s)-1] != '0') && s != "A"+strings.Repeat("0", 26)
 }
 
 func validBoardItem(id string, item map[string]any) error {
