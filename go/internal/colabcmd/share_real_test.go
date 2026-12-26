@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,7 +143,7 @@ func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 	c.person = func() bool { return true }
 	run("share", "end", id, mcp["id"].(string))
 	refuse("COLAB_SHARE_ADDRESS_UNKNOWN", "share ls "+id, "share", "url", id, mcp["id"].(string))
-	refuse("COLAB_INPUT_INVALID", "Stop sharing", "share", "workspace", "remove", "home")
+	refuse("COLAB_INPUT_INVALID", "tmt page share stop PAGE", "share", "workspace", "remove", "home")
 	if got := run("share", "stop", id); got["stopped"] != true || got["saved"] != nil {
 		t.Fatal(got)
 	}
@@ -196,14 +195,7 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 		t.Fatal(got)
 	}
 	run("block", "insert", id, "--type", "paragraph", "--text", "Mine.")
-	c.json = false
-	c.out.(*bytes.Buffer).Reset()
-	if err := c.local(t.Context(), []string{"share", "workspace", "remove", "home"}); err != nil {
-		t.Fatal(err)
-	}
-	if text := c.out.(*bytes.Buffer).String(); !strings.Contains(text, "may stay open") || !strings.Contains(text, id) {
-		t.Error(text)
-	}
+	refuse("COLAB_INPUT_INVALID", id, "share", "workspace", "remove", "home")
 }
 
 func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
@@ -254,7 +246,7 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	} else if code, text := c.refusal(stop, err); code != "COLAB_SHARE_UNREACHABLE" || strings.Contains(text, "--keep-local") {
 		t.Error(code, text)
 	} else {
-		has(text, "open here already", "the workspace home, at "+service.Address(), "tmt page share workspace remove home")
+		has(text, "open here already", "the workspace home, at "+service.Address(), "the page stays on the list")
 	}
 
 	port, err := strconv.Atoi(service.Address()[strings.LastIndex(service.Address(), ":")+1:])
@@ -303,9 +295,14 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	has(c.out.(*bytes.Buffer).String(), "Mine.")
 	run("delete", one, "--yes")
 	has(say("share", "ls", one), "did not say that it ended")
-	if got := run("share", "workspace", "remove", "home"); !slices.Equal(got["unconfirmed"].([]any), []any{one}) {
-		t.Error(got)
+	remove := []string{"share", "workspace", "remove", "home"}
+	if err := c.local(t.Context(), remove); err == nil {
+		t.Error("the workspace of a copy that may be there is gone")
+	} else {
+		_, text := c.refusal(remove, err)
+		has(text, "was not removed", one, "tmt page share stop PAGE")
 	}
+	has(say("share", "ls", one), "did not say that it ended")
 }
 
 func TestTheListSaysThatAStartIsAtWork(t *testing.T) {

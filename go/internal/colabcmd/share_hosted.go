@@ -713,7 +713,7 @@ func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []s
 		return says(errConfirm, "Nothing was removed. This cannot be undone, so it asks for the name of the workspace: run it in a terminal, without --json.")
 	}
 	site := siteOf(w)
-	question := "https://%s does not answer. If you deleted the Worker %s in Cloudflare's dashboard, this forgets the workspace and its key here, for good. Type its name, %s, to go on: "
+	question := "https://%s does not answer, which does not prove that it is gone. Only if you deleted the Worker %s in Cloudflare's dashboard, this forgets the workspace and its key here, for good. Type its name, %s, to go on: "
 	err := cloudflare.answers(ctx, w)
 	var refused *shares.Refused
 	if cut := w.Raised != 0 || w.Next != ""; !cut && (w.Takes || errors.As(err, &refused) && refused.Code == shares.Replaced) {
@@ -728,7 +728,7 @@ func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []s
 	if typed != w.Name {
 		return says(errConfirm, "Nothing was removed: that is not the name.")
 	}
-	list, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error { return list.Remove(w.Name) })
+	list, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error { return removeWorkspace(list, w.Name) })
 	if err != nil {
 		return workspaceRefusal(err)
 	}

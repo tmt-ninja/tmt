@@ -34,7 +34,7 @@ var (
 	ErrTaken       = errors.New("there is a workspace with this name")
 	ErrUnknown     = errors.New("there is no workspace with this name")
 	ErrNoWorkspace = errors.New("there is no workspace")
-	ErrInUse       = errors.New("a page is shared in this workspace")
+	ErrInUse       = errors.New("this workspace has a page, or may still have one")
 )
 
 // Workspace is one share service. Key is its owner key.
@@ -171,12 +171,12 @@ func (w *Workspaces) Remove(name string) error {
 	if i < 0 {
 		return ErrUnknown
 	}
-	// Without its key nobody could end the addresses or take the text home.
-	if slices.ContainsFunc(w.Pages, func(p Page) bool { return p.Workspace == name }) {
+	// Without its key nobody could end the addresses, take the text home or
+	// delete a copy. A service that does not answer may still have one.
+	if len(w.Uses(name)) > 0 {
 		return ErrInUse
 	}
 	w.List = slices.Delete(w.List, i, i+1)
-	w.Unconfirmed = slices.DeleteFunc(w.Unconfirmed, func(p Page) bool { return p.Workspace == name })
 	if w.Default == name {
 		w.Default = ""
 		if len(w.List) == 1 {

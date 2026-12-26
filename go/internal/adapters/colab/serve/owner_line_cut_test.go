@@ -4,6 +4,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
@@ -34,6 +36,8 @@ type cutLine struct {
 	how     string
 	left    int // requests until the cut; none is below 1
 	cut     string
+	after   int    // answers until heard is called
+	heard   func() // or nil
 }
 
 func (l *cutLine) arm(how string, at int) {
@@ -87,6 +91,9 @@ func (l *cutLine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(reply.StatusCode)
 	_, _ = w.Write(answer)
+	if l.after--; l.after == 0 {
+		l.heard()
+	}
 }
 
 // asks repeats an operation as a person does who sees that it did not finish.
@@ -246,4 +253,88 @@ func cutEachStep(t *testing.T, service *ownerline.Carrier, how string) {
 		t.Fatal("cuts:", steps, "still listed:", pages)
 	}
 	t.Log("cuts:", steps)
+}
+
+// A start came through, and this computer did not hear of it. The next one fails
+// here, and the line is cut while the page is taken out there.
+func TestAStartThatFailsAgainKeepsThePageOnTheList(t *testing.T) {
+	for name, fresh := range map[string]func(*testing.T) *ownerline.Carrier{"Native": native, "Hosted": ownerline.Hosted} {
+		for _, how := range []string{unsent, unheard, restarts} {
+			t.Run(name+"/"+strings.ReplaceAll(how, " ", "-"), func(t *testing.T) { failsAgain(t, fresh(t), how, false) })
+		}
+		t.Run(name+"/cancelled", func(t *testing.T) { failsAgain(t, fresh(t), unheard, true) })
+	}
+}
+
+func failsAgain(t *testing.T, service *ownerline.Carrier, how string, cancelled bool) {
+	f, _ := withFiles(t)
+	blocks := f.blocks(t)
+	f.manage(t, "page.archive", object{"pageId": id(1)}) // so it cannot go out again
+	line := &cutLine{t: t, service: service}
+	between := httptest.NewServer(line)
+	t.Cleanup(between.Close)
+	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+		err := w.Add(shares.Workspace{Name: "home", Address: between.URL, Key: service.Key})
+		w.List[0].Hosted, w.List[0].Access, w.List[0].Registration = service.Hosted, service.Access, service.Registration
+		return err
+	})
+	must(t, err)
+	cuts := 0
+	for n := 1; ; n++ {
+		if n == 20 {
+			t.Fatal("no end of the steps")
+		}
+		first, err := service.FirstAddress()
+		must(t, err)
+		p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
+		must(t, f.keep(t.Context(), p))
+		f.owner.Away.Set(id(1), true)
+		must(t, service.Publish(t.Context(), p, shares.Text{Title: "Plan", Blocks: blocks}, nil))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		var stopped atomic.Bool
+		if cancelled {
+			line.arm("", 0)
+			line.Lock()
+			line.after, line.heard = n, func() { stopped.Store(true); cancel() }
+			line.Unlock()
+		} else {
+			line.arm(how, n)
+		}
+		_, err = f.applySharing(ctx, "share.start", id(1), []byte(`{"workspace":"home"}`))
+		cancel()
+		if err == nil {
+			t.Fatal("it started")
+		}
+		cut := line.was() != "" || stopped.Load()
+		line.Lock()
+		line.after = 0
+		line.Unlock()
+		list, err := shares.Read(f.root)
+		must(t, err)
+		at := ownerline.StateOf(t, service.Workspace, p.Remote)
+		switch now, gone := list.Page(id(1)); {
+		case gone != nil && at.State != ownerline.Retired:
+			t.Fatalf("%s, request %d: off the list, and there it is %+v", how, n, at)
+		case gone == nil && (now.Remote != p.Remote || !f.owner.Away.Has(id(1))):
+			t.Fatalf("%s, request %d: %+v", how, n, now)
+		case gone == nil:
+			if _, err := f.applySharing(t.Context(), "share.stop", id(1), []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			if at = ownerline.StateOf(t, service.Workspace, p.Remote); at.State != ownerline.Retired {
+				t.Fatalf("%s, request %d: stopped, and there it is %+v", how, n, at)
+			}
+		}
+		if f.owner.Away.Has(id(1)) {
+			t.Fatal("the page stays closed")
+		}
+		if !cut {
+			break
+		}
+		cuts++
+	}
+	if cuts < 5 { // reach, state, freeze, end, delete
+		t.Fatal("cuts:", cuts)
+	}
 }

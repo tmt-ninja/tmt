@@ -538,10 +538,65 @@ func TestAPageComesHomeOnlyWhole(t *testing.T) {
 		}
 		must(t, f.readBack(t.Context(), id(1), nil, true, false, home, nil)) // renamed since an earlier try
 	}
-	wrong := &shares.Home{Files: []shares.File{{ID: old, Name: "plan.png", Bytes: uint64(len("something else")), SHA256: shares.HashOf([]byte("something else"))}}}
-	wrong.Meta.Title, wrong.Meta.Icon = str(meta["title"]), meta["icon"]
-	if err := f.readBack(t.Context(), id(1), nil, true, true, wrong, nil); !errors.Is(err, errUnfinished) {
-		t.Error("other bytes:", err)
+	for _, content := range []string{"something else", "new", "old"} { // "new" is as long as what is here
+		home := &shares.Home{Files: []shares.File{{ID: old, Name: "plan.png", Bytes: uint64(len(content)), SHA256: shares.HashOf([]byte(content))}}}
+		home.Meta.Title, home.Meta.Icon = str(meta["title"]), meta["icon"]
+		if err := f.readBack(t.Context(), id(1), nil, true, true, home, nil); errors.Is(err, errUnfinished) == (content == "old") {
+			t.Errorf("%q: %v", content, err)
+		}
+	}
+}
+
+// Its addresses have ended and the service does not answer: the page opens, and
+// the copy stays on the list until the service has deleted it.
+func TestAClosedCopyStaysOnTheListUntilItIsDeleted(t *testing.T) {
+	f, h := sharingFixture(t)
+	fail := func(how func(method, path string) int) {
+		h.Lock()
+		defer h.Unlock()
+		h.fail = how
+	}
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	fail(func(method, path string) int {
+		if method == "GET" && path != "pages" {
+			return 530
+		}
+		return 0
+	})
+	f.guestAction(t, 101, "share.stop", object{}, 503)
+	fail(func(string, string) int { return 530 })
+	if got := f.guestAction(t, 102, "share.stop", object{"keepLocal": true, "confirmed": true}, 200); got["undeleted"] != true || got["unconfirmed"] != nil || got["share"].(object)["shared"] != nil {
+		t.Fatal(got)
+	}
+	must(t, f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "Mine."}))
+	list, err := shares.Read(f.root)
+	must(t, err)
+	if left := list.Earlier(id(1)); len(left) != 1 || left[0].State != shares.AtHome || len(h.pages) != 1 {
+		t.Fatal(list, len(h.pages))
+	}
+
+	// Beside it is one that may still be open. Both are said.
+	_, err = shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+		w.Leave(shares.Page{ID: id(1), Workspace: "home", Remote: id(90), State: shares.Shared})
+		return nil
+	})
+	must(t, err)
+	if got := f.guestAction(t, 103, "share.stop", object{}, 200); got["undeleted"] != true || got["unconfirmed"] != true {
+		t.Fatal(got)
+	}
+	fail(nil)
+	if got := f.guestAction(t, 104, "share.stop", object{}, 200); got["earlier"] != true || got["undeleted"] != nil || got["unconfirmed"] != nil || len(h.pages) != 0 {
+		t.Fatal(got, len(h.pages))
+	}
+	f.guestAction(t, 105, "share.stop", object{}, 409)
+}
+
+func TestAPageDoesNotStartInARemovedWorkspace(t *testing.T) {
+	f, _ := sharingFixture(t)
+	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error { return w.Remove("home") })
+	must(t, err)
+	if err := f.keep(t.Context(), shares.Page{ID: id(1), Workspace: "home", State: shares.Starting}); !errors.Is(err, shares.ErrNoWorkspace) {
+		t.Fatal(err)
 	}
 }
 

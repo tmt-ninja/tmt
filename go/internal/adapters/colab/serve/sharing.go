@@ -107,17 +107,20 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 		if again := !in.KeepLocal && errors.Is(err, shares.ErrNotShared); again || err == nil && out["unconfirmed"] == nil {
 			// Whoever stops a page means its earlier shares too. What came home
 			// just now is one of them until the service has deleted its copy.
-			home, earlier := s.endEarlier(ctx, id)
+			home, undeleted, earlier := s.endEarlier(ctx, id)
 			if home != nil && home.Saved != "" {
 				out["saved"] = home.Saved
 			}
 			if home != nil && len(home.Comments) > 0 {
 				out["comments"] = home.Comments
 			}
-			if errors.Is(earlier, errUndeleted) {
-				out["undeleted"], earlier = true, nil
+			if undeleted {
+				out["undeleted"] = true
 			}
 			if again {
+				if undeleted && earlier != nil { // an error would tell only the one
+					out["unconfirmed"], earlier = true, nil
+				}
 				if err = earlier; err == nil {
 					out["earlier"] = true
 					if view, gone := s.sharingView(ctx, id); gone == nil {
@@ -232,7 +235,6 @@ var (
 	errUnfinished  = codedError{503, "COLAB_SHARE_UNFINISHED", context.DeadlineExceeded}
 	errOtherWork   = codedError{409, "COLAB_SHARE_REFUSED", colabstore.ErrConflict}
 	errStillThere  = codedError{409, "COLAB_SHARE_STILL_THERE", colabstore.ErrInvalid}
-	errUndeleted   = errors.New("the service still has its closed copy of the page")
 	errUnconfirmed = codedError{409, "COLAB_CONFIRMATION_REQUIRED", colabstore.ErrInvalid}
 )
 
@@ -383,9 +385,16 @@ func (s *Server) sharedPage(id string) (p shares.Page, w shares.Workspace, err e
 	return p, w, err
 }
 
-// keep stores how far a page has come, also when whoever asked has gone.
+// keep stores how far a page has come, also when whoever asked has gone. A
+// workspace that was removed meanwhile takes no page.
 func (s *Server) keep(ctx context.Context, p shares.Page) error {
-	_, err := shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error { w.Put(p); return nil })
+	_, err := shares.Change(context.WithoutCancel(ctx), s.root, func(w *shares.Workspaces) error {
+		if _, err := w.Find(p.Workspace); err != nil {
+			return err
+		}
+		w.Put(p)
+		return nil
+	})
 	return err
 }
 
@@ -442,7 +451,11 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	out, err := s.leave(ctx, p)
 	if err != nil {
 		if begun == nil {
-			err = errors.Join(err, s.withdraw(ctx, w, p))
+			// The try before may have come through, so the page stays closed here
+			// and on the list until its service has taken it out.
+			if undo := s.withdraw(context.WithoutCancel(ctx), w, p); undo != nil {
+				return errors.Join(err, undo)
+			}
 		}
 		return errors.Join(err, s.back(ctx, id))
 	}
@@ -662,7 +675,8 @@ func lost(r *shares.Refused) bool {
 // back instead.
 //
 // ended is whether nobody can open the shared page any more, as far as its
-// service has said so. If not, the page is remembered for endEarlier.
+// service has said so. The page is remembered for endEarlier until the service
+// has said that its copy is gone too.
 func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (ended bool, err error) {
 	p, w, err := s.sharedPage(id)
 	if err != nil {
@@ -678,26 +692,30 @@ func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (e
 	case !confirmed:
 		return false, errUnconfirmed
 	}
-	if err == nil || p.State == shares.Stopping {
+	// Taken out, it cannot come there later either.
+	if err == nil && w.Drop(ctx, p) == nil {
 		return true, s.back(ctx, id)
 	}
-	return false, s.leaveThere(ctx, p)
+	ended = err == nil || p.State == shares.Stopping
+	if p.State == shares.Stopping {
+		p.State = shares.AtHome // its addresses have ended, and the copy is left
+	}
+	return ended, s.leaveThere(ctx, p)
 }
 
 // endEarlier ends the shares of a page that giveUpShared left unconfirmed, and
 // deletes what their services have of it. The page here does not change. home is
-// the last one of them whose text came home, and errUndeleted means that only
-// such a copy is left.
-func (s *Server) endEarlier(ctx context.Context, id string) (home *shares.Page, err error) {
+// the last one of them that nobody can open any more, and undeleted tells that
+// the copy of such a one is left. failed is about the others.
+func (s *Server) endEarlier(ctx context.Context, id string) (home *shares.Page, undeleted bool, failed error) {
 	list, err := shares.Read(s.root)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	earlier := list.Earlier(id)
 	if len(earlier) == 0 {
-		return nil, shares.ErrNotShared
+		return nil, false, shares.ErrNotShared
 	}
-	var failed, undeleted error
 	for _, p := range earlier { // one service that is gone does not keep the others
 		w, err := list.Find(p.Workspace)
 		if err = cmp.Or(err, w.Ready()); err == nil && p.State == shares.AtHome {
@@ -715,11 +733,9 @@ func (s *Server) endEarlier(ctx context.Context, id string) (home *shares.Page, 
 			failed = cmp.Or(failed, err)
 			continue
 		}
-		if home = &p; err != nil {
-			undeleted = errUndeleted
-		}
+		home, undeleted = &p, undeleted || err != nil
 	}
-	return home, cmp.Or(failed, undeleted)
+	return home, undeleted, failed
 }
 
 // takeHome stores the shared text in the page it came from, as one more change,

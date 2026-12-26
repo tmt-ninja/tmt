@@ -149,8 +149,18 @@ func TestAWorkspaceStaysWhileAPageIsThere(t *testing.T) {
 	if err := w.Remove("home"); !errors.Is(err, ErrInUse) {
 		t.Fatal(err)
 	}
-	w.Forget(localPage)
-	if _, err := w.Page(localPage); !errors.Is(err, ErrNotShared) || w.Remove("home") != nil {
+	for _, state := range []string{Shared, AtHome} { // the service may still have a copy
+		p := Page{ID: localPage, Workspace: "home", Remote: remotePage, State: state}
+		w.Leave(p)
+		if _, err := w.Page(localPage); !errors.Is(err, ErrNotShared) {
+			t.Fatal(err)
+		}
+		if err := w.Remove("home"); !errors.Is(err, ErrInUse) || len(w.List) != 1 || len(w.Earlier(localPage)) != 1 {
+			t.Fatal(state, w, err)
+		}
+		w.Confirm(p)
+	}
+	if err := w.Remove("home"); err != nil {
 		t.Fatal(w, err)
 	}
 }

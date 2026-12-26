@@ -451,6 +451,25 @@ func TestAHostedServiceIsMadeShutOpenedAndDeleted(t *testing.T) {
 	if text, err := run("remove", "trial"); err == nil || !strings.Contains(text, "not the name") || workspaceNow(t, c).Key != key {
 		t.Fatalf("removed after another word: %v %s", err, text)
 	}
+	// A copy that turns up while the question stands keeps the workspace.
+	late := shares.Page{ID: "44444444-4444-4444-8444-444444444444", Workspace: "trial", Remote: "55555555-5555-4555-8555-555555555555"}
+	change := func(how func(*shares.Workspaces)) {
+		t.Helper()
+		if _, err := shares.Change(t.Context(), c.root, func(w *shares.Workspaces) error { how(w); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.reads = func(string) (string, error) {
+		change(func(w *shares.Workspaces) { w.Leave(late) })
+		return "trial", nil
+	}
+	if text, err := run("remove", "trial"); err == nil || !strings.Contains(text, late.ID) || workspaceNow(t, c).Key != key {
+		t.Fatalf("removed while a copy may be there: %v %s", err, text)
+	}
+	if folder, err := shares.HostedFolder(c.root, "trial"); err != nil || !sharehost.Bundled(folder) {
+		t.Fatalf("the program is gone: %v", err)
+	}
+	change(func(w *shares.Workspaces) { w.Confirm(late) })
 	c.reads = func(string) (string, error) { return "trial", nil }
 	must("no share workspaces", "remove", "trial")
 	if folder, err := shares.HostedFolder(c.root, "trial"); err != nil || sharehost.Bundled(folder) {
