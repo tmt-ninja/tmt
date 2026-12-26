@@ -102,8 +102,9 @@ func Questions(ctx context.Context, root home.Root, pane string) ([]Question, er
 
 // Asked is what one runner answered to QuestionsOf.
 type Asked struct {
-	Wait      *Wait
-	Questions []Question
+	Answered, Working bool
+	Wait              *Wait
+	Questions         []Question
 	// Silent: it listens, but did not answer, so it may have questions.
 	Silent bool
 }
@@ -111,16 +112,7 @@ type Asked struct {
 // QuestionsOf asks many runners at once, so that a silent one costs the others
 // nothing. A pane without a runner has no question.
 func QuestionsOf(ctx context.Context, root home.Root, panes []string) []Asked {
-	return snapshots(ctx, root, panes, "questions", questionsBudget)
-}
-
-// StatesOf omits forms and history on the list path.
-func StatesOf(ctx context.Context, root home.Root, panes []string) []Asked {
-	return snapshots(ctx, root, panes, "state", 250*time.Millisecond)
-}
-
-func snapshots(ctx context.Context, root home.Root, panes []string, what string, budget time.Duration) []Asked {
-	bounded, cancel := context.WithTimeout(ctx, budget)
+	bounded, cancel := context.WithTimeout(ctx, questionsBudget)
 	defer cancel()
 	all := make([]Asked, len(panes))
 	slots := make(chan struct{}, questionsReaders)
@@ -129,9 +121,9 @@ func snapshots(ctx context.Context, root home.Root, panes []string, what string,
 		readers.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			reply, err := ask(bounded, root, pane, request{Do: what})
-			if err == nil && reply.Stream != nil {
-				all[at] = Asked{Questions: reply.Stream.Questions, Wait: reply.Stream.Wait}
+			answer, err := ask(bounded, root, pane, request{Do: "questions"})
+			if err == nil && answer.Stream != nil {
+				all[at] = Asked{Wait: answer.Stream.Wait, Answered: true, Working: answer.Stream.Working, Questions: answer.Stream.Questions}
 			} else {
 				all[at].Silent = !errors.Is(err, ErrNoRunner)
 			}

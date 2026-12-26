@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -88,7 +89,7 @@ func (r *runner) observe(e Event) {
 		if e.Work != nil && e.Work.Kind == "command" {
 			at := slices.IndexFunc(r.running, func(v reason) bool { return v.id == e.ID })
 			if e.State == "running" && at < 0 && len(r.running) < streamPage {
-				r.running = append(r.running, reason{"command", cmp.Or(plain(e.Work.Command), "Running a command"), e.ID, e.AtMs})
+				r.running = append(r.running, reason{"command", "Runs " + cmp.Or(plain(e.Work.Command), "a command"), e.ID, e.AtMs})
 			} else if e.State != "running" && at >= 0 {
 				r.running = slices.Delete(r.running, at, at+1)
 			}
@@ -97,17 +98,24 @@ func (r *runner) observe(e Event) {
 			r.last = reason{"plan", "Review the plan and reply.", e.ID, e.AtMs}
 		}
 		if e.Kind == EventText && (r.last.kind == "" || r.last.kind == "message") {
-			r.last = reason{"message", cmp.Or(plain(e.Text), "Read the latest reply."), e.ID, e.AtMs}
+			r.last = reason{"message", "Ended its turn: “" + cmp.Or(plain(e.Text), "Read the latest reply.") + "”", e.ID, e.AtMs}
 		}
 	case EventTurnEnded:
 		r.running = nil
 		if at := r.problemIndex("thread"); at >= 0 && r.problems[at].kind == "input" {
 			r.problems = slices.Delete(r.problems, at, at+1)
 		}
-		if e.State == "failed" && (e.cause != "" || r.last.kind == "" || r.last.kind == "message" || r.last.kind == "retrying") {
+		// A generic final error can follow a specific retry notification.
+		if e.State == "failed" && (e.cause != "" && e.cause != "failed" || r.last.kind == "" || r.last.kind == "message" || r.last.kind == "plan" || r.last.kind == "retrying" || r.last.kind == "notice") {
 			r.last = reason{cmp.Or(e.cause, "failed"), cmp.Or(plain(e.Text), "The turn failed. Try again."), "", e.AtMs}
 		} else if e.State == "interrupted" || e.State == "done" && (r.last.kind == "network" || r.last.kind == "retrying") {
 			r.last = reason{}
+		}
+		if r.last.kind == "network" {
+			r.last.line = "No connection, the turn ended"
+		}
+		if r.last.kind == "failed" && e.Text != "" {
+			r.last.line = "The turn failed: " + plain(e.Text)
 		}
 	case EventNotice:
 		r.notice(e)
@@ -122,10 +130,13 @@ func (r *runner) wait() *Wait {
 		switch {
 		case q.Form.Kind == core.FormPermission:
 			kind, line = "approval", "Review the approval request."
+			if tool := q.Form.Tool; tool != nil && tool.Name == "command" && tool.Command != nil {
+				line = "Asks: Run " + plain(*tool.Command) + "?"
+			}
 		case q.Form.Kind == core.FormPlanApproval:
-			kind, line = "plan", "Review the plan."
+			kind, line = "plan", "Asks: Go on with this plan?"
 		case len(q.Form.Questions) > 0:
-			line = cmp.Or(plain(q.Form.Questions[0].Text), line)
+			line = "Asks: " + cmp.Or(plain(q.Form.Questions[0].Text), line)
 		case q.Form.Message != nil:
 			line = cmp.Or(plain(*q.Form.Message), line)
 		}
@@ -134,6 +145,9 @@ func (r *runner) wait() *Wait {
 	v := r.last
 	if len(r.running) > 0 {
 		v = r.running[0]
+		if time.Since(time.UnixMilli(int64(v.since))) >= 5*time.Minute {
+			v.line += " · If it waits for a key, continue in a terminal"
+		}
 	} else if len(r.problems) > 0 && (v.kind == "" || v.kind == "message" || v.kind == "plan") {
 		v = r.problems[len(r.problems)-1]
 	}

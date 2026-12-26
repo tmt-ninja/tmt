@@ -8,7 +8,20 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestUsageResetBelongsToTheExhaustedWindow(t *testing.T) {
+	other := limitWindow{Used: 20, ResetsAt: 1900000000}
+	full := limitWindow{Used: 100}
+	if got := usageWait(other, full); got != usageLine {
+		t.Fatal(got)
+	}
+	full.ResetsAt = 1800000000
+	if got := usageWait(other, full); got != usageLine+" · resets "+time.Unix(full.ResetsAt, 0).Local().Format("Jan 2 15:04") {
+		t.Fatal(got)
+	}
+}
 
 func TestWaitIsTheSameInTheListAndStream(t *testing.T) {
 	for _, test := range []struct {
@@ -19,7 +32,7 @@ func TestWaitIsTheSameInTheListAndStream(t *testing.T) {
 		{`notify {"method":"thread/status/changed","params":{"status":{"type":"active","activeFlags":["waitingOnUserInput"]}}}`, EventNotice, "input", "input", "moveNow"},
 		{`notify {"method":"thread/status/changed","params":{"status":{"type":"systemError"}}}`, EventNotice, "failed", "system error", "moveNow"},
 		{"question", EventQuestionOpened, "question", "Which?", "answer"},
-		{"command", EventQuestionOpened, "approval", "approval", "answer"},
+		{"command", EventQuestionOpened, "approval", "Asks: Run /bin/zsh", "answer"},
 		{"plan", EventTurnEnded, "plan", "plan", "reply"},
 		{"say Which file?", EventTurnEnded, "message", "Which file?", "reply"},
 		{"odd", EventNotice, "unknownRequest", "refused", "moveNow"},
@@ -28,11 +41,11 @@ func TestWaitIsTheSameInTheListAndStream(t *testing.T) {
 		{"url", EventNotice, "mcpSignIn", "trial", "moveNow"},
 		{`notify {"method":"mcpServer/startupStatus/updated","params":{"name":"trial","status":"failed","failureReason":"reauthenticationRequired","error":"failed"}}`, EventNotice, "mcpSignIn", "trial", "moveNow"},
 		{`notify {"method":"mcpServer/startupStatus/updated","params":{"name":"trial","status":"failed","error":"failed"}}`, EventNotice, "mcpFailed", "trial", "moveNow"},
-		{`notify {"method":"account/updated","params":{"authMode":null}}`, EventNotice, "signedOut", "Sign in", "moveNow"},
+		{`notify {"method":"account/updated","params":{"authMode":null}}`, EventNotice, "signedOut", "signed out", "moveNow"},
 		{`notify {"method":"account/rateLimits/updated","params":{"rateLimits":{"secondary":{"usedPercent":100}}}}`, EventNotice, "usageLimit", "limit", "moveNow"},
-		{`notify {"method":"error","params":{"willRetry":true,"error":{"message":"again","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}}}}}`, EventNotice, "network", "retrying", "interrupt"},
+		{`notify {"method":"error","params":{"willRetry":true,"error":{"message":"again","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}}}}}`, EventNotice, "network", "tries again", "interrupt"},
 		{`notify {"method":"error","params":{"willRetry":true,"error":{"message":"again"}}}`, EventNotice, "retrying", "again", "interrupt"},
-		{`notify {"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"failed","error":{"message":"error","codexErrorInfo":"contextWindowExceeded"}}}}`, EventTurnEnded, "contextFull", "Compact", "moveNow"},
+		{`notify {"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"failed","error":{"message":"error","codexErrorInfo":"contextWindowExceeded"}}}}`, EventTurnEnded, "contextFull", "conversation is full", "moveNow"},
 		{`notify {"method":"error","params":{"willRetry":false,"error":{"message":"limit","codexErrorInfo":"usageLimitExceeded"}}}`, EventNotice, "usageLimit", "limit", "moveNow"},
 		{`notify {"method":"warning","params":{"message":"look\nhere"}}`, EventNotice, "notice", "look here", "moveNow"},
 	} {
@@ -41,12 +54,15 @@ func TestWaitIsTheSameInTheListAndStream(t *testing.T) {
 			f.serve()
 			f.say(test.say, false)
 			event := f.until(test.event)
-			state := StatesOf(f.ctx, f.root, []string{testPane})[0]
+			state := QuestionsOf(f.ctx, f.root, []string{testPane})[0]
 			stream, err := ReadStream(f.ctx, f.root, testPane, event.Cursor, 0)
-			if err != nil || !reflect.DeepEqual(stream.Wait, state.Wait) || len(state.Questions) > 0 {
+			if err != nil || !reflect.DeepEqual(stream.Wait, state.Wait) || state.Working != stream.Working || len(state.Questions) != len(stream.Questions) {
 				t.Fatalf("state %+v stream %+v err %v", state, stream, err)
 			}
 			v := state.Wait
+			if v != nil && v.Kind == "input" && (strings.Contains(v.Line, "Open the request") || slices.Contains(v.Actions, "answer")) {
+				t.Fatalf("no form: %+v", v)
+			}
 			if v == nil || v.Kind != test.kind || !strings.Contains(v.Line, test.line) || v.SinceMs == 0 || v.SinceMs > event.AtMs || !slices.Contains(v.Actions, test.action) || !slices.Contains(v.Actions, "moveNow") {
 				t.Fatalf("want %+v got %+v", test, v)
 			}
@@ -64,7 +80,7 @@ func TestReplacementOfTheInstalledToolIsVisible(t *testing.T) {
 	f.agent.installed = info
 	f.serve()
 	f.until(EventNotice)
-	if state := StatesOf(f.ctx, f.root, []string{testPane})[0]; state.Wait == nil || state.Wait.Kind != "updated" {
+	if state := QuestionsOf(f.ctx, f.root, []string{testPane})[0]; state.Wait == nil || state.Wait.Kind != "updated" {
 		t.Fatalf("%+v", state)
 	}
 }
@@ -81,11 +97,15 @@ func TestWaitClearsOnProgressAndMatchingCompletion(t *testing.T) {
 		t.Fatal("still retrying")
 	}
 	for _, id := range []string{"one", "two"} {
-		r.observe(Event{Kind: EventWork, State: "running", ID: id, Work: &Work{Kind: "command", Command: id}})
+		r.observe(Event{Kind: EventWork, AtMs: uint64(time.Now().UnixMilli()), State: "running", ID: id, Work: &Work{Kind: "command", Command: id}})
 	}
 	r.observe(Event{Kind: EventWork, State: "done", ID: "two", Work: &Work{Kind: "command"}})
-	if r.wait().Line != "one" {
+	if r.wait().Line != "Runs one" {
 		t.Fatal("lost the first command")
+	}
+	r.running[0].since = uint64(time.Now().Add(-6 * time.Minute).UnixMilli())
+	if v := r.wait(); !strings.Contains(v.Line, "If it waits for a key") || v.SinceMs != r.running[0].since || !slices.Contains(v.Actions, "interrupt") {
+		t.Fatalf("long command: %+v", v)
 	}
 	r.observe(Event{Kind: EventTurnEnded, State: "done"})
 	if r.wait() != nil {

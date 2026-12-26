@@ -155,7 +155,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 			t.Fatalf("missing wait: %s", raw)
 		}
 	}
-	if got := w.run(0, "ls", "worker"); !strings.Contains(got, "approval") {
+	if got := w.run(0, "ls", "worker"); !strings.Contains(got, "Run touch x?") {
 		t.Fatalf("missing wait: %s", got)
 	}
 	if tool := question.Form.Tool; tool == nil || tool.Command == nil || *tool.Command != "touch x" {

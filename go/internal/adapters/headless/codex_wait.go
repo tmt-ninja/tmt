@@ -23,16 +23,16 @@ func (e *wireError) explain(retry bool) (string, string) {
 	}
 	switch code {
 	case "contextWindowExceeded":
-		return "contextFull", "Context full. Compact the conversation in a terminal."
+		return "contextFull", "The conversation is full"
 	case "unauthorized":
 		return "signedOut", "Codex needs authentication. Sign in from a terminal."
 	case "sessionBudgetExceeded", "usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded", "rateLimitExceeded":
-		return "usageLimit", "Codex reached a usage limit. Check the limit before retrying."
+		return "usageLimit", usageLine
 	case "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts":
 		if retry {
-			return "network", "Codex lost its connection and is retrying."
+			return "network", "No connection to Codex, it tries again"
 		}
-		return "network", "Codex lost its connection. Check the network and retry."
+		return "network", "No connection to Codex"
 	}
 	if retry {
 		return "retrying", "Codex is retrying. " + plain(e.Message)
@@ -40,8 +40,28 @@ func (e *wireError) explain(retry bool) (string, string) {
 	return "failed", e.Message
 }
 
+const usageLine = "Codex reached its usage limit"
+
 type limitWindow struct {
-	Used float64 `json:"usedPercent"`
+	Used     float64 `json:"usedPercent"`
+	ResetsAt int64   `json:"resetsAt"`
+}
+
+// A reset for a different window says nothing about the exhausted one.
+func usageWait(primary, secondary limitWindow) string {
+	var reset int64
+	for _, w := range []limitWindow{primary, secondary} {
+		if w.Used >= 100 {
+			if w.ResetsAt <= 0 {
+				return usageLine
+			}
+			reset = max(reset, w.ResetsAt)
+		}
+	}
+	if reset == 0 {
+		return usageLine
+	}
+	return usageLine + " · resets " + time.Unix(reset, 0).Local().Format("Jan 2 15:04")
 }
 
 type codexStatus struct {
@@ -71,14 +91,16 @@ func (c *Codex) status(m wireMessage) {
 		case n.Status == "ready" || n.Success != nil && *n.Success:
 			kind = "resolved"
 		case n.FailureReason == "reauthenticationRequired" || n.Success != nil:
-			kind, line = "mcpSignIn", "Sign in to MCP server "+n.Name+" in a terminal."
+			kind, line = "mcpSignIn", "MCP server "+n.Name+" needs your sign-in"
 		case n.Status == "failed" || n.Status == "cancelled":
-			kind, line = "mcpFailed", "MCP server "+n.Name+" did not start. Check its settings in a terminal."
+			kind, line = "mcpFailed", "MCP server "+n.Name+" did not start, its tools are missing"
 		}
 	case "account/updated", "account/login/completed":
 		id = "account"
-		if string(n.AuthMode) == "null" || n.Success != nil && !*n.Success {
-			kind, line = "signedOut", "Sign in to Codex in a terminal."
+		if string(n.AuthMode) == "null" {
+			kind, line = "signedOut", "Codex is signed out"
+		} else if n.Success != nil && !*n.Success {
+			kind, line = "signedOut", "Codex sign-in failed"
 		} else if n.AuthMode != nil || n.Success != nil {
 			kind = "resolved"
 		}
@@ -86,7 +108,7 @@ func (c *Codex) status(m wireMessage) {
 		limits := n.RateLimits
 		id = "limit/" + plain(limits.LimitID)
 		if limits.Primary.Used >= 100 || limits.Secondary.Used >= 100 || limits.SpendControlReached || limits.RateLimitReachedType != nil {
-			kind, line = "usageLimit", "Codex reached a usage limit. Check the limit before retrying."
+			kind, line = "usageLimit", usageWait(limits.Primary, limits.Secondary)
 		} else {
 			kind = "resolved"
 		}
@@ -138,9 +160,9 @@ func (c *Codex) threadStatus(m wireMessage) {
 	case n.Status.Type == "systemError":
 		event.cause, event.Text = "failed", "Codex reported a system error. Continue in a terminal."
 	case slices.Contains(n.Status.ActiveFlags, "waitingOnApproval"):
-		event.cause, event.Text = "input", "Codex is waiting for approval. Open the request or continue in a terminal."
+		event.cause, event.Text = "input", "Codex is waiting for approval. Continue in a terminal."
 	case slices.Contains(n.Status.ActiveFlags, "waitingOnUserInput"):
-		event.cause, event.Text = "input", "Codex is waiting for input. Open the request or continue in a terminal."
+		event.cause, event.Text = "input", "Codex is waiting for input. Continue in a terminal."
 	default:
 		event.cause = "resolved"
 	}
