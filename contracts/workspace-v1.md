@@ -246,8 +246,9 @@ A declined choice restores nothing. No broad consent flag is added.
 
 Version 1 list JSON is `{version,socket,snapshots}`. Save adds its entry fields
 to `{version,socket}`; remove returns `{version,socket,name,removed:true}`. Missing
-explicit selections use `WORKSPACE_SNAPSHOT_NOT_FOUND` (exit 3). Busy manual
-publication is `WORKSPACE_BUSY` (exit 5), duplicate names are
+explicit selections use `WORKSPACE_SNAPSHOT_NOT_FOUND` (exit 3). Save and
+remove wait up to five seconds for a capture that is being published; a store
+that stays busy is `WORKSPACE_BUSY` (exit 5), duplicate names are
 `WORKSPACE_SNAPSHOT_EXISTS` (exit 5), and the manual cap is
 `WORKSPACE_SNAPSHOT_LIMIT` (exit 1). Digest mismatch is exit 5. Invalid selector
 or digest syntax remains a parser `USAGE_ERROR`.

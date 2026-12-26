@@ -183,6 +183,34 @@ func TestAdmitHookLaunchDoesNotRenewOrRecoverStaleIntent(t *testing.T) {
 	}
 }
 
+// waitedStore gives its writer only after another one is done.
+type waitedStore struct {
+	*fakeHookLaunchStore
+	wait func()
+}
+
+func (s waitedStore) Write(ctx context.Context, fn func(ports.StoreTx) error) error {
+	s.wait()
+	return s.fakeHookLaunchStore.Write(ctx, fn)
+}
+
+// #9487: the child's start was staged while the launch waited for the writer,
+// and the launch then refused it as later than its own time.
+func TestAdmitHookLaunchTakesItsTimeOnceItCanWrite(t *testing.T) {
+	now := time.UnixMilli(120)
+	binding := core.Binding{ID: "binding"}
+	var observed uint64
+	store := waitedStore{&fakeHookLaunchStore{repo: fakeHookLaunchRepo{admit: func(sent ports.LaunchAdmission) (*core.Binding, error) {
+		observed = sent.ObservedAtMs
+		return &binding, nil
+	}}}, func() { now = time.UnixMilli(170) }}
+	c := hookLaunchCoordinator{store: store, now: func() time.Time { return now }}
+	intent := &hookLaunchIntent{Expected: binding, Driver: "pi", CreatedAtMs: 100, ExpiresAtMs: 190}
+	if _, err := c.admit(t.Context(), intent, core.ProcessIncarnation{PID: 21, StartIdentity: hookStart}, "", nil); err != nil || observed != 170 {
+		t.Fatalf("admitted at %d (%v), want 170", observed, err)
+	}
+}
+
 func TestAdmitHookLaunchForwardsVerifiedThreadAndChannelInOneWrite(t *testing.T) {
 	intent := &hookLaunchIntent{Driver: core.DriverCodex, Owner: core.ProcessIncarnation{
 		PID: uint64(os.Getpid()), StartIdentity: hookStart,

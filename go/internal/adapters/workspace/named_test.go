@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -95,8 +97,12 @@ func TestWorkspaceNamedMutationRefusesConflictsAndUnownedDocuments(t *testing.T)
 		lock.Close()
 		t.Fatalf("fixture lock: %t, %v", locked, err)
 	}
-	_, saveErr := SaveNamed(root, socket, "work")
-	removeErr := RemoveNamed(root, socket, "work")
+	var saveErr, removeErr error
+	// Both wait for the lock; the bubble's clock lets that time pass at once.
+	synctest.Test(t, func(*testing.T) {
+		_, saveErr = SaveNamed(root, socket, "work")
+		removeErr = RemoveNamed(root, socket, "work")
+	})
 	if err := lock.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -169,5 +175,39 @@ func TestWorkspaceRecordedSocketsNameEachTmuxStoreAndNeverTheBuiltInOne(t *testi
 	}
 	if got := RecordedSockets(root); !slices.Equal(got, []string{"/tmp/a.sock", "/tmp/b.sock"}) {
 		t.Fatalf("recorded sockets = %q", got)
+	}
+}
+
+// #9487: a provider hook captures the workspace under the same lock, so a save
+// or a removal that a person asks for waits for it.
+func TestNamedSnapshotsWaitForACapture(t *testing.T) {
+	root, socket, store := namedFixture(t)
+	if err := os.WriteFile(filepath.Join(store, "latest.json"), snapshotFixture(t, socket, 2, 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name   string
+		change func() error
+	}{
+		{"save", func() error { _, err := SaveNamed(root, socket, "work"); return err }},
+		{"remove", func() error { return RemoveNamed(root, socket, "work") }},
+	} {
+		capture, err := openPublicationKey(root, digestHex([]byte(socket)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- step.change() }()
+		select {
+		case err := <-done:
+			t.Errorf("%s did not wait: %v", step.name, err)
+			capture.close()
+			continue
+		case <-time.After(200 * time.Millisecond):
+		}
+		capture.close()
+		if err := <-done; err != nil {
+			t.Errorf("%s after the capture: %v", step.name, err)
+		}
 	}
 }

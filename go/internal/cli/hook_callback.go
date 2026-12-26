@@ -507,16 +507,15 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 	var diagnosticCtx context.Context
 	debug, _ := app.caller.lookup("TMT_HOOK_DEBUG")
 	capture.AdmittedWriteContext = func(ctx context.Context) context.Context {
-		// A flusher can still own the WAL writer after a successful read.
-		// Spend only the remaining work budget on this verified admission.
-		ctx = storage.WithHookWriterReserve(ctx, hookCommitReserve)
 		if debug == "1" {
 			diagnosticCtx = storage.WithHookWritePhase(ctx)
 			return diagnosticCtx
 		}
 		return ctx
 	}
-	committed, err := claude.AdmitStartup(ctx, body, capture, observer, store)
+	// Another writer can still own the store after a successful read. No later
+	// event repeats a start, so it waits as long as the work budget allows.
+	committed, err := claude.AdmitStartup(storage.WithHookWriterReserve(ctx, hookCommitReserve), body, capture, observer, store)
 	if err != nil {
 		if diagnosticCtx != nil {
 			noteHookWriteFailure(diagnosticCtx, err)
