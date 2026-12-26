@@ -103,6 +103,9 @@ jobs:
           mkdir -p ../rust/target/debug && cp bin/tmt-driver-herdr ../rust/target/debug/
           go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
           CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture
+      - name: Prepare Ruby before the lockfile tests
+        # The first start on a runner reads 6 MB from a cold disk, which once took more than the parser's 5 s (#9501).
+        run: ruby -rpsych -rjson -e 'JSON.generate(Psych.parse_stream("a").children.length)'
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
         working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version

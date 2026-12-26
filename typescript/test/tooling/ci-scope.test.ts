@@ -3901,6 +3901,33 @@ describe('CI diff and command integration', () => {
     5000
   );
 
+  it('starts Ruby once before every hosted run of the lockfile tests (#9501)', () => {
+    const read = (file: string) =>
+      readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+    const flags = "'ruby', ['-rpsych', '-rjson',";
+    expect(read('typescript/scripts/ci-scope.mjs')).toContain(flags);
+    const runs =
+      /ci-scope\.test\.ts|--project=tooling|hosted-test\.mjs run-ts|repeat-runs\.mjs run$/m;
+    const found: string[] = [];
+    for (const name of readdirSync(new URL('../../../.github/workflows', import.meta.url))) {
+      for (const job of read(`.github/workflows/${name}`).split(/\n {2}(?=[\w-]+:\n)/)) {
+        const steps = job.split('\n      - ');
+        const test = steps.findIndex((step) => runs.test(step.replace(/^ *#.*$/gm, '')));
+        if (test < 0) continue;
+        found.push(`${name}:${job.split(':')[0]}`);
+        const prepare = steps.findIndex((step) => /^ +run: ruby -rpsych -rjson -e /m.test(step));
+        expect(prepare, found.at(-1)).toBeGreaterThan(0);
+        expect(prepare, found.at(-1)).toBeLessThan(test);
+      }
+    }
+    expect(found.sort()).toEqual([
+      'ci.yml:code-quality',
+      'ci.yml:unit-tooling',
+      'hosted-test.yml:typescript',
+      'repeat-runs.yml:repeat',
+    ]);
+  });
+
   it.each([
     [
       'timeout',
