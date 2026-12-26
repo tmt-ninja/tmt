@@ -93,6 +93,16 @@ func LoadApp(dir string) (*App, error) {
 	defer root.Close()
 	return ReadApp(root.FS())
 }
+
+// Files are the app's files by their path, for a service that serves them elsewhere.
+func (a *App) Files() map[string][]byte {
+	files := make(map[string][]byte, len(a.files))
+	for name, raw := range a.files {
+		files[strings.TrimPrefix(name, "/")] = raw
+	}
+	return files
+}
+
 func ReadApp(tree fs.FS) (*App, error) {
 	a := &App{files: map[string][]byte{}}
 	remaining := int64(24 << 20)

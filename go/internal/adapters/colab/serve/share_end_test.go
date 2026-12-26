@@ -212,7 +212,7 @@ func TestAnEndLeavesNoAnswerOnItsWay(t *testing.T) {
 				if ended {
 					end = c.link
 				}
-				s.owner("DELETE", "addresses/"+id(end), nil, 204)
+				s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(end), nil, 204)
 				if !l.answered.Load() {
 					t.Fatal("the answer to the end was not seen")
 				}
@@ -257,7 +257,7 @@ func TestAnEndLeavesNoRestOfADownload(t *testing.T) {
 	if _, err = io.CopyN(io.Discard, resp.Body, 1000); err != nil {
 		t.Fatal(err)
 	}
-	s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(editLink), nil, 204)
 	if !l.answered.Load() {
 		t.Fatal("the answer to the end was not seen")
 	}
@@ -287,7 +287,7 @@ func (l *stuckWrite) heldFrame(t *testing.T, s *runningShare) *guestTab {
 func TestAnEndLeavesNoFrameOnItsWay(t *testing.T) {
 	s, l := startStuck(t, `"page-changed"`)
 	viewer := l.heldFrame(t, s)
-	s.owner("DELETE", "addresses/"+id(viewLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(viewLink), nil, 204)
 	if !l.answered.Load() {
 		t.Fatal("the answer to the end was not seen")
 	}
@@ -346,7 +346,7 @@ func TestEndsThatMeetWaitForTheSameWrite(t *testing.T) {
 						if whole {
 							return s.startEnd(t, "pages/"+id(sharedPageID)+"/addresses")
 						}
-						return s.startEnd(t, "addresses/"+id(link))
+						return s.startEnd(t, "pages/"+id(sharedPageID)+"/addresses/"+id(link))
 					}
 					answers := []<-chan int{ask(first)}
 					l.wait(t, l.cutting) // the first is stored, and waits
@@ -421,7 +421,7 @@ func TestAnEndThatWasStoredLastsWithoutItsAnswer(t *testing.T) {
 	s := &sharer{t: t, dir: newShareFolder(t)}
 	kill, said := s.startKilled("__share-end-unanswered")
 	s.sharePlan()
-	answer := s.startEnd(t, "addresses/"+id(editLink))
+	answer := s.startEnd(t, "pages/"+id(sharedPageID)+"/addresses/"+id(editLink))
 	marker := make(chan string, 1)
 	go func() {
 		line, _ := said.ReadString('\n')
@@ -440,5 +440,5 @@ func TestAnEndThatWasStoredLastsWithoutItsAnswer(t *testing.T) {
 			t.Error(link, code)
 		}
 	}
-	s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(editLink), nil, 204)
 }

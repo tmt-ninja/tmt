@@ -9,13 +9,14 @@ import {
   pasteAfter,
   Service,
   shown,
+  SignIn,
   typeAtEnd,
   visitor,
   whole,
 } from './service.js';
 import { slowLine, typedLines, typeLines } from '../acceptance/harness/slow-line.js';
 
-const [INTRO, SECOND, HTML] = [randomUUID(), randomUUID(), randomUUID()];
+const [INTRO, SECOND, HTML, PLAIN] = Array.from({ length: 4 }, () => randomUUID());
 /** Code on the page that looks for the address in every place a frame can name. */
 const SPY = `<pre id="found">looking</pre><script>
   const places = { own: () => location.href, base: () => document.baseURI,
@@ -62,6 +63,8 @@ class Published extends Service {
           [INTRO]: block('B', 'paragraph', { text: { s: 'Start.', marks: [] } }),
           [SECOND]: block('C', 'paragraph', { text: { s: 'More.', marks: [] } }),
           [HTML]: block('D', 'mockup', { props: { markup: SPY } }),
+          // Without code of its own it is drawn by the other, slimmer renderer.
+          [PLAIN]: block('E', 'mockup', { props: { markup: '<p id="plain">Plain.</p>' } }),
         },
         addresses: [edit.given, view.given],
       }),
@@ -330,7 +333,7 @@ test('an ended link closes the page at once, and the other one goes on', async (
   const { edit, view } = await service.publish();
   const [sam, reader] = await Promise.all([visitor(browser, edit.url), visitor(browser, view.url)]);
   await expect(block(reader, INTRO)).toContainText('Start.');
-  await service.owner('DELETE', `addresses/${view.given.id}`);
+  await service.owner('DELETE', `pages/${service.page}/addresses/${view.given.id}`);
   await expect(reader.getByRole('heading', { name: 'This link has ended' })).toBeVisible();
   await expect(reader.getByText('Start.')).toHaveCount(0);
   await reader.reload();
@@ -340,10 +343,64 @@ test('an ended link closes the page at once, and the other one goes on', async (
   await expect(block(sam, INTRO)).toContainText('Start. On.');
 });
 
+test('a page behind a sign-in works whole, and keeps its text when the sign-in ends', async ({
+  browser,
+}) => {
+  const signIn = new SignIn();
+  await signIn.open(service);
+  try {
+    const { edit } = await service.publish();
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(`${signIn.base}/signed-in`);
+    await page.goto(edit.url.replace(service.base, signIn.base));
+    await typeAtEnd(page, INTRO, ' Mine.');
+    await addFiles(page, 'point.png');
+    await expect.poll(() => draws(page, 'point.png'), { timeout: 10_000 }).toBe(true);
+    // A frame has an origin of its own. The page opens it, and it asks for nothing itself.
+    const frame = (id: string) => block(page, id).frameLocator('iframe');
+    await expect(frame(HTML).locator('#found')).toContainText('done own=');
+    await expect(frame(PLAIN).locator('#plain')).toHaveText('Plain.');
+    expect(signIn.refused).toEqual([]);
+
+    signIn.end();
+    const notice = page.getByRole('alert').filter({ hasText: 'Your sign-in has ended' });
+    await expect(notice).toBeVisible();
+    await expect(page.getByText('This link has ended')).toHaveCount(0);
+    await expect(block(page, INTRO)).toContainText('Start. Mine.');
+    await expect(frame(PLAIN).locator('#plain')).toHaveText('Plain.');
+    await typeAtEnd(page, INTRO, ' Unsent.');
+    const [beside] = await Promise.all([
+      context.waitForEvent('page'),
+      notice.getByRole('link', { name: 'Sign in again' }).click(),
+    ]);
+    await expect(beside.locator('body')).toContainText('You are signed in');
+    await beside.close();
+    await page.bringToFront();
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await expect(notice).toHaveCount(0);
+    const kim = await visitor(browser, edit.url);
+    await expect(block(kim, INTRO)).toContainText('Start. Mine. Unsent.', { timeout: 10_000 });
+  } finally {
+    signIn.close();
+  }
+});
+
 test('the secret is in no request, and code on the page cannot read it', async ({ browser }) => {
   const { edit } = await service.publish();
   const secret = new URL(edit.url).hash.slice(1);
   const context = await browser.newContext();
+  // All that a frame is sent, by the window or through a channel.
+  await context.addInitScript(() => {
+    const sent: string[] = [];
+    Object.assign(window, { sent });
+    addEventListener('message', (event) => sent.push(JSON.stringify(event.data)), true);
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...given: unknown[]) {
+      sent.push(JSON.stringify(given[0]));
+      return Reflect.apply(post, this, given);
+    } as typeof post;
+  });
   const page = await context.newPage();
   const asked: string[] = [];
   page.on('request', (request) =>
@@ -355,6 +412,28 @@ test('the secret is in no request, and code on the page cannot read it', async (
   expect(await found.textContent()).toContain('parent refused');
   expect(await found.textContent()).not.toContain(secret);
   expect(page.url()).toBe(edit.url);
+  await expect(block(page, PLAIN).frameLocator('iframe').locator('#plain')).toHaveText('Plain.');
+  const frames = page.frames().filter((frame) => frame !== page.mainFrame());
+  const renderers = frames.map((frame) => new URL(frame.url()).pathname.split('/').at(-1));
+  expect(renderers.sort()).toEqual(['mockup-renderer.html', 'renderer.html']);
+  for (const frame of page.frames()) {
+    const knows = await frame.evaluate(() => ({
+      sent: (window as unknown as { sent: string[] }).sent,
+      own: [location.href, document.baseURI, document.referrer, name, origin].join(' '),
+      parent: (() => {
+        try {
+          return parent === window ? 'itself' : parent.location.href;
+        } catch {
+          return 'refused';
+        }
+      })(),
+    }));
+    expect(knows.sent.length).toBeGreaterThan(0);
+    for (const part of [secret, service.page]) expect(knows.sent.join(' ')).not.toContain(part);
+    if (frame === page.mainFrame()) continue;
+    expect(knows.parent).toBe('refused');
+    for (const part of [secret, service.page]) expect(knows.own).not.toContain(part);
+  }
   // Playwright gives a request's URL with its fragment; a server never gets that part.
   const sent = asked.map((url) => url.split('#')[0]);
   expect(sent.length).toBeGreaterThan(2);
@@ -373,6 +452,7 @@ for (const ms of [50, 100, 150, 400])
     const [first, ...rest] = typedLines;
     await expect
       .poll(() => service.texts(), { timeout: 15_000 })
-      .toEqual([`Start.${first}`, ...rest, 'More.', '']);
+      // The two mockups at the end have no text.
+      .toEqual([`Start.${first}`, ...rest, 'More.', '', '']);
     await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText('zeta');
   });
