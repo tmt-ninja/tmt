@@ -30,7 +30,8 @@ const waits = (page: Page) => page.getByText('Not stored yet: waiting for the co
 async function openBoard(page: Page, chat: 'closed' | 'opens by itself' = 'closed') {
   if (chat === 'closed') await page.getByRole('button', { name: /^Chat/ }).first().click();
   await button(page, 'Whiteboard').click();
-  await expect(button(page, 'Give to agent')).toBeEnabled({ timeout: 30_000 });
+  const hands = page.getByRole('button', { name: /^(Give to agent|Add to comment)$/ });
+  await expect(hands).toBeEnabled({ timeout: 30_000 });
   // It slides in, and a stroke lands where the board is.
   let last = '';
   await expect
