@@ -109,12 +109,6 @@ export const text = {
   metadata: {
     questions: 'Questions',
     questionsItem: 'Questions…',
-    creatorTitle: 'Page creator',
-    creatorItem: (name?: string) => (name ? `Creator: ${name}…` : 'Set creator…'),
-    setCreator: 'Set creator',
-    changeCreatorItem: 'Change creator…',
-    changeCreator: 'Change creator',
-    creatorSelector: 'Agent name or ID',
     changing: 'Changing…',
     applied: 'Change applied',
     unconfirmed: 'Unconfirmed',
@@ -127,8 +121,6 @@ export const text = {
     checkResult: 'Check result',
     archived: 'Archived pages cannot be changed.',
 
-    creator: 'Creator',
-    noCreator: 'No creator',
     ownerOnly: 'Only the page owner can change this here',
     unavailable:
       'The page’s details could not be read or changed. Reload the page, then try again.',
@@ -141,17 +133,13 @@ export const text = {
     empty: 'No registered questions.',
     removed: 'Removed from page source',
     onPage: 'On this page',
-    currentCreator: (name: string) => `Current creator: ${name}`,
     assignedTo: (name: string) => `Assigned to ${name}`,
     summary: (open: number, answered: number, handled: number) =>
       `${open} open · ${answered} answered · ${handled} handled`,
     cancel: 'Cancel',
     close: 'Close',
-    creatorHint:
-      'New drafts use the creator. Existing question assignments and sent messages keep their recipients.',
     directoryUnavailable: (code?: string) =>
-      `Agent directory unavailable${code ? ` (${code})` : ''}. The current creator is unchanged.`,
-    findAgent: 'Find an agent',
+      `The list of agents could not be read${code ? ` (${code})` : ''}. The recipient is unchanged.`,
     loading: 'Loading agents…',
     retry: 'Retry',
     status: {
@@ -164,7 +152,7 @@ export const text = {
     handle: 'Mark handled',
     reopen: 'Reopen',
     recipient: 'Receives answers',
-    recipientFollows: (name?: string) => (name ? `The page creator (${name})` : 'The page creator'),
+    recipientFollows: (name?: string) => (name ? `The page owner (${name})` : 'The page owner'),
     recipientChanged: 'Recipient changed',
     recipientNoAgents: 'No agents are available to choose from.',
     recipientOwnerOnly: 'Only the page owner or an editor can choose the recipient.',
@@ -795,7 +783,6 @@ export const text = {
     },
   },
   moreGroups: { share: 'Share', organize: 'Organize', content: 'Content', page: 'Page' },
-  moreCreator: 'Creator',
   shareItem: 'Share…',
   projectsItem: 'Projects…',
   filesCount: (count: number) => `Page files (${count})`,
@@ -808,11 +795,20 @@ export const text = {
   filesRemoveTitle: (filename: string) => `Remove ${filename}?`,
   filesRemoveHint:
     'The file reference will be removed from this page. Files on your computer stay unchanged.',
+  filesRemoveShown: (places: number) =>
+    places === 1
+      ? 'The page shows this file, and its picture or card there is removed with it. Files on your computer stay unchanged.'
+      : `The page shows this file in ${places} places. Its pictures or cards there are removed with it. Files on your computer stay unchanged.`,
+  filesRemoveAmong:
+    'A gallery or a mockup on the page shows this file with other things. Take it out there first, then remove it here.',
   filesRemoveConfirm: 'Remove file',
   filesCancel: 'Cancel',
   filesEmpty: 'No files yet.',
   filesListLabel: 'Page files',
   filesAdd: 'Add to page',
+  filesChooseHintBlocks: 'Stage files here, then add them. They show at the end of the page.',
+  filesAdded: (count: number) =>
+    `${count === 1 ? 'Added' : `${count} files added`} at the end of the page.`,
   filesReady: 'Ready to add',
   filesAgainPageChanged: 'The page changed. Add to upload it again.',
   filesAgainNotStored: 'No longer stored. Add to upload it again.',
@@ -828,6 +824,7 @@ export const text = {
     save: 'Files were not added. The page could not be saved; add them again.',
     source: 'Files were not added. The change in Source could not be saved; look there first.',
     connection: 'Files were not added. The page is not connected; add them again when it is.',
+    because: (reason: string) => `Files were not added. ${reason}`,
   },
   messageAttachmentsLabel: 'Attached files',
   attachmentDownload: 'Download',
@@ -2096,14 +2093,11 @@ export const text = {
     chooseTemplate: 'Choose a template',
     filterPlaceholder: 'Filter templates',
     browseAll: 'Browse all templates',
-    creatorLabel: 'Creator',
     blankName: 'Blank page',
     blankMeta: 'Headings, text and to-dos you edit right on the page',
     projectLabel: 'Project',
     noProject: 'No project',
-    noAgent: 'No agent',
     agentsUnavailable: 'Agents could not be listed; the page is created without one.',
-    myMachine: 'My machine',
     terminal: 'Or create from a terminal',
     reasonLabel: 'Why does this page need HTML?',
     reasonNote: 'The command needs a reason, such as what blocks cannot do. Then you can copy it.',
@@ -2253,7 +2247,7 @@ export const text = {
     noOwner: 'Unassigned',
     changeOwner: 'Change owner',
     ownerHint:
-      'Assign responsibility for this page. The default recipient and access stay the same.',
+      'New questions, comments and Chat go to this agent. Sent messages and access stay as they are.',
     searchAgent: 'Search agents',
     noAgents: 'No matching agents.',
     addLabel: 'Add label',

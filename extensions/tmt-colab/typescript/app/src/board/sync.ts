@@ -1,5 +1,5 @@
 import { requireValue, encodeBinary, text as bytesOf } from '@tmt/colab-client';
-import { BoardFiles } from './files.js';
+import { askBeforeLeaving, BoardFiles } from './files.js';
 import { MessageParts, WHOLE_CHANGE_BYTES } from '../page-channel.js';
 import { takeBoardLine, type BoardLine, type BoardPort } from './line.js';
 import {
@@ -60,6 +60,8 @@ export class BoardChannel implements BoardPort {
   /** What was on its way when the serve forgot this tab, so it may be stored or not. */
   #unsure: readonly BoardOp[] = [];
   #shown: Items = this.#ordered;
+  /** What waits is only in this tab. */
+  #stay?: () => void;
   readonly #waiters: (() => void)[] = [];
   readonly #files: BoardFiles;
   readonly #leave: () => void;
@@ -74,6 +76,7 @@ export class BoardChannel implements BoardPort {
     this.#leave = takeBoardLine(page, this);
   }
   close() {
+    this.#stored();
     this.#leave();
     this.disconnect();
     this.#files.close();
@@ -99,6 +102,7 @@ export class BoardChannel implements BoardPort {
     // Undo can come before the serve has answered to the delete.
     for (const op of ops) if ('delete' in op) this.#gone.set(op.id, this.#shown.get(op.id)!);
     this.#queue.push(ops);
+    this.#stay ??= askBeforeLeaving();
     this.#show();
     // A full board can have dropped the picture of a deleted item. This tab still has it.
     for (const op of ops) {
@@ -264,9 +268,14 @@ export class BoardChannel implements BoardPort {
     this.#shown = ops.length ? applyOps(shown, ops, this.#gone) : shown;
   }
 
+  #stored() {
+    this.#stay?.();
+    this.#stay = undefined;
+  }
   #next() {
     if (!this.#joined || !this.#line || this.#sent) return;
     if (!this.#queue.length) {
+      this.#stored();
       this.watcher.waiting?.(false);
       return;
     }

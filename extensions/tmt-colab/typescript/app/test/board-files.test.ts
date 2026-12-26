@@ -2,6 +2,11 @@ import { binary, encodeBinary } from '@tmt/colab-client';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { BoardFiles } from '../src/board/files.js';
 
+// The tests run without a window. What asks before leaving is counted here.
+const asking = new Set<unknown>();
+vi.stubGlobal('addEventListener', (_: string, ask: unknown) => asking.add(ask));
+vi.stubGlobal('removeEventListener', (_: string, ask: unknown) => asking.delete(ask));
+
 const PART = 32 * 1024;
 type Frame = { file: string; kind: string; index: number; count: number; bytes: string };
 
@@ -74,8 +79,10 @@ describe('a board’s pictures', () => {
     await vi.waitFor(() => expect(serve.asked).toHaveLength(1));
     serve.answer(ann);
     expect(serve.asked).toHaveLength(4);
+    expect(asking.size).toBe(1);
     while (serve.answer(ann)) expect(serve.asked.length).toBeLessThanOrEqual(4);
     const id = await added;
+    expect(asking.size).toBe(0);
     expect(id).toMatch(/^[0-9a-f]{64}$/);
 
     const bob = new BoardFiles('chat');

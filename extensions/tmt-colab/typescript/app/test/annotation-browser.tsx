@@ -7,7 +7,8 @@ import { MessageComposer } from '../src/components/message-composer.js';
 import type { ThreadView } from '../src/thread-records.js';
 import { useEffect, useState } from 'react';
 import type { AgentDestination } from '../src/live-ask.js';
-import { CreatorDefaultProvider, type CreatorTarget } from '../src/creator-default.js';
+import { CreatorDefaultProvider } from '../src/creator-default.js';
+import type { RegisteredAgent } from '../src/question-registry.js';
 import type { ComposerEdit } from '../src/components/message-composer-edit.js';
 import { AnnotationInput } from '../src/annotation-input.js';
 import { AskPanel, type AskBinding, type PageAsk } from '../src/ask-panel.js';
@@ -41,15 +42,15 @@ export function setConnection(phase: 'connected' | 'reconnecting' | 'ended') {
   changeConnection?.(phase);
 }
 /** Which composer surface the next mount shows: a new annotation, a reply, or Chat. */
-let creator: CreatorTarget | undefined;
-let changeCreator: ((value: CreatorTarget | undefined) => void) | undefined;
+let owner: RegisteredAgent | undefined;
+let changeOwner: ((value: RegisteredAgent | undefined) => void) | undefined;
 let firstFrame: { chips: number; value: string } | undefined;
 export function firstPaintProof() {
   return firstFrame;
 }
-export function setCreatorMetadata(value: CreatorTarget | undefined) {
-  creator = value;
-  changeCreator?.(value);
+export function setPageOwner(value: RegisteredAgent | undefined) {
+  owner = value;
+  changeOwner?.(value);
 }
 let customAgents: AgentDestination[] | undefined;
 let allSends: RemoteDouble['sends'] = [];
@@ -74,12 +75,11 @@ export function setInitialEdit(edit: ComposerEdit | undefined) {
   initialEdit = edit;
 }
 export function setCreator(value: boolean) {
-  setCreatorMetadata(
+  setPageOwner(
     value
       ? {
-          machineId: destination().machine,
-          agentId: destination().agent,
-          label:
+          id: destination().agent,
+          name:
             customAgents?.find((agent) => agent.agent === destination().agent)?.agentName ??
             destination().agentName,
         }
@@ -271,11 +271,11 @@ export function mount(
   });
   firstPaint.observe(host, { childList: true, subtree: true });
   function Fixture() {
-    const [currentCreator, setCurrentCreator] = useState(creator);
+    const [currentOwner, setCurrentOwner] = useState(owner);
     useEffect(() => {
-      changeCreator = setCurrentCreator;
+      changeOwner = setCurrentOwner;
       return () => {
-        changeCreator = undefined;
+        changeOwner = undefined;
       };
     }, []);
     const [records, setRecords] = useState<PageAsk[]>([]);
@@ -494,7 +494,7 @@ export function mount(
     const composer = !cancelled && (
       <AnnotationInput
         {...connectionProps}
-        creationRecipient={currentCreator}
+        owner={currentOwner}
         initialEdit={initialEdit}
         binding={talk ? binding : undefined}
         discussion={discussion}

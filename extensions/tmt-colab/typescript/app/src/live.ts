@@ -428,6 +428,7 @@ export class Live implements PageBinding {
       publish: (records) => this.#writer.submitOwnRecords(records),
       edit: (source, base, change) => this.edit(source, base, change),
       blocks: (ops, change) => this.blocks(ops, change),
+      page: () => this.#admitted,
     });
     this.status = new ThreadStatusCoordinator({
       binding: this.discussion,
@@ -1728,7 +1729,7 @@ export class Live implements PageBinding {
     return this.canWork();
   }
   async metadataRevision(
-    shown: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
+    shown: Pick<PageView, 'questions' | 'pageState'> &
       Partial<
         Pick<
           PageView,
@@ -1754,7 +1755,7 @@ export class Live implements PageBinding {
     const conversionChanged = () =>
       shown.source !== this.#admitted.source || conversion(shown) !== conversion(this.#admitted);
     const metadata = (
-      value: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
+      value: Pick<PageView, 'questions' | 'pageState'> &
         Partial<Pick<PageView, 'title' | 'icon' | 'resources' | 'team' | 'owner'>>,
     ) =>
       canonical(
@@ -1768,7 +1769,7 @@ export class Live implements PageBinding {
                 ? { team: value.team ?? null, owner: value.owner ?? null }
                 : typeof scope === 'object'
                   ? (value.resources?.entries[scope.resourceKey] ?? null)
-                  : { creator: value.creator, questions: value.questions },
+                  : { questions: value.questions },
       );
     const changed = () =>
       scope === 'conversion' ? conversionChanged() : metadata(shown) !== metadata(this.#admitted);

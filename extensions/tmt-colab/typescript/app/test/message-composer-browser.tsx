@@ -70,7 +70,7 @@ export function mountMentions(state: 'online' | 'offline' | 'not-found' | 'same-
     state === 'not-found'
       ? []
       : state === 'same-name'
-        ? [agent, { ...agent, machine: id(12), machineName: 'Office desktop' }]
+        ? [agent, { ...agent, agent: id(13), machine: id(12), machineName: 'Office desktop' }]
         : [{ ...agent, presence: state === 'offline' ? 'offline' : 'active' }],
   );
   // A previously bound draft can outlive directory admission; never fabricate a fresh missing default.

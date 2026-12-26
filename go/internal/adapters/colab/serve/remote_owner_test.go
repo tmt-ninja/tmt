@@ -230,7 +230,6 @@ func carriedRefusals(t *testing.T, f *fixture) {
 	for name, edit := range map[string]object{
 		"page owner":     {"kind": "workfields", "action": "page.set", "body": object{"owner": who}},
 		"page agent":     {"kind": "workfields", "action": "page.set", "body": object{"agent": who}},
-		"creator":        {"kind": "creator", "action": "creator.set", "body": object{"agent": who}},
 		"question agent": {"kind": "questions", "action": "question.agent", "body": object{"id": id(question), "agent": who}},
 		"title":          {"kind": "title", "action": "page.title", "body": object{"title": "Other"}},
 	} {

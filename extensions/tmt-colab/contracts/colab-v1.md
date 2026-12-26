@@ -1198,7 +1198,7 @@ label; an unknown CLI writer removes the previous label. Browser Save carries no
 CLI label and so removes it the same way. Content folding and epoch baselines preserve it in the
 committed update bytes; no descriptor field or extra signature is added.
 
-`meta.originalAuthor`, when present, uses the same bounded label grammar. Initial page creation derives it from that request's already captured `publisherAgent`; the independently editable creator below does not replace this historical snapshot. It is a publisher-asserted creation display snapshot, not authenticated proof of a person's identity. Supported native and browser source writes preserve it independently of the latest publisher; an unknown creation remains absent after later known writes. Legacy absence means Unknown author in trusted presentation, never a guessed or backfilled value. Fresh epoch baselines and content checkpoints preserve it. It never supplies authorization, an Ask recipient or an Ask default.
+`meta.originalAuthor`, when present, uses the same bounded label grammar. Initial page creation derives it from that request's already captured `publisherAgent`; the page's Owner, which can change, does not replace this historical snapshot. It is a publisher-asserted creation display snapshot, not authenticated proof of a person's identity. Supported native and browser source writes preserve it independently of the latest publisher; an unknown creation remains absent after later known writes. Legacy absence means Unknown author in trusted presentation, never a guessed or backfilled value. Fresh epoch baselines and content checkpoints preserve it. It never supplies authorization, an Ask recipient or an Ask default.
 
 `meta.layout`, when present, is `column`, `full` or `canvas`: how Colab frames the
 page (`column`: a text column of at most 1280 px; `full`: blocks may run edge to edge;
@@ -1240,48 +1240,56 @@ the same admission, set or clear `template`. A native or browser projection with
 named, a name outside the grammar, a built-in name in `template`, a description past its bounds or a
 dashboard with either key is rejected.
 
-`meta.creationRecipient`, when present, is exactly `{machineId,agentId}`: a
-canonical non-nil Remote UUIDv4 and canonical non-nil core UUID. It is an asserted
-creation-time routing preference, not proof of authorship or authority. CLI creation
-freezes one bounded public caller identity observation with one optional same-root
-`tmt remote status --machine --json` observation before the create intent.
-Unsupported, stopped, missing, malformed or unavailable observations leave the
-complete pair absent and creation succeeds. Creation reuses this observation for
-link presentation: unavailable or unsupported projection prints the committed path
-with neutral unavailable-link wording and no next step, pairing read or automatic
-opening. Only a validated running descriptor permits full links and the existing
-separate presentation-only devices read; a validated stopped result may retain the
-Colab-serve hint. Other commands retain their ordinary status discovery. Later supported source writes preserve
-the pair; historical absence never backfills. Neither latest publisher nor display
-labels can supply it. The future #1817 consumer may default only after an exact
-authenticated current machine and one uniquely admitted agent UUID match this frozen
-preference; this native/non-UI change does not integrate that UI default. Live grant
-and send admission remain separate. Old strict readers reject this added metadata
-rather than silently dropping it; mixed-version runtime acceptance is not claimed.
+### One Owner of a page (#9439)
+
+A page has one agent: its Owner, `meta.owner` (`{id,name}`, a canonical non-nil Core UUID and the
+bounded publisher display label). It stands under the title, its row is the one a page belongs to
+in Work, and it gets the page's new questions, comments and Chat by default. It is routing and
+display data: it confers no identity, role, send or content authority, and live grant and send
+admission remain separate. With no Owner nobody is asked by default. An Owner that Remote marks as a
+person is shown and never asked by itself ([below](#ask-recipients-and-the-person-7122)).
+
+The effective Owner is read by one rule, in this order: `meta.owner`; the agent of `meta.creator`;
+the agent of `meta.creationRecipient`, labelled with `originalAuthor` when it has one and else with
+the ID; none. The last two are the values that pages from before #9439 hold. They are read, kept by
+source writes, checkpoints, epoch baselines and export manifests, and no longer written on a page.
+Where they differ from `meta.owner`, the Owner counts, before any write. The first write of the
+Owner, also one that clears it, removes both in the same commit, so the answers cannot come apart
+again. `originalAuthor` alone never supplies an Owner.
+
+Every way to change it is one `page.set` of `owner`: the control under the title, `page set --owner`
+and `--clear-owner`, and `page creator PAGE NAME|UUID`, which is another word for the first. It
+changes no `originalAuthor`, existing question, sent message or access, and a request already on its
+way keeps the agent that it was sent to. `page create` captures its invoking identity once as the
+Owner; an anonymous create proceeds without one, and `--creator NAME|UUID` explicitly selects one
+through bounded public identity lookup and refuses an unresolved named selection. No identity is
+guessed or backfilled.
+
+`creator` in an old page is exactly `{agent:{id,name},attribution,machineId?}`, and
+`creationRecipient` exactly `{machineId,agentId}` with a canonical non-nil Remote UUIDv4 and Core
+UUID. A dashboard has no Owner; its creation still records the invoking agent as
+`creationRecipient` when one bounded `tmt remote status --machine --json` observation gives the
+complete pair. Creation reuses that observation for link presentation: unavailable or unsupported
+projection prints the committed path with neutral unavailable-link wording and no next step, pairing
+read or automatic opening. Only a validated running descriptor permits full links and the separate
+presentation-only devices read; a validated stopped result may retain the Colab-serve hint. Other
+commands retain their ordinary status discovery.
+
+**Change of the contract (#9439):** `creator.set` is gone, as an owner's `metadata` action and as an
+editor link's request. A tab from before the change that still sends it gets the terminal result
+`rejected` with code `COLAB_INVALID` and a message that says to load the page again; nothing is
+written. A `page.create` selection and a `page.new` payload name `owner`, not `creator`. A page's
+`read` result carries the effective `owner`, not `creator` or `creationRecipient`. Only the owner's
+side sets the Owner: an editor link, which could change the creator before, cannot.
 
 ### Question metadata (#5052)
 
-An ordinary page may carry `meta.creator` and `meta.questions`; a shell has neither.
-They are editor-owned content, preserved by source writes, checkpoints, fresh epoch baselines
-and frozen export manifests. They confer no identity, role, send or content authority.
-
-`creator` is exactly `{agent:{id,name},attribution,machineId?}`. `id` is a canonical non-nil
-Core UUID; `name` is the existing bounded publisher display label. The optional `machineId`
-is a canonical Remote UUIDv4 routing hint. `attribution` is the admitted editor's
-`{writerId,timeMs,displayAgent?}` value used by Work, not a selected agent's claim.
-`page create` captures its invoking identity once. An anonymous plain-shell create proceeds
-without a creator; no identity is guessed or backfilled. `--creator NAME|UUID` explicitly selects
-one through bounded public identity lookup and refuses an unresolved named selection.
-Anonymous compiled templates also create successfully and register their questions unassigned.
-Their answers stay on the page with no Ask until a creator or explicit question agent is selected. `page creator PAGE
-NAME|UUID` changes this preference against the current revision (or `--expected-revision`),
-without changing `originalAuthor`, existing questions or sent messages. New drafts use the
-new preference. An assigned registration keeps its agent across creator changes. An unassigned
-registration follows the current creator for new drafts, without backfilling its stored value;
-without a creator its answers stay on the page and send no Ask. A legacy page reads its complete
-`creationRecipient` pair as the creator
-without writing it back; `originalAuthor` alone never supplies a creator. Without either
-reference the creator remains absent.
+An ordinary page may carry `meta.questions`; a shell has none. It is editor-owned content,
+preserved by source writes, checkpoints, fresh epoch baselines and frozen export manifests.
+An assigned registration keeps its agent when the page's [Owner](#one-owner-of-a-page-9439) changes.
+An unassigned registration follows the current Owner for new drafts, without backfilling its stored
+value; without an Owner its answers stay on the page and send no Ask. Anonymous compiled templates
+register their questions unassigned.
 
 `questions` is an array of at most 50 entries, unique by the existing authored question UUID.
 Each entry is exactly `{id,state,attribution,agent?,title?,group?,task?}`. Optional `agent` uses
@@ -1316,8 +1324,8 @@ with `COLAB_QUESTION_UNREGISTERED`, `COLAB_QUESTION_AGENT_MISMATCH` or
 `COLAB_QUESTION_AGENT_UNKNOWN`. Each finding names its source line and a quoted command repair;
 registry findings use `severity:"blocking"` and refuse publication independently of `--strict`.
 An empty
-`data-agent` is valid without a creator. An explicit value must equal the assigned registered
-ID/name, or the current creator for an unassigned registration. Existing markup findings still describe
+`data-agent` is valid without an Owner. An explicit value must equal the assigned registered
+ID/name, or the current Owner for an unassigned registration. Existing markup findings still describe
 ignored shapes; the parser's depth and page limits do not become an unbounded second parse.
 Ordinary markup checks run offline; `--page PAGE` adds this registry comparison.
 Nonblocking `hints` remain separate from findings. Native and browser Needs-you count each registered
@@ -1325,16 +1333,18 @@ open question, including registrations whose markup has been removed. Multiple q
 remain separate targets. Browser discussion that is still being verified supplies no answer projection;
 it is not an empty verified history. When no `meta.questions` registry is present, retain the legacy admitted-markup rule: an unanswered group counts once and a standalone unanswered question counts once. An explicit registry, including an empty one, replaces that markup count; it never adds both projections.
 
-The owner browser exposes Questions… and Creator… in More, after Pin to top and before Agent status.
-Creator display belongs in About beside original-author attribution, not in a header action.
-Creator and handled/reopen commands capture the verified revision when their editor opens; stale
+The owner browser exposes Questions… in More, after Pin to top and before Agent status. About shows
+the Owner beside the original author and the latest publisher and edits none of them.
+Handled/reopen commands capture the verified revision when their editor opens; stale
 choices refuse without publication. They reuse the save operation/status lifetime, never resend an
 uncertain command, and do not take over Source drafts or Work admission. Link readers see metadata
 read-only in the shared reader’s Info; link editors see “Only the page owner can change this here”,
 without owner-store CLI guidance. Its states use the same admitted own-record and writer-provenance
 checks without additional reads or metadata write authority.
-The directory supplies stable creator IDs and observed labels; names do not grant authority. A creator
-change supplies new draft defaults without remounting composers or changing dirty/sent recipients.
+The directory supplies stable agent IDs and observed labels; names do not grant authority. A change
+of the Owner supplies new draft defaults without remounting composers. A draft that nobody touched
+follows the new Owner, or loses its default when there is none; a written draft and a sent message
+keep their recipients.
 Question Send binds its ordinary answer comment to the registered ID before the separate Ask. A failed
 Ask cannot undo that answer; comment edits preserve the binding and last-answer deletion reopens an
 unhandled registration. No commenter writes an answered metadata state.
@@ -1342,15 +1352,15 @@ unhandled registration. No commenter writes an answered metadata state.
 `page create --html --file` refuses live question blocks before commit and prints the empty-create,
 per-question register and source-write sequence, using the file's IDs and admitted titles.
 There is no authored initial-registry input. Built-in `--template` creation instead fills
-question `data-agent` from the selected creator and registers the template's questions in the
-same create commit. Without a creator, it omits the compiled placeholder agent attributes and
+question `data-agent` from the page's Owner and registers the template's questions in the
+same create commit. Without an Owner, it omits the compiled placeholder agent attributes and
 registers the questions with no agent. The owner checks the source's literal bytes and repeated UUID slots
 against the compiled template; arbitrary source cannot claim that exception. A user template
 (#5066) is the same exception for the page it names: the owner reads that page's folded state in
 the create transaction and admits the new source only as the template's source with the agents of
-its question, review and reading blocks set to the creator (removed when there is none; block IDs are
+its question, review and reading blocks set to the new page's Owner (removed when there is none; block IDs are
 kept, an ID being scoped to its page), and it registers the template's registry entries (ID, title,
-group) for the creator, or with no agent when there is none, open, with no task, handled state or
+group) for the Owner, or with no agent when there is none, open, with no task, handled state or
 history. The template must still carry its mark under the name given. A request that names a
 template page without a name or such a page is refused, and nothing is created.
 
@@ -1494,13 +1504,12 @@ repeated `n` times.
 
 The same immutable `intents[operationId]` and automatic owner consumer also admit
 `version:2`, `kind:"edit-request"`, `operationId`, `action`, `body` and `target`, with no
-other fields and at most 8192 UTF-8 JSON bytes. `action` is only `creator.set`,
-`question.handle`, `question.reopen` or `question.agent`. Creator uses exactly `body:{selector}`: a nonempty
-name or canonical ID, at most 256 UTF-8 bytes, no control characters or surrounding whitespace.
-Its `target` is exactly `{creator,creationRecipient}`, using the complete observed values
-or explicit `null`. `question.handle` and `question.reopen` use exactly `body:{id}` (the registered
-UUIDv4); `question.agent` (#6197) uses `body:{id}` plus an optional `selector` of the same grammar as
-the creator's. Each question action's `target` is the complete observed registry entry with that ID. The target is an inert,
+other fields and at most 8192 UTF-8 JSON bytes. `action` is only `question.handle`,
+`question.reopen` or `question.agent`; `creator.set` with a `selector` keeps its grammar, so a
+request stored before #9439 still reads, and is [refused](#one-owner-of-a-page-9439).
+`question.handle` and `question.reopen` use exactly `body:{id}` (the registered
+UUIDv4); `question.agent` (#6197) uses `body:{id}` plus an optional `selector`: a
+nonempty name or canonical ID, at most 256 UTF-8 bytes, no control characters or surrounding whitespace. Each question action's `target` is the complete observed registry entry with that ID. The target is an inert,
 bounded before-image, not proposed metadata. Its field keys are nonnumeric ASCII names and its numbers are nonnegative browser-safe integers, as in the metadata projection. The owner compares it with its verified content
 projection; arbitrary or stale values cannot grant a write. The question precondition covers
 the registered entry, including its open/handled state; answers remain a derived own-stream
@@ -1515,16 +1524,16 @@ that revision. A concurrent change during preparation still refuses `COLAB_STALE
 The owner resolves `selector` through the existing bounded authenticated identity read;
 not found refuses `COLAB_IDENTITY_UNKNOWN`, and unavailable, ambiguous or malformed lookup
 refuses `COLAB_IDENTITY_UNVERIFIED`. No guessed/stored fallback binding or directory is supplied
-to the link. Only the resolved ID and observed label enter creator metadata; the publisher
+to the link. Only the resolved ID and observed label enter the metadata; the publisher
 supplies attribution. Source, question registration, assignment, answers, Ask and work are
 unchanged. No approval queue or owner confirmation is involved.
 
 `question.agent` chooses the agent that receives a registered question's answers. A `selector` is
-resolved exactly as the creator's is, on the owner's machine (`COLAB_IDENTITY_UNKNOWN` and
+resolved on the owner's machine (`COLAB_IDENTITY_UNKNOWN` and
 `COLAB_IDENTITY_UNVERIFIED` as above), and only the resolved `{id, name}` becomes the entry's
 `agent`, with the writer's attribution; the browser never supplies a label, and a body with an
 `agent` object or any other field is refused. With no `selector` the entry's `agent` is removed, so
-its answers go to the page's creator again, as an entry registered without one does. The entry must
+its answers go to the page's Owner again, as an entry registered without one does. The entry must
 already exist: this action registers nothing, titles nothing and groups nothing, and the entry's
 open or handled state is untouched. An unchanged choice commits nothing. The owner device's
 `metadata` frame carries the same action and body, under the authority of `question.handle` and
@@ -1556,10 +1565,9 @@ A result is durable before its own publication is attempted; losing that publica
 only the receipt. Exhausted capacity or transient publication failure is not a successful
 reply. An access-ended reader cannot be promised a delivered result.
 
-Editor readers offer Change creator…, Mark handled and Reopen in Info when a verified request
-writer is available. Creator accepts a name or ID without an owner directory. Opening it closes
-Info; closing restores focus to the opener or Info. The target is captured when the creator dialog
-opens, or when a question action is chosen, independently of any Source draft. Viewer/commenter
+Editor readers offer Mark handled and Reopen in Info when a verified request writer is available;
+the Owner is read there and changed by the owner's side alone. The target is captured when a
+question action is chosen, independently of any Source draft. Viewer/commenter
 links and readers without a writer stay read-only; archived pages offer no metadata actions.
 Missing legacy question registries remain absent.
 
@@ -3070,12 +3078,12 @@ conversation drafts or admit a message recipient.
 The directory row Remote marks
 [`person: true`](../../../contracts/remote-channel-v1.md#operations) is not offered in
 Chat's `@` list, the comment recipient control or the question and answer recipient
-pickers, and it is never a default: a page the person created seeds no creator mention,
-creator row or default answer recipient. This narrows choices only. A mention, typed
+pickers, and it is never a default: a page whose Owner is a person seeds no mention,
+row or default answer recipient. This narrows choices only. A mention, typed
 exactly or kept in a draft, resolves against the whole directory and is sent; the
 recipient control lists a person already mentioned so that it can be taken off. Only the
 mark decides, never a name or presence, so a list without it (an older Core or Remote) is
-offered whole. The Owner and Creator fields and the Creator dialog keep the row.
+offered whole. The Owner field keeps the row.
 
 ### Agent working-state line (#3331)
 
@@ -3091,7 +3099,7 @@ uncertain and failed outcomes keep their existing delivery actions. A verified r
 including an empty reply, replaces the line. Presence and runningDriver never prove
 working, delivery, completion or admission, and no activity observation dispatches.
 
-The page creator's agent row is also the page's one owner busy state (#7157). While its
+The page Owner's agent row is also the page's one owner busy state (#7157). While its
 `activity.state` reads `working`, actions that would ask that agent again (the rail panel's
 To-dos Send and a diagram block's Tell) stay disabled, with the reason, and the shell pill shows
 the agent as working in the place of its pairing dot; `idle`, `unknown` and `ended` leave the dot
@@ -3950,7 +3958,7 @@ The entire batch is refused before writing. `page check` warns with the same rea
 line of the diagram's HTML code element. These checks cover whether Colab can attempt a draw.
 Mermaid checks actual syntax when the browser draws. Existing unsupported content stays editable.
 On a failed draw, a person can open a diagnostic draft anchored to the block. It defaults to the
-page's agent creator when known, otherwise opens the agent picker with no recipient. The usual
+page's Owner when it is an agent, otherwise opens the agent picker with no recipient. The usual
 trusted Send requires a visible, admitted recipient. A draw itself never creates or sends an Ask.
 
 The design system draws every diagram alike. Anything else shows why, or Mermaid's line and message,
@@ -4215,7 +4223,7 @@ Two blocks have a side effect that the batch carries in the same publication:
 
 - A `question` block is registered as a `<tmt-question>` is: the batch that adds it also adds its
   entry to `meta.questions` (`{id: <block id>, state: "open", attribution}`, no `agent`, so it follows
-  the page's creator). Without a creator or assigned agent, a writable participant can still answer
+  the page's Owner). Without an Owner or assigned agent, a writable participant can still answer
   an open registered block question. The answer is a question-bound comment attributed to the
   answering device. It stays on the page and sends no Ask. A block batch may add live questions only if the resulting page has at most 50. `COLAB_CAPACITY` names the limit and the current and requested live counts. Questions under
   deleted cards or sections and deleted questions do not count. The registry keeps at most 50
@@ -4291,6 +4299,12 @@ nothing. `detach` still drops the descriptor from the list, which frees its plac
 vectors [`block-attachments-v1.json`](vectors/block-attachments-v1.json) (`kept`) pin the
 referenced-live, referenced-deleted, purged and unreferenced cases and, with a `source`, the
 converted page that keeps every descriptor.
+
+**Files panel (#9447).** On a page of blocks, Add to page inserts one image block or file card for each file
+after the last block, in the batch that lists them, as a dropped file does: a file that no
+block shows would be swept. The step's undo deletes the blocks and removes the files from the list, except
+one that another live block shows, and redo restores both. Remove takes the file with the image blocks that show nothing else,
+after a confirmation that says so. A file that a gallery, a mockup or its screens show among other things is not removed.
 
 `tmt colab attachment attach PAGE FILE` adds a file to a page of blocks through this batch (it
 publishes the creation proof, then the list change); `tmt colab block detach PAGE ATTACHMENT`
@@ -4574,9 +4588,9 @@ null clears a field. The CLI resolves owner names through the existing identity 
 values or a stale revision refuse the write. Native and browser decoders validate these fields,
 and epoch baselines retain them. A shell cannot carry them.
 
-On a mounted page the Owner control under the title (#7678) shows this Work assignment
-or Unassigned. Assigning or clearing it leaves the creator, attribution, default message
-recipient and access unchanged. The adjacent Add label action is available with no labels.
+On a mounted page the control under the title (#7678) shows the page's one
+[Owner](#one-owner-of-a-page-9439) or Unassigned, and changes it. The adjacent Add label action is
+available with no labels.
 It and the existing label chips open the same picker for owner-local project memberships.
 Done saves the staged set and Cancel discards it. Neither control gives a
 link reader or editor management rights.
@@ -4594,6 +4608,8 @@ rules: binding an agent that another readable, unarchived page holds refuses the
 `COLAB_AGENT_TAKEN` (reason `agent-taken`) and names that page; clearing needs no admission, and
 an archived page holds no agent. Only the owner's CLI and agent-page sync write it: a browser
 `page.set` that names it is invalid. It is display and grouping data, not authority.
+The Teams menu, a document tab's agent mark and a team's agent rows read `meta.agent` alone: every
+page has an Owner now, so an Owner does not make a page an agent's own (#9439).
 On a team Work page made of blocks, More > Needs you lists live registered
 question blocks with a verified open state. Choosing an item goes to that question block.
 The menu uses the existing per-reader acknowledgement, versioned against the admitted
@@ -5517,11 +5533,9 @@ pair. Unknown names remain plaintext with "No agent named @name. This posts as a
 comment." Ambiguous names open the list and block Send until explicitly chosen or
 removed. Fuzzy matches never select a destination. Removing/replacing a token removes
 its binding; repeated mentions of the same pair count once. Each fresh message in
-Chat, an annotation or a reply seeds the page creator from metadata on its first
-visible frame when the page/viewer-device creator toggle is on (the default).
-The chip's original label and agent UUID come from metadata; legacy
-`creationRecipient` preferences have no label and retain their directory-based
-name lookup. A missing machine UUID in creator metadata stays unresolved
+Chat, an annotation or a reply seeds the page's [Owner](#one-owner-of-a-page-9439) from metadata on
+its first visible frame when the page/viewer-device toggle for it is on (the default).
+The chip's original label and agent UUID come from metadata. The machine stays unresolved
 until exactly one current directory entry matches the agent UUID. Labels never
 select a destination. Loading, absent or offline directory entries do not remove
 the chip or hide the toggle; the existing checking, unknown and offline states
@@ -5530,17 +5544,17 @@ an edited empty draft; late metadata only fills an untouched draft. Directory
 arrival updates the chip in place without reseeding, duplicating it or replacing
 the text, focus or selection. Removing a chip suppresses it for that message only,
 never reseeding during directory replacement.
-When that draft has no mention and creator metadata is available, the existing
-hint makes the comment-only outcome explicit. Its `Ask @<creator>` action inserts
-a manual creator chip plus a space at the start, preserving text and shifting the
+When that draft has no mention and the page has an Owner, the existing
+hint makes the comment-only outcome explicit. Its `Ask @<owner>` action inserts
+a manual Owner chip plus a space at the start, preserving text and shifting the
 selection; it changes no preference and sends nothing. Chat uses the chip as its
 recipient cue; annotation/reply hints derive their audience as before.
-An explicit on adds a missing creator chip to the open draft; off removes only a
+An explicit on adds a missing Owner chip to the open draft; off removes only a
 proven default-added chip, preserving manually typed/picked mentions and surrounding
 text. The preference is a storage-safe, device-local convenience, never authority.
 Provenance stays in editing/page memory and is stripped from the encrypted
 v1 draft format; restored unknown-provenance mentions count as manual. Pending
-creator references may omit the machine UUID; existing paired v1 records still load.
+references may omit the machine UUID; existing paired v1 records still load.
 Every mentioned Send still needs a unique current admitted machine/agent pair,
 and an unavailable machine or missing Ask binding retains the existing refusal.
 Bound mentions are atomic, flat chips with the small radius token: a solid online dot, muted offline
@@ -5958,7 +5972,7 @@ timestamps. An empty Chat shows `No messages yet` and teaches `@` only where
 that action is admitted. The pinned composer is one bordered box: the field, then the existing
 Attach and recipient controls at the start of its row and a primary `Send` (the paper plane and the word) at the end;
 `Posts as a comment.` appears only without a recipient. In Chat, a manually edited
-draft without the creator mention hides the creator-default toggle; a fresh default-only
+draft without the Owner mention hides the toggle for the default; a fresh default-only
 draft shows it again. The stored preference and send decision are unchanged. Failed delivery shows
 `✕ Not delivered` and the existing ask-again action labelled `Retry` on the message.
 Chat and comments reserve one delivery row per message. Sending, sent and delivered
@@ -6019,29 +6033,29 @@ adds the `page-` messages of its section; the second only asks for block batch p
 space, page and epoch. The backend moves bytes, not Yjs state vectors. The wire
 operations are:
 
-| Type             | Additional fields / behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`          | `device, membershipRevision, cursors`; authenticated session/proof from upgrade, page/epoch admission before catch-up                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `catchup`        | `membershipHead, baseline, optional baselineObject, streams, more`; bounded pages of each stream's namespace checkpoints and subsequent tail                                                                                                                                                                                                                                                                                                                                                                                           |
-| `subscribe`      | `cursors`; observe only the admitted page/current epoch                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `append`         | `streamId, seq, envelopeHash, envelope`; create-only, exact frozen retry returns original receipt                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `save`           | `operationId, baseSha256, sourceSha256, source[, attachments \| hunks]`; owner device only; the browser's Save, prepared and committed natively                                                                                                                                                                                                                                                                                                                                                                                        |
-| `savestatus`     | `operationId`; owner device only; what the page recorded for an earlier `save`                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `saveresult`     | `operationId, state` and `revision[, merged, sourceSha256]` or `code, message[, conflicts]`, plus `childPage` where a `subpage.create` made a page, or `entries, nextIndex` of a `subpage.createBatch`; the one reply to a `save` or `savestatus`                                                                                                                                                                                                                                                                                      |
-| `work`           | `operationId, action, body`; owner device only; one closed work action of the page ([Work](#work-4050)), prepared and committed natively                                                                                                                                                                                                                                                                                                                                                                                               |
-| `workresult`     | as `saveresult`, plus optional `reason` on `COLAB_LINK_REFUSED` (the stable hierarchy reason above), and `childPage` for a `subpage.create`; the one reply to a `work`                                                                                                                                                                                                                                                                                                                                                                 |
-| `metadata`       | `operationId, expectedRevision, action, body`; owner device only; closed `creator.set` (`{agent:{id,name}}`), `question.handle` or `question.reopen` (`{id}`), `question.agent` (`{id, selector?}`, the serve resolves the selector), `template.set` (`{name, description?}`) or `template.clear` (`{}`), admitted as `template save` and `template remove` admit them ([Templates in the browser](#templates-in-the-browser-5076-5077)), or `html.checkbox` (`{input, checked}`), committed through the conditional content publisher |
-| `metadataresult` | as `saveresult`; the one reply to a `metadata` frame; `savestatus` settles a lost reply for the same operation ID                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `usage`          | no fields; owner device only; how full the page is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `usageresult`    | `usage` ([Page usage](#page-usage-and-requested-compaction-2846)) or `error: {code, message}`; the one reply to a `usage`                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `compact`        | no fields; owner device only; combine the root-local device's own stream                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `compactresult`  | `report` (the compaction report) or `error: {code, message}`; the one reply to a `compact`                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `receipt`        | `streamId, seq, envelopeHash`; durable acceptance, not task completion                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `broadcast`      | `streamId, seq, envelopeHash, envelope`; subscriber must verify before applying                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `checkpoint`     | `streamId, namespace, seq, envelopeHash`; a notice that the serve stored a paired checkpoint; grants nothing                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `ack`            | `cursors`; scoped delivery positions only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `awareness`      | `device, data`; bounded ephemeral presence, never persisted or authority                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `error`          | `code`; one of DENIED, EXPIRED, STALE_EPOCH, INVALID, GAP, CAPACITY, CONFLICT, RESYNC_REQUIRED                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Type             | Additional fields / behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`          | `device, membershipRevision, cursors`; authenticated session/proof from upgrade, page/epoch admission before catch-up                                                                                                                                                                                                                                                                                                                                                                             |
+| `catchup`        | `membershipHead, baseline, optional baselineObject, streams, more`; bounded pages of each stream's namespace checkpoints and subsequent tail                                                                                                                                                                                                                                                                                                                                                      |
+| `subscribe`      | `cursors`; observe only the admitted page/current epoch                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `append`         | `streamId, seq, envelopeHash, envelope`; create-only, exact frozen retry returns original receipt                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `save`           | `operationId, baseSha256, sourceSha256, source[, attachments \| hunks]`; owner device only; the browser's Save, prepared and committed natively                                                                                                                                                                                                                                                                                                                                                   |
+| `savestatus`     | `operationId`; owner device only; what the page recorded for an earlier `save`                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `saveresult`     | `operationId, state` and `revision[, merged, sourceSha256]` or `code, message[, conflicts]`, plus `childPage` where a `subpage.create` made a page, or `entries, nextIndex` of a `subpage.createBatch`; the one reply to a `save` or `savestatus`                                                                                                                                                                                                                                                 |
+| `work`           | `operationId, action, body`; owner device only; one closed work action of the page ([Work](#work-4050)), prepared and committed natively                                                                                                                                                                                                                                                                                                                                                          |
+| `workresult`     | as `saveresult`, plus optional `reason` on `COLAB_LINK_REFUSED` (the stable hierarchy reason above), and `childPage` for a `subpage.create`; the one reply to a `work`                                                                                                                                                                                                                                                                                                                            |
+| `metadata`       | `operationId, expectedRevision, action, body`; owner device only; closed `question.handle` or `question.reopen` (`{id}`), `question.agent` (`{id, selector?}`, the serve resolves the selector), `template.set` (`{name, description?}`) or `template.clear` (`{}`), admitted as `template save` and `template remove` admit them ([Templates in the browser](#templates-in-the-browser-5076-5077)), or `html.checkbox` (`{input, checked}`), committed through the conditional content publisher |
+| `metadataresult` | as `saveresult`; the one reply to a `metadata` frame; `savestatus` settles a lost reply for the same operation ID                                                                                                                                                                                                                                                                                                                                                                                 |
+| `usage`          | no fields; owner device only; how full the page is                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `usageresult`    | `usage` ([Page usage](#page-usage-and-requested-compaction-2846)) or `error: {code, message}`; the one reply to a `usage`                                                                                                                                                                                                                                                                                                                                                                         |
+| `compact`        | no fields; owner device only; combine the root-local device's own stream                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `compactresult`  | `report` (the compaction report) or `error: {code, message}`; the one reply to a `compact`                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `receipt`        | `streamId, seq, envelopeHash`; durable acceptance, not task completion                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `broadcast`      | `streamId, seq, envelopeHash, envelope`; subscriber must verify before applying                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `checkpoint`     | `streamId, namespace, seq, envelopeHash`; a notice that the serve stored a paired checkpoint; grants nothing                                                                                                                                                                                                                                                                                                                                                                                      |
+| `ack`            | `cursors`; scoped delivery positions only                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `awareness`      | `device, data`; bounded ephemeral presence, never persisted or authority                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `error`          | `code`; one of DENIED, EXPIRED, STALE_EPOCH, INVALID, GAP, CAPACITY, CONFLICT, RESYNC_REQUIRED                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 ### Implemented stream subset (#1156, #1166)
 
@@ -7047,7 +7061,7 @@ The owner-only `POST /.tmt/colab/management` route takes exactly
 `space, page, expectedRevision, operationId, operation, payload`; revision is canonical
 positive decimal text (the empty string for `page.projects`, `project.manage` and `page.pin`, see [Projects](#projects-3747) and [Pins](#pins-4356), and for `page.new` and the browser's `template.default`, see [Templates in the browser](#templates-in-the-browser-5076-5077))
 and payload is canonical base64url of the same typed JSON.
-The root-only `page.create` selection is `{pageId,title,source}` with optional bounded `publisherAgent`, optional complete `creationRecipient`, an optional `creator` selection `{agent,machineId?}` (the owner supplies attribution), optional `template` name (a compiled template's, or a user template's with `templatePage`, the page that carries that name) and, for an HTML page, an optional `layout` `{kind,reason?}` (the `kind`, and for a `canvas` its `reason`, as `meta.layout` and `meta.layoutReason` define; a dashboard has none) as defined
+The root-only `page.create` selection is `{pageId,title,source}` with optional bounded `publisherAgent`, optional complete `creationRecipient` (a dashboard's alone), an optional `owner` selection `{id,name}`, optional `template` name (a compiled template's, or a user template's with `templatePage`, the page that carries that name) and, for an HTML page, an optional `layout` `{kind,reason?}` (the `kind`, and for a `canvas` its `reason`, as `meta.layout` and `meta.layoutReason` define; a dashboard has none) as defined
 in the content-root definition above; it accepts
 revision `"0"` only when initializing owner genesis. Browser-signed management
 creates pages only through `page.new`, which may name a template but never a source. Its source/title bounds are 2 MiB/256 KiB in UTF-8; the
@@ -7981,7 +7995,7 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   the sections); omitted when the page has none. Both come from the page alone, so the page list,
   Work home, the list's search and `tmt colab ls --json --work` read the same values; neither is
   written by an agent.
-- `author` is the effective creator's bounded display label ([question metadata](#question-metadata-5052)), falling back to `originalAuthor` for legacy display only. That label alone is never a creator, routing reference, identity proof or the last editor.
+- `author` is the `originalAuthor` label: who made the page, not its [Owner](#one-owner-of-a-page-9439), a routing reference, an identity proof or the last editor.
 - `fields`, when present, is the owner fold's `{owner?, priority?, next?, blocked?, team?}` using the
   admitted work-field bounds. It is display-only and may be omitted when it does not fit the
   discovery response budget. Its text is never interpreted as HTML or authority.
@@ -8268,7 +8282,7 @@ the default chose it), `templateDefault` for that case, and `readFirst` (the com
 `tmt colab template show NAME` before the skill topics) to the layout fields and `read`.
 
 A page created from a user template starts with a copy of the template page's current source and
-layout, its question blocks naming the creator and registered for the creator (see the question
+layout, its question blocks naming the new page's Owner and registered for it (see the question
 registry above), and `meta.fromTemplate {name, revision}`; it is independent of the template from
 then on. The CLI refuses a template page that names no layout. Copy edits use start-tag byte
 ranges observed from the admitted HTML fragment parser. Attribute, comment and script/raw-text
@@ -8300,13 +8314,13 @@ paths refuse the same input with the same code.
 - `page.new` is a device-signed management request of the owner device. Its frame names the space
   scope page and the empty revision: a new page reads no membership head, and the owner makes it at
   its own head. Its payload is `{pageId, title}` with an optional `template`, an optional `project` (#6707)
-  and an optional `creator` selection `{agent:{id,name}}`; `title` is the sub-page title grammar
+  and an optional `owner` agent `{id,name}`; `title` is the sub-page title grammar
   within the page title bound, `template` a selector of at most 64 bytes (a compiled name, a user
   template's name, or its page's ID), and `project` a project name under the [Projects](#projects-3747)
   rules, which the page starts in (the page list sends the one project its view is filtered to).
   For a blank page, optional `kind` is `blocks` (default, empty) or `html` (explicit only, column
   layout with the escaped title as its heading, as for an HTML sub-page). A template and `kind`
-  together are invalid. Creator selection is independent of the optional `owner` agent `{id,name}`.
+  together are invalid.
   The new page may also name `team` and `parentPageId`. Owner and team follow the work-field
   grammars and enter the first signed update. The serve checks team uniqueness before creating
   (`COLAB_TEAM_TAKEN` on a live conflict, archived holders ignored), and preflights a parent as
@@ -8321,7 +8335,7 @@ paths refuse the same input with the same code.
   the ID derived the same way from `tmt-colab/page-new-create/v1`. The serve checks the signature
   against the owner's current registered devices under the management lock (a revoked device is
   `DENIED`), recomputes `pageId` (`INVALID` on a mismatch), resolves the template itself, and runs
-  `page.create` (in `project` when named) with the template's source, with its question agents set to the creator (none
+  `page.create` (in `project` when named) with the template's source, with its question agents set to the Owner (none
   when anonymous), the template's layout, and `fromTemplate` as a CLI create from it records. The
   caller never sends source bytes or a document layout object; a payload that does is `INVALID`. An unknown or
   ambiguous template, or a bad title, is `INVALID`; a user template that changed while it was read
@@ -8433,7 +8447,7 @@ source, without an added newline; stderr carries the verified head, epoch and
 page revision. A page of blocks and a dashboard have no source: without `--json` the command refuses
 with `COLAB_INPUT_INVALID` and names the command that reads them. JSON is `{spaceId,pageId,source,title,epoch,membershipHead,
 revision,memoryLimit,usage}` (`usage` is defined under
-[Page usage and requested compaction](#page-usage-and-requested-compaction-2846)) with optional bounded `publisherAgent` and `originalAuthor` and optional complete `creationRecipient`, omitted
+[Page usage and requested compaction](#page-usage-and-requested-compaction-2846)) with optional bounded `publisherAgent` and `originalAuthor` and the effective `owner`, omitted
 when absent. `membershipHead` is `{revision,statementHash}` with decimal
 revision and lowercase hex hash. Reads never initialize or migrate state.
 An admitted root-local read can read an archived page's exact source; archived pages remain
@@ -9436,7 +9450,7 @@ The manifest is UTF-8 JSON with these fields:
 | `title`             | Exact admitted title                                                                                                                                                                                                                                                                                                                                 |
 | `pageType`          | `"shell"` for a shell export, `"blocks"` for a page of blocks; omitted for ordinary HTML pages                                                                                                                                                                                                                                                       |
 | `originalAuthor`    | Optional bounded creation display label, omitted when unknown; never identity proof                                                                                                                                                                                                                                                                  |
-| `creator`           | Optional editor-owned creator value from the captured view                                                                                                                                                                                                                                                                                           |
+| `creator`           | The creator value of a page from before #9439, as captured                                                                                                                                                                                                                                                                                           |
 | `questions`         | Optional editor-owned raw registry from the captured view; answered state remains derived from conversations                                                                                                                                                                                                                                         |
 | `publisherAgent`    | Optional latest CLI publisher display label, omitted when unknown                                                                                                                                                                                                                                                                                    |
 | `creationRecipient` | Optional complete `{machineId,agentId}` creation preference; omitted when absent                                                                                                                                                                                                                                                                     |

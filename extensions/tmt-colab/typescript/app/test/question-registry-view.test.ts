@@ -50,7 +50,7 @@ test('the renamed question shows its verified answer as Markdown', () => {
   expect(rows[0].querySelector('.metadata-question-state')?.textContent).toBe('Answered');
 });
 
-test('reader questions name the creator and mark the handled entry missing from source', () => {
+test('reader questions name the owner and mark the handled entry missing from source', () => {
   const host = document.createElement('div');
   host.innerHTML = renderToStaticMarkup(
     createElement(QuestionRegistryView, { view: readerMetadata() }),
@@ -58,7 +58,7 @@ test('reader questions name the creator and mark the handled entry missing from 
   expect(host.textContent).toContain('1 open · 0 answered · 1 handled');
   const rows = host.querySelectorAll('.metadata-questions > li');
   expect(rows).toHaveLength(2);
-  expect(rows[0].textContent).toContain('Assigned to Current creator');
+  expect(rows[0].textContent).toContain('Assigned to Current owner');
   expect(rows[0].textContent).not.toContain('Removed from page source');
   expect(rows[1].textContent).toContain('Removed from page source');
 });

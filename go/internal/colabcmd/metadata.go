@@ -154,7 +154,7 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 			body["icon"] = nil
 		}
 	case "creator":
-		// The creator new question drafts name; attributed to this editor.
+		// Another word for `page set --owner`: a page has one agent.
 		if len(args) != 1 {
 			return colabstore.ErrInvalid
 		}
@@ -162,7 +162,7 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 		if err != nil {
 			return err
 		}
-		kind, action, body["agent"] = "creator", "creator.set", identity
+		kind, action, body["owner"] = "workfields", "page.set", identity
 	case "convert":
 		kind = "conversion"
 		if slices.Equal(args, []string{"--yes"}) {

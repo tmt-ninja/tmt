@@ -650,7 +650,7 @@ export async function mount(
     ...(options.layoutReason ? { layoutReason: options.layoutReason } : {}),
     ...(options.subpage ? { work: SUBPAGE_WORK } : {}),
     ...(options.creator
-      ? { creationRecipient: { machineId: destination().machine, agentId: destination().agent } }
+      ? { owner: { id: destination().agent, name: options.presentation?.[0] ?? 'Agent 1' } }
       : {}),
   };
   if (options.todoTexts)
@@ -2719,8 +2719,8 @@ export function resizeHistory() {
   emit();
 }
 
-/** The page creator's agent row in the directory reads (#7157): its agent-wide activity, or none. */
-export function setCreatorActivity(state: 'working' | 'idle' | 'unknown' | 'ended' | null) {
+/** The page owner's agent row in the directory reads (#7157): its agent-wide activity, or none. */
+export function setOwnerActivity(state: 'working' | 'idle' | 'unknown' | 'ended' | null) {
   presentationAgents = [
     {
       ...destination(),
@@ -3363,15 +3363,12 @@ export function handleQuestions() {
 }
 
 /** An admitted owner metadata change; no source or existing question assignment is rewritten. */
-export function changePageCreator(index: number) {
+export function changePageOwner(index: number) {
   const agent = registryAgents[index];
-  if (!agent) throw new Error('Unknown fixture creator');
+  if (!agent) throw new Error('Unknown fixture owner');
   current = {
     ...current,
-    creator: {
-      agent: { id: agent.agent, name: agent.agentName },
-      attribution: { writerId: id(4), timeMs: 2 },
-    },
+    owner: { id: agent.agent, name: agent.agentName },
   };
   emit();
 }

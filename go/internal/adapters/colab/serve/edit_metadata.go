@@ -70,9 +70,16 @@ func rejected(op, code, message string) object {
 	return object{"operationId": op, "state": "rejected", "code": code, "message": message}
 }
 
+// creatorSet is the request that the page owner replaced (#9439). Only a tab
+// that was open before the upgrade sends it.
+const (
+	creatorSet  = "creator.set"
+	creatorGone = "This page has one Owner now and no separate creator. Load the page again; its owner changes the Owner under the title."
+)
+
 const staleBase = "Page changed since the editing base; read it again before writing."
 
-// settleMetadata decides one version 2 request (a creator or question
+// settleMetadata decides one version 2 request (a question
 // action) as Rust's settle_metadata does: the owner applies it only while
 // the link may edit and the page still shows the target the editor saw,
 // records the terminal result, then publishes it as an edit-result. It
@@ -137,15 +144,15 @@ func (s *Server) decideMetadata(ctx context.Context, sc scope, snap *colabstore.
 	action, _ := r.record["action"].(string)
 	body, _ := r.record["body"].(object)
 	meta, _ := v.Content["meta"].(object)
+	// A tab from before #9439 can still ask for it, and old requests stay in the streams.
+	if action == creatorSet {
+		return rejected(op, "COLAB_INVALID", creatorGone)
+	}
 	var current any
-	if action == "creator.set" {
-		current = object{"creator": meta["creator"], "creationRecipient": meta["creationRecipient"]}
-	} else {
-		registry, _ := meta["questions"].([]any)
-		for _, row := range registry {
-			if entry, _ := row.(object); entry != nil && entry["id"] == body["id"] {
-				current = entry
-			}
+	registry, _ := meta["questions"].([]any)
+	for _, row := range registry {
+		if entry, _ := row.(object); entry != nil && entry["id"] == body["id"] {
+			current = entry
 		}
 	}
 	seen, err1 := canonicalJSON(r.record["target"])
@@ -160,21 +167,10 @@ func (s *Server) decideMetadata(ctx context.Context, sc scope, snap *colabstore.
 	for k, value := range body {
 		next[k] = value
 	}
-	if action == "creator.set" {
-		selector, _ := body["selector"].(string)
-		agent, err := LookupIdentity(s.core, selector, func() bool { return ctx.Err() != nil })
-		if err != nil {
-			return identityRefusal(op, err)
-		}
-		next = object{"agent": agent}
-	} else if err := s.resolveSelection(ctx, action, next); err != nil {
+	if err := s.resolveSelection(ctx, action, next); err != nil {
 		return identityRefusal(op, err)
 	}
-	kind := "questions"
-	if action == "creator.set" {
-		kind = "creator"
-	}
-	edit := colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": next}}
+	edit := colabdecoder.ContentEdit{Structured: object{"kind": "questions", "action": action, "body": next}}
 	attribute(edit.Structured, r.writer)
 	pub, err := s.owner.PrepareContent(ctx, v, s.local, op, edit)
 	if err != nil {

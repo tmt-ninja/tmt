@@ -117,14 +117,17 @@ func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(
 	if err = copyAttachments(ctx, source, folder); err != nil {
 		return nil, err
 	}
+	// Looked at before the moment of the copy: the first board can be made after it.
+	_, noBoards := os.Lstat(filepath.Join(source, pagestore.BoardsName))
+	if noBoards != nil && !errors.Is(noBoards, os.ErrNotExist) {
+		return nil, noBoards
+	}
 	copied, err := snapshot(ctx, folder)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = os.Lstat(filepath.Join(source, pagestore.BoardsName)); err == nil && copied.Boards == nil {
+	if noBoards == nil && copied.Boards == nil {
 		return nil, errors.New("the running Colab does not copy whiteboards; restart it with tmt colab stop and tmt colab serve")
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
 	}
 	// The list is later than the pages that name attachments, and the files are
 	// later than the list, so neither misses any.

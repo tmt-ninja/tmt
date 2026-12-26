@@ -62,12 +62,12 @@ that switch. Only explicit Preview/Download reads bytes, and only confirmation
 writes a file-reference removal; decorative type marks are inert.
 
 The rail's panel (`BrowserSidePanel`, named Page panel) holds Chat, Comments and, on a writable
-block page with a creator, To-dos. The rail's Tidy to-dos only opens and closes that tab; it never
+block page with an Owner, To-dos. The rail's Tidy to-dos only opens and closes that tab; it never
 sends (Ben, #7157). The tab lists the page's to-dos under the nearest heading above each
 (`pageTodoGroups`), read only, a subsection indented under its heading and each heading with the
 page heading's own progress (`sectionProgress`), or an empty state. Its footer's one trusted Send,
-offered on a page without to-dos too (Ben, #7157), asks the page's creator to tidy the checklists through Chat's quick send. Send is disabled, with its reason, while
-discussion is unavailable, the creator's agent is working, a tidy send is pending or Chat holds an
+offered on a page without to-dos too (Ben, #7157), asks the page's Owner to tidy the checklists through Chat's quick send. Send is disabled, with its reason, while
+discussion is unavailable, the Owner is working, a tidy send is pending or Chat holds an
 unsent message. That busy state (`useOwnerActivity`, the [contract's owner busy
 state](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-working-state-line-3331)) also
 holds back a diagram's Tell and sets the shell pill's `pillAgent`, which is `reading` while the page
@@ -226,15 +226,14 @@ secondary text; trouble surfaces in the notice below the header. The base action
 width; the pin moves into More below 640px as described above, and CSS owns fitting. Header, body and
 update-notice offsets use shared heights, including at 320px. Reader and guidance headers keep their defaults. No menu grants writer admission.
 
-More places Questions… and Creator… after Pin to top and before Agent status. The header has no
-creator action at any width. Creator display remains in About beside the immutable original author.
-The creator dialog uses the existing directory/Listbox and shared modal, with an explicit selection,
-Retry on unavailable discovery and no guessed identities. The Questions dialog includes source-removed
+More places Questions… after Pin to top and before Agent status. The page's one Owner is changed under
+the title alone; About shows it beside the immutable original author, and edits neither. The Questions
+dialog includes source-removed
 registrations and verified Open / Answered / Handled state; only the owner device gets Mark handled
 and Reopen. Link editors see “Only the page owner can change this here”, never CLI guidance for the
-owner's store. Both editors capture one verified revision and retain choices on refusal. Source keeps
+owner's store. The dialog captures one verified revision and keeps its choices on refusal. Source keeps
 its own draft/save lifetime; metadata neither subscribes to keystrokes nor replaces its save owner. The
-shared-link reader keeps its existing Info surface: creator attribution and the same read-only registry
+shared-link reader keeps its existing Info surface: the Owner and authors and the same read-only registry
 rows, with no metadata write callback or owner-store CLI guidance. Local readers derive
 those rows from their already-admitted own records; no extra read, pairing or Ask is introduced.
 
@@ -408,7 +407,7 @@ the highlight, select, question and slot effects without a `loading` state; the 
 the question, review and reading marks on the blocks the parent admits and clears them (and the
 `hidden` it put on a question's choices) from any element it no longer admits (#5213); a refusal, the 2 s
 deadline or a port error remounts. The reader view (`reader-app.tsx`) still remounts on every
-source. The About drawer's `PageLayoutSection` names the layout and a canvas's reason. The About drawer is four sections (Creator, original author and publisher; Layout; Page size; Page scripts), each a heading over a rule, in `about-drawer.css` scoped to that drawer; the reader's Page information keeps its own rows. An inline `style`
+source. The About drawer's `PageLayoutSection` names the layout and a canvas's reason. The About drawer is four sections (Owner, original author and publisher; Layout; Page size; Page scripts), each a heading over a rule, in `about-drawer.css` scoped to that drawer; the reader's Page information keeps its own rows. An inline `style`
 with `!important` is the one author declaration the frame cannot override.
 
 Source revisions replace or update only the author renderer, not parent chrome. `router.tsx`
@@ -434,8 +433,8 @@ message policy; the shared input owns focus, caret/IME and editor history. Its
 optional accessory is inside the input below text at the shared text left edge.
 The accessory holds the shared `MessageToolbar` (Attach, Mention, the recipient pill and
 Send); the helper line sits under the input. The pill's list is a multi-select `Listbox`
-whose choices edit the mention tokens through the editor, and its last row is the creator
-preference (`Start new messages with @creator`), shared by this page/viewer device's Chat,
+whose choices edit the mention tokens through the editor, and its last row is the Owner
+preference (`Start new messages with @owner`), shared by this page/viewer device's Chat,
 annotations and replies. The accessory stays presentation-only and separate from recipient
 ownership.
 `BrowserPanel` owns the shared title, audience caption and Close action; Chat

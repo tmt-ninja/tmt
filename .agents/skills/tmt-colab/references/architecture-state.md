@@ -242,14 +242,14 @@ runtime dependencies; only plaintext/history extensions are imported. The source
 editor is a separate editing mode. Reader and recovery entries have no composer.
 
 `ComposerEdit` emits one atomic snapshot of exact plaintext and mention references
-with UTF16 ranges. A metadata creator reference has an agent UUID and an optional
+with UTF16 ranges. The page Owner's reference has an agent UUID and no
 machine UUID until a unique current-directory match supplies the pair; directory
 arrival normalizes the node in place without changing its original token or
 selecting the editor; background normalization cannot reclaim focus.
 Paragraphs serialize with one LF, retaining blank and trailing lines. Parent echoes preserve history/selection;
 explicit reset keys end a draft's editing lifetime. The shared input synchronizes
 the supplied document and decorator snapshot before paint, retaining the existing
-root, selection and history guards so the initial creator chip is visible immediately. Mention-node identity follows edits and undo; removing/replacing an atomic decorator chip invalidates its binding.
+root, selection and history guards so the initial Owner chip is visible immediately. Mention-node identity follows edits and undo; removing/replacing an atomic decorator chip invalidates its binding.
 `message-mention-chip.tsx` renders presence/removal from the composer's directory context;
 only the node's original token contributes to plaintext and UTF16 offsets. `mentionQuery`
 opens completion at `@` or full-width `＠` after non-address-like text, including CJK;
@@ -292,14 +292,15 @@ Connection guidance and editor normalization do not clear it. This state is loca
 to the draft, never stored or sent. The discussion contract below owns the reference
 codes. The page-owned `creator-default.tsx` preference
 shares metadata-first defaults across composers independently of directory loading
-or presence; existing and deliberately edited drafts take precedence. Legacy
-label-free preferences retain their directory name lookup. Mention-node
+or presence; existing and deliberately edited drafts take precedence. `pageOwner`
+(`question-registry.ts`) and `PageOwner` (`colabschema/owner.go`) are the one rule for who that is.
+Mention-node
 provenance is editing-only. The encrypted v1 draft format accepts pending agent-only
 references and existing paired records, and restores mentions as manual.
 `message-recipient.ts` resolves exact typed names
 and distinct UUID pairs for presentation only; LiveAsk re-admits each frozen Ask.
 The [browser discussion contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#inline-annotation-conversations-1587)
-owns default-creator lookup, typed/picked binding, eight-recipient fan-out, offline
+owns the default recipient, typed/picked binding, eight-recipient fan-out, offline
 handling and recipient failure rules. `conversationAsks` owns comment/Ask association
 and captured conversation (a batch Ask is associated with every question thread it covers,
 its reply with the canonical one); neither prior replies nor display names select recipients.
@@ -752,7 +753,7 @@ group and socket after stop.
   statement, so a project change never contends with sharing changes. `delete_page_data`
   removes a page's assignments (the project stays); an open page is one that still has its epoch
   secrets.
-- Page summaries (comment count, pending-item count, the creator, the page's own
+- Page summaries (comment count, pending-item count, who made the page, the page's own
   work) are display-only values for the owner list that only the owner fold can read, so the serve keeps
   them in an in-memory `SummaryCache` keyed by each page's fingerprint (epoch, membership head,
   receipt and checkpoint counts, read in the same store transaction as `page_list()`). A list
@@ -910,12 +911,12 @@ a row's project button and a token removal apply at once and change the same tok
 condition looks and sits the same however it was added; typed text stays a draft. `stage:` is a third suggestion kind that
 is never a token (below). A row's `summary` (the contract's
 Page summary section; `bootstrap.ts` validates it, including the work row and parent, and holds
-`AUTHOR_BYTES` and the 2 MiB `DISCOVERY_BYTES`) feeds the separate creator, updated and comment-count metadata and the
-`◆ Needs you` mark, and the `by:` filter and free text read the creator; a page without a
+`AUTHOR_BYTES` and the 2 MiB `DISCOVERY_BYTES`) feeds the separate author, updated and comment-count metadata and the
+`◆ Needs you` mark, and the `by:` filter and free text read the author; a page without a
 summary shows only what the list already knows, with no placeholder. The Needs you tab (a chip
 in a list without tabs) sets `needs=true` in that search and keeps the
 active pages whose summary is `waiting` (`needsYou > 0`; an unknown summary is never counted); it
-combines with the project, creator and text filters, and another tab leaves it. `projects.ts` is pure: project grammar (the owner
+combines with the project, author and text filters, and another tab leaves it. `projects.ts` is pure: project grammar (the owner
 store's), counts (`projectCounts` also lists the space's projects that no page is in), filtering and
 sorting, and the whole-set `withProject` change. `applyProjectChanges` sends `PROJECT_REQUEST_PAGES`
 (64) pages per request in ascending order, sequentially: each request is atomic on the owner,
@@ -945,7 +946,7 @@ then view tabs, project-scope pills, search and Sort, then the list. `page-list-
 owns display-only pinned cards and rows; Home retains filtering, selection and all write lifetimes.
 Pins wrap after three on a wide screen and stack on compact screens; no pins means no card block.
 Project membership remains plural; `projectTone` maps exact names deterministically to existing role tints for header, pin and row tags; missing summaries never become a fabricated stage.
-Wide rows have Title, Project, Stage, Updated, Author and Access columns, with compact sub-page-count words under the title; compact rows stack metadata without sideways overflow. Unknown authors stay absent; a long creator is one ellipsized line with the full label as its tooltip, and a project name used as the heading wraps in at most two lines with the full name as its tooltip, so neither moves `New page` or the row height. The shared
+Wide rows have Title, Project, Stage, Updated, Author and Access columns, with compact sub-page-count words under the title; compact rows stack metadata without sideways overflow. Unknown authors stay absent; a long author is one ellipsized line with the full label as its tooltip, and a project name used as the heading wraps in at most two lines with the full name as its tooltip, so neither moves `New page` or the row height. The shared
 flat tabs show separate numeric counts and wrap on compact screens, without a horizontal scroller. The `New page` action (`new-page-dialog.tsx`) still gives the
 `tmt colab page create` command with `CopyCommand`; the browser creates no page.
 The list fills the shell content pane using the shared `tmt-ui-page` insets. Home is its one vertical viewport: hero, pins, controls, rows and footer scroll together; `.page-list-scroll` adds no nested scroller. Successful action feedback stays in a visually hidden live region; refusals remain visible.
@@ -1076,7 +1077,7 @@ changed scope, a second stale head and unknown outcomes never rebuild (colab-v1 
   most `EDIT_DECISIONS` per epoch, checked before a request is saved. A link session schedules
   settlement after storing its own original; the next connection poll settles the pages in
   `State::requests_due`.
-- Version-2 `edit-request` records carry only creator/handled/reopen metadata. The native schema and serve own grammar, target comparison and the bounded Core identity read. The serve
+- Version-2 `edit-request` records carry only a question's handled/reopen state and agent; an old tab's `creator.set` is answered with what to do. The native schema and serve own grammar, target comparison and the bounded Core identity read. The serve
   automatically publishes through the existing metadata `SaveJob`, without an approval queue.
   The relevant content before-image is checked before a fresh conditional revision, so the request's
   own append does not invalidate its base. Schema 19 retains the first terminal save result with
@@ -1087,8 +1088,8 @@ changed scope, a second stale head and unknown outcomes never rebuild (colab-v1 
   and retains their receipt observations and UI status across dialog closure, UI recovery and
   same-epoch reconnects;
   `Objects.statusWriter` and the client codec bind results to verified owner membership and the
-  exact request. `reader-metadata.tsx` owns direct editor controls, the frozen creator before-image
-  and focus restoration, independently of Source drafts. The local entry supplies its existing own sender; page/epoch replacement ends observations and the door writer/tab channel.
+  exact request. `reader-metadata.tsx` owns direct editor controls and the frozen before-image
+  of a question, independently of Source drafts. The local entry supplies its existing own sender; page/epoch replacement ends observations and the door writer/tab channel.
   Viewers, commenters, archived pages and absent legacy registries gain no actions.
 
 `quick-switcher-dialog.tsx` composes the website Search presentation over the existing
@@ -1129,7 +1130,7 @@ reads), the host takes `shortcut={false}` so the bar's one listener is the only 
 `SharedTopBar` (`shared-top-bar.ts`) tells `ColabHeader`, `AppHeader` and the page More menu that
 Search, Theme and Remote are the bar's; the hosted mount leaves it false until `useTopBarReady` (#5239).
 `page-header-actions.tsx` groups admitted page actions under Share, Organize, Content and Page in
-its shared-bar More menu, with icons, access detail and trailing creator/file metadata. Its standalone
+its shared-bar More menu, with icons, access detail and trailing file metadata. Its standalone
 fallback retains Theme and Remote; the compact project-pin fallback remains in Organize. The reader
 menu groups only its admitted actions. `BrowserMenu` owns the shared presentation and keyboard behavior.
 

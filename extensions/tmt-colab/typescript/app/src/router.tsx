@@ -121,7 +121,7 @@ import {
   useDocumentTabs,
   useOpenPageTitle,
 } from './document-tabs.js';
-import { creatorName, PageAttribution } from './page-attribution.js';
+import { PageAttribution } from './page-attribution.js';
 import { PageLayoutSection } from './page-layout-section.js';
 import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
 import { openFailure } from './open-failure.js';
@@ -267,18 +267,19 @@ import { useAccessEnd } from './use-access-end.js';
 import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
+import type { PageFiles } from './use-block-editing.js';
 import './question-registry-view.css';
 import './metadata-dialogs.css';
 import {
   ManagePage,
-  MetadataDialogs,
+  QuestionsDialog,
   NewPageDialog,
   TeamWorkDialog,
   loadDialogs,
   useIdleDialogs,
 } from './late-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
-import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
+import { CreatorDefaultProvider } from './creator-default.js';
 import type { QuickChatSend } from './annotation-input.js';
 import {
   CHAT_DRAFT,
@@ -1898,9 +1899,7 @@ const snapshotView = (snapshot: PageSnapshot): PageView => ({
   title: snapshot.title,
   icon: snapshot.icon,
   originalAuthor: snapshot.originalAuthor,
-  creator: snapshot.creator,
   questions: snapshot.questions,
-  creationRecipient: snapshot.creationRecipient,
   layout: snapshot.layout,
   layoutReason: snapshot.layoutReason,
   publisherAgent: snapshot.publisherAgent,
@@ -2050,7 +2049,7 @@ function OpenPage({
   const openProjects = (from?: DOMRect) =>
     setProjects((previous) => ({ request: previous.request + 1, from }));
   const [teamDialog, setTeamDialog] = useState<string>();
-  const [metadataDialog, setMetadataDialog] = useState<'creator' | 'questions' | null>(null);
+  const [questionsDialog, setQuestionsDialog] = useState(false);
   // Save as template, Template settings and Remove template, and Use template (#5077).
   const [templateDialog, setTemplateDialog] = useState<TemplateDialogKind | null>(null);
   const [usingTemplate, setUsingTemplate] = useState(false);
@@ -2065,6 +2064,7 @@ function OpenPage({
   const conversionLock = useRef(false);
   const conversionPage = useRef(snapshot.id);
   const settleBlocks = useRef<(() => Promise<void>) | undefined>(undefined);
+  const [blockFiles, setBlockFiles] = useState<PageFiles>();
   const setBlockSettler = useCallback((settle: (() => Promise<void>) | undefined) => {
     settleBlocks.current = settle;
   }, []);
@@ -2729,27 +2729,20 @@ function OpenPage({
     openReferenced.current(thread.ref, { markStatusSeen: false });
   }, [state, snapshot.id, view.threads]);
 
-  const pageCreator = creatorTarget(view);
-  // Legacy page creation records the recipient ID and its display byline separately.
-  const diagramCreator = pageCreator && {
-    ...pageCreator,
-    label: pageCreator.label ?? view.originalAuthor,
-  };
+  const pageOwner = view.owner;
   const pageAgentSendAvailable =
     !discussionBlocked && !recoveryRequired && !!pageBinding?.discussion && !!pageBinding.ask;
   const pageAgentSendCurrent =
     pageAgentSend?.pageId === snapshot.id &&
     pageAgentSend.binding === pageBinding &&
-    pageAgentSend.request.creator.agentId === pageCreator?.agentId &&
-    pageAgentSend.request.creator.machineId === pageCreator?.machineId &&
     panel === 'chat' &&
     pageAgentSendAvailable;
   useEffect(() => {
     if (pageAgentSend && !pageAgentSendCurrent) setPageAgentSend(undefined);
   }, [pageAgentSend, pageAgentSendCurrent]);
   // The rail's Tidy opens the To-dos tab; only the tab's Send asks the page's agent (#7157).
-  const tidyOffered = view.pageType === 'blocks' && !!pageCreator && !archived;
-  // A To-dos tab withdrawn while it shows (the page is archived, or its creator is gone) closes its
+  const tidyOffered = view.pageType === 'blocks' && !!pageOwner && !archived;
+  // A To-dos tab withdrawn while it shows (the page is archived, or its owner is gone) closes its
   // panel rather than leaving a selected tab that no longer exists.
   useEffect(() => {
     if (!tidyOffered) closeIf('tidy');
@@ -2757,14 +2750,14 @@ function OpenPage({
   // One owner busy state for every action that asks the page's agent (#7157): restrictive only.
   const { activity: ownerActivity, reading: ownerReading } = useOwnerActivity(
     liveError || archived ? undefined : pageBinding?.ask,
-    pageCreator,
+    pageOwner,
     view.agentActivity,
     pageBinding?.last,
   );
-  // The recorded creator's name, else the name its agent row gives it.
-  const ownerName = diagramCreator?.label ?? ownerActivity?.name;
+  // The recorded owner's name, else the name its agent row gives it.
+  const ownerName = pageOwner?.name ?? ownerActivity?.name;
   const ownerBusy = ownerActivity?.state === 'working' ? text.ownerBusy(ownerName) : undefined;
-  const diagramTellLabel = text.diagram.tell(diagramCreator?.label);
+  const diagramTellLabel = text.diagram.tell(pageOwner?.name);
   const diagramTell = useMemo(
     () =>
       pageAgentSendAvailable
@@ -2784,7 +2777,7 @@ function OpenPage({
             ? text.tidy.unavailable
             : undefined;
   const sendPageAgent = (body: string, opener: HTMLButtonElement) => {
-    if (chatBusy.current || pageAgentSendBlocked !== undefined || !pageCreator) return;
+    if (chatBusy.current || pageAgentSendBlocked !== undefined || !pageOwner) return;
     chatOpener.current = opener;
     const id = crypto.randomUUID();
     setPageAgentSend({
@@ -2793,7 +2786,7 @@ function OpenPage({
       request: {
         id,
         body,
-        creator: pageCreator,
+        owner: pageOwner,
         consumed: () =>
           setPageAgentSend((current) => (current?.request.id === id ? undefined : current)),
       },
@@ -3887,7 +3880,7 @@ function OpenPage({
         agents: [readings.find((reading) => reading.id === item.id)?.agent ?? ''].filter(Boolean),
       })),
     ...(workBlocks
-      ? workQuestionAttention(structuredBlocks, verifiedQuestions, view.creator?.agent.name)
+      ? workQuestionAttention(structuredBlocks, verifiedQuestions, view.owner?.name)
       : view.questions === undefined
         ? questionLayer.navigation
         : (verifiedQuestions ?? [])
@@ -3898,7 +3891,7 @@ function OpenPage({
               state: 'unanswered' as const,
               id: question.id,
               title: question.title ?? question.id,
-              agents: [question.agent?.name ?? view.creator?.agent.name ?? ''].filter(Boolean),
+              agents: [question.agent?.name ?? view.owner?.name ?? ''].filter(Boolean),
             }))),
     ...reviewLayer.navigation,
   ]);
@@ -4375,13 +4368,14 @@ function OpenPage({
       />
       <Toast message={templateToast} />
       {taskCheckbox.dialog}
-      <MetadataDialogs
-        key={snapshot.id}
-        kind={metadataDialog}
-        view={view}
-        binding={snapshot.binding}
-        onDismiss={() => setMetadataDialog(null)}
-      />
+      {questionsDialog && (
+        <QuestionsDialog
+          key={snapshot.id}
+          view={view}
+          binding={snapshot.binding}
+          onDismiss={() => setQuestionsDialog(false)}
+        />
+      )}
       {teamDialog === snapshot.id && (
         <TeamWorkDialog
           view={view}
@@ -4537,8 +4531,7 @@ function OpenPage({
         <section aria-labelledby="about-author-heading">
           <h3 id="about-author-heading">{text.aboutAuthor}</h3>
           <PageAttribution
-            creator={view.creator}
-            creationRecipient={view.creationRecipient}
+            owner={view.owner}
             originalAuthor={view.originalAuthor}
             publisherAgent={view.publisherAgent}
           />
@@ -4625,7 +4618,7 @@ function OpenPage({
                       notify={showTemplateToast}
                     />
                   ) : undefined,
-                author: view.creator?.agent.name ?? view.originalAuthor,
+                author: view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
                 summary:
@@ -4834,26 +4827,26 @@ function OpenPage({
                           questions: view.questions,
                           threads: view.threads,
                           discussionPending: view.discussionPending,
-                          creator: view.creator,
-                          creationRecipient: view.creationRecipient,
-                          originalAuthor: view.originalAuthor,
+                          owner: view.owner,
                           asks: view.asks,
                           discussion: snapshot.binding?.discussion,
                           ask: snapshot.binding?.ask,
                           blocked: !!(liveError || archived),
+                          archived,
                           metadata: liveError || archived ? undefined : snapshot.binding,
                         },
                         sections: sectionsById,
                         todoNumbers: view.todoNumbers,
                         workSource,
                       }}
-                      creator={view.creator?.agent.name}
+                      creator={view.owner?.name}
                       ask={snapshot.binding?.ask}
                       blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
                       onDrawn={setDrawnBlocks}
                       removedOpen={removedOpen}
                       onCloseRemoved={() => setRemovedOpen(false)}
                       onSettle={setBlockSettler}
+                      onFiles={setBlockFiles}
                       blocks={view.blocks}
                       lockedBlocks={lockedBlocks}
                       onLockedChange={(block, locked) => changedLocked.current.set(block, locked)}
@@ -5014,7 +5007,7 @@ function OpenPage({
                       )?.querySelector<HTMLElement>('.tmt-block-question');
                       if (focusNeedsYouTarget(target ?? undefined)) return;
                     } else if (questionLayer.open(item.targetId ?? item.id)) return;
-                    setMetadataDialog('questions');
+                    setQuestionsDialog(true);
                   } else if (item.kind === 'review') reviewLayer.jump(item.id);
                 },
               }}
@@ -5071,7 +5064,6 @@ function OpenPage({
               parentTitle={hierarchy.parentPage?.title}
               subpageCount={viewerSubpages && compactBar ? hierarchy.subpageCount : undefined}
               pin={pin}
-              creatorLabel={creatorName(view)}
               showSource={view.pageType !== 'blocks'}
               onConvert={
                 !transport.elsewhere &&
@@ -5118,9 +5110,9 @@ function OpenPage({
                   setChoosingParent(true);
                 } else if (action === 'archive') {
                   setPageOperation('page.archive');
-                } else if (action === 'creator' || action === 'questions') {
+                } else if (action === 'questions') {
                   close();
-                  setMetadataDialog(action);
+                  setQuestionsDialog(true);
                 } else if (action === 'projects') openProjects(moreButtonRect());
                 else if (action === 'pin') requestPin('toggle');
                 else if (action === 'template-save') setTemplateDialog('save');
@@ -5240,7 +5232,7 @@ function OpenPage({
                     <AnnotationInput
                       connectionPresentation={commentsConnection}
                       archived={archived}
-                      creationRecipient={item.diagramReport ? diagramCreator : pageCreator}
+                      owner={pageOwner}
                       binding={pageBinding.ask}
                       discussion={pageBinding.discussion}
                       anchor={item.selector}
@@ -5251,7 +5243,7 @@ function OpenPage({
                       initialEdit={item.restored}
                       diagramReport={item.diagramReport}
                       activation={
-                        item.diagramReport && !diagramCreator && !item.restored && shown
+                        item.diagramReport && !pageOwner && !item.restored && shown
                           ? { id: item.key, insertMention: true, consumed() {} }
                           : undefined
                       }
@@ -5281,8 +5273,21 @@ function OpenPage({
           onDismiss={() => close()}
           descriptors={view.attachments ?? []}
           files={snapshot.binding.files}
+          page={
+            blockPage
+              ? {
+                  files: blockFiles,
+                  blocks: view.blocks,
+                  onAdded: (block) =>
+                    blockNode(structuredStage.current, block)?.scrollIntoView({
+                      block: 'center',
+                      behavior: 'instant',
+                    }),
+                }
+              : undefined
+          }
           readOnly={archived}
-          disabled={!!liveError}
+          disabled={!!liveError || (blockPage && !blockFiles)}
           afterSave={() => sourceDraft.saveSettled ?? Promise.resolve(true)}
         />
       )}
@@ -5421,7 +5426,7 @@ function OpenPage({
                             terminalSends={terminalSends}
                             connectionPresentation={connectionPresentation}
                             archived={archived}
-                            creationRecipient={creatorTarget(view)}
+                            owner={view.owner}
                             key={`chat:${snapshot.id}`}
                             failures={pageSendFailures(
                               transport,
@@ -5633,7 +5638,7 @@ function OpenPage({
                                 <ThreadPanel
                                   connectionPresentation={commentsConnection}
                                   archived={archived}
-                                  creationRecipient={creatorTarget(view)}
+                                  owner={view.owner}
                                   hideHeader
                                   blockPage={blockPage}
                                   numbers={numbers}
@@ -5773,7 +5778,7 @@ function OpenPage({
               />
             ) : null,
           footer:
-            panel === 'resources' && pageCreator && !archived ? (
+            panel === 'resources' && pageOwner && !archived ? (
               <PageAgentSend
                 label={text.resources.askAgent}
                 disabled={pageAgentSendBlocked !== undefined}

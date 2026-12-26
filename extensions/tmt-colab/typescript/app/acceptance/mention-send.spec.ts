@@ -1,7 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, recipientLine, run } from './harness/ask.js';
+import {
+  annotationInput,
+  createPage,
+  freePort,
+  openChat,
+  openPage,
+  recipientLine,
+  run,
+} from './harness/ask.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -116,9 +124,8 @@ test('visible mentions fan out one recorded Chat turn to live and offline saved 
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
       3,
     );
-    const plain = page
-      .getByTestId('chat-panel')
-      .getByRole('combobox', { name: 'Message', exact: true });
+    // The default mention is there from the page's record; fill only after its chip is.
+    const plain = await annotationInput(panel, alpha.name);
     if (captures) {
       await plain.fill('');
       await plain.pressSequentially(`@${offline.name}`);

@@ -20,6 +20,35 @@ describe('the editor uses the one text merge', () => {
   });
 });
 
+describe("this tab's own undo and redo are on their way (#9445)", () => {
+  it('an editor that opens on their text follows the page once it has both', () => {
+    const page = { text: 'One Two', watcher: undefined as TextWatcher | undefined };
+    let onWay = true;
+    const sync = new BlockTextSync(
+      'p',
+      'One Two',
+      undefined,
+      {
+        text: () => page.text,
+        watch: (_id, watcher) => void (page.watcher = watcher),
+        watches: (watcher) => page.watcher === watcher,
+      },
+      () => onWay,
+    );
+    expect(sync.ordered).toBe(false);
+    sync.typed('One Two T');
+    // The undo, and then the redo.
+    for (const text of ['One', 'One Two']) {
+      page.watcher?.moved(typedChange(page.text, text), true);
+      page.text = text;
+    }
+    onWay = false;
+    expect(sync.remote('One Two', 9).text).toBe('One Two T');
+    expect(sync.ordered).toBe(true);
+    expect(sync.flush()).toMatchObject({ base: 'One Two', set: 'One Two T' });
+  });
+});
+
 describe('the caret the person sees goes on when others write (#9285)', () => {
   const open = (text: string) => {
     const page = { text, watcher: undefined as TextWatcher | undefined };

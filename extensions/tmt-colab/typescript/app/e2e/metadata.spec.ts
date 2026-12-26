@@ -14,10 +14,7 @@ async function command(page: Page, method: string, value?: unknown) {
 }
 async function open(page: Page, name: string) {
   await (await pageAction(page, name)).click();
-  return page.getByRole('dialog', {
-    name: name === 'Questions…' ? 'Questions' : 'Page creator',
-    exact: true,
-  });
+  return page.getByRole('dialog', { name: 'Questions', exact: true });
 }
 async function ready(page: Page, suffix = '') {
   await page.goto(fixture + suffix);
@@ -98,9 +95,9 @@ for (const width of [1440, 390])
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await ready(page);
-      await expect(
-        page.locator('.tmt-ui-header').getByRole('button', { name: /Creator|Set creator/ }),
-      ).toHaveCount(0);
+      await expect(await pageAction(page, 'Questions…')).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: /creator/i })).toHaveCount(0);
+      await page.keyboard.press('Escape');
       const dialog = await open(page, 'Questions…');
       await expect(dialog.locator('.metadata-question-state')).toHaveText([
         'Open',
@@ -112,7 +109,7 @@ for (const width of [1440, 390])
       await expect(
         dialog.getByText('2 open · 1 answered · 1 handled', { exact: true }),
       ).toBeVisible();
-      await expect(dialog.getByText('Assigned to First creator', { exact: true })).toHaveCount(4);
+      await expect(dialog.getByText('Assigned to First owner', { exact: true })).toHaveCount(4);
       const row = dialog.locator('.metadata-questions > li').first();
       const action = row.getByRole('button', { name: 'Mark handled', exact: true });
       expect((await action.boundingBox())!.width).toBeLessThan(
@@ -132,50 +129,36 @@ for (const width of [1440, 390])
       await expect(
         page.locator('.page-header-actions').getByRole('button', { name: 'More', exact: true }),
       ).toBeFocused();
-      const creator = await open(page, 'Creator First creator');
-      await expect(
-        creator.getByRole('button', { name: 'Set creator', exact: true }),
-      ).toBeDisabled();
-      await creator.getByRole('option', { name: 'Next creator', exact: true }).click();
-      await creator.getByRole('button', { name: 'Set creator', exact: true }).click();
-      await expect(creator).not.toBeVisible();
-      await expect(
-        page.locator('.page-header-actions').getByRole('button', { name: 'More', exact: true }),
-      ).toBeFocused();
       await (await pageAction(page, 'About this page')).click();
       const about = page.locator('.tmt-ui-drawer[data-panel=about]');
-      await expect(about.getByText('Next creator', { exact: true })).toBeVisible();
+      await expect(about.locator('.page-attribution dt').first()).toHaveText('Owner');
+      await expect(about.locator('.page-attribution dd').first()).toHaveText('First owner');
       await expect(about.getByText('Original author', { exact: true })).toHaveCount(2);
       const proof = await command(page, 'proof');
       expect(proof.commands.map((item: { action: string }) => item.action)).toEqual([
         'question.handle',
         'question.reopen',
-        'creator.set',
       ]);
     });
   }
-test('unavailable directory preserves creator, explicit Retry recovers, stale choice stays visible', async ({
+test('a stale choice stays visible with its reason, and Retry reads the page again', async ({
   page,
 }) => {
-  // The page's one directory read (#7087) fails; the dialog shows that answer and its Retry.
-  await ready(page, '?directory=unavailable');
-  const dialog = await open(page, 'Creator First creator');
-  await expect(dialog.getByText(/Agent directory unavailable/)).toBeVisible();
-  await expect(dialog.getByText('Current creator: First creator')).toBeVisible();
-  await command(page, 'setMode', 'ready');
-  await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
-  await dialog.getByRole('option', { name: 'Next creator', exact: true }).click();
+  await ready(page);
+  const dialog = await open(page, 'Questions…');
+  const first = dialog
+    .locator('li')
+    .filter({ has: page.getByText('First question', { exact: true }) });
   await command(page, 'setMode', 'stale');
-  await dialog.getByRole('button', { name: 'Set creator', exact: true }).click();
+  await first.getByRole('button', { name: 'Mark handled', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText(
     'The page changed first, so nothing was changed.',
   );
-  await dialog.getByRole('combobox').press('ArrowDown');
-  await expect(dialog.getByRole('option', { name: 'Next creator', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  expect((await command(page, 'proof')).view.creator.agent.name).toBe('First creator');
+  await expect(first.locator('.metadata-question-state')).toHaveText('Open');
+  await command(page, 'setMode', 'ready');
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
+  await first.getByRole('button', { name: 'Mark handled', exact: true }).click();
+  await expect(first.locator('.metadata-question-state')).toHaveText('Handled');
 });
 test('link editor sees states read-only without owner-store CLI guidance', async ({ page }) => {
   await ready(page, '?role=editor');
@@ -196,10 +179,9 @@ test('unknown discussion is shown as verification, never open questions', async 
 });
 test('pending metadata fences reactivation and dismissal, with one overlay', async ({ page }) => {
   await ready(page);
-  const dialog = await open(page, 'Creator First creator');
-  await dialog.getByRole('option', { name: 'Next creator', exact: true }).click();
+  const dialog = await open(page, 'Questions…');
   await command(page, 'setMode', 'pending');
-  const save = dialog.getByRole('button', { name: 'Set creator', exact: true });
+  const save = dialog.getByRole('button', { name: 'Mark handled', exact: true }).first();
   await save.click();
   await expect(save).toHaveAttribute('aria-busy', 'true');
   await save.press('Enter');
@@ -208,6 +190,7 @@ test('pending metadata fences reactivation and dismissal, with one overlay', asy
   expect((await command(page, 'proof')).commands).toHaveLength(1);
   await expect(page.locator('dialog[open]')).toHaveCount(1);
   await command(page, 'settle');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).not.toBeVisible();
 });
 
@@ -238,10 +221,10 @@ test('a metadata edit preserves a dirty Source draft and original attribution', 
   const draft = base + '\n<p>A retained unsaved draft</p>';
   await source.fill(draft);
   await page.getByRole('button', { name: 'Close Source', exact: true }).click();
-  const dialog = await open(page, 'Creator First creator');
-  await dialog.getByRole('option', { name: 'Next creator', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Set creator', exact: true }).click();
-  await expect(dialog).not.toBeVisible();
+  const dialog = await open(page, 'Questions…');
+  await dialog.getByRole('button', { name: 'Mark handled', exact: true }).first().click();
+  await expect(dialog.locator('.metadata-question-state').first()).toHaveText('Handled');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await (await pageAction(page, 'Source')).click();
   await expect(source).toHaveValue(draft);
   const proof = await command(page, 'proof');
@@ -250,7 +233,7 @@ test('a metadata edit preserves a dirty Source draft and original attribution', 
   expect(proof.commands).toHaveLength(1);
 });
 
-test('creator changes seed new question drafts without remounting dirty drafts or rewriting sent recipients', async ({
+test('owner changes seed new question drafts without remounting dirty drafts or rewriting sent recipients', async ({
   page,
 }) => {
   const run = (method: string, value?: unknown) =>
@@ -270,7 +253,7 @@ test('creator changes seed new question drafts without remounting dirty drafts o
   await expect(
     page.getByRole('button', { name: 'Send answer · to @Agent 1', exact: true }),
   ).toBeVisible();
-  await run('changePageCreator', 1);
+  await run('changePageOwner', 1);
   await expect(page.getByLabel('Keep it', { exact: true })).toBeChecked();
   await expect(
     page.getByRole('button', { name: 'Send answer · to @Agent 1', exact: true }),
@@ -286,7 +269,7 @@ test('creator changes seed new question drafts without remounting dirty drafts o
   await expect.poll(async () => (await run('proof')).sends.length).toBe(1);
   const sent = (await run('proof')).sends;
   expect(sent[0].agentId).toBe('00000000-0000-4000-8000-000000000006');
-  await run('changePageCreator', 2);
+  await run('changePageOwner', 2);
   await rows.nth(1).click();
   await expect(page.getByLabel('Your answer', { exact: true })).toHaveValue(
     'Keep this second draft',
@@ -347,15 +330,6 @@ test('short phone viewport keeps long registry content reachable and restores di
     .locator('.page-header-actions')
     .getByRole('button', { name: 'More', exact: true });
   await expect(more).toBeFocused();
-  const creator = await open(page, 'Creator First creator');
-  const search = creator.getByRole('combobox');
-  await search.fill('Next');
-  await expect(creator.getByRole('option')).toHaveText(['Next creator']);
-  const box = await search.boundingBox();
-  expect(box!.width).toBeGreaterThan(200);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(320);
-  await creator.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(more).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
@@ -363,14 +337,11 @@ test('navigation disposes a pending editor and its late result cannot reopen an 
   page,
 }) => {
   await ready(page);
-  const dialog = await open(page, 'Creator First creator');
-  await dialog.getByRole('option', { name: 'Next creator', exact: true }).click();
+  const dialog = await open(page, 'Questions…');
   await command(page, 'setMode', 'pending');
-  await dialog.getByRole('button', { name: 'Set creator', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: 'Set creator', exact: true })).toHaveAttribute(
-    'aria-busy',
-    'true',
-  );
+  const save = dialog.getByRole('button', { name: 'Mark handled', exact: true }).first();
+  await save.click();
+  await expect(save).toHaveAttribute('aria-busy', 'true');
   await page.evaluate(() => {
     location.hash = '/';
   });
@@ -379,37 +350,6 @@ test('navigation disposes a pending editor and its late result cannot reopen an 
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect((await command(page, 'proof')).commands).toHaveLength(1);
 });
-
-test('a long Creator remains fully named while its trailing value truncates', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 900 });
-  await ready(page);
-  const name = 'A creator name long enough to overflow the available trailing metadata';
-  await command(page, 'legacyCreator', name);
-  const item = await pageAction(page, `Creator ${name}`);
-  await expect(item).toHaveAccessibleName(`Creator ${name}`);
-  const meta = item.locator('.tmt-ui-menu-meta');
-  await expect(meta).toHaveCSS('text-overflow', 'ellipsis');
-  expect(await meta.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-});
-
-for (const originalAuthor of ['Legacy author', undefined]) {
-  test(`legacy creator display uses a label, never the recipient UUID (${originalAuthor ?? 'unknown'})`, async ({
-    page,
-  }) => {
-    await ready(page);
-    await command(page, 'legacyCreator', originalAuthor);
-    const name = originalAuthor ?? 'Unknown author';
-    const creator = await open(page, `Creator ${name}`);
-    await expect(creator.getByText(`Current creator: ${name}`, { exact: true })).toBeVisible();
-    await expect(creator.getByText(/^Selected:/)).toHaveCount(0);
-    await expect(creator).not.toContainText('00000000-0000-4000-8000-000000000006');
-    await creator.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await (await pageAction(page, 'About this page')).click();
-    const about = page.locator('.tmt-ui-drawer[data-panel=about]');
-    await expect(about.locator('.page-attribution dd').first()).toHaveText(name);
-    await expect(about).not.toContainText('00000000-0000-4000-8000-000000000006');
-  });
-}
 
 test('an explicit empty registry replaces legacy markup pending targets', async ({ page }) => {
   await ready(page);

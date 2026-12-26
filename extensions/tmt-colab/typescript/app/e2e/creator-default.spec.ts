@@ -32,11 +32,7 @@ async function mount(
   await run(page, 'setAgents', options.agents ?? [alpha]);
   await run(page, 'setCreator', options.creator ?? true);
   if (options.creator !== false)
-    await run(page, 'setCreatorMetadata', {
-      agentId: alpha.agent,
-      machineId: alpha.machine,
-      label: 'alpha',
-    });
+    await run(page, 'setPageOwner', { id: alpha.agent, name: 'alpha' });
   await run(page, 'setPreferenceScope', options.scope ?? 'creator-default-proof');
   await run(page, 'setInitialEdit', options.initialEdit);
   await run(page, 'mount', 'accepted');
@@ -531,7 +527,7 @@ test('metadata creator is a chip on the first visible frame while directory disc
   await run(page, 'setSurface', 'chat');
   await run(page, 'setDirectory', 'park');
   await run(page, 'setAgents', [alpha]);
-  await run(page, 'setCreatorMetadata', { agentId: alpha.agent, label: 'alpha' });
+  await run(page, 'setPageOwner', { id: alpha.agent, name: 'alpha' });
   await run(page, 'mount', 'accepted');
   await expect
     .poll(() => run(page, 'firstPaintProof'))
@@ -546,7 +542,7 @@ test('creator metadata seeds without an Ask binding and directory recovery canno
   const input = await mount(page, 'chat', { talk: false, directory: 'park' });
   await expect(input).toHaveText('@alpha ', { useInnerText: true });
   await input.pressSequentially('Kept');
-  await run(page, 'setCreatorMetadata', { agentId: alpha.agent, label: 'renamed' });
+  await run(page, 'setPageOwner', { id: alpha.agent, name: 'renamed' });
   await expect(input).toHaveText('@alpha Kept', { useInnerText: true });
   await expect(page.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);
   expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0 });
@@ -556,8 +552,35 @@ test('late creator metadata fills only an untouched draft', async ({ page }) => 
   for (const edited of [false, true]) {
     const input = await mount(page, 'chat', { creator: false });
     if (edited) await input.pressSequentially('Kept draft');
-    await run(page, 'setCreatorMetadata', { agentId: alpha.agent, label: 'alpha' });
+    await run(page, 'setPageOwner', { id: alpha.agent, name: 'alpha' });
     await expect(input).toHaveText(edited ? 'Kept draft' : '@alpha ', { useInnerText: true });
+  }
+});
+
+test('a new owner takes the default over while nobody typed, and never in a written draft (#9439)', async ({
+  page,
+}) => {
+  const beta = { ...alpha, agent: id(9), agentName: 'beta' };
+  for (const surface of ['chat', 'reply']) {
+    const input = await mount(page, surface, { agents: [alpha, beta] });
+    await expect(input).toHaveText('@alpha ', { useInnerText: true });
+    await run(page, 'setPageOwner', { id: beta.agent, name: 'beta' });
+    await expect(input).toHaveText('@beta ', { useInnerText: true });
+    // No owner: nobody is asked by itself, and the next owner is again.
+    await run(page, 'setPageOwner', undefined);
+    await expect(input).toHaveText('', { useInnerText: true });
+    await run(page, 'setPageOwner', { id: beta.agent, name: 'beta' });
+    await expect(input).toHaveText('@beta ', { useInnerText: true });
+    await input.pressSequentially('For beta');
+    await run(page, 'setPageOwner', { id: alpha.agent, name: 'alpha' });
+    await expect(input).toHaveText('@beta For beta', { useInnerText: true });
+    await input.press('Enter');
+    await expect.poll(async () => (await run(page, 'proof')).sends?.length).toBe(1);
+    expect((await run(page, 'proof')).sends[0].agentId).toBe(beta.agent);
+    await expect(input).toHaveText('@alpha ', { useInnerText: true });
+    await run(page, 'setPageOwner', undefined);
+    await expect(input).toHaveText('', { useInnerText: true });
+    expect(await hasCreatorRow(page)).toBe(false);
   }
 });
 
@@ -632,7 +655,7 @@ test('an identity-only creator binds once and keeps its original token across di
   await run(page, 'setSurface', 'chat');
   await run(page, 'setDirectory', 'park');
   await run(page, 'setAgents', [{ ...alpha, agentName: 'renamed' }]);
-  await run(page, 'setCreatorMetadata', { agentId: alpha.agent, label: 'alpha' });
+  await run(page, 'setPageOwner', { id: alpha.agent, name: 'alpha' });
   await run(page, 'mount', 'accepted');
   const input = page.getByRole('combobox', { name: 'Message', exact: true });
   await expect(input.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);

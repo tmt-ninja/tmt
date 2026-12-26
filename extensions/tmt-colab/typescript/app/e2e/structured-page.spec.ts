@@ -6727,6 +6727,160 @@ test('an answer from before stays answered, though no record of its Ask is there
   await expect(question.getByTestId('recipient-failure')).toHaveCount(0);
 });
 
+// QA-412: what is pressed is the control, and the block around it stays as it was.
+test('a press on a control of a question never selects the block (#9465)', async ({ page }) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { failAsks: 0 });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  const chosen = page.locator('#structured-page-fixture [data-chosen]');
+  const controls = question.locator('.tmt-block-question-content').locator('label, button:enabled');
+  await question.getByLabel('圖片', { exact: true }).check();
+  // The last one is Send, which ends the question.
+  const count = await controls.count();
+  expect(count).toBeGreaterThan(4);
+  for (let n = 0; n < count; n++) {
+    const control = controls.nth(n);
+    if (!(await control.isVisible())) continue;
+    const name = (await control.innerText()) || (await control.getAttribute('aria-label')) || '';
+    if (/^Send$/.test(name)) continue;
+    await test.step(name, async () => {
+      // The words, not the mark before them.
+      const box = (await control.boundingBox())!;
+      await control.click({ position: { x: box.width / 2, y: box.height / 2 } });
+      await expect(chosen, name).toHaveCount(0);
+      if (/fold|collapse/i.test((await control.getAttribute('class')) ?? '')) await control.click();
+      await page.keyboard.press('Escape');
+    });
+  }
+  await question.getByText('圖片', { exact: true }).click();
+  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await expect(chosen).toHaveCount(0);
+  // The block itself is still selected where it has no control.
+  await question.locator('.tmt-block-question-mark').click();
+  await expect(chosen).toHaveCount(1);
+});
+
+// No list of names: whatever a block draws that takes the focus, also one that comes later.
+for (const content of ['spec', 'layout', 'charts', 'diagrams'])
+  test(`a press on any control of the ${content} page never selects its block (#9465)`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page, content);
+    await expect(host.locator('[data-block-id]').first()).toBeVisible();
+    const selecting = await host.evaluate(async (root) => {
+      const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      const controls = [
+        ...root.querySelectorAll<HTMLElement>(
+          '[data-block-id] :is(label, button, input, select, textarea, summary, a[href], [contenteditable="true"], [role="button"], [role="tab"], [role="row"][tabindex])',
+        ),
+      ];
+      const faults: string[] = [];
+      let pressed = 0;
+      for (const control of controls) {
+        if (!control.isConnected || control.matches(':disabled')) continue;
+        pressed++;
+        // Its own work is not wanted here, only what the block makes of the press.
+        const stay = (event: Event) => event.preventDefault();
+        addEventListener('click', stay, { capture: true, once: true });
+        control.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await frame();
+        if (root.querySelector('[data-chosen]')) {
+          faults.push(control.outerHTML.slice(0, 120));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          break;
+        }
+      }
+      return { faults, pressed };
+    });
+    expect(selecting.faults).toEqual([]);
+    if (content !== 'charts') expect(selecting.pressed).toBeGreaterThan(2);
+  });
+
+// QA-412: a field in a block has the caret for as long as the person types in it.
+for (const field of ['Message', 'Other…'] as const)
+  test(`${field} in a question takes every key, also in a selected block (#9465)`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page, 'spec');
+    const question = host.locator(`[data-block-id="${QUESTION}"]`);
+    if (field === 'Message') await question.getByRole('button', { name: 'Discuss Mockup' }).click();
+    else await question.getByText('Other…', { exact: true }).click();
+    const input =
+      field === 'Message'
+        ? question.locator('.question-discuss-panel').getByRole('combobox', { name: 'Message' })
+        : question.locator('textarea');
+    const client = await page.context().newCDPSession(page);
+    const letters = 'the quick brown fox jumps over it '.repeat(3);
+    const type = async () => {
+      await page.keyboard.type(letters);
+      for (const text of ['ㄋ', 'ㄋㄧ', 'ㄋㄧˇ'])
+        await client.send('Input.imeSetComposition', {
+          text,
+          selectionStart: text.length,
+          selectionEnd: text.length,
+        });
+      await client.send('Input.insertText', { text: '你' });
+      await expect(input).toBeFocused();
+    };
+    const words = () =>
+      input.evaluate((node) =>
+        node instanceof HTMLTextAreaElement ? node.value : (node.textContent ?? ''),
+      );
+    await input.click();
+    await type();
+    await expect(host.locator('[data-chosen]')).toHaveCount(0);
+    expect(await words()).toContain(`${letters}你`);
+    // Selected on purpose first, then a press into the field.
+    await question.locator('.tmt-block-question-mark').click();
+    await expect(question).toHaveAttribute('data-chosen');
+    await input.click();
+    await page.keyboard.press(textEnd);
+    await type();
+    expect((await words()).split(`${letters}你`)).toHaveLength(3);
+  });
+
+test('the message box keeps the caret while the answer above it is on its way (#9465)', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { failAsks: 0, holdAnswers: true, holdAsks: true });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  await question.getByRole('button', { name: 'Discuss', exact: true }).click();
+  const input = question.getByRole('combobox', { name: 'Message' });
+  await input.click();
+  const box = await input.elementHandle();
+  await question.getByText('圖片', { exact: true }).click();
+  await question
+    .locator('.tmt-block-question-actions')
+    .getByRole('button', { name: 'Send' })
+    .click();
+  const typed = async (words: string) => {
+    await page.keyboard.type(words, { delay: 10 });
+    await expect(input).toContainText(words);
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((node, first) => node === first, box)).toBe(true);
+  };
+  // Not stored yet, then stored and its agent not asked yet, then told.
+  await input.click();
+  await typed('first words ');
+  const send = question.locator('.question-discuss-panel').getByRole('button', { name: 'Send' });
+  await expect(send).toBeDisabled();
+  await page.evaluate(() => window.releaseAnswers());
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await typed('and then more ');
+  await page.evaluate(() => window.releaseAsks());
+  await expect(send).toBeEnabled();
+  await typed('and the end');
+  await expect(input).toContainText('first words and then more and the end');
+});
+
 test('an answer is not called answered, and leaving asks first, until its agent was asked (#9353)', async ({
   page,
 }) => {

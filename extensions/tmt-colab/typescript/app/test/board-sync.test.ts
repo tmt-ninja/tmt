@@ -5,6 +5,11 @@ import { type BoardOp, type Item, type Items } from '../src/board/record.js';
 import { Refused, takeOps } from './board-rules.js';
 import { BoardChannel, type BoardWatcher } from '../src/board/sync.js';
 
+// The tests run without a window. What asks before leaving is counted here.
+const asking = new Set<unknown>();
+vi.stubGlobal('addEventListener', (_: string, ask: unknown) => asking.add(ask));
+vi.stubGlobal('removeEventListener', (_: string, ask: unknown) => asking.delete(ask));
+
 /** A serve with one board: it takes changes in their order, and holds what it sends until asked. */
 class Serve {
   items: Items = new Map();
@@ -147,6 +152,21 @@ describe('a board in two tabs', () => {
     expect(waiting).toHaveBeenLastCalledWith(false);
     ann.channel.close();
     bob.channel.close();
+  });
+
+  it('asks before the page is left while a drawing waits, and only then', () => {
+    const serve = new Serve();
+    const ann = tab('c7');
+    const line = serve.connect('c7');
+    put(ann.channel, item('a'));
+    expect(asking.size).toBe(0);
+    boardLine('c7', line, true);
+    put(ann.channel, item('b'));
+    put(ann.channel, item('c'));
+    expect(asking.size).toBe(1);
+    serve.connect('c7');
+    expect(asking.size).toBe(0);
+    ann.channel.close();
   });
 
   it('comes as a new tab when the serve has forgotten it', () => {

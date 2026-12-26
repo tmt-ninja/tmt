@@ -25,8 +25,7 @@ import type {
   ReadingRenderBlock,
   mountRenderer,
 } from './renderer.js';
-import { text } from './strings.js';
-import { questionCreator, verifiedQuestionStates } from './question-registry.js';
+import { verifiedQuestionStates } from './question-registry.js';
 import type { CommentContext } from './thread-store.js';
 import { useQuestionDismissal } from './use-question-dismissal.js';
 
@@ -308,7 +307,7 @@ export function useQuestionLayer({
                 group={group}
                 registry={view.questions}
                 states={verifiedQuestionStates(view)}
-                creator={questionCreator(view, text.unknownAuthor)}
+                owner={view.owner}
                 members={members}
                 selected={current}
                 onSelect={(id) => setActive((previous) => ({ ...previous, [group.id]: id }))}

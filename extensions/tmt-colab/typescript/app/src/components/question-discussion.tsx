@@ -2,7 +2,7 @@ import { MessageCircle, X } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { AnnotationInput } from '../annotation-input.js';
 import type { AskBinding, PageAsk } from '../ask-panel.js';
-import type { CreatorTarget } from '../creator-default.js';
+import type { RegisteredAgent } from '../question-registry.js';
 import type { ComposerConnectionPresentation } from '../router.js';
 import type { ThreadBinding } from '../thread-store.js';
 import type { ThreadAnchor, ThreadView } from '../thread-records.js';
@@ -10,24 +10,26 @@ import type { ThreadAnchor, ThreadView } from '../thread-records.js';
 interface Discussion {
   anchor?: ThreadAnchor;
   thread?: ThreadView;
-  recipient?: CreatorTarget & { label?: string };
+  recipient?: RegisteredAgent;
   discussion?: ThreadBinding;
   ask?: AskBinding;
   asks: readonly PageAsk[];
   title: string;
   blocked: boolean;
+  /** `blocked` passes by itself: the answer is on its way, or the connection comes back. */
+  passing: boolean;
   connectionPresentation?: ComposerConnectionPresentation;
 }
 
 /** A question's admitted recipient is the initial mention for discussion and follow-up. */
 export function questionMention(recipient: Discussion['recipient']) {
-  if (!recipient?.label) return undefined;
+  if (!recipient) return undefined;
   return {
-    value: '@' + recipient.label + ' ',
+    value: '@' + recipient.name + ' ',
     mentions: [
       {
-        key: { agent: recipient.agentId, machine: recipient.machineId },
-        range: { start: 0, end: recipient.label.length + 1 },
+        key: { agent: recipient.id, machine: undefined },
+        range: { start: 0, end: recipient.name.length + 1 },
       },
     ],
     edited: false,
@@ -45,6 +47,7 @@ export function useQuestionDiscussion({
   asks,
   title,
   blocked,
+  passing,
   connectionPresentation,
 }: Discussion) {
   const id = useId();
@@ -134,11 +137,12 @@ export function useQuestionDiscussion({
               asks={asks}
               title={title}
               questionTopic={topic ? 'About “' + topic + '”' : 'Question discussion'}
-              creationRecipient={recipient}
+              owner={recipient}
               initialEdit={questionMention(recipient)}
               onBusy={setSending}
               onUnsent={setUnsent}
               blocked={blocked}
+              keepsTyping={passing}
               connectionPresentation={connectionPresentation}
               cancel={close}
               committed={() => {}}

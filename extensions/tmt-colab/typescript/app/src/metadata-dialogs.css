@@ -7,10 +7,6 @@
 .metadata-editor p {
   margin: 0;
 }
-.metadata-creator-search {
-  width: 100%;
-}
-
 .metadata-request-title {
   display: flex;
   align-items: center;

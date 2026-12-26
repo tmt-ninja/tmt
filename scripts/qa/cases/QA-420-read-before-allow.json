@@ -1,0 +1,82 @@
+{
+  "id": "QA-420",
+  "title": "Nobody allows a command that the board has not shown",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9469
+  ],
+  "start": [
+    "The board is open at 80 columns and 30 rows with one agent selected. A stand-in draws the menus of Claude Code and Codex in the agent's terminal; no provider account is used."
+  ],
+  "steps": [
+    "The agent asks to run a command. Go to the form and press Enter until the agent has its answer.",
+    "The same with the digit 1 before each Enter, and with clicks on the form's button.",
+    "The agent asks to run a command that is longer than what TMT reads from the screen. Try Enter, the digit and the mouse."
+  ],
+  "expect": [
+    "The whole command was on the board before the agent gets its answer, each time.",
+    "A request that TMT has only in part offers no choice. The form says so and names the terminal; the agent gets no answer."
+  ],
+  "symptom": [
+    "The form shows \"… 7 more lines\" in place of the command, and one Enter allows it."
+  ],
+  "control": "The agent gets the first option in the end. The long menu is still open after the tries.",
+  "proof": {
+    "fails_on": [
+      "2e04735d67 (main) for all"
+    ],
+    "passes_on": [
+      "the change of #9469 for all"
+    ],
+    "by": "tui-claude-26, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "read_before_allow.py",
+  "variants": [
+    {
+      "name": "claude",
+      "runs": 3,
+      "what": "a menu of Claude Code, built-in host"
+    },
+    {
+      "name": "claude-tmux",
+      "runs": 3,
+      "what": "the same in tmux"
+    },
+    {
+      "name": "codex",
+      "runs": 3,
+      "what": "a menu of Codex whose command has an empty line, built-in host"
+    },
+    {
+      "name": "codex-tmux",
+      "runs": 3,
+      "what": "the same in tmux"
+    },
+    {
+      "name": "cut",
+      "runs": 3,
+      "what": "a request longer than what TMT reads, built-in host"
+    },
+    {
+      "name": "cut-tmux",
+      "runs": 3,
+      "what": "the same in tmux"
+    }
+  ],
+  "automated_by": "TestAPermissionIsReadBeforeItIsAnswered, TestACutRequestOffersNoChoice and TestAKeyNeverAnswersARequestThatWasNotDrawn in go/internal/ops cover the board alone; the last one covers a request that changes between the frame and the key, which has no variant here"
+}

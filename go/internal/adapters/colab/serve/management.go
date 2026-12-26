@@ -270,7 +270,6 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		Owner    object  `json:"owner,omitempty"`
 		Template *string `json:"template,omitempty"`
 		Project  *string `json:"project,omitempty"`
-		Creator  object  `json:"creator,omitempty"`
 	}
 	title := ""
 	if strict(payload, &req) == nil {
@@ -331,7 +330,7 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		if s.app == nil {
 			return nil, ErrUnavailable
 		}
-		template.Creator = req.Creator
+		template.Owner = req.Owner
 		if err := template.CopyTemplate(ctx, s.app.embedded, row, read); err != nil {
 			return nil, err
 		}
@@ -348,13 +347,6 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 	}
 	if req.Owner != nil {
 		meta["owner"] = req.Owner
-	}
-	if req.Creator != nil {
-		if _, supplied := req.Creator["attribution"]; supplied || meta["pageType"] != nil {
-			return nil, colabstore.ErrInvalid
-		}
-		attribute(req.Creator, s.local.ID)
-		meta["creator"] = req.Creator
 	}
 	project := ""
 	if req.Project != nil {

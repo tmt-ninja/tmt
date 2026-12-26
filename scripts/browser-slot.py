@@ -11,11 +11,11 @@ Start both through browser-slot.sh.
 Heavy jobs (Go or vitest suites, builds, installs, tree copies) share places 1 and 2,
 first come, first served, waiting up to 3 hours by default. Places 3 and up are
 given only while load1 is below the number of cores, memory pressure is normal and
-more than 100 GiB are free on /, at most one per 60 s, because a new job takes that
+more than 60 GiB are free on /, at most one per 60 s, because a new job takes that
 long to show in the load.
 
-A quick job has one more place and its own line. After 60 s its process group is
-stopped and the exit code is 76: run it with --heavy instead.
+A quick job, such as one build, has one more place and its own line. After 180 s
+its process group is stopped and the exit code is 76: run it with --heavy instead.
 
 --rank puts a call before the ones that wait without it: 1 before 2, and 2 before the
 rest, in the order they came within a rank. It stops no running job and skips no gate.
@@ -42,8 +42,9 @@ while the host is busy, looks for other browsers right before the command, and
 keeps the slot closed while anything its run started is still alive. For such a
 browser or leftover it waits up to 5 minutes in its place before it is refused, so
 a short browser run outside the line does not empty the line.
-While it waits at that gate no heavy or quick place is given out: the running jobs
-end, the host calms down, the browser runs, and the line goes on in its order.
+While it waits at that gate no heavy place is given out, only the quick one: the
+running jobs end, the host calms down, the browser runs, and the line goes on in its
+order.
 After 10 minutes without passing, the lines get a turn of up to 10 minutes, which
 ends early when nothing waits, and the browser run steps back in its own line: behind
 the last waiter of its rank, or behind the next one if it is alone there. With nobody
@@ -107,8 +108,8 @@ EXTRA_PLACES = tuple(str(number) for number in range(3, HIGHEST_PLACE + 1))
 QUICK = "quick"
 PLACES = (*BASE_PLACES, *EXTRA_PLACES, QUICK)
 EXTRA_SETTLE_SECONDS = 60
-EXTRA_FREE_GIB = 100
-QUICK_SECONDS = 60
+EXTRA_FREE_GIB = 60
+QUICK_SECONDS = 180
 QUICK_STOP_GRACE_SECONDS = 5
 TOO_LONG = 76
 HEAVY_WAIT_MINUTES = 180  # Giving up loses the place in line, and the caller starts again behind the others.
@@ -718,7 +719,7 @@ def no_extra_place():
     if free is None:
         return "the free space on / cannot be read"
     if free <= EXTRA_FREE_GIB:
-        # Four jobs fill the Go cache faster than it is trimmed, and evals stop below this.
+        # Four jobs fill the Go cache faster than it is trimmed.
         return f"{free:.0f} GiB free on /, more than {EXTRA_FREE_GIB} needed"
     return None
 
@@ -777,7 +778,8 @@ def acquire(root, command, deadline, quick, rank):
             if quick and two_places(root):
                 say("the quick place was switched off while waiting; run it again")
                 return None
-            held_back = browser_waits(root)
+            # One quick job is small and short: it does not keep the host busy.
+            held_back = not quick and browser_waits(root)
             got = None if held_back else (take_quick if quick else take_heavy)(root)
             if got:
                 return got
@@ -812,7 +814,7 @@ def stop_overdue(child):
     child.wait()
 
 
-def log_job(root, place, waited, ran, code, load, rank):
+def log_job(root, command, place, waited, ran, code, load, rank):
     entry = {
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "place": place,
@@ -821,6 +823,8 @@ def log_job(root, place, waited, ran, code, load, rank):
         "exit": code,
         "load1": None if load is None else round(load, 1),
         **({"rank": rank} if rank else {}),
+        "worktree": os.getcwd(),
+        "command": " ".join(command)[:160],
     }
     try:
         with open(root / "jobs.log", "a") as log:
@@ -846,7 +850,7 @@ def run_job(command, wait_minutes, quick, rank):
         got = acquire(root, command, asked + wait_minutes * 60, quick, rank)
         if not got:
             say(f"no {'quick' if quick else 'heavy'} place in time, command NOT run")
-            log_job(root, None, time.time() - asked, 0, NO_PLACE, host_reading()[0], rank)
+            log_job(root, command, None, time.time() - asked, 0, NO_PLACE, host_reading()[0], rank)
             return NO_PLACE
         place, handle = got
         say(f"got {'the quick place' if quick else f'heavy place {place}'}")
@@ -889,7 +893,7 @@ def run_job(command, wait_minutes, quick, rank):
     elif code < 0:
         code = 128 - code
     if place:
-        log_job(root, place, started - asked, time.time() - started, code, load, rank)
+        log_job(root, command, place, started - asked, time.time() - started, code, load, rank)
     return code
 
 

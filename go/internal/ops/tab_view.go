@@ -34,6 +34,8 @@ type acquired struct {
 	rooms    map[string]any
 	rows     map[string][]*projectedRow
 	failures []any
+	// inboxWhole: the inbox was read, and its window held all of it.
+	inboxWhole bool
 }
 
 func tabRows(key string) Rows {
@@ -306,6 +308,7 @@ func rosterDocumentsWith(core *Core, config *Config, squads []Squad, me *Me, lis
 		if inbox, err = Inbox(core, me.ID); err != nil {
 			failure("inbox", nil, err)
 		}
+		got.inboxWhole = err == nil && inbox.Complete
 	}
 	idleWaiting := waitingFromInbox(me != nil, inbox)
 	var sleeping map[string]bool
