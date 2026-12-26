@@ -22,9 +22,12 @@ export function topicMembers(items: readonly TopicItem[]): Map<string, string> {
   return members;
 }
 
-/** Whether a heading block is a topic: an H2 marked `topic`. */
+/** Whether a block is a topic: a topic block (#9479), or an H2 marked `topic` until it is converted. */
 export function isTopic(block: { type: string; props: Record<string, unknown> }): boolean {
-  return block.type === 'heading' && block.props.level !== 3 && block.props.topic === true;
+  return (
+    block.type === 'topic' ||
+    (block.type === 'heading' && block.props.level !== 3 && block.props.topic === true)
+  );
 }
 
 export const topicDigits = (id: string) => id.replaceAll('-', '').toUpperCase();
@@ -38,7 +41,7 @@ export function topicCodes(
   const codes = new Map<string, string>();
   const pending: string[] = [];
   for (const block of blocks) {
-    if (block.type !== 'heading') continue;
+    if (block.type !== 'heading' && block.type !== 'topic') continue;
     if (validTopicCode(block.props.code)) codes.set(block.id, block.props.code);
     else if (!block.deleted && isTopic(block)) pending.push(block.id);
   }

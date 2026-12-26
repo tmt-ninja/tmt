@@ -286,6 +286,13 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
       const topic = level === 2 && props.topic === true ? ' data-topic' : '';
       return `<h${level}${topic}>${rich(block.text)}</h${level}>\n`;
     }
+    case 'topic': {
+      const title = rich(block.text);
+      // Its blocks are on a page of their own (#9479).
+      if (props.archived !== undefined)
+        return `<p data-topic-archived>${title} <code>${escape(str(props.code) ?? '')}</code> (archived)</p>\n`;
+      return `<section data-topic>\n<h2 data-topic>${title}</h2>\n${children(all, id, surface)}</section>\n`;
+    }
     case 'table':
       return table(all, id, block);
     case 'card': {
@@ -441,10 +448,15 @@ function h2(block: Json): boolean | undefined {
 function children(all: Json, parent: string, surface: Surface): string {
   const items = liveChildren(all, parent);
   let out = '';
-  // On the page's own level, a topic and everything up to the next H2 is one section (#7243).
+  // On the page's own level, a heading marked as a topic and everything up to the next
+  // H2 or topic block is one section (#7243).
   let topic = false;
   let at = 0;
   while (at < items.length) {
+    if (topic && items[at]![1].type === 'topic') {
+      out += '</section>\n';
+      topic = false;
+    }
     const marked = parent === 'root' ? h2(items[at]![1]) : undefined;
     if (marked !== undefined) {
       if (topic) out += '</section>\n';

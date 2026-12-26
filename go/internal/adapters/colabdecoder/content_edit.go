@@ -49,8 +49,9 @@ const itemBytes = 64
 // valid: a browser takes each update by itself and stops at a page with half a
 // block, or with a block in one that is not there (#9118).
 func patchBlocks(m *crdt.YMap, before, after object) ([]mutation, error) {
+	const deepest = 4 // a row of a table of a card of a topic
 	depth := func(all object, id string) (n int) {
-		for n < 3 && all[id] != nil {
+		for n < deepest && all[id] != nil {
 			id, _ = asObject(all[id])["parent"].(string)
 			n++
 		}
@@ -60,7 +61,7 @@ func patchBlocks(m *crdt.YMap, before, after object) ([]mutation, error) {
 	// they left.
 	rank := func(id string) int {
 		was, is := asObject(before[id]), asObject(after[id])
-		if was != nil && was["type"] != is["type"] && (was["type"] == "card" || was["type"] == "table") {
+		if was != nil && was["type"] != is["type"] && (was["type"] == "topic" || was["type"] == "card" || was["type"] == "table") {
 			return 10 - depth(before, id)
 		}
 		return depth(after, id)

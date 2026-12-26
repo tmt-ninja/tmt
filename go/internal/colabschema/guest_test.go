@@ -71,9 +71,11 @@ func TestAGuestGivesNoWorkToAnyone(t *testing.T) {
 		return map[string]any{"type": kind, "parent": "root", "pos": "m", "props": props, "text": map[string]any{"s": text}}
 	}
 	topic := map[string]any{"topic": true, "code": "T-1234"}
+	owned := map[string]any{"code": "T-5678", "owner": map[string]any{"id": "a", "name": "Helper"}}
 	assigned := map[string]any{"assignee": "helper"}
 	before := PageState{Meta: map[string]any{}, Blocks: map[string]any{
-		"heading": block("heading", "Plan", map[string]any{}), "topic": block("heading", "Plan", topic), "old topic": block("heading", "Plan", map[string]any{"topic": true}),
+		"topic block": block("topic", "Plan", owned),
+		"heading":     block("heading", "Plan", map[string]any{}), "topic": block("heading", "Plan", topic), "old topic": block("heading", "Plan", map[string]any{"topic": true}),
 		"todo": block("todo", "Ship", map[string]any{}), "assigned": block("todo", "Ship", assigned),
 	}}
 	may := func(id string, block map[string]any) error {
@@ -98,6 +100,11 @@ func TestAGuestGivesNoWorkToAnyone(t *testing.T) {
 		"turns a topic into text":       {"topic", block("paragraph", "Plan", map[string]any{})},
 		"deletes a topic":               {"topic", nil},
 		"adds a topic":                  {"new", block("heading", "New", topic)},
+		"adds a topic block":            {"new", block("topic", "New", map[string]any{})},
+		"makes a heading a topic block": {"topic", block("topic", "Plan", map[string]any{"code": "T-1234"})},
+		"deletes a topic block":         {"topic block", nil},
+		"takes a topic from its owner":  {"topic block", block("topic", "Plan", map[string]any{"code": "T-5678"})},
+		"archives a topic":              {"topic block", block("topic", "Plan", map[string]any{"code": "T-5678", "owner": owned["owner"], "archived": map[string]any{"at": 1, "by": "Guest"}})},
 		"assigns a to-do":               {"todo", block("todo", "Ship", assigned)},
 		"gives a to-do to another":      {"assigned", block("todo", "Ship", map[string]any{"assignee": "other"})},
 		"takes a to-do from someone":    {"assigned", block("todo", "Ship", map[string]any{})},
@@ -115,6 +122,7 @@ func TestAGuestGivesNoWorkToAnyone(t *testing.T) {
 		block map[string]any
 	}{
 		"edits a topic's text":        {"topic", block("heading", "Better plan", topic)},
+		"edits a topic block's title": {"topic block", block("topic", "Better plan", owned)},
 		"edits a topic from before":   {"old topic", block("heading", "Better plan", topic)},
 		"ticks an assigned to-do":     {"assigned", block("todo", "Shipped", map[string]any{"assignee": "helper", "checked": true})},
 		"says that it is not a topic": {"heading", block("heading", "Plan", map[string]any{"topic": false})},

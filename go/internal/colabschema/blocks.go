@@ -143,6 +143,36 @@ func canRetype(from, to string) bool {
 	return from != to && Retypeable(from) && Retypeable(to)
 }
 
+// blockTopic holds its own blocks and stands on the page itself. Its text is
+// its title. An archived one is the line that is left: its blocks are on a page
+// with the topic's ID. A page may have one, but no operation makes or sets one
+// yet, so it is not in the catalog: a program that cannot read it refuses the
+// page (#9479).
+const blockTopic = "topic"
+
+func topicSpec() BlockSpec {
+	return BlockSpec{Name: blockTopic, HasText: true, RichText: true, Props: []BlockProperty{
+		customField("code", "T- plus 4 to 32 uppercase hexadecimal digits", validTopicCode),
+		customField("owner", "{id, name}", validProjectionAgent),
+		customField("archived", "{at, by}", validTopicArchived),
+	}}
+}
+
+func validTopicArchived(value any) bool {
+	archived, ok := closedObject(value, []string{"at", "by"}, nil)
+	if !ok {
+		return false
+	}
+	_, whole := jsonUint(archived["at"])
+	return whole && validProjectionMillis(archived["at"]) && validPublisherLabel(archived["by"])
+}
+
+// holds reports whether a block of type parent may hold one of type child: a
+// card holds no container, and a topic holds everything but a topic.
+func holds(parent, child string) bool {
+	return child != blockTopic && (parent == blockTopic || parent == "card" && child != "card")
+}
+
 // BlockCatalog returns fresh definitions so a caller cannot mutate the
 // admission index. Table rows are created only by table operations.
 func BlockCatalog() []BlockSpec {
@@ -292,7 +322,7 @@ func BlockCatalog() []BlockSpec {
 // Admission uses indexed checks without rebuilding the display catalog.
 var blockTypes = func() map[string]blockType {
 	types := map[string]blockType{}
-	for _, spec := range BlockCatalog() {
+	for _, spec := range append(BlockCatalog(), topicSpec()) {
 		checks := make(map[string]propCheck, len(spec.Props))
 		for _, p := range spec.Props {
 			checks[p.Name] = p.check
@@ -391,7 +421,7 @@ func validBlock(key string, value any, all map[string]any) bool {
 	if !known || has(block, "cells") {
 		return false
 	}
-	if parent != blockRoot && (parentType != "card" || kind == "card") {
+	if parent != blockRoot && !holds(parentType, kind) {
 		return false
 	}
 	if !validProps(kind, block["props"]) {
@@ -888,5 +918,5 @@ func RichBlock(kind string) bool { return blockTypes[kind].rich }
 // Rows are created only by table operations.
 func InsertableBlock(kind string) bool {
 	_, ok := blockTypes[kind]
-	return ok
+	return ok && kind != blockTopic
 }

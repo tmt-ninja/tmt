@@ -1,6 +1,7 @@
 package colabschema
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 )
@@ -17,12 +18,12 @@ import (
 var guestEdits = map[string]bool{
 	"paragraph": true, "quote": true, "divider": true, "heading": true, "list": true, "todo": true,
 	"table": true, "row": true, "card": true, "callout": true, "code": true, "image": true,
-	"page-view": true, "chart": true, "diagram": true,
+	"page-view": true, "chart": true, "diagram": true, blockTopic: true,
 }
 
 // GuestMakes reports a type of block that a guest may add. A row comes with a
-// table's own operation.
-func GuestMakes(kind string) bool { return guestEdits[kind] && kind != blockRow }
+// table's own operation, and a topic is the owner's to make.
+func GuestMakes(kind string) bool { return guestEdits[kind] && kind != blockRow && kind != blockTopic }
 
 func guestOnlyMoves(block fieldsMap) bool {
 	return block != nil && !guestEdits[stringOf(block["type"])]
@@ -102,11 +103,16 @@ func guestBlock(id string, old, now fieldsMap, files map[string]bool, addsFiles 
 type given struct {
 	topic          bool
 	code, assignee string
+	fields         string // a topic block's owner and archive
 }
 
 func guestGiven(block fieldsMap) given {
 	props := obj(block["props"])
-	return given{props["topic"] == true, stringOf(props["code"]), stringOf(props["assignee"])}
+	g := given{topic: props["topic"] == true, code: stringOf(props["code"]), assignee: stringOf(props["assignee"])}
+	if block["type"] == blockTopic {
+		g.topic, g.fields = true, fmt.Sprint(props["owner"], props["archived"])
+	}
+	return g
 }
 
 // guestKeeps are the blocks that a guest does not delete.

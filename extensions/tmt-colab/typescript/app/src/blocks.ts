@@ -655,6 +655,15 @@ export function holds(parent: string | undefined, child: string): boolean {
   if (child === 'topic' || child === ROW) return false;
   return parent === 'topic' || (parent === 'card' && child !== 'card');
 }
+/** Whether a block is on the page: neither it nor a block it is in is deleted. */
+export function onPage(blocks: Readonly<Record<string, BlockEntry>>, id: string): boolean {
+  const seen = new Set<string>();
+  for (let at = id; at !== ROOT && !seen.has(at) && blocks[at]; at = blocks[at]!.parent) {
+    if (blocks[at]!.deleted !== undefined) return false;
+    seen.add(at);
+  }
+  return true;
+}
 /** What a type's props may hold in all, as canonical JSON bytes. */
 function propsBytes(type: string): number {
   return type === 'mockup'

@@ -171,6 +171,16 @@
           "parent": "root",
           "pos": "m",
           "props": {}
+        },
+        "10000000-0000-4000-8000-000000000018": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "n",
+          "props": {},
+          "text": {
+            "s": "Topic",
+            "marks": []
+          }
         }
       }
     },
@@ -213,6 +223,115 @@
           },
           "text": {
             "s": "Not a topic",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a topic holds every block but a topic, a card too",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "code": "T-1000",
+            "owner": {
+              "id": "10000000-0000-4000-8000-000000000700",
+              "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+            }
+          },
+          "text": {
+            "s": "Launch",
+            "marks": [
+              {
+                "from": 0,
+                "to": 6,
+                "mark": "bold"
+              }
+            ]
+          }
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "paragraph",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "hello",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000003": {
+          "type": "heading",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "W",
+          "props": {},
+          "text": {
+            "s": "An H2 in it",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000004": {
+          "type": "card",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "X",
+          "props": {}
+        },
+        "10000000-0000-4000-8000-000000000005": {
+          "type": "table",
+          "parent": "10000000-0000-4000-8000-000000000004",
+          "pos": "V",
+          "props": {
+            "columns": [
+              {
+                "id": "a",
+                "name": "A"
+              }
+            ]
+          }
+        },
+        "10000000-0000-4000-8000-000000000006": {
+          "type": "row",
+          "parent": "10000000-0000-4000-8000-000000000005",
+          "pos": "V",
+          "props": {},
+          "cells": {
+            "a": {
+              "s": "deep",
+              "marks": []
+            }
+          }
+        },
+        "10000000-0000-4000-8000-000000000007": {
+          "type": "question",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "Y",
+          "props": {},
+          "text": {
+            "s": "Which?",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "an archived topic, the line that is left on the page",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "code": "T-1000",
+            "archived": {
+              "at": 9007199254740991,
+              "by": "Ben"
+            }
+          },
+          "text": {
+            "s": "Launch",
             "marks": []
           }
         }
@@ -1450,6 +1569,227 @@
           "parent": "10000000-0000-4000-8000-000000000001",
           "pos": "W",
           "props": {}
+        }
+      }
+    },
+    {
+      "name": "a topic inside a topic",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "a",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "topic",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "b",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a topic inside a card",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "card",
+          "parent": "root",
+          "pos": "V",
+          "props": {}
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "topic",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "b",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a row inside a topic",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "a",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "row",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "V",
+          "props": {},
+          "cells": {}
+        }
+      }
+    },
+    {
+      "name": "a topic without a title text",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {}
+        }
+      }
+    },
+    {
+      "name": "a topic code that is not from its id",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "code": "T-ABCD"
+          },
+          "text": {
+            "s": "a",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a topic code that a heading has",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "code": "T-1000"
+          },
+          "text": {
+            "s": "a",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "heading",
+          "parent": "root",
+          "pos": "W",
+          "props": {
+            "topic": true,
+            "code": "T-1000"
+          },
+          "text": {
+            "s": "b",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a topic owner without a name",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "owner": {
+              "id": "10000000-0000-4000-8000-000000000700"
+            }
+          },
+          "text": {
+            "s": "a",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a topic owner that is not an id",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "owner": {
+              "id": "ben",
+              "name": "Ben"
+            }
+          },
+          "text": {
+            "s": "a",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "an archive without a time",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "archived": {
+              "by": "Ben"
+            }
+          },
+          "text": {
+            "s": "a",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "an archive at a time that is a float",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "archived": {
+              "at": 1.5,
+              "by": "Ben"
+            }
+          },
+          "text": {
+            "s": "a",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "an archive that is a boolean",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "archived": true
+          },
+          "text": {
+            "s": "a",
+            "marks": []
+          }
         }
       }
     },
