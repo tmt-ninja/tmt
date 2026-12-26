@@ -81,9 +81,12 @@ const (
 
 // Event is one thing that happened. Cursor rises by one with each.
 type Event struct {
-	Cursor uint64    `json:"cursor"`
-	AtMs   uint64    `json:"atMs"`
-	Kind   EventKind `json:"kind"`
+	// The provider identifies the turn and phase of an item. Kept private
+	// so a reader cannot supply evidence for a stored reply.
+	turn, phase string
+	Cursor      uint64    `json:"cursor"`
+	AtMs        uint64    `json:"atMs"`
+	Kind        EventKind `json:"kind"`
 	// ID ties the events of one text, work, question or turn together.
 	ID   string `json:"id,omitempty"`
 	Text string `json:"text,omitempty"`

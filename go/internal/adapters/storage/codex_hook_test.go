@@ -719,6 +719,18 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 				t.Fatalf("faulted correlated prompt changed activity: %+v", rolledBack)
 			}
 			editResumeFixture(t, store, "DROP TRIGGER fail_codex_input")
+			if mode == core.ResumeRuntimeEmbedded {
+				start := turn
+				start.Prompt = nil
+				observeCodexFixture(t, store, start, true)
+				input := turn
+				input.RunnerInput = true
+				stale := input
+				stale.Turn = "old"
+				observeCodexFixture(t, store, stale, false)
+				observeCodexFixture(t, store, input, true)
+				observeCodexFixture(t, store, input, false)
+			}
 			observeCodexFixture(t, store, turn, true)
 			var attached int
 			if err := store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM capture_entries e
@@ -759,7 +771,12 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 
 			prepare := func(at uint64, continued, interrupted bool) *core.HookCaptureEvent {
 				t.Helper()
+				var final *core.HookFinalText
+				if mode == core.ResumeRuntimeEmbedded && !continued && !interrupted {
+					final = &core.HookFinalText{Text: "stored final", OriginalBytes: 12}
+				}
 				capture, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
+					Final:    final,
 					Expected: turn.Expected, Owner: turn.Owner, Runtime: turn.Runtime, Driver: core.DriverCodex,
 					ProviderSession: turn.Session, Turn: &turn.Turn,
 					Continuation: continued, Interrupted: interrupted, ObservedAtMs: at,
@@ -779,6 +796,16 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 			}
 			finished := prepare(2870, false, false)
 			commit(finished)
+			if mode == core.ResumeRuntimeEmbedded {
+				var answer string
+				if err := store.db.QueryRowContext(t.Context(), `SELECT answer_text FROM request_passthrough WHERE request_id='typed-codex' AND state='answered'`).Scan(&answer); err != nil || answer != "stored final" {
+					t.Fatalf("recorded reply = %q, %v", answer, err)
+				}
+				late := turn
+				late.RunnerInput = true
+				late.ObservedAtMs = 2871
+				observeCodexFixture(t, store, late, false)
+			}
 			idle := resumeFixtureSnapshot(t, store, bindingOwnerID)
 			if state := readDriverState(idle.Selected.State); state == nil || state.activity == nil ||
 				state.activity.State != "idle" || state.activity.LastActivityMs != 2870 {
