@@ -1686,6 +1686,13 @@ export function useBlockEditing(
     (id: string, at?: number) => {
       const block = tree.get(id);
       if (!block || block.text === undefined) return;
+      if (isArchived(block)) {
+        leave();
+        sync.current = undefined;
+        setEditing(undefined);
+        setSelection(selectBlock(id));
+        return;
+      }
       setSelection(undefined);
       if (sync.current?.id === id && !sync.current.cell) return;
       leave();
