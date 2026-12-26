@@ -4,7 +4,7 @@ import { GENERIC_MEDIA_TYPE, RASTER_TYPES } from './attachment-file.js';
 import { rasterDataUrl } from './attachment-raster.js';
 import type { AttachmentBinding, AttachmentReference } from './attachment-service.js';
 import { readFailure, type ReadFailure } from './attachments.js';
-import { BlobDownloads } from './export.js';
+import { BlobDownloads } from './downloads.js';
 import { sortedJson } from './sorted-json.js';
 
 export const isRaster = (d: attachment.AttachmentDescriptor) =>

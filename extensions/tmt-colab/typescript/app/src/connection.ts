@@ -39,7 +39,7 @@ import {
   SYNC_DISCONNECTED,
 } from './connection-state.js';
 import { recoveryDiagnostics, type ClientDrop } from './recovery-diagnostics.js';
-import { hex } from './export.js';
+import { hex } from './hex.js';
 import {
   JoinedEnvelope,
   Objects,
