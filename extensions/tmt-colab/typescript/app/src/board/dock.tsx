@@ -392,6 +392,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
               </div>
             </div>
           )}
+          {/* One sheet at a time has this place: the question, what went wrong, what an agent added. */}
           {asking && (
             <div className="board-pill board-float" role="group" aria-label="What to give">
               <b>Give</b>
@@ -408,7 +409,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
               </button>
             </div>
           )}
-          {agent && !asking && (
+          {agent && !asking && !notice && (
             <div className="board-pill board-float" role="status">
               <span className="board-who" aria-hidden="true">
                 {agent.by.slice(0, 1).toUpperCase()}
@@ -437,7 +438,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
               </button>
             </div>
           )}
-          {notice && (
+          {notice && !asking && (
             <p role="status" className="board-pill board-float">
               {notice}
               <button

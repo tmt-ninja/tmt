@@ -327,6 +327,33 @@ test('it asks no host for a picture that was copied by its address, and opens no
   // A table comes as words.
   await expect.poll(async () => JSON.stringify(await items(page))).toContain('June');
   await expect(opened.filter({ visible: true })).toHaveCount(0);
+  // The warning is still there. It makes room for the question, and comes back without an answer.
+  const warning = page.getByText(/^The picture is not on the board/);
+  const give = board(page).getByRole('button', { name: 'Give to agent' });
+  const question = board(page).getByRole('group', { name: 'What to give' });
+  for (const size of [
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(size);
+    await expect(warning).toBeVisible();
+    await give.click();
+    await expect(warning).toHaveCount(0);
+    for (const name of ['Whole board', 'Only what I selected'])
+      await question.getByRole('button', { name }).click({ trial: true });
+    await capture(page, `give-after-warning-${size.width}`);
+    await give.click();
+    await expect(question).toHaveCount(0);
+  }
+  await expect(warning).toBeVisible();
+  await page.locator('.board-surface').hover();
+  await give.click();
+  await question.getByRole('button', { name: 'Whole board' }).click();
+  await expect(question).toHaveCount(0);
+  await expect(warning).toHaveCount(0);
+  await board(page)
+    .locator('.board-surface')
+    .click({ position: { x: 30, y: 300 } });
   // The keys still reach the board.
   await page.keyboard.press('2');
   await expect(page.locator('.board-canvas')).toHaveAttribute('data-tool', 'rectangle');
