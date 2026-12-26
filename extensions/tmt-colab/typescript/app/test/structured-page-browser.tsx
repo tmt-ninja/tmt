@@ -27,6 +27,7 @@ import { destination, id as fixtureId } from './ask-fixtures.js';
 import { PageFactsProvider } from '../src/page-facts.js';
 import { StructuredPage } from '../src/structured-page.js';
 import { resendStale, SaveOutcomeUnknown, SaveRefused } from '../src/save.js';
+import { topicCodes } from '../src/topics.js';
 import { useBlockEditing } from '../src/use-block-editing.js';
 import { useMockupMount } from '../src/use-page-renderer.js';
 import {
@@ -1728,6 +1729,7 @@ export function mount(
             onOpenFirstPicker={openFirstPicker}
             failedFirstText={failedFirstText}
             readonly={content === 'empty-reader' || blocked}
+            topicCodes={content === 'topic-blocks' ? topicCodes(view.records) : undefined}
             onMove={move}
             mention={mention}
             onPickMention={pickMention}

@@ -3096,12 +3096,27 @@ p.question-history,
 .tmt-block + .tmt-block:has(> .structured-topic) {
   margin-top: 32px;
 }
-.structured-topic > :where(.structured-section-heading + .tmt-block) {
+.structured-topic
+  > :where(
+    .structured-section-heading + .tmt-block,
+    .structured-section-heading + [data-list-owner] + .tmt-block
+  ) {
   margin-top: var(--tmt-block-gap);
 }
 .structured-topic::before {
   content: '';
   inset: -12px -4px;
+}
+/* It reaches over the comments' lane, as a marked topic's does. */
+.tmt-block-doc[data-comment-lane] .structured-topic::before {
+  inset-inline-end: calc(-4px - var(--colab-comment-lane));
+}
+/* Its title and its last block stand as they do on the page: a block's own 2px once, not twice. */
+.structured-topic > .structured-section-heading {
+  padding-bottom: 2px;
+}
+.structured-topic > .tmt-block:last-child {
+  margin-bottom: -2px;
 }
 .structured-topic[data-archived] {
   display: flex;

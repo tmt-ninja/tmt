@@ -1119,6 +1119,7 @@ test('a topic block looks as a marked heading does, and holds its blocks (#9479)
       title: await box('billing'),
       todo: await box('invoice'),
       text: await box('audit'),
+      after: await box('other'),
     };
   };
   const marked = await drawn('topics');
@@ -1126,7 +1127,15 @@ test('a topic block looks as a marked heading does, and holds its blocks (#9479)
     .locator('.structured-topic-surface[data-topic="billing"]')
     .boundingBox())!;
   const { host, ...places } = await drawn('topic-blocks');
-  expect(places).toEqual({ title: marked.title, todo: marked.todo, text: marked.text });
+  // The card that only the block holds moves what comes after it.
+  const { after, ...above } = places;
+  expect(above).toEqual({ title: marked.title, todo: marked.todo, text: marked.text });
+  const card = (await host.locator('[data-block-id="box"]').boundingBox())!;
+  const audit = (await host.locator('[data-block-id="audit"]').boundingBox())!;
+  expect(after).toEqual([
+    marked.after[0],
+    Math.round(marked.after[1]! + card.y + card.height - audit.y - audit.height),
+  ]);
   const topic = host.getByRole('group', { name: 'topic: Billing' });
   const surface = await topic.evaluate((block) => {
     const own = block.getBoundingClientRect();
