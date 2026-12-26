@@ -467,6 +467,6 @@ export async function tab(base, id, secret, edit = true, headers = {}) {
   if (secret) send({ type: 'open', person: randomUUID(), secret });
   send({ type: 'page-join', writer: edit ? randomUUID() : '', fresh: edit });
   const joined = await next('page-joined');
-  await next('threads');
-  return { socket, send, next, joined, ended };
+  const { threads } = await next('threads');
+  return { socket, send, next, joined, threads, ended };
 }

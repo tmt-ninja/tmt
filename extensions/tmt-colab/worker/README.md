@@ -15,6 +15,7 @@ configured host, local assets, a sign-in of its own with its own keys, and a sta
 out=$(mktemp -d)
 sh extensions/tmt-colab/worker/build.sh "$out"
 node extensions/tmt-colab/qa/worker/smoke.mjs "$out"
+node extensions/tmt-colab/qa/worker/comments.mjs "$out"
 node extensions/tmt-colab/qa/worker/presence.mjs "$out"
 node extensions/tmt-colab/qa/worker/sign-in.mjs "$out"
 node extensions/tmt-colab/qa/worker/memory.mjs "$out" --hour

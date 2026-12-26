@@ -378,6 +378,12 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *colabpage.Step
 	if err != nil {
 		return s, nil, err
 	}
+	for id := range s.Blocks {
+		w.out.Blocks = w.out.Blocks || after.Blocks[id] == nil
+	}
+	for id := range trash {
+		w.out.Blocks = w.out.Blocks || after.Blocks[id] != nil
+	}
 	count, size := p.page.Left.Blocks+len(after.Blocks), p.page.Left.Bytes+after.bytes
 	for id, t := range step.Trash {
 		if old := trash[id]; old != nil {

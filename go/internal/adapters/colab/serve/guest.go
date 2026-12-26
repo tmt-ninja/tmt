@@ -384,6 +384,9 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 			if p.send("page-changed", c) != nil {
 				break
 			}
+			if c.Blocks && p.who.shared {
+				p.threadsDue() // they get the comments of what the page shows now
+			}
 		}
 		if owner.Ended(sub) {
 			p.end()

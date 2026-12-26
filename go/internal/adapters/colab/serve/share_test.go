@@ -490,6 +490,45 @@ func TestCommentsBelongToAPersonAtAnAddress(t *testing.T) {
 	}
 }
 
+func TestAGuestGetsTheCommentsOfWhatThePageShows(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	comments := func(who string, g *guestTab, want int) {
+		t.Helper()
+		var got struct{ Threads []page.Thread }
+		for g.next("threads", &got); len(got.Threads) != want; g.next("threads", &got) {
+			if want == 0 && who != "open" {
+				t.Fatalf("%s: %+v", who, got.Threads)
+			}
+		}
+	}
+	first, viewer := s.tabJoined(editLink, sam, 81), s.tab(viewLink, kim)
+	viewer.joinAs("")
+	first.put(object{"type": "comment", "operation": id(90), "name": "Sam", "comment": page.GuestComment{Block: id(typedBlock), Body: "Why?"}})
+	var answer object
+	first.next("commented", &answer)
+	comments("open", first, 1)
+	comments("open", viewer, 1)
+	edit := func(op string) {
+		first.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}})
+		first.changed()
+		viewer.changed()
+	}
+	edit("delete")
+	comments("open", first, 0)
+	comments("open", viewer, 0)
+	later := s.tab(viewLink, kim)
+	later.joinAs("")
+	comments("later", later, 0)
+	if n := len(s.read(200).Threads); n != 1 {
+		t.Fatal("whoever shared the page gets every comment, not", n)
+	}
+	edit("restore")
+	for _, g := range []*guestTab{first, viewer, later} {
+		comments("open", g, 1)
+	}
+}
+
 // What a visitor deleted comes back for their own browser alone, although all
 // visitors of one link are one member. What tells them apart is their browser's
 // secret, so nobody else ever gets it.

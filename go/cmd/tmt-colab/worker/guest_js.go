@@ -60,14 +60,17 @@ func (t *turn) guest(op string) error {
 	select {
 	case change := <-watch.Out:
 		t.out["change"] = encode(change)
+		if change.Blocks { // every tab gets the comments of what the page shows now
+			t.out["commented"] = true
+		}
 	default:
 	}
 	if t.out["commented"] == true || t.out["joined"] != nil {
-		threads, err := p.Threads(t)
+		threads, err := p.GuestThreads(t)
 		if err != nil {
 			return err
 		}
-		t.out["threads"] = encode(colabpage.GuestThreads(threads))
+		t.out["threads"] = encode(threads)
 	}
 	return nil
 }

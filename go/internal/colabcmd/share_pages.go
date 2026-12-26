@@ -510,7 +510,7 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			}
 			fmt.Fprintf(c.out, "%s  %s%s\n", id, s.Workspace, state)
 			for _, a := range s.Addresses {
-				fmt.Fprintf(c.out, "  %s  %s  %s  %s\n", a.ID, a.Right, a.Client, a.Name)
+				fmt.Fprintf(c.out, "  %s  %s  %s  %s\n", displayTitle(a.ID), a.Right, displayTitle(a.Client), displayTitle(a.Name))
 			}
 		}
 		if undeleted {
