@@ -1,3 +1,4 @@
+import { pageHome, pageBase } from '@tmt/browser-ui/shell';
 import { blockNode, laterTop } from './later-blocks.js';
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
 import { previewTransport } from './local-pages.js';
@@ -77,7 +78,7 @@ import {
   pageHandle,
   pageSelector,
   shortLocation,
-  shortLocationPrefix,
+  addressSelector,
   workNumber,
 } from './short-links.js';
 import {
@@ -3083,7 +3084,7 @@ function OpenPage({
       // Inside the app a numbered page's link names its number (#7677), as the address bar does.
       const href =
         number && inShell()
-          ? `${shortLocation(number, true)}?${new URLSearchParams({ anchor })}`
+          ? `${shortLocation(number)}?${new URLSearchParams({ anchor })}`
           : routing.pageHref(snapshot.id, { anchor });
       return new URL(href, new URL(window.location.pathname, window.location.origin)).href;
     },
@@ -3207,7 +3208,6 @@ function OpenPage({
               listedPages?.find((page) => page.id === id)?.workNumber ??
               '',
           ) ?? id,
-          inShell(),
         ),
       remotes: registeredRemotes,
       openOutside: (href: string, trigger: HTMLElement) =>
@@ -5344,33 +5344,33 @@ function OpenPage({
  * loads, unloads or rewrites a page for that address (#5954).
  *
  * The router knows a page by its ID only. The address names a numbered page by its work number
- * (`/colab/p/W-116`, #8075): `parseLocation` and `createHref` map one to the other over the known
+ * (`/page/W-116`, #8075): `parseLocation` and `createHref` map one to the other over the known
  * catalog. A number the catalog does not name yet is a short location, which reads it.
  */
 function shellHistory(pages: () => KnownPages) {
   // Taken before the router wraps it: `settle` changes only what the address shows.
   const replaceState = window.history.replaceState.bind(window.history);
   const routed = (pathname: string) => {
-    const written = pathname.startsWith('/colab/p/') && shortLocationPrefix(pathname, true);
+    const written = addressSelector(pathname);
     if (!written) return pathname;
-    const id = numberedPage(pages(), written);
-    return id ? `/colab/pages/${id}` : `/colab/short/${workNumber(written) ?? written}`;
+    const id = listedPage(pages(), written);
+    return id ? `/page/pages/${id}` : `/page/short/${workNumber(written) ?? written}`;
   };
   const createHref = (path: string) =>
-    path
-      .replace(/^\/colab\/pages\/([^/?#]+)(?=[?#]|$)/, (route, id: string) => {
-        const number = pages().find((row) => row.pageId === id)?.workNumber;
-        return number ? shortLocation(number, true) : route;
-      })
-      .replace(/^\/colab\/short\/([^/?#]+)(?=[?#]|$)/, (route, selector: string) => {
-        const number = workNumber(selector);
-        return number ? shortLocation(number, true) : route;
-      });
+    path.replace(
+      /^\/page\/(pages|short)\/([^/?#]+)(?=[?#]|$)/,
+      (route, kind: string, id: string) => {
+        const selector = pageSelector(id);
+        if (!selector) return route;
+        const row = kind === 'pages' && pages().find((page) => page.pageId === id);
+        return shortLocation(row && row.workNumber ? pageHandle(row) : selector);
+      },
+    );
   let last: ReturnType<typeof createBrowserHistory>['location'] | undefined;
   const history = createBrowserHistory({
     createHref,
     parseLocation: () => {
-      const own = location.pathname === '/colab' || location.pathname.startsWith('/colab/');
+      const own = location.pathname === pageBase || location.pathname.startsWith(pageHome);
       if (last && !own) return last;
       const state = window.history.state;
       const pathname = routed(location.pathname);
@@ -5387,14 +5387,14 @@ function shellHistory(pages: () => KnownPages) {
   // Router pushes update its in-memory location before the browser URL is flushed. Keep that
   // location too, so leaving immediately after an in-app navigation cannot restore a stale page.
   history.subscribe(({ location: next }) => {
-    if (next.pathname === '/colab' || next.pathname.startsWith('/colab/')) last = next;
+    if (next.pathname === pageBase || next.pathname.startsWith(pageHome)) last = next;
   });
   /** Shows an open page by its number when it was opened by its ID, or its number was learned while
    * it loaded. The entry, its state and the router's own location stay as they are. */
   const settle = () => {
     history.flush();
     const { pathname } = history.location;
-    if (!pathname.startsWith('/colab/pages/') || routed(location.pathname) !== pathname) return;
+    if (!pathname.startsWith('/page/pages/') || routed(location.pathname) !== pathname) return;
     const address = createHref(pathname);
     if (address !== location.pathname)
       replaceState(window.history.state, '', address + location.search + location.hash);
@@ -5405,7 +5405,7 @@ function shellHistory(pages: () => KnownPages) {
 /** The `space` an owner link named, kept by `shellLocation` until the router knows its space. */
 let linkSpace: string | undefined;
 /**
- * Inside the TMT app Colab's routes are paths under `/colab/`. Links printed or saved before keep
+ * Inside the TMT app Colab's routes are paths under `/page/`. Links printed or saved before keep
  * working: the preview's `#/pages/<id>` and an owner fragment's `path=` become the same path, with
  * its reading or anchor hint as search keys. The module runs it before anything reads the location
  * (the paired bootstrap keeps only a canonical fragment).
@@ -5415,16 +5415,13 @@ export function shellLocation() {
   const fragment = new URLSearchParams(hash);
   // An owner link names its space; the router checks it once it knows this space.
   linkSpace = fragment.get('space') ?? undefined;
-  const short = /^\/colab\/p\/([A-Za-z0-9_-]{3,64})$/.exec(location.pathname)?.[1];
+  const short = addressSelector(location.pathname);
   let path: string | undefined;
   let keep = '';
   if (hash.startsWith('/')) path = hash;
   else if (fragment.get('path')) path = fragment.get('path')!;
   else if (short) {
-    // The short link `/p/<id>` lands here; a thread (`#t=`) stays a fragment for the page. A work
-    // number stays the address (`shellHistory` reads it); an ID prefix becomes its chooser's route.
-    const number = workNumber(short);
-    path = number ? `/p/${number}` : `/short/${short}`;
+    path = '/' + (workNumber(short) ?? short);
     if (fragment.has('t')) keep = location.hash;
   }
   if (!path) return;
@@ -5440,11 +5437,12 @@ export function shellLocation() {
     if (fragment.has(key)) keys.set(key, fragment.get(key)!);
   const search = keys.size ? `?${keys}` : '';
   if (
+    (short && path === '/' + (workNumber(short) ?? short)) ||
     /^\/(?:all|work(?:\/list)?|settings|templates|pages\/[0-9a-f-]+|(?:p|short)\/[A-Za-z0-9_-]{3,64})?$/.test(
       path,
     )
   ) {
-    const address = `/colab${path}${search}${keep}`;
+    const address = `${pageBase}${path}${search}${keep}`;
     // A module that comes back reads its own address again: nothing to change.
     if (address !== location.pathname + location.search + location.hash)
       history.replaceState(history.state, '', address);
@@ -5454,7 +5452,7 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
   let knownPages = pages;
   // An owner link to another space opens the blocked view, never a page of this one.
   if (inShell() && space && linkSpace !== undefined && linkSpace !== space)
-    window.history.replaceState(window.history.state, '', '/colab/blocked');
+    window.history.replaceState(window.history.state, '', '/page/blocked');
   linkSpace = undefined;
   const shell = inShell() ? shellHistory(() => knownPages) : undefined;
   const history = shell
@@ -5463,7 +5461,7 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
       ? createBrowserHistory({
           parseLocation: () => {
             const fragment = new URLSearchParams(location.hash.slice(1));
-            const prefix = location.pathname.startsWith('/p/') ? location.pathname.slice(3) : '';
+            const prefix = addressSelector(location.pathname) ?? '';
             let path: string;
             let hint: PageHint | undefined;
             let workSearch = '';
@@ -5526,12 +5524,12 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
             // The list's search is never part of the address (see `keepListSearch`).
             const path = isListPath(routerPath) ? WORK_LIST_PATH : routerPath;
             if (!publicEntry()) return ownerReadingHref(path, location.pathname, space);
-            if (path === WORK_LIST_PATH) return '/colab/?work=list';
-            if (path === WORK_HOME_PATH || path.startsWith('/?')) return `/colab${path}`;
+            if (path === WORK_LIST_PATH) return pageHome + '?work=list';
+            if (path === WORK_HOME_PATH || path.startsWith('/?')) return `${pageBase}${path}`;
             const { route, hint } = splitPageHint(path);
             const id = route.replace(/^\/(?:pages|short)\//, '');
-            if (route === '/' || !pageSelector(id)) return '/colab/';
-            const current = location.pathname.startsWith('/p/') ? location.pathname.slice(3) : '';
+            if (route === '/' || !pageSelector(id)) return pageHome;
+            const current = addressSelector(location.pathname) ?? '';
             // The address keeps the selector it was opened by; otherwise it names the page by its
             // work number, else its shortest unique prefix (#7677).
             const target = route.startsWith('/pages/')
@@ -5549,7 +5547,7 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
               : target === current && location.hash.startsWith('#t=')
                 ? location.hash
                 : '';
-            return `/p/${target}${tail}`;
+            return shortLocation(target) + tail;
           },
         })
       : createHashHistory();
@@ -5575,9 +5573,9 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
     // Design and Work each keep their scroll element across views. Start a new view at the top
     // while preserving each history entry's position on Back and Forward.
     scrollToTopSelectors: ['.design-workspace', '.work-frame'],
-    // In the TMT app the router's paths sit under /colab/, or at the root when the shell mounted
+    // In the TMT app the router's paths sit under /page/, or at the root when the shell mounted
     // this module for Design at /design/ (#5873), where its /design routes match as they are.
-    ...(inShell() ? { basepath: designBase() === '/design' ? '/' : '/colab' } : {}),
+    ...(inShell() ? { basepath: designBase() === '/design' ? '/' : pageBase } : {}),
     context: {
       transport,
       space,

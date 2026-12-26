@@ -1,3 +1,4 @@
+import { pageBase } from '@tmt/browser-ui/shell';
 import { useCallback, useContext, useMemo, useRef } from 'react';
 import type { DesignSystemEntry, DesignTreeNode } from './design-system-changes.js';
 import { ensureBuiltInDiscussion, findBuiltInDiscussion } from './design-built-in.js';
@@ -33,7 +34,7 @@ export function designPageRouting(
   to: { navigate(href: string): void; leave(href: string): void },
 ): PageRouting {
   const nodes = treeNodes(system.tree);
-  // A page route names the whole id; a `/p/<prefix>` link in the page names its start.
+  // A page route names the whole id; a `/page/<prefix>` link in the page names its start.
   // A built-in page's id is its docs path, which a link names whole and encoded.
   const design = (route: string) => {
     const [, kind, raw] = /^\/(pages|short)\/([^/?#]+)$/.exec(route) ?? [];
@@ -48,7 +49,7 @@ export function designPageRouting(
   };
   const atRoot = base === '/design';
   const colabHref = (route: string, search?: string) =>
-    `/colab${route}${search ? `?${search}` : ''}`;
+    `${pageBase}${route.replace(/^\/(?:pages|short)\//, '/')}${search ? `?${search}` : ''}`;
   return {
     ...colab,
     open(route, anchor) {

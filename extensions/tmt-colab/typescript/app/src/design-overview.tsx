@@ -1,3 +1,4 @@
+import { pageHome } from '@tmt/browser-ui/shell';
 /** A design system's overview (#7113, mockup n6): its root page in Design. The host draws the
  * system's head row and tabs; Components and Tokens draw their cards as one sandboxed canvas
  * document per tab, through the renderer a Design page uses, so a system's own tags draw there as
@@ -202,7 +203,7 @@ export function overviewSource(system: DesignSystemEntry, cards: readonly Card[]
         card.previews
           .map((markup) => `<div class="docs-overview-example">${markup}</div>`)
           .join('') +
-        `</div></div><a href="/p/${encodeURIComponent(card.page)}">${escape(card.title)}</a>` +
+        `</div></div><a href="${pageHome}${encodeURIComponent(card.page)}">${escape(card.title)}</a>` +
         `<span>${escape(card.detail)}</span></div>`,
     )
     .join('\n');
@@ -214,7 +215,7 @@ export function overviewSource(system: DesignSystemEntry, cards: readonly Card[]
 
 /** The page a canvas link names, when it is one of this system's pages. */
 function linkedPage(system: DesignSystemEntry, href: string): DesignTreeNode | undefined {
-  const [, raw] = /^\/p\/([^/?#]+)$/.exec(href) ?? [];
+  const [, raw] = /^\/(?:page|p)\/([^/?#]+)$/.exec(href) ?? [];
   if (!raw) return undefined;
   let id: string;
   try {

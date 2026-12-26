@@ -1,3 +1,4 @@
+import { pageHome } from '@tmt/browser-ui/shell';
 import { validTicketRepository } from './ticket-links.js';
 import { validPageIcon } from './page-icon.js';
 import { validTeam } from './team.js';
@@ -14,7 +15,13 @@ import {
 } from '@tmt/colab-client';
 import { hintFragment, ownerPageHint } from './reading-link.js';
 import { record } from './storage.js';
-import { type ListedPage, pageSelector, shortPageId, validPagePrefix } from './short-links.js';
+import {
+  type ListedPage,
+  pageSelector,
+  pageHandle,
+  shortLocation,
+  validPagePrefix,
+} from './short-links.js';
 import { jsonResponse } from './registration.js';
 import { SUBPAGES } from './work.js';
 import { QUESTION_AGENT_POINTS, QUESTION_LIMIT, QUESTION_TITLE_POINTS } from './questions.js';
@@ -746,17 +753,17 @@ export async function discover(
   ) {
     const target = new URLSearchParams(location.hash.slice(1)).get('path');
     const hint = ownerPageHint(new URL(location.href), value.spaceId);
-    let destination = '/colab/';
+    let destination: string = pageHome;
     if (target?.startsWith('/pages/')) {
       const page = target.slice(7);
       generatedId(page);
       const row = (value.pages as unknown as ListedPage[]).find((row) => row.pageId === page);
-      destination = `/p/${row ? shortPageId(row) : page}`;
+      destination = shortLocation(row ? pageHandle(row) : page);
     } else if (target?.startsWith('/short/') && validPagePrefix(target.slice(7))) {
-      destination = `/p/${target.slice(7)}`;
+      destination = shortLocation(target.slice(7));
     } else requireValue(target === null || target === '/');
     // The owner's cosmetic reading or shell-anchor hint rides the short location.
-    const tail = hint && destination !== '/colab/' ? hintFragment(hint) : '';
+    const tail = hint && destination !== pageHome ? hintFragment(hint) : '';
     history.replaceState(history.state, '', destination + tail);
   }
   return {

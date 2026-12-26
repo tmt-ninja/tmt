@@ -1,5 +1,6 @@
 import { expect, it } from 'vite-plus/test';
 import {
+  addressSelector,
   carriesThreadFragment,
   listedPage,
   pageHandle,
@@ -26,7 +27,7 @@ it('a historical Ask link names no page for certain once another ID starts the s
   expect(listedPage([grown], '12345678-0')).toBe(page);
   expect(listedPage([grown], page)).toBe(page);
   expect(shortPageUrl('http://127.0.0.1:1234', page, historical)).toBe(
-    'http://127.0.0.1:1234/p/12345678',
+    'http://127.0.0.1:1234/page/12345678',
   );
 });
 it('rejects malformed, foreign-page or oversized prefixes', () => {
@@ -46,7 +47,7 @@ it('freezes the short public owner link while preserving full scope IDs and secr
     operationId: '00000000-0000-4000-8000-000000000009',
     issuedAt: 1700000000000,
   });
-  expect(frozen.view.message).toContain('Link: https://example.test/p/00000000\n');
+  expect(frozen.view.message).toContain('Link: https://example.test/page/00000000\n');
   expect(frozen.view.message).not.toContain('#space=');
   expect(() =>
     FrozenAsk.capture(
@@ -56,10 +57,30 @@ it('freezes the short public owner link while preserving full scope IDs and secr
     ),
   ).toThrow();
 });
-it('names the short location of a page by where it is opened', () => {
-  expect(shortLocation('12345678', false)).toBe('/p/12345678');
-  expect(shortLocation('12345678', true)).toBe('/colab/p/12345678');
-  expect(() => shortLocation('short', true)).toThrow();
+it('distinguishes public selectors from every named app route', () => {
+  for (const name of [
+    '',
+    'settings',
+    'work',
+    'work/list',
+    'all',
+    'templates',
+    'design',
+    'blocked',
+    'short',
+    'pages',
+    'pages/12345678',
+    '12345678/',
+  ]) {
+    expect(addressSelector('/page/' + name)).toBeUndefined();
+  }
+  expect(addressSelector('/page/w-116')).toBe('w-116');
+  expect(addressSelector('/page/12345678')).toBe('12345678');
+  expect(addressSelector('/colab/p/W-116')).toBeUndefined();
+});
+it('writes one public address and still reads links in old page text', () => {
+  expect(shortLocation('12345678')).toBe('/page/12345678');
+  expect(() => shortLocation('short')).toThrow();
   expect(shortLocationPrefix('/p/12345678', false)).toBe('12345678');
   expect(shortLocationPrefix('/colab/p/12345678', false)).toBeUndefined();
   expect(shortLocationPrefix('/colab/p/12345678', true)).toBe('12345678');
@@ -67,13 +88,13 @@ it('names the short location of a page by where it is opened', () => {
   expect(shortLocationPrefix('/colab/pages/12345678', true)).toBeUndefined();
 });
 it('carries a thread fragment on the short location, or on the page route inside the app', () => {
-  const page = '/colab/pages/12345678-0000-4000-8000-000000000001';
+  const page = '/page/pages/12345678-0000-4000-8000-000000000001';
   expect(carriesThreadFragment('/p/12345678', false)).toBe(true);
   expect(carriesThreadFragment('/colab/p/12345678', false)).toBe(false);
   expect(carriesThreadFragment(page, false)).toBe(false);
   expect(carriesThreadFragment(page, true)).toBe(true);
-  expect(carriesThreadFragment('/colab/short/12345678', true)).toBe(true);
-  expect(carriesThreadFragment('/colab/p/W-116', true)).toBe(true);
+  expect(carriesThreadFragment('/page/short/12345678', true)).toBe(true);
+  expect(carriesThreadFragment('/page/W-116', true)).toBe(true);
   expect(carriesThreadFragment('/colab/p/W-116', false)).toBe(false);
   expect(carriesThreadFragment('/colab/', true)).toBe(false);
   expect(carriesThreadFragment('/p/12345678', true)).toBe(false);
@@ -92,13 +113,15 @@ it('names a numbered page by its work number in every short link (#7677)', () =>
   const listed = [{ pageId: page, workNumber: 'W-116' }];
   expect(listedPage(listed, 'w-116')).toBe(page);
   expect(listedPage(listed, 'W-11')).toBeUndefined();
-  expect(shortLocation('W-7', true)).toBe('/colab/p/W-7');
-  expect(() => shortLocation('w-7', true)).toThrow();
+  expect(shortLocation('W-7')).toBe('/page/W-7');
+  expect(() => shortLocation('w-7')).toThrow();
   expect(shortLocationPrefix('/colab/p/W-116', true)).toBe('W-116');
-  expect(shortPageUrl('https://example.test', page, 'W-116')).toBe('https://example.test/p/W-116');
+  expect(shortPageUrl('https://example.test', page, 'W-116')).toBe(
+    'https://example.test/page/W-116',
+  );
   expect(() => shortPageUrl('https://example.test', page, 'w-116')).toThrow();
   const admitted = { ...selection(), shortId: 'W-116' };
   expect(FrozenAsk.capture(admitted, destination()).view.message).toContain(
-    'Link: https://example.test/p/W-116\n',
+    'Link: https://example.test/page/W-116\n',
   );
 });

@@ -1,42 +1,46 @@
+import { pageBase, pageHome } from '@tmt/browser-ui/shell';
 import { generatedId, requireValue } from '@tmt/colab-client';
 import { hintFragment, pageSearch, type PageHint } from './reading-link.js';
 import { validShellAnchor } from './shell.js';
-
-/** Colab inside the one TMT web app at `/colab/...` (Remote's shell host): the paired mount its
+import { addressSelector } from './short-links.js';
+/** Colab inside the one TMT web app at `/page/...` (Remote's shell host): the paired mount its
  * reads go to, or none for the local preview. Set once by the module entry before it renders. */
 let shellMount: URL | null | undefined;
 export function hostInShell(mount: URL | null): void {
   shellMount = mount;
 }
-/** Whether Colab runs as a route of the one TMT web app (path routes under `/colab/`). */
+/** Whether Colab runs as a route of the one TMT web app (path routes under `/page/`). */
 export function inShell(): boolean {
   return shellMount !== undefined;
 }
 /**
  * Where Design lives (#5866): inside the TMT app it is the app's own `/design/` (Remote's door,
  * #5873), where the shell mounts this module for Colab's described Design extra; otherwise it is
- * Colab's `/colab/design/`. Read when the router is made, from the location the module opens at.
+ * Colab's `/page/design/`. Read when the router is made, from the location the module opens at.
  */
-export function designBase(path = location.pathname): '/design' | '/colab/design' {
+export function designBase(path = location.pathname): '/design' | '/page/design' {
   return inShell() && (path === '/design' || path.startsWith('/design/'))
     ? '/design'
-    : '/colab/design';
+    : '/page/design';
 }
 
 /** Remote supplies the internal mount; the public location carries only the display target. */
-export function publicEntry(path = location.pathname): boolean {
+export function publicEntry(path = location.pathname ?? ''): boolean {
   if (shellMount !== undefined) return shellMount !== null;
   return (
-    path === '/colab' || path === '/colab/' || /^\/(?:p|read)\/[A-Za-z0-9_-]{4,64}$/.test(path)
+    path === pageBase ||
+    path === pageHome ||
+    !!addressSelector(path) ||
+    /^\/read\/[A-Za-z0-9_-]{4,64}$/.test(path)
   );
 }
 /** The URL the renderer frame and the bundled page runtime resolve against: the paired mount at a
- * public entry; inside the TMT app, whose document sits at `/colab/<route>`, the `/colab/` mount
+ * public entry; inside the TMT app, whose document sits at `/page/<route>`, the `/page/` mount
  * that holds `renderer.html` and the runtime assets; otherwise the document's own base. The frame
  * and the export's standalone copy must read the same base, so both ask here. */
 export function rendererBase(): string {
   if (publicEntry()) return entryMount().href;
-  return inShell() ? new URL('/colab/', location.href).href : document.baseURI;
+  return inShell() ? new URL(pageHome, location.href).href : document.baseURI;
 }
 /** The paired mount a module script was loaded from (`<mount>assets/colab-module.js`): the global
  * search reads Colab's pages through it from a document that is not Colab's. Null for a script that
