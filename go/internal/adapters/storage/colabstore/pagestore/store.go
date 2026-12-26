@@ -61,6 +61,8 @@ type Store struct {
 	saves Together[save]
 	// shared says that the other store is there, whose key is never replaced.
 	shared bool
+	// boards says that this is boards.db, which also has files.
+	boards bool
 	// guests says that the store has the tables of guests.go.
 	guests atomic.Bool
 	// addresses says that the store is a share service's.
@@ -112,13 +114,13 @@ func open(ctx context.Context, root, space string, file KeyFile, name, other str
 			return nil, fmt.Errorf("%s must be a regular file of yours with mode 0600", name)
 		}
 	}
-	s := &Store{path: filepath.Join(layout.Directory, files[0]), space: space, file: file}
+	s := &Store{path: filepath.Join(layout.Directory, files[0]), space: space, file: file, boards: name == BoardsName}
 	if _, err = os.Lstat(filepath.Join(layout.Directory, other)); err == nil {
 		s.shared = true
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if s.db, err = openPageStore(s.path); err != nil {
+	if s.db, err = openPageStore(s.path, s.boards); err != nil {
 		return nil, err
 	}
 	if err = s.migrate(ctx); err == nil {
@@ -132,8 +134,12 @@ func open(ctx context.Context, root, space string, file KeyFile, name, other str
 
 // openPageStore keeps one connection. A commit returns once the disk has it,
 // also on a Mac, where that takes fullfsync. Deleted rows are overwritten.
-func openPageStore(path string) (*sql.DB, error) {
+// With steps, a new file can give room back in small steps, see shrink.
+func openPageStore(path string, steps bool) (*sql.DB, error) {
 	pragmas := []string{"busy_timeout(5000)", "journal_mode(WAL)", "secure_delete(ON)", "synchronous(FULL)", "fullfsync(ON)", "checkpoint_fullfsync(ON)"}
+	if steps {
+		pragmas = append([]string{"auto_vacuum(INCREMENTAL)"}, pragmas...) // only before anything is in the file
+	}
 	if FastForTests {
 		pragmas = append(pragmas, "synchronous(OFF)")
 	}
@@ -157,6 +163,9 @@ func (s *Store) migrate(ctx context.Context) error {
 			return err
 		}
 		change := schema
+		if s.boards {
+			change += filesSchema
+		}
 		switch {
 		case version < 0 || version > schemaVersion:
 			return errors.New("the Colab page store was saved by a newer Colab; run tmt upgrade to open it")
