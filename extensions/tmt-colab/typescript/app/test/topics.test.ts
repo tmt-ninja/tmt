@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { topicCodes, topicMembers } from '../src/topics.js';
-import { blockMenuActions } from '../src/use-block-editing.js';
+import type { BlockRecord } from '../src/block-model.js';
+import { BlockTree } from '../src/block-tree.js';
+import { blockMenuActions, mayBeTopic } from '../src/use-block-editing.js';
 
 describe('topics (#7243)', () => {
   it('holds everything after a topic H2 up to the next H2, sub-headings included', () => {
@@ -27,6 +29,20 @@ describe('topics (#7243)', () => {
     const heading = (props: Record<string, unknown>) => ({ type: 'heading', props });
     expect(blockMenuActions(heading({}))).toContain('topic-on');
     expect(blockMenuActions(heading({ level: 2, topic: true }))).toContain('topic-off');
+    // In a topic: it holds no other one.
+    const inTopic = blockMenuActions(heading({}), undefined, false, false, false, undefined, false);
+    expect(inTopic).not.toContain('topic-on');
+    expect(inTopic).toContain('progress-off');
+    const block = (id: string, type: string, parent: string) =>
+      ({ id, type, parent, pos: id, props: {}, deleted: false }) as unknown as BlockRecord;
+    const tree = new BlockTree([
+      block('a', 'heading', 'root'),
+      block('t', 'topic', 'root'),
+      block('b', 'heading', 't'),
+      block('c', 'card', 't'),
+      block('d', 'heading', 'c'),
+    ]);
+    expect(['a', 'b', 'd'].map((id) => mayBeTopic(tree, id))).toEqual([true, false, false]);
     expect(blockMenuActions(heading({ level: 2, topic: true }))).not.toContain('topic-on');
     const h3 = blockMenuActions(heading({ level: 3 }));
     expect(h3.filter((action) => action.startsWith('topic-'))).toEqual([]);

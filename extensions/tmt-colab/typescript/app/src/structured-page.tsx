@@ -122,6 +122,7 @@ import { ownPress, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
+  mayBeTopic,
   coarsePointer,
   focusWaiting,
   inWaiting,
@@ -1534,6 +1535,7 @@ const PageBlock = memo(function PageBlock({
           canCopy={!!rest.canCopyBlockLink?.(block.id)}
           hasEarlier={rest.hasEarlier}
           guest={rest.guest ? guestMay(tree, block.id) : undefined}
+          canTopic={mayBeTopic(tree, block.id)}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1974,6 +1976,7 @@ function ActionsPopover({
   canCopy,
   hasEarlier,
   guest,
+  canTopic,
   onAction,
   onHoverAction,
   onClose,
@@ -1988,6 +1991,7 @@ function ActionsPopover({
   canCopy: boolean;
   hasEarlier?: boolean;
   guest?: GuestMay;
+  canTopic: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -2130,7 +2134,7 @@ function ActionsPopover({
         {/* An H2's topic mark (#7243) and a heading's section setting (#6619), after the block's own
             actions. */}
         {!list &&
-          blockMenuActions(block)
+          blockMenuActions(block, undefined, false, false, false, undefined, canTopic)
             .filter((id) => id.startsWith('progress-') || id.startsWith('topic-'))
             .map((id) => (
               <BlockMenuItem

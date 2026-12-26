@@ -255,6 +255,8 @@ export function blockMenuActions(
   hasEarlier = false,
   /** What a guest of the page may do with the block (`guestMay`). */
   guest?: GuestMay,
+  /** Whether a heading here can become a topic (`mayBeTopic`). */
+  canTopic = true,
 ): readonly BlockMenuAction[] {
   const retype = Boolean(block && (RETYPE_TYPES as readonly string[]).includes(block.type));
   if (list === 'turn-into' && block && retype)
@@ -294,8 +296,21 @@ export function blockMenuActions(
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   const topic: readonly BlockMenuAction[] =
-    guest || block.props.level === 3 ? [] : [isTopic(block) ? 'topic-off' : 'topic-on'];
+    guest || block.props.level === 3
+      ? []
+      : isTopic(block)
+        ? ['topic-off']
+        : canTopic
+          ? ['topic-on']
+          : [];
   return [...actions, ...topic, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
+}
+
+/** A topic holds no topic (#9479), also not in a card that is in it. */
+export function mayBeTopic(tree: BlockTree, id: string): boolean {
+  for (let at = tree.parentOf(id); at !== undefined && at !== PAGE_PARENT; at = tree.parentOf(at))
+    if (tree.get(at)?.type === 'topic') return false;
+  return true;
 }
 
 export type GuestMay = 'move' | 'edit';
@@ -3837,6 +3852,7 @@ export function useBlockEditing(
                 canCopyBlockLink(menuOn.id),
                 hasEarlier,
                 guest ? guestMay(treeRef.current, menuOn.id) : undefined,
+                mayBeTopic(treeRef.current, menuOn.id),
               ),
               menuOn.active,
               event.key,
