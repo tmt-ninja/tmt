@@ -20,7 +20,9 @@ type ScreenRules struct {
 }
 
 // ScreenState classifies the bottom of a plain or SGR-colored diagnostic capture.
-// It cannot establish a provider's identity, approve a form or authorize input.
+// It cannot establish a provider's identity or approve a form, and it never
+// authorizes input alone: Digest flush types to a resumed Codex before its
+// first turn only when DigestFirstTurnBinding holds too.
 func ScreenState(screen ports.Screen, rules ScreenRules) ports.DriverState {
 	lines := strings.Split(strings.TrimRight(screenSGR.ReplaceAllString(screen.Text, ""), " \t\r\n"), "\n")
 	lines = lines[max(0, len(lines)-12):]
