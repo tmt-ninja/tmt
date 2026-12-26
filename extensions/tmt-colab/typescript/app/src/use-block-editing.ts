@@ -289,6 +289,8 @@ export function blockMenuActions(
     ...(canCopy ? (['copy-link'] as const) : []),
     ...own,
   ];
+  if (block?.type === 'topic' && newTopics.allowed && !guest && !isArchived(block))
+    return [...actions, 'topic-off'];
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   const topic: readonly BlockMenuAction[] =

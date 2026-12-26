@@ -237,10 +237,7 @@ for (const width of [1440, 390])
         .toEqual(['intro', ...topic, ...START.slice(1, 5), ...START.slice(10)]);
     });
 
-    test('a copied topic is a heading and its blocks while the serve makes no topic', async ({
-      page,
-      context,
-    }) => {
+    test('a copied topic is a new one with copies of its blocks', async ({ page, context }) => {
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);
       await mount(page, width);
       await select(page, 'billing');
@@ -250,15 +247,17 @@ for (const width of [1440, 390])
       await expect.poll(async () => (await drawn(page)).length).toBeGreaterThan(START.length);
       await settled(page);
       const made = (await drawn(page)).slice(1, -(START.length - 1));
-      const [kinds, texts] = await page.evaluate(
-        (ids) => [ids.map((id) => window.serveType(id)), ids.map((id) => window.serveText(id))],
-        made,
+      const topic = made[0]!;
+      expect(topic).not.toContain('/');
+      expect(await page.evaluate((id) => window.serveType(id), topic)).toBe('topic');
+      expect(await page.evaluate((id) => window.serveProps(id), topic)).toEqual({});
+      const inside = made.slice(1).map((path) => path.split('/'));
+      expect(inside.map(([holder]) => holder)).toEqual(inside.map(() => topic));
+      const texts = await page.evaluate(
+        (ids) => ids.map((id) => window.serveText(id)),
+        inside.map(([, id]) => id!),
       );
-      expect(kinds?.[0]).toBe('heading');
-      expect(kinds).not.toContain('topic');
-      expect(texts).toEqual(
-        expect.arrayContaining(['Billing', 'Send the invoices', 'Audit the ledger.']),
-      );
+      expect(texts).toEqual(expect.arrayContaining(['Send the invoices', 'Audit the ledger.']));
       await page.keyboard.press(undo);
       await expect.poll(() => drawn(page)).toEqual(START);
     });

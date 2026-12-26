@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { applyOps, topicTakes } from '../src/block-apply.js';
 import { copiedBlocks, cutBlocks, lostBlocks, pasteOver } from '../src/block-copy.js';
 import { dropTarget } from '../src/block-drop.js';
@@ -32,9 +32,7 @@ import { pasted } from '../src/block-paste.js';
 import { BlockTree } from '../src/block-tree.js';
 
 // #9479: a topic is a block that holds blocks, and the page still reads and edits as one text.
-// What the release after the first one does.
-beforeEach(() => void (newTopics.allowed = true));
-afterEach(() => void (newTopics.allowed = false));
+afterEach(() => void (newTopics.allowed = true));
 
 const block = (
   id: string,
