@@ -141,7 +141,11 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
     return boardCopies(page, async () => {
       const { items } = channel;
       const { picture } = await ready.give(false);
-      const files = [...new Set([...items.values()].flatMap(({ file }) => (typeof file === 'string' ? [file] : [])))];
+      const files = [
+        ...new Set(
+          [...items.values()].flatMap(({ file }) => (typeof file === 'string' ? [file] : [])),
+        ),
+      ];
       return {
         items: Object.fromEntries(items),
         look: new Uint8Array(await picture.arrayBuffer()),

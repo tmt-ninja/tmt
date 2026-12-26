@@ -238,7 +238,7 @@ export async function exportedBoard() {
   const { items, look, pictures } = await copyOfBoard(id(1));
   return {
     kinds: Object.values(items).map((item) => (item as { kind: string }).kind),
-    head: [...look.slice(1, 4)],
+    head: Array.from(look.subarray(1, 4)),
     pictures: pictures.length,
     elsewhere: await copyOfBoard(id(2)).catch((error: Error) => error.message),
   };
