@@ -23,6 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -72,6 +73,8 @@ const (
 type restartReport struct {
 	Identity  stopIdentity             `json:"identity"`
 	Operation *memberOperationDocument `json:"operation"`
+	// Notice is what the person should know before the old agent stops.
+	Notice string `json:"notice,omitempty"`
 }
 
 func (r restartReport) JSON() any                  { return r }
@@ -89,6 +92,9 @@ func (r restartReport) Human(w io.Writer) error {
 	}
 	if r.Operation.State == core.OperationWaiting {
 		line += ", when its turn ends"
+	}
+	if r.Notice != "" {
+		line = r.Notice + "\n" + line
 	}
 	line += "; follow it with: " + flavor.Binary + " ls -- " + word
 	if r.Operation.State == core.OperationWaiting {
@@ -277,6 +283,9 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 	operation, failure := app.planRestart(ctx, root, *view, inv, os.Stderr)
 	if failure != nil {
 		return failure
+	}
+	if !operation.Moves() {
+		report.Notice = app.placeAtRisk(ctx, *view)
 	}
 	endOccupant, failure := app.terminalOccupant(ctx, root, view.identity, view.binding,
 		flavor.Binary+" restart -- "+core.CommandWord(string(identity.Name)), app.askPerson(ctx, inv.json, stderr))
@@ -1002,6 +1011,14 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 	if owner != nil && w.launched(ctx, restartTakeOverWithin, *owner) {
 		return false, nil
 	}
+	if owner != nil && binding.Server.Host != "pty" {
+		if w.launchedInShell(ctx, *view, *binding) {
+			return false, nil
+		}
+		if err := w.advance(ctx, func(o *core.MemberOperation) { o.Left = binding.Server.Host + " pane " + binding.PaneID }); err != nil {
+			return false, nil
+		}
+	}
 	return false, w.launch(ctx, *view, binding, !alive)
 }
 
@@ -1153,6 +1170,65 @@ func (w restartWorker) launched(ctx context.Context, within time.Duration, owner
 		}
 	}
 	return false
+}
+
+// launchedInShell starts the new agent in the pane of a launcher that ended
+// without taking the restart over: one from before a change of the store cannot
+// read the operation (#9510). Only tmux can put a program in the place of an idle
+// shell; it answers false for everything else, with nothing started.
+func (w restartWorker) launchedInShell(ctx context.Context, view restartView, binding core.Binding) bool {
+	if binding.Server.Host != "tmux" || w.app.tmux == nil {
+		return false
+	}
+	executable, err := invoke.CoreExecutable()
+	if err != nil {
+		return false
+	}
+	client, err := w.app.tmux()
+	if err != nil {
+		return false
+	}
+	claimed := false
+	if err := w.advance(ctx, func(o *core.MemberOperation) { claimed, o.Owner = o.Owner != nil, nil }); err != nil {
+		return false
+	}
+	if !claimed {
+		return true // The launcher took it over at the last moment.
+	}
+	argv := append([]string{executable}, restartArguments(*view.operation, false, true)...)
+	// An unclear answer counts as started: a second one could run beside it, and
+	// the watch says so when none comes up.
+	return !errors.Is(client.StartInIdleShell(ctx, binding, append(argv, "--", string(w.id))), tmux.ErrShellInUse)
+}
+
+// placeAtRisk says, before anything is stopped, that the member may come back in
+// another pane: its launcher is older than the store, so it cannot take the
+// restart over, and its pane has no free shell for it either. "" when it stays.
+func (app application) placeAtRisk(ctx context.Context, view restartView) string {
+	binding := view.binding
+	if binding == nil || binding.Server.Host == "pty" || binding.Session.LaunchOwner == nil ||
+		!processAlive(ctx, binding.Session.Runtime) || !processAlive(ctx, binding.Session.LaunchOwner) {
+		return ""
+	}
+	changed, known := app.store.(interface {
+		SchemaChangedAt(context.Context) (time.Time, error)
+	})
+	if !known {
+		return ""
+	}
+	at, err := changed.SchemaChangedAt(ctx)
+	started, parsed := runtime.StartedAt(binding.Session.LaunchOwner.StartIdentity)
+	// The token is cut to the second: a launcher that made the store is no older.
+	if err != nil || !parsed || !started.Add(time.Second).Before(at) {
+		return ""
+	}
+	if binding.Server.Host == "tmux" && app.tmux != nil {
+		if client, err := app.tmux(); err == nil && client.KeepsShell(ctx, *binding, *binding.Session.LaunchOwner) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%s was started before the last update of %s, so it may come back in a new %s pane; %s then stays as it is, without the agent.",
+		view.identity.Name, flavor.Binary, binding.Server.Host, binding.PaneID)
 }
 
 // launchElsewhere starts the new agent when no launcher is left in the
@@ -1308,6 +1384,15 @@ func restartResume(operation core.MemberOperation, elsewhere bool) []string {
 		}
 	}
 	return args
+}
+
+// leftBehind is the word of a restart that is done, but in another place.
+func leftBehind(operation core.MemberOperation, binding *core.Binding) string {
+	if operation.Left == "" || binding == nil {
+		return ""
+	}
+	return fmt.Sprintf("The new agent runs in %s pane %s. %s is left without one: it was started before an update of %s.",
+		binding.Server.Host, binding.PaneID, operation.Left, flavor.Binary)
 }
 
 // watch follows the new agent until it reports itself, ends, or waits for its

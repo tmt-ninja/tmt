@@ -109,6 +109,7 @@ export function QuestionCard({
     asks,
     title,
     blocked: disabled,
+    passing: !blocked,
     connectionPresentation,
   });
   const adopt = (choice: string) => {

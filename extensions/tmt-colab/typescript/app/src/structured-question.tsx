@@ -48,6 +48,7 @@ export interface QuestionPage {
   ask?: AskBinding;
   /** No answer can be sent now (the page is not live, or this device may not write). */
   blocked: boolean;
+  archived?: boolean;
   /** What a question's recipient is chosen through (the owner device's metadata frame): the page's
    * live binding. Absent, the editor shows the recipient and offers no choice. */
   metadata?: PageBinding;
@@ -130,6 +131,7 @@ export function StructuredQuestion({
     asks: page.asks ?? [],
     title: page.title,
     blocked: answers.disabled || !!page.discussionPending || row.unsent,
+    passing: !page.archived,
   });
   // The part owns its selection until Send; the draft takes it, and the Send goes once the hook's
   // rows show that draft.

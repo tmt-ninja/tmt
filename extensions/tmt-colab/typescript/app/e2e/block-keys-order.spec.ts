@@ -460,17 +460,17 @@ test('a line that the page does not show yet keeps the caret, and what is typed 
   });
 });
 
-/** Keys at random, the same for the same seed. Every letter is another one. */
+const LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** Keys at random, the same for the same seed. Every letter is another one, and has a key: on a Mac
+ * Lexical drops text that comes right after Backspace with no key of its own (#9455). */
 function script(seed: number, keys: readonly string[], length: number): string[] {
   let state = seed;
   const next = (below: number) => {
     state = (state * 1103515245 + 12345) % 2147483648;
     return Math.floor((state / 2147483648) * below);
   };
-  let letter = 0x4e00;
-  return Array.from({ length }, () =>
-    next(2) ? String.fromCodePoint(letter++) : keys[next(keys.length)]!,
-  );
+  let letter = 0;
+  return Array.from({ length }, () => (next(2) ? LETTERS[letter++]! : keys[next(keys.length)]!));
 }
 const ANY = [
   'Enter',
@@ -490,9 +490,7 @@ const press = (page: Page, key: string) =>
           new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
         );
       })
-    : key.length === 1
-      ? page.keyboard.insertText(key)
-      : page.keyboard.press(key);
+    : page.keyboard.press(key);
 /** All the texts of the page, as drawn and as stored. */
 const texts = async (page: Page) => {
   await page.evaluate(() => window.settleEdits());

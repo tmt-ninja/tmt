@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -56,12 +57,20 @@ func TestWorkingReadsRecordedTurns(t *testing.T) {
 			if err := os.WriteFile(path, bytes.Join(lines[:tc.midLines], nil), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			entry := &workingEntry{dir: dir, locator: "t.jsonl", batches: map[uint64]string{}}
+			entry := &workingEntry{dir: dir, locator: "t.jsonl", batches: map[uint64]itemTurn{}}
 			parse := workingDrivers[driverKey(tc.driver)].parse
 			if _, gone := entry.refresh(t.Context(), parse, workingReadBytes); gone {
 				t.Fatal("transcript gone")
 			}
-			entry.noteBatch(ptrTo("batch-1"))
+			since, wanted := entry.unnamed()
+			if !wanted {
+				t.Fatal("a new item asks for no turn")
+			}
+			entry.nameBatches([]storage.CaptureBatchSpan{{ID: "before", CreatedMs: since - 9, ClosedMs: ptrTo(since - 5)},
+				{ID: "batch-1", CreatedMs: since - 5}, {ID: "after", CreatedMs: 1 << 50}})
+			if _, again := entry.unnamed(); again {
+				t.Fatal("an item is looked up twice")
+			}
 			mid := entry.row(workingRow{IdentityID: "id"}, "")
 			if !mid.Available || mid.Tool == nil || mid.Tool.Name != tc.tool || mid.Tool.StartedAtMs == 0 || len(mid.Items) != 1 {
 				t.Fatalf("mid-turn %+v tool %+v", mid, mid.Tool)
@@ -95,7 +104,7 @@ func TestWorkingReadsRecordedTurns(t *testing.T) {
 }
 
 func TestWorkingReadMissingTranscriptIsUnavailable(t *testing.T) {
-	entry := &workingEntry{dir: t.TempDir(), locator: "missing.jsonl", batches: map[uint64]string{}}
+	entry := &workingEntry{dir: t.TempDir(), locator: "missing.jsonl", batches: map[uint64]itemTurn{}}
 	if _, gone := entry.refresh(t.Context(), workingDrivers["agy"].parse, workingReadBytes); !gone || entry.dir != "" {
 		t.Fatal("a missing transcript is not gone")
 	}
@@ -116,7 +125,7 @@ func BenchmarkWorkingRefresh(b *testing.B) {
 		if err := os.WriteFile(filepath.Join(dir, "t.jsonl"), bytes.Repeat(recorded, 400), 0o600); err != nil {
 			b.Fatal(err)
 		}
-		entry := &workingEntry{dir: dir, locator: "t.jsonl", batches: map[uint64]string{}}
+		entry := &workingEntry{dir: dir, locator: "t.jsonl", batches: map[uint64]itemTurn{}}
 		entry.refresh(b.Context(), parse, workingReadBytes)
 		b.ResetTimer()
 		for b.Loop() {
@@ -132,7 +141,7 @@ func BenchmarkWorkingRefresh(b *testing.B) {
 			if err := os.WriteFile(filepath.Join(dir, "t.jsonl"), recorded, 0o600); err != nil {
 				b.Fatal(err)
 			}
-			entry := &workingEntry{dir: dir, locator: "t.jsonl", batches: map[uint64]string{}}
+			entry := &workingEntry{dir: dir, locator: "t.jsonl", batches: map[uint64]itemTurn{}}
 			entry.refresh(b.Context(), parse, workingReadBytes)
 			file, err := os.OpenFile(filepath.Join(dir, "t.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
 			if err != nil {

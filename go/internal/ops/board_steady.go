@@ -21,46 +21,107 @@ const (
 	draftGoneMS = 3_000
 )
 
-// askedTurns says for whom the agent works, for a viewer who left out what
-// agents ask it.
+// askedTurns says who asked for each turn: the notes, the text being written,
+// the last text and the report of a turn all take it from here.
 type askedTurns struct {
-	// batches is, for each input batch, whether the viewer wrote a part of it.
-	batches map[string]bool
-	// last is that of the newest input; open is whether it has no answer yet,
-	// and batch is its batch.
+	page   *timelinePage
+	viewer *string
+	// batches is, for each input batch, whether the viewer wrote a part of it,
+	// and ended are those with an answer or a failure.
+	batches, ended map[string]bool
+	// last is whether the newest input is of a turn that the viewer asked in;
+	// open is whether that has no answer yet, and batch is its batch.
 	last, open bool
 	batch      *string
 }
 
-func (s *convSession) askedTurns(page *timelinePage) *askedTurns {
-	viewer := s.context.viewer
-	if !s.onlyUs || viewer == nil || len(page.entries) == 0 && len(s.outgoing)+len(s.sent) > 0 {
-		return nil // without a committed message, the turn may be the viewer's
-	}
-	turns := &askedTurns{batches: map[string]bool{}, last: true}
-	own := func(entry timelineEntry) bool {
-		return !entry.input.sender.other(viewer)
-	}
+func (t *askedTurns) wrote(entry timelineEntry) bool {
+	return entry.kind == timelineInputKind && !entry.waits() && !entry.input.sender.other(t.viewer)
+}
+
+// signed is wrote, and Core knows the sender. Only that outweighs what Core
+// says about whom an answer is for.
+func (t *askedTurns) signed(entry timelineEntry) bool {
+	return t.wrote(entry) && entry.input.sender.identity != nil
+}
+
+func newAskedTurns(page *timelinePage, viewer *string) *askedTurns {
+	turns := &askedTurns{page: page, viewer: viewer, batches: map[string]bool{}, ended: map[string]bool{}, last: true}
 	newest := -1
 	for index, entry := range page.entries {
-		if entry.kind != timelineInputKind || entry.waits() {
-			continue
-		}
-		newest = index
-		if entry.batch != nil {
-			turns.batches[*entry.batch] = turns.batches[*entry.batch] || own(entry)
+		switch {
+		case entry.kind == timelineInputKind && !entry.waits():
+			newest = index
+			if entry.batch != nil {
+				turns.batches[*entry.batch] = turns.batches[*entry.batch] || turns.wrote(entry)
+			}
+		case entry.batch != nil && (entry.kind == timelineFinal || entry.kind == timelineFailure):
+			turns.ended[*entry.batch] = true
 		}
 	}
 	if open := page.openTurn(); open >= 0 {
 		newest, turns.open = open, true
 	}
 	if newest >= 0 {
-		turns.batch, turns.last = page.entries[newest].batch, own(page.entries[newest])
-		if turns.batch != nil {
-			turns.last = turns.batches[*turns.batch]
-		}
+		turns.batch, turns.last = page.entries[newest].batch, turns.own(page.entries[newest].batch, newest, turns.wrote)
 	}
 	return turns
+}
+
+// askedTurns is for a viewer who left out what agents ask each other.
+func (s *convSession) askedTurns(turns *askedTurns) *askedTurns {
+	if !s.onlyUs || s.context.viewer == nil || len(turns.page.entries) == 0 && len(s.outgoing)+len(s.sent) > 0 {
+		return nil // without a committed message, the turn may be the viewer's
+	}
+	return turns
+}
+
+// own: the viewer wrote a part of the turn that has this batch, whoever began
+// it. A message that joins a turn can have its own batch, so the messages
+// before it count too, back to where a turn ended. The batch stands where its
+// first message does, or at this entry.
+func (t *askedTurns) own(batch *string, at int, wrote func(timelineEntry) bool) bool {
+	if batch != nil {
+		if slices.ContainsFunc(t.page.entries, func(entry timelineEntry) bool { return sameOptional(entry.batch, batch) && wrote(entry) }) {
+			return true
+		}
+		if first := slices.IndexFunc(t.page.entries, func(entry timelineEntry) bool {
+			return entry.kind == timelineInputKind && sameOptional(entry.batch, batch)
+		}); first >= 0 {
+			at = first
+		}
+	} else if wrote(t.page.entries[at]) {
+		return true
+	}
+	for index := at - 1; index >= 0; index-- {
+		entry := t.page.entries[index]
+		if entry.kind == timelineFinal || entry.kind == timelineFailure {
+			return false
+		}
+		if wrote(entry) && (entry.batch == nil || !t.ended[*entry.batch]) {
+			return true
+		}
+	}
+	return false
+}
+
+// answers: this is the last text of a turn that the viewer asked in. A batch
+// can have more than one: the next is for whoever wrote after the one before.
+func (t *askedTurns) answers(entry timelineEntry) bool {
+	if t.viewer == nil || entry.kind != timelineFinal || entry.batch == nil {
+		return false
+	}
+	at := slices.IndexFunc(t.page.entries, func(held timelineEntry) bool { return held.id == entry.id })
+	if at < 0 {
+		return false
+	}
+	before := t.page.entries[:at]
+	for index := len(before) - 1; index >= 0; index-- {
+		if before[index].kind == timelineFinal && sameOptional(before[index].batch, entry.batch) {
+			return slices.ContainsFunc(before[index:], func(held timelineEntry) bool { return t.signed(held) && sameOptional(held.batch, entry.batch) })
+		}
+	}
+	return t.own(entry.batch, at, t.signed)
 }
 
 // openTurn is the last message of the turn that has no answer yet, or -1. A
@@ -85,28 +146,43 @@ func (p *timelinePage) openTurn() int {
 }
 
 // leavesOutNote is betweenAgents for a note, which also waits for the
-// message that it belongs to. Only the viewer's own turns have notes: one
-// whose message is not in the page belongs to an older turn or to work that
-// nobody asked for, and would stay below the chat for good. One that was left
-// out does not come back when the viewer's own message joins the turn.
+// message that it belongs to. A note is left out when only others asked for
+// its turn by then: one that was written before the viewer's own message
+// joined does not come back with it. When the page does not say who asked,
+// it shows while the turn runs, like any other (passed).
 func (s *convSession) leavesOutNote(turns *askedTurns, note workingItem) bool {
 	if note.batch != nil && s.awaited[*note.batch] > 0 {
 		return true
 	}
-	if turns == nil {
-		return false
+	if turns == nil || s.leftOut[note.id] {
+		return turns != nil
 	}
 	if note.batch == nil {
-		return !turns.open || !turns.last || turns.batch != nil
+		return turns.open && !turns.last
 	}
-	own, known := turns.batches[*note.batch]
+	own, known := turns.asked(note)
 	if known && !own {
 		if s.leftOut == nil {
 			s.leftOut = map[string]bool{}
 		}
 		s.leftOut[note.id] = true
 	}
-	return !known || s.leftOut[note.id]
+	return known && !own
+}
+
+// asked says whether the viewer wrote a part of the turn of this note, and
+// whether the page tells. Core can name the batches that the turn had by then.
+func (t *askedTurns) asked(note workingItem) (own, known bool) {
+	_, known = t.batches[*note.batch]
+	if note.turn == nil {
+		own = t.own(note.batch, len(t.page.entries), t.wrote)
+		return own, known || own
+	}
+	own = t.batches[*note.batch]
+	for _, batch := range note.turn {
+		own = own || t.batches[batch] && !t.ended[batch]
+	}
+	return own, known || own
 }
 
 // turnState is what the end of the chat may say about the agent's turn.
@@ -130,16 +206,6 @@ func (a *boardApp) turnOf(id string) (turnState, uint64) {
 	return turnOver, 0
 }
 
-// noteAge is what the board knows of a note's turn from when it saw the note.
-type noteAge uint8
-
-const (
-	// noteOpened was there when the chat was opened on a turn that ran.
-	noteOpened noteAge = iota + 1
-	// noteEnded was there when its turn was seen to end.
-	noteEnded
-)
-
 // observeTurn takes the state of the turn for the next paint. The roster can
 // be older than the notes, so a note that comes while the agent looks idle
 // may be the first one of a new turn.
@@ -150,16 +216,12 @@ func (s *convSession) observeTurn(turn turnState) {
 	}
 	s.stale = s.stale || s.turn != turn && len(s.working.items) > 0
 	ends := turn != turnRuns && s.turn == turnRuns
-	if ends || !s.notesSeen {
-		if s.noteAges == nil {
-			s.noteAges = map[string]noteAge{}
+	if ends || turn != turnRuns && !s.notesSeen {
+		if s.endedNotes == nil {
+			s.endedNotes = map[string]bool{}
 		}
 		for _, note := range s.working.items {
-			if turn != turnRuns {
-				s.noteAges[note.id] = noteEnded
-			} else {
-				s.noteAges[note.id] = noteOpened
-			}
+			s.endedNotes[note.id] = true
 		}
 	}
 	s.turn, s.notesSeen = turn, true
@@ -174,11 +236,7 @@ func (s *convSession) passed(p *convPaint, index int) bool {
 	if note.batch != nil && p.batches[*note.batch] {
 		return false // it stands with its message
 	}
-	// Core names the batch of the turn that runs with the first answer.
-	if s.noteAges[note.id] == noteOpened && note.batch == nil && p.openBatch != nil {
-		s.noteAges[note.id] = noteEnded
-	}
-	if s.noteAges[note.id] == noteEnded {
+	if s.endedNotes[note.id] {
 		return s.turn != turnEnding || s.rendered == nil || !slices.Contains(s.rendered.liveNotes, note.id)
 	}
 	return s.turn != turnRuns || slices.ContainsFunc(items[index+1:], func(next workingItem) bool {

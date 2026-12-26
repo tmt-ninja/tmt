@@ -24,6 +24,33 @@ export function nextMountProbeDelay(delayMs: number): number {
   return Math.min(delayMs * 2, 30_000);
 }
 
+/** How often a view may fail alike while Colab answers: over 15 seconds, by the probe's waits. */
+const FAILURES_WHILE_ANSWERED = 5;
+
+/**
+ * Tells a fault of this app from a stop of Colab (#9434): both can be a `TypeError`, but only the
+ * fault comes again each time while Colab answers the whole time.
+ */
+export class AnsweredFailures {
+  #failure: string | undefined;
+  #tries = 0;
+  /** Colab answered and the view is tried again, after `error`. `away`: it had not answered before,
+   * so this was a stop, and the count begins again. */
+  again(error: unknown, away: boolean): void {
+    const failure = String(error);
+    this.#tries = away ? 0 : failure === this.#failure ? this.#tries + 1 : 1;
+    this.#failure = failure;
+  }
+  /** Whether waiting any longer for `error` to pass would promise too much. */
+  stays(error: unknown): boolean {
+    return (
+      error instanceof TypeError &&
+      String(error) === this.#failure &&
+      this.#tries >= FAILURES_WHILE_ANSWERED - 1
+    );
+  }
+}
+
 /** A failed reopen worth another attempt: a readmittable refusal or a cause nobody classified. */
 export function retryableReopen(error: Error): boolean {
   const { recovery, cause } = classify(error);

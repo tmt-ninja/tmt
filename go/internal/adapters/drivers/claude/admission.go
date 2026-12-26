@@ -22,8 +22,8 @@ type StartupCapture struct {
 	Owner        core.ProcessIncarnation
 	StartupInput bool
 	ObservedAtMs uint64
-	// AdmittedWriteContext scopes the verified writer's budget and diagnostics.
-	// Early startup staging keeps its existing context and failure handling.
+	// AdmittedWriteContext scopes the verified writer's diagnostics.
+	// Early startup staging keeps its existing failure handling.
 	AdmittedWriteContext func(context.Context) context.Context
 }
 

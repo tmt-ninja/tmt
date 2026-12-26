@@ -45,7 +45,7 @@ func (s timelineSender) heading() string {
 // addressees are the others that an answer is for, or nil when it is for the
 // viewer or nobody can tell.
 func (p *convPaint) addressees(page *timelinePage, entry timelineEntry, viewer *string) []string {
-	if viewer == nil {
+	if viewer == nil || p.whose.answers(entry) {
 		return nil
 	}
 	if entry.kind == timelineReply {
@@ -85,7 +85,7 @@ func (p *convPaint) addressees(page *timelinePage, entry timelineEntry, viewer *
 	}
 	names = nil
 	for _, reply := range p.replies[*entry.batch] {
-		if reply.body == nil || reply.body.text != final.text || reply.body.originalBytes != final.originalBytes {
+		if !reply.says(final) {
 			continue
 		}
 		to := p.addressees(page, reply, viewer)
@@ -101,6 +101,21 @@ func (p *convPaint) addressees(page *timelinePage, entry timelineEntry, viewer *
 	return names
 }
 
+// says: the reply is this last text, word for word.
+func (e timelineEntry) says(final recentItem) bool {
+	return e.body != nil && e.body.text == final.text && e.body.originalBytes == final.originalBytes
+}
+
+// repeats: this reply to another agent is word for word the last text of a turn
+// that the viewer asked in too. That one is shown, headed to the viewer.
+func (p *convPaint) repeats(page *timelinePage, reply timelineEntry) bool {
+	return p.whose.viewer != nil && reply.batch != nil && p.senders[reply.request].other(p.whose.viewer) &&
+		slices.ContainsFunc(page.entries, func(entry timelineEntry) bool {
+			final, held := page.responses[entry.responseID]
+			return entry.kind == timelineFinal && sameOptional(entry.batch, reply.batch) && held && reply.says(final) && p.whose.answers(entry)
+		})
+}
+
 func (p *convPaint) agent(identity string) (string, bool) {
 	if p.inventory == nil {
 		return "", false
@@ -111,8 +126,8 @@ func (p *convPaint) agent(identity string) (string, bool) {
 
 // reportAfter names those who started the turn of a report, or nothing when
 // the viewer did or may have: nothing is folded on a guess.
-func reportAfter(entry timelineEntry, asked []timelineEntry, viewer *string) []string {
-	if viewer == nil || entry.kind != timelineFinal || entry.batch == nil || slices.ContainsFunc(entry.acknowledgements, func(key timelineAcknowledgement) bool { return key.identity == *viewer }) {
+func (p *convPaint) reportAfter(entry timelineEntry, asked []timelineEntry, viewer *string) []string {
+	if viewer == nil || p.whose.answers(entry) || entry.kind != timelineFinal || entry.batch == nil || slices.ContainsFunc(entry.acknowledgements, func(key timelineAcknowledgement) bool { return key.identity == *viewer }) {
 		return nil
 	}
 	var names []string

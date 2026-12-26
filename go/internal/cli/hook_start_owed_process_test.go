@@ -217,3 +217,69 @@ func TestALateStartTextComesWithTheNextPromptOnce(t *testing.T) {
 		})
 	}
 }
+
+// #9487: a start that came before its launch was admitted waited 500 ms for
+// another writer and then gave the member's session up, though most of its time
+// was left and no later event repeats it.
+func TestAStartWaitsForAnotherWriter(t *testing.T) {
+	tmt, bin := slowStartTools(t, "claude", "pi")
+	for _, tool := range []string{"claude", "pi"} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			w := newRestartWorld(t, tmt, bin)
+			gate := t.TempDir()
+			w.server.Run("set-environment", "-g", slowStartHookEnv, gate)
+			w.env = append(w.env, slowStartHookEnv+"="+gate)
+			pane := w.terminal()
+			conn, err := w.database().Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			exec := func(statement string) {
+				t.Helper()
+				if _, err := conn.ExecContext(t.Context(), statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.say(pane, w.tmt+" run --save worker "+tool)
+			// The start options are the last thing written before the agent starts;
+			// its hook and its launch's admission come after them.
+			for end := time.Now().Add(40 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+				exec("BEGIN IMMEDIATE")
+				var recorded int
+				if err := conn.QueryRowContext(t.Context(), "SELECT count(*) FROM identity_start_options WHERE options IS NOT NULL").Scan(&recorded); err != nil {
+					t.Fatal(err)
+				}
+				if recorded == 1 {
+					break
+				}
+				exec("ROLLBACK")
+				if time.Now().After(end) {
+					t.Fatalf("no start options were recorded\n%s", w.screens())
+				}
+			}
+			for end := time.Now().Add(40 * time.Second); len(w.starts()) != 1; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("the agent did not start\n%s", w.screens())
+				}
+			}
+			// The other writer is busy for longer than an ordinary hook write waits.
+			time.Sleep(1500 * time.Millisecond)
+			exec("ROLLBACK")
+			var member listedMember
+			defer func() {
+				if t.Failed() {
+					t.Logf("worker is %+v", member)
+				}
+			}()
+			// A start before its admission may say that it has no context yet:
+			// the next prompt brings the text it owes.
+			w.until("the member's session is known", func() bool {
+				member = w.member("worker")
+				return member.RunningDriver == tool && member.Resume.Session == w.starts()[0].Session &&
+					(tool == "pi" || member.Session.Activity.State == "idle")
+			})
+		})
+	}
+}

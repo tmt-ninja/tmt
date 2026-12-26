@@ -61,3 +61,15 @@ test('lost and unkept device keys name what helps and never offer a reload', () 
   expect(copy()).not.toContain(text.reload);
   expect(copy()).not.toContain(text.registrationFailed);
 });
+
+test('a tab that fails while Colab answers says so and offers Reload (#9434)', () => {
+  setupPage();
+  const host = document.getElementById('root')!;
+  const root = createRoot(host);
+  onTestFinished(() => act(() => root.unmount()));
+  act(() => root.render(createElement(MountedNotice, { state: 'failed', stays: true })));
+  const card = host.querySelector('main')!;
+  expect(card.textContent).toContain(text.mountRecoveryStays);
+  expect(card.textContent).not.toContain(text.mountRecoveryBody);
+  expect(card.querySelector('button')?.textContent).toBe(text.reload);
+});

@@ -6,7 +6,7 @@ import { clockDifference, clockRefused, watchClock } from './clock-difference.js
 import { DeviceKeyError } from './keyring.js';
 import { passes } from './connection-state.js';
 import { mountAnswers } from './mount-probe.js';
-import { FIRST_MOUNT_PROBE_DELAY_MS, nextMountProbeDelay } from './readmit.js';
+import { AnsweredFailures, FIRST_MOUNT_PROBE_DELAY_MS, nextMountProbeDelay } from './readmit.js';
 import { ReopenFailedError } from './registration.js';
 import { SessionLimitError } from './session-limit-error.js';
 
@@ -19,6 +19,8 @@ export type MountedSnapshot =
       retrying?: boolean;
       /** Colab does not answer; the tab opens by itself once it does. */
       waiting?: boolean;
+      /** Colab answers, and the tab failed alike each time it was tried. */
+      stays?: boolean;
       /** How far this device's clock is ahead of the machine's, when that is why it was refused. */
       clock?: number;
     }
@@ -39,6 +41,7 @@ export function startMounted(options: { session?: SharedSession } = {}) {
   let probe: number | undefined;
   let probeDelay = FIRST_MOUNT_PROBE_DELAY_MS;
   let stopClock: (() => void) | undefined;
+  const failures = new AnsweredFailures();
   const publish = (next: MountedSnapshot) => {
     if (closed) return;
     snapshot = next;
@@ -79,12 +82,13 @@ export function startMounted(options: { session?: SharedSession } = {}) {
   }
   /** Colab stopped while the tab opened. It opens again once Colab answers, and waits longer after
    * each attempt, one that failed again included (#8174). */
-  function openOnceBack() {
+  function openOnceBack(error: unknown, away = false) {
     probe = window.setTimeout(async () => {
       probeDelay = nextMountProbeDelay(probeDelay);
       const back = await mountAnswers(mountUrl(), controller.signal);
       if (closed) return;
-      if (!back) return openOnceBack();
+      if (!back) return openOnceBack(error, true);
+      failures.again(error, away);
       publish({ state: 'loading' });
       void open();
     }, probeDelay);
@@ -125,13 +129,15 @@ export function startMounted(options: { session?: SharedSession } = {}) {
         }, 60_000);
         return publish({ state: 'failed', retrying: true });
       }
-      if (!unconfirmed && passes(error)) {
+      const stays = failures.stays(error);
+      if (!unconfirmed && !stays && passes(error)) {
         publish({ state: 'failed', waiting: true });
         void buildWatch.check();
-        return openOnceBack();
+        return openOnceBack(error);
       }
       publish({
         state: 'failed',
+        stays,
         limit: error instanceof SessionLimitError ? error : undefined,
         keys: error instanceof DeviceKeyError ? error : undefined,
       });
