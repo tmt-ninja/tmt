@@ -68,7 +68,7 @@ export const shareText = {
   shutDown:
     'The share service is shut down, so nothing new was shared. You can still stop sharing, which brings the shared text back.',
   replaced:
-    'Nothing changed: the hosted service does not take this Mac. Another Mac took it over, or a change of the service was cut off here. In a terminal, tmt colab share hosted deploy finishes such a change.',
+    'Nothing changed: the hosted service does not take this Mac. Another Mac took its place, or a change of the service was cut off here. In a terminal, tmt colab share hosted deploy finishes such a change, or asks whether this Mac takes the service back.',
   noPerson:
     'This workspace does not know yet who may sign in. Nothing was shared. Run `tmt colab share hosted access WORKSPACE` in a terminal on this computer.',
   unfinishedWorkspace:

@@ -74,10 +74,6 @@ func (t *turn) guest(op string) error {
 
 // row is what the list of all pages shows of this one. It leaves the text unread.
 func (t *turn) row() error {
-	at, err := t.service.Standing(t, t.id)
-	if err != nil {
-		return err
-	}
 	raw, err := t.store.Part(t, "meta")
 	if err != nil {
 		return err
@@ -89,7 +85,7 @@ func (t *turn) row() error {
 	if err = json.Unmarshal(raw, &meta); err != nil {
 		return err
 	}
-	row := object{"id": t.id, "title": meta.Title, "state": at.State, "at": t.address.Made}
+	row := object{"id": t.id, "title": meta.Title, "state": t.state, "at": t.address.Made}
 	if meta.Icon != nil {
 		row["icon"] = meta.Icon
 	}

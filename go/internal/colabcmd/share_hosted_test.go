@@ -61,9 +61,19 @@ func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, er
 	switch args[0] {
 	case "deployments":
 		if s.exists {
-			return nil, nil
+			return []byte(`{"created_on":"2026-12-26T01:02:03Z","versions":[{"version_id":"v1"}]}`), nil
 		}
 		return nil, &sharehost.Failed{Text: "This Worker does not exist on your account. [code: 10007]"}
+	case "versions":
+		held := []map[string]string{{"name": "REGISTRATION", "text": s.registration}, {"name": "CLOSED", "text": strconv.FormatBool(s.closed)}}
+		if s.registration == "" {
+			held = held[1:]
+		}
+		if s.hash != "" {
+			held = append(held, map[string]string{"name": "OWNER_SHA256"})
+		}
+		raw, _ := json.Marshal(map[string]any{"resources": map[string]any{"bindings": held}})
+		return raw, nil
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "wrangler.json"))
 	if err != nil {
@@ -125,7 +135,7 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 			case s.door:
 				return &shares.Refused{Status: 403, Code: "SHARE_DOOR"}
 			case hex.EncodeToString(sum[:]) != s.hash:
-				return &shares.Refused{Status: 401, Code: "SHARE_KEY"}
+				return &shares.Refused{Status: 401, Code: shares.Replaced}
 			case strconv.FormatUint(w.Registration, 10) != s.registration:
 				return &shares.Refused{Status: 409, Code: "SHARE_REPLACED"}
 			}
@@ -606,5 +616,76 @@ func TestTheToolIsFetchedOnlyAfterAYes(t *testing.T) {
 	c.ask = func(string) (bool, error) { t.Error("asked again"); return false, nil }
 	if _, err := run("deploy", "trial", "--host", trialHost, "--dry-run"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A second computer never puts something over a service in use before a person
+// said so, and the first one then changes nothing there any more.
+func TestAnotherComputerTakesAServiceOverOnlyAfterAYes(t *testing.T) {
+	c, s, run := hostedTest(t)
+	made(t, c, run)
+	first, hash, put := workspaceNow(t, c), s.hash, s.put
+	firstRoot, secondRoot := c.root, t.TempDir()
+
+	c.root = secondRoot
+	c.ask = func(question string) (bool, error) {
+		return !strings.Contains(question, "takes its place"), nil
+	}
+	if text, err := run("deploy", "trial", "--host", trialHost); err == nil || !strings.HasPrefix(text, "Nothing was changed") || s.put != put {
+		t.Fatalf("after a no: %v %s", err, text)
+	}
+	if list, err := shares.Read(c.root); err != nil || len(list.List) != 0 {
+		t.Fatalf("kept after a no: %v %v", list, err)
+	}
+	c.ask = func(string) (bool, error) { return true, nil }
+	for range 2 { // again changes nothing
+		if text, err := run("deploy", "trial", "--host", trialHost); err != nil || !strings.Contains(text, "still shares there") || s.put != put || s.hash != hash {
+			t.Fatalf("after a yes: %v %s", err, text)
+		}
+	}
+	if text, err := run("close", "trial"); err == nil || !strings.Contains(text, "another computer") || s.put != put {
+		t.Fatalf("closed for the other one: %v %s", err, text)
+	}
+	s.fenced = shares.ErrOpen
+	types(t, c, signIn...)
+	if text, err := run("access", "trial"); err == nil || !strings.HasPrefix(text, "Nothing was changed") || s.put != put {
+		t.Fatalf("an open address: %v %s", err, text)
+	}
+	s.fenced, s.breaks = nil, "deploy" // it was done, and the answer was lost
+	types(t, c, signIn...)
+	if _, err := run("access", "trial"); err == nil || workspaceNow(t, c).Ready() == nil {
+		t.Fatal("a cut takeover is done")
+	}
+	s.breaks = ""
+	types(t, c, signIn...)
+	if text, err := run("access", "trial"); err != nil || !strings.Contains(text, "shares at") || s.door {
+		t.Fatalf("the takeover: %v %s", err, text)
+	}
+	second := workspaceNow(t, c)
+	if second.Ready() != nil || second.Takes || !proven(second) || second.Registration <= first.Registration || s.hash == hash || s.registration != strconv.FormatUint(second.Registration, 10) {
+		t.Fatalf("taken over: %+v", second)
+	}
+	if text, err := run("deploy", "trial"); err != nil || !strings.Contains(text, "runs at") {
+		t.Fatalf("an update from the second one: %v %s", err, text)
+	}
+
+	c.root = firstRoot
+	hash, put = s.hash, s.put
+	c.ask = func(string) (bool, error) { return false, nil }
+	for _, args := range [][]string{{"deploy", "trial"}, {"deploy", "trial", "--new-key"}, {"access", "trial"}, {"close", "trial"}, {"open", "trial"}} {
+		types(t, c, signIn...)
+		if text, err := run(args...); err == nil || !strings.HasPrefix(text, "Nothing was changed") || !strings.Contains(text, "ther computer") || s.put != put || s.hash != hash {
+			t.Fatalf("%v from the first one: %v %s", args, err, text)
+		}
+	}
+	// It forgets the service without touching it.
+	c.reads = func(question string) (string, error) {
+		if !strings.Contains(question, "nothing changes there") {
+			t.Errorf("asked: %s", question)
+		}
+		return "trial", nil
+	}
+	if text, err := run("remove", "trial"); err != nil || s.put != put || !s.exists {
+		t.Fatalf("forgotten: %v %s", err, text)
 	}
 }

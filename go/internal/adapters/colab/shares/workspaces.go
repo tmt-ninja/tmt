@@ -48,6 +48,9 @@ type Workspace struct {
 	// the service is being given. Until it takes that, nobody can say which it has.
 	Unmade bool   `json:"unmade,omitempty"`
 	Next   string `json:"next,omitempty"`
+	// Takes is a service of another computer that a person moves here. Until it took
+	// this one's key, that one shares there.
+	Takes bool `json:"takes,omitempty"`
 	// Closed is a hosted service that a person shut down.
 	Closed bool `json:"closed,omitempty"`
 	// Registration is this computer's number at a hosted service, which takes no

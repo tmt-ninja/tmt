@@ -176,13 +176,13 @@ func sharingRefusal(err error) error {
 		return codedError{409, "COLAB_SHARE_NO_ROOM", err}
 	}
 	if errors.As(err, &refused) {
-		if lost(refused) {
+		if refused.Code != shares.Replaced && lost(refused) {
 			return codedError{409, "COLAB_SHARE_LOST", err}
 		}
 		switch refused.Code {
 		case "SHARE_DISK":
 			return codedError{409, "COLAB_SHARE_DISK", err}
-		case "SHARE_REPLACED":
+		case shares.Replaced:
 			return codedError{409, "COLAB_SHARE_REPLACED", err}
 		case "SHARE_CLOSED":
 			return codedError{409, "COLAB_SHARE_CLOSED", err}
@@ -564,9 +564,9 @@ func (s *Server) stopSharing(ctx context.Context, id string) (p shares.Page, err
 }
 
 // lost reports that a service does not have the page: it says so, or it is
-// another one, with another key.
+// another one, with another key, or another computer has it now.
 func lost(r *shares.Refused) bool {
-	return r.Status == http.StatusNotFound || r.Status == http.StatusUnauthorized
+	return r.Status == http.StatusNotFound || r.Status == http.StatusUnauthorized || r.Code == shares.Replaced
 }
 
 // giveUpShared ends the sharing without the shared text, so that a page whose

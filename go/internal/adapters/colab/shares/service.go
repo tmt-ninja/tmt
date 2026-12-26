@@ -32,6 +32,9 @@ type Refused struct {
 
 func (e *Refused) Error() string { return "the share service refused: " + e.Code }
 
+// Replaced is the code of a hosted service that listens to another computer.
+const Replaced = "SHARE_REPLACED"
+
 const (
 	quick     = 20 * time.Second
 	publish   = 5 * time.Minute
@@ -113,6 +116,10 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 			return nil, fmt.Errorf("%w: status %d", ErrUnreachable, reply.StatusCode)
 		}
 		refused := &Refused{Status: reply.StatusCode, Code: refusal.Code}
+		// Whoever takes a hosted service over gives it a new key.
+		if w.Hosted && refused.Code == "SHARE_KEY" {
+			refused.Code = Replaced
+		}
 		if n, err := strconv.ParseUint(reply.Header.Get("Retry-After"), 10, 32); err == nil {
 			refused.Until = time.Now().Add(time.Duration(n) * time.Second)
 		}

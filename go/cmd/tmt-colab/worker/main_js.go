@@ -33,6 +33,7 @@ type turn struct {
 	store      *objectstore.Store
 	service    *sharepage.Service
 	address    colabpage.Address
+	state      colabpage.State
 	out        object
 }
 
@@ -59,6 +60,14 @@ func dispatch(_ js.Value, args []js.Value) (reply any) {
 		t.address, err = t.service.Person(t, t.id, t.text("person"))
 		if err != nil || op == "socket" && t.address.ID != t.text("address") {
 			return fail(401, "SHARE_ENDED")
+		}
+		// A person's own store does not tell how the page stands.
+		if op == "row" {
+			at, err := t.service.Standing(t, t.id)
+			if err != nil {
+				return failure(err)
+			}
+			t.state = at.State
 		}
 		t.service.Close()
 		if t.store, err = objectstore.ForGuest(db, t.id, t.address.ID); err != nil {
