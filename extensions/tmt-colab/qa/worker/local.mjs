@@ -57,11 +57,25 @@ const certs = JSON.stringify({
 const adapter = `
 import worker,{Page as LivePage,Index as LiveIndex} from "./worker.mjs";
 import door from "./door.mjs";
+// Settings that a deployment changed. They outlive an instance, as there.
+let changed={};
 export class Index extends LiveIndex{
  constructor(ctx,env){
- super(ctx,env);
+ super(ctx,{...env,...changed});
+ this.instance=crypto.randomUUID();
  if(env.FULL==="tomorrow")this.sql.exec("UPDATE budget SET day=day-1");
  if(env.FULL==="true" || env.FULL==="allocated")this.sql.exec("INSERT OR REPLACE INTO budget VALUES(?,?,?,?)",Math.floor(Date.now()/86400000),30000,3000000,60000);
+ }
+ async fetch(req){
+ const trial=req.headers.get("X-Trial-Line");
+ if(trial==="instance")return Response.json(this.instance);
+ if(trial==="abort")this.ctx.abort("trial");
+ if(trial){
+ changed=JSON.parse(trial);
+ this.env={...this.env,...changed};
+ return new Response(null,{status:204});
+ }
+ return super.fetch(req);
  }
 }
 let memory,boots=0,maxPiece=0,reads=0,writes=0;
@@ -198,7 +212,7 @@ export default {fetch(req,env){
  url.hostname=req.headers.get("X-Trial-URL")??env.HOST;
  const h=new Headers(req.headers);
  h.set("Host",h.get("X-Trial-Host")??url.host);
- if(h.get("Upgrade")==="websocket")h.set("Origin","https://"+env.HOST);
+ if(h.get("Upgrade")==="websocket" && url.pathname!=="/owner/line")h.set("Origin","https://"+env.HOST);
  // What Access adds for whoever may enter that part, unless a test says otherwise.
  const given=h.get("X-Trial-Access");
  const part=url.pathname.startsWith("/owner/")?"owner":url.pathname.startsWith("/mcp/")?"agent":"person";
@@ -209,6 +223,7 @@ export default {fetch(req,env){
  const test=env.INDEX.get(env.INDEX.idFromName("test-"+h.get("X-Trial-Index")));
  return test.fetch(request);
  }
+ if(h.has("X-Trial-Line"))return env.INDEX.get(env.INDEX.idFromName("workspace")).fetch(request);
  const config={...env};
  if(h.has("X-Trial-Bad"))delete config[h.get("X-Trial-Bad")];
  if(h.has("X-Trial-Door"))return door.fetch(request,{...config,PROOF:"trial"});
@@ -223,6 +238,7 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
     'access.mjs',
     'door.mjs',
     'limits.mjs',
+    'mac.mjs',
     'bridge.mjs',
     'tabs.mjs',
     'files.mjs',
@@ -264,7 +280,7 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
  ${Object.entries(text)
    .map(([name, value]) => `(name="${name}",text=${JSON.stringify(value)})`)
    .join(',')},
- (name="FULL",text="${full}"),(name="HOST",text="${host}"),(name="OWNER_SHA256",text="${sha(owner)}"),(name="CLOSED",text="${closed}")]);
+ (name="FULL",text="${full}"),(name="HOST",text="${host}"),(name="OWNER_SHA256",text="${sha(owner)}"),(name="REGISTRATION",text="7"),(name="CLOSED",text="${closed}")]);
  `
   );
   const child = spawn(process.env.WORKERD, ['serve', 'local.capnp', '--control-fd=1'], {

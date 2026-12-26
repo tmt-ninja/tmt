@@ -15,6 +15,7 @@ configured host, local assets, a sign-in of its own with its own keys, and a sta
 out=$(mktemp -d)
 sh extensions/tmt-colab/worker/build.sh "$out"
 node extensions/tmt-colab/qa/worker/smoke.mjs "$out"
+node extensions/tmt-colab/qa/worker/presence.mjs "$out"
 node extensions/tmt-colab/qa/worker/memory.mjs "$out" --hour
 ```
 
@@ -45,6 +46,9 @@ through the bridge and metered page SQL rows. The local isolate has a separate
   and MCP handlers as the native server. Tabs in `tabs.mjs` retain their
   identities across hibernation. A new operation reads current permissions.
   Ending an address closes its sockets. Bytes already queued can still arrive.
+- `mac.mjs` holds the one line from the owner's Mac in the index object and asks
+  over it whether the Mac answers. It has no timer while no question is open, so
+  the object sleeps.
 - `files.mjs` takes raw PUTs. A browser that receives `stream:true` uses
   `/api/guest/<page>/files/<id>` with a percent-encoded `X-Colab-Name`.
   Both clients send lowercase hex `X-Content-SHA256`. Each 512 KiB piece

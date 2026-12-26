@@ -1,3 +1,4 @@
+import { Mac } from './mac.mjs';
 // The index grants bounded batches. A sleeping page keeps its unspent
 // balance. Remove the checkpoint before spending so a crash cannot replay it.
 const day = 86400000;
@@ -20,8 +21,9 @@ export function daily() {
     }
   );
 }
-export function index(env, op) {
-  return env.INDEX.get(env.INDEX.idFromName('workspace')).fetch('https://index.invalid/' + op);
+export function index(env, op, init) {
+  const workspace = env.INDEX.get(env.INDEX.idFromName('workspace'));
+  return workspace.fetch('https://index.invalid/' + op, init);
 }
 // Allow two checkpoint writes even for reads. Publishing can touch every
 // block. Charge a stream for all its pulls up front.
@@ -77,7 +79,9 @@ export async function allowance(page, id, op, length = 0) {
 
 export class Index {
   constructor(ctx, env) {
+    this.ctx = ctx;
     this.env = env;
+    this.mac = new Mac(this);
     this.sql = ctx.storage.sql;
     this.sql.exec(
       'CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,generation TEXT) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS budget(day INTEGER PRIMARY KEY,requests INTEGER,read INTEGER,write INTEGER)'
@@ -107,6 +111,8 @@ export class Index {
   }
   async fetch(req) {
     const [, op, arg, fields] = new URL(req.url).pathname.split('/');
+    if (op === 'line') return this.mac.open(req);
+    if (op === 'mac') return this.mac.ask();
     const day = today();
     if (op === 'reserve') {
       const amount = { requests: 0, read: 0, write: 0 };
@@ -166,5 +172,14 @@ export class Index {
       },
       { headers }
     );
+  }
+  webSocketMessage(ws, body) {
+    this.mac.message(ws, body);
+  }
+  webSocketClose(ws) {
+    this.mac.closed(ws);
+  }
+  webSocketError(ws) {
+    this.mac.closed(ws);
   }
 }

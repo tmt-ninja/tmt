@@ -47,6 +47,8 @@ async function owner(req, env) {
 function route(path, method) {
   const [, first, second, id, what, last, ...extra] = path.split('/');
   if (extra.length) return;
+  if (path === '/owner/line' && method === 'GET') return { op: 'line' };
+  if (path === '/api/mac' && method === 'GET') return { op: 'mac' };
   if (first === 'owner' && second === 'pages') {
     if (id === undefined && method === 'GET') return { op: 'pages' };
     if (!uuid.test(id)) return;
@@ -123,7 +125,13 @@ async function request(req, env) {
   const r = route(url.pathname, req.method);
   if (!r?.op) return !isOwner && req.method === 'GET' ? app(env, url) : refuse(404, 'NOT_FOUND');
   if (!recovery.has(r.op) && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
-  if (r.op === 'pages') return index(env, 'pages');
+  if (r.op === 'pages' || r.op === 'mac') return index(env, r.op);
+  if (r.op === 'line') {
+    const h = new Headers({ 'X-Colab-Until': String(guest.until) });
+    for (const name of ['Upgrade', 'Sec-WebSocket-Protocol'])
+      if (req.headers.has(name)) h.set(name, req.headers.get(name));
+    return index(env, 'line', { headers: h });
+  }
   const h = new Headers(req.headers);
   h.delete('Authorization');
   h.delete('X-Colab-List');

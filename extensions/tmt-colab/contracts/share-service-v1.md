@@ -209,6 +209,34 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   stays read-only until its text came home and the copy there was removed.
 - **Shut down** (`CLOSED`), it answers guests, uploads and publishing with 503 `SHARE_CLOSED` and closes connections. Reading, ending and removing go on for whoever shares.
 
+### Whether the Mac answers
+
+Remote on the computer of whoever shares keeps **one** connection to the service, however many pages it has. A page can ask over it whether that computer answers.
+Nothing else goes over it: no talk, no page and no request of a browser.
+
+`GET /owner/line` opens it, a WebSocket with the protocol `colab-line-v1`, let in as all of `/owner/`. Each message is one JSON object in a text message of at most 1,024 bytes,
+with exactly these members. `nonce` is 16 random bytes in base64url.
+
+| From        | Message                                  |                               |
+| ----------- | ---------------------------------------- | ----------------------------- |
+| The Mac     | `{channel:0, type:"hello", version:1}`   | First, within 10 seconds      |
+| The service | `{channel:0, type:"welcome", version:1}` | The line stands               |
+| The service | `{channel:0, type:"ask", nonce}`         | For a question of a page      |
+| The Mac     | `{channel:0, type:"answer", nonce}`      | The same `nonce`, immediately |
+
+- Channel 0 is the line itself. Another channel or type, a missing or added member and a binary message end the line with 1008, on either side.
+- 4002 ends a line whose `version` the service does not know. 4001 ends the older line when a newer one has said hello.
+- The Mac sends a ping frame each 45 seconds. The runtime answers it, and the service's object sleeps on.
+- The service holds a line against its present settings, key and sign-in whenever it uses it, as a deployment does not end the connections of an object that sleeps.
+
+**`GET /api/mac`**, for the person, answers `{mac:"answers"}` or `{mac:"silent"}`, and never from an earlier answer:
+
+- `answers`: this question's `nonce` came back within 5 seconds.
+- `silent`: there is no line, or nothing came back in that time.
+- Anything else, as 429 `BUSY` after 20 questions in a minute, 503, or no reply, means that it is **not known**. So does a line or a setting that changed during the question.
+
+Questions at the same time share one. The answer proves that Remote runs there and holds the line, not that an agent is free, and not that this browser is on that computer.
+
 ### Making, shutting down and deleting it
 
 `tmt colab share hosted` is for a person only and runs Cloudflare's tool Wrangler in one fixed version, which npx fetches after a yes.
