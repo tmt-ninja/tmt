@@ -176,7 +176,12 @@ func (app application) runHeadless(ctx context.Context, root home.Root, inv invo
 	}
 	_, _ = fmt.Fprintln(stdout, "Headless: this terminal only shows. Write to the agent on the board ("+flavor.Binary+" ops) or with "+flavor.Binary+" talk.")
 	left, err := headless.Serve(ctx, headless.Member{Root: root, Pane: pane, Agent: agent, Conversation: conversation,
-		Observer: observer, Screen: stdout, BelowAgent: observer.BelowAgent})
+		Observer: observer, Screen: stdout, BelowAgent: observer.BelowAgent,
+		Waiting: func(waiting bool) error {
+			bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			return recordWaitingQuestion(bounded, root, pane, waiting)
+		}})
 	warnCommandsLeft(stderr, left)
 	if err != nil {
 		return fail(bindingFailure("HEADLESS_FAILED", err.Error()+".", 1))
@@ -197,18 +202,61 @@ func warnCommandsLeft(stderr io.Writer, left []headless.Command) {
 	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "look at each, then end it with: kill PROCESS")
 }
 
+const questionMark = "member.headless-question"
+
+// Only the current runner can change the marker for its member.
+func recordWaitingQuestion(ctx context.Context, root home.Root, pane string, waiting bool) error {
+	self := ownNoticeProcess(ctx)
+	if self == nil {
+		return errors.New("could not identify the question owner")
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.Write(ctx, func(tx ports.StoreTx) error {
+		rows, err := tx.Bindings().ListByPane(core.BuiltinHost, pane)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].Session.Runtime == nil || *rows[0].Session.Runtime != *self {
+			return errors.New("the question owner changed")
+		}
+		change := core.MetadataChange{Key: questionMark}
+		if waiting {
+			change.Value = new("waiting")
+		}
+		_, err = tx.Identities().ApplyMetadata(rows[0].IdentityID, []core.MetadataChange{change})
+		return err
+	})
+}
+
 // recordHeadless keeps where this member lives from this start on.
 func (app application) recordHeadless(ctx context.Context, store ports.Store, id core.IdentityID, stderr io.Writer) {
 	err := store.Write(ctx, func(tx ports.StoreTx) error {
 		metadata, err := tx.Identities().ReadMetadata(id)
-		if err != nil || (metadata[core.MemberHeadlessKey] != "") == app.headless() {
+		if err != nil {
 			return err
 		}
-		change := core.MetadataChange{Key: core.MemberHeadlessKey}
-		if app.headless() {
-			change.Value = new("true")
+		var changes []core.MetadataChange
+		if (metadata[core.MemberHeadlessKey] != "") != app.headless() {
+			change := core.MetadataChange{Key: core.MemberHeadlessKey}
+			if app.headless() {
+				change.Value = new("true")
+			}
+			changes = append(changes, change)
 		}
-		_, err = tx.Identities().ApplyMetadata(id, []core.MetadataChange{change})
+		switch metadata[questionMark] {
+		case "waiting":
+			changes = append(changes, core.MetadataChange{Key: questionMark, Value: new("lost")})
+		case "lost":
+			changes = append(changes, core.MetadataChange{Key: questionMark})
+		}
+		if len(changes) == 0 {
+			return nil
+		}
+		_, err = tx.Identities().ApplyMetadata(id, changes)
 		return err
 	})
 	if err != nil {

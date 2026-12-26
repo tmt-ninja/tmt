@@ -121,6 +121,17 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	}
 	w.until("the question", func() bool { return len(stream().Questions) == 1 })
 	question := stream().Questions[0]
+	db := w.database()
+	checkWaiting := func(want bool) {
+		t.Helper()
+		var waiting bool
+		err := db.QueryRowContext(w.ctx, "SELECT EXISTS(SELECT 1 FROM identity_metadata WHERE identity_id=? AND key=? AND value='waiting')",
+			w.member("worker").ID, questionMark).Scan(&waiting)
+		if err != nil || waiting != want {
+			t.Fatalf("question marker %v, want %v: %v, events %+v", waiting, want, err, stream().Events)
+		}
+	}
+	checkWaiting(true)
 	if tool := question.Form.Tool; tool == nil || tool.Command == nil || *tool.Command != "touch x" {
 		t.Fatalf("%+v", question)
 	}
@@ -138,6 +149,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		t.Fatalf("a second answer, exit %s: %s", status, screen)
 	}
 	w.until("the turn to end", func() bool { return !stream().Working })
+	checkWaiting(false)
 	// Its hooks run below the runner and reach the member all the same.
 	w.until("the member to be idle", func() bool { return w.member("worker").Session.Activity.State == "idle" })
 

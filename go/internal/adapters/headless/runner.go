@@ -117,6 +117,8 @@ type Member struct {
 	Screen       io.Writer
 	// BelowAgent says whether an agent is above a process that answers.
 	BelowAgent func(ctx context.Context, pid int) (bool, error)
+	// Waiting records only the first open and last close, never form contents.
+	Waiting func(bool) error
 }
 
 type runner struct {
@@ -260,6 +262,15 @@ func (r *runner) noteCommands(ctx context.Context) {
 }
 
 func (r *runner) take(event Event) {
+	// The event reader is the only writer of questions. Record the transition
+	// before publishing it, without holding the stream lock over storage I/O.
+	if r.Waiting != nil {
+		opening := event.Kind == EventQuestionOpened && len(r.questions) == 0
+		closing := event.Kind == EventQuestionGone && len(r.questions) == 1 && r.questions[0].asked == event.ID
+		if (opening || closing) && r.Waiting(opening) != nil {
+			r.take(Event{Kind: EventNotice, AtMs: event.AtMs, Text: "Could not save whether a question was waiting. After a restart, check the conversation."})
+		}
+	}
 	r.mu.Lock()
 	r.cursor++
 	event.Cursor = r.cursor

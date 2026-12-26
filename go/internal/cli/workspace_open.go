@@ -408,10 +408,18 @@ func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv
 	if failure != nil {
 		return failure
 	}
+	// Selecting a snapshot alone does not select a terminal.
+	if name == "" {
+		name = source.Host
+	}
+	if !inv.json {
+		describeHeadless(stderr, source.Members(), inv.options["host"])
+	}
 	if source.Host == name {
 		switch name {
 		case "pty":
-			return app.runBuiltinWorkspaceRestore(ctx, root, inv, stderr)
+			choice, _ := source.BuiltinMembers()
+			return app.runBuiltinWorkspaceRestore(ctx, root, inv, choice, stderr)
 		case "tmux":
 			return app.runTmuxSource(ctx, root, inv, source, stderr)
 		}
@@ -472,7 +480,7 @@ func (app application) restoreEverybodyIn(ctx context.Context, root home.Root, i
 	if !interactive {
 		return app.restoreEverybody(ctx, root, inv, found, target, nil, stderr)
 	}
-	app.describe(ctx, root, stderr, &found)
+	app.describe(ctx, root, stderr, &found, name)
 	if ask.confirm("\nOpen them in "+hostLabel(name)+"?") != nil {
 		return restoreDeclined()
 	}
