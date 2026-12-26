@@ -20,6 +20,10 @@ export interface BlockSelection {
 
 const order = (tree: BlockTree) => tree.flat().map((block) => block.id);
 
+/** A topic that is selected by itself. It means all of the topic, also what is in it (#9479). */
+const topicAlone = (tree: BlockTree, { anchor, focus }: BlockSelection) =>
+  anchor === focus && tree.get(anchor)?.type === 'topic';
+
 /** The selected blocks in reading order. */
 export function selectedIds(
   tree: BlockTree,
@@ -31,6 +35,7 @@ export function selectedIds(
   const to = ids.indexOf(selection.focus);
   if (from < 0 && to < 0) return [];
   if (from < 0 || to < 0) return [ids[Math.max(from, to)]!];
+  if (topicAlone(tree, selection)) return ids.filter((id) => tree.within(id, selection.anchor));
   return ids.slice(Math.min(from, to), Math.max(from, to) + 1);
 }
 
@@ -39,7 +44,8 @@ export function selectBlock(id: string): BlockSelection {
   return { anchor: id, focus: id };
 }
 
-/** Shift+↑ / Shift+↓: the focus moves one block, stopping at the page's ends. */
+/** Shift+↑ / Shift+↓: the focus moves one block, stopping at the page's ends. From a topic that is
+ * selected by itself it goes on beside the topic, which stays selected whole. */
 export function extendSelection(
   tree: BlockTree,
   selection: BlockSelection,
@@ -48,6 +54,12 @@ export function extendSelection(
 ): BlockSelection {
   const at = ids.indexOf(selection.focus);
   if (at < 0) return selection;
+  if (topicAlone(tree, selection)) {
+    const last = ids.findLastIndex((id) => tree.within(id, selection.anchor));
+    const beside = ids[direction === 'up' ? at - 1 : last + 1];
+    if (beside === undefined) return selection;
+    return { anchor: direction === 'up' ? ids[last]! : selection.anchor, focus: beside };
+  }
   const next = ids[Math.max(0, Math.min(ids.length - 1, at + (direction === 'up' ? -1 : 1)))]!;
   return { anchor: selection.anchor, focus: next };
 }

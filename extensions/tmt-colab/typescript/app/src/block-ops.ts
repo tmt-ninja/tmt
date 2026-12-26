@@ -30,6 +30,21 @@ function afterAt(tree: BlockTree, parent: Parent, index: number, moving?: string
   return siblings[at - 1]?.id ?? null;
 }
 
+/** Whether a topic was archived: its line stays, and nothing goes into it. */
+export const isArchived = ({ type, props }: BlockRecord) =>
+  type === 'topic' && props.archived !== undefined;
+/** Whether `holder` takes a block of this type now. */
+export const takes = (holder: BlockRecord, type: BlockRecord['type']) =>
+  canHold(holder.type, type) && !isArchived(holder);
+function refusedIn(holder: BlockRecord | undefined): Error {
+  if (!holder || !CONTAINER_TYPES.has(holder.type))
+    return new Error('That block cannot hold blocks.');
+  if (isArchived(holder)) return new Error('An archived topic takes no blocks.');
+  return new Error(
+    holder.type === 'topic' ? 'A topic cannot hold a topic.' : 'A card cannot hold a card.',
+  );
+}
+
 /** A new block right after `after` (or first in `parent` when `after` is absent): the insert menu,
  * Enter at the end of a block, the handle's +. A card never goes inside a card. */
 export function insertBlock(
@@ -47,13 +62,7 @@ export function insertBlock(
   if (parent === undefined) throw new Error('That block is not on the page.');
   if (parent !== PAGE_PARENT) {
     const holder = tree.get(parent);
-    if (holder && isArchived(holder)) throw new Error('That topic is archived.');
-    if (!holder || !canHold(holder.type, input.type))
-      throw new Error(
-        holder && CONTAINER_TYPES.has(holder.type)
-          ? 'A card cannot hold a card.'
-          : 'That block cannot hold blocks.',
-      );
+    if (!holder || !takes(holder, input.type)) throw refusedIn(holder);
   }
   return {
     op: 'insert',
@@ -74,10 +83,9 @@ export function moveBlock(tree: BlockTree, id: string, parent: Parent, index: nu
   if (parent !== PAGE_PARENT) {
     const holder = tree.get(parent);
     if (!holder || !tree.visible(parent) || !CONTAINER_TYPES.has(holder.type))
-      throw new Error('That block cannot hold blocks.');
+      throw refusedIn(undefined);
     if (tree.within(parent, id)) throw new Error('A block cannot go inside itself.');
-    if (isArchived(holder)) throw new Error('That topic is archived.');
-    if (!canHold(holder.type, tree.get(id)!.type)) throw new Error('A card cannot hold a card.');
+    if (!takes(holder, tree.get(id)!.type)) throw refusedIn(holder);
   }
   const from = tree.parentOf(id);
   const current = tree.indexOf(id);
@@ -88,8 +96,8 @@ export function moveBlock(tree: BlockTree, id: string, parent: Parent, index: nu
 }
 
 /** ⌥⇧↑ / ⌥⇧↓ move the selection, and the menu moves its one block. The IDs are in reading
- * order. Cards cannot nest, so the ends either share a parent or meet at the page, where
- * a selected part of a card travels with the whole card. Topics are runs of page siblings. */
+ * order. The run moves among the children of the nearest parent that holds both of its ends, so a
+ * selected part of a card or a topic travels with all of it. */
 export function nudgeBlocks(
   tree: BlockTree,
   ids: readonly string[],
@@ -98,12 +106,10 @@ export function nudgeBlocks(
   const first = ids[0];
   const last = ids.at(-1);
   if (first === undefined || last === undefined) return [];
-  const from = tree.parentOf(first);
-  const to = tree.parentOf(last);
-  if (from === undefined || to === undefined) throw new Error('That block is not on the page.');
-  const parent = from === to ? from : PAGE_PARENT;
-  const start = tree.indexOf(from === parent ? first : from);
-  const end = tree.indexOf(to === parent ? last : to);
+  const [from, to] = [placesOf(tree, first), placesOf(tree, last)];
+  const parent = from.find(({ parent }) => to.some((place) => place.parent === parent))!.parent;
+  const at = (places: typeof from) => places.find((place) => place.parent === parent)!.index;
+  const [start, end] = [at(from), at(to)];
   const siblings = tree.children(parent);
   const up = direction === 'up';
   const neighbor = siblings[up ? start - 1 : end + 1];
@@ -112,10 +118,10 @@ export function nudgeBlocks(
   if (neighbor) {
     after = up ? (siblings[start - 2]?.id ?? null) : neighbor.id;
   } else {
-    // At a card's edge the run leaves together. At the page's edge there is no gesture.
+    // At a container's edge the run leaves together. At the page's edge there is no gesture.
     if (parent === PAGE_PARENT) return [];
-    destination = PAGE_PARENT;
-    after = up ? (tree.children()[tree.indexOf(parent) - 1]?.id ?? null) : parent;
+    destination = tree.parentOf(parent)!;
+    after = up ? (tree.children(destination)[tree.indexOf(parent) - 1]?.id ?? null) : parent;
   }
   // Insert last to first at the same gap. Undo runs in the opposite order, so each
   // original predecessor is back in place before its successor follows it.
@@ -125,49 +131,63 @@ export function nudgeBlocks(
     .map(({ id }) => ({ op: 'move', id, parent: destination, after }));
 }
 
-/** A block's props for its copy: a question's copy is a new question, asked from its first round
- * (#7452). */
-function copiedProps({ round: _round, rounds: _rounds, ...props }: Record<string, unknown>) {
-  return props;
+/** Where a drawn block is, and where each container around it is, from the inside out. */
+function placesOf(tree: BlockTree, id: string): { parent: Parent; index: number }[] {
+  const places: { parent: Parent; index: number }[] = [];
+  for (let at: string = id; at !== PAGE_PARENT;) {
+    const parent = tree.parentOf(at);
+    if (parent === undefined) throw new Error('That block is not on the page.');
+    places.push({ parent, index: tree.indexOf(at) });
+    at = parent;
+  }
+  return places;
 }
 
-/** ⌘D: a copy of the block right after it; a card's copy holds copies of its blocks, and a table's
- * copy holds copies of its rows (new row IDs, the same columns). */
+/** A block's props for its copy: a question's copy is a new question, asked from its first round
+ * (#7452), and a topic's copy gets an address and an agent of its own. */
+function copiedProps({ type, props }: BlockRecord): Record<string, unknown> {
+  const { round: _round, rounds: _rounds, ...kept } = props;
+  if (type !== 'topic') return kept;
+  const { code: _code, owner: _owner, ...own } = kept;
+  return own;
+}
+
+/** ⌘D: a copy of the block right after it; the copy of a card or a topic holds copies of its
+ * blocks, and a table's copy holds copies of its rows (new row IDs, the same columns). A topic's copy
+ * is a topic of its own. */
 export function duplicateBlock(tree: BlockTree, id: string, newId: () => string): BlockOp[] {
   const block = tree.get(id);
-  if (!block || !tree.visible(id) || !isBlockType(block.type)) return [];
+  if (!block || !tree.visible(id) || !isBlockType(block.type) || isArchived(block)) return [];
+  return copyOf(tree, block, tree.parentOf(id)!, id, newId);
+}
+function copyOf(
+  tree: BlockTree,
+  block: BlockRecord,
+  parent: Parent,
+  after: string | null,
+  newId: () => string,
+): BlockOp[] {
+  if (!isBlockType(block.type)) return [];
   const copy = newId();
   const { inserted, titled } = copiedText(copy, block);
   const ops: BlockOp[] = [
-    insertBlock(tree, {
+    {
+      op: 'insert',
       id: copy,
       type: block.type,
-      after: id,
-      props: copiedProps(block.props),
+      parent,
+      after,
+      props: copiedProps(block),
       ...inserted,
-    }),
+    },
     ...titled,
-    ...rowCopies(tree, id, copy, newId),
+    ...rowCopies(tree, block.id, copy, newId),
   ];
-  let after: string | null = null;
-  for (const child of tree.children(id)) {
-    if (!isBlockType(child.type)) continue;
-    const childCopy = newId();
-    const text = copiedText(childCopy, child);
-    ops.push(
-      {
-        op: 'insert',
-        id: childCopy,
-        type: child.type,
-        parent: copy,
-        after,
-        props: copiedProps(child.props),
-        ...text.inserted,
-      },
-      ...text.titled,
-      ...rowCopies(tree, child.id, childCopy, newId),
-    );
-    after = childCopy;
+  let last: string | null = null;
+  for (const child of tree.children(block.id)) {
+    const made = copyOf(tree, child, copy, last, newId);
+    ops.push(...made);
+    last = made[0]?.id ?? last;
   }
   return ops;
 }
@@ -206,13 +226,50 @@ export const addRow = (table: string, row: string, after?: string | null): Block
   ...(after !== undefined && { after }),
 });
 
+/** What a selection takes. A card goes with all that is in it. A topic goes only when all its blocks
+ * are selected, or when it is the one block selected; else the selected blocks go, with its title's
+ * words (`titles`), and the topic stays with the rest (#9479). */
+export function takenBy(
+  tree: BlockTree,
+  ids: readonly string[],
+): { readonly blocks: string[]; readonly titles: string[] } {
+  const chosen = new Set(ids.filter((id) => tree.visible(id)));
+  const titles = [...chosen].filter(
+    (id) =>
+      chosen.size > 1 &&
+      tree.get(id)!.type === 'topic' &&
+      tree.children(id).some((child) => !chosen.has(child.id)),
+  );
+  const whole = [...chosen].filter((id) => !titles.includes(id));
+  const blocks = whole
+    .filter((id) => !whole.some((other) => other !== id && tree.within(id, other)))
+    .sort((a, b) => order(tree, a) - order(tree, b));
+  return { blocks, titles };
+}
+
 /** Delete: each selected block once; a block under another selected block goes with it. */
 export function deleteBlocks(tree: BlockTree, ids: readonly string[]): BlockOp[] {
-  const chosen = ids.filter((id) => tree.visible(id));
-  return [...new Set(chosen)]
-    .filter((id) => !chosen.some((other) => other !== id && tree.within(id, other)))
-    .sort((a, b) => order(tree, a) - order(tree, b))
-    .map((id) => ({ op: 'delete', id }));
+  const { blocks, titles } = takenBy(tree, ids);
+  return [
+    ...titles.flatMap((id): BlockOp[] => {
+      const base = tree.get(id)!.text ?? '';
+      return base ? [{ op: 'text', id, set: '', base, overlap: 'both' }] : [];
+    }),
+    ...blocks.map((id): BlockOp => ({ op: 'delete', id })),
+  ];
+}
+
+/** Text typed over selected blocks: a paragraph in their place. When they begin with the title of a
+ * topic that stays, it is the topic's first block. */
+export function insertOver(
+  tree: BlockTree,
+  ids: readonly string[],
+  id: string,
+  text: string,
+): BlockOp {
+  const first = ids[0]!;
+  const place = takenBy(tree, ids).titles.includes(first) ? { parent: first } : { after: first };
+  return insertBlock(tree, { id, type: 'paragraph', text, ...place });
 }
 const order = (tree: BlockTree, id: string) => tree.flat().findIndex((block) => block.id === id);
 
@@ -224,7 +281,8 @@ export interface Typed {
 }
 
 /** Enter inside a text block at scalar offset `at`: the text before the caret stays, the rest starts
- * a new block of the same type right after it (a list item makes a list item). The kept text goes
+ * a new block of the same type right after it (a list item makes a list item). The rest of a topic's
+ * title is the first paragraph in the topic. The kept text goes
  * as a whole-text op from `typed`'s base, so typing not sent yet lands in the same batch. */
 export function splitBlock(
   tree: BlockTree,
@@ -255,7 +313,13 @@ export function splitBlock(
           { op: 'text' as const, id, set: head, base, overlap: 'both' as const },
           ...typedMarks(id, base, head, baseMarks),
         ]),
-    insertBlock(tree, { id: newId, type: block.type, after: id, text: scalars.slice(at).join('') }),
+    insertBlock(tree, {
+      id: newId,
+      ...(block.type === 'topic'
+        ? { type: 'paragraph', parent: id }
+        : { type: block.type, after: id }),
+      text: scalars.slice(at).join(''),
+    }),
     ...markOps(newId, marks, at, scalars.length, -at),
   ];
 }
@@ -274,9 +338,11 @@ export function pasteBlocks(
   ids: readonly string[],
 ): { ops: BlockOp[]; focus: string; text: string; caret: number } {
   const block = tree.get(id);
-  const parent = tree.parentOf(id);
-  if (!block || parent === undefined || !TEXT_TYPES.has(block.type) || block.text === undefined)
+  const place = tree.parentOf(id);
+  if (!block || place === undefined || !TEXT_TYPES.has(block.type) || block.text === undefined)
     throw new Error('Only a text block takes a paste.');
+  // Below a topic's title is in the topic.
+  const parent = block.type === 'topic' ? id : place;
   const { text, base } = typed ?? { text: block.text, base: block.text };
   const scalars = [...text];
   const marks = marksThrough(block.text, text, block.marks);
@@ -297,7 +363,7 @@ export function pasteBlocks(
       },
     }));
   const ops: BlockOp[] = [];
-  let after = id;
+  let after: string | null = block.type === 'topic' ? null : id;
   const first = blocks[0]!;
   const set = head + first.text;
   if (set !== base) ops.push({ op: 'text', id, set, base, overlap: 'both' });
@@ -321,7 +387,7 @@ export function pasteBlocks(
       ops.push(...markOps(own, marks, range.to, scalars.length, length(pasted.text) - range.to));
     after = own;
   });
-  const focus = after;
+  const focus = after ?? id;
   const lastText = made.length ? made[made.length - 1]!.text : blocks[0]!.text;
   return {
     ops,
@@ -369,13 +435,21 @@ export function retypeBlock(tree: BlockTree, id: string, into: TurnInto): BlockO
 }
 
 /** The text block Backspace at the start of `id` joins into: the one right before it among its
- * siblings, when that one holds text. A diagram's source is never joined with prose, either way. */
+ * siblings, when that one holds text. A diagram's source is never joined with prose, either way. The
+ * first paragraph in a topic joins the topic's title; what comes after a topic joins nothing. */
 export function joinTarget(tree: BlockTree, id: string): BlockRecord | undefined {
   const parent = tree.parentOf(id);
-  if (parent === undefined || tree.get(id)?.type === 'diagram') return undefined;
-  const previous = tree.children(parent)[tree.indexOf(id) - 1];
+  const type = tree.get(id)?.type;
+  // A topic's title holds the topic: joined away, all of it would go.
+  if (parent === undefined || type === 'diagram' || type === 'topic') return undefined;
+  const index = tree.indexOf(id);
+  const holder = parent === PAGE_PARENT ? undefined : tree.get(parent);
+  if (index === 0 && holder?.type === 'topic')
+    return type === 'paragraph' && !isArchived(holder) ? holder : undefined;
+  const previous = tree.children(parent)[index - 1];
   return previous &&
     previous.type !== 'diagram' &&
+    previous.type !== 'topic' &&
     TEXT_TYPES.has(previous.type) &&
     previous.text !== undefined
     ? previous
@@ -407,6 +481,17 @@ export function joinBlock(tree: BlockTree, id: string, text?: string): BlockOp[]
   ];
 }
 
+/** Enter on the empty last line of a topic: the line goes on below the topic, which nothing else
+ * reaches when the topic is the last one on the page. No ops anywhere else. */
+export function leaveTopic(tree: BlockTree, id: string, text = tree.get(id)?.text): BlockOp[] {
+  const parent = tree.parentOf(id);
+  if (parent === undefined || parent === PAGE_PARENT || tree.get(parent)?.type !== 'topic')
+    return [];
+  if (text || tree.get(id)?.type !== 'paragraph' || tree.children(parent).at(-1)?.id !== id)
+    return [];
+  return nudgeBlocks(tree, [id], 'down');
+}
+
 /** The `format` ops that give `was` its marks back once its text is back. A character that kept its
  * marks through `ops` gets none, so a mark someone else changes on it meanwhile stays (#9050). */
 function marksBack(was: BlockRecord, ops: readonly BlockOp[]): BlockOp[] {
@@ -426,6 +511,31 @@ function marksBack(was: BlockRecord, ops: readonly BlockOp[]): BlockOp[] {
   for (let at = texts.length - 1; at > 0; at--)
     marks = marksThrough(texts[at]!, texts[at - 1]!, marks);
   return markChanges(was.id, text, marks, was.marks);
+}
+
+/** What stands right before `id`, deleted blocks too: they keep their places, and one that comes back
+ * later is again on the side of `id` where it was. */
+function placeBefore(tree: BlockTree, parent: Parent, id: string): string | null {
+  if (tree.get(id)!.parent !== parent) return afterAt(tree, parent, tree.indexOf(id), id);
+  const places = [...tree.records()]
+    .filter((block) => block.parent === parent)
+    .sort((a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : a.id < b.id ? -1 : 1));
+  return places[places.findIndex((block) => block.id === id) - 1]?.id ?? null;
+}
+
+/** `ops` of a step made again. An undo leaves what the step inserted as deleted blocks, so they are
+ * restored, and stand where they were made also when other blocks moved past them meanwhile. */
+export function madeAgain(tree: BlockTree, ops: readonly BlockOp[]): BlockOp[] {
+  return ops.flatMap((op): BlockOp[] => {
+    const was = op.op === 'insert' ? tree.get(op.id) : undefined;
+    if (op.op !== 'insert' || !was?.deleted) return [op];
+    const restore: BlockOp = { op: 'restore', id: op.id };
+    const { id, parent, after } = op;
+    const known = after === null || tree.get(after)?.parent === parent;
+    return was.parent !== parent || !known || placeBefore(tree, parent, id) === after
+      ? [restore]
+      : [restore, { op: 'move', id, parent, after }];
+  });
 }
 
 /** The ops that undo `ops`, made from the tree before they were applied, in reverse order. */
@@ -541,8 +651,7 @@ export function inverseOps(before: BlockTree, ops: readonly BlockOp[]): BlockOp[
           // Back where it was drawn: after the sibling that was before it, or first.
           const parent = before.parentOf(op.id);
           if (parent === undefined) throw new Error('That block is not on the page.');
-          const index = before.indexOf(op.id);
-          return { op: 'move', id: op.id, parent, after: afterAt(before, parent, index, op.id) };
+          return { op: 'move', id: op.id, parent, after: placeBefore(before, parent, op.id) };
         }
         case 'retype': {
           // One step back: the type and props it had, and the marks code took off.
