@@ -150,7 +150,7 @@ func (app application) runWorkspacePreview(ctx context.Context, root home.Root, 
 	if server.Host == "tmux" {
 		current = app.workspaceCurrentSessions(hostCtx, socket)
 	}
-	preview, err := workspace.BuildPreview(document, name, records, current)
+	preview, err := workspace.BuildPreview(document, name, records, current, refuseSavedCommand)
 	if err != nil {
 		return bindingFailure("WORKSPACE_PLAN_UNAVAILABLE", "Could not encode the workspace plan: "+err.Error(), 1)
 	}

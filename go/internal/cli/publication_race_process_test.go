@@ -273,7 +273,10 @@ func TestPublicationRaceProcess(t *testing.T) {
 			code, doc := w.humanWhoami(caller)
 			requireJSONEqual(t, "whoami", map[string]any{"code": code, "doc": doc}, map[string]any{"code": 0, "doc": map[string]any{
 				"bound": false, "pane": self.pane, "interfaceKind": "container", "sessionState": "unknown"}})
-			requireJSONEqual(t, "list", listedIdentities(t, caller), []map[string]any{offlineRow(id, "Preserved", "saved")})
+			// The mark was written, so the listing names the pane that has it (#9319).
+			marked := offlineRow(id, "Preserved", "saved")
+			marked["marked"] = map[string]any{"pane": self.pane, "nextStep": flavor.Binary + " add --save " + self.pane + " Preserved"}
+			requireJSONEqual(t, "list", listedIdentities(t, caller), []map[string]any{marked})
 			observer.requireCounts(map[string]int64{"identities": 1, "bindings": 0, "profiles": 1})
 			requireJSONEqual(t, "identity", w.identityRowNamed("preserved"), identity)
 			requireJSONEqual(t, "profile", w.profileRow(id), profile)

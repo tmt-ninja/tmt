@@ -6,13 +6,13 @@ export function authenticate(db, page, secret, mcp = false) {
   return r.status === 200 ? r : null;
 }
 
-export function sockets(page, id) {
+export function sockets(page, id, signed) {
   const all = page.ctx.getWebSockets();
   if (all.length >= 32 || all.filter((ws) => !ws.deserializeAttachment()?.address).length >= 4)
     return new Response(null, { status: 503 });
   const [client, ws] = Object.values(new WebSocketPair());
   page.ctx.acceptWebSocket(ws);
-  ws.serializeAttachment({ id, until: Date.now() + 10000 });
+  ws.serializeAttachment({ id, until: Date.now() + 10000, signed });
   setTimeout(() => {
     if (!ws.deserializeAttachment()?.address) ws.close(1008);
   }, 10000);
@@ -40,9 +40,11 @@ function frame(ws, type, raw) {
     ws.send(JSON.stringify({ type, index: i, count, bytes }));
   }
 }
+// A connection stands no longer than the sign-in that opened it.
 function live(db, session) {
   return (
     session?.address &&
+    session.signed > Date.now() &&
     db.rows("SELECT 1 FROM addresses WHERE id=? AND kind='browser' AND ended=0", session.address)
       .length === 1
   );
@@ -89,7 +91,7 @@ export async function message(page, ws, body) {
     const limit = a?.address ? 65536 : 1024;
     if (
       page.env.CLOSED === 'true' ||
-      !a ||
+      !(a?.signed > Date.now()) ||
       typeof body !== 'string' ||
       body.length > limit ||
       encoder.encodeInto(body, new Uint8Array(limit)).read !== body.length
@@ -114,7 +116,12 @@ export async function message(page, ws, body) {
           .length >= 8
       )
         return ws.close(1008);
-      ws.serializeAttachment({ id: a.id, address: grant.address, person: f.person });
+      ws.serializeAttachment({
+        id: a.id,
+        signed: a.signed,
+        address: grant.address,
+        person: f.person,
+      });
       return;
     }
     if (!live(db, a) || !page.admit(a.address) || (!a.joined && f.type !== 'page-join'))

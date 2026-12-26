@@ -35,20 +35,21 @@ persistence remain proposals in the [storage design](../../../../extensions/tmt-
 
 ## Layout
 
-| Path                                                                              | Owns                                                                         |
-| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `go/internal/colabmodel` and `go/internal/colabschema`                            | Pure codecs, crypto, schema and shared vector checks.                        |
-| `go/internal/colabcmd` and `go/internal/adapters/colab/serve`                     | CLI, app assets, owner-only socket, sync and owner transitions.              |
-| `go/internal/adapters/storage/colabstore` and `go/internal/adapters/colabdecoder` | SQLite store and isolated Yjs operations.                                    |
-| `go/internal/adapters/colab/pageops`                                              | The operations on blocks that every way in uses. Stores nothing.             |
-| `go/internal/adapters/colab/pagemcp`                                              | The MCP tools of a shared page over `pageops.Visit`. Stores nothing.         |
-| `go/internal/adapters/colab/shares`                                               | What this Colab shares, with keys and addresses; client of the service.      |
-| `go/internal/adapters/colab/sharepage`                                            | What a share service does with its pages, wherever it runs. Knows no store.  |
-| `go/internal/adapters/colab/pagefile`                                             | Seals and measures the files of a page.                                      |
-| [Hosted trial](../../../../extensions/tmt-colab/worker/README.md)                 | `go/cmd/tmt-colab/worker` serves pages over `colabstore/objectstore`.        |
-| `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its local sealed store.                           |
-| `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                      |
-| `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests. |
+| Path                                                                              | Owns                                                                          |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `go/internal/colabmodel` and `go/internal/colabschema`                            | Pure codecs, crypto, schema and shared vector checks.                         |
+| `go/internal/colabcmd` and `go/internal/adapters/colab/serve`                     | CLI, app assets, owner-only socket, sync and owner transitions.               |
+| `go/internal/adapters/storage/colabstore` and `go/internal/adapters/colabdecoder` | SQLite store and isolated Yjs operations.                                     |
+| `go/internal/adapters/colab/pageops`                                              | The operations on blocks that every way in uses. Stores nothing.              |
+| `go/internal/adapters/colab/pagemcp`                                              | The MCP tools of a shared page over `pageops.Visit`. Stores nothing.          |
+| `go/internal/adapters/colab/shares`                                               | What this Colab shares, with keys and addresses; client of the service.       |
+| `go/internal/adapters/colab/sharepage`                                            | What a share service does with its pages, wherever it runs. Knows no store.   |
+| `go/internal/adapters/colab/sharehost`                                            | Uploads a hosted share service to its Worker with Wrangler and shuts it down. |
+| `go/internal/adapters/colab/pagefile`                                             | Seals and measures the files of a page.                                       |
+| [Hosted trial](../../../../extensions/tmt-colab/worker/README.md)                 | `go/cmd/tmt-colab/worker` serves pages over `colabstore/objectstore`.         |
+| `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its local sealed store.                            |
+| `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                       |
+| `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests.  |
 
 ## Native opening and admission
 

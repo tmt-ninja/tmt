@@ -9,7 +9,7 @@ read the content, including stored file keys.
 From the repository root, use the Go version in `go/go.mod`, Node 26 and a local
 workerd supporting the 2026-12-01 compatibility date. Point `WORKERD` at its
 absolute path. The harness listens on a temporary loopback port and supplies the
-configured host, local assets and a stand-in for the edge rate limiter.
+configured host, local assets, a sign-in of its own with its own keys, and a stand-in for the edge rate limiter.
 
 ```sh
 out=$(mktemp -d)
@@ -26,6 +26,14 @@ through the bridge and metered page SQL rows. The local isolate has a separate
 
 ## Request path
 
+- `access.mjs` runs before everything else. It checks the signed token that
+  Cloudflare Access adds, and lets in `ACCESS_PERSON` for pages, the service
+  token `ACCESS_OWNER` for `/owner/` and `ACCESS_AGENT` for `/mcp/`.
+  `ACCESS_TEAM` and `ACCESS_AUD` name the application. Missing values refuse
+  everybody, and no setting turns the check off. Keys are kept for an hour. An
+  unknown key causes at most one new look per minute.
+- `door.mjs` is the empty program of the first deployment. It has the same check
+  and no page.
 - `worker.mjs` owns the HTTPS routes. It uses the exact `HOST` binding and
   `OWNER_SHA256` for owner requests. The browser gets a static shell from
   `ASSETS`. MCP uses a bearer header at `/mcp/<page>`. `CLOSED=true` leaves

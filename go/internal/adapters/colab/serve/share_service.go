@@ -207,18 +207,22 @@ func (h *ShareService) endAddresses(ctx context.Context, id, page string) error 
 // another one, waits for the same writes.
 func (h *ShareService) closeAddresses(ctx context.Context, id, page string) (last []func(), err error) {
 	s := h.Server
+	// With both, it is the address if it is one of this page.
+	meant := func(address, of string) bool {
+		return (id != "" || page != "") && (id == "" || address == id) && (page == "" || of == page)
+	}
 	err = h.pages.End(ctx, id, page, time.Now(), func([]string) {
 		s.hub.Lock()
 		defer s.hub.Unlock()
 		for g := range s.guests {
-			if g.who.member == id || g.who.page == page {
+			if meant(g.who.member, g.who.page) {
 				g.end()
 				h.pages.Pages.EndGuest(g.who.page, g.who.member)
 				last = append(last, g.lastFrame)
 			}
 		}
 		for a := range h.answers {
-			if a.address == id || a.page == page {
+			if meant(a.address, a.page) {
 				a.cut()
 				last = append(last, func() { <-a.written })
 			}
