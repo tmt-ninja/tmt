@@ -1,4 +1,4 @@
-"""QA-304 and QA-306: what an agent writes between its steps is in the chat of the person who asked, while it works and afterwards."""
+"""QA-304 to QA-308: what an agent writes between its steps is in the chat of the person who asked, while it works and afterwards."""
 import json, os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, main, until
@@ -147,6 +147,133 @@ def chat_text(board):
     return '\n'.join(line.split('│', 1)[1] if '│' in line else line for line in board.lines()[6:])
 
 
+def same(w, board, what):
+    wanted = happened(w)
+    end = time.time() + 8
+    while time.time() < end and shown(board) != wanted:
+        time.sleep(.3)
+    w.check(shown(board) == wanted, what, f'chat {shown(board)}\n     told {wanted}\n' + board.text())
+
+
+def joined(provider):
+    def run(w):
+        """Three messages go into one turn, with a step before and after each."""
+        start(w, provider, 4)
+        board = chat(w)
+        for number, name in enumerate(('ask-first', 'ask-second', 'ask-third')):
+            if number:
+                until('the next step', lambda: sum('Step' in text for text in happened(w)) >= number, 20)
+                time.sleep(.2)
+            board.send(name + ' please', .1)
+            board.send('\r', .1)
+        ended(w, 1)
+        same(w, board, 'each step stands after the message before it')
+        board.close()
+        same(w, chat(w), 'the same on a board that is opened later')
+    return run
+
+
+def joined_others(provider):
+    def run(w):
+        """Another agent begins the turn, the person joins it; the chat shows everyone."""
+        start(w, provider, 4)
+        w.must('identity', 'create', 'colleague')
+        board = chat(w)
+        w.must('talk', 'worker', 'ask-other', '--identity', 'colleague', '--detach')
+        until('two steps', lambda: sum('Step' in text for text in happened(w)) >= 2, 20)
+        time.sleep(.2)
+        board.send('ask-mine please', .1)
+        board.send('\r', .1)
+        ended(w, 1)
+        same(w, board, 'each step stands on its side of the message')
+        board.close()
+        same(w, chat(w), 'the same on a board that is opened later')
+    return run
+
+
+def long(provider):
+    def run(w):
+        """A turn of nine steps with a message after the third; the board opens in the middle."""
+        start(w, provider, 9)
+        steps = lambda board: [text for text in shown(board) if 'Step' in text]
+        w.must('talk', 'worker', 'ask-first', '--identity', 'qa-person', '--detach')
+        until('three steps', lambda: sum('Step' in text for text in happened(w)) >= 3, 20)
+        w.must('talk', 'worker', 'ask-second', '--identity', 'qa-person', '--passthrough')
+        until('five steps', lambda: sum('Step' in text for text in happened(w)) >= 5, 20)
+        board, seen = chat(w), []
+        while not any(row['event'] == 'Stop' for row in w.rows('hooks')):
+            seen.append(steps(board))
+            time.sleep(.2)
+        numbers = [[int(text.split()[1]) for text in look] for look in seen if look]
+        w.check(numbers and all(look == list(range(look[-1] - len(look) + 1, look[-1] + 1)) for look in numbers), 'no step is left out between two that are there', numbers)
+        for opened in ('after the turn', 'on a board that is opened later'):
+            if opened != 'after the turn':
+                board = chat(w)
+            wanted = [f'Step {number} of the work' for number in range(6, 10)]
+            end = time.time() + 8
+            while time.time() < end and steps(board) != wanted:
+                time.sleep(.3)
+            w.check(steps(board) == wanted, f'{opened}: the latest four steps are there, the oldest are folded', board.text())
+            board.close()
+    return run
+
+
+def unwatched(provider):
+    def run(w):
+        """Two turns run while no board is open."""
+        start(w, provider, 2)
+        for number, name in enumerate(('ask-first', 'ask-second'), 1):
+            w.must('talk', 'worker', name, '--identity', 'qa-person', '--detach')
+            ended(w, number)
+        same(w, chat(w), 'the steps of both turns are there, each with its turn')
+    return run
+
+
+def once(provider):
+    def run(w):
+        """Another agent asks alone. With "Everyone" its answer is in the chat once."""
+        start(w, provider, 2)
+        w.must('identity', 'create', 'colleague')
+        with open(f'{w.home}/report', 'w') as told:
+            told.write('ask\n' + SAYS + '\n')
+        board = chat(w)
+        w.must('talk', 'worker', 'ask-other', '--identity', 'colleague', '--detach')
+        ended(w, 1)
+        for opened in ('in the open chat', 'on a board that is opened later'):
+            if opened != 'in the open chat':
+                board = chat(w)
+            until('the answer', lambda: SAYS in chat_text(board), 10)
+            time.sleep(2)  # The reply that Core records comes with the last text or just after it.
+            text = chat_text(board)
+            w.check(text.count(SAYS) == 1 and text.count('→ worker') == 1, f'{opened}: the answer is there once', text)
+            board.close()
+    return run
+
+
+def states(provider):
+    def run(w):
+        """The person asks, and a second message joins the running turn. Both end with it."""
+        start(w, provider, 4)
+        board = chat(w)
+        for number, name in enumerate(('ask-first', 'ask-second')):
+            until('the step before', lambda: sum('Step' in text for text in happened(w)) >= number, 20)
+            time.sleep(.2)
+            board.send(name + ' please', .1)
+            board.send('\r', .1)
+        ended(w, 1)
+        w.check(len(w.turns()) == 2, 'both messages went into one turn', w.turns())
+        for opened in ('in the open chat', 'on a board that is opened later'):
+            if opened != 'in the open chat':
+                board = chat(w)
+            end, text = time.time() + 8, ''
+            while time.time() < end and text.count('↩ answered') != 2:
+                time.sleep(.2)
+                text = chat_text(board)
+            w.check(text.count('↩ answered') == 2 and '\n  ✓ delivered' not in text, f'{opened}: both messages are answered', text)
+            board.close()
+    return run
+
+
 if __name__ == '__main__':
     main({
         'into-others-claude': filtered('claude', True),
@@ -158,4 +285,16 @@ if __name__ == '__main__':
         'answer-others-codex': answer('codex', True),
         'answer-own-codex': answer('codex', False),
         'answer-others-claude': answer('claude', True),
+        'joined-claude': joined('claude'),
+        'joined-codex': joined('codex'),
+        'joined-others-claude': joined_others('claude'),
+        'joined-others-codex': joined_others('codex'),
+        'long-claude': long('claude'),
+        'long-codex': long('codex'),
+        'once-codex': once('codex'),
+        'once-claude': once('claude'),
+        'states-codex': states('codex'),
+        'states-claude': states('claude'),
+        'unwatched-claude': unwatched('claude'),
+        'unwatched-codex': unwatched('codex'),
     }, __doc__)

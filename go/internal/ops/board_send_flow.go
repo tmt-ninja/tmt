@@ -273,17 +273,10 @@ func (a *boardApp) beginOutgoingRun(input *boardInput, text string, run *uint64)
 	ticket := sendTicket{sender: key.sender, agent: key.recipient, sequence: state.sequence, text: text,
 		squad: input.squad, keepReply: input.keepReply, run: run}
 	session := state.session(keyOf(&key.sender, key.recipient))
-	var leadIn *convReply
 	if len(session.outgoing) == 0 {
 		session.update(incoming)
-		session.beforeSend = session.reply
-	} else {
-		leadIn, session.tail = session.tail, nil
 	}
-	if run == nil {
-		session.splitUpdates(workingBoundary{sequence: ticket.sequence}, nil)
-	}
-	session.outgoing = append(session.outgoing, &outgoingEntry{ticket: ticket, startedMS: nowMS(), leadIn: leadIn})
+	session.outgoing = append(session.outgoing, &outgoingEntry{ticket: ticket, startedMS: nowMS()})
 	session.trimOutgoing()
 	// A command can finish after the reader has scrolled into history.
 	if run == nil || session.follow {
@@ -376,7 +369,6 @@ func (a *boardApp) finishedSend(completed sendCompleted) {
 	entry.feedback = sendProgress{kind: progressSent}.feedback(completed.to, nowMS())
 	outcome := completed.outcome
 	entry.outcome = &outcome
-	session.resolveUpdateSplit(entry)
 	session.observeCaptures()
 	session.stale = true
 	if a.rowDetails.sentStale {

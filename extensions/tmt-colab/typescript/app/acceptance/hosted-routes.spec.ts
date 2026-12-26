@@ -568,6 +568,15 @@ test('hosted routes start below the pill and scroll behind it without clipping o
               const view = route.mode === 'Pages only' ? 'pages' : 'todos';
               await expect(page).toHaveURL(new RegExp(`[?&]view=${view}(?:&|$)`));
             }
+            // The heading stands while the catalog is still read: the list is there with its rows.
+            if (route.name === 'all-pages')
+              await expect(
+                page
+                  .locator('.home[data-page-list]')
+                  .getByRole('row')
+                  .filter({ hasText: 'Private catalog page' })
+                  .first(),
+              ).toBeVisible();
             if ('heading' in route && route.heading)
               await expectContentStart(page, route.name, route.heading, width, theme);
             const workRows =

@@ -132,11 +132,9 @@ type sendOutcome struct {
 
 // outgoingEntry is one send in the session.
 type outgoingEntry struct {
-	ticket    sendTicket
-	startedMS uint64
-	outcome   *sendOutcome
-	// leadIn is the question that opened this send's group.
-	leadIn         *convReply
+	ticket         sendTicket
+	startedMS      uint64
+	outcome        *sendOutcome
 	feedback       deliveryFeedback
 	clock          *feedbackClock
 	sendingShownMS *uint64
@@ -180,9 +178,6 @@ func (e *outgoingEntry) requestIs(request string) bool {
 
 func (e *outgoingEntry) bytes() int {
 	size := len(e.ticket.text)
-	if e.leadIn != nil {
-		size += len(e.leadIn.body)
-	}
 	return size
 }
 
@@ -422,41 +417,8 @@ func (s *convSession) outgoingBytes() int {
 	return total
 }
 
-// correlate places an incoming question or a reply to one of this
-// session's sends.
+// correlate places a reply to one of this session's sends.
 func (s *convSession) correlate(incoming *convReply) {
-	question := incoming != nil && incoming.key != nil && incoming.key.kind == exchangeQuestion
-	if question && incoming.acquired && s.beforeSend != nil && sameReplySource(*s.beforeSend, *incoming) {
-		changed := s.beforeSend.body != incoming.body || !s.beforeSend.acquired
-		reply := *incoming
-		s.beforeSend, s.reply = &reply, &reply
-		if changed {
-			s.stale = true
-		}
-		return
-	}
-	if question {
-		var held *convReply
-		if s.tail != nil && sameReplySource(*s.tail, *incoming) {
-			held = s.tail
-		}
-		for _, entry := range s.outgoing {
-			if held == nil && entry.leadIn != nil && sameReplySource(*entry.leadIn, *incoming) {
-				held = entry.leadIn
-			}
-		}
-		if held != nil {
-			if incoming.acquired && (held.body != incoming.body || !held.acquired) {
-				*held = *incoming
-				if s.reply != nil && sameReplySource(*s.reply, *incoming) {
-					reply := *incoming
-					s.reply = &reply
-				}
-				s.stale = true
-			}
-			return
-		}
-	}
 	if incoming == nil || !incoming.acquired || !incoming.source || incoming.key == nil {
 		return
 	}

@@ -75,7 +75,7 @@ func TestWorkingReadsRecordedTurns(t *testing.T) {
 			if !mid.Available || mid.Tool == nil || mid.Tool.Name != tc.tool || mid.Tool.StartedAtMs == 0 || len(mid.Items) != 1 {
 				t.Fatalf("mid-turn %+v tool %+v", mid, mid.Tool)
 			}
-			if mid.Items[0].Text != "<redacted>" || mid.Items[0].InputBatchID == nil || *mid.Items[0].InputBatchID != "batch-1" {
+			if mid.Items[0].Text != "<redacted>" || mid.Items[0].InputBatchID == nil || *mid.Items[0].InputBatchID != "batch-1" || mid.Items[0].AtMs < since {
 				t.Fatalf("mid-turn item %+v", mid.Items[0])
 			}
 			file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)

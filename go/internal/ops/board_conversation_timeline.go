@@ -38,9 +38,10 @@ type bodySpan struct {
 
 // convPaint accumulates the transcript's rows.
 type convPaint struct {
-	noteBreaks        map[workingBoundary]bool
+	// notes are those that the chat shows and that are not painted yet, in
+	// their order; those without a time are in untimed.
+	notes, untimed    []workingItem
 	liveNotes         []string
-	paintedNotes      map[string]bool
 	clock             *frameClock
 	width             int
 	look              Look
@@ -68,6 +69,9 @@ type convPaint struct {
 	gapEnd int
 	// turns says who asked, for the filter; nil without it.
 	turns *askedTurns
+	// folded are the oldest notes of a long turn; ends is when turns ended.
+	folded map[string]bool
+	ends   []uint64
 	// whose says it with and without the filter.
 	whose *askedTurns
 	// batches are those of the page; openBatch is that of its last turn
@@ -470,7 +474,7 @@ type committedBlock struct {
 	start, end int
 }
 
-func committedBlocks(entries []timelineEntry) []committedBlock {
+func committedBlocks(entries []timelineEntry, parted func(before, after timelineEntry) bool) []committedBlock {
 	var blocks []committedBlock
 	finals, replies, failures := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for index := 0; index < len(entries); index++ {
@@ -478,7 +482,7 @@ func committedBlocks(entries []timelineEntry) []committedBlock {
 		switch entry.kind {
 		case timelineInputKind:
 			start := index
-			for index+1 < len(entries) && entries[index+1].kind == timelineInputKind && entry.batch != nil && sameOptional(entry.batch, entries[index+1].batch) {
+			for index+1 < len(entries) && entries[index+1].kind == timelineInputKind && entry.batch != nil && sameOptional(entry.batch, entries[index+1].batch) && !parted(entries[index], entries[index+1]) {
 				index++
 			}
 			blocks = append(blocks, committedBlock{committedInputs, start, index + 1})
@@ -536,9 +540,11 @@ func (s *convSession) committedTime(block committedBlock, page *timelinePage) *u
 			return &item.endedMS
 		}
 	case committedReply:
-		return s.replyTime(page.entries[block.start].request)
+		if at := s.replyTime(page.entries[block.start].request); at != nil {
+			return at
+		}
 	}
-	return nil
+	return page.entries[block.start].atMS
 }
 
 func (s *convSession) keptMark(key string) keepReplyMark {
@@ -574,11 +580,6 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 	if s.talkRunRepresents(entry) {
 		return
 	}
-	boundary := workingBoundary{sequence: entry.ticket.sequence}
-	if id := entry.request(); id != nil {
-		boundary = workingBoundary{request: *id}
-	}
-	s.paintBeforeInput(paint, boundary)
 	context := s.context
 	mark := keepReplyMark(0)
 	if request := entry.request(); request != nil {
@@ -672,6 +673,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	paint.readExchanges(page, context.viewer)
 	paint.turns = s.askedTurns(paint.whose)
 	paint.readTurns(page)
+	s.readClosed(paint)
 	if activity := context.activity; activity != nil {
 		for _, caption := range activity.captions {
 			paint.notice(caption)
@@ -691,7 +693,13 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	}
 	var inputs []timelineEntry
 	paintedInputs := map[string]bool{}
-	blocks := committedBlocks(page.entries)
+	for _, entry := range page.entries {
+		if entry.atMS != nil && (entry.kind == timelineFinal || entry.kind == timelineFailure) {
+			paint.ends = append(paint.ends, *entry.atMS)
+		}
+	}
+	s.notesOf(paint)
+	blocks := committedBlocks(page.entries, func(before, after timelineEntry) bool { return s.noteBetween(paint, before, after) })
 	times := make([]*uint64, len(blocks))
 	for index, block := range blocks {
 		times[index] = s.committedTime(block, page)
@@ -729,10 +737,15 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			// Another agent's message can join the viewer's own turn.
 			if block.kind != committedInputs || (paint.open < block.start || paint.open >= block.end) && endedWithout(page, block) {
 				if batch := page.entries[block.start].batch; batch != nil {
-					s.paintWorking(paint, batch, workingBoundary{})
+					s.untimedNotes(paint, batch)
 				}
 			}
 			continue
+		}
+		if times[index] != nil {
+			// A message that is left out parts nothing: the next row that shows
+			// takes the notes.
+			s.notesThrough(paint, at)
 		}
 		history.boundary()
 		if block.kind == committedInputs {
@@ -782,9 +795,6 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				paint.inputs = append(paint.inputs, input.request)
 				paint.entries = append(paint.entries, entry.id)
-				if s.paintBeforeInput(paint, workingBoundary{request: input.request}) {
-					previousSender, previousBody = nil, nil
-				}
 				if own && slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.requestIs(input.request) && s.talkRunRepresents(send) }) {
 					previousSender, previousBody = nil, nil
 					continue
@@ -888,18 +898,18 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				break
 			}
 			if (paint.open < block.start || paint.open >= block.end) && endedWithout(page, block) {
-				s.paintWorking(paint, page.entries[block.start].batch, workingBoundary{})
+				s.untimedNotes(paint, page.entries[block.start].batch)
 			}
 		case committedFinal, committedReply:
 			entry := page.entries[block.start]
 			if entry.batch != nil {
-				s.paintWorking(paint, entry.batch, workingBoundary{})
+				s.untimedNotes(paint, entry.batch)
 			}
 			s.paintCommittedAnswer(paint, page, entry, after)
 			paint.afterReport = folded
 		case committedFailure:
 			if entry := page.entries[block.start]; entry.batch != nil {
-				s.paintWorking(paint, entry.batch, workingBoundary{})
+				s.untimedNotes(paint, entry.batch)
 			}
 			paint.entries = append(paint.entries, page.entries[block.start].id)
 			paint.caption("✕ reply not captured · see the agent's pane")
@@ -909,7 +919,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	for _, card := range runs {
 		s.timelineRun(paint, card)
 	}
-	s.paintWorking(paint, nil, workingBoundary{})
+	s.liveNotes(paint)
 	if len(paint.lines) == 0 {
 		paint.gap() // nothing but messages that the viewer left out
 	}
@@ -1238,42 +1248,21 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 	var candidates []convReply
 	candidates = append(candidates, s.finals...)
 	candidates = append(candidates, s.localFinals()...)
-	for _, held := range []*convReply{s.beforeSend, s.tail, s.reply} {
-		if held != nil {
-			candidates = append(candidates, *held)
-		}
-	}
-	for _, entry := range s.outgoing {
-		if entry.leadIn != nil {
-			candidates = append(candidates, *entry.leadIn)
-		}
-	}
 	var seen []convReply
 	for _, reply := range candidates {
 		// A terminal send's request shows as its card, never as a plain question.
 		if reply.key != nil && reply.key.kind == exchangeQuestion && s.terminal.send(reply.key.request) != nil {
 			continue
 		}
-		linked := reply.key != nil && (reply.key.kind == exchangeReply && replies[reply.key.request] || reply.key.kind != exchangeReply && inputs[reply.key.request])
+		linked := reply.key != nil && (reply.key.kind == exchangeReply && replies[reply.key.request] || reply.key.kind == exchangeAsked && inputs[reply.key.request])
 		if linked || slices.ContainsFunc(seen, func(held convReply) bool { return sameReplySource(held, reply) }) {
 			continue
 		}
 		seen = append(seen, reply)
-		// Unknown clocks stay unknown; arrival boundaries only place a live
-		// question relative to the send around it.
+		// Unknown clocks stay unknown.
 		var placement *[3]uint64
 		if reply.atMS == nil {
-			for _, entry := range s.outgoing {
-				if entry.leadIn != nil && sameReplySource(*entry.leadIn, reply) {
-					placement = &[3]uint64{entry.startedMS, entry.ticket.sequence, 0}
-					break
-				}
-			}
-			if placement == nil && s.tail != nil && sameReplySource(*s.tail, reply) && len(s.outgoing) > 0 {
-				last := s.outgoing[len(s.outgoing)-1]
-				placement = &[3]uint64{last.startedMS, last.ticket.sequence, 2}
-			}
-			if placement == nil && reply.key != nil && reply.key.kind == exchangeReply {
+			if reply.key != nil && reply.key.kind == exchangeReply {
 				if at := slices.IndexFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(reply.key.request) }); at >= 0 {
 					placement = &[3]uint64{s.outgoing[at].startedMS, s.outgoing[at].ticket.sequence, 2}
 				}
@@ -1390,7 +1379,7 @@ func (h *legacyHistory) leaveBefore(start uint64) bool {
 				return false
 			}
 		case legacyReply:
-			if event.reply.key == nil || event.reply.key.kind != exchangeReply {
+			if event.reply.closed == nil && (event.reply.key == nil || event.reply.key.kind != exchangeReply) {
 				return false
 			}
 		}
@@ -1467,6 +1456,9 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 		paint.hiddenAll++
 		return
 	}
+	if at := event.time(); at > 0 {
+		s.notesThrough(paint, at)
+	}
 	checklist := event.kind == legacyChecklist
 	if !checklist || !h.previousChecklist {
 		paint.gap()
@@ -1479,7 +1471,6 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 		}
 	case legacyInput:
 		send := event.send
-		s.paintBeforeInput(paint, workingBoundary{request: send.request})
 		start := len(paint.lines)
 		paint.header(exchangeSender{name: context.reader, you: true}, context.name, ageStamp(requestAge(nowMS(), send.atMS)), false, s.requestKeepReplyMark(send.request), "request "+send.request)
 		paint.inputs = append(paint.inputs, send.request)
@@ -1561,6 +1552,9 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 		anchor := "unlinked message"
 		if reply.key != nil {
 			anchor = "request " + reply.key.request
+			if asked {
+				anchor = "answer to " + reply.key.request
+			}
 		}
 		acquired := reply.acquired && reply.source
 		key := ""
@@ -1581,6 +1575,13 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 			}
 		}
 		start, end := paint.body(reply.body, false, "", source)
+		if reply.closed != nil {
+			if asked {
+				paint.originals["answer "+closedAnswer(reply.key.request)] = [2]int{messageStart, len(paint.lines)}
+			} else {
+				s.closedState(paint, reply.closed)
+			}
+		}
 		if key != "" {
 			if asked {
 				s.sentMessage(paint, reply.key.request, messageStart)

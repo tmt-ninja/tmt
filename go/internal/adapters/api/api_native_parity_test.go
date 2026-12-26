@@ -857,7 +857,8 @@ func TestAPITimelineEntriesMatchNativeBytes(t *testing.T) {
 			input["before"] = next
 		}
 		answers[w.rt.name] = strings.Join(pages, "")
-		if !strings.Contains(answers[w.rt.name], `"kind":"failure"`) || !strings.Contains(answers[w.rt.name], `"availability":"unavailable"`) {
+		if !strings.Contains(answers[w.rt.name], `"kind":"failure"`) || !strings.Contains(answers[w.rt.name], `"availability":"unavailable"`) ||
+			!strings.Contains(answers[w.rt.name], `"atMs":`) {
 			t.Fatalf("fixture did not produce every entry kind: %s", answers[w.rt.name])
 		}
 	})

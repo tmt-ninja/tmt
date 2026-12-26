@@ -158,8 +158,8 @@ func joinRunningTurn(r records, boundary promptBoundary, prompt string) (bool, e
 	if err := rows.Close(); err != nil {
 		return false, err
 	}
-	_, err = r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_at_ms=?,folded=1
-		WHERE request_id=? AND state='pending'`, boundary.session, boundary.now, request)
+	_, err = r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=?,bound_at_ms=?,folded=1
+		WHERE request_id=? AND state='pending'`, boundary.session, boundary.turn, boundary.now, request)
 	return true, err
 }
 

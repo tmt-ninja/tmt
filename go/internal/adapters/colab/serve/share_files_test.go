@@ -228,6 +228,11 @@ func TestSlowUploadsKeepNoPlaceOfOtherRequests(t *testing.T) {
 			if code, raw := s.upload(editLink, 43, "a.txt", []byte("a")); code != 200 {
 				t.Error(code, raw)
 			}
+			for deadline := time.Now().Add(requestWait); len(s.uploads) > n; time.Sleep(time.Millisecond) { // its place comes back after its answer
+				if time.Now().After(deadline) {
+					t.Fatal(len(s.uploads))
+				}
+			}
 		}
 		body, out := io.Pipe()
 		bodies = append(bodies, out)

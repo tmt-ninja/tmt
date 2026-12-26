@@ -198,9 +198,8 @@ func (c transcriptContext) equal(other transcriptContext) bool {
 // convSession is one viewer's conversation with one agent.
 type convSession struct {
 	// working is the in-memory preamble and running tool (#8040).
-	working     *workingView
-	beforeInput map[string]workingBoundary
-	allUpdates  bool
+	working    *workingView
+	allUpdates bool
 	// draft is the text the agent is writing now, not yet known as an update
 	// or as its answer. onlyUs leaves out messages between agents; ourAt is
 	// the message the last jump landed on.
@@ -239,11 +238,8 @@ type convSession struct {
 	seen       map[string]bool
 	viewport   transcriptViewport
 	change     convChange
-	// outgoing are this session's sends; beforeSend the question before the
-	// first, tail a question that arrived after them.
+	// outgoing are this session's sends.
 	outgoing       []*outgoingEntry
-	beforeSend     *convReply
-	tail           *convReply
 	pendingReplies map[string]bool
 	paneOutput     paneObservation
 	paneFresh      bool
@@ -300,13 +296,10 @@ func (s *convSession) update(incoming *convReply) {
 			return
 		}
 		if len(s.outgoing) > 0 {
-			// Settled sends are the viewer's side: the question goes below them.
-			reply, tail := *incoming, *incoming
-			s.reply, s.tail = &reply, &tail
-			s.stale = true
+			reply := *incoming
+			s.reply, s.stale = &reply, true
 			return
 		}
-		s.beforeSend = nil
 	}
 	if len(s.outgoing) > 0 {
 		s.correlate(incoming)
@@ -373,6 +366,15 @@ func (s *convSession) observeFinals(next []convReply) {
 			next = append(next, retained)
 		}
 	}
+	// An open question that the row no longer has is closed. The read that
+	// says how is on its way: it does not go and come back.
+	if !s.paneFresh {
+		for _, held := range s.finals {
+			if held.key != nil && held.key.kind == exchangeQuestion && !slices.ContainsFunc(next, func(reply convReply) bool { return sameReplySource(held, reply) }) {
+				next = append(next, held)
+			}
+		}
+	}
 	byTime := func(a, b convReply) int {
 		switch {
 		case optionalLess(a.atMS, b.atMS):
@@ -393,7 +395,7 @@ func (s *convSession) observeFinals(next []convReply) {
 	for index := 0; !changed && index < len(next); index++ {
 		old, new := s.finals[index], next[index]
 		changed = !sameReplySource(old, new) || old.body != new.body || old.from != new.from || !sameU64(old.atMS, new.atMS) ||
-			old.acquired != new.acquired || old.source != new.source
+			old.acquired != new.acquired || old.source != new.source || (old.closed == nil) != (new.closed == nil)
 	}
 	s.finals = next
 	if changed {
@@ -402,6 +404,22 @@ func (s *convSession) observeFinals(next []convReply) {
 }
 
 func sameU64(a, b *uint64) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
+
+// asksLast is the open question that is the newest message, below everything
+// that the person sent from this board.
+func (s *convSession) asksLast() *convReply {
+	at := len(s.finals) - 1
+	for at >= 0 && s.finals[at].closed != nil {
+		at--
+	}
+	if at < 0 || s.finals[at].key == nil || s.finals[at].key.kind != exchangeQuestion {
+		return nil
+	}
+	if sent := len(s.outgoing); sent > 0 && optionalLess(s.finals[at].atMS, &s.outgoing[sent-1].startedMS) {
+		return nil
+	}
+	return &s.finals[at]
+}
 
 // observeContext is the acquired-context update every placement shares.
 func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object) {
@@ -669,7 +687,7 @@ func (a *boardApp) exchangeHeight(width uint16, target OpsTarget) uint16 {
 	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.changedView(a, int(width)) {
 		session.prepare(a, int(width))
 	}
-	waiting := (len(session.outgoing) == 0 || session.tail != nil) && session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion
+	waiting := session.asksLast() != nil
 	height := len(session.rendered.mapped.lines)
 	if waiting {
 		height++
@@ -713,8 +731,8 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		session.observeContext(a, target, row)
 	}
 	// A terminal send's card asks for its own answer (#7184).
-	question := session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion &&
-		session.terminal.send(session.reply.key.request) == nil
+	asked := session.asksLast()
+	question := asked != nil && session.terminal.send(asked.key.request) == nil
 	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0 || session.changedView(a, int(area.Width)) {
 		session.prepare(a, int(area.Width))
 	}
@@ -729,7 +747,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		}
 	}
 	footerRows := uint16(0)
-	if question && (len(session.outgoing) == 0 || session.tail != nil) && area.Height >= 3 {
+	if question && area.Height >= 3 {
 		footerRows = 1
 	}
 	// The optional waiting caption yields before the response or the input.
@@ -811,7 +829,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		}
 		paintKeepPicker(buffer, picker, pickerArea, look, a.glyphs())
 	}
-	if question && (len(session.outgoing) == 0 || session.tail != nil) && footerRows > 0 {
+	if question && footerRows > 0 {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, body.Bottom(), area.Width, 1), exchangeWaiting(look))
 	}
 	if chipRows > 0 {

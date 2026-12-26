@@ -136,6 +136,11 @@ open, without a frame before it. When the cursor moved, it reads the newest page
 back; a page that says the same paints nothing. With it goes one `board.inbox` read of this agent alone
 (`originatorId`): its open questions to the person replace `waitingOnYou` in its rows, and a refresh
 that began before that look does not undo it (`keepNewerQuestions`).
+A question that is answered or withdrawn stands at its own time with its state and the person's answer:
+`readClosedQuestions` (`board_closed_questions.go`) lists the person's conversation with the agent
+(`requests.list`, `view:"conversation"`) as far back as the held page. A chat that opens shows its page
+first; then each look reads at most `closedTexts` texts, newest first. The transcript paints
+questions only from `convSession.finals`; the session keeps no copy of its own.
 Only for a Core that refuses `includeWaiting` does the board keep the list beside the stream
 (`sentKey.readWith`): one `requests.list` of the agent's recipient history, the newest 20 own sends
 and the messages of others that still wait (`waitsForDelivery`), with at most five full prompts a read.
@@ -181,6 +186,9 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
   asked for. Notes show, live and afterwards, from when the viewer's message is taken, also in a turn that others
   started or joined (`turnBatchIds`); those of a turn that only others asked for stay out. When nothing
   says who asked, they show while the turn runs.
+- A note stands by its time (`board_notes.go`; `atMs` of `working.read`), between the messages of its turn too,
+  and never by when the board saw it. Without a time, from an older Core, it stands above the answer of its
+  turn and until then at the end.
 - A note waits for the read that brings its message. A turn's last text stays until its answer is
   there and then goes in the same frame. Both waits end: after two reads, and after 10 s, or 3 s
   once Core let the text go. Each `working.read` asks for at most one more read of the stream while

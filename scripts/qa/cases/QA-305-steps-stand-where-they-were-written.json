@@ -1,0 +1,98 @@
+{
+  "id": "QA-305",
+  "title": "The steps of an agent stand in the chat where they were written",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    9489,
+    9497
+  ],
+  "start": [
+    "A member on a fake provider that writes its steps to its own transcript, with the hooks of TMT.",
+    "Own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "joined: write three messages into one running turn of four steps, each after a step. After the end open the board once more.",
+    "joined-others: another agent begins the turn, the person joins it after two steps, the chat shows everyone.",
+    "long: a turn of nine steps with a message after the third; open the board after the fifth step.",
+    "unwatched: let two turns run while no board is open. Then open the board."
+  ],
+  "expect": [
+    "The chat has every message and every step once, in the order of their times.",
+    "A board that is opened later shows the same.",
+    "Of a long turn the latest four steps stand in the chat; the oldest are folded, wherever a message parts the turn."
+  ],
+  "symptom": [
+    "joined: steps that were written between two messages stand below the last one.",
+    "unwatched: only the steps of the last turn are there.",
+    "long: steps 1, 2, 3 are there, 4 and 5 are folded, the latest four follow."
+  ],
+  "control": "The order comes from the agent's own transcript and from the times at which the person sent.",
+  "proof": {
+    "fails_on": [
+      "main 3097f147a5"
+    ],
+    "passes_on": [
+      "the change of #9489 on #9502"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 180,
+  "run": "turn_notes.py",
+  "variants": [
+    {
+      "name": "joined-claude",
+      "runs": 3,
+      "what": "three messages go into one turn, Claude"
+    },
+    {
+      "name": "joined-codex",
+      "runs": 3,
+      "what": "three messages go into one turn, Codex"
+    },
+    {
+      "name": "joined-others-claude",
+      "runs": 3,
+      "what": "the person joins the turn of another agent, Claude"
+    },
+    {
+      "name": "joined-others-codex",
+      "runs": 3,
+      "what": "the person joins the turn of another agent, Codex"
+    },
+    {
+      "name": "long-claude",
+      "runs": 3,
+      "what": "a long turn that a message parts, Claude"
+    },
+    {
+      "name": "long-codex",
+      "runs": 3,
+      "what": "a long turn that a message parts, Codex"
+    },
+    {
+      "name": "unwatched-claude",
+      "runs": 3,
+      "what": "two turns that no board saw, Claude"
+    },
+    {
+      "name": "unwatched-codex",
+      "runs": 3,
+      "what": "two turns that no board saw, Codex"
+    }
+  ],
+  "automated_by": "board_chat_stays_test.go in go/internal/ops"
+}
