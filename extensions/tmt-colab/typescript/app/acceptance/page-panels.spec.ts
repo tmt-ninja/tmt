@@ -53,17 +53,22 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
         await page.setViewportSize({ width, height: 900 });
         await expect(header).toBeVisible();
         if (width === 390) {
-          const add = page.locator('.page-meta-tags .page-meta-add');
+          const trigger = '.page-meta-tags .page-meta-add[data-slot="sheet-trigger"]';
+          const add = page.locator('.page-mobile-title').locator(trigger);
           await expect(add).toBeVisible();
           // The phone picker replaces the desktop popover. Read both edges from the
           // same layout, once the phone's enabled trigger is in place.
           await expect(add).toBeEnabled();
           await expect
             .poll(() =>
-              add.evaluate((button) => {
-                const row = button.closest('.page-mobile-title')!.querySelector('.page-title-row')!;
+              page.evaluate((selector) => {
+                const title = document.querySelector('.page-mobile-title');
+                const row = title?.querySelector('.page-title-row');
+                const button = title?.querySelector(selector);
+                if (!row?.getClientRects().length || !button?.getClientRects().length)
+                  return Infinity;
                 return button.getBoundingClientRect().left - row.getBoundingClientRect().left;
-              }),
+              }, trigger + ':enabled'),
             )
             .toBeCloseTo(0, 0);
         } else {
