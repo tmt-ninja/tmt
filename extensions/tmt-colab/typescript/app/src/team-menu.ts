@@ -54,7 +54,7 @@ export function teamMenu(input: TeamMenuInput): ShellMenuItem {
   };
   const agentRow = (page: PageSummary, prefix: string): ShellMenuItem => ({
     id: `agent:${page.id}`,
-    label: `${prefix}${page.summary?.fields?.owner?.name ?? page.title}`,
+    label: `${prefix}${page.summary?.fields?.agent?.name ?? page.title}`,
     note: page.title,
     icon: 'user',
     href: input.pageHref(page.id),

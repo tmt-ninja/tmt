@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ActivityObservation } from './agent-activity.js';
 import { ACTIVITY_READ_INTERVAL_MS } from './ask-attempt.js';
-import type { CreatorTarget } from './creator-default.js';
+import type { RegisteredAgent } from './question-registry.js';
 import type { AskBinding } from './ask-panel.js';
 import type { AgentDestination } from './live-ask.js';
 
@@ -22,10 +22,11 @@ export interface OwnerRead {
 type OwnerRow = Pick<AgentDestination, 'machine' | 'agent' | 'activity'> & { name?: string };
 
 /** The owner's one row, or nothing when no row, or more than one, names it. */
-function ownerRow(rows: readonly OwnerRow[], owner: CreatorTarget): OwnerRow | undefined {
-  const matches = rows.filter(
-    (row) => row.agent === owner.agentId && (!owner.machineId || row.machine === owner.machineId),
-  );
+function ownerRow(
+  rows: readonly OwnerRow[],
+  owner: Pick<RegisteredAgent, 'id'>,
+): OwnerRow | undefined {
+  const matches = rows.filter((row) => row.agent === owner.id);
   return matches.length === 1 ? matches[0] : undefined;
 }
 
@@ -35,7 +36,7 @@ function ownerState(row: OwnerRow | undefined): OwnerActivity | undefined {
 }
 
 /**
- * The page creator's agent-wide activity (#7157): Remote's agent row `activity.state`, read through
+ * The page owner's agent-wide activity (#7157): Remote's agent row `activity.state`, read through
  * the page's Ask binding. The rail's Ask observation already reads it while a request of this page
  * is open; between requests one bounded read runs while the page is visible, at the observation's
  * own floor (`ACTIVITY_READ_INTERVAL_MS`), and again when the page shows after that floor. The
@@ -45,23 +46,21 @@ function ownerState(row: OwnerRow | undefined): OwnerActivity | undefined {
  */
 export function useOwnerActivity(
   binding: Pick<AskBinding, 'observeDestinations'> | undefined,
-  owner: CreatorTarget | undefined,
+  owner: Pick<RegisteredAgent, 'id'> | undefined,
   observation: ActivityObservation | undefined,
   kept?: { owner?: OwnerRead },
 ): { activity?: OwnerActivity; reading: boolean } {
-  const agentId = owner?.agentId;
-  const machineId = owner?.machineId;
-  const ownerKey = agentId === undefined ? undefined : `${machineId ?? ''}/${agentId}`;
+  const ownerKey = owner?.id;
   // The last read lasts across a new binding (a reconnect), so the gate never opens for a round
   // trip while the agent works; a read of another owner is never this owner's.
   // A page that comes back has the one it was left with, until it has read again.
   const [last, setLast] = useState<OwnerRead>();
   const read = [last, kept?.owner].find((one) => one?.owner === ownerKey);
   useEffect(() => {
-    if (!binding?.observeDestinations || agentId === undefined || ownerKey === undefined) return;
+    if (!binding?.observeDestinations || ownerKey === undefined) return;
     let stopped = false;
     let readAt = -Infinity;
-    const target = { agentId, machineId };
+    const target = { id: ownerKey };
     const setRead = (read: OwnerRead) => {
       if (kept) kept.owner = read;
       setLast(read);
@@ -102,7 +101,7 @@ export function useOwnerActivity(
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', shown);
     };
-  }, [binding, agentId, machineId, ownerKey, kept]);
+  }, [binding, ownerKey, kept]);
   // The Ask observation's own read of the same rows, when it is the newer one. It lists the
   // request's agents only, so one without the owner's row says nothing about the owner.
   const row =

@@ -10,7 +10,6 @@ import { AnnotationInput } from '../src/annotation-input.js';
 import { ChatPanel } from '../src/chat-panel.js';
 import { QuestionGroupCard } from '../src/components/question-group-card.js';
 import { LiveAsk } from '../src/live-ask.js';
-import { MetadataDialogs } from '../src/metadata-dialogs.js';
 import { NewPageDialog } from '../src/new-page-dialog.js';
 import { QuestionRecipientPicker } from '../src/question-recipient-picker.js';
 import { text } from '../src/strings.js';
@@ -154,7 +153,7 @@ for (const [name, rows, offered] of [
       });
     }
     await mount(createElement(Recipient));
-    // The first option follows the page's creator.
+    // The first option follows the page's owner.
     await settle(() => expect(options(text.metadata.recipient)).toHaveLength(offered + 1));
   });
 
@@ -167,15 +166,15 @@ for (const [name, rows, offered] of [
   });
 }
 
-/** One open question on a page `creator` made, so the creator is the answer's default. */
-function answerCard(binding: LiveAsk, creator: string) {
+/** One open question on a page of `owner`, so the owner is the answer's default. */
+function answerCard(binding: LiveAsk, owner: string) {
   const question = { id: 'q1', title: 'Which', choices: [], other: true, multiple: false };
   return createElement(QuestionGroupCard, {
     group: { id: 'g1', title: 'Kickoff', questions: ['q1'] },
     members: [question as never],
     selected: 'q1',
-    creator: { id: creator, name: 'ben' },
-    // A registry with no recipient of its own: the page's creator is the default.
+    owner: { id: owner, name: 'ben' },
+    // A registry with no recipient of its own: the page's owner is the default.
     registry: [],
     states: [],
     onSelect() {},
@@ -194,7 +193,7 @@ function answerCard(binding: LiveAsk, creator: string) {
   });
 }
 
-test('a page the person created gives an answer no default recipient', async () => {
+test('a page the person owns gives an answer no default recipient', async () => {
   await mount(answerCard(await askBinding(marked), PERSON));
   await settle(() => {
     expect(chips.offered).toEqual([AGENT]);
@@ -231,7 +230,7 @@ for (const [name, draft] of [
         asks: [],
         title: 'Page',
         blocked: false,
-        creationRecipient: { agentId: PERSON, label: 'ben' },
+        owner: { id: PERSON, name: 'ben' },
         ...draft,
         cancel() {},
         committed() {},
@@ -254,7 +253,7 @@ for (const [name, draft] of [
   });
 }
 
-test('a page the person created offers no creator default', async () => {
+test('a page the person owns offers no default recipient', async () => {
   const binding = await askBinding(marked);
   await mount(
     createElement(ChatPanel, {
@@ -263,35 +262,18 @@ test('a page the person created offers no creator default', async () => {
       binding,
       title: 'Page',
       blocked: false,
-      creationRecipient: { agentId: PERSON, label: 'ben' },
+      owner: { id: PERSON, name: 'ben' },
       close() {},
     }),
   );
   await settle(() => {
-    // The agent alone: neither a row for the person nor the "start with the creator" row.
+    // The agent alone: neither a row for the person nor the "start with the owner" row.
     expect(options(text.recipientMenu)).toHaveLength(1);
     expect(document.querySelector('[role="combobox"]')!.textContent).toBe('');
   });
 });
 
-test('the Creator dialog still offers the person', async () => {
-  const binding = await askBinding(marked);
-  await mount(
-    createElement(MetadataDialogs, {
-      kind: 'creator',
-      view: { archived: false } as PageView,
-      binding: {
-        ask: binding,
-        canMetadata: () => true,
-        metadataRevision: async () => '1',
-      } as unknown as PageBinding,
-      onDismiss() {},
-    }),
-  );
-  await settle(() => expect(options(text.metadata.creator)).toHaveLength(2));
-});
-
-test('the New page owner and creator fields still offer the person', async () => {
+test('the New page owner field still offers the person', async () => {
   const client = await remoteClient(marked);
   await mount(
     createElement(NewPageDialog, {
@@ -306,7 +288,6 @@ test('the New page owner and creator fields still offer the person', async () =>
   );
   await settle(() => {
     for (const agent of [AGENT, PERSON])
-      // The owner field and the creator field.
-      expect(document.querySelectorAll(`select option[value="${agent}"]`)).toHaveLength(2);
+      expect(document.querySelectorAll(`select option[value="${agent}"]`)).toHaveLength(1);
   });
 });

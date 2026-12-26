@@ -47,22 +47,19 @@ const entry = (agent?: { id: string; name: string }): RegisteredQuestion =>
     attribution: { writerId: '30000000-0000-4000-8000-000000000001', timeMs: 1_000 },
   }) as RegisteredQuestion;
 
-it('a question block names its recipient: the registry agent, else the page creator', () => {
+it('a question block names its recipient: the registry agent, else the page owner', () => {
   expect(
     draw({ questions: [entry({ id: '50000000-0000-4000-8000-000000000001', name: 'gui-lead' })] }),
   ).toContain('Waiting for your answer · gui-lead');
   expect(
     draw({
       questions: [entry()],
-      creator: {
-        agent: { id: '50000000-0000-4000-8000-000000000002', name: 'page-creator' },
-        attribution: { writerId: '30000000-0000-4000-8000-000000000001', timeMs: 1_000 },
-      },
+      owner: { id: '50000000-0000-4000-8000-000000000002', name: 'page-owner' },
     }),
-  ).toContain('Waiting for your answer · page-creator');
+  ).toContain('Waiting for your answer · page-owner');
 });
 
-it('an unassigned block without a creator explains page-only delivery and still requires a choice', () => {
+it('an unassigned block without an owner explains page-only delivery and still requires a choice', () => {
   const markup = draw({ questions: [entry()] });
   expect(markup).toContain(`Waiting for your answer · ${text.questionPageOnly}`);
   expect(markup).not.toContain('role="alert"');

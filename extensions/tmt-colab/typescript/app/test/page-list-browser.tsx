@@ -214,12 +214,16 @@ function teamAgentPages(): PageSummary[] {
       summary: {
         ...idle,
         needsYou: 1,
-        fields: { owner: owner('gui-6') },
+        fields: { owner: owner('gui-6'), agent: owner('gui-6') },
         parent: { page: id(104), index: 0 },
       },
     }),
     page(106, 'Core review queue', [], {
-      summary: { ...idle, fields: { owner: owner('core-1') }, parent: { page: id(103), index: 0 } },
+      summary: {
+        ...idle,
+        fields: { owner: owner('core-1'), agent: owner('core-1') },
+        parent: { page: id(103), index: 0 },
+      },
     }),
   ].map((entry) =>
     // The loose page sits under the GUI squad here, so the agent page below it joins that team.

@@ -216,7 +216,7 @@ export function useDocumentTabs(
           title,
           icon: names.get(id)?.icon,
           number: same ? page.workNumber : undefined,
-          kind: fields?.team ? 'team' : fields?.owner ? 'agent' : 'page',
+          kind: fields?.team ? 'team' : fields?.agent ? 'agent' : 'page',
           attention: (page?.summary?.needsYou ?? 0) > 0,
         };
       }),

@@ -11,7 +11,7 @@ import { expectNewWindow, selectBlockByFocus, textEnd } from './harness/structur
 test.afterEach(disposeActiveWorlds);
 
 for (const pageStore of [false, true]) {
-  test(`a creator-less question records a page-only answer (#8425), page store ${pageStore}`, async () => {
+  test(`a question without an owner records a page-only answer (#8425), page store ${pageStore}`, async () => {
     await withWorld(
       async (world) => {
         const door = await startDoor(world, await freePort());
@@ -76,8 +76,8 @@ for (const pageStore of [false, true]) {
 }
 
 // #6194: a person writes a question in the browser on a page an agent made; the serve registers
-// it, and the person's answer reaches that agent, the page's creator.
-test('a question written in the browser is registered and its answer reaches the page creator', async () => {
+// it, and the person's answer reaches that agent, the page's owner.
+test('a question written in the browser is registered and its answer reaches the page owner', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -119,7 +119,7 @@ test('a question written in the browser is registered and its answer reaches the
     await editor.pressSequentially('q', { delay: 20 });
     await editor.press('Enter');
     const edit = page.getByRole('group', { name: 'Edit question' });
-    // The line names the creator, as words or, for the owner device, on the recipient picker.
+    // The line names the owner, as words or, for the owner device, on the recipient picker.
     await expect(edit).toContainText('Answers go to');
     await expect(edit).toContainText('answer-agent');
     await edit.getByLabel('Question').fill('Which heading should we use?');
@@ -160,7 +160,7 @@ test('a question written in the browser is registered and its answer reaches the
     };
     expect(registry.questions.map((entry) => entry.id)).toEqual([question.id]);
 
-    // The answer goes to the page's creator, the agent.
+    // The answer goes to the page's owner, the agent.
     const card = page
       .locator(`[data-block-id="${question.id}"]`)
       .getByRole('group', { name: 'Which heading should we use?' });
@@ -681,8 +681,8 @@ test('a changed answer keeps what was given: a choice added after a reload, a sh
 
 // #6197: the person who owns the page picks, on the block question editor's recipient line, which
 // agent receives the answers. The serve resolves the agent from the real identity store; the answer
-// reaches that agent and not the page's creator, and choosing the creator again takes it back.
-test('the agent picked in the question editor receives the answer, and the creator again after a clear', async () => {
+// reaches that agent and not the page's owner, and choosing the owner again takes it back.
+test('the agent picked in the question editor receives the answer, and the owner again after a clear', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -726,13 +726,13 @@ test('the agent picked in the question editor receives the answer, and the creat
           questions: { id: string; agent?: { id: string; name: string } }[];
         }
       ).questions.find((entry) => entry.id === question)?.agent;
-    // Registered with no agent of its own: the page's creator receives the answers.
+    // Registered with no agent of its own: the page's owner receives the answers.
     expect(recipient()).toBeUndefined();
 
     const page = await browser.context.newPage();
     const sockets: import('@playwright/test').WebSocket[] = [];
     page.on('websocket', (socket) => sockets.push(socket));
-    // Diagnostics for #7118, reported only if the creator's write does not land.
+    // Diagnostics for #7118, reported only if the owner's write does not land.
     const pageErrors: string[] = [];
     page.on('console', (message) => {
       if (message.type() === 'error') pageErrors.push(message.text());
@@ -774,13 +774,13 @@ test('the agent picked in the question editor receives the answer, and the creat
     const edit = page.getByRole('group', { name: 'Edit question' });
     await expect(edit).toContainText('Answers go to');
     const pick = edit.locator('.question-recipient-trigger');
-    // Registered with no agent of its own, the question follows the page's creator.
-    await expect(pick).toHaveText(`The page creator (${creator.name})`);
+    // Registered with no agent of its own, the question follows the page's owner.
+    await expect(pick).toHaveText(`The page owner (${creator.name})`);
     await expect(pick).toBeEnabled({ timeout: 30_000 });
     await pick.click();
     const options = page.getByRole('listbox').getByRole('option');
-    // The page's creator first, then the directory's agents (Remote's order).
-    await expect(options.first()).toHaveText(`The page creator (${creator.name})`);
+    // The page's owner first, then the directory's agents (Remote's order).
+    await expect(options.first()).toHaveText(`The page owner (${creator.name})`);
     await expect(options).toHaveCount(3);
     expect(await options.allTextContents()).toEqual(
       expect.arrayContaining([creator.name, chosen.name]),
@@ -794,7 +794,7 @@ test('the agent picked in the question editor receives the answer, and the creat
     await edit.getByRole('button', { name: 'Done' }).click();
     await expect(edit).toHaveCount(0);
 
-    // The answer goes to the chosen agent, not the creator.
+    // The answer goes to the chosen agent, not the owner.
     const card = block.getByRole('group', { name: 'Which heading should we use?' });
     await card.getByLabel('Keep it', { exact: true }).check();
     await card.getByRole('button', { name: 'Send' }).click();
@@ -805,7 +805,7 @@ test('the agent picked in the question editor receives the answer, and the creat
     );
     expect(creator.received()).toHaveLength(0);
 
-    // Choosing the page creator clears the question's own agent: the registry follows the creator.
+    // Choosing the page owner clears the question's own agent: the registry follows the owner.
     // Answering in this session keeps the card in place (#8043); Edit question lives in Block actions.
     await expect(block.getByRole('button', { name: 'Change answer' })).toBeVisible();
     await expect(block.getByRole('button', { name: 'Edit question' })).toHaveCount(0);
@@ -894,14 +894,14 @@ test('the agent picked in the question editor receives the answer, and the creat
     try {
       await page
         .getByRole('listbox')
-        .getByRole('option', { name: `The page creator (${creator.name})`, exact: true })
+        .getByRole('option', { name: `The page owner (${creator.name})`, exact: true })
         .click();
       await expect.poll(() => clears.size, { timeout: 30_000 }).toBeGreaterThan(0);
       release();
       await expect
         .poll(() => [...replies.values()].at(-1)?.state, { timeout: 30_000 })
         .toBe('committed');
-      await expect(pick).toHaveText(`The page creator (${creator.name})`);
+      await expect(pick).toHaveText(`The page owner (${creator.name})`);
       await expect(edit.locator('.question-recipient-error')).toHaveCount(0);
       await expect.poll(() => recipient(), { timeout: 30_000 }).toBeUndefined();
     } catch (error: unknown) {

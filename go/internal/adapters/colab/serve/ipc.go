@@ -159,7 +159,7 @@ type Create struct {
 	Publisher    string `json:"publisherAgent,omitempty"`
 	Layout       object `json:"layout,omitempty"`
 	Recipient    object `json:"creationRecipient,omitempty"`
-	Creator      object `json:"creator,omitempty"`
+	Owner        object `json:"owner,omitempty"`
 	Project      string `json:"project,omitempty"`
 }
 
@@ -278,12 +278,8 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 		if create.Recipient != nil {
 			meta["creationRecipient"] = create.Recipient
 		}
-		if create.Creator != nil {
-			if _, supplied := create.Creator["attribution"]; supplied || create.PageType != "" {
-				return nil, colabstore.ErrInvalid
-			}
-			attribute(create.Creator, s.local.ID)
-			meta["creator"] = create.Creator
+		if create.Owner != nil {
+			meta["owner"] = create.Owner
 		}
 		if create.Layout != nil {
 			meta["layout"] = create.Layout["kind"]

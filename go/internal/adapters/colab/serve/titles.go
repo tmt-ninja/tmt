@@ -11,13 +11,13 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 func displayOf(v *page.View, summary json.RawMessage) pageDisplay {
 	meta, _ := v.Content["meta"].(object)
 	title, _ := meta["title"].(string)
-	owner, _ := meta["owner"].(object)
-	id, _ := owner["id"].(string)
+	id, _ := colabschema.PageOwner(meta)["id"].(string)
 	links, err := linksOf(meta)
 	if err != nil {
 		summary = nil

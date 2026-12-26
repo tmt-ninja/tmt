@@ -96,11 +96,6 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 				return invalid, colabstore.ErrInvalid
 			}
 			kind = "template"
-		case "creator.set":
-			if len(body) != 1 || body["agent"] == nil {
-				return invalid, colabstore.ErrInvalid
-			}
-			kind = "creator"
 		case "question.agent":
 			_, selected := body["selector"]
 			if body["id"] == nil || (selected && (!validSelector(body["selector"]) || len(body) != 2)) || (!selected && len(body) != 1) {
@@ -205,8 +200,10 @@ func PublisherLabel(core string, stop func() bool) *string {
 	return name
 }
 
-// ObserveCaller records optional display provenance. A name alone is never
-// a routing target and a machine comes only from Remote's public status.
+// ObserveCaller names the calling agent as the publisher and the owner of the
+// new page. A name alone is never a routing target. A dashboard has no owner
+// field: it keeps the creation recipient, whose machine comes only from
+// Remote's public status.
 func (c *Create) ObserveCaller(core string, door Door, stop func() bool) {
 	id, name, err := observeIdentity(core, "", stop)
 	if err != nil {
@@ -216,14 +213,10 @@ func (c *Create) ObserveCaller(core string, door Door, stop func() bool) {
 	if id == "" {
 		return
 	}
-	if door.Machine != "" {
+	if c.PageType != "shell" {
+		c.Owner = object{"id": id, "name": name}
+	} else if door.Machine != "" {
 		c.Recipient = object{"agentId": id, "machineId": door.Machine}
-	}
-	if c.PageType == "" {
-		c.Creator = object{"agent": object{"id": id, "name": name}}
-		if door.Machine != "" {
-			c.Creator["machineId"] = door.Machine
-		}
 	}
 }
 

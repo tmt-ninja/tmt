@@ -122,6 +122,31 @@ IDs are never reused. A removed case leaves a gap.
   process. The paired-device test in `acceptance/attachments.spec.ts` covers the reload in a browser.
 - **Origin:** #7859
 
+### QA-408 Change the Owner of a page and ask the new one
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Let agent A make a page with a question that names no agent. Open it, and look under the title, in
+     More, in About, and in the Info of a reader by link.
+  2. Change the Owner under the title to agent B. Write in Chat, comment on a passage, and answer the
+     question. Load the page again and repeat.
+  3. Open a page of a version before this one that has only a creator, one whose creator and Owner
+     differ, and one with neither. Send a Chat message on each.
+  4. Set the Owner to Unassigned and write in Chat. Set it with `tmt colab page set PAGE --owner A`, then
+     with `tmt colab page creator PAGE B`.
+  5. Keep a tab of the version before open, upgrade, and change the creator there.
+- **Expected:** The page names one agent, the Owner, in each place, and More and Info offer no creator.
+  About still says who made the page. After step 2 each message goes to B and none to A; what was sent
+  before stays with A. In step 3 the first page shows its creator as the Owner, the second its Owner, and
+  the message goes to that agent; the third asks nobody. With Unassigned nobody is asked. Both commands
+  change the Owner under the title. The tab of step 5 says to load the page again and changes nothing.
+- **Reproduce:** On alpha.771, change the Owner under the title and write in Chat: A gets the message.
+- **Automated by:** "the Owner under the title gets the page's new Chat, comments and answers" in
+  `acceptance/page-author.spec.ts`; the pages of step 3 by `colabschema/owner_test.go`, and step 5 by
+  `serve/edit_requests_test.go` and `serve/socket_test.go`.
+- **Origin:** #9439
+
 ### QA-004 Open a long page with many comments
 
 - **Kind:** performance
@@ -606,7 +631,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** medium
 - **Steps:**
-  1. Create a structured page without a creator and insert a single-choice question without
+  1. Create a structured page without an Owner and insert a single-choice question without
      assigning an agent. Open it on two paired devices.
   2. Choose an answer on the first device and send it. Reopen the page on the second device.
   3. Check the recorded answer, its comment and the agent delivery history.
@@ -864,7 +889,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. Compare an idle and a working agent in a sentence, a list and beside an avatar.
-  2. Start Chat on a page without a creator. Send without a login name and dismiss the notice.
+  2. Start Chat on a page without an Owner. Send without a login name and dismiss the notice.
   3. Compare a name already used by an agent and a Remote that omits sender information.
 - **Expected:** Agent names and working cues remain clear. No recipient is invented. Missing
   identity shows the command as code, a collision explains the chosen name, and an older

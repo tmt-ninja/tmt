@@ -44,18 +44,17 @@ func blockActivity(v *page.View, ids []string, numbers map[string]string, needsY
 		}
 	}
 	row := object{"comments": comments, "waiting": needsYou > 0, "needsYou": needsYou}
-	creator, _ := meta["creator"].(object)
-	agent, _ := creator["agent"].(object)
-	if name, ok := agent["name"].(string); ok {
-		row["author"] = name
-	} else if author, ok := meta["originalAuthor"].(string); ok {
+	if author, ok := meta["originalAuthor"].(string); ok {
 		row["author"] = author
 	}
 	if icon, ok := meta["icon"].(string); ok {
 		row["icon"] = icon
 	}
 	fields := object{}
-	for _, key := range []string{"owner", "priority", "next", "blocked", "team", "agent"} {
+	if owner := colabschema.PageOwner(meta); owner != nil {
+		fields["owner"] = owner
+	}
+	for _, key := range []string{"priority", "next", "blocked", "team", "agent"} {
 		if value, ok := meta[key]; ok {
 			fields[key] = value
 		}

@@ -17,7 +17,7 @@ import type { ThreadBinding } from '../thread-store.js';
 import type { QuoteSelector, ThreadView } from '../thread-records.js';
 import type { QuestionState } from '../question-registry.js';
 import { AnnotationInput, ArchivedDraft } from '../annotation-input.js';
-import type { CreatorTarget } from '../creator-default.js';
+import type { RegisteredAgent } from '../question-registry.js';
 import { attachmentInputHandlers } from '../attachment-drop.js';
 import type { AttachmentDraft } from '../attachment-draft.js';
 import { PendingAttachments } from '../attachment-tray.js';
@@ -87,7 +87,7 @@ export function QuestionCard({
    * binding cannot upload files. */
   files?: AttachmentDraft;
   selector?: QuoteSelector;
-  followUpRecipient?: CreatorTarget & { label?: string };
+  followUpRecipient?: RegisteredAgent;
 }) {
   const heading = useId();
   const { choices, other, value, changing } = draft;
@@ -354,7 +354,7 @@ export function QuestionCard({
             thread={thread}
             asks={asks}
             title={title}
-            creationRecipient={followUpRecipient}
+            owner={followUpRecipient}
             initialEdit={questionMention(followUpRecipient)}
             blocked={blocked}
             connectionPresentation={connectionPresentation}

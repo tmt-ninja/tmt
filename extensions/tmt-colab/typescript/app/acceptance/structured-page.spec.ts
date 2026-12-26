@@ -305,9 +305,9 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     const meta = page.locator('.page-mobile-title:visible .page-meta-line');
     const stage = page.locator('.structured-page-stage');
     const shellBar = page.locator('.tmt-ui-shell-bar');
-    await expect(meta.locator('.page-meta-owner')).toHaveText('Owner Unassigned');
+    await expect(meta.locator('.page-meta-owner')).toHaveText('Owner ' + author.name);
     await (await pageAction(page, 'About this page')).click();
-    await expect(page.locator('.page-attribution dt').first()).toHaveText('Creator');
+    await expect(page.locator('.page-attribution dt').first()).toHaveText('Owner');
     await expect(page.locator('.page-attribution dd').first()).toHaveText(author.name);
     await page.getByRole('button', { name: 'Close About this page', exact: true }).click();
     await expect(meta.locator('.page-meta-count')).toHaveText('2/18');

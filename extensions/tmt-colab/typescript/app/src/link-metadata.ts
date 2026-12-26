@@ -3,7 +3,6 @@ import { metadataRequest } from '@tmt/colab-client';
 import type { OwnState, OwnRecord } from './fold-protocol.js';
 
 export type MetadataInput =
-  | { action: 'creator.set'; body: { selector: string }; target: Record<string, unknown> }
   | {
       action: 'question.handle' | 'question.reopen';
       body: { id: string };
@@ -11,7 +10,7 @@ export type MetadataInput =
     }
   | {
       /** The recipient of a question's answers: `selector` is an identity the owner resolves,
-       * none follows the page's creator again. */
+       * none follows the page's owner again. */
       action: 'question.agent';
       body: { id: string; selector?: string };
       target: Record<string, unknown>;

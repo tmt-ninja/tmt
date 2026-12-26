@@ -217,7 +217,7 @@ export function mountTabs(
     const agent = agentOf(pageId);
     const page = {
       ...snapshot,
-      ...(agent ? { creationRecipient: { machineId: id(8), agentId: id(9) } } : {}),
+      ...(agent ? { owner: { id: id(9), name: `Agent ${agent[0]}` } } : {}),
       binding: {
         ...(agent
           ? {

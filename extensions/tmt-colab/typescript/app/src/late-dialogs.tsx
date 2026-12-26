@@ -119,9 +119,9 @@ export const ManageProjectsDialog = late(
   (props) => props.open,
   (props) => props.onClose(),
 );
-export const MetadataDialogs = late(
-  (dialogs) => dialogs.MetadataDialogs,
-  (props) => props.kind !== null,
+export const QuestionsDialog = late(
+  (dialogs) => dialogs.QuestionsDialog,
+  () => true,
   (props) => props.onDismiss(),
 );
 export const TeamWorkDialog = late(

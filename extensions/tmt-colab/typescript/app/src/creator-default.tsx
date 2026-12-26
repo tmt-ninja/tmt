@@ -1,26 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 
-import type { Projection } from './fold-protocol.js';
-
-/** Metadata supplies a creator reference and display label before discovery. Only a current
- * admitted directory destination can supply routing authority. Legacy preferences pin a machine. */
-export interface CreatorTarget {
-  agentId: string;
-  machineId?: string;
-  label?: string;
-}
-export function creatorTarget(
-  view: Pick<Projection, 'creator' | 'creationRecipient'>,
-): CreatorTarget | undefined {
-  return view.creator
-    ? {
-        agentId: view.creator.agent.id,
-        label: view.creator.agent.name,
-        ...(view.creator.machineId ? { machineId: view.creator.machineId } : {}),
-      }
-    : view.creationRecipient;
-}
-
 type Preference = { enabled: boolean; revision: number; toggle(): void };
 const CreatorDefault = createContext<Preference | undefined>(undefined);
 const prefix = 'tmt-colab-creator-default-v1:';

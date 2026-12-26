@@ -89,7 +89,7 @@ export interface QuestionAnswersInput {
   selected: string;
   registry?: readonly RegisteredQuestion[];
   states?: readonly QuestionState[];
-  creator?: RegisteredAgent;
+  owner?: RegisteredAgent;
   associated(id: string): readonly ThreadView[];
   /** Where each question's answer thread is anchored when it has none yet. */
   selectors: ReadonlyMap<string, QuoteSelector>;
@@ -118,7 +118,7 @@ const storedAnswer = (question: string, thread: ThreadView, comment: CommentView
 
 /**
  * The parent's answer path for one question group (#6005): its drafts and answer files, its
- * visible recipients and their defaults (the registry's agent, else the page's creator), the
+ * visible recipients and their defaults (the registry's agent, else the page's owner), the
  * Send that records the answers and asks the recipients (`sendAnswers`), its failures and the
  * retry of a frozen batch. The HTML page's question card and a page of blocks' question block
  * both answer through this one hook; each draws its own look around it.
@@ -129,7 +129,7 @@ export function useQuestionAnswers({
   selected,
   registry,
   states,
-  creator,
+  owner,
   associated,
   selectors,
   attached,
@@ -278,7 +278,7 @@ export function useQuestionAnswers({
   const defaultKey = JSON.stringify(
     scopeMembers.map((question) => {
       const entry = registry?.find((entry) => entry.id === question.id);
-      return [question.id, registry === undefined ? question.agent : (entry?.agent ?? creator)?.id];
+      return [question.id, registry === undefined ? question.agent : (entry?.agent ?? owner)?.id];
     }),
   );
   const hasDraft = scopeMembers.some((question) => {
@@ -307,11 +307,11 @@ export function useQuestionAnswers({
     const defaults: AgentDestination[] = [];
     for (const question of scopeMembers) {
       const entry = registry?.find((entry) => entry.id === question.id);
-      const target = entry?.agent ?? creator;
+      const target = entry?.agent ?? owner;
       const matches = agents.filter((agent) =>
         registry === undefined
           ? agent.agentName === question.agent
-          : // The page's creator is only a default, and the person is never a default.
+          : // The page's owner is only a default, and the person is never a default.
             target !== undefined && agent.agent === target.id && (!!entry?.agent || !agent.person),
       );
       if (matches.length !== 1) continue;
