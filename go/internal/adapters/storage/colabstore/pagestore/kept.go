@@ -70,37 +70,43 @@ func (s *Store) readMark(ctx context.Context, tx *sql.Tx, k *keys, page string) 
 	}
 	return m, each(ctx, tx, func(rows *sql.Rows) error {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return err
-		}
-		if raw, err := k.open(raw, "kept", page); err != nil || json.Unmarshal(raw, &m) != nil || m.Page == "" {
-			m = Mark{Unreadable: true}
-		}
-		return nil
+		err := rows.Scan(&raw)
+		m = markOf(k, page, raw)
+		return err
 	}, "SELECT by FROM kept WHERE page=?", page)
 }
 
-// Marks has the mark of every board that has one.
+func markOf(k *keys, page string, raw []byte) (m Mark) {
+	if raw, err := k.open(raw, "kept", page); err != nil || json.Unmarshal(raw, &m) != nil || m.Page == "" {
+		return Mark{Unreadable: true}
+	}
+	return m
+}
+
+// Marks has the mark of every board that has one. A board whose key does not
+// open has one that cannot be read, and the others are as they are.
 func (s *Store) Marks(ctx context.Context) (map[string]Mark, error) {
 	marks := map[string]Mark{}
 	if !s.kept.Load() {
 		return marks, nil
 	}
 	return marks, s.alone(ctx, func(tx *sql.Tx) error {
-		var boards []string
-		err := each(ctx, tx, func(rows *sql.Rows) error {
-			boards = append(boards, "")
-			return rows.Scan(&boards[len(boards)-1])
-		}, "SELECT page FROM kept JOIN pages USING(page)")
-		for _, board := range boards {
-			if err != nil {
-				break
+		return each(ctx, tx, func(rows *sql.Rows) error {
+			var page string
+			var sealed, raw []byte
+			if err := rows.Scan(&page, &sealed, &raw); err != nil {
+				return err
 			}
-			var k *keys
-			if k, err = s.pageKeys(ctx, tx, board); err == nil {
-				marks[board], err = s.readMark(ctx, tx, k, board)
+			marks[page] = Mark{Unreadable: true}
+			key, err := s.keys.open(sealed, "key", page)
+			if err != nil || len(key) != 32 {
+				return nil
 			}
-		}
-		return err
+			k, err := newKeys([32]byte(key))
+			if err == nil {
+				marks[page] = markOf(k, page, raw)
+			}
+			return err
+		}, "SELECT page,key,by FROM kept JOIN pages USING(page)")
 	})
 }

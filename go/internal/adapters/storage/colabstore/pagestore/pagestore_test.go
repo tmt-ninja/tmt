@@ -719,6 +719,26 @@ func BenchmarkExpire(b *testing.B) {
 	}
 }
 
+// One damaged board must not keep the others from being cleaned or deleted.
+func TestABoardWhoseKeyDoesNotOpenHasAnUnreadableMark(t *testing.T) {
+	root := newRoot(t)
+	s, err := OpenBoards(t.Context(), root, space, keyFile(t, root))
+	must(t, err)
+	defer s.Close()
+	const damaged = "damaged"
+	want := Mark{Page: "kept", Made: true}
+	for _, board := range []string{page, damaged} {
+		must(t, s.Create(t.Context(), board, now, parts("One"), nil))
+		must(t, s.Keep(t.Context(), load(t, s, board), want))
+	}
+	_, err = s.db.ExecContext(t.Context(), "UPDATE pages SET key=zeroblob(length(key)) WHERE page=?", damaged)
+	must(t, err)
+	marks, err := s.Marks(t.Context())
+	if err != nil || marks[page] != want || marks[damaged] != (Mark{Unreadable: true}) {
+		t.Fatal(marks, err)
+	}
+}
+
 // The table comes with the first mark, so a Colab from before it opens the file.
 func TestAMarkTakesNoNewVersion(t *testing.T) {
 	root := newRoot(t)

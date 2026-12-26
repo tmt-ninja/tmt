@@ -148,7 +148,7 @@ func (s *Set) Delete(ctx context.Context, page string) error {
 		return err
 	}
 	var unsure error
-	return errors.Join(s.delete(ctx, func(id string) bool {
+	err = s.delete(ctx, func(id string) bool {
 		m := marks[id]
 		if m.Page == page {
 			return true
@@ -165,5 +165,6 @@ func (s *Set) Delete(ctx context.Context, page string) error {
 			return false
 		}
 		return fateOf(m, there) != stays
-	}), unsure)
+	})
+	return errors.Join(err, unsure)
 }
