@@ -5,7 +5,7 @@
  * from this one module, so a rename is one edit.
  */
 
-import { BLOCK_TYPES, MARKS, ROOT, ROW, type BlockType, type Mark } from './blocks.js';
+import { BLOCK_TYPES, holds, MARKS, ROOT, ROW, type BlockType, type Mark } from './blocks.js';
 
 // The block types, the row type and the page parent are the fold's own (`blocks.ts`, #6004), so
 // the editor and the validator never hold two lists.
@@ -17,15 +17,11 @@ export type EntryType = BlockType | typeof ROW_TYPE;
 /** Whether an entry is a block, not a table's row. */
 export const isBlockType = (type: EntryType): type is BlockType => type !== ROW_TYPE;
 
-/** Types whose blocks hold other blocks (a card or section). */
-export const CONTAINER_TYPES: ReadonlySet<EntryType> = new Set<EntryType>(['card']);
+/** Types whose blocks hold other blocks (a card or section, a topic). */
+export const CONTAINER_TYPES: ReadonlySet<EntryType> = new Set<EntryType>(['card', 'topic']);
 /** Whether a block of `parent`'s type may hold one of `child`'s: a card holds blocks, never another
- * card. */
-export const canHold = (parent: EntryType, child: EntryType) =>
-  parent !== ROW_TYPE &&
-  child !== ROW_TYPE &&
-  CONTAINER_TYPES.has(parent) &&
-  !CONTAINER_TYPES.has(child);
+ * card; a topic holds cards too, never another topic (#9479). */
+export const canHold = (parent: EntryType, child: EntryType) => holds(parent, child);
 /** Types with a text body (`text`, a Y.Text in the page document). */
 export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([
   'heading',
@@ -36,6 +32,7 @@ export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([
   'callout',
   'code',
   'diagram',
+  'topic',
 ]);
 
 /** The block type each insert-menu entry makes, by the design system's catalog ID (browser-ui
@@ -62,7 +59,7 @@ export const INSERT_TYPES: Readonly<Record<string, BlockType>> = {
 
 /** The page itself as a parent: a block at the top level. */
 export const PAGE_PARENT = ROOT;
-/** `root`, or the card that holds the block. */
+/** `root`, or the card or topic that holds the block. */
 export type Parent = string;
 
 /** One block as the fold gives it: the editor reads only these fields. */
