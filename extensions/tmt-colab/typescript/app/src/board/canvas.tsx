@@ -101,6 +101,12 @@ const bounds = (elements: readonly ExcalidrawElement[]) =>
       }
     : { left: 0, top: 0, right: -GAP, bottom: 0 };
 
+/** What is selected and still there: the component keeps the ids of things that have gone. */
+const chosen = (api: ExcalidrawImperativeAPI) => {
+  const { selectedElementIds: ids } = api.getAppState();
+  return api.getSceneElements().filter(({ id }) => ids[id]);
+};
+
 export function BoardCanvas({
   kept,
   dark,
@@ -127,6 +133,8 @@ export function BoardCanvas({
   const [tool, setTool] = useState<string>('freedraw');
   const [selected, setSelected] = useState<Selected>();
   const [list, setList] = useState(false);
+  const listRef = useRef(list);
+  listRef.current = list;
   const [room, setRoom] = useState<readonly [number, number]>([0, 0]);
   const names = useRef(
     new Map(Object.values(kept?.files ?? {}).map((one) => [one.id as string, one.name])),
@@ -381,7 +389,7 @@ export function BoardCanvas({
           elements: drawBoard(board),
           captureUpdate: CaptureUpdateAction.NEVER,
         }),
-      selected: () => Object.keys(api.getAppState().selectedElementIds).length,
+      selected: () => chosen(api).length,
       async areas() {
         const elements = api.getSceneElements();
         const { items } = readBoard(elements as never, (file) => names.current.get(file));
@@ -404,7 +412,8 @@ export function BoardCanvas({
       busy() {
         const state = api.getAppState();
         return (
-          Object.keys(state.selectedElementIds).length > 0 ||
+          listRef.current ||
+          chosen(api).length > 0 ||
           state.activeTool.type !== 'selection' ||
           !!state.editingTextElement
         );
@@ -488,6 +497,27 @@ export function BoardCanvas({
       event.stopPropagation();
       setList(!list);
       return;
+    }
+    // The component's Escape goes back to the arrow and leaves the selection as it is.
+    if (event.key === 'Escape' && api) {
+      const state = api.getAppState();
+      if (
+        state.activeTool.type === 'selection' &&
+        !state.editingLinearElement &&
+        chosen(api).length
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        api.updateScene({
+          appState: {
+            selectedElementIds: {},
+            selectedGroupIds: {},
+            editingGroupId: null,
+            selectedLinearElement: null,
+          } as never,
+        });
+        return;
+      }
     }
     if (closedKey(event)) {
       event.preventDefault();
@@ -581,12 +611,19 @@ export function BoardCanvas({
             paper?.setProperty('--board-y', `${y * zoom.value}px`);
             paper?.setProperty('--board-dot', `${20 * zoom.value}px`);
             setRoom((was) => (was[0] === width && was[1] === height ? was : [width, height]));
-            const chosen = elements.filter(
+            const picked = elements.filter(
               (one) => !one.isDeleted && state.selectedElementIds[one.id],
             );
             // While something moves, a bar beside it would only be in the way.
             const still = !state.selectedElementsAreBeingDragged && !state.editingTextElement;
-            const box = chosen.length && still ? bounds(chosen) : undefined;
+            // The things that a selected arrow joins count, too: the bar must not lie on them.
+            const joined = picked.flatMap((one) =>
+              one.type === 'arrow' || one.type === 'line'
+                ? [one.startBinding?.elementId, one.endBinding?.elementId]
+                : [],
+            );
+            const box = picked.length && still ? bounds(picked) : undefined;
+            const reach = bounds([...picked, ...elements.filter(({ id }) => joined.includes(id))]);
             // The bar covers nothing where it can: over the selection when something is under it.
             const covers = (top: number) => {
               const middle = (box!.left + box!.right) / 2;
@@ -604,17 +641,17 @@ export function BoardCanvas({
             };
             const gap = 16 / zoom.value;
             const next = box && {
-              above: covers(box.bottom + gap) && !covers(box.top - gap - 46 / zoom.value),
+              above: covers(reach.bottom + gap) && !covers(reach.top - gap - 46 / zoom.value),
               at: [
                 (box.left + x) * zoom.value,
-                (box.top + y) * zoom.value,
+                (reach.top + y) * zoom.value,
                 (box.right - box.left) * zoom.value,
-                (box.bottom - box.top) * zoom.value,
+                (reach.bottom - reach.top) * zoom.value,
               ] as Place,
               color: (Object.keys(COLORS) as Color[]).find((name) =>
-                chosen.every(({ strokeColor }) => strokeColor === COLORS[name]),
+                picked.every(({ strokeColor }) => strokeColor === COLORS[name]),
               ),
-              hand: chosen.every(({ roughness }) => roughness > 0),
+              hand: picked.every(({ roughness }) => roughness > 0),
             };
             setSelected((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
             onKeep({

@@ -191,7 +191,7 @@ it('keeps the direction of a loose arrow, and leaves out what the drawing gives'
     { id: 'a', kind: 'box', at: [0, 0, 100, 60] },
     { id: 'b', kind: 'box', hand: true, angle: 90, order: 'a1', at: [300, 0, 100, 60] },
     { id: 'up', kind: 'arrow', line: [160, 80, -160, -80], at: [120, 160, 80, 40] },
-    { id: 'ab', kind: 'line', from: 'a', to: 'b', at: [106, 30, 188, 0] },
+    { id: 'ab', kind: 'line', from: 'a', to: 'b' },
   ]);
 });
 

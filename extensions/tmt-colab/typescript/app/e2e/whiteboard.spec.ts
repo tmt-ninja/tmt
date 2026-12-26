@@ -66,7 +66,7 @@ test('a mockup is drawn on with Chat closed, given, sent, and leads back', async
   // Chat opens beside it, and both can be used.
   const [dock, chat] = await Promise.all([
     board(page).boundingBox(),
-    page.locator('.tmt-side-panel').boundingBox(),
+    page.getByRole('complementary', { name: 'Page panel' }).boundingBox(),
   ]);
   expect(dock!.x + dock!.width).toBeLessThanOrEqual(chat!.x);
 
@@ -210,6 +210,12 @@ test('its keys pick the tools, also with Zhuyin, and stay out of Chat', async ({
   await expect(list).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(tool).toHaveAttribute('data-tool', 'selection');
+  // The menu under + closes before the board, too.
+  await button(page, 'More to add').click();
+  await expect(button(page, 'More to add')).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'More to add')).toHaveAttribute('aria-expanded', 'false');
+  await expect(board(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(board(page)).toHaveCount(0);
 });
@@ -314,14 +320,16 @@ test('what every tool draws comes back from the kept items alone', async ({ page
   await button(page, 'blue').click();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('ControlOrMeta+g');
+  // Escape lets go of the selection first; the board stays.
   await press('Escape');
+  await expect(page.locator('.board-style')).toHaveCount(0);
+  await expect(board(page)).toBeVisible();
 
   const before = await kept();
   expect(before.items.map(({ kind }) => kind).toSorted()).toEqual(
     ['arrow', 'arrow', 'box', 'box', 'box', 'frame', 'line', 'mark', 'note', 'words'].toSorted(),
   );
   expect(before.items.find(({ hand }) => hand)).toMatchObject({ kind: 'box', color: 'blue' });
-  await expect(page.locator('.board-style')).toHaveCount(0);
   await capture(page, 'drawn-first');
   await page.evaluate((board) => {
     const { tmtBoard } = window as unknown as { tmtBoard: { draw(board: Board): void } };

@@ -252,8 +252,9 @@ export function keepBoard(
           ...start,
           ...ends,
           ...rest,
+          // Joined at both ends without a bend, its place comes from the two things.
           ...(points.length && !straight && { line: packLine(points, at) }),
-          at,
+          ...(!straight && { at }),
         },
       ];
     }
@@ -293,8 +294,10 @@ export function readBoard(
     board: 1,
     items: items.map((item) => {
       const seen = Object.entries(item).filter(([name]) => !DRAWING.has(name));
+      const own = joins(item) && !item.at && drawn.find(({ id }) => id === item.id);
+      const at = own && { at: own.points?.length ? around(absolute(own)) : place(own) };
       const marks = item.kind === 'mark' ? readMark(unpackLine(item.line!, item.at!), places) : {};
-      return { ...(Object.fromEntries(seen) as unknown as BoardItem), ...marks };
+      return { ...(Object.fromEntries(seen) as unknown as BoardItem), ...at, ...marks };
     }),
   };
 }

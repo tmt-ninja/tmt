@@ -80,22 +80,23 @@ export function BoardTools({
     const away = (event: PointerEvent) => {
       if (!bar.current?.contains(event.target as Node)) setOpen(false);
     };
+    // The board keeps the keys while the menu is open, so its Escape is heard before the board's.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    };
     document.addEventListener('pointerdown', away, true);
-    return () => document.removeEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', away, true);
+      document.removeEventListener('keydown', escape, true);
+    };
   }, [open]);
   const close = () => setOpen(false);
   return (
-    <div
-      ref={bar}
-      className="board-tools board-float"
-      role="toolbar"
-      aria-label="Drawing tools"
-      onKeyDownCapture={(event) => {
-        if (!open || event.key !== 'Escape') return;
-        event.stopPropagation();
-        close();
-      }}
-    >
+    <div ref={bar} className="board-tools board-float" role="toolbar" aria-label="Drawing tools">
       <button
         type="button"
         className="board-tool board-wide-only"

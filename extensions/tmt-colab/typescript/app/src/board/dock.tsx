@@ -39,7 +39,6 @@ export function BoardDock() {
   const [count, setCount] = useState(0);
   const key = open?.conversation.key;
   const region = useRef<HTMLElement>(null);
-  const held = useRef(false);
   /** Whether the board, and not the conversation or the page, has the keys. */
   const [keys, setKeys] = useState(false);
   useEffect(() => {
@@ -147,18 +146,19 @@ export function BoardDock() {
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setKeys(false);
         }}
+        // Escape ends one thing at a time. The component keeps every Escape for itself, so the dock
+        // hears it first, and passes on what the board still has to end.
         onKeyDownCapture={(event) => {
-          // The component ends a selection on this very press, so what it had is read before it.
-          if (event.key === 'Escape') held.current = asking || !!areas || !!ready?.busy();
-        }}
-        // A key on the board is not one for the page.
-        onKeyDown={(event) => {
-          event.stopPropagation();
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
           if (asking) setAsking(false);
           else if (areas) setAreas(undefined);
-          else if (!held.current) closeBoard();
+          else if (ready?.busy()) return;
+          else closeBoard();
+          event.preventDefault();
+          event.stopPropagation();
         }}
+        // A key on the board is not one for the page.
+        onKeyDown={(event) => event.stopPropagation()}
       >
         <header className="board-head">
           <Presentation aria-hidden="true" />
