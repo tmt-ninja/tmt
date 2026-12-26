@@ -1,45 +1,110 @@
 import { type BlockOp, PAGE_PARENT } from './block-model.js';
-import type { BlockTree } from './block-tree.js';
 import type { BlockEntry } from './blocks.js';
+import type { PageBinding, PageView } from './transport.js';
 
-/** The page's blocks with only topic `id` and what is in it, deleted ones too, for the topic opened
- * on its own (#9479). They are the page's own entries: an edit there is an edit of the page. */
+/** What topic `id` holds, deleted blocks too, as a page of its own (#9479): the topic is the page
+ * they are on. Everything but the parent of its own blocks is the page's, the IDs first of all.
+ * Nothing when the page has no such topic. */
 export function aloneBlocks(
   blocks: Readonly<Record<string, BlockEntry>>,
   id: string,
-): Record<string, BlockEntry> {
+): Record<string, BlockEntry> | undefined {
+  const at = (block: string) => (Object.hasOwn(blocks, block) ? blocks[block] : undefined);
+  const topic = at(id);
+  if (topic?.type !== 'topic' || topic.deleted !== undefined) return undefined;
   const kept = new Map<string, boolean>([[id, true]]);
-  const inside = (at: string): boolean => {
-    const known = kept.get(at);
+  const inside = (block: string): boolean => {
+    const known = kept.get(block);
     if (known !== undefined) return known;
     // A parent that is not there, or a ring of parents, is not in the topic.
-    kept.set(at, false);
-    const entry = Object.hasOwn(blocks, at) ? blocks[at] : undefined;
-    const value = entry !== undefined && inside(entry.parent);
-    kept.set(at, value);
+    kept.set(block, false);
+    const parent = at(block)?.parent;
+    const value = parent !== undefined && inside(parent);
+    kept.set(block, value);
     return value;
   };
-  return Object.fromEntries(Object.entries(blocks).filter(([at]) => inside(at)));
+  return Object.fromEntries(
+    Object.entries(blocks)
+      .filter(([block]) => block !== id && inside(block))
+      .map(([block, entry]) => [block, entry.parent === id ? own(entry) : entry]),
+  );
+}
+/** An entry on the topic's page. Kept with the page's entry: one that did not change stays the same. */
+const owned = new WeakMap<BlockEntry, BlockEntry>();
+function own(entry: BlockEntry): BlockEntry {
+  let value = owned.get(entry);
+  if (!value) owned.set(entry, (value = { ...entry, parent: PAGE_PARENT }));
+  return value;
 }
 
-/** `ops` of a gesture in topic `id` opened on its own, where the page around it is not in sight.
- * What would go beside the topic goes in at its end. Nothing, when the gesture would take a block
- * out of the topic, or the topic itself away: that is done on its page. */
-export function aloneOps(tree: BlockTree, id: string, ops: readonly BlockOp[]): BlockOp[] {
-  if (
-    ops.some(
-      (op) =>
-        (op.op === 'move' && op.parent === PAGE_PARENT) ||
-        (op.id === id && ['move', 'delete', 'topic', 'untopic', 'retype'].includes(op.op)) ||
-        (op.op === 'insert' && op.parent === PAGE_PARENT && op.type === 'topic'),
-    )
-  )
-    return [];
-  let last = tree.children(id).at(-1)?.id ?? null;
-  return ops.map((op) => {
-    if (op.op !== 'insert' || op.parent !== PAGE_PARENT) return op;
-    const placed: BlockOp = { ...op, parent: id, after: last };
-    last = op.id;
-    return placed;
+/** The changes of the topic's page as the page takes them: what is on it is in the topic. */
+export function pageOps(ops: readonly BlockOp[], id: string): BlockOp[] {
+  return ops.map((op) =>
+    // Any other operation stays the same object: a typed change is known by it (`typedChanges`).
+    'parent' in op && op.parent === PAGE_PARENT ? { ...op, parent: id } : op,
+  );
+}
+
+/** The page's view with only topic `id`: its title, its agent, its blocks and the comments on them. */
+export function aloneView(view: PageView, id: string): PageView | undefined {
+  const blocks = view.blocks && aloneBlocks(view.blocks, id);
+  if (!blocks) return undefined;
+  const topic = view.blocks![id]!;
+  const threads = view.threads?.filter(
+    ({ anchor }) =>
+      anchor !== null &&
+      'block' in anchor &&
+      (anchor.block === id || Object.hasOwn(blocks, anchor.block)),
+  );
+  const shown = new Set(threads?.map(({ threadId }) => threadId));
+  return {
+    ...view,
+    title: topic.text?.s ?? '',
+    owner: (topic.props.owner as PageView['owner']) ?? view.owner,
+    icon: undefined,
+    work: undefined,
+    priority: undefined,
+    next: undefined,
+    blocked: undefined,
+    blocks,
+    ...(threads && { threads }),
+    ...(view.asks && {
+      asks: view.asks.filter(({ thread }) => thread !== undefined && shown.has(thread)),
+    }),
+  };
+}
+
+/** The page's binding for topic `id` opened on its own: one connection and one history, so an edit
+ * here is an edit of the page. `gone` hears that the page has the topic no longer. */
+export function aloneBinding(binding: PageBinding, id: string, gone: () => void): PageBinding {
+  const changed: Partial<PageBinding> = {
+    subscribe: (publish, failed) =>
+      binding.subscribe((view) => {
+        const alone = aloneView(view, id);
+        if (alone) publish(alone);
+        else gone();
+      }, failed),
+    blocksOver: binding.blocksOver && ((ops) => binding.blocksOver!(pageOps(ops, id))),
+    blocks: binding.blocks && ((ops, files) => binding.blocks!(pageOps(ops, id), files)),
+    // Its title is the topic's text. The revision is the title that was read.
+    metadataRevision: binding.blocks && (async (shown) => shown.title ?? ''),
+    metadata:
+      binding.blocks &&
+      (async (action, body, base) => {
+        if (action !== 'page.title') throw new Error('A topic has no such setting.');
+        await binding.blocks!([
+          { op: 'text', id, set: body.title as string, base, overlap: 'both' },
+        ]);
+      }),
+    // These are of the whole page.
+    work: undefined,
+    compact: undefined,
+  };
+  return new Proxy(binding, {
+    get(page, key) {
+      if (Object.hasOwn(changed, key)) return changed[key as keyof PageBinding];
+      const value: unknown = Reflect.get(page, key, page);
+      return typeof value === 'function' ? value.bind(page) : value;
+    },
   });
 }
