@@ -267,6 +267,7 @@ import { useAccessEnd } from './use-access-end.js';
 import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
+import type { PageFiles } from './use-block-editing.js';
 import './question-registry-view.css';
 import './metadata-dialogs.css';
 import {
@@ -2064,6 +2065,7 @@ function OpenPage({
   const conversionLock = useRef(false);
   const conversionPage = useRef(snapshot.id);
   const settleBlocks = useRef<(() => Promise<void>) | undefined>(undefined);
+  const [blockFiles, setBlockFiles] = useState<PageFiles>();
   const setBlockSettler = useCallback((settle: (() => Promise<void>) | undefined) => {
     settleBlocks.current = settle;
   }, []);
@@ -4853,6 +4855,7 @@ function OpenPage({
                       removedOpen={removedOpen}
                       onCloseRemoved={() => setRemovedOpen(false)}
                       onSettle={setBlockSettler}
+                      onFiles={setBlockFiles}
                       blocks={view.blocks}
                       lockedBlocks={lockedBlocks}
                       onLockedChange={(block, locked) => changedLocked.current.set(block, locked)}
@@ -5280,8 +5283,21 @@ function OpenPage({
           onDismiss={() => close()}
           descriptors={view.attachments ?? []}
           files={snapshot.binding.files}
+          page={
+            blockPage
+              ? {
+                  files: blockFiles,
+                  blocks: view.blocks,
+                  onAdded: (block) =>
+                    blockNode(structuredStage.current, block)?.scrollIntoView({
+                      block: 'center',
+                      behavior: 'instant',
+                    }),
+                }
+              : undefined
+          }
           readOnly={archived}
-          disabled={!!liveError}
+          disabled={!!liveError || (blockPage && !blockFiles)}
           afterSave={() => sourceDraft.saveSettled ?? Promise.resolve(true)}
         />
       )}

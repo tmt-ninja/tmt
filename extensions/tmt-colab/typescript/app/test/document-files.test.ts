@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test';
 import type { AttachmentService, StoredAttachment } from '../src/attachment-service.js';
+import type { BlockOp } from '../src/block-model.js';
 import { LiveDocumentFiles } from '../src/document-files.js';
 import type { OwnRecord } from '../src/fold-protocol.js';
 
@@ -55,4 +56,46 @@ it('removes by identifier with a typed change and does nothing for an empty list
   await files.remove(['a']);
   expect(edit).toHaveBeenCalledWith('source', 'source', { remove: ['a'] });
   expect(files.target()).toEqual({ kind: 'document', source: 'source' });
+});
+
+it('changes the list of files with the blocks as far as the page still needs it (#9447)', async () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(
+    (digit) => `${digit.repeat(8)}-1111-4111-8111-${digit.repeat(12)}`,
+  ) as [string, string, string];
+  const reference = (id: string) => `colab-attachment:${id}`;
+  const card = (id: string) => ({ type: 'image', props: { files: [{ href: reference(id) }] } });
+  const page = {
+    attachments: [{ attachmentId: a }, { attachmentId: b }],
+    blocks: {
+      card: card(a),
+      other: card(b),
+      again: { type: 'mockup', props: { markup: `<img src="${reference(b)}">` } },
+      old: { ...card(a), deleted: 1 },
+    },
+  };
+  const blocks = vi.fn(async () => ({ droppedHunks: [], seq: 7 }));
+  const files = new LiveDocumentFiles({
+    service: {} as AttachmentService,
+    epoch: () => '1',
+    source: () => 'source',
+    publish: vi.fn(async () => {}),
+    edit: vi.fn(async () => {}),
+    blocks,
+    page: () => page as never,
+  });
+  const listed = (id: string) => stored(id).original.descriptor;
+  const gone = (id: string) => ({ op: 'delete', id }) as BlockOp;
+
+  // A file already on the list is not listed again, and one that nothing shows any more goes.
+  await files.changeWithBlocks([gone('card')], { set: [listed(b), listed(c)], remove: [a] });
+  expect(blocks).toHaveBeenLastCalledWith([gone('card')], { set: [listed(c)], remove: [a] });
+
+  // Another block shows the file, so only the block goes.
+  await files.changeWithBlocks([gone('other')], { remove: [b] });
+  expect(blocks).toHaveBeenLastCalledWith([gone('other')], undefined);
+
+  // Nothing is left to do: no batch is sent.
+  blocks.mockClear();
+  await files.changeWithBlocks([], { remove: [c] });
+  expect(blocks).not.toHaveBeenCalled();
 });
