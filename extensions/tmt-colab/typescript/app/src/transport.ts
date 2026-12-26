@@ -55,7 +55,7 @@ export interface PageView extends Projection {
   readonly agentActivity?: ActivityObservation;
   readonly messageStates?: MessageStates;
 }
-import type { NamedPages, PageActivity, ProjectPins } from './bootstrap.js';
+import type { NamedPages, NamedTopics, PageActivity, ProjectPins } from './bootstrap.js';
 import type { DraftStore } from './draft-store.js';
 import type { RetentionInfo } from './expiry.js';
 export interface PageSummary extends Partial<RetentionInfo> {
@@ -305,6 +305,8 @@ export interface PageTransport {
   /** The pages an ID prefix or a work number names, deleted ones included: for a selector that
    * names no listed page for certain. */
   namedPages?(selector: string, signal?: AbortSignal): Promise<NamedPages>;
+  /** The topics of the space that `T-...` names (#9479). */
+  namedTopics?(selector: string, signal?: AbortSignal): Promise<NamedTopics>;
   /** Owner-only (#6474): the last observed activity of the named page owners, one bounded batch. */
   workActivity?(
     owners: readonly string[],

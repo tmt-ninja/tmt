@@ -27,6 +27,13 @@ export function workNumber(value: string): string | undefined {
 export function pageSelector(value: string): string | undefined {
   return validPagePrefix(value) ? value : workNumber(value);
 }
+/** What an address names a topic by (#9479): its code, or more of its ID, in its canonical upper case,
+ * such as `T-8F4A`; undefined when the value is not one. A work number of a project `T` can read the
+ * same, so whoever opens an address asks for a page too. */
+export function topicSelector(value: string): string | undefined {
+  const upper = value.toUpperCase();
+  return /^T-[0-9A-F]{4,32}$/.test(upper) ? upper : undefined;
+}
 /** What a listed page is called in an address. */
 export interface ListedPage {
   readonly pageId: string;

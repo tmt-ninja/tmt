@@ -14,7 +14,13 @@ import {
 } from '@tmt/colab-client';
 import { hintFragment, ownerPageHint } from './reading-link.js';
 import { record } from './storage.js';
-import { type ListedPage, pageSelector, shortPageId, validPagePrefix } from './short-links.js';
+import {
+  type ListedPage,
+  pageSelector,
+  topicSelector,
+  shortPageId,
+  validPagePrefix,
+} from './short-links.js';
 import { jsonResponse } from './registration.js';
 import { SUBPAGES } from './work.js';
 import { QUESTION_AGENT_POINTS, QUESTION_LIMIT, QUESTION_TITLE_POINTS } from './questions.js';
@@ -811,6 +817,57 @@ export async function namedPages(
     previous = page.pageId;
   }
   return value as unknown as NamedPages;
+}
+
+/** Topics one lookup by a code names. */
+const NAMED_TOPICS = 20;
+export interface NamedTopic {
+  /** The page that holds an open topic; an archived one is a page of its own with the same ID. */
+  readonly pageId: PageId;
+  readonly topicId: string;
+  readonly code: string;
+  readonly title: string;
+  readonly archived: boolean;
+}
+export interface NamedTopics {
+  readonly topics: readonly NamedTopic[];
+  readonly more: boolean;
+}
+/** The topics of the space that `T-...` names, as the owner knows them (#9479). */
+export async function namedTopics(
+  mount: URL,
+  selector: string,
+  signal?: AbortSignal,
+): Promise<NamedTopics> {
+  requireValue(topicSelector(selector) === selector);
+  const timeout = AbortSignal.timeout(10_000);
+  const value = await jsonResponse(
+    await fetch(new URL(`api/topics/named/${selector}`, mount), {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    }),
+    64 << 10,
+  );
+  exactKeys(value, ['topics', 'more']);
+  requireValue(
+    typeof value.more === 'boolean' &&
+      Array.isArray(value.topics) &&
+      value.topics.length <= NAMED_TOPICS,
+  );
+  for (const topic of value.topics) {
+    exactKeys(topic, ['pageId', 'topicId', 'code', 'title', 'archived']);
+    requireValue(
+      typeof topic.pageId === 'string' &&
+        typeof topic.topicId === 'string' &&
+        typeof topic.code === 'string' &&
+        topicSelector(topic.code) === topic.code &&
+        typeof topic.title === 'string' &&
+        typeof topic.archived === 'boolean',
+    );
+    generatedId(topic.pageId);
+    generatedId(topic.topicId);
+    requireValue(!topic.archived || topic.pageId === topic.topicId);
+  }
+  return value as unknown as NamedTopics;
 }
 
 export const LIST_TOKEN = /^[0-9a-f]{64}$/;
