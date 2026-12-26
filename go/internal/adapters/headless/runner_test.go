@@ -27,17 +27,18 @@ import (
 const testPane = "pty_0123456789abcdef0123456789abcdef"
 
 type fixture struct {
-	t      *testing.T
-	ctx    context.Context
-	root   home.Root
-	dir    string // the fake's
-	folder string
-	agent  *Codex
-	stop   context.CancelFunc
-	left   chan []Command
-	screen *lockedBuffer
-	below  func(context.Context, int) (bool, error)
-	cursor uint64
+	t       *testing.T
+	ctx     context.Context
+	root    home.Root
+	dir     string // the fake's
+	folder  string
+	agent   *Codex
+	stop    context.CancelFunc
+	left    chan []Command
+	screen  *lockedBuffer
+	below   func(context.Context, int) (bool, error)
+	cursor  uint64
+	observe func(Event) error
 }
 
 type lockedBuffer struct {
@@ -99,7 +100,7 @@ func (f *fixture) serve() {
 	f.stop, f.left = stop, make(chan []Command, 1)
 	go func() {
 		left, err := Serve(ctx, Member{Root: f.root, Pane: testPane, Agent: f.agent, Conversation: conversation,
-			Observer: runtime.Observer{Process: process.Runner{}}, Screen: f.screen, BelowAgent: f.below})
+			Observer: runtime.Observer{Process: process.Runner{}}, Screen: f.screen, BelowAgent: f.below, ObserveTurn: f.observe})
 		if err != nil {
 			f.t.Error(err)
 		}
@@ -257,6 +258,25 @@ func TestTrustOfALinkedWorktreeIsItsMainOnes(t *testing.T) {
 	}
 }
 
+func TestRunnerReportsAProviderTurnWithoutHooks(t *testing.T) {
+	f := newFixture(t, "trusted")
+	events := make(chan Event, 4)
+	f.observe = func(e Event) error { events <- e; return nil }
+	f.serve()
+	f.say("say record me", false)
+	f.until(EventTurnEnded)
+	for _, want := range []Event{{Kind: EventTurnStarted}, {Kind: EventMessage, Text: "say record me"}, {Kind: EventTurnEnded, Text: "record me"}} {
+		select {
+		case got := <-events:
+			if got.ID != "turn-1" || got.Kind != want.Kind || got.Text != want.Text {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		default:
+			t.Fatalf("missing %+v", want)
+		}
+	}
+}
+
 func TestRunnerCarriesATurn(t *testing.T) {
 	f := newFixture(t, "trusted")
 	f.serve()
@@ -283,6 +303,26 @@ func TestRunnerCarriesATurn(t *testing.T) {
 
 // One table for all that an agent can ask: what the person sees, what Codex
 // gets, and that a second or an unfit answer changes nothing.
+func TestQuestionMarkerSpansAllOpenForms(t *testing.T) {
+	var marks []bool
+	r := &runner{Member: Member{Screen: &lockedBuffer{}, Waiting: func(open bool) error {
+		marks = append(marks, open)
+		return nil
+	}}, changed: make(chan struct{})}
+	for _, id := range []string{"a", "b"} {
+		r.take(Event{Kind: EventQuestionOpened, ID: id, Question: &core.ProviderForm{}})
+	}
+	r.take(Event{Kind: EventQuestionGone, ID: "a"})
+	r.take(Event{Kind: EventQuestionGone, ID: "a"})
+	if !slices.Equal(marks, []bool{true}) {
+		t.Fatalf("while b waits: %v", marks)
+	}
+	r.take(Event{Kind: EventQuestionGone, ID: "b"})
+	if !slices.Equal(marks, []bool{true, false}) {
+		t.Fatalf("after both: %v", marks)
+	}
+}
+
 func TestQuestionsAreAnsweredOnce(t *testing.T) {
 	yes, no := new(true), new(false)
 	for _, tc := range []struct {
@@ -607,5 +647,34 @@ func TestTheNextStartEndsWhatADeadRunnerLeft(t *testing.T) {
 	}
 	if left, err := EndLeftCommands(f.ctx, home.Root{Dir: shortDir(t)}, testPane, runtime.Observer{Process: process.Runner{}}); left != nil || err != nil {
 		t.Fatal(left, err)
+	}
+}
+
+func TestRunnerKeepsOnlyTheAnswerToItsTurn(t *testing.T) {
+	for _, state := range []string{"done", "failed", "interrupted"} {
+		var report turnReport
+		accept := func(e Event, want bool, text string) {
+			t.Helper()
+			got, ok := report.observe(e)
+			if ok != want || got.Text != text || (ok && got.ID != "one") {
+				t.Fatalf("%+v => %+v %v", e, got, ok)
+			}
+		}
+		accept(Event{Kind: EventTurnStarted, ID: "one"}, true, "")
+		accept(Event{Kind: EventMessage, turn: "old", Text: "old"}, false, "")
+		accept(Event{Kind: EventMessage, turn: "one", Text: "ask"}, true, "ask")
+		accept(Event{Kind: EventTurnStarted, ID: "one"}, false, "")
+		accept(Event{Kind: EventMessage, turn: "one", Text: "steer"}, false, "")
+		accept(Event{Kind: EventText, turn: "one", phase: "final_answer", Text: "answer"}, false, "")
+		accept(Event{Kind: EventText, turn: "one", phase: "commentary", Text: "thinking"}, false, "")
+		accept(Event{Kind: EventText, turn: "old", phase: "final_answer", Text: "old"}, false, "")
+		accept(Event{Kind: EventTurnEnded, ID: "old", State: "done"}, false, "")
+		end := Event{Kind: EventTurnEnded, ID: "one", State: state, Text: "error"}
+		want := ""
+		if state == "done" {
+			want = "answer"
+		}
+		accept(end, true, want)
+		accept(end, false, "")
 	}
 }

@@ -193,3 +193,41 @@ test('the page never shows itself as one of blocks first', async ({ page }) => {
   expect(seen).toContain('board-page');
   expect(seen).not.toContain('structured-layout');
 });
+
+test('what an agent draws on it is there at once, and one press takes it back', async ({
+  page,
+}) => {
+  await openPage(page, 1440, 900);
+  await box(page, 'r', [80, 120]);
+  await expect.poll(() => kinds(page)).toEqual(['box']);
+  await runAsk(page, 'agentDraws', {
+    by: 'planner',
+    items: [
+      { id: 'a', kind: 'box', text: 'Log in', at: [520, 80, 150, 58], color: 'blue', order: 'aA' },
+      { id: 'b', kind: 'note', text: 'Asks first', at: [520, 200, 150, 90], order: 'aB' },
+    ],
+  });
+  const note = page.getByText('planner added 2 things');
+  await expect(note).toBeVisible();
+  // The board is in sight, so the button in Chat does not call for it.
+  await page.getByRole('button', { name: /^Chat/ }).first().click();
+  await expect(button(page, 'Whiteboard')).toBeVisible();
+  await button(page, 'Undo what planner added').click();
+  await expect.poll(() => kinds(page)).toEqual(['box']);
+  await expect(note).toHaveCount(0);
+});
+
+test('a board whose code does not come says so in its page, with nothing to close', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(fixturePage);
+  await page.route(/\/dock-[^/]*\.js$/, (route) => route.abort());
+  await runAsk(page, 'mount', { board: true, pageTitle: 'Checkout, first idea' });
+  const said = page.getByRole('alert').filter({ hasText: 'The whiteboard could not be shown.' });
+  await expect(said).toContainText('Reload the page.');
+  await expect(said.getByRole('button')).toHaveText(['Reload']);
+  await expect(page.getByRole('heading', { name: 'Checkout, first idea' }).first()).toBeVisible();
+  if (process.env.COLAB_CAPTURE_DIR)
+    await page.screenshot({ path: capturePath('whiteboard-page-no-code.png') });
+});

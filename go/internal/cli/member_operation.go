@@ -45,11 +45,21 @@ type memberOperationDocument struct {
 	RequestedAtMs uint64                    `json:"requestedAtMs"`
 	SinceMs       uint64                    `json:"sinceMs"`
 	whenIdle      bool
+	recovering    bool
 }
 
-// command asks for the same operation again, with every change it asked for.
+// command repeats the requested change unless the return could not start.
+// In that case the first step is to get the agent back where it ran.
 func (o memberOperationDocument) command(name core.Name) string {
 	words := []string{flavor.Binary, string(o.Kind)}
+	if o.recovering {
+		// The move stopped its agent, and the return could not even start.
+		// Only the two built-in destinations are valid --host arguments.
+		if o.FromHost == core.BuiltinHost || o.FromHost == core.HeadlessHost {
+			words = append(words, "--host", o.FromHost)
+		}
+		return strings.Join(append(words, "--", core.CommandWord(string(name))), " ")
+	}
 	if o.Driver != o.From {
 		words = append(words, "--driver", core.CommandWord(string(o.Driver)))
 	}
@@ -71,12 +81,13 @@ func (o memberOperationDocument) command(name core.Name) string {
 }
 
 func projectOperation(o core.MemberOperation) *memberOperationDocument {
+	recovering := o.Back && o.State == core.OperationFailed && o.Stopped && !o.Launched
 	if o.Back {
 		// Going back is how it failed. What was asked for is the other way.
 		o.Host, o.FromHost = o.FromHost, o.Host
 	}
 	return &memberOperationDocument{ID: o.ID, Kind: o.Kind, State: o.State, Driver: o.Driver, From: o.From, Model: o.Model,
-		Effort: o.Effort, Fresh: o.Fresh, Host: o.Host, FromHost: o.FromHost, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs, whenIdle: o.WhenIdle}
+		Effort: o.Effort, Fresh: o.Fresh, Host: o.Host, FromHost: o.FromHost, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs, whenIdle: o.WhenIdle, recovering: recovering}
 }
 
 func readOperation(tx ports.StoreTx, id core.IdentityID) (*core.MemberOperation, error) {
@@ -210,7 +221,13 @@ func settledOperation(ctx context.Context, store ports.Store, view restartView) 
 	case operation.State == core.OperationNeedsYou && (view.binding == nil || !processAlive(ctx, view.binding.Session.Runtime)):
 		settle(core.OperationFailed, string(operation.Driver)+" ended before it was ready.")
 	}
-	return projectOperation(operation)
+	row := projectOperation(operation)
+	if row.recovering {
+		// A board has only the reason to show. Add the command after the
+		// stored reason was bounded, so a long error cannot cut it off.
+		row.Reason += " Bring it back with: " + row.command(view.identity.Name)
+	}
+	return row
 }
 
 // continueWaitingOperations starts what waited for a turn to end. Every turn

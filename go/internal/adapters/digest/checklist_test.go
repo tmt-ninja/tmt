@@ -460,10 +460,11 @@ func TestIdleCodexWakeLineLeavesCaptureToTheHandoff(t *testing.T) {
 		Source: core.DigestSourceIncoming, Kind: core.DigestKindReview, Prompt: new("first request"), Reply: &core.DigestReplyProof{Receipt: "v2_fixture"}}
 	second := first
 	second.Sequence, second.RequestID = 2, "req_22336688-a733-409c-b94e-05f93de8e1a8"
-	for _, missed := range []bool{false, true} {
+	for _, test := range []struct{ missed, headless bool }{{}, {missed: true}, {headless: true}} {
+		missed := test.missed
 		f := &capturedChecklistFixture{checklistFixture: checklistFixture{items: []core.DigestItem{first, second}, readSize: 1, missed: missed}}
 		var typed string
-		target := &PreparedDelivery{Launch: core.DigestLaunchFence{Driver: core.DriverCodex}}
+		target := &PreparedDelivery{headless: test.headless, Launch: core.DigestLaunchFence{Driver: core.DriverCodex}}
 		target.sendAfterProof = func(ctx context.Context, text string, before func(context.Context) error) (ports.DeliveryOutcome, bool, error) {
 			typed = text
 			if before != nil {
@@ -481,8 +482,8 @@ func TestIdleCodexWakeLineLeavesCaptureToTheHandoff(t *testing.T) {
 		if err != nil || outcome == nil || *outcome != ports.DeliveryDelivered || f.claim.ThroughLimit == nil || *f.claim.ThroughLimit != 1 {
 			t.Fatalf("missed=%t delivery = %v, claim = %+v, %v", missed, outcome, f.claim, err)
 		}
-		if missed {
-			if !strings.Contains(typed, "first request") || f.request != first.RequestID || f.prompt != typed || len(f.settled) != 1 || len(f.wakeSettled) != 0 {
+		if missed || test.headless {
+			if strings.Contains(typed, "v2_fixture") || !strings.Contains(typed, "first request") || f.request != first.RequestID || f.prompt != typed || len(f.settled) != 1 || len(f.wakeSettled) != 0 {
 				t.Fatalf("typed fallback = %q, capture = %q", typed, f.request)
 			}
 		} else if typed != WakeLine(f.claim.ChecklistID, 1) || f.request != "" || len(f.wakeSettled) != 1 || len(f.settled) != 0 {

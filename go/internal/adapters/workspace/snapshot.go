@@ -90,7 +90,8 @@ type SnapshotIdentity struct {
 	// from the record alone. A release that does not know it ignores it.
 	Unverified *string `json:"unverified,omitempty"`
 	// Ended says that the member's agent had ended before this save.
-	Ended bool `json:"ended,omitzero"`
+	Ended    bool `json:"ended,omitzero"`
+	Headless bool `json:"headless,omitzero"`
 }
 
 type SnapshotCommand struct {
@@ -213,7 +214,12 @@ func (d *snapshotDecoder) identity(value jsontext.Value) SnapshotIdentity {
 	if value, found := obj["ended"]; found {
 		ended = d.boolean(value)
 	}
+	headless := false
+	if value, found := obj["headless"]; found {
+		headless = d.boolean(value)
+	}
 	return SnapshotIdentity{
+		Headless:   headless,
 		Unverified: unverified, Ended: ended,
 		ID: d.text(obj["id"]), Name: d.text(obj["name"]), Lifetime: d.text(obj["lifetime"]), Binding: d.text(obj["binding"]),
 		Harness: snapshotNullable(obj["harness"], d.text), Session: snapshotNullable(obj["session"], d.text),

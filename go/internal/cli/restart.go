@@ -625,7 +625,7 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		// Its settings are not in the session's own state before its first turn.
 		operation.Model, operation.Effort = cmp.Or(operation.Model, last.Model), cmp.Or(operation.Effort, last.Effort)
 	}
-	if operation.WhenIdle && view.working() {
+	if operation.WhenIdle && view.place() != core.HeadlessHost && view.working() {
 		operation.State = core.OperationWaiting
 	}
 	return operation, nil
@@ -1024,10 +1024,10 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 // A runner that does not answer is no reason to wait longer here; replace asks
 // it once more and stops nothing without its word.
 func (w restartWorker) working(ctx context.Context, view *restartView) bool {
-	if view.working() {
-		return true
+	if view.place() != core.HeadlessHost {
+		return view.working()
 	}
-	if view.binding == nil || view.place() != core.HeadlessHost || !processAlive(ctx, view.binding.Session.Runtime) {
+	if view.binding == nil || !processAlive(ctx, view.binding.Session.Runtime) {
 		return false
 	}
 	working, err := headless.Working(ctx, w.root, view.binding.PaneID)
@@ -1036,6 +1036,17 @@ func (w restartWorker) working(ctx context.Context, view *restartView) bool {
 
 // launch notes that a start is about to be asked for, and asks for it.
 func (w *restartWorker) launch(ctx context.Context, view restartView, binding *core.Binding, ended bool) *output.Failure {
+	// A refusal is recorded by the launcher before it exits. Its terminal
+	// can still report a running child whose ancestry is already gone.
+	if view.operation.Back && view.binding != nil && view.binding.Server.Host == core.BuiltinHost {
+		previous := *view.binding
+		err := waitForReturnTerminal(ctx, func(check context.Context) (pty.TerminalState, error) {
+			return pty.ReadTerminalState(check, w.root, view.identity, previous)
+		})
+		if err != nil {
+			return bindingFailure("LAUNCH_FAILED", "The built-in terminal did not confirm that the previous program ended. No second agent was started.", 1)
+		}
+	}
 	taken := false
 	if err := w.advance(ctx, func(o *core.MemberOperation) {
 		if taken = o.Moves() && o.Owner != nil; !taken {
@@ -1068,6 +1079,10 @@ func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) 
 		if unstarted {
 			began = now.begun(*view.operation)
 			return !began, nil
+		}
+		// A headless runner already granted Rest for this exact incarnation.
+		if now.place() == core.HeadlessHost && view.place() == core.HeadlessHost && now.binding != nil && view.binding != nil && now.binding.ID == view.binding.ID && reflect.DeepEqual(now.binding.Session.Runtime, view.binding.Session.Runtime) {
+			return true, nil
 		}
 		return !now.working(), nil
 	}}
@@ -1409,6 +1424,8 @@ func (w restartWorker) watch(ctx context.Context) *output.Failure {
 			o.State, o.Reason = core.OperationDone, leftBehind(*o, place)
 			if o.Back {
 				o.State, o.Reason = core.OperationFailed, backMessage("The new place did not work.", string(o.Driver), "The member", place, arrived)
+			} else if o.Moves() && o.Host == core.HeadlessHost && w.was != nil && w.was.Host != "" && w.was.Host != core.BuiltinHost {
+				o.Reason = fmt.Sprintf("The member now runs without a terminal. %s pane %s is left at its shell.", w.was.Host, w.was.PaneID)
 			}
 		})
 	}

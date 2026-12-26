@@ -15,6 +15,8 @@ import (
 // BuiltinRestoreChoice pins the selected content and protected generation
 // before a restore asks for consent or observes any live members.
 type BuiltinRestoreChoice struct {
+	// Destination is empty when the person chose to keep each saved place.
+	Destination     string
 	document        BuiltinDocument
 	RequiresConsent bool
 	// Progress, when set, hears each member's result as soon as it is known.
@@ -162,6 +164,7 @@ func checkBuiltinRestoreMember(ctx context.Context, root home.Root, member Built
 
 // BuiltinRestoreRow records what happened at one member's turn.
 type BuiltinRestoreRow struct {
+	Headless   bool            `json:"headless,omitempty"`
 	IdentityID core.IdentityID `json:"identityId"`
 	Name       string          `json:"name"`
 	Cwd        *string         `json:"cwd"`
@@ -173,7 +176,7 @@ type BuiltinRestoreRow struct {
 	Steps      *StartSteps     `json:"steps,omitempty"`
 }
 
-type BuiltinRestoreStarter func(context.Context, core.IdentityID, string, bool) BuiltinRestoreStart
+type BuiltinRestoreStarter func(ctx context.Context, id core.IdentityID, folder string, fresh, headless bool) BuiltinRestoreStart
 
 type BuiltinRestoreStart struct {
 	Unconfirmed bool
@@ -196,7 +199,7 @@ func (choice BuiltinRestoreChoice) restoreBuiltin(
 	members := choice.document.snapshot.Members
 	rows := make([]BuiltinRestoreRow, 0, len(members))
 	for i, member := range members {
-		row := restoreBuiltinMember(ctx, member, fresh, check, start)
+		row := choice.restoreBuiltinMember(ctx, member, fresh, check, start)
 		rows = append(rows, row)
 		if progress != nil {
 			progress(i+1, len(members), row)
@@ -205,7 +208,7 @@ func (choice BuiltinRestoreChoice) restoreBuiltin(
 	return rows
 }
 
-func restoreBuiltinMember(
+func (choice BuiltinRestoreChoice) restoreBuiltinMember(
 	ctx context.Context,
 	member BuiltinMember,
 	fresh bool,
@@ -213,7 +216,7 @@ func restoreBuiltinMember(
 	start BuiltinRestoreStarter,
 ) BuiltinRestoreRow {
 	row := BuiltinRestoreRow{IdentityID: core.IdentityID(member.Identity.ID), Name: member.Identity.Name,
-		Cwd: member.Cwd, Status: "needs_you"}
+		Cwd: member.Cwd, Status: "needs_you", Headless: member.Identity.Headless && choice.Destination == ""}
 	flag := ""
 	if fresh {
 		flag = "--new"
@@ -296,7 +299,7 @@ func restoreBuiltinMember(
 	}
 	startCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	outcome := start(startCtx, row.IdentityID, directory, fresh)
+	outcome := start(startCtx, row.IdentityID, directory, fresh, row.Headless)
 	switch {
 	case outcome.Unconfirmed:
 		row.Status, row.Reason = "failed", "unconfirmed"
@@ -314,7 +317,7 @@ func restoreBuiltinMember(
 }
 
 func (row BuiltinRestoreRow) retryCommand(flag string) string {
-	command := flavor.Binary + " resume --host pty"
+	command := flavor.Binary + " resume --host " + core.BuiltinHostWord(row.Headless)
 	if flag != "" {
 		command += " " + flag
 	}

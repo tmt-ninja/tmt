@@ -39,6 +39,7 @@ type idleRecheck func(context.Context) (bool, error)
 
 // LaunchGuard checks the stored session and verifies readiness on its host.
 type LaunchGuard struct {
+	headless   func(context.Context, core.Binding) (bool, error)
 	ReadLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error)
 	prove      idleProof
 	send       func(context.Context, core.DigestLaunchFence, string, idleRecheck) (ports.DeliveryOutcome, bool, error)
@@ -70,7 +71,14 @@ func (g LaunchGuard) Prepare(ctx context.Context, id core.IdentityID) (*Prepared
 		}
 		return g.send(ctx, *launch, text, recheck)
 	}
-	return &PreparedDelivery{
+	var headless bool
+	if g.headless != nil && launch.Expected.Server.Host == core.BuiltinHost && launch.Driver == core.DriverCodex {
+		headless, err = g.headless(ctx, launch.Expected)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &PreparedDelivery{headless: headless,
 		Launch: *launch,
 		Send: func(ctx context.Context, text string) (ports.DeliveryOutcome, bool, error) {
 			return send(ctx, text, nil)

@@ -39,8 +39,10 @@ func observeBuiltinCapture(ctx context.Context, root home.Root, records []storag
 			return BuiltinSnapshot{}, err
 		}
 		if current.State == pty.MemberRunning {
+			identity := snapshotRecordedIdentity(record)
+			identity.Headless = record.Headless
 			snapshot.Members = append(snapshot.Members, BuiltinMember{
-				Cwd: current.Cwd, Identity: snapshotRecordedIdentity(record),
+				Cwd: current.Cwd, Identity: identity,
 			})
 		}
 	}

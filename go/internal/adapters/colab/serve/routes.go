@@ -456,6 +456,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + commandEditPath:
 		data, err := s.commandEdit(ctx, body)
 		result(w, data, err)
+	case "POST " + boardCommandPath:
+		data, err := s.boardCommand(ctx, body)
+		result(w, data, err)
 	case "POST " + AttachStagePath:
 		data, err := s.attachStage(ctx, body)
 		result(w, data, err)

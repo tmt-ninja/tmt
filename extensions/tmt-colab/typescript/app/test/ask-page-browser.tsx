@@ -233,7 +233,7 @@ let rekeyed = false;
 /** Reload-surviving stand-in for the encrypted device store (its crypto has unit tests). */
 let releaseDraftRead: (() => void) | undefined;
 let releaseDraftWrites: (() => void) | undefined;
-let boards: ReturnType<typeof serveBoards> | undefined;
+let boards: ReturnType<typeof serveBoards>;
 /** The same, begun while the serve holds the board's pictures back. */
 export async function exportedWhileHeld() {
   const copy = exportedBoard();
@@ -242,7 +242,7 @@ export async function exportedWhileHeld() {
     copy.then(() => true),
     new Promise<boolean>((done) => setTimeout(() => done(false), 700)),
   ]);
-  boards?.release();
+  boards.release();
   return { early, ...(await copy) };
 }
 /** What an export of the open page would have of its whiteboard. */
@@ -261,6 +261,12 @@ export async function exportedBoard() {
   };
 }
 /** Unmount the current React root and let its draft-session close flush settle before clearing storage. */
+export function agentDraws(drawing: { by: string; items: Parameters<typeof boards.draw>[2] }) {
+  boards.draw('chat', drawing.by, drawing.items);
+}
+export function refuseBoardChange(code: string) {
+  boards.refuse(code);
+}
 export async function unmount() {
   finishDraftRead();
   releaseDraftWrite();

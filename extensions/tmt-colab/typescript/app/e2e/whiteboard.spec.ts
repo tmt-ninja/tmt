@@ -47,14 +47,30 @@ async function stroke(page: Page, points: readonly (readonly [number, number])[]
   for (const point of rest) await page.mouse.move(...point);
   await page.mouse.up();
 }
-const agentDraws = (page: Page, drawing: object) =>
-  page.evaluate((drawing) => {
-    const key = document.querySelector<HTMLElement>('.board-dock')!.dataset.key;
-    dispatchEvent(new CustomEvent('tmt-board-drawn', { detail: { key, ...drawing } }));
-  }, drawing);
+/** As the serve has it: with the places and the colors that `tmt colab board draw` gave. */
+const agentDraws = (page: Page) => {
+  const color = 'blue';
+  return runAsk(page, 'agentDraws', {
+    by: 'planner',
+    items: [
+      { id: 'a', kind: 'box', text: 'Log in', at: [320, 80, 150, 58], color, order: 'aA' },
+      {
+        id: 'b',
+        kind: 'box',
+        text: 'Back to the page',
+        at: [580, 80, 180, 58],
+        color,
+        order: 'aB',
+      },
+      { id: 'c', kind: 'arrow', from: 'a', to: 'b', text: 'done', color, order: 'aC' },
+    ],
+  });
+};
+/** The first board loads the drawing component, which has nothing to do with what comes onto it. */
+const boardIsOpen = (page: Page) => expect(button(page, 'Give to agent')).toBeEnabled();
 async function openBoard(page: Page) {
   await button(page, 'Whiteboard').click();
-  await expect(button(page, 'Give to agent')).toBeEnabled();
+  await boardIsOpen(page);
 }
 const openChat = (page: Page) => page.getByRole('button', { name: /^Chat/ }).first().click();
 const capture = async (page: Page, name: string) => {
@@ -62,10 +78,46 @@ const capture = async (page: Page, name: string) => {
     await page.screenshot({ path: capturePath(`whiteboard-${name}.png`) });
 };
 
+test('a board whose code does not come says so, and the page stays as it is', async ({ page }) => {
+  await openPage(page, [1440, 900]);
+  let refused = 0;
+  await page.route(/\/dock-[^/]*\.js$/, (route) => {
+    refused++;
+    return route.abort();
+  });
+  await openChat(page);
+  const box = page.locator('.discussion-region [contenteditable=true]').first();
+  await box.fill('Half a sentence');
+  await box.evaluate((element) => Object.assign(element, { sameBox: true }));
+  await button(page, 'Whiteboard').click();
+  const said = page.getByRole('alert').filter({ hasText: 'The whiteboard could not be shown.' });
+  await expect(said).toBeVisible();
+  expect(refused).toBe(1);
+  await capture(page, 'no-code-1440-light');
+  // Nothing of the page was drawn again: it is the same message box, with its words.
+  expect(await box.evaluate((element) => 'sameBox' in element)).toBe(true);
+  await expect(box).toHaveText('Half a sentence');
+  await said.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(said).toBeHidden();
+  // The browser does not ask for the code again, so a second press says the same.
+  await button(page, 'Whiteboard').click();
+  await expect(said.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
+  for (const [name, width, theme] of [
+    ['no-code-390-light', 390, 'light'],
+    ['no-code-390-dark', 390, 'dark'],
+    ['no-code-1440-dark', 1440, 'dark'],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+    await capture(page, name);
+  }
+});
+
 test('a mockup is drawn on with Chat closed, given, sent, and leads back', async ({ page }) => {
   await openPage(page, [1440, 900]);
   await page.locator('.tmt-block-mockup iframe').first().hover();
   await button(page, 'Draw on this').click();
+  await boardIsOpen(page);
   await expect.poll(() => kinds(page)).toEqual(['picture']);
   // Chat opens beside it, and both can be used.
   const [dock, chat] = await Promise.all([
@@ -138,6 +190,7 @@ for (const [computer, app] of [
     const mockup = page.locator('.tmt-block-mockup iframe').first();
     await mockup.hover();
     await button(page, 'Draw on this').click();
+    await boardIsOpen(page);
     await expect.poll(() => kinds(page)).toEqual(['picture']);
     const seen = await mockup
       .contentFrame()
@@ -183,16 +236,7 @@ test('an agent draws beside it in blue, and Undo takes only that back', async ({
     [220, 90],
   ]);
   await expect.poll(() => kinds(page)).toEqual(['mark']);
-  await agentDraws(page, {
-    by: 'planner',
-    edit: {
-      put: [
-        { id: 'a', kind: 'box', text: 'Log in' },
-        { id: 'b', kind: 'box', text: 'Back to the page' },
-        { id: 'c', kind: 'arrow', from: 'a', to: 'b', text: 'done' },
-      ],
-    },
-  });
+  await agentDraws(page);
   const note = page.getByText('planner added 3 things');
   await expect(note).toBeVisible();
   expect((await items(page)).filter(({ color }) => color === 'blue').map(({ id }) => id)).toEqual([
@@ -211,6 +255,92 @@ test('an agent draws beside it in blue, and Undo takes only that back', async ({
   await expect.poll(async () => (await items(page)).length).toBe(5);
   await button(page, 'Undo what planner added').click();
   await expect.poll(() => kinds(page)).toEqual(['mark', 'mark']);
+  await expect(note).toHaveCount(0);
+});
+
+test('an Undo that the board refuses can be made again', async ({ page }) => {
+  await openPage(page, [1440, 900]);
+  await openChat(page);
+  await openBoard(page);
+  await agentDraws(page);
+  const note = page.getByText('planner added 3 things');
+  await expect(note).toBeVisible();
+  await runAsk(page, 'refuseBoardChange', 'COLAB_THREAD_RESOLVED');
+  await button(page, 'Undo what planner added').click();
+  await expect(button(page, 'Dismiss')).toBeVisible();
+  await expect.poll(() => kinds(page)).toEqual(['box', 'box', 'arrow']);
+  await button(page, 'Close the whiteboard').click();
+  await openBoard(page);
+  await button(page, 'Undo what planner added').click();
+  await expect.poll(() => kinds(page)).toEqual([]);
+  // Taken, so it stays answered.
+  await button(page, 'Close the whiteboard').click();
+  await openBoard(page);
+  await expect(note).toHaveCount(0);
+});
+
+test('on a phone, Undo goes back to what the person drew', async ({ page }) => {
+  await openPage(page, [390, 844]);
+  await openChat(page);
+  await openBoard(page);
+  await stroke(page, [
+    [60, 80],
+    [120, 120],
+    [200, 90],
+  ]);
+  await expect.poll(() => kinds(page)).toEqual(['mark']);
+  /** Whether the stroke lies on the screen. */
+  const seen = () =>
+    page.evaluate(async () => {
+      const { tmtBoard } = window as unknown as {
+        tmtBoard: {
+          give(): Promise<{ structure: Board; view: { x: number; y: number; zoom: number } }>;
+        };
+      };
+      const { structure, view } = await tmtBoard.give();
+      const [x, y, width, height] = structure.items.find(({ kind }) => kind === 'mark')!
+        .at as number[];
+      const box = document.querySelector('.board-surface')!.getBoundingClientRect();
+      return (
+        (x! + view.x) * view.zoom >= 0 &&
+        (y! + view.y) * view.zoom >= 0 &&
+        (x! + width! + view.x) * view.zoom <= box.width &&
+        (y! + height! + view.y) * view.zoom <= box.height
+      );
+    });
+  expect(await seen()).toBe(true);
+  await agentDraws(page);
+  await expect(page.getByText('planner added 3 things')).toBeVisible();
+  // A phone has no room for both, so it shows what is new.
+  await expect.poll(seen).toBe(false);
+  await button(page, 'Undo what planner added').click();
+  await expect.poll(() => kinds(page)).toEqual(['mark']);
+  await expect.poll(seen).toBe(true);
+});
+
+test('a closed board shows that an agent drew on it, until a person says Keep', async ({
+  page,
+}) => {
+  await openPage(page, [1440, 900]);
+  await openChat(page);
+  await expect(button(page, 'Whiteboard')).toBeVisible();
+  await agentDraws(page);
+  const marked = button(page, 'Whiteboard, an agent drew on it');
+  await expect(marked).toBeVisible();
+  await capture(page, 'agent-closed');
+  await marked.click();
+  const note = page.getByText('planner added 3 things');
+  await expect(note).toBeVisible();
+  // Nobody has decided yet.
+  await button(page, 'Close the whiteboard').click();
+  await expect(button(page, 'Whiteboard')).toBeVisible();
+  await openBoard(page);
+  await expect(note).toBeVisible();
+  await button(page, 'Keep').click();
+  await expect(note).toHaveCount(0);
+  await button(page, 'Close the whiteboard').click();
+  await openBoard(page);
+  await expect.poll(() => kinds(page)).toEqual(['box', 'box', 'arrow']);
   await expect(note).toHaveCount(0);
 });
 

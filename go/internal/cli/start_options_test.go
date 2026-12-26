@@ -35,6 +35,7 @@ func TestReadStartOptions(t *testing.T) {
 		{"after the end of options", core.DriverClaude, "--|--permission-mode|plan", "", "", 0},
 		{"no value left", core.DriverClaude, "--permission-mode", "--permission-mode", "", 0},
 		{"codex", core.DriverCodex, "-s|read-only|-a|never|--search|--dangerously-bypass-hook-trust", "-s|read-only|-a|never|--search", "--dangerously-bypass-hook-trust", 0},
+		{"Codex generated model and effort", core.DriverCodex, `-m|gpt-6.3-astra|-c|model_reasoning_effort="medium"`, "", "", 0},
 		{"codex settings", core.DriverCodex, `-c|sandbox_mode="read-only"|--config=approval_policy=never|-c|model_reasoning_effort=high|-c|mcp_servers.x.env.KEY=secret`,
 			`-c|sandbox_mode="read-only"|--config=approval_policy=never`, "-c", 0},
 		{"switches", core.DriverClaude, "--strict-mcp-config|--verbose|--worktree|tree|--print", "--strict-mcp-config|--verbose", "", 0},
@@ -190,6 +191,31 @@ func TestAnEnterIsNoAnswer(t *testing.T) {
 		var out strings.Builder
 		if yes := askYesOrNo(strings.NewReader(typed), &out, "Start it?"); yes != want.yes || strings.Count(out.String(), "[y/n] ") != want.asked {
 			t.Errorf("%.20q: %v after %q", typed, yes, out.String())
+		}
+	}
+}
+
+func TestRetryAfterMissingOptionsKeepsTheDestination(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		idle     bool
+		want     string
+	}{
+		{"headless", "pty", true, "--host pty"},
+		{"headless", "pty", false, "--host pty --now"},
+		{"pty", "headless", true, "--host headless"},
+		{"", "", true, "--when-idle"},
+	} {
+		got := restartAgain(&core.MemberOperation{FromHost: tc.from, Host: tc.to, WhenIdle: tc.idle})
+		if !strings.HasSuffix(got, " restart --accept-missing-options "+tc.want) {
+			t.Fatal(got)
+		}
+	}
+	for _, host := range []string{"headless", "pty", "tmux"} {
+		inv := invocation{options: map[string]string{"host": host}}
+		inv.settleHeadless()
+		if got := resumeAgain(inv, "worker"); !strings.HasSuffix(got, " resume --accept-missing-options --host "+host+" -- worker") {
+			t.Fatal(got)
 		}
 	}
 }

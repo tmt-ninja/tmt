@@ -31,7 +31,17 @@ async function openBoard(page: Page, chat: 'closed' | 'opens by itself' = 'close
   if (chat === 'closed') await page.getByRole('button', { name: /^Chat/ }).first().click();
   await button(page, 'Whiteboard').click();
   const hands = page.getByRole('button', { name: /^(Give to agent|Add to comment)$/ });
-  await expect(hands).toBeEnabled({ timeout: 30_000 });
+  // CI keeps no picture of a failure, so this names what the page shows in place of the board (#9547).
+  await expect
+    .poll(
+      async () => {
+        if (await hands.and(page.locator(':enabled')).count()) return 'open';
+        const said = page.locator('.board-dock, .board-opening, [role="alert"], main h1');
+        return (await said.allInnerTexts()).join(' | ').slice(0, 400) || 'nothing';
+      },
+      { timeout: 30_000 },
+    )
+    .toBe('open');
   // It slides in, and a stroke lands where the board is.
   let last = '';
   await expect

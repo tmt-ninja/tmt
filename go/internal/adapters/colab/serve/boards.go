@@ -51,6 +51,9 @@ type boardRules struct {
 	threads  map[string]bool   // whether each thread that is there is resolved
 	deleted  map[string]uint64 // when each deleted one went
 	keeps    boardPlace        // the whiteboard that this page is, if it is one
+	// asked has the agents that a message went to, by board and identity.
+	asked map[[2]string]bool
+	chats map[string]bool // the threads that are the page's Chat
 }
 
 // boardPlace says which board is meant: that of a page's Chat or of a thread.
@@ -85,19 +88,28 @@ func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 	if err != nil {
 		return boardRules{}, err
 	}
-	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}}
+	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}, asked: map[[2]string]bool{}, chats: map[string]bool{}}
 	if meta, _ := v.Content["meta"].(object); meta["board"] != nil {
 		of, _ := meta["board"].(object)
 		rules.keeps = boardPlace{str(of["page"]), str(of["conversation"])}
 	}
-	for _, t := range v.Conversations().Threads {
+	c := v.Conversations()
+	for _, t := range c.Threads {
 		switch at, _ := strconv.ParseUint(t.At, 10, 63); {
 		case t.Id == t.Writer && t.Anchor == nil: // the page's Chat is a thread too; its board has one name, "chat"
+			rules.chats[t.Id] = true
 		case t.Deleted:
 			rules.deleted[t.Id] = at
 		default:
 			rules.threads[t.Id] = t.Resolved
 		}
+	}
+	for _, a := range c.Asks {
+		board := a.Thread
+		if rules.chats[board] || board == a.Writer {
+			board = boardowner.Chat
+		}
+		rules.asked[[2]string{board, a.Agent}] = true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()

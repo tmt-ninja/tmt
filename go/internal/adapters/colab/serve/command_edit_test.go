@@ -212,7 +212,7 @@ func TestCommandEditsAreLocal(t *testing.T) {
 	}
 	body, err := json.Marshal(edit)
 	must(t, err)
-	for path, body := range map[string][]byte{commandEditPath: body, commandLockPath: []byte("{}")} {
+	for path, body := range map[string][]byte{commandEditPath: body, commandLockPath: []byte("{}"), boardCommandPath: []byte("{}")} {
 		for _, header := range []string{"Tmt-Device-Context", "Tmt-Mount", "Origin"} {
 			r, err := http.NewRequestWithContext(t.Context(), "POST", "http://localhost"+path, strings.NewReader(string(body)))
 			must(t, err)
