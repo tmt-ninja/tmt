@@ -184,21 +184,29 @@ func (a *boardApp) leaveChatOnly(id string) {
 // has then stopped nothing.
 func (a *boardApp) sendRestart(name string, request restartRequest, stops bool) {
 	a.submit("", func(core *Core) func(*boardApp) {
-		_, _, err := request.attempt(core)
-		if err == nil && stops {
+		_, held, err := request.attempt(core)
+		if err == nil && held == nil && stops {
 			// A turn that ended meanwhile is no error. Without the runner's word
 			// the end may not come, so the person gets Core's command for a
 			// terminal instead, and the restart does not stay behind.
 			if _, err = core.APIWithin("member.interrupt", Obj("identityId", request.identity), interruptWithin); err != nil {
-				_, _ = restartRequest{identity: request.identity, cancel: true}.send(core)
 				if err.Fix != "" {
 					err.Suggestion = "Run there: " + err.Fix
+				}
+				if _, left := (restartRequest{identity: request.identity, cancel: true}).send(core); left != nil {
+					err.Suggestion += " · Its restart may still wait for the end of the turn: " + singleLine(left.Message)
 				}
 			}
 		}
 		return func(a *boardApp) {
 			a.refreshWanted = true
 			switch {
+			case held != nil && !a.isFramed() && !a.modalOpen():
+				// The question stands over the terminal that it is about.
+				a.openMemberFrame(request.identity)
+				a.askRestart(request, held)
+			case held != nil:
+				a.say(a.heldText(request.identity, held) + " Nothing was ended.")
 			case err == nil:
 			case err.Code == "START_OPTIONS_MISSING" && !request.accepted && !a.modalOpen() && !a.isFramed() && a.newMember == nil:
 				a.askMissingOptions(name, request, stops, err)
@@ -212,9 +220,13 @@ func (a *boardApp) sendRestart(name string, request restartRequest, stops bool) 
 // askMissingOptions shows which options the start would miss. Only a person's
 // yes goes on without them; Core refuses it from anybody else.
 func (a *boardApp) askMissingOptions(name string, request restartRequest, stops bool, err *SquadError) {
-	lines := []string{singleLine(err.Message), "An option can limit what it may do or give it a tool. Cancel leaves everything as it is."}
+	lines := []string{singleLine(err.Message), "An option can limit what it may do or give it a tool. Cancel leaves everything as it is.",
+		"Your yes also counts for later starts that miss the same."}
 	if stops {
 		lines = append(lines, "If you go on, this turn is stopped.")
+	}
+	if err.Suggestion != "" {
+		lines = append(lines, singleLine(err.Suggestion))
 	}
 	a.confirmWith("Start "+name+" without these options?", lines, "Start without them", false, func(a *boardApp) {
 		request.accepted = true

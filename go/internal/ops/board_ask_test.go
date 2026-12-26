@@ -430,6 +430,30 @@ func TestAWayOutThatCannotStopTheTurnNamesTheCommand(t *testing.T) {
 	}
 }
 
+// When the terminal is held Core took no restart, so the turn runs on. And a
+// restart that cannot be taken back is said.
+func TestTheWayOutSaysWhatStayed(t *testing.T) {
+	core, calls := wayOutTMT(t, `restart*) echo '{"error":{"code":"TERMINAL_BUSY","message":"busy"}}'; exit 5 ;;
+*) echo '{"version":1,"result":{"reset":false,"running":["vim"],"seen":"x"}}' ;;`)
+	a, _ := askScene(t, askCommand("make"))
+	a.sendRestart("worker", restartRequest{identity: sceneMember, host: placeTerminal}, true)
+	a.jobs[0].work(core)
+	if got := calls(); !slices.Equal(got, []string{"restart --host=pty --json -- " + sceneMember, "api"}) {
+		t.Errorf("held terminal: %q, want one check and no interrupt", got)
+	}
+
+	core, _ = wayOutTMT(t, `restart*--cancel*) echo '{"error":{"code":"X","message":"The store is busy."}}'; exit 5 ;;
+restart*) echo '{"identity":{"id":"`+sceneMember+`"},"operation":{"id":"op-1"}}' ;;
+*) echo '{"version":1,"error":{"code":"MEMBER_UNAVAILABLE","message":"The runner did not confirm.","fix":"tmt restart --host pty --now -- ID"}}'; exit 1 ;;`)
+	a, draw := askScene(t, askCommand("make"))
+	a.focus = 0
+	a.sendRestart("worker", restartRequest{identity: sceneMember, host: placeTerminal}, true)
+	runJobs(t, a, core)
+	if screen := draw(); !strings.Contains(screen, "may still wait") || !strings.Contains(screen, "--now -- ID") {
+		t.Errorf("nothing about the restart that stayed:\n%s", screen)
+	}
+}
+
 // wayOutTMT is a tmt that answers by the cases of a shell and notes its calls.
 func wayOutTMT(t *testing.T, cases string) (*Core, func() []string) {
 	t.Helper()
@@ -449,7 +473,7 @@ func wayOutTMT(t *testing.T, cases string) (*Core, func() []string) {
 // only the button goes on: neither a letter nor Enter does.
 func TestAStartWithoutItsOptionsAsksBeforeItStopsTheTurn(t *testing.T) {
 	core, calls := wayOutTMT(t, `restart*--accept-missing-options*) echo '{"identity":{"id":"`+sceneMember+`"},"operation":{"id":"op-1"}}' ;;
-restart*) echo '{"error":{"code":"START_OPTIONS_MISSING","message":"worker was not started, and nothing was stopped. It would start without these options: -c.","suggestion":"To start it like this, run: tmt"}}'; exit 5 ;;
+restart*) echo '{"error":{"code":"START_OPTIONS_MISSING","message":"worker was not started, and nothing was stopped. It would start without these options: -c.","suggestion":"To start it like this, run: tmt restart --accept-missing-options --host pty -- worker"}}'; exit 5 ;;
 *) echo '{"version":1,"ok":true}' ;;`)
 	first := "restart --host=pty --json -- " + sceneMember
 	for name, away := range map[string]func(*boardApp){
@@ -461,7 +485,7 @@ restart*) echo '{"error":{"code":"START_OPTIONS_MISSING","message":"worker was n
 		runJobs(t, a, core)
 		screen := draw()
 		show(t, screen)
-		for _, words := range []string{"Start worker without these options?", "-c.", "this turn is stopped"} {
+		for _, words := range []string{"Start worker without these options?", "-c.", "this turn is stopped", "later starts", "--host pty -- worker"} {
 			if !strings.Contains(screen, words) {
 				t.Fatalf("%s: no %q:\n%s", name, words, screen)
 			}
