@@ -5,6 +5,7 @@ package colabcmd
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -320,6 +322,17 @@ func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
 	arrived, goOn := make(chan struct{}, 1), make(chan struct{})
 	release := sync.OnceFunc(func() { close(goOn) })
 	forward := httputil.NewSingleHostReverseProxy(target)
+	var another atomic.Bool
+	forward.ModifyResponse = func(r *http.Response) error {
+		if r.Request.URL.Path != "/owner/pages" || !another.Load() {
+			return nil
+		}
+		raw, err := io.ReadAll(r.Body)
+		raw = bytes.Replace(raw, []byte(`"addresses":[`), []byte(`"addresses":[{"id":"an\u001bID","kind":"mcp\n","name":"Kim\u202e \u001bR"},`), 1)
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
+		r.Header.Set("Content-Length", strconv.Itoa(len(raw)))
+		return err
+	}
 	way := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.Count(r.URL.Path, "/") == 3 { // the page itself
 			arrived <- struct{}{}
@@ -362,6 +375,10 @@ func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
 	}
 	if text := list(); strings.Contains(text, "now;") || !strings.Contains(text, "edit") {
 		t.Error(text)
+	}
+	another.Store(true)
+	if text := list(); !strings.Contains(text, "\n  an ID  view  mcp  Kim R\n") {
+		t.Errorf("a name is not shown as a title is: %q", text)
 	}
 }
 

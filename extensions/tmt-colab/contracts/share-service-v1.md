@@ -76,6 +76,9 @@ A page holds at most **2,000 comments** and **2 MiB** of their text, and one com
 stay until the page goes. One more is refused with `COLAB_CAPACITY`, and nothing is stored. With these limits every comment of a full page
 [comes home](#for-whoever-shares) with its text and files.
 
+A guest gets the comments on the blocks that the page shows. When a block is deleted, `threads` goes out again without its comments,
+and with them when the block comes back. They stay stored, and `GET /owner/pages/<page ID>` has all of them.
+
 ## Requests
 
 Only what is listed here exists. `Host` has to be the service's own `127.0.0.1` or `localhost` with its port. An `Origin` may

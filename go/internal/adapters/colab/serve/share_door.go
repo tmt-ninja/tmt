@@ -287,11 +287,11 @@ func (h *ShareService) guestThreads(ctx context.Context, who visitor) (string, [
 	if err != nil {
 		return "", nil, nil, err
 	}
-	all, err := p.Threads(ctx)
+	threads, err := p.GuestThreads(ctx)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	threads, writer := page.Conversations{Threads: all}.GuestThreads(), ""
+	writer := ""
 	if !who.view {
 		writer = who.writer(p)
 	}
