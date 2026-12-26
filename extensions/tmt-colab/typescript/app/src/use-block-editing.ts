@@ -536,7 +536,7 @@ function refusalOf(key: number, ops: BlockOp[], error: unknown): Refusal {
 }
 
 /** The status line for the oldest refused batch: it stays until Retry sends the batch again, and
- * a timed notice (a delete's Undo) is shown over it while that lasts. */
+ * a reconnect notice must never hide the way to send it. */
 function shownRefusal(refusal: Refusal | undefined, retry: () => void): DeleteToast | undefined {
   return refusal && { count: 0, notice: refusal.message, retry, id: -refusal.key };
 }
@@ -4182,8 +4182,8 @@ export function useBlockEditing(
     hoverBlockMenu: (action: string) =>
       setBlockMenu((now) => (now ? { ...now, active: action } : now)),
     toast:
-      toast ??
       shownRefusal(refusals[0], retryRefused) ??
+      toast ??
       // The page stopped taking edits with typing of this tab not landed: it leaves the drawn page,
       // so the line a held batch's refusal shows says where it is, wherever the person has
       // scrolled (#6820).

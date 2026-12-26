@@ -251,41 +251,110 @@ for (const kb of [50, 55, 60, 70, 120, 400, 600])
     expect(whole(await service.texts(), wanted)).toBe(count);
   });
 
-test('a lost change before Enter follows the caret out of the paragraph', async ({ browser }) => {
-  const { edit } = await service.publish();
-  const sam = await browser.newPage();
-  let drop: (() => Promise<void>) | undefined;
-  await sam.routeWebSocket(/\/api\/guest\//, (tab) => {
-    const server = tab.connectToServer();
-    let held = false;
-    tab.onMessage((message) => {
-      if (!drop && (JSON.parse(String(message)) as { type: string }).type === 'page-change') {
-        held = true;
-        drop = async () => {
-          await Promise.all([server.close(), tab.close()]);
-        };
-      }
-      if (!held) server.send(message);
-    });
-    server.onMessage((message) => tab.send(message));
-  });
-  await sam.goto(edit.url);
-  await typeAtEnd(sam, INTRO, 'A');
-  await expect.poll(() => !!drop).toBe(true);
-  await sam.keyboard.press('Enter');
-  await sam.keyboard.insertText('Behind');
-  await expect(sam.locator('[data-block-id] [contenteditable="true"]')).toHaveText('Behind');
-  await block(sam, SECOND).getByText('More.').click();
-  await expect(block(sam, SECOND).locator('[contenteditable="true"]')).toBeFocused();
-  expect(await service.texts()).toEqual(['Start.', 'More.', '']);
-  await drop!();
-  const wanted = ['Start.A', 'Behind', 'More.', ''];
-  await expect.poll(() => service.texts(), { timeout: 15_000 }).toEqual(wanted);
-  await sam.reload();
-  await expect(block(sam, INTRO)).toContainText('Start.A');
-  await expect(sam.getByText('Behind', { exact: true })).toBeVisible();
-  expect(await service.texts()).toEqual(wanted);
-});
+// The first text never reaches the service. Hold the next connection until the
+// caret and the other writer have both moved, independent of reconnect speed.
+for (const enter of [true, false])
+  for (const leave of ['before', 'after'])
+    for (const concurrent of [false, true])
+      for (const storage of [true, false])
+        test(`lost typing ${enter ? 'with' : 'without'} Enter, leave ${leave} drop, ${concurrent ? 'two writers' : 'alone'}, ${storage ? 'draft' : 'full disk'}`, async ({
+          browser,
+        }) => {
+          const { edit } = await service.publish();
+          const sam = await browser.newPage();
+          if (!storage)
+            await sam.addInitScript(() => {
+              const put = IDBObjectStore.prototype.put;
+              IDBObjectStore.prototype.put = function (
+                this: IDBObjectStore,
+                value: unknown,
+                key?: IDBValidKey,
+              ) {
+                if (String(key).includes('guest:')) {
+                  document.documentElement.dataset.draftFailed = 'yes';
+                  throw new DOMException('Full', 'QuotaExceededError');
+                }
+                return put.call(this, value, key);
+              };
+            });
+          const kim = concurrent ? await visitor(browser, edit.url) : undefined;
+          let drop: (() => Promise<void>) | undefined;
+          let resume!: () => void;
+          const next = new Promise<void>((resolve) => {
+            resume = resolve;
+          });
+          await sam.routeWebSocket(/\/api\/guest\//, (tab) => {
+            const reconnect = !!drop;
+            const server = tab.connectToServer();
+            let held = false;
+            tab.onMessage(async (message) => {
+              if (reconnect) await next;
+              if (
+                !drop &&
+                (JSON.parse(String(message)) as { type: string }).type === 'page-change'
+              ) {
+                held = true;
+                drop = async () => {
+                  await Promise.all([server.close(), tab.close()]);
+                };
+              }
+              if (!held) server.send(message);
+            });
+            server.onMessage((message) => tab.send(message));
+          });
+          await sam.goto(edit.url);
+          const warns = () =>
+            sam.evaluate(
+              () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+            );
+          await typeAtEnd(sam, INTRO, 'A');
+          await expect.poll(() => !!drop).toBe(true);
+          await sam.keyboard.insertText('more');
+          if (enter) {
+            await sam.keyboard.press('Enter');
+            await sam.waitForFunction(() => {
+              const active = document.activeElement as HTMLElement | null;
+              return active?.isContentEditable && active.innerText.trim() === '';
+            });
+          }
+          await sam.keyboard.insertText('Behind');
+          await expect(sam.locator('[data-block-id] [contenteditable="true"]')).toContainText(
+            'Behind',
+          );
+          const move = async () => {
+            await block(sam, SECOND).getByText('More.').click();
+            await expect(block(sam, SECOND).locator('[contenteditable="true"]')).toBeFocused();
+          };
+          try {
+            if (leave === 'before') await move();
+            expect(await service.texts()).toEqual(['Start.', 'More.', '']);
+            await drop!();
+            await expect(sam.getByText('Reconnecting…')).toBeVisible();
+            if (leave === 'after') await move();
+            if (storage) await expect.poll(() => kept(sam)).toContain('guest:' + service.page);
+            else await expect(sam.locator('html')).toHaveAttribute('data-draft-failed', 'yes');
+            await expect.poll(warns).toBe(!storage);
+            await expect(block(sam, INTRO)).toContainText('Start.Amore');
+            if (enter) await expect(sam.getByText('Behind', { exact: true })).toBeVisible();
+            if (kim) {
+              await block(kim, INTRO).getByText('Start.').click();
+              await kim.keyboard.press('Home');
+              await kim.keyboard.insertText('Kim ');
+              await expect.poll(() => service.texts()).toEqual(['Kim Start.', 'More.', '']);
+            }
+          } finally {
+            resume();
+          }
+          const first = (kim ? 'Kim ' : '') + 'Start.Amore';
+          const wanted = [...(enter ? [first, 'Behind'] : [first + 'Behind']), 'More.', ''];
+          await expect.poll(() => service.texts(), { timeout: 15_000 }).toEqual(wanted);
+          await expect.poll(warns).toBe(false);
+          await expect(sam.getByRole('button', { name: /retry/i })).toHaveCount(0);
+          await sam.reload();
+          await expect(block(sam, INTRO)).toContainText(wanted[0]!);
+          if (enter) await expect(sam.getByText('Behind', { exact: true })).toBeVisible();
+          expect(await service.texts()).toEqual(wanted);
+        });
 
 test('what was typed without a line survives a closed tab', async ({ browser }) => {
   const { edit } = await service.publish();

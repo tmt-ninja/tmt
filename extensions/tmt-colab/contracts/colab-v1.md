@@ -2293,11 +2293,12 @@ each. A tab ends the connection on a change that does not follow the last one, a
   whether that was stored, and if not it goes out again from the revision the tab has by then.
   Until it has joined again the tab goes on showing what it had, so signed and typed content change
   together. What the tab changes while it joins, also for the first time, waits for `page-joined`. A change without an answer for 30 seconds ends the connection.
-- **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
-  was typed and is not in it is merged once, as a [block's text](#structured-pages-6004) is.
-  A change of blocks that was not stored, such as a paste, goes out again then, and a text changed with it
-  goes out as that change, moved by what differs. A tab that the serve forgot cannot
-  know what was stored, and sends nothing again.
+- **The page comes whole** for a guest or when the serve no longer has the changes between.
+  The tab moves unstored typing over the difference between the old and new text of its block,
+  even after the caret leaves. An unstored paste goes out again the same way. A tab that the
+  serve forgot cannot know what was stored, and sends nothing again.
+  A guest leaving with typing saved neither on the device nor at the service gets a browser warning.
+  If a change needs Retry, the reconnect notice leaves Retry visible.
 - **Who may join:** a device that may write the page, checked again whenever a change is stored. Removing
   a device ends its connections and refuses a change on its way. A link reader gets the page and sends
   nothing.
