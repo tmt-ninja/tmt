@@ -268,12 +268,17 @@ const TOPICS_PAGE: BlockRecord[] = [
   deleted: false,
 }));
 
+const OWNER_ID = '50000000-0000-4000-8000-000000000001';
 /** The same page with its topic as a block that holds what was under it (#9479), a card in it, and
  * an archived one at the end. */
 const TOPIC_BLOCKS_PAGE: BlockRecord[] = [
   ...TOPICS_PAGE.map((block): BlockRecord =>
     block.id === 'billing'
-      ? { ...block, type: 'topic', props: { code: 'T-8F4A' } }
+      ? {
+          ...block,
+          type: 'topic',
+          props: { code: 'T-8F4A', owner: { id: OWNER_ID, name: 'design-agent' } },
+        }
       : ['invoice', 'audit'].includes(block.id)
         ? { ...block, parent: 'billing' }
         : block,
@@ -285,7 +290,7 @@ const TOPIC_BLOCKS_PAGE: BlockRecord[] = [
       id: 'old',
       type: 'topic',
       parent: 'root',
-      props: { code: 'T-1C2D', archived: { at: 1, by: 'Ben' } },
+      props: { code: 'T-1C2D', archived: { at: Date.UTC(2026, 11, 26, 12), by: 'Ben' } },
       text: 'Earlier plan',
     },
   ].map((block): BlockRecord => ({
@@ -1730,6 +1735,7 @@ export function mount(
             failedFirstText={failedFirstText}
             readonly={content === 'empty-reader' || blocked}
             topicCodes={content === 'topic-blocks' ? topicCodes(view.records) : undefined}
+            onCopyTopicReference={content === 'topic-blocks' ? () => undefined : undefined}
             onMove={move}
             mention={mention}
             onPickMention={pickMention}

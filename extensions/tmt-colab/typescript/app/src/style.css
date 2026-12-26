@@ -146,14 +146,20 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
   align-items: flex-end;
   padding: 0 0 env(safe-area-inset-bottom);
 }
-.tmt-block:has(> .tmt-block-insert[data-sheet])::before {
+.tmt-block:has(
+    > .tmt-block-insert[data-sheet],
+    > .structured-topic > .structured-topic-title > .tmt-block-insert[data-sheet]
+  )::before {
   position: fixed;
   inset: 0;
   z-index: -1;
   background: var(--tmt-ui-surface-scrim);
   content: '';
 }
-.tmt-block:has(> .tmt-block-insert[data-sheet]) {
+.tmt-block:has(
+  > .tmt-block-insert[data-sheet],
+  > .structured-topic > .structured-topic-title > .tmt-block-insert[data-sheet]
+) {
   z-index: 21;
 }
 /* The focused empty block's placeholder, over its editor in the design system's placeholder
@@ -3091,43 +3097,121 @@ p.question-history,
 .structured-topic-surface {
   inset-inline: calc(var(--tmt-block-gutter) - 12px) -12px;
 }
-/* A topic block (#9479) holds its blocks, so its surface is its own: the same reach past them. */
-.tmt-block:has(> .structured-topic) + .tmt-block,
-.tmt-block + .tmt-block:has(> .structured-topic) {
+/* A topic block (#9479) reads as the article it stands in: its title is a heading, with a heading's
+   space above it, and its blocks follow without a frame. */
+.tmt-block + .tmt-block:has(> .structured-topic),
+.tmt-block + [data-list-owner] + .tmt-block:has(> .structured-topic) {
   margin-top: 32px;
 }
 .structured-topic
   > :where(
-    .structured-section-heading + .tmt-block,
-    .structured-section-heading + [data-list-owner] + .tmt-block
+    .structured-topic-title + .tmt-block,
+    .structured-topic-title + [data-list-owner] + .tmt-block
   ) {
   margin-top: var(--tmt-block-gap);
 }
-.structured-topic::before {
-  content: '';
-  inset: -12px -4px;
-}
-/* It reaches over the comments' lane, as a marked topic's does. */
-.tmt-block-doc[data-comment-lane] .structured-topic::before {
-  inset-inline-end: calc(-4px - var(--colab-comment-lane));
-}
 /* Its title and its last block stand as they do on the page: a block's own 2px once, not twice. */
-.structured-topic > .structured-section-heading {
+.structured-topic-title {
+  position: relative;
   padding-bottom: 2px;
 }
 .structured-topic > .tmt-block:last-child {
   margin-bottom: -2px;
 }
-.structured-topic[data-archived] {
+/* A long title takes the room: the code and the agent give way to it, the menu button does not. */
+.structured-topic-title > .structured-section-heading > .tmt-block-heading {
+  flex: 0 1 auto;
+}
+.structured-topic-details {
   display: flex;
-  align-items: baseline;
-  gap: var(--tmt-ui-space-s);
+  flex: 0 1000 auto;
+  align-items: center;
+  align-self: center;
+  gap: 10px;
+  min-inline-size: 34px;
+  /* The button is taller than the title's line and must not push the blocks below it down. */
+  margin-block: -8px;
+  margin-inline-start: 4px;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-ref-size-1);
+  user-select: none;
+  opacity: 0;
+}
+.structured-topic-title:hover > .structured-section-heading > .structured-topic-details,
+.structured-topic-title:focus-within > .structured-section-heading > .structured-topic-details,
+.structured-topic-details[data-open] {
+  opacity: 1;
+}
+.structured-topic-facts {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.structured-topic-code {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-family: var(--tmt-ui-font-mono);
+}
+button.structured-topic-code {
+  cursor: pointer;
+}
+button.structured-topic-code:hover {
+  color: var(--tmt-ui-color-text);
+}
+.structured-topic-owner {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.structured-topic-owner > svg,
+.structured-topic-archived > svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+}
+.structured-topic-details .tmt-ui-icon-action-control:not(:hover, [aria-expanded='true']) {
+  color: inherit;
+}
+/* Without a pointer to hover with, only the button stays in sight. */
+@media (hover: none) {
+  .structured-topic-details {
+    opacity: 1;
+  }
+  .structured-topic-facts {
+    display: none;
+  }
 }
 .structured-topic-archived {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 24px;
   color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
+  font-size: var(--tmt-ui-ref-size-2);
 }
-.structured-topic::before,
+.structured-topic-archived > :is(a, div, span:not([class])) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: inherit;
+  text-decoration: none;
+}
+.structured-topic-archived > a:hover {
+  color: var(--tmt-ui-color-text);
+  text-decoration: underline;
+}
+.structured-topic-archived > .structured-topic-code,
+.structured-topic-date {
+  flex: none;
+  font-size: var(--tmt-ui-ref-size-1);
+}
 .structured-topic-surface {
   position: absolute;
   z-index: -2;

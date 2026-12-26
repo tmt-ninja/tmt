@@ -40,7 +40,7 @@ import {
 } from '@tmt/browser-ui/react';
 import { createPortal, flushSync } from 'react-dom';
 import { isTopic, topicMembers } from './topics.js';
-import { Copy, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
+import { Archive, Bot, Copy, Ellipsis, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
   Block,
   blockActions,
@@ -1517,6 +1517,39 @@ const PageBlock = memo(function PageBlock({
   const { waiting } = rest;
   const waits = waiting?.id === block.id;
   const pointer: Pointer = { hovered, drag, startDrag, wasDrag, focus };
+  // Under what a person types or points at: for a topic that is its title, not its last block.
+  const popovers = (
+    <>
+      {!rest.readonly && rest.blockMenu?.id === block.id && (
+        <ActionsPopover
+          block={block}
+          active={rest.blockMenu.active}
+          list={rest.blockMenu.list}
+          canCopy={!!rest.canCopyBlockLink?.(block.id)}
+          hasEarlier={rest.hasEarlier}
+          guest={rest.guest ? guestMay(tree, block.id) : undefined}
+          onAction={rest.onAction}
+          onHoverAction={rest.onHoverAction}
+          onClose={rest.onCloseBlockMenu}
+        />
+      )}
+      {rest.mention?.id === block.id && (
+        <MentionPopover
+          mention={rest.mention}
+          onPick={rest.onPickMention}
+          onHover={rest.onHoverMention}
+        />
+      )}
+      {rest.menu?.id === block.id && (
+        <InsertPopover
+          menu={rest.menu}
+          onPick={rest.onPick}
+          onHover={rest.onHover}
+          onCloseMenu={rest.onCloseMenu}
+        />
+      )}
+    </>
+  );
   return (
     <Block
       data-block-id={waits ? undefined : block.id}
@@ -1677,6 +1710,7 @@ const PageBlock = memo(function PageBlock({
         number={number}
         pointer={pointer}
         tree={tree}
+        popovers={block.type === 'topic' && popovers}
         {...(rest.drafts?.has(block.id) && {
           editing: rest.drafts.get(block.id)!.editing,
           onTyped: rest.onDraftChange,
@@ -1734,34 +1768,7 @@ const PageBlock = memo(function PageBlock({
           />
         </div>
       )}
-      {!rest.readonly && rest.blockMenu?.id === block.id && (
-        <ActionsPopover
-          block={block}
-          active={rest.blockMenu.active}
-          list={rest.blockMenu.list}
-          canCopy={!!rest.canCopyBlockLink?.(block.id)}
-          hasEarlier={rest.hasEarlier}
-          guest={rest.guest ? guestMay(tree, block.id) : undefined}
-          onAction={rest.onAction}
-          onHoverAction={rest.onHoverAction}
-          onClose={rest.onCloseBlockMenu}
-        />
-      )}
-      {rest.mention?.id === block.id && (
-        <MentionPopover
-          mention={rest.mention}
-          onPick={rest.onPickMention}
-          onHover={rest.onHoverMention}
-        />
-      )}
-      {rest.menu?.id === block.id && (
-        <InsertPopover
-          menu={rest.menu}
-          onPick={rest.onPick}
-          onHover={rest.onHover}
-          onCloseMenu={rest.onCloseMenu}
-        />
-      )}
+      {block.type !== 'topic' && popovers}
     </Block>
   );
 }, drawsTheSame);
@@ -2974,13 +2981,16 @@ function SectionHeading({
   block,
   chip,
   children,
+  after,
 }: {
   block: string;
-  chip: ReactNode;
+  chip?: ReactNode;
   children: ReactNode;
+  /** What stands behind the title and the count. */
+  after?: ReactNode;
 }) {
   const section = usePageFact('sections')?.get(block);
-  if (!section && !chip) return children;
+  if (!section && !chip && !after) return children;
   const view = section && sectionProgress(section);
   return (
     <div className="structured-section-heading">
@@ -2991,6 +3001,92 @@ function SectionHeading({
           {view.count}
         </span>
       )}
+      {after}
+    </div>
+  );
+}
+
+/** What a topic says besides its title, while the pointer or the caret is there: its code, its
+ * agent and its menu (#9479). The place is always kept, so nothing moves. */
+function TopicDetails({
+  code,
+  owner,
+  menuOpen,
+  onCopy,
+  onMenu,
+}: {
+  code?: string;
+  owner?: string;
+  menuOpen: boolean;
+  onCopy?(): void;
+  onMenu?(): void;
+}) {
+  return (
+    <span
+      className="structured-topic-details"
+      contentEditable={false}
+      data-open={menuOpen || undefined}
+    >
+      <span className="structured-topic-facts">
+        {code &&
+          (onCopy ? (
+            <button
+              type="button"
+              className="structured-topic-code"
+              aria-label={strings.topic.copyReference(code)}
+              onClick={onCopy}
+            >
+              {code}
+            </button>
+          ) : (
+            <span className="structured-topic-code">{code}</span>
+          ))}
+        {owner && (
+          <span className="structured-topic-owner">
+            <Bot aria-hidden />
+            {owner}
+          </span>
+        )}
+      </span>
+      {onMenu && (
+        <BrowserIconAction
+          type="button"
+          variant="text"
+          label={strings.topic.menu}
+          icon={<Ellipsis />}
+          aria-expanded={menuOpen}
+          onActivate={onMenu}
+        />
+      )}
+    </span>
+  );
+}
+
+/** An archived topic is one quiet line: its blocks are on a page of their own (#9479). */
+function ArchivedTopic({
+  block,
+  code,
+  href,
+  editor,
+}: {
+  block: BlockRecord;
+  code?: string;
+  href?: string;
+  editor?: ReactNode;
+}) {
+  const { at } = block.props.archived as { at: number };
+  return (
+    <div className="structured-topic-archived">
+      <Archive aria-hidden />
+      {editor ? (
+        <div>{editor}</div>
+      ) : href ? (
+        <a href={href}>{block.text}</a>
+      ) : (
+        <span>{block.text}</span>
+      )}
+      {code && <span className="structured-topic-code">{code}</span>}
+      <span className="structured-topic-date">{strings.topic.archived(at)}</span>
     </div>
   );
 }
@@ -3058,11 +3154,14 @@ function Content({
   number,
   page,
   state,
+  popovers,
   ...rest
 }: Omit<BlockPage, 'startDrag' | 'wasDrag' | 'focus'> &
   Omit<BlockState, 'drag' | 'hovered'> &
   Pick<PageBlockProps, 'block' | 'tree' | 'number' | 'page' | 'state'> & {
     pointer: Pointer;
+    /** A topic's menus, which open under its title. */
+    popovers?: ReactNode;
   }): ReactNode {
   // Only the block being typed in shows its placeholder: an empty block at rest reads as space. A
   // page that takes no edits draws what it holds: typing that has not landed waits, kept, unshown
@@ -3134,7 +3233,50 @@ function Content({
       />
     );
   switch (block.type) {
-    case 'topic':
+    case 'topic': {
+      const code = rest.topicCodes?.get(block.id);
+      if (block.props.archived !== undefined)
+        return (
+          <ArchivedTopic
+            block={block}
+            code={code}
+            editor={typing && text}
+            href={rest.blockPageHref?.(block.id, block.id).split('#')[0]}
+          />
+        );
+      return (
+        <div className="structured-topic">
+          <div className="structured-topic-title">
+            <SectionHeading
+              block={block.id}
+              after={
+                <TopicDetails
+                  code={code}
+                  owner={(block.props.owner as { name: string } | undefined)?.name}
+                  menuOpen={rest.blockMenu?.id === block.id}
+                  onCopy={
+                    rest.onCopyTopicReference && (() => rest.onCopyTopicReference?.(block.id))
+                  }
+                  onMenu={
+                    rest.readonly || !rest.onOpenBlockMenu
+                      ? undefined
+                      : () => rest.onOpenBlockMenu?.(block.id)
+                  }
+                />
+              }
+            >
+              <HeadingBlock level={2} placeholder="" editing={typing}>
+                {text}
+              </HeadingBlock>
+            </SectionHeading>
+            {popovers}
+          </div>
+          <Blocks tree={tree} parent={block.id} page={page} state={state} />
+          {rest.pointer.drag?.target?.parent === block.id &&
+            !rest.pointer.drag.target.lineBefore && <BlockDropLine />}
+        </div>
+      );
+    }
     case 'heading': {
       const heading = (
         <HeadingBlock level={headingLevel(block)} placeholder="" editing={typing}>
@@ -3166,21 +3308,7 @@ function Content({
           {heading}
         </SectionHeading>
       );
-      if (block.type === 'heading') return title;
-      // An archived topic is one line: its blocks are on a page of their own (#9479).
-      const archived = block.props.archived !== undefined;
-      return (
-        <div className="structured-topic" data-archived={archived || undefined}>
-          {title}
-          {archived ? (
-            <span className="structured-topic-archived">{strings.topic.archived}</span>
-          ) : (
-            <Blocks tree={tree} parent={block.id} page={page} state={state} />
-          )}
-          {rest.pointer.drag?.target?.parent === block.id &&
-            !rest.pointer.drag.target.lineBefore && <BlockDropLine />}
-        </div>
-      );
+      return title;
     }
     case 'list': {
       const numbered = block.props.style === 'number';
