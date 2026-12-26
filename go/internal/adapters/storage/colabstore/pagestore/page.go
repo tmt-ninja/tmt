@@ -35,6 +35,7 @@ type Page struct {
 	Writers  map[string]Writer
 	Devices  map[string]bool
 	Left     Left
+	Kept     Mark // of a whiteboard
 	owner    uint64
 	keys     *keys
 }
@@ -134,6 +135,9 @@ func (s *Store) Load(ctx context.Context, page string) (*Page, error) {
 			return err
 		}
 		if p.keys, err = newKeys([32]byte(key)); err != nil {
+			return err
+		}
+		if p.Kept, err = s.readMark(ctx, tx, p.keys, page); err != nil {
 			return err
 		}
 		if err = p.readParts(ctx, tx); err != nil {
@@ -524,6 +528,9 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 		}
 		if s.boards {
 			all = append(all, removal{"DELETE FROM files WHERE page=?", []any{page}})
+		}
+		if s.kept.Load() {
+			all = append(all, removal{"DELETE FROM kept WHERE page=?", []any{page}})
 		}
 		if s.addresses.Load() {
 			all = append(all, removal{"DELETE FROM addresses WHERE page=?", []any{page}})

@@ -3,6 +3,7 @@ package boardowner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,10 @@ type Set struct {
 	store  *pagestore.Store
 	boards map[string]*Board
 	tended time.Time
+	// keeping lets nobody delete boards while one gets its page.
+	keeping sync.Mutex
+	// There says whether the space has a page. Whoever keeps or deletes boards sets it.
+	There func(ctx context.Context, page string) (bool, error)
 }
 
 func NewSet(store *pagestore.Store) *Set { return &Set{store: store, boards: map[string]*Board{}} }
@@ -81,11 +86,6 @@ func (s *Set) Remove(ctx context.Context, device string) (err error) {
 	return err
 }
 
-// Delete removes all boards of a page, with their deleted things and keys.
-func (s *Set) Delete(ctx context.Context, page string) error {
-	return s.delete(ctx, func(id string) bool { return strings.HasPrefix(id, name(page, "")) })
-}
-
 // Tend removes the boards of pages and threads that are gone, and what is older than it
 // may be, once an hour. Boards that nobody has open leave the memory.
 func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, error), gone func(page, conversation string) bool) error {
@@ -98,27 +98,15 @@ func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, er
 	if !due {
 		return nil
 	}
-	// The boards first: one of a page that is made after the list stays.
-	before, err := s.store.Pages(ctx)
-	if err != nil {
-		return err
-	}
-	pages, err := list()
-	if err != nil {
-		return err
-	}
-	if err = s.delete(ctx, func(id string) bool {
-		page, conversation, _ := strings.Cut(id, "/")
-		return slices.Contains(before, id) && (!slices.Contains(pages, page) || gone(page, conversation))
-	}); err != nil {
+	if err := s.dropGone(ctx, list, gone); err != nil {
 		return err
 	}
 	at := uint64(now.UnixMilli())
-	if err = s.dropLoose(ctx, at); err != nil {
+	if err := s.dropLoose(ctx, at); err != nil {
 		return err
 	}
 	// Nobody waits for the cleaning: it holds no board and works in small steps.
-	if err = s.store.Expire(ctx, at); err != nil {
+	if err := s.store.Expire(ctx, at); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -142,6 +130,39 @@ func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, er
 		b.mu.Unlock()
 	}
 	return nil
+}
+
+// dropGone removes the boards of pages and threads that are gone, unless a page
+// that is there keeps them, and those whose page was deleted.
+func (s *Set) dropGone(ctx context.Context, list func() ([]string, error), gone func(page, conversation string) bool) error {
+	s.keeping.Lock()
+	defer s.keeping.Unlock()
+	// The boards first: one of a page that is made after the list stays.
+	before, err := s.store.Pages(ctx)
+	if err != nil {
+		return err
+	}
+	marks, err := s.store.Marks(ctx)
+	if err != nil {
+		return err
+	}
+	pages, err := list()
+	if err != nil {
+		return err
+	}
+	return s.delete(ctx, func(id string) bool {
+		if !slices.Contains(before, id) {
+			return false
+		}
+		switch fateOf(marks[id], slices.Contains(pages, marks[id].Page)) {
+		case stays:
+			return false
+		case goes:
+			return true
+		}
+		page, conversation, _ := strings.Cut(id, "/")
+		return !slices.Contains(pages, page) || gone(page, conversation)
+	})
 }
 
 // dropLoose removes the pictures that no board needs any longer.
@@ -203,6 +224,9 @@ func (s *Set) Check(ctx context.Context) ([]string, error) {
 		b := &Board{store: s.store, id: id}
 		if err = b.load(ctx); err == nil {
 			err = b.checkFiles(ctx)
+		}
+		if err == nil && b.page != nil && b.page.Kept.Unreadable {
+			err = fmt.Errorf("whiteboard %s: %w", id, ErrMark)
 		}
 		// A kill between the making of a board and its first change leaves an
 		// empty one, which the next change goes on from.

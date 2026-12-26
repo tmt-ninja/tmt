@@ -41,3 +41,56 @@ func TestThePageOfAWhiteboardGoesIntoANewEpoch(t *testing.T) {
 		t.Fatal(v.Content)
 	}
 }
+
+// keep makes the page of a drawn board as the serve will.
+func (f *fixture) keep(t *testing.T, n int, from, conversation string) {
+	t.Helper()
+	set, err := f.openBoards(t.Context())
+	must(t, err)
+	_, err = set.Keep(t.Context(), from, conversation, id(n), func() error { f.keepsBoard(t, n, from); return nil })
+	must(t, err)
+}
+
+func (tab *openTab) refused(t *testing.T, want string) {
+	t.Helper()
+	if got := tab.next("board-refused"); got["code"] != want {
+		t.Fatal(got)
+	}
+}
+
+func TestAPageShowsTheWhiteboardThatItKeeps(t *testing.T) {
+	f := boardFixture(t)
+	f.register(t, 5)
+	ann := f.boardTab(t, 4)
+	ann.joinBoard("chat", id(41), "0")
+	ann.draws("chat", 1, boxNamed("a"))
+	ann.sees()
+
+	// A page that only says so gets no board.
+	f.keepsBoard(t, 8, id(1))
+	bob := f.boardTabOn(t, 5, id(8))
+	bob.put("board-join", object{"board": "chat", "writer": id(51), "fresh": true, "from": "0"})
+	bob.refused(t, "COLAB_STATE_MISSING")
+
+	f.keep(t, 9, id(1), "chat")
+	bob = f.boardTabOn(t, 5, id(9))
+	if got := bob.joinBoard("chat", id(51), "0"); got.Items["a"] == nil {
+		t.Fatalf("%+v", got)
+	}
+	bob.draws("chat", 1, boxNamed("b"))
+	bob.sees()
+	ann.sees() // it is one board
+	f.managePage(t, id(9), "page.archive", object{"pageId": id(9)})
+	ann.draws("chat", 2, boxNamed("c"))
+	ann.refused(t, "COLAB_PAGE_ARCHIVED")
+	f.managePage(t, id(9), "page.unarchive", object{"pageId": id(9)})
+	f.managePage(t, id(1), "page.delete", object{"pageId": id(1)})
+	set := f.openedBoards()
+	if left, err := set.Check(t.Context()); err != nil || len(left) != 1 {
+		t.Fatal("the kept board went with the old page", left, err)
+	}
+	f.managePage(t, id(9), "page.delete", object{"pageId": id(9)})
+	if left, err := set.Check(t.Context()); err != nil || len(left) != 0 {
+		t.Fatal(left, err)
+	}
+}

@@ -19,7 +19,12 @@ import (
 // boardTab opens a tab that knows whiteboards.
 func (f *fixture) boardTab(t *testing.T, n int) *openTab {
 	t.Helper()
-	tab := f.openTab(t, f.dial(t, n, boardProtocol), id(n))
+	return f.boardTabOn(t, n, id(1))
+}
+
+func (f *fixture) boardTabOn(t *testing.T, n int, page string) *openTab {
+	t.Helper()
+	tab := f.openTabOn(t, f.dial(t, n, boardProtocol), id(n), page)
 	tab.c.SetReadLimit(frameLimit) // as a browser, which has none
 	tab.next("board-ready")
 	return tab

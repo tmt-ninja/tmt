@@ -838,3 +838,45 @@ func BenchmarkExpire(b *testing.B) {
 		})
 	}
 }
+
+// The table comes with the first mark, so a Colab from before it opens the file.
+func TestAMarkTakesNoNewVersion(t *testing.T) {
+	root := newRoot(t)
+	open := func() *Store {
+		s, err := OpenBoards(t.Context(), root, space, keyFile(t, root))
+		must(t, err)
+		return s
+	}
+	s := open()
+	must(t, s.Create(t.Context(), page, now, parts("One"), nil))
+	tables := func() (n int) {
+		must(t, s.db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name='kept'").Scan(&n))
+		return n
+	}
+	p, version := load(t, s, page), pragma(t, s, "user_version")
+	if tables() != 0 || p.Kept != (Mark{}) {
+		t.Fatal(p.Kept)
+	}
+	want := Mark{Page: "SECRETPAGE", Made: true}
+	must(t, s.Keep(t.Context(), p, want))
+	must(t, s.Close())
+	if bytes.Contains(files(t, root), []byte(want.Page)) {
+		t.Fatal("the mark can be read in the file")
+	}
+	s = open()
+	defer s.Close()
+	marks, err := s.Marks(t.Context())
+	must(t, err)
+	if got := load(t, s, page).Kept; got != want || marks[page] != want || tables() != 1 || pragma(t, s, "user_version") != version {
+		t.Fatal(got, marks)
+	}
+	if err = s.Keep(t.Context(), p, want); !errors.Is(err, ErrNotOwner) {
+		t.Fatal("a former owner marked the board", err)
+	}
+	must(t, s.Delete(t.Context(), page))
+	var left int
+	must(t, s.db.QueryRowContext(t.Context(), "SELECT count(*) FROM kept").Scan(&left))
+	if left != 0 {
+		t.Fatal("the mark is left")
+	}
+}
