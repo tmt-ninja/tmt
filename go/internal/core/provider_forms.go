@@ -6,6 +6,8 @@ const (
 	FormQuestion     FormKind = "question"
 	FormPermission   FormKind = "permission"
 	FormPlanApproval FormKind = "planApproval"
+	// FormFields asks for typed values, as an MCP server does.
+	FormFields FormKind = "form"
 )
 
 type FormChoice string
@@ -22,7 +24,10 @@ type ProviderForm struct {
 	Questions []FormQuestionRow `json:"questions,omitempty"`
 	Tool      *FormTool         `json:"tool,omitempty"`
 	Plan      *string           `json:"plan,omitempty"`
-	Truncated bool              `json:"truncated"`
+	// Message is what the asker says above its fields.
+	Message   *string     `json:"message,omitempty"`
+	Fields    []FormField `json:"fields,omitempty"`
+	Truncated bool        `json:"truncated"`
 }
 
 type FormQuestionRow struct {
@@ -41,6 +46,37 @@ type FormOption struct {
 type FormTool struct {
 	Name    string `json:"name"`
 	Summary string `json:"summary"`
+	// What an allowed permission does, exactly as the provider will do it.
+	// Only a headless member's form has them.
+	Command *string          `json:"command,omitempty"`
+	Folder  *string          `json:"folder,omitempty"`
+	Reason  *string          `json:"reason,omitempty"`
+	Files   []FormFileChange `json:"files,omitempty"`
+}
+
+type FormFileChange struct {
+	Path   string `json:"path"`
+	Change string `json:"change"`
+	Diff   string `json:"diff"`
+}
+
+type FormFieldType string
+
+const (
+	FormFieldText    FormFieldType = "text"
+	FormFieldNumber  FormFieldType = "number"
+	FormFieldInteger FormFieldType = "integer"
+	FormFieldBoolean FormFieldType = "boolean"
+	FormFieldChoice  FormFieldType = "choice"
+)
+
+type FormField struct {
+	Name        string        `json:"name"`
+	Title       string        `json:"title"`
+	Description *string       `json:"description,omitempty"`
+	Type        FormFieldType `json:"type"`
+	Options     []string      `json:"options,omitempty"`
+	Required    bool          `json:"required"`
 }
 
 type StoredProviderForm struct {
@@ -53,11 +89,15 @@ type StoredProviderForm struct {
 }
 
 type FormAnswer struct {
-	Decision  *bool
-	Questions []FormQuestionAnswer
+	Decision  *bool                `json:"decision,omitempty"`
+	Questions []FormQuestionAnswer `json:"questions,omitempty"`
+	// Reason tells the agent why something was refused.
+	Reason *string `json:"reason,omitempty"`
+	// Values answers a form of fields, by field name.
+	Values map[string]any `json:"values,omitempty"`
 }
 
 type FormQuestionAnswer struct {
-	Picks []uint64
-	Other *string
+	Picks []uint64 `json:"picks,omitempty"`
+	Other *string  `json:"other,omitempty"`
 }

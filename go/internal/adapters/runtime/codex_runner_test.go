@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -59,6 +60,43 @@ func TestHeadlessRunnerStandsForItsAppServer(t *testing.T) {
 				Incarnation{PID: 15, Start: start}, 40)
 			if err != nil || got.PID != tc.want {
 				t.Fatalf("proof = %+v, %v, want PID %d", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// The look upwards that keeps an agent from answering for the person.
+func TestBelowAgentLooksAtEveryParent(t *testing.T) {
+	failure := errors.New("no table")
+	for _, tc := range []struct {
+		name, rows string
+		args       map[string]string
+		readErr    error
+		want       bool
+		wantErr    bool
+	}{
+		{name: "a person's shell", rows: "40 30 tmt\n30 20 zsh\n20 10 tmux\n10 1 login"},
+		{name: "a board in a person's shell", rows: "40 30 tmt\n30 20 tmt-ops\n20 10 zsh\n10 1 login"},
+		{name: "Claude", rows: "40 30 tmt\n30 20 zsh\n20 10 /opt/bin/claude\n10 1 zsh", want: true},
+		{name: "Codex far above", rows: "40 30 tmt\n30 20 zsh\n20 15 python3\n15 10 codex\n10 1 zsh", want: true},
+		{name: "a headless runner", rows: "40 30 tmt\n30 20 sh\n20 10 " + flavor.Binary + "\n10 1 sh",
+			args: map[string]string{"20": flavor.Binary + " __headless codex"}, want: true},
+		{name: "no look", readErr: failure, wantErr: true},
+		{name: "a parent is missing", rows: "40 30 tmt", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := codexHookProbeRunner(func(spec ports.ProcessSpec) (ports.Bounded, error) {
+				if spec.Args[0] == "-A" {
+					return ports.Bounded{Stdout: []byte(tc.rows)}, tc.readErr
+				}
+				if args := tc.args[spec.Args[len(spec.Args)-1]]; args != "" {
+					return ports.Bounded{Stdout: []byte(args)}, nil
+				}
+				return ports.Bounded{ExitCode: 1}, nil
+			})
+			below, err := (Observer{Process: runner}).BelowAgent(t.Context(), 40)
+			if below != tc.want || (err != nil) != tc.wantErr {
+				t.Fatalf("below = %t, %v", below, err)
 			}
 		})
 	}

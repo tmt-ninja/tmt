@@ -1,0 +1,558 @@
+//go:build darwin || linux
+
+package headless
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+const testPane = "pty_0123456789abcdef0123456789abcdef"
+
+type fixture struct {
+	t      *testing.T
+	ctx    context.Context
+	root   home.Root
+	dir    string // the fake's
+	folder string
+	agent  *Codex
+	stop   context.CancelFunc
+	left   chan []Command
+	screen *lockedBuffer
+	below  func(context.Context, int) (bool, error)
+	cursor uint64
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.Write(data)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.String()
+}
+
+// shortDir has a short path, for a socket's name is short.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "tmt-hl-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func newFixture(t *testing.T, trust string) *fixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	f := &fixture{t: t, ctx: ctx, root: home.Root{Dir: shortDir(t)}, dir: shortDir(t), folder: t.TempDir(), screen: &lockedBuffer{}}
+	settings := map[string]any{"projects": map[string]any{f.folder: map[string]string{"trust_level": trust}}}
+	body, _ := json.Marshal(settings)
+	if err := os.WriteFile(f.dir+"/config.json", body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := StartCodex(ctx, ports.ProcessSpec{Path: os.Args[0], Dir: f.folder,
+		Env: append(os.Environ(), fakeCodexEnv+"="+f.dir)}, os.Stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.agent = agent
+	t.Cleanup(agent.Stop)
+	f.below = func(context.Context, int) (bool, error) { return false, nil }
+	return f
+}
+
+func (f *fixture) serve() {
+	f.t.Helper()
+	conversation, err := f.agent.Open(f.ctx, Start{Folder: f.folder, Model: "small", Effort: "low"})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(f.ctx)
+	f.stop, f.left = stop, make(chan []Command, 1)
+	go func() {
+		left, err := Serve(ctx, Member{Root: f.root, Pane: testPane, Agent: f.agent, Conversation: conversation,
+			Observer: runtime.Observer{Process: process.Runner{}}, Screen: f.screen, BelowAgent: f.below})
+		if err != nil {
+			f.t.Error(err)
+		}
+		f.left <- left
+	}()
+	f.t.Cleanup(func() { stop(); <-f.left })
+	for {
+		if _, err := ReadStream(f.ctx, f.root, testPane, 0, 0); err == nil {
+			return
+		} else if f.ctx.Err() != nil {
+			f.t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (f *fixture) say(text string, after bool) {
+	f.t.Helper()
+	if outcome, err := Send(f.ctx, f.root, testPane, Message{ID: "m", Text: text, After: after}); outcome != OutcomeAccepted || err != nil {
+		f.t.Fatalf("%q: %s, %v", text, outcome, err)
+	}
+}
+
+// until reads on from the last event to the first one of kind.
+func (f *fixture) until(kind EventKind) Event {
+	f.t.Helper()
+	for {
+		stream, err := ReadStream(f.ctx, f.root, testPane, f.cursor, time.Second)
+		if err != nil || f.ctx.Err() != nil {
+			f.t.Fatalf("no %s: %v", kind, err)
+		}
+		for _, event := range stream.Events {
+			f.cursor = event.Cursor
+			if event.Kind == kind {
+				return event
+			}
+		}
+	}
+}
+
+func (f *fixture) received(method string) []map[string]any {
+	f.t.Helper()
+	body, err := os.ReadFile(f.dir + "/received.jsonl")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var found []map[string]any
+	for line := range strings.Lines(string(body)) {
+		var message struct {
+			ID     any
+			Method string
+			Params map[string]any
+			Result map[string]any
+			Error  map[string]any
+		}
+		if err := json.Unmarshal([]byte(line), &message); err != nil {
+			f.t.Fatal(err)
+		}
+		if message.Method != method {
+			continue
+		}
+		if method == "" {
+			message.Params = message.Result
+			if message.Error != nil {
+				message.Params = map[string]any{"refused": message.Error["message"]}
+			}
+		}
+		found = append(found, message.Params)
+	}
+	return found
+}
+
+// Every start names the folder, the sandbox, the policy and the person as the
+// one who approves, whatever Codex's own settings say.
+func TestCodexStartNamesWhatItMayDo(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings string
+		start          Start
+		method         string
+		sandbox        string
+		approval       string
+	}{
+		{"nothing is set", `{}`, Start{}, "thread/start", "workspace-write", "on-request"},
+		{"Codex's settings", `{"sandbox_mode":"read-only","approval_policy":"untrusted","approvals_reviewer":"auto_review"}`,
+			Start{}, "thread/start", "read-only", "untrusted"},
+		{"the member's options", `{"sandbox_mode":"danger-full-access","approval_policy":"never"}`,
+			Start{Sandbox: "read-only", Approval: "on-request", Conversation: "thread-9"}, "thread/resume", "read-only", "on-request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, "trusted")
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(tc.settings), &settings); err != nil {
+				t.Fatal(err)
+			}
+			settings["projects"] = map[string]any{f.folder: map[string]string{"trust_level": "trusted"}}
+			body, _ := json.Marshal(settings)
+			if err := os.WriteFile(f.dir+"/config.json", body, 0600); err != nil {
+				t.Fatal(err)
+			}
+			tc.start.Folder = f.folder
+			conversation, err := f.agent.Open(f.ctx, tc.start)
+			if err != nil || tc.start.Conversation != "" && conversation != tc.start.Conversation {
+				t.Fatal(conversation, err)
+			}
+			started := f.received(tc.method)
+			if len(started) != 1 || started[0]["cwd"] != f.folder || started[0]["sandbox"] != tc.sandbox ||
+				started[0]["approvalPolicy"] != tc.approval || started[0]["approvalsReviewer"] != "user" {
+				t.Fatalf("%s: %v", tc.method, started)
+			}
+		})
+	}
+}
+
+// A folder without trust gets no conversation, for Codex would record the
+// trust by itself.
+func TestCodexRefusesAFolderWithoutTrust(t *testing.T) {
+	for _, trust := range []string{"", "untrusted"} {
+		f := newFixture(t, trust)
+		var refused *NotTrustedError
+		if _, err := f.agent.Open(f.ctx, Start{Folder: f.folder}); !errors.As(err, &refused) || refused.Folder != f.folder {
+			t.Fatalf("trust %q: %v", trust, err)
+		}
+		if f.received("thread/start") != nil {
+			t.Fatal("a conversation was started")
+		}
+	}
+}
+
+func TestTrustOfALinkedWorktreeIsItsMainOnes(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, linked := filepath.Join(base, "main"), filepath.Join(base, "linked")
+	inside := filepath.Join(linked, "a", "b")
+	for _, dir := range []string{filepath.Join(main, ".git", "worktrees", "linked"), inside} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := "gitdir: " + filepath.Join(main, ".git", "worktrees", "linked") + "\n"
+	if err := os.WriteFile(filepath.Join(linked, ".git"), []byte(link), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := trustPlaces(inside); !slices.Equal(got, []string{inside, linked, main}) {
+		t.Fatal(got)
+	}
+}
+
+func TestRunnerCarriesATurn(t *testing.T) {
+	f := newFixture(t, "trusted")
+	f.serve()
+	f.say("say hello\x1b]0;stolen\x07 there", false)
+	if said := f.until(EventMessage); !strings.HasPrefix(said.Text, "say hello") {
+		t.Fatal(said)
+	}
+	if part := f.until(EventTextPart); part.Text != "h" || part.ID != "text-1" {
+		t.Fatal(part)
+	}
+	if text := f.until(EventText); !strings.HasPrefix(text.Text, "hello") || text.ID != "text-1" {
+		t.Fatal(text)
+	}
+	if ended := f.until(EventTurnEnded); ended.State != "done" {
+		t.Fatal(ended)
+	}
+	if shown := f.screen.String(); !strings.Contains(shown, "hello") || strings.ContainsAny(shown, "\x1b\x07") {
+		t.Fatalf("the terminal shows %q", shown)
+	}
+	if start := f.received("turn/start"); len(start) != 1 || start[0]["effort"] != "low" || start[0]["clientUserMessageId"] != "m" {
+		t.Fatal(start)
+	}
+}
+
+// One table for all that an agent can ask: what the person sees, what Codex
+// gets, and that a second or an unfit answer changes nothing.
+func TestQuestionsAreAnsweredOnce(t *testing.T) {
+	yes, no := new(true), new(false)
+	for _, tc := range []struct {
+		say    string
+		check  func(core.ProviderForm) bool
+		unfit  core.FormAnswer
+		answer core.FormAnswer
+		want   string
+	}{
+		{"command", func(form core.ProviderForm) bool {
+			return form.Kind == core.FormPermission && *form.Tool.Command == "/bin/zsh -lc 'touch x'" && *form.Tool.Folder == "/work" && *form.Tool.Reason == "May I?"
+		}, core.FormAnswer{}, core.FormAnswer{Decision: yes}, `{"decision":"accept"}`},
+		{"files", func(form core.ProviderForm) bool {
+			return form.Kind == core.FormPermission && len(form.Tool.Files) == 1 && form.Tool.Files[0] == core.FormFileChange{Path: "/work/note.txt", Change: "add", Diff: "hello\n"}
+		}, core.FormAnswer{}, core.FormAnswer{Decision: no}, `{"decision":"decline"}`},
+		{"question", func(form core.ProviderForm) bool {
+			return form.Kind == core.FormQuestion && form.Questions[0].Text == "Which?" && form.Questions[0].FreeText && form.Questions[0].Options[1].Label == "Green"
+		}, core.FormAnswer{Questions: []core.FormQuestionAnswer{{Picks: []uint64{2}}}},
+			core.FormAnswer{Questions: []core.FormQuestionAnswer{{Picks: []uint64{1}}}}, `{"answers":{"color":{"answers":["Green"]}}}`},
+		{"form", func(form core.ProviderForm) bool {
+			return form.Kind == core.FormFields && len(form.Fields) == 2 && form.Fields[0].Required && form.Fields[1].Type == core.FormFieldChoice
+		}, core.FormAnswer{Values: map[string]any{"count": 1.5}},
+			core.FormAnswer{Values: map[string]any{"count": 2.0, "size": "big"}}, `{"action":"accept","content":{"count":2,"size":"big"}}`},
+		{"tool", func(form core.ProviderForm) bool {
+			return form.Kind == core.FormPermission && form.Tool.Name == "trial.write_note" && *form.Tool.Command == `{"text":"hi"}`
+		}, core.FormAnswer{}, core.FormAnswer{Decision: no}, `{"action":"decline"}`},
+	} {
+		t.Run(tc.say, func(t *testing.T) {
+			f := newFixture(t, "trusted")
+			f.serve()
+			f.say(tc.say, false)
+			opened := f.until(EventQuestionOpened)
+			if !tc.check(*opened.Question) {
+				t.Fatalf("shown: %+v", opened.Question)
+			}
+			stream, err := ReadStream(f.ctx, f.root, testPane, f.cursor, 0)
+			if err != nil || len(stream.Questions) != 1 || stream.Questions[0].ID != opened.ID || !stream.Working {
+				t.Fatalf("%+v, %v", stream, err)
+			}
+			var refused *Refusal
+			if err := Answer(f.ctx, f.root, testPane, opened.ID, tc.unfit); !errors.As(err, &refused) || refused.Kind != RefusedUnfit {
+				t.Fatalf("unfit answer: %v", err)
+			}
+			if got := f.received(""); got != nil {
+				t.Fatalf("an unfit answer went out: %v", got)
+			}
+			// Two at once: exactly one goes through.
+			results := make(chan error, 2)
+			for range 2 {
+				go func() { results <- Answer(f.ctx, f.root, testPane, opened.ID, tc.answer) }()
+			}
+			one, two := <-results, <-results
+			if one == nil {
+				one, two = two, one
+			}
+			if two != nil || !errors.As(one, &refused) || refused.Kind != RefusedGone {
+				t.Fatalf("two answers: %v and %v", two, one)
+			}
+			f.until(EventTurnEnded)
+			got := f.received("")
+			var want map[string]any
+			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || fmt.Sprint(got[0]) != fmt.Sprint(want) {
+				t.Fatalf("Codex got %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestAnAgentCannotAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		below bool
+		err   error
+	}{{"below an agent", true, nil}, {"the look is impossible", false, errors.New("no table")}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, "trusted")
+			var looked int
+			f.below = func(_ context.Context, pid int) (bool, error) {
+				looked = pid
+				return tc.below, tc.err
+			}
+			f.serve()
+			f.say("command", false)
+			opened := f.until(EventQuestionOpened)
+			var refused *Refusal
+			err := Answer(f.ctx, f.root, testPane, opened.ID, core.FormAnswer{Decision: new(true)})
+			if !errors.As(err, &refused) || refused.Kind != RefusedAgent || refused.Reason == "" || looked != os.Getpid() {
+				t.Fatalf("%v, looked at %d", err, looked)
+			}
+			if got := f.received(""); got != nil {
+				t.Fatalf("Codex got %v", got)
+			}
+			stream, err := ReadStream(f.ctx, f.root, testPane, 0, 0)
+			if err != nil || len(stream.Questions) != 1 {
+				t.Fatalf("the question is gone: %+v, %v", stream, err)
+			}
+		})
+	}
+}
+
+func TestAMessageJoinsWaitsOrBeginsATurn(t *testing.T) {
+	f := newFixture(t, "trusted")
+	f.serve()
+	f.say("command", false)
+	f.until(EventQuestionOpened)
+	f.say("more", false)
+	f.say("later", true)
+	if len(f.received("turn/steer")) != 1 || len(f.received("thread/queue/add")) != 1 {
+		t.Fatal("a running turn did not take one message now and one later")
+	}
+	// The turn ends while a message is on its way into it.
+	f.say("late", false)
+	if len(f.received("turn/start")) != 2 {
+		t.Fatal("the late message began no turn")
+	}
+	if gone := f.until(EventQuestionGone); gone.ID != "7" {
+		t.Fatal(gone)
+	}
+}
+
+func TestAnUnknownRequestIsRefusedAndTold(t *testing.T) {
+	f := newFixture(t, "trusted")
+	f.serve()
+	f.say("odd", false)
+	if notice := f.until(EventNotice); !strings.Contains(notice.Text, "refused") {
+		t.Fatal(notice)
+	}
+	f.until(EventTurnEnded)
+	if got := f.received(""); len(got) != 1 || got[0]["refused"] == nil {
+		t.Fatal(got)
+	}
+}
+
+func TestStreamSaysWhatItNoLongerHas(t *testing.T) {
+	r := &runner{Member: Member{Screen: &lockedBuffer{}}, changed: make(chan struct{})}
+	for range bufferedEvents + 10 {
+		r.take(Event{Kind: EventTextPart, Text: "x"})
+	}
+	if stream := r.stream(t.Context(), 0, 0); !stream.Missed || len(stream.Events) != streamPage || stream.Events[0].Cursor != 11 {
+		t.Fatalf("missed %t, %d events", stream.Missed, len(stream.Events))
+	}
+	if stream := r.stream(t.Context(), r.cursor-1, 0); stream.Missed || len(stream.Events) != 1 {
+		t.Fatalf("%+v", stream)
+	}
+	if stream := r.stream(t.Context(), r.cursor+5, 0); !stream.Missed || len(stream.Events) == 0 {
+		t.Fatalf("a cursor of another runner: %+v", stream)
+	}
+}
+
+// A command is noted with all that it began, whatever group that is in, but
+// not what shares the agent's own group.
+func TestCommandsAreFoundThroughEveryGroup(t *testing.T) {
+	table := processTable{
+		rows:     map[int]processRow{10: {10, "codex"}, 11: {10, "mcp"}, 12: {12, "zsh"}, 13: {12, "make"}, 14: {14, "cc"}, 15: {15, "other"}},
+		children: map[int][]int{10: {11, 12}, 12: {13}, 13: {14}, 1: {10, 15}},
+	}
+	got := table.below([]int{10}, func(row processRow) bool { return row.group != 10 })
+	if !slices.Equal(got, []int{12, 13, 14}) {
+		t.Fatal(got)
+	}
+}
+
+// Codex gives its commands groups of their own, so they outlive it. Whatever
+// ends first, no command goes on without its agent.
+func TestCommandsEndWithTheirAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(*fixture)
+	}{
+		{"the agent is killed", func(f *fixture) { _ = f.agent.child.Process.Kill() }},
+		{"the runner is stopped", func(f *fixture) { f.stop() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, "trusted")
+			f.serve()
+			f.say("run", false)
+			pids := f.commandPIDs()
+			f.untilNoted(len(pids))
+			tc.end(f)
+			left := <-f.left
+			f.left <- left
+			if len(left) != 0 {
+				t.Fatalf("left: %v", left)
+			}
+			for _, pid := range pids {
+				if !ended(t, pid) {
+					t.Errorf("command %d runs on", pid)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(f.root.Dir, directory, noteName(testPane))); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the note stays: %v", err)
+			}
+		})
+	}
+}
+
+// ended is also true of a process that only its living parent still lists.
+func ended(t *testing.T, pid int) bool {
+	t.Helper()
+	seen, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seen.State == runtime.Gone || seen.State == runtime.UnreapedZombie
+}
+
+func (f *fixture) commandPIDs() []int {
+	f.t.Helper()
+	for {
+		if body, err := os.ReadFile(f.dir + "/pid"); err == nil {
+			pid, err := strconv.Atoi(string(body))
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			return []int{pid}
+		}
+		if f.ctx.Err() != nil {
+			f.t.Fatal("no command")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (f *fixture) untilNoted(count int) {
+	f.t.Helper()
+	for {
+		body, _ := os.ReadFile(filepath.Join(f.root.Dir, directory, noteName(testPane)))
+		var noted []Command
+		if json.Unmarshal(body, &noted) == nil && len(noted) >= count {
+			return
+		}
+		if f.ctx.Err() != nil {
+			f.t.Fatalf("noted: %s", body)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The runner itself was killed: the next one finds its note. A process that
+// has a noted number by now, but is another one, stays.
+func TestTheNextStartEndsWhatADeadRunnerLeft(t *testing.T) {
+	f := newFixture(t, "trusted")
+	f.serve()
+	f.say("run", false)
+	pids := f.commandPIDs()
+	f.untilNoted(len(pids))
+	note := filepath.Join(f.root.Dir, directory, noteName(testPane))
+	body, err := os.ReadFile(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var noted []Command
+	if err := json.Unmarshal(body, &noted); err != nil {
+		t.Fatal(err)
+	}
+	reused := noted[0]
+	reused.PID = os.Getpid()
+	other := home.Root{Dir: shortDir(t)}
+	if err := os.Mkdir(filepath.Join(other.Dir, directory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	body, _ = json.Marshal(append(noted, reused))
+	if err := os.WriteFile(filepath.Join(other.Dir, directory, noteName(testPane)), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	left, err := EndLeftCommands(f.ctx, other, testPane, runtime.Observer{Process: process.Runner{}})
+	if err != nil || len(left) != 0 {
+		t.Fatal(left, err)
+	}
+	for _, pid := range pids {
+		if !ended(t, pid) {
+			t.Errorf("command %d runs on", pid)
+		}
+	}
+	if left, err := EndLeftCommands(f.ctx, home.Root{Dir: shortDir(t)}, testPane, runtime.Observer{Process: process.Runner{}}); left != nil || err != nil {
+		t.Fatal(left, err)
+	}
+}

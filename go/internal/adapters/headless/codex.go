@@ -1,0 +1,444 @@
+//go:build darwin || linux
+
+package headless
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const (
+	codexCallBudget = 30 * time.Second
+	codexStopGrace  = 5 * time.Second
+	eventQueue      = 1024
+)
+
+// NotTrustedError: Codex has no trust on record for the folder. To start there
+// anyway would make Codex record it, which is the person's decision.
+type NotTrustedError struct{ Folder string }
+
+func (e *NotTrustedError) Error() string {
+	return "Codex has not been told to trust the folder " + e.Folder
+}
+
+// Codex drives one `codex app-server` over its own pipes.
+type Codex struct {
+	child  *exec.Cmd
+	wire   *wire
+	in     interface{ Close() error }
+	events chan Event
+	done   chan struct{}
+
+	sending   sync.Mutex // one message after the other, so each sees the turn of the last
+	mu        sync.Mutex
+	ended     string // the last turn that ended
+	thread    string
+	turn      string
+	effort    string
+	questions map[string]*codexQuestion
+	changes   map[string][]core.FormFileChange
+}
+
+type codexQuestion struct {
+	request json.RawMessage
+	turn    string
+	form    core.ProviderForm
+	// reply turns a fitting answer into Codex's own result.
+	reply func(core.FormAnswer) (any, error)
+}
+
+// StartCodex starts the app-server that server describes. Its arguments and
+// environment are the member's own; only the pipes are added here.
+func StartCodex(ctx context.Context, server ports.ProcessSpec, stderr *os.File) (*Codex, error) {
+	child := exec.Command(server.Path, server.Args...)
+	child.Dir, child.Env, child.Stderr = server.Dir, server.Env, stderr
+	in, err := child.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := child.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := child.Start(); err != nil {
+		return nil, err
+	}
+	agent := &Codex{child: child, wire: newWire(in), in: in, events: make(chan Event, eventQueue), done: make(chan struct{}),
+		questions: make(map[string]*codexQuestion), changes: make(map[string][]core.FormFileChange)}
+	go func() {
+		agent.wire.read(out, agent.handle)
+		_ = child.Wait()
+		close(agent.events)
+		close(agent.done)
+	}()
+	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
+	defer cancel()
+	err = agent.wire.call(ctx, "initialize", map[string]any{
+		"clientInfo":   map[string]string{"name": "tmt", "title": "TMT", "version": "1"},
+		"capabilities": map[string]bool{"experimentalApi": true},
+	}, nil)
+	if err == nil {
+		err = agent.wire.send(map[string]string{"method": "initialized"})
+	}
+	if err != nil {
+		agent.Stop()
+		return nil, fmt.Errorf("Codex did not answer: %w", err)
+	}
+	return agent, nil
+}
+
+func (c *Codex) PID() int             { return c.child.Process.Pid }
+func (c *Codex) Events() <-chan Event { return c.events }
+
+// Open names the folder, the sandbox, the approval policy and who approves in
+// every start. What the member's options leave out is read from Codex first.
+func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
+	defer cancel()
+	var settings struct {
+		Config struct {
+			Sandbox  string          `json:"sandbox_mode"`
+			Approval json.RawMessage `json:"approval_policy"`
+			Projects map[string]struct {
+				Trust string `json:"trust_level"`
+			} `json:"projects"`
+		} `json:"config"`
+	}
+	if err := c.wire.call(ctx, "config/read", map[string]any{"cwd": start.Folder, "includeLayers": false}, &settings); err != nil {
+		return "", fmt.Errorf("could not read Codex's settings: %w", err)
+	}
+	if !slices.ContainsFunc(trustPlaces(start.Folder), func(place string) bool {
+		return settings.Config.Projects[place].Trust == "trusted"
+	}) {
+		return "", &NotTrustedError{Folder: start.Folder}
+	}
+	params := map[string]any{"cwd": start.Folder, "approvalsReviewer": "user"}
+	params["sandbox"] = first(start.Sandbox, settings.Config.Sandbox, "workspace-write")
+	switch {
+	case start.Approval != "":
+		params["approvalPolicy"] = start.Approval
+	case len(settings.Config.Approval) != 0 && string(settings.Config.Approval) != "null":
+		params["approvalPolicy"] = settings.Config.Approval
+	default:
+		params["approvalPolicy"] = "on-request"
+	}
+	if start.Model != "" {
+		params["model"] = start.Model
+	}
+	method := "thread/start"
+	if start.Conversation != "" {
+		method = "thread/resume"
+		params["threadId"], params["excludeTurns"] = start.Conversation, true
+	}
+	var opened struct {
+		Thread struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
+	if err := c.wire.call(ctx, method, params, &opened); err != nil {
+		return "", err
+	}
+	if opened.Thread.ID == "" || start.Conversation != "" && opened.Thread.ID != start.Conversation {
+		return "", errors.New("Codex opened another conversation")
+	}
+	c.mu.Lock()
+	c.thread, c.effort = opened.Thread.ID, start.Effort
+	c.mu.Unlock()
+	return opened.Thread.ID, nil
+}
+
+func first(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func (c *Codex) Send(ctx context.Context, message Message) (Outcome, error) {
+	c.sending.Lock()
+	defer c.sending.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
+	defer cancel()
+	outcome, err := c.sendOnce(ctx, message)
+	var refused *wireError
+	if errors.As(err, &refused) && refused.Code == codexTurnMoved {
+		// The turn ended in between or takes no more input, and Codex took
+		// nothing: the message begins the next turn, or waits for it.
+		message.After = true
+		outcome, err = c.sendOnce(ctx, message)
+	}
+	return outcome, err
+}
+
+// codexTurnMoved marks a refused steer. Codex has no code of its own for it.
+const codexTurnMoved = 1
+
+func (c *Codex) sendOnce(ctx context.Context, message Message) (Outcome, error) {
+	c.mu.Lock()
+	thread, turn, effort := c.thread, c.turn, c.effort
+	c.mu.Unlock()
+	params := map[string]any{"threadId": thread, "clientUserMessageId": message.ID,
+		"input": []any{map[string]any{"type": "text", "text": message.Text}}}
+	method := "turn/start"
+	switch {
+	case turn != "" && message.After:
+		method = "thread/queue/add"
+	case turn != "":
+		method = "turn/steer"
+		params["expectedTurnId"] = turn
+	case effort != "":
+		params["effort"] = effort
+	}
+	var began struct {
+		Turn struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	err := c.wire.call(ctx, method, params, &began)
+	var refused *wireError
+	switch {
+	case err == nil:
+		if method == "turn/start" && began.Turn.ID != "" {
+			c.mu.Lock()
+			if c.turn == "" && c.ended != began.Turn.ID {
+				c.turn = began.Turn.ID
+			}
+			c.mu.Unlock()
+		}
+		return OutcomeAccepted, nil
+	case method == "turn/steer" && errors.As(err, &refused):
+		return OutcomeRefused, &wireError{Code: codexTurnMoved, Message: refused.Message}
+	case errors.As(err, &refused), errors.Is(err, errAgentEnded):
+		return OutcomeRefused, err
+	default:
+		return OutcomeUncertain, err
+	}
+}
+
+func (c *Codex) Interrupt(ctx context.Context) error {
+	c.mu.Lock()
+	thread, turn := c.thread, c.turn
+	c.mu.Unlock()
+	if turn == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
+	defer cancel()
+	return c.wire.call(ctx, "turn/interrupt", map[string]string{"threadId": thread, "turnId": turn}, nil)
+}
+
+// Answer takes the question away before the answer goes out, so a second
+// answer finds none.
+func (c *Codex) Answer(_ context.Context, id string, answer core.FormAnswer) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	question := c.questions[id]
+	if question == nil {
+		return ErrQuestionGone
+	}
+	result, err := question.reply(answer)
+	if err != nil {
+		return err
+	}
+	delete(c.questions, id)
+	return c.wire.send(map[string]any{"id": question.request, "result": result})
+}
+
+// Stop closes Codex's input, which ends it, and presses on when it stays.
+func (c *Codex) Stop() {
+	_ = c.in.Close()
+	for _, press := range []func() error{
+		func() error { return sys.TerminateProcess(c.child.Process) },
+		c.child.Process.Kill,
+	} {
+		select {
+		case <-c.done:
+			return
+		case <-time.After(codexStopGrace):
+			_ = press()
+		}
+	}
+	<-c.done
+}
+
+func (c *Codex) emit(event Event) {
+	event.AtMs = uint64(time.Now().UnixMilli())
+	c.events <- event
+}
+
+type codexItem struct {
+	ID      string          `json:"id"`
+	Type    string          `json:"type"`
+	Text    string          `json:"text"`
+	Command string          `json:"command"`
+	Status  string          `json:"status"`
+	Output  *string         `json:"aggregatedOutput"`
+	Exit    *int            `json:"exitCode"`
+	Tool    string          `json:"tool"`
+	Server  string          `json:"server"`
+	Query   string          `json:"query"`
+	Args    json.RawMessage `json:"arguments"`
+	Changes []struct {
+		Path string `json:"path"`
+		Kind struct {
+			Type string `json:"type"`
+		} `json:"kind"`
+		Diff string `json:"diff"`
+	} `json:"changes"`
+	Content []struct {
+		Text string `json:"text"`
+	} `json:"content"`
+}
+
+func (c *Codex) handle(message wireMessage) {
+	if len(message.ID) != 0 {
+		c.ask(message)
+		return
+	}
+	var note struct {
+		Thread    string          `json:"threadId"`
+		TurnID    string          `json:"turnId"`
+		ItemID    string          `json:"itemId"`
+		Delta     string          `json:"delta"`
+		RequestID json.RawMessage `json:"requestId"`
+		WillRetry bool            `json:"willRetry"`
+		Item      codexItem       `json:"item"`
+		Turn      struct {
+			ID     string     `json:"id"`
+			Status string     `json:"status"`
+			Error  *wireError `json:"error"`
+		} `json:"turn"`
+		Error *wireError `json:"error"`
+	}
+	if json.Unmarshal(message.Params, &note) != nil {
+		return
+	}
+	c.mu.Lock()
+	other := note.Thread != "" && c.thread != "" && note.Thread != c.thread
+	c.mu.Unlock()
+	if other {
+		return // A conversation of its own helpers.
+	}
+	switch message.Method {
+	case "turn/started":
+		c.mu.Lock()
+		c.turn = note.Turn.ID
+		c.mu.Unlock()
+		c.emit(Event{Kind: EventTurnStarted, ID: note.Turn.ID})
+	case "turn/completed":
+		c.mu.Lock()
+		c.ended = note.Turn.ID
+		if c.turn == note.Turn.ID {
+			c.turn = ""
+		}
+		var gone []string
+		for id, question := range c.questions {
+			if question.turn == note.Turn.ID {
+				gone = append(gone, id)
+				delete(c.questions, id)
+			}
+		}
+		clear(c.changes)
+		c.mu.Unlock()
+		slices.Sort(gone)
+		for _, id := range gone {
+			c.emit(Event{Kind: EventQuestionGone, ID: id})
+		}
+		ended := Event{Kind: EventTurnEnded, ID: note.Turn.ID, State: "done"}
+		switch note.Turn.Status {
+		case "interrupted":
+			ended.State = "interrupted"
+		case "failed":
+			ended.State = "failed"
+			if note.Turn.Error != nil {
+				ended.Text = note.Turn.Error.Message
+			}
+		}
+		c.emit(ended)
+	case "item/agentMessage/delta":
+		c.emit(Event{Kind: EventTextPart, ID: note.ItemID, Text: note.Delta})
+	case "item/started", "item/completed":
+		c.item(note.Item, message.Method == "item/completed")
+	case "serverRequest/resolved":
+		c.mu.Lock()
+		id := string(note.RequestID)
+		delete(c.questions, id)
+		c.mu.Unlock()
+		c.emit(Event{Kind: EventQuestionGone, ID: id})
+	case "error":
+		if note.Error != nil && !note.WillRetry {
+			c.emit(Event{Kind: EventNotice, Text: note.Error.Message})
+		}
+	}
+}
+
+func (c *Codex) item(item codexItem, whole bool) {
+	event := Event{Kind: EventWork, ID: item.ID, State: "running"}
+	if whole {
+		event.State = "done"
+		switch item.Status {
+		case "failed":
+			event.State = "failed"
+		case "declined":
+			event.State = "refused"
+		}
+	}
+	switch item.Type {
+	case "userMessage":
+		if whole {
+			var said []string
+			for _, part := range item.Content {
+				said = append(said, part.Text)
+			}
+			c.emit(Event{Kind: EventMessage, ID: item.ID, Text: strings.Join(said, "\n")})
+		}
+		return
+	case "agentMessage":
+		if whole {
+			c.emit(Event{Kind: EventText, ID: item.ID, Text: item.Text})
+		}
+		return
+	case "commandExecution":
+		event.Work = &Work{Kind: "command", Title: item.Command, Command: item.Command, Exit: item.Exit}
+		if item.Output != nil {
+			event.Work.Output = *item.Output
+		}
+	case "fileChange":
+		files := make([]core.FormFileChange, 0, len(item.Changes))
+		var names []string
+		for _, change := range item.Changes {
+			files = append(files, core.FormFileChange{Path: change.Path, Change: change.Kind.Type, Diff: change.Diff})
+			names = append(names, change.Path)
+		}
+		c.mu.Lock()
+		c.changes[item.ID] = files
+		c.mu.Unlock()
+		event.Work = &Work{Kind: "files", Title: strings.Join(names, ", "), Files: files}
+	case "mcpToolCall":
+		event.Work = &Work{Kind: "tool", Title: item.Server + "." + item.Tool, Command: string(item.Args)}
+	case "webSearch":
+		event.Work = &Work{Kind: "tool", Title: "web search", Command: item.Query}
+	case "plan":
+		if !whole {
+			return
+		}
+		event.Work = &Work{Kind: "plan", Title: "Plan", Output: item.Text}
+	default:
+		return // Thinking and bookkeeping of the provider.
+	}
+	c.emit(event)
+}

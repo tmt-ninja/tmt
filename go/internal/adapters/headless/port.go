@@ -1,0 +1,107 @@
+//go:build darwin || linux
+
+// Package headless runs a member's agent without a screen: TMT's runner has
+// the agent as its child, talks to it over pipes, and lets the board read
+// what it does, send it messages and answer what it asks.
+package headless
+
+import (
+	"context"
+	"errors"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+// Agent is the one port between the runner and a provider. An adapter turns
+// the provider's own protocol into these calls and events, and keeps nothing
+// of its own beside them.
+type Agent interface {
+	// Open starts a conversation or continues one, and returns its ID.
+	Open(ctx context.Context, start Start) (string, error)
+	// Send gives the agent a message. The outcome is uncertain when the
+	// provider got it and did not say what became of it.
+	Send(ctx context.Context, message Message) (Outcome, error)
+	// Interrupt ends the running turn. Without one it does nothing.
+	Interrupt(ctx context.Context) error
+	// Answer resolves one open question.
+	Answer(ctx context.Context, question string, answer core.FormAnswer) error
+	// Events ends with the agent.
+	Events() <-chan Event
+	// PID is the provider's process.
+	PID() int
+	// Stop ends the provider and waits for it.
+	Stop()
+}
+
+// Start says how an agent runs. Each field is named to the provider: what is
+// left out would come from its own defaults, or be recorded there.
+type Start struct {
+	Conversation string
+	Folder       string
+	Model        string
+	Effort       string
+	Sandbox      string
+	Approval     string
+}
+
+// Message is what is said to an agent.
+type Message struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	// After waits for the end of the running turn. Without it the message
+	// joins that turn. Either way an idle agent starts a turn.
+	After bool `json:"after,omitempty"`
+}
+
+type Outcome string
+
+const (
+	OutcomeAccepted  Outcome = "accepted"
+	OutcomeRefused   Outcome = "refused"
+	OutcomeUncertain Outcome = "uncertain"
+)
+
+type EventKind string
+
+const (
+	EventTurnStarted    EventKind = "turnStarted"
+	EventTurnEnded      EventKind = "turnEnded"
+	EventMessage        EventKind = "message"  // said to the agent
+	EventTextPart       EventKind = "textPart" // a piece of a text still being written
+	EventText           EventKind = "text"     // the whole text, which replaces its pieces
+	EventWork           EventKind = "work"
+	EventQuestionOpened EventKind = "questionOpened"
+	EventQuestionGone   EventKind = "questionGone"
+	EventNotice         EventKind = "notice"
+)
+
+// Event is one thing that happened. Cursor rises by one with each.
+type Event struct {
+	Cursor uint64    `json:"cursor"`
+	AtMs   uint64    `json:"atMs"`
+	Kind   EventKind `json:"kind"`
+	// ID ties the events of one text, work, question or turn together.
+	ID   string `json:"id,omitempty"`
+	Text string `json:"text,omitempty"`
+	// State is "running", "done", "failed" or "refused" for work, and
+	// "done", "failed" or "interrupted" for a turn that ended.
+	State    string             `json:"state,omitempty"`
+	Work     *Work              `json:"work,omitempty"`
+	Question *core.ProviderForm `json:"question,omitempty"`
+}
+
+type Work struct {
+	Kind    string                `json:"kind"` // command, files, tool, plan
+	Title   string                `json:"title"`
+	Command string                `json:"command,omitempty"`
+	Output  string                `json:"output,omitempty"`
+	Exit    *int                  `json:"exit,omitempty"`
+	Files   []core.FormFileChange `json:"files,omitempty"`
+}
+
+var (
+	// ErrQuestionGone: answered already, or its turn ended.
+	ErrQuestionGone = errors.New("the question is no longer open")
+	// ErrAnswerUnfit: the answer has another shape than the question.
+	ErrAnswerUnfit = errors.New("the answer does not fit the question")
+)
