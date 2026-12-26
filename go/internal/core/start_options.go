@@ -17,6 +17,7 @@ var ErrStartOptionsTooLong = errors.New("the options of this start are too long 
 // StartOptions are the options of a tool that a person gave when a member was
 // started with it.
 type StartOptions struct {
+	Next TurnOptions `json:"next,omitzero"`
 	// Kept are the words that every later start gives again, as they were typed:
 	// the options that decide what the member may do, and the switches, which
 	// have no value.
@@ -31,8 +32,26 @@ type StartOptions struct {
 	Folder string `json:"folder,omitempty"`
 }
 
+// TurnOptions holds only overrides for one member and driver. Nil inherits.
+type TurnOptions struct {
+	Model  *string `json:"model,omitempty"`
+	Effort *string `json:"effort,omitempty"`
+	Fast   *bool   `json:"fast,omitempty"`
+}
+
+func ValidTurnSetting(value string) bool {
+	return value != "" && len(value) <= 128 && value[0] != '-' &&
+		!strings.ContainsFunc(value, func(c rune) bool {
+			return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+				strings.ContainsRune("-._:/[]@", c))
+		})
+}
+
 // Valid reports a record that TMT can have written.
 func (o StartOptions) Valid() bool {
+	if o.Next.Model != nil && !ValidTurnSetting(*o.Next.Model) || o.Next.Effort != nil && !ValidTurnSetting(*o.Next.Effort) {
+		return false
+	}
 	if o.Unknown < 0 || o.Folder != "" && !path.IsAbs(o.Folder) || strings.ContainsRune(o.Folder, 0) {
 		return false
 	}

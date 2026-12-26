@@ -615,6 +615,12 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		value = result
+	case memberSettings:
+		result, fault := s.respondMemberSettings(ctx, request.Input)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case memberStream:
 		result, fault := s.respondMemberStream(ctx, request)
 		if fault != nil {
@@ -929,7 +935,7 @@ var nativeOperationOrder = []string{
 	"consumption.retired", "consumption.limits", "drivers.models", "extensions.uses",
 	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox, opsWorkingRead, opsPaneGlance, opsPaneChoose,
 	boardService, serviceStart, serviceStop, serviceEnsure, serviceDuty,
-	memberStream, memberInterrupt, memberHeadless,
+	memberStream, memberInterrupt, memberHeadless, memberSettings,
 }
 
 func supportedOperations() []string {

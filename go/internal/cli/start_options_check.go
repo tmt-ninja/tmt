@@ -53,6 +53,7 @@ type memberStart struct {
 
 // startOptionsPlan is what a checked start gives to the tool and records.
 type startOptionsPlan struct {
+	next         core.TurnOptions
 	driver       core.DriverName
 	kept, preset []string
 	from         string
@@ -65,7 +66,15 @@ type startOptionsPlan struct {
 
 // give puts the options into the command line of the start.
 func (p *startOptionsPlan) give(dir string, args []string) ([]string, bool) {
-	return giveStartOptions(p.driver, p.kept, p.preset, p.from, dir, args)
+	preset := p.preset
+	if p.driver == core.DriverCodex && p.next.Fast != nil {
+		tier := "default"
+		if *p.next.Fast {
+			tier = "fast"
+		}
+		preset = append(slices.Clone(preset), "-c", "service_tier="+tier)
+	}
+	return giveStartOptions(p.driver, p.kept, preset, p.from, dir, args)
 }
 
 // missingOptions are the options that a start would not have.
@@ -337,6 +346,10 @@ func (app application) compareStartOptions(ctx context.Context, root home.Root, 
 		}
 	}
 	target := read.options[start.driver]
+	if target.Options != nil && start.driver == core.DriverCodex {
+		plan.next = target.Options.Next
+		given.Next = plan.next
+	}
 	switch {
 	case target.Options == nil && read.seen:
 		missing.unread = append(missing.unread, start.driver)

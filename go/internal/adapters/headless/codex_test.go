@@ -395,3 +395,39 @@ func TestACommandStaysKnownUntilItEnds(t *testing.T) {
 		t.Fatal(log.known)
 	}
 }
+
+func TestMemberSettingsApplyToTheNextTurn(t *testing.T) {
+	f := newFixture(t, "trusted")
+	f.serve()
+	f.say("command", false)
+	opened := f.until(EventQuestionOpened)
+	var stored core.TurnOptions
+	change := func(patch map[string]any) (*SettingsDocument, error) {
+		return f.agent.ChangeSettings(f.ctx, SettingsRequest{IdentityID: "one", Set: patch}, func() (core.TurnOptions, error) { return stored, nil }, func(next core.TurnOptions) error { stored = next; return nil })
+	}
+	if _, err := change(map[string]any{"fast": true, "permission": "allow"}); err == nil || stored.Fast != nil {
+		t.Fatal("part of a refused change took effect")
+	}
+	if _, err := change(map[string]any{"model": "unknown"}); err == nil {
+		t.Fatal("unlisted model accepted")
+	}
+	if _, err := change(map[string]any{"effort": "unknown"}); err == nil {
+		t.Fatal("unlisted effort accepted")
+	}
+	doc, err := change(map[string]any{"effort": "medium", "fast": true, "model": "small"})
+	if err != nil || doc.Fast.Source != "own" || doc.Effort.Value != "medium" || doc.Model.Source != "own" || doc.Permission.Supported || doc.MCP.Reason == "" {
+		t.Fatalf("%+v %v", doc, err)
+	}
+	calls := f.received("thread/settings/update")
+	if len(calls) != 1 || calls[0]["serviceTier"] != "priority" || calls[0]["effort"] != "medium" || calls[0]["model"] != "small" || len(f.received("turn/start")) != 1 || len(f.received("turn/steer")) != 0 {
+		t.Fatal(calls)
+	}
+	stream, err := ReadStream(f.ctx, f.root, testPane, 0, 0)
+	if err != nil || !stream.Working || len(stream.Questions) != 1 || stream.Questions[0].ID != opened.ID {
+		t.Fatal(stream, err)
+	}
+	doc, err = change(map[string]any{"fast": nil, "effort": nil, "model": nil})
+	if err != nil || doc.Fast.Source != "inherited" || doc.Effort.Value != "low" || stored != (core.TurnOptions{}) {
+		t.Fatal(doc, err)
+	}
+}

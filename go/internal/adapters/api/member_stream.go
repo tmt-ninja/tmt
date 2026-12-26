@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	memberSettings  = "member.settings"
 	memberStream    = "member.stream"
 	memberInterrupt = "member.interrupt"
 	memberHeadless  = "member.headlessCheck"
@@ -49,6 +50,25 @@ func (s *requestSession) respondMemberStream(ctx context.Context, request Reques
 		return nil, memberSilent()
 	}
 	return memberStreamDocument{IdentityID: input.ID, Stream: *stream}, nil
+}
+
+func (s *requestSession) respondMemberSettings(ctx context.Context, raw jsontext.Value) (any, *Fault) {
+	var input headless.SettingsRequest
+	if !decodeObject(raw, &input) || !validOpsReferenceID(string(input.IdentityID)) {
+		return nil, invalid()
+	}
+	pane, fault := s.headlessPane(ctx, input.IdentityID)
+	if fault != nil {
+		return nil, fault
+	}
+	doc, err := headless.Settings(ctx, s.root, pane, input)
+	if refused, ok := errors.AsType[*headless.Refusal](err); ok {
+		return nil, &Fault{Code: "MEMBER_SETTINGS_REFUSED", Message: refused.Reason}
+	}
+	if err != nil || doc == nil {
+		return nil, memberSilent()
+	}
+	return doc, nil
 }
 
 // HeadlessRefusal is what stands between a member and a headless restart.

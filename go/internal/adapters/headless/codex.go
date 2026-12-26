@@ -62,6 +62,7 @@ type Codex struct {
 	ended     string // the last turn that ended
 	thread    string
 	turn      string
+	defaults  core.TurnOptions
 	effort    string
 	asked     uint64 // counts the questions, for Codex uses its own IDs again
 	questions map[string]*codexQuestion
@@ -282,6 +283,9 @@ func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 		params["threadId"], params["excludeTurns"] = start.Conversation, true
 	}
 	var opened struct {
+		Model  string `json:"model"`
+		Effort string `json:"reasoningEffort"`
+		Tier   string `json:"serviceTier"`
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
@@ -294,6 +298,7 @@ func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 	}
 	c.mu.Lock()
 	c.thread, c.effort = opened.Thread.ID, start.Effort
+	c.defaults = core.TurnOptions{Model: new(cmp.Or(opened.Model, start.Model)), Effort: new(cmp.Or(start.Effort, opened.Effort)), Fast: new(opened.Tier == "priority")}
 	c.mu.Unlock()
 	return opened.Thread.ID, nil
 }
