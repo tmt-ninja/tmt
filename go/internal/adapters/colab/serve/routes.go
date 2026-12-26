@@ -314,6 +314,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.deviceEvent(ctx, w, body)
 		return
 	}
+	if name == browserTopicsPath && r.Method == "GET" {
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		data, err := ArchivedTopics(ctx, s.owner, "")
+		result(w, data, err)
+		return
+	}
 	if name == "/api/templates" && r.Method == "GET" {
 		select {
 		case s.templateSlot <- struct{}{}:

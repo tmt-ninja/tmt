@@ -735,6 +735,58 @@ test('an archived row offers Restore and Delete while keeping archive unavailabl
   await expect(app(page).getByRole('tab', { name: 'Archived, 0' })).toBeVisible();
 });
 
+test('archived topics are under Archived with their code, and come back from there', async ({
+  page,
+}) => {
+  // The fixture's own IDs: Alpha plan is page 1.
+  const topic = (n: number, title: string, code: string, pageGone = false) => ({
+    topicId: `d${String(n).padStart(7, '0')}-1111-4111-8111-000000000001`,
+    pageId: `c${String(pageGone ? 900 : 1).padStart(7, '0')}-1111-4111-8111-000000000001`,
+    code,
+    title,
+    pageTitle: pageGone ? '' : 'Alpha plan',
+    pageGone,
+  });
+  await page.addInitScript(
+    (topics) => {
+      window.__archivedTopics = { topics, unread: 0 };
+    },
+    [topic(1, 'Launch notes', 'T-120001'), topic(2, 'Old measures', 'T-120002', true)],
+  );
+  await mount(page);
+  // Before a page is deleted it is said that its topics stay.
+  await rows(page)
+    .filter({ hasText: 'Alpha plan' })
+    .getByRole('button', { name: 'More for Alpha plan' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete “Alpha plan”?' });
+  await expect(dialog).toContainText('1 archived topic stays. You find it under Archived.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await app(page).getByRole('tab', { name: 'Archived, 3' }).click();
+  const topics = app(page).getByRole('region', { name: 'Topics' });
+  await expect(topics.getByRole('listitem')).toHaveText([
+    /Launch notes\s*T-120001\s*Alpha plan\s*Bring back/,
+    /Old measures\s*T-120002\s*Its page is deleted\s*Bring back/,
+  ]);
+  await page.evaluate(() => (window.__topicRefusal = 'COLAB_SHARED'));
+  await topics.getByRole('button', { name: 'Bring back “Launch notes”' }).click();
+  await expect(topics.getByRole('alert')).toHaveText(
+    'The page is shared, so the topic stays archived. Stop sharing the page first.',
+  );
+  await topics.getByRole('button', { name: 'Bring back “Launch notes”' }).click();
+  await expect(topics.getByRole('status')).toHaveText(
+    '“Launch notes” is back on “Alpha plan”. Open the page',
+  );
+  await topics.getByRole('button', { name: 'Bring back “Old measures”' }).click();
+  await expect(topics.getByRole('status')).toHaveText(
+    '“Old measures” is now a page of its own. Open the page',
+  );
+  await expect(topics.getByRole('listitem')).toHaveCount(0);
+  await expect(app(page).getByRole('tab', { name: 'Archived, 1' })).toBeVisible();
+});
+
 test('a change your machine accepted but has not confirmed says so in plain words at each width and theme', async ({
   page,
 }) => {

@@ -1,0 +1,49 @@
+.archived-topics {
+  margin-top: var(--tmt-ui-space-l);
+  color: var(--tmt-ui-color-text);
+}
+.archived-topics h2 {
+  margin: 0 0 var(--tmt-ui-space-xs);
+  font-size: 13px;
+  font-weight: 600;
+}
+.archived-topics ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.archived-topics li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  padding: 8px 0;
+  border-top: 1px solid var(--tmt-ui-color-border);
+}
+.archived-topics li > div {
+  min-width: 0;
+}
+.archived-topics-name {
+  display: block;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.archived-topics-from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 2px 0 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  overflow-wrap: anywhere;
+}
+.archived-topics a {
+  color: inherit;
+}
+.archived-topics-said {
+  margin: 0 0 var(--tmt-ui-space-xs);
+  font-size: 13px;
+}
+.archived-topics-said:empty {
+  margin: 0;
+}
