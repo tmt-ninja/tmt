@@ -41,6 +41,13 @@ import { GuestRefused, guestView, type GuestPort } from './guest-port.js';
 import type { shareClient, ShareOperation, SharePort } from './share-port.js';
 import { storagePort, type StoragePort } from './storage-usage.js';
 import { readTemplates, type TemplateListing } from './templates.js';
+import {
+  bringTopicBack,
+  readArchivedTopics,
+  type ArchivedTopic,
+  type ArchivedTopics,
+  type TopicBack,
+} from './archived-topics.js';
 
 export interface Recipient {
   id: string;
@@ -135,6 +142,9 @@ export interface ManagementPort {
   setDefaultTemplate(template: string | null): Promise<string>;
   /** The owner's templates and the serving machine's default (`GET /api/templates`). */
   readTemplates(signal?: AbortSignal): Promise<TemplateListing>;
+  /** The archived topics of the space (`GET /api/topics`), and one of them back (`POST`). */
+  archivedTopics?(signal?: AbortSignal): Promise<ArchivedTopics>;
+  bringTopicBack?(topic: ArchivedTopic): Promise<TopicBack>;
   /** The agents this machine's Remote lists, for a page's owner; absent without Remote. */
   agents?(): Promise<{ id: string; name: string }[]>;
 }
@@ -735,6 +745,12 @@ export class ManagementClient implements ManagementPort {
   }
   readTemplates(signal?: AbortSignal): Promise<TemplateListing> {
     return readTemplates(this.mount, signal);
+  }
+  archivedTopics(signal?: AbortSignal): Promise<ArchivedTopics> {
+    return readArchivedTopics(this.mount, signal);
+  }
+  bringTopicBack(topic: ArchivedTopic): Promise<TopicBack> {
+    return bringTopicBack(this.mount, topic);
   }
   async setDefaultTemplate(template: string | null): Promise<string> {
     requireValue(template === null || (template.length > 0 && template.length <= 64));

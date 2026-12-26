@@ -26,6 +26,7 @@ import { usePageWorkflow } from './use-page-workflow.js';
 import { AddSubpageDialog } from './work-add-dialog.js';
 import { pageLocation, parentRefusal } from './work-tree.js';
 import { PageOperationDialog } from './page-operation-dialog.js';
+import { topicsOnPages, useArchivedTopics } from './archived-topics.js';
 import {
   StructuredConversionDialog,
   StructuredRevertDialog,
@@ -1900,6 +1901,11 @@ function OpenPage({
     retryMove,
     runLifecycle,
   } = usePageWorkflow(transport, snapshot, view, space);
+  // Its archived topics stay when the page is deleted (#9479); they are read for that question.
+  const archivedTopics = useArchivedTopics(
+    pageOperation === 'page.delete' ? transport.management : undefined,
+    snapshot.id,
+  );
   // An ended card can remember what was durable while it was live. Only the device store can
   // be opened at terminal loss, and the Copy label names that scope.
   const draftEligible =
@@ -4059,6 +4065,7 @@ function OpenPage({
       <PageOperationDialog
         operation={pageOperation}
         titles={[view.title || snapshot.title]}
+        topics={topicsOnPages(archivedTopics.list, [snapshot.id])}
         busy={pageOperationBusy}
         onConfirm={() => void runLifecycle()}
         onCancel={() => setPageOperation(undefined)}
