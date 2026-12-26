@@ -51,6 +51,21 @@ func (f *fixture) topic(t *testing.T, operation string, check bool, want int) (T
 	return out, string(raw)
 }
 
+// The line says which browser archived it: the serve knows that, so nothing the
+// browser sends counts.
+func TestABrowserArchivesATopicUnderItsName(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	f.register(t, 2)
+	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Somebody else"}
+	var out TopicMoved
+	must(t, json.Unmarshal(f.request(t, "POST", browserTopicsPath, wire(t, ask), device(t, 2), 200), &out))
+	line := f.blocks(t)[id(71)].(object)["props"].(object)["archived"].(object)
+	if !out.Archived || !out.Changed || line["by"] != "Laptop" {
+		t.Fatal(out, line)
+	}
+}
+
 func (f *fixture) contentOf(t *testing.T, id string) object {
 	t.Helper()
 	v, err := f.owner.Read(t.Context(), id)
@@ -775,4 +790,51 @@ func private(folder string) error {
 		}
 		return os.Chmod(path, 0o600)
 	})
+}
+
+// No archived topic is ever without a way to it: not when its line was deleted,
+// and not when its page was.
+func TestEveryArchivedTopicIsInTheList(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	list := func(of string) []ArchivedTopic {
+		t.Helper()
+		got, err := ArchivedTopics(t.Context(), f.owner, of)
+		must(t, err)
+		if got.Unread != 0 {
+			t.Fatal(got)
+		}
+		return got.Topics
+	}
+	if got := list(""); len(got) != 0 {
+		t.Fatal(got)
+	}
+	f.topic(t, "archive", false, 200)
+	code := f.blocks(t)[id(71)].(object)["props"].(object)["code"]
+	got := list(id(1))
+	if len(got) != 1 || got[0].Topic != id(71) || got[0].Page != id(1) || got[0].Title != "Launch" || got[0].Code != code || got[0].Gone || len(list(id(2))) != 0 {
+		t.Fatal(got, code)
+	}
+	var sent Topics
+	must(t, json.Unmarshal(f.request(t, "GET", browserTopicsPath, nil, device(t, 2), 200), &sent))
+	if len(sent.Topics) != 1 || sent.Topics[0] != got[0] {
+		t.Fatal(sent)
+	}
+	f.topic(t, "unarchive", false, 200)
+	if got = list(""); len(got) != 0 {
+		t.Fatal("a topic that is back is listed:", got)
+	}
+	f.topic(t, "archive", false, 200)
+	f.command(t, object{"op": "delete", "id": id(71)})
+	if got = list(""); len(got) != 1 || got[0].Gone {
+		t.Fatal("a deleted line hides the topic:", got)
+	}
+	f.manage(t, "page.delete", object{"pageId": id(1)})
+	if got = list(""); len(got) != 1 || !got[0].Gone || got[0].Title != "Launch" || got[0].Code != code {
+		t.Fatal(got)
+	}
+	f.topic(t, "unarchive", false, 200)
+	if got = list(""); len(got) != 0 {
+		t.Fatal("the topic has a page of its own:", got)
+	}
 }

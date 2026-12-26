@@ -183,8 +183,9 @@ page itself can be one. The topic holds the blocks after it up to the next level
 heading and the blocks that it takes in first. Put new blocks into it with `--parent TOPIC`; a topic
 holds cards, but no topic. `block untopic PAGE TOPIC` puts its blocks back on the page. When a
 topic is done and the person agrees, `topic archive PAGE TOPIC` leaves one line of it, and `topic
-unarchive PAGE TOPIC` brings all of it back; `--check` says first what either does. Name its agent
-with `block props PAGE TOPIC --set 'owner={"id":"IDENTITY","name":"NAME"}'`. Make topics only of
+unarchive PAGE TOPIC` brings all of it back; `--check` says first what either does.
+`topic ls` lists every archived topic, also when its page is deleted. Name its agent with
+`block props PAGE TOPIC --set 'owner={"id":"IDENTITY","name":"NAME"}'`. Make topics only of
 the tickets that lead the page, not of every section.
 
 ## Regions
