@@ -504,12 +504,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(w, 400)
 			return
 		}
-		key, err := s.copyStores(ctx, req.Folder)
+		copied, err := s.copyStores(ctx, req.Folder)
 		if err != nil {
 			respond(w, 409, object{"message": err.Error()})
 			return
 		}
-		respond(w, 200, storeCopy{key})
+		respond(w, 200, copied)
 	case "POST " + settlePath:
 		var req struct {
 			Version int    `json:"version"`

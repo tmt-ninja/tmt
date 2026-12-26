@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -45,6 +46,8 @@ type BackupReport struct {
 	Bytes       int64 `json:"bytes"`
 	// KeyFile opens the page store and is not in the backup.
 	KeyFile string `json:"keyFile,omitempty"`
+	// Boards names the whiteboards in it: the page, and "chat" or the thread.
+	Boards []string `json:"boards"`
 }
 
 // Backup copies the space kept under root into a new folder.
@@ -70,14 +73,14 @@ func Backup(ctx context.Context, root, exe, core, to string) (_ *BackupReport, e
 		return nil, fmt.Errorf("%s lies in the data folder that it would copy", to)
 	}
 	to = filepath.Join(parent, filepath.Base(to))
-	return writeBackup(ctx, from, exe, core, to, func(ctx context.Context, folder string) (*pagestore.KeyFile, error) {
+	return writeBackup(ctx, from, exe, core, to, func(ctx context.Context, folder string) (storeCopy, error) {
 		return copyStores(ctx, root, exe, folder)
 	}, false, nil)
 }
 
 // At startup the owner already holds the serve lock and has no listening
 // socket yet. Take its snapshot directly, with the same checks as a CLI backup.
-func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(context.Context, string) (*pagestore.KeyFile, error), automatic bool, progress func(int)) (_ *BackupReport, err error) {
+func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(context.Context, string) (storeCopy, error), automatic bool, progress func(int)) (_ *BackupReport, err error) {
 	if _, err = os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.Join(fmt.Errorf("%s exists already; name a new folder", to), err)
 	}
@@ -114,8 +117,13 @@ func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(
 	if err = copyAttachments(ctx, source, folder); err != nil {
 		return nil, err
 	}
-	key, err := snapshot(ctx, folder)
+	copied, err := snapshot(ctx, folder)
 	if err != nil {
+		return nil, err
+	}
+	if _, err = os.Lstat(filepath.Join(source, pagestore.BoardsName)); err == nil && copied.Boards == nil {
+		return nil, errors.New("the running Colab does not copy whiteboards; restart it with tmt colab stop and tmt colab serve")
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	// The list is later than the pages that name attachments, and the files are
@@ -135,7 +143,7 @@ func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(
 	if progress != nil {
 		progress(-3)
 	}
-	report, err := checkBackup(ctx, work, exe, key)
+	report, err := checkBackup(ctx, work, exe, copied)
 	if err != nil {
 		return nil, err
 	}
@@ -158,25 +166,27 @@ func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(
 type storeCopy struct {
 	// Key is nil without a page store.
 	Key *pagestore.KeyFile `json:"key"`
+	// Boards is the same key, for the whiteboards. It is nil without any.
+	Boards *pagestore.KeyFile `json:"boards,omitempty"`
 }
 
 // copyStores has whoever owns the space copy its databases.
-func copyStores(ctx context.Context, root, exe, folder string) (*pagestore.KeyFile, error) {
+func copyStores(ctx context.Context, root, exe, folder string) (storeCopy, error) {
 	s, err := openOwner(ctx, root, exe, false)
 	if err == nil {
-		key, err := s.copyStores(ctx, folder)
-		return key, errors.Join(err, s.release())
+		copied, err := s.copyStores(ctx, folder)
+		return copied, errors.Join(err, s.release())
 	}
 	if !errors.Is(err, colabstore.ErrAlreadyServing) {
-		return nil, err
+		return storeCopy{}, err
 	}
 	raw, err := json.Marshal(object{"version": 1, "folder": folder})
 	if err != nil {
-		return nil, err
+		return storeCopy{}, err
 	}
 	code, raw, err := Post(ctx, root, backupPath, raw)
 	if err != nil {
-		return nil, err
+		return storeCopy{}, err
 	}
 	if code != http.StatusOK {
 		var refused struct {
@@ -184,17 +194,18 @@ func copyStores(ctx context.Context, root, exe, folder string) (*pagestore.KeyFi
 		}
 		_ = json.Unmarshal(raw, &refused)
 		if refused.Message == "" {
-			return nil, errors.New("the running Colab does not know backups; restart it with tmt colab stop and tmt colab serve")
+			return storeCopy{}, errors.New("the running Colab does not know backups; restart it with tmt colab stop and tmt colab serve")
 		}
-		return nil, errors.New(refused.Message)
+		return storeCopy{}, errors.New(refused.Message)
 	}
 	var out storeCopy
-	return out.Key, json.Unmarshal(raw, &out)
+	err = json.Unmarshal(raw, &out)
+	return out, err
 }
 
-func (s *Server) copyStores(ctx context.Context, folder string) (_ *pagestore.KeyFile, err error) {
+func (s *Server) copyStores(ctx context.Context, folder string) (copied storeCopy, err error) {
 	if info, err := os.Lstat(folder); err != nil || !filepath.IsAbs(folder) || !info.IsDir() || info.Mode().Perm() != 0o700 || !sys.FileOwnedByEffectiveUser(info) {
-		return nil, errors.Join(os.ErrPermission, err)
+		return storeCopy{}, errors.Join(os.ErrPermission, err)
 	}
 	moments := map[string]*colabstore.Moment{}
 	defer func() {
@@ -205,32 +216,38 @@ func (s *Server) copyStores(ctx context.Context, folder string) (_ *pagestore.Ke
 	// space.db first: what it says is only in the page store has to be there.
 	if moments["space.db"], err = s.owner.Store.Hold(ctx); err != nil {
 		delete(moments, "space.db")
-		return nil, err
+		return storeCopy{}, err
 	}
-	var key *pagestore.KeyFile
 	if s.owner.Pages != nil {
 		m, file, err := s.owner.Pages.Hold(ctx)
 		if err != nil {
-			return nil, err
+			return storeCopy{}, err
 		}
-		moments[pagestore.DatabaseName], key = m, &file
+		moments[pagestore.DatabaseName], copied.Key = m, &file
+	}
+	if set := s.openedBoards(); set != nil {
+		m, file, err := set.Hold(ctx)
+		if err != nil {
+			return copied, err
+		}
+		moments[pagestore.BoardsName], copied.Boards = m, &file
 	}
 	for name, m := range moments {
 		path := filepath.Join(folder, name)
 		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return nil, err
+			return storeCopy{}, err
 		}
 		if err = errors.Join(file.Close(), m.Copy(ctx, path)); err != nil {
-			return nil, err
+			return storeCopy{}, err
 		}
 	}
-	return key, nil
+	return copied, nil
 }
 
 // checkBackup opens the copy as a serve does, and reads every page.
-func checkBackup(ctx context.Context, work, exe string, key *pagestore.KeyFile) (_ *BackupReport, err error) {
-	s, err := openOwner(ctx, work, exe, false, opening{key: key})
+func checkBackup(ctx context.Context, work, exe string, copied storeCopy) (_ *BackupReport, err error) {
+	s, err := openOwner(ctx, work, exe, false, opening{key: copied.Key})
 	if err != nil {
 		return nil, err
 	}
@@ -242,11 +259,28 @@ func checkBackup(ctx context.Context, work, exe string, key *pagestore.KeyFile) 
 	if !checked.Ready {
 		return nil, &PageCheckError{checked}
 	}
-	report := &BackupReport{Space: s.Space(), Pages: checked.Pages, checked: checked}
-	if key != nil {
-		report.KeyFile = key.Path
+	report := &BackupReport{Space: s.Space(), Pages: checked.Pages, checked: checked, Boards: []string{}}
+	if copied.Key != nil {
+		report.KeyFile = copied.Key.Path
+	}
+	if copied.Boards != nil {
+		report.KeyFile = copied.Boards.Path
+		if report.Boards, err = readBoards(ctx, work, s.Space(), *copied.Boards); err != nil {
+			return nil, err
+		}
 	}
 	return report, nil
+}
+
+// readBoards opens the copied whiteboards, and reads every one.
+func readBoards(ctx context.Context, work, space string, key pagestore.KeyFile) (_ []string, err error) {
+	store, err := pagestore.OpenBoards(ctx, work, space, key)
+	if err != nil {
+		return nil, err
+	}
+	set := boardowner.NewSet(store)
+	defer func() { err = errors.Join(err, set.Close()) }()
+	return set.Check(ctx)
 }
 
 const attachmentFolder = "objects"
