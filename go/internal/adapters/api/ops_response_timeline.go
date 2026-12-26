@@ -121,6 +121,9 @@ func timelineEntryDocument(row storage.ResponseTimelineEntry) orderedObject {
 		}
 		entry = append(entry, orderedField{"requestId", row.RequestID}, orderedField{"delivery", row.Delivery},
 			orderedField{"sender", sender})
+		if row.Job != nil {
+			entry = append(entry, orderedField{"job", row.Job})
+		}
 		if m := row.Message; m != nil {
 			entry = append(entry, orderedField{"sentAtMs", m.SentAtMs}, orderedField{"messageState", messageStateDocument(m.State)})
 			if m.KeepReply != "" {

@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -49,6 +50,7 @@ type ResponseTimelineEntry struct {
 	Sender                    *ResponseTimelineSender
 	Body                      *ResponseTimelineBody
 	Message                   *ResponseTimelineMessage
+	Job                       *ResponseTimelineJob
 	Acknowledgements          []ResponseTimelineAck
 	AcknowledgementsTruncated bool
 }
@@ -63,6 +65,12 @@ type ResponseTimelineMessage struct {
 type ResponseTimelineSender struct {
 	IdentityID *core.IdentityID `json:"identityId,omitzero"`
 	Name       *string          `json:"name,omitzero"`
+}
+
+// ResponseTimelineJob is the job that sent a message, as it is named now.
+type ResponseTimelineJob struct {
+	DisplayID string  `json:"displayId"`
+	Title     *string `json:"title,omitzero"`
 }
 
 type ResponseTimelineBody struct {
@@ -114,13 +122,17 @@ func (s *Storage) ReadResponseTimeline(ctx context.Context, q ResponseTimelineQu
 				return err
 			}
 		}
+		jobs, err := readTimelineJobs(r, rows)
+		if err != nil {
+			return err
+		}
 		for _, row := range rows {
 			entry, response, err := hydrateTimelineEntry(r, q, row)
 			if err != nil {
 				return err
 			}
 			if entry.Kind == "input" && row.source == "incoming" {
-				entry.Message = messages[*entry.RequestID]
+				entry.Message, entry.Job = messages[*entry.RequestID], jobs[*entry.RequestID]
 			}
 			page.Entries = append(page.Entries, entry)
 			if response != nil {
@@ -220,15 +232,59 @@ func readTimelineInput(r records, id core.RequestID, source string, now uint64) 
 	return &sender, body, err
 }
 
-// readTimelineMessages reads a page's messages together, in two reads for
-// the page and then only what each of them has.
-func readTimelineMessages(d *deliveryProjector, keys []responseTimelineKey) (map[core.RequestID]*ResponseTimelineMessage, error) {
+func timelineMessageIDs(keys []responseTimelineKey) []core.RequestID {
 	var ids []core.RequestID
 	for _, key := range keys {
 		if key.Kind == "input" && key.source == "incoming" && key.RequestID != nil {
 			ids = append(ids, *key.RequestID)
 		}
 	}
+	return ids
+}
+
+// timelineCheckMs is more than a check takes from its run row to its message.
+const timelineCheckMs = 5 * 60 * 1000
+
+// readTimelineJobs names the jobs that sent messages of this page, in one read
+// for the page and only when automation sent one. A run and its message have
+// the same time, so the read goes back over the newest runs by their primary
+// key, as far as the page's oldest such message, and decodes a receipt only
+// where the times agree. The receipt then has to name the request.
+func readTimelineJobs(r records, keys []responseTimelineKey) (map[core.RequestID]*ResponseTimelineJob, error) {
+	encoded, err := json.Marshal(timelineMessageIDs(keys))
+	if err != nil {
+		return nil, err
+	}
+	const sent = `FROM request_attempts WHERE origin='automation' AND request_id IN (SELECT value FROM json_each(?1))`
+	var oldest *int64
+	if err := r.one("SELECT MIN(prepared_at_ms) "+sent, string(encoded)).Scan(&oldest); err != nil || oldest == nil {
+		return nil, err
+	}
+	jobs := map[core.RequestID]*ResponseTimelineJob{}
+	_, err = scanRows(r, `WITH sent AS MATERIALIZED (SELECT request_id,prepared_at_ms `+sent+`)
+		SELECT s.request_id,j.number,j.title FROM orchestration_job_runs n
+		CROSS JOIN sent s ON s.prepared_at_ms=COALESCE(n.finished_ms,n.recorded_ms)
+		CROSS JOIN office_dispatch_operations o ON o.operation_id=n.operation_id
+		CROSS JOIN orchestration_jobs j ON j.id=n.job_id AND j.removed=0
+		WHERE n.id>COALESCE((SELECT id FROM orchestration_job_runs WHERE recorded_ms<?2 ORDER BY id DESC LIMIT 1),0)
+			AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(o.receipt) THEN o.receipt ELSE '{}' END,'$.items')
+				WHERE json_extract(value,'$.requestId')=s.request_id)`,
+		func(row scanner) (struct{}, error) {
+			var id core.RequestID
+			var number uint64
+			var job ResponseTimelineJob
+			err := row.Scan(&id, &number, &job.Title)
+			job.DisplayID = "j" + strconv.FormatUint(number, 10)
+			jobs[id] = &job
+			return struct{}{}, err
+		}, string(encoded), *oldest-timelineCheckMs)
+	return jobs, err
+}
+
+// readTimelineMessages reads a page's messages together, in two reads for
+// the page and then only what each of them has.
+func readTimelineMessages(d *deliveryProjector, keys []responseTimelineKey) (map[core.RequestID]*ResponseTimelineMessage, error) {
+	ids := timelineMessageIDs(keys)
 	encoded, err := json.Marshal(ids)
 	if err != nil || len(ids) == 0 {
 		return nil, err

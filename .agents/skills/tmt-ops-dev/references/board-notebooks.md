@@ -164,6 +164,14 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
 - A message of this session keeps its card, header and state line from the send to the answer. One
   that has not reached the agent stays at the end; any other stands by its time, also when Core's
   stream does not hold it.
+- For whom a text is, is decided in one place (`board_reports.go`): `timelineSender.other` for a message,
+  `addressees` for a reply, `reportAfter` for a turn's last text. Header, colour and filter all use it, and
+  nothing is hidden, muted or folded when Core does not know the sender.
+- With "You + agent", the last text of a turn that only others started is one row: its first line, then after
+  whom and when. The names yield to a number, then only the age stays. A click opens and closes it, and Enter
+  does right after `[` or `]` landed on it. It keeps its place on the screen unless its text
+  needs the room, and an open one stays open.
+  While it is written nothing of it shows, so it never folds away.
 - With "You + agent", messages between agents take the place of the empty row between two shown
   messages, and none after the last one. Notes and the last text show only for a turn that the viewer
   asked for, and stand with that turn. A note whose message the page does not hold stays out.
@@ -205,10 +213,9 @@ request's retained first-answer copy only through the same `responseId`.
 `conversation::timeline` is the single renderer for this stream and the legacy
 observations. Inputs and agent replies use the existing reply-block primitives;
 captured answers have an `in turn` header without a second `turn output` or `pane
-output` heading. Sender and source attribution come from the frozen acknowledgment
-keys where complete: the viewer's key keeps normal styling, only other senders mute
-the reply. Empty keys, or a truncated set without the viewer, use the immediately
-preceding same-batch input group; unknown page-start attribution remains normal.
+output` heading. A text is headed and coloured by whom it is for (see the rules above): a
+reply to another sender names it and is muted; a last text after others' messages names them
+and is normal; unknown page-start attribution remains normal.
 Unknown input senders stay unknown, uncertain delivery is labelled, and only explicit
 Core failure entries paint a failure caption. Local outgoing entries own optimistic
 input/send state, never a second reply body. Each body keeps source/copy/quote

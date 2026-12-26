@@ -78,6 +78,13 @@ type convPaint struct {
 	asked   map[string][]timelineEntry
 	answers map[string]answerPlace
 	left    map[string]bool
+	// senders are those of the messages, and replies the ones of each turn.
+	senders map[string]timelineSender
+	replies map[string][]timelineEntry
+	// reports are the rows that open; afterReport is whether the last thing
+	// painted is a folded one.
+	reports     []reportRow
+	afterReport bool
 	// linked counts the messages that lead to the same answer.
 	linked map[string]int
 	// unread: some of what the board knows belongs to an older page.
@@ -134,6 +141,7 @@ func (p *convPaint) notice(text string) {
 }
 
 func (p *convPaint) separate() {
+	p.afterReport = false
 	if len(p.lines) > p.gapEnd {
 		p.line(tui.Line{}, nil, "")
 		p.gapEnd = len(p.lines)
@@ -145,6 +153,7 @@ func (p *convPaint) separate() {
 // never moves the text; those after the last message are only counted in the
 // header.
 func (p *convPaint) gap() {
+	p.afterReport = false
 	if p.hidden == 0 || len(p.lines) > 0 && len(p.lines) == p.gapEnd {
 		p.separate()
 		return
@@ -248,18 +257,7 @@ func (p *convPaint) fenceStrip(fence mdFence, rows int, reference string) {
 func (p *convPaint) body(text string, muted bool, author string, source noteSource) (int, int) {
 	// Cache only the current transcript. Geometry, links, authors and copy
 	// offsets are rebuilt per occurrence, even for duplicate message bodies.
-	mapped := p.bodiesByText[text]
-	if mapped == nil {
-		mapped = p.previous[text]
-		if mapped == nil {
-			body := renderConversation(lineBreaks(text), max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
-			mapped = &body
-		}
-		if p.bodiesByText == nil {
-			p.bodiesByText = make(map[string]*mdMapped)
-		}
-		p.bodiesByText[text] = mapped
-	}
+	mapped := p.drawing(text)
 	message := len(p.copy.messages)
 	p.copy.messages = append(p.copy.messages, sanitize(lineBreaks(text)))
 	codes := mapped.codeOrigins
@@ -318,6 +316,23 @@ func (p *convPaint) body(text string, muted bool, author string, source noteSour
 		p.sources = append(p.sources, source)
 	}
 	return start, len(p.lines)
+}
+
+// drawing is a message as Markdown, kept with the transcript.
+func (p *convPaint) drawing(text string) *mdMapped {
+	mapped := p.bodiesByText[text]
+	if mapped == nil {
+		mapped = p.previous[text]
+		if mapped == nil {
+			body := renderConversation(lineBreaks(text), max(p.width-bodyIndent, 1), p.look, p.inventory, p.work)
+			mapped = &body
+		}
+		if p.bodiesByText == nil {
+			p.bodiesByText = make(map[string]*mdMapped)
+		}
+		p.bodiesByText[text] = mapped
+	}
+	return mapped
 }
 
 // drawnAs is how a message is drawn: muted or not, and the colour of its edge.
@@ -419,7 +434,7 @@ func (p *convPaint) finish() *renderedTranscript {
 	for _, message := range p.ours {
 		p.originals[message.key] = [2]int{message.start, message.end}
 	}
-	return &renderedTranscript{ours: p.ours, unread: p.unread, hidden: p.hiddenAll, deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
+	return &renderedTranscript{ours: p.ours, reports: p.reports, unread: p.unread, hidden: p.hiddenAll, deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
 		anchors: p.anchors, liveNotes: p.liveNotes, updateRows: p.updateRows, timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
 		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors, sources: p.sources}
 }
@@ -435,62 +450,6 @@ func nextKnown(times []*uint64) []*uint64 {
 		known[index] = next
 	}
 	return known
-}
-
-func senderName(sender timelineSender) string {
-	if sender.name != nil {
-		return *sender.name
-	}
-	return "unknown sender"
-}
-
-// attribution names who a final answered when the viewer did not ask; a
-// partial key list cannot prove the viewer absent.
-func attribution(entry timelineEntry, inputs []timelineEntry, viewer *string, inventory *boardInventory) *string {
-	if viewer == nil || slices.ContainsFunc(entry.acknowledgements, func(key timelineAcknowledgement) bool { return key.identity == *viewer }) {
-		return nil
-	}
-	if len(entry.acknowledgements) > 0 && !entry.acknowledgementsTruncated {
-		seen := map[string]bool{}
-		var names []string
-		for _, key := range entry.acknowledgements {
-			if seen[key.identity] {
-				continue
-			}
-			seen[key.identity] = true
-			name := "unknown sender"
-			if agent, ok := inventory.agents[key.identity]; inventory != nil && ok {
-				name = agent.name
-			} else if at := slices.IndexFunc(inputs, func(input timelineEntry) bool {
-				return input.kind == timelineInputKind && input.input.sender.identity != nil && *input.input.sender.identity == key.identity
-			}); at >= 0 && inputs[at].input.sender.name != nil {
-				name = *inputs[at].input.sender.name
-			}
-			names = append(names, name)
-		}
-		text := "from " + strings.Join(names, ", ")
-		return &text
-	}
-	if entry.batch == nil || len(inputs) == 0 || !sameOptional(inputs[0].batch, entry.batch) {
-		return nil
-	}
-	var names []string
-	for _, input := range inputs {
-		if input.kind != timelineInputKind {
-			continue
-		}
-		if input.input.sender.identity != nil && *input.input.sender.identity == *viewer {
-			return nil
-		}
-		if name := senderName(input.input.sender); !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	if len(names) == 0 {
-		return nil
-	}
-	text := "from " + strings.Join(names, ", ")
-	return &text
 }
 
 type committedKind int
@@ -751,7 +710,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			s.timelineRun(paint, runs[0])
 			runs = runs[1:]
 		}
-		if s.onlyUs && s.betweenAgents(block, page, paint.askedBy(page.entries[block.start], inputs), inventory) {
+		if s.onlyUs && s.betweenAgents(paint, block, page) {
 			if block.kind == committedInputs {
 				inputs = page.entries[block.start:block.end]
 			}
@@ -767,7 +726,21 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		if block.kind == committedInputs {
 			history.localsBefore(s, paint, page.entries[block.start:block.end])
 		}
-		paint.gap()
+		var after []string
+		if block.kind == committedFinal {
+			after = reportAfter(page.entries[block.start], paint.askedBy(page.entries[block.start], inputs), context.viewer)
+		}
+		folded := after != nil && s.folded(page.entries[block.start].id)
+		switch {
+		case after == nil || !s.onlyUs:
+			paint.gap()
+		default:
+			// The row itself says what it came after.
+			paint.hidden = 0
+			if !paint.afterReport {
+				paint.separate()
+			}
+		}
 		if paint.paneStart == nil {
 			start := len(paint.lines)
 			paint.paneStart = &start
@@ -819,7 +792,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 					}
 					previousSender, previousBody = nil, nil
 				}
-				sender := "from " + senderName(input.sender)
+				other, sender := input.sender.other(context.viewer), input.sender.heading()
 				if own {
 					sender = context.reader
 				}
@@ -844,7 +817,11 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 					if local != nil {
 						anchor = local.anchor()
 					}
-					paint.header(exchangeSender{name: sender, you: own}, context.name, paint.clock.stamp("", stamp), !own, mark, anchor)
+					by := ""
+					if own && input.sender.job != "" {
+						by = "sent by " + singleLine(input.sender.job) // a run by hand: the viewer did not write it
+					}
+					paint.header(exchangeSender{name: sender, you: own}, context.name, paint.clock.stamp(by, stamp), other, mark, anchor)
 				}
 				sender0 := input.sender
 				previousSender = &sender0
@@ -855,7 +832,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 					}
 					text := input.body.text
 					previousBody = &text
-					paint.body(text, !own, senderName(input.sender), noteSource{kind: "message", author: senderName(input.sender), reference: "request " + input.request})
+					paint.body(text, other, input.sender.label(), noteSource{kind: "message", author: input.sender.label(), reference: "request " + input.request})
 					if input.body.truncated {
 						paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
 					}
@@ -902,10 +879,12 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				s.paintWorking(paint, page.entries[block.start].batch, workingBoundary{})
 			}
 		case committedFinal, committedReply:
-			if entry := page.entries[block.start]; entry.batch != nil {
+			entry := page.entries[block.start]
+			if entry.batch != nil && (after == nil || !s.onlyUs) {
 				s.paintWorking(paint, entry.batch, workingBoundary{})
 			}
-			s.paintCommittedAnswer(paint, page, page.entries[block.start], paint.askedBy(page.entries[block.start], inputs), inventory)
+			s.paintCommittedAnswer(paint, page, entry, after)
+			paint.afterReport = folded
 		case committedFailure:
 			if entry := page.entries[block.start]; entry.batch != nil {
 				s.paintWorking(paint, entry.batch, workingBoundary{})
@@ -941,7 +920,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 }
 
 // betweenAgents: the viewer neither wrote nor asked for this block.
-func (s *convSession) betweenAgents(block committedBlock, page *timelinePage, inputs []timelineEntry, inventory *boardInventory) bool {
+func (s *convSession) betweenAgents(paint *convPaint, block committedBlock, page *timelinePage) bool {
 	viewer := s.context.viewer
 	if viewer == nil {
 		return false
@@ -949,22 +928,23 @@ func (s *convSession) betweenAgents(block committedBlock, page *timelinePage, in
 	switch block.kind {
 	case committedInputs:
 		return !slices.ContainsFunc(page.entries[block.start:block.end], func(entry timelineEntry) bool {
-			return entry.kind != timelineInputKind || entry.input.sender.identity == nil || *entry.input.sender.identity == *viewer
+			return entry.kind != timelineInputKind || !entry.input.sender.other(viewer)
 		})
 	case committedFinal, committedReply:
-		return attribution(page.entries[block.start], inputs, viewer, inventory) != nil
+		return paint.addressees(page, page.entries[block.start], viewer) != nil
 	}
 	return false
 }
 
-func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage, entry timelineEntry, inputs []timelineEntry, inventory *boardInventory) {
+func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage, entry timelineEntry, after []string) {
 	context := s.context
 	paint.entries = append(paint.entries, entry.id)
-	attributed := attribution(entry, inputs, context.viewer, inventory)
-	muted := attributed != nil
-	stamp := "in turn"
-	if attributed != nil {
-		stamp = "in turn · " + *attributed
+	addressees := paint.addressees(page, entry, context.viewer)
+	muted, stamp, recipient := addressees != nil, "in turn", context.reader
+	if muted {
+		recipient = strings.Join(addressees, ", ")
+	} else if sender, known := paint.senders[entry.request]; known && entry.kind == timelineReply && sender.identity == nil {
+		recipient = senderNotKnown
 	}
 	var text *string
 	truncated := false
@@ -1001,11 +981,22 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 	}
 	mark := s.keptMark(keepKey)
 	kept := mark == keepKept
-	if attributed == nil {
+	switch {
+	case muted:
+		paint.header(exchangeSender{name: context.name}, recipient, paint.clock.stamp(stamp, at), true, mark, reportKey(entry.id))
+	case after != nil:
+		paint.report(entry, context.name, after, text, at, s.onlyUs, !s.folded(entry.id))
+	default:
 		stamp = s.answersLate(paint, page, entry, at, mark, stamp)
+		paint.header(exchangeSender{name: context.name}, recipient, paint.clock.stamp(stamp, at), false, mark, reportKey(entry.id))
 	}
-	paint.header(exchangeSender{name: context.name}, context.reader, paint.clock.stamp(stamp, at), muted, mark, "reply "+entry.id)
 	defer func() { paint.originals["answer "+entry.id] = [2]int{start, len(paint.lines)} }()
+	if after != nil && !muted && s.folded(entry.id) {
+		if text != nil {
+			paint.keepDrawn(*text)
+		}
+		return
+	}
 	if text == nil {
 		paint.caption("○ reply text unavailable")
 		return
@@ -1032,7 +1023,7 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 		paint.original(entry.responseID, start)
 	}
 	// Only the viewer's own replies can be kept.
-	if !muted && keepKey != "" {
+	if !muted && after == nil && keepKey != "" {
 		paint.originals[keepKey] = [2]int{start, len(paint.lines)}
 		paint.keepable = append(paint.keepable, keepableReply{response: entry.responseID, key: keepKey, start: start, end: len(paint.lines),
 			atMS: at, excerpt: keepableExcerpt(*text), kept: kept})
@@ -1505,7 +1496,7 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 			paint.notice(feedbackLabel(deliveryFeedback{state: feedbackWaiting, text: count + " more waiting for delivery"}, paint.glyphs))
 			paint.separate()
 		}
-		name := "unknown sender"
+		name := senderNotKnown
 		if message.unidentified {
 			name = "a sender without an identity"
 		}

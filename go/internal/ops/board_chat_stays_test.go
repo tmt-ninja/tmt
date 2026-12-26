@@ -76,6 +76,12 @@ func (f *chatFilm) answer(batch, text string) {
 	f.responses = append(f.responses, timelineResponse("rsp-"+batch, text, frozenNowMS))
 }
 
+// answerOther is an answer that is only for the other agent.
+func (f *chatFilm) answerOther(batch, text string) {
+	f.answer(batch, text)
+	f.entries[len(f.entries)-1].(*Object).Set("acknowledgements", []any{Obj("identityId", timelineOther, "requestId", batch, "revision", Num(1))})
+}
+
 func (f *chatFilm) read() { applyTimeline(f.t, f.app, f.document()) }
 
 func (f *chatFilm) phase(phase Phase) {
@@ -197,7 +203,12 @@ func TestChatStaysWhileOtherAgentsTalk(t *testing.T) {
 		for _, back := range []int{0, 12} {
 			t.Run(fmt.Sprintf("%dx%d back %d", size[0], size[1], back), func(t *testing.T) {
 				f := newChatFilm(t, size, true, back)
-				for _, batch := range []string{"one", "two"} {
+				// The first report comes with an empty row above it.
+				for at, batch := range []string{"one", "two"} {
+					rows := 2 - at
+					if back > 0 {
+						rows = 0
+					}
 					f.step("the turn starts", 0, func() { f.phase(PhaseWorking); f.works(batch, "", nil) })
 					f.step("a draft", 0, func() { f.works(batch, "note-"+batch+" says", nil) })
 					f.step("a note", 0, func() { f.works(batch, "", nil, "note-"+batch) })
@@ -207,10 +218,10 @@ func TestChatStaysWhileOtherAgentsTalk(t *testing.T) {
 					})
 					f.step("the last text", 0, func() { f.works(batch, "the answer-"+batch, nil) })
 					f.step("the turn ends", 0, func() { f.phase(PhaseIdle); f.works(batch, "the answer-"+batch, nil) })
-					f.step("their answer", 0, func() { f.answer(batch, "the answer-"+batch); f.read() })
-					f.shows("the answer-"+batch, false)
+					f.step("the report", rows, func() { f.answer(batch, "the answer-"+batch); f.read() })
+					f.shows("▸ the answer-"+batch, back == 0)
 				}
-				f.shows("4 hidden", true)
+				f.shows("2 hidden", true)
 			})
 		}
 	}

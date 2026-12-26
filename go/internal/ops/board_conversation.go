@@ -49,7 +49,9 @@ type convState struct {
 	track       *talkTrack
 	progressHit []tui.Rect
 	// usHits are the painted filter and jump controls of the header.
-	usHits       []usHit
+	usHits []usHit
+	// chosen is the message that [ or ] landed on with the last key.
+	chosen       string
 	statusShown  bool
 	pane         *tui.Rect
 	responseArea *tui.Rect
@@ -141,8 +143,9 @@ type renderedTranscript struct {
 	spare int
 	// ours are the viewer's messages with the agent; hidden the agents' own
 	// messages this transcript leaves out.
-	ours   []ourMessage
-	hidden int
+	ours    []ourMessage
+	reports []reportRow
+	hidden  int
 	// unread: an older page has messages that the board knows already.
 	unread   bool
 	feedback []feedbackSpan
@@ -212,9 +215,13 @@ type convSession struct {
 	noteAges  map[string]noteAge
 	// awaited are the input batches that a note named before the stream had
 	// them, and how many reads the note still waits for.
-	awaited       map[string]int
-	onlyUs        bool
-	ourAt         string
+	awaited map[string]int
+	onlyUs  bool
+	ourAt   string
+	// opened are the reports that the person opened; settling: one of them
+	// opened or closed since the last frame.
+	opened        map[string]bool
+	settling      string
 	resumeUpdates bool
 	reply         *convReply
 	finals        []convReply
@@ -738,6 +745,9 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	} else if switched || session.viewport.rendered != session.rendered {
 		a.scrolls[PaneReplies] = session.viewport.restore(session.rendered, a.scrollOffset(PaneReplies))
 	}
+	if session.settling != "" {
+		a.scrolls[PaneReplies] = session.showReport(a.scrollOffset(PaneReplies), scrollViewport(body, len(lines)))
+	}
 	keepable := session.rendered.keepable
 	hovered := a.hoveredKeepable(session.rendered)
 	if interactive {
@@ -765,6 +775,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		session.viewport.selectRow(session.rendered, offset)
 	}
 	session.viewport.rows = shown
+	session.settle(offset, shown, len(lines))
 	if interactive {
 		var hoveredKey *string
 		if hovered != nil {

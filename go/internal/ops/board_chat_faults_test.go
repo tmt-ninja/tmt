@@ -79,7 +79,7 @@ func TestChatKeepsThePlaceThroughTheFilter(t *testing.T) {
 			f.app.toggleOnlyUs()
 			f.draw()
 			f.draw()
-			f.shows("core-1", false)
+			f.shows("from core-1", false)
 			f.app.toggleOnlyUs()
 			f.draw()
 			f.draw()

@@ -153,6 +153,13 @@ func (a *boardApp) paintLinkHits(buffer *tui.Buffer, area tui.Rect, offset, show
 				state.hits = append(state.hits, hit)
 				continue
 			}
+			if hit.target.kind == linkReport {
+				if hover {
+					buffer.SetStyle(hit.area, look.selection())
+				}
+				state.hits = append(state.hits, hit)
+				continue
+			}
 			style := look.role(presentation.role).WithoutModifier(tui.ModifierBold).WithModifier(tui.ModifierUnderlined)
 			for x := hit.area.X; x < hit.area.Right(); x++ {
 				cell := buffer.At(x, hit.area.Y)
@@ -254,6 +261,9 @@ func (a *boardApp) memberLinkHint() string {
 	}
 	answers := false
 	for _, hit := range a.links.hits {
+		if hit.target.kind == linkReport {
+			continue // the keys come to it with [ and ]
+		}
 		if hit.reader && hit.target.kind != linkAnswer {
 			return "←→ mentions · Enter actions · Tab panes · Esc back"
 		}
