@@ -19,7 +19,7 @@ import (
 
 func (tab *openTab) sendsPart(board string, value []byte, index int) object {
 	count := parts(len(value))
-	return object{"board": board, "file": boardowner.FileID(value), "kind": "image/png", "index": index, "count": count,
+	return object{"board": board, "file": boardowner.FileID(value), "index": index, "count": count,
 		"bytes": encode(value[index*chunkSize : min(len(value), (index+1)*chunkSize)])}
 }
 
@@ -29,7 +29,7 @@ func TestAPictureCrossesInPartsAndAStrokeGoesBetweenThem(t *testing.T) {
 	ann, bob := f.boardTab(t, 4), f.boardTab(t, 5)
 	ann.joinBoard("chat", id(41), "0")
 	bob.joinBoard("chat", id(51), "0")
-	value := bytes.Repeat([]byte("picture "), 10_000)
+	value := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte("picture "), 10_000)...)
 	count := parts(len(value))
 	for i := range count {
 		ann.put("board-file-add", ann.sendsPart("chat", value, i))
@@ -94,7 +94,7 @@ func (w *switchSpace) drawnBoard(t *testing.T) string {
 	must(t, err)
 	board, sub, _, err := set.Join(t.Context(), id(1), boardowner.Chat, boardowner.Sub{Device: id(4), Writer: id(41)}, true, 0)
 	must(t, err)
-	file, err := board.AddFile(t.Context(), sub, "image/png", []byte("a picture"), 1)
+	file, err := board.AddFile(t.Context(), sub, []byte("GIF89a, a picture"), 1)
 	must(t, err)
 	var c colabschema.BoardChange
 	d := json.NewDecoder(bytes.NewReader(wire(t, object{"number": 1, "ops": []any{boxNamed("a")}})))
@@ -123,7 +123,7 @@ func TestTheSwitchsBackupHoldsTheBoards(t *testing.T) {
 	}
 	board, _, joined, err := set.Join(t.Context(), id(1), boardowner.Chat, boardowner.Sub{Device: id(4), Writer: id(42)}, true, 0)
 	must(t, err)
-	if _, value, err := board.File(t.Context(), file); err != nil || string(value) != "a picture" || len(joined.Items) != 1 {
+	if _, value, err := board.File(t.Context(), file); err != nil || string(value) != "GIF89a, a picture" || len(joined.Items) != 1 {
 		t.Fatal(string(value), len(joined.Items), err)
 	}
 }

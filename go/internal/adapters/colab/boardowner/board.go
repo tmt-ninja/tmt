@@ -208,6 +208,9 @@ func (b *Board) Change(ctx context.Context, from *Sub, c colabschema.BoardChange
 	if err != nil {
 		return err
 	}
+	if err = b.hasPictures(ctx, result); err != nil {
+		return err
+	}
 	next, step, err := b.step(ctx, result, from, c.Number, at)
 	if err != nil {
 		return err

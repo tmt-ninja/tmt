@@ -75,8 +75,7 @@ func (s *Store) DropFiles(ctx context.Context, p *Page, ids ...string) error {
 	}
 	var all []removal
 	for _, id := range ids {
-		// Files are few, so one statement each. The board's name is in both.
-		all = append(all, removal{"DELETE FROM files WHERE page||' '||id=?", p.ID + " " + id})
+		all = append(all, removal{"DELETE FROM files WHERE page=? AND id=?", []any{p.ID, id}})
 	}
 	return s.drop(ctx, all)
 }

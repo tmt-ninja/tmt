@@ -405,16 +405,16 @@ func (s *Store) Admit(ctx context.Context, p *Page, device string, may bool) err
 func (s *Store) Expire(ctx context.Context, now uint64) error {
 	old := func(age uint64) int64 { return int64(now) - int64(age) }
 	return s.remove(ctx, []removal{
-		{"DELETE FROM trash WHERE until<?", int64(now)},
-		{"DELETE FROM versions WHERE at<?", old(KeptFor)},
-		{"DELETE FROM changes WHERE at<?", old(KeptFor)},
-		{"DELETE FROM writers WHERE at<?", old(WriterKeptFor)},
+		{"DELETE FROM trash WHERE until<?", []any{int64(now)}},
+		{"DELETE FROM versions WHERE at<?", []any{old(KeptFor)}},
+		{"DELETE FROM changes WHERE at<?", []any{old(KeptFor)}},
+		{"DELETE FROM writers WHERE at<?", []any{old(WriterKeptFor)}},
 	})
 }
 
 type removal struct {
 	query string
-	which any
+	which []any
 }
 
 // remove deletes rows and then every trace of them. Overwriting a deleted row
@@ -432,7 +432,7 @@ func (s *Store) drop(ctx context.Context, removals []removal) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		gone := int64(0)
 		for _, r := range removals {
-			result, err := tx.ExecContext(ctx, r.query, r.which)
+			result, err := tx.ExecContext(ctx, r.query, r.which...)
 			if err != nil {
 				return err
 			}
@@ -520,17 +520,17 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 	var all []removal
 	for _, page := range pages {
 		for _, table := range tables {
-			all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", page})
+			all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", []any{page}})
 		}
 		if s.boards {
-			all = append(all, removal{"DELETE FROM files WHERE page=?", page})
+			all = append(all, removal{"DELETE FROM files WHERE page=?", []any{page}})
 		}
 		if s.addresses.Load() {
-			all = append(all, removal{"DELETE FROM addresses WHERE page=?", page})
+			all = append(all, removal{"DELETE FROM addresses WHERE page=?", []any{page}})
 		}
 		if s.guests.Load() { // the member stays until Remote revoked them
-			all = append(all, removal{"DELETE FROM guest_devices WHERE member IN (SELECT member FROM guests WHERE page=?)", page},
-				removal{"UPDATE guests SET live=NULL,removed=coalesce(removed,CAST(unixepoch('subsec')*1000 AS INTEGER)),name=NULL WHERE page=?", page})
+			all = append(all, removal{"DELETE FROM guest_devices WHERE member IN (SELECT member FROM guests WHERE page=?)", []any{page}},
+				removal{"UPDATE guests SET live=NULL,removed=coalesce(removed,CAST(unixepoch('subsec')*1000 AS INTEGER)),name=NULL WHERE page=?", []any{page}})
 		}
 	}
 	return s.remove(ctx, all)

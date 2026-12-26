@@ -4,8 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,16 +25,17 @@ import (
 func picture(size int) []byte {
 	raw := make([]byte, size)
 	rand.Read(raw)
+	copy(raw, "\x89PNG\r\n\x1a\n")
 	return raw
 }
 
 func (w *tab) adds(value []byte, at uint64) (string, error) {
-	return w.board.AddFile(context.Background(), w.sub, "image/png", value, at)
+	return w.board.AddFile(context.Background(), w.sub, value, at)
 }
 
 func (w *tab) has(id string) bool {
 	w.t.Helper()
-	there, err := w.board.HasFile(context.Background(), id)
+	there, err := w.board.Takes(context.Background(), id, 1)
 	must(w.t, err)
 	return there
 }
@@ -40,7 +48,7 @@ func TestAPictureIsKeptWithItsBoard(t *testing.T) {
 	root, ctx := filepath.Join(t.TempDir(), "data"), context.Background()
 	set := openSet(t, root)
 	ann, _ := set.tab(t, "ann", 0)
-	value := append([]byte("PLAINPICTURE"), picture(200_000)...)
+	value := append(picture(200_000), "PLAINPICTURE"...)
 	id, err := ann.adds(value, start)
 	must(t, err)
 	again, err := ann.adds(value, start)
@@ -125,5 +133,79 @@ func TestAFullBoardKeepsThePicturesItShows(t *testing.T) {
 	must(t, err)
 	if ann.has(ids[7]) || !ann.has(ids[0]) {
 		t.Fatal("the wrong picture went")
+	}
+}
+
+func missing(t *testing.T, err error) {
+	t.Helper()
+	var refused *colabschema.BlockRefused
+	if !errors.As(err, &refused) || refused.Code != "COLAB_STATE_MISSING" {
+		t.Fatal(err)
+	}
+}
+
+// Between an upload and the change that shows it, or between a delete and its
+// Undo, the room can go to somebody else's picture.
+func TestNoChangeShowsAPictureThatIsNotThere(t *testing.T) {
+	set := openSet(t, filepath.Join(t.TempDir(), "data"))
+	defer set.Close()
+	ann, _ := set.tab(t, "ann", 0)
+	missing(t, ann.do(withPicture("p", FileID([]byte("never sent")))))
+	for n := range 19 {
+		id, err := ann.adds(picture(FileBytes), start)
+		must(t, err)
+		must(t, ann.do(withPicture(fmt.Sprint("p", n), id)))
+	}
+	bob, _ := set.tab(t, "bob", 0)
+	late := picture(FileBytes)
+	hers, err := ann.adds(late, start+1)
+	must(t, err)
+	his, err := bob.adds(picture(FileBytes), start+2)
+	must(t, err)
+	missing(t, ann.do(withPicture("hers", hers)))
+	must(t, ann.do(`[{"id":"p0","delete":true}]`))
+	must(t, bob.do(withPicture("his", his)))
+	_, err = ann.adds(late, start+3)
+	must(t, err)
+	must(t, ann.do(withPicture("hers", hers)))
+	missing(t, ann.do(`[{"id":"p0","restore":true}]`))
+	if ann.board.now.items["p0"] != nil {
+		t.Fatal("the refused Undo is on the board")
+	}
+	_, err = set.Check(context.Background())
+	must(t, err)
+	must(t, ann.board.store.DropFiles(context.Background(), ann.board.page, his))
+	if err = ann.board.checkFiles(context.Background()); err == nil {
+		t.Fatal("a backup without a picture that the board shows")
+	}
+}
+
+func TestAPictureHasTheTypeOfItsBytes(t *testing.T) {
+	set := openSet(t, filepath.Join(t.TempDir(), "data"))
+	defer set.Close()
+	ann, _ := set.tab(t, "ann", 0)
+	dot := image.NewPaletted(image.Rect(0, 0, 2, 2), color.Palette{color.Black, color.White})
+	made := func(encode func(io.Writer) error) []byte {
+		var out bytes.Buffer
+		must(t, encode(&out))
+		return out.Bytes()
+	}
+	// The standard library writes no WebP: one white pixel, from cwebp.
+	webp, err := base64.StdEncoding.DecodeString("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAgA0JaQAA3AA/vuUAAA=")
+	must(t, err)
+	for kind, value := range map[string][]byte{
+		"image/png":  made(func(w io.Writer) error { return png.Encode(w, dot) }),
+		"image/jpeg": made(func(w io.Writer) error { return jpeg.Encode(w, dot, nil) }),
+		"image/gif":  made(func(w io.Writer) error { return gif.Encode(w, dot, nil) }),
+		"image/webp": webp,
+	} {
+		id, err := ann.adds(value, start)
+		must(t, err)
+		if got, back, err := ann.board.File(context.Background(), id); err != nil || got != kind || !bytes.Equal(back, value) {
+			t.Fatal(kind, got, err)
+		}
+	}
+	if _, err := ann.adds([]byte("<svg onload='x'/>"), start); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
 	}
 }

@@ -75,7 +75,6 @@ type frame struct {
 	Board      string          `json:"board"`
 	Live       json.RawMessage `json:"live"`
 	File       string          `json:"file"`
-	Kind       string          `json:"kind"`
 	// batch is the admitted request of a subpage.createBatch, never read from a frame.
 	batch *colabstore.Batch
 }
@@ -90,7 +89,7 @@ var required = map[string]string{
 	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
 	"page-join": "writer fresh from", "page-change": "change", "page-earlier": "number block",
 	"board-join": "board writer fresh from", "board-change": "board change", "board-live": "board live", "board-leave": "",
-	"board-file-read": "board file index", "board-file-add": "board file kind index count bytes",
+	"board-file-read": "board file index", "board-file-add": "board file index count bytes",
 }
 
 func parseFrame(raw []byte) (frame, error) {

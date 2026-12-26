@@ -107,17 +107,21 @@ func (p *peer) addBoardFile(ctx context.Context, f frame) error {
 		if err != nil {
 			return p.refuseFile(f, err)
 		}
-		there, err := board.HasFile(ctx, f.File)
+		size := len(part) // the least that this many parts can be
+		if f.Count > 1 {
+			size = (f.Count-1)*chunkSize + 1
+		}
+		there, err := board.Takes(ctx, f.File, size)
 		if err != nil {
 			return p.refuseFile(f, err)
 		}
 		if there {
 			return next(f.Count)
 		}
-		p.boardAdd = boardFile{id: f.File, kind: f.Kind, count: f.Count}
+		p.boardAdd = boardFile{id: f.File, count: f.Count}
 	}
 	a := &p.boardAdd
-	if a.id != f.File || a.kind != f.Kind || a.count != f.Count || f.Index*chunkSize != len(a.raw) {
+	if a.id != f.File || a.count != f.Count || f.Index*chunkSize != len(a.raw) {
 		return colabstore.ErrInvalid
 	}
 	a.raw = append(a.raw, part...)
@@ -131,7 +135,7 @@ func (p *peer) addBoardFile(ctx context.Context, f frame) error {
 	}
 	// Asked again: the thread can have been resolved since the first part.
 	if err = p.server.mayDraw(ctx, f.Page, f.Board); err == nil {
-		_, err = board.AddFile(ctx, sub, f.Kind, raw, uint64(time.Now().UnixMilli()))
+		_, err = board.AddFile(ctx, sub, raw, uint64(time.Now().UnixMilli()))
 	}
 	if err != nil {
 		return p.refuseFile(f, err)
