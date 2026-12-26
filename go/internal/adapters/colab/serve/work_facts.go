@@ -397,7 +397,7 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 			return nil, err
 		}
 	}
-	waiting := openQuestions(states) > 0
+	waiting := openQuestions(v, states) > 0
 	if meta["pageType"] != "blocks" {
 		if len(registry) == 0 {
 			states = nil

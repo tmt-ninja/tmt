@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -106,7 +107,8 @@ func (s *requestSession) respondMemberInterrupt(ctx context.Context, raw jsontex
 		return nil, fault
 	}
 	if err := headless.Interrupt(ctx, s.root, pane); err != nil {
-		return nil, memberSilent()
+		return nil, &Fault{Code: "MEMBER_UNAVAILABLE", Message: "The runner did not confirm the interruption. To move now, confirm in a terminal.",
+			Fix: flavor.Binary + " restart --host pty --now -- " + core.CommandWord(string(id))}
 	}
 	return map[string]any{"identityId": id, "interrupted": true}, nil
 }

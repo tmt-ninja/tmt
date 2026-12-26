@@ -90,6 +90,9 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 		if err := addOptional(ctx, db, pageUsageSQL); err != nil && warn != nil {
 			warn(err)
 		}
+		if err := addOptional(ctx, db, topicPagesSQL); err != nil && warn != nil {
+			warn(err)
+		}
 		if err := enableIncremental(ctx, db); err != nil && warn != nil {
 			warn(err)
 		}

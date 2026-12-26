@@ -19,6 +19,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -70,6 +71,9 @@ func (o memberOperationDocument) command(name core.Name) string {
 	}
 	if o.FromHost != "" {
 		words = append(words, "--host", o.Host)
+		if !o.whenIdle && o.FromHost == core.HeadlessHost && o.Host == core.BuiltinHost {
+			words = append(words, "--now")
+		}
 	}
 	if o.Fresh {
 		words = append(words, "--new")
@@ -330,6 +334,13 @@ func (app application) runMemberLaunch(ctx context.Context, root home.Root, inv 
 	id := app.operationLaunch.identity
 	if operation := inv.options["operation"]; operation != "" && len(inv.operands) > 0 {
 		app.settleOperationLaunch(ctx, root, core.IdentityID(inv.operands[0]), operation, status)
+	}
+	if status != 0 && inv.path[0] == "resume" && len(inv.operands) > 0 {
+		reason := fmt.Sprintf("its agent ended with exit status %d, and its pane shows the rest", status)
+		if refusal := app.operationLaunch.refusal; refusal != nil {
+			reason = refusal.Message
+		}
+		workspace.TellStartRefusal(root, inv.operands[0], reason)
 	}
 	// A relayed resume ends with its agent; the launcher above it goes on, so
 	// a member that restarts often keeps the same two processes.

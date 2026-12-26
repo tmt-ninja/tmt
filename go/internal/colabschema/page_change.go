@@ -493,7 +493,7 @@ func splitBlock(p PageState, op PageOp, attribution fieldsMap, work *batchWork, 
 func editPage(p PageState, structured, attribution fieldsMap, work *batchWork, receipt *BlockReceipt) (PageState, error) {
 	body := obj(structured["body"])
 	switch structured["kind"] {
-	case "conversion", "purge", nil:
+	case "conversion", "purge", "topic", nil:
 		return p, ErrInvalid
 	case "blocks":
 		var did BlockReceipt

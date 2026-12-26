@@ -492,10 +492,14 @@ func TestPrepareAgyResumeReplaysModelAndRefusesUnsupportedSettings(t *testing.T)
 	prepare(map[string]string{"move": ""}, "observed", "")
 	prepare(map[string]string{"driver": "agy"}, "observed", "")
 	prepare(map[string]string{"host": "rex"}, "observed", "")
-	_, failure := prepareExactResume(t.Context(), root, invocation{options: map[string]string{"host": "pty"}}, &snapshot,
-		core.ResumePlan{}, io.Discard, providerconfig.Config{}, &startOptionsPlan{})
-	if failure == nil || !strings.HasPrefix(failure.Message, "The built-in terminal can start only Claude and Codex") {
-		t.Fatalf("agy in the built-in terminal = %+v", failure)
+	prepare(map[string]string{"host": "pty"}, "observed", "")
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex, core.DriverAgy, "pi"} {
+		if failure := (moveTarget{builtin: true}).builtinDriverRefusal(driver); failure != nil {
+			t.Fatalf("%s in the built-in terminal = %+v", driver, failure)
+		}
+	}
+	if failure := (moveTarget{builtin: true}).builtinDriverRefusal(core.DriverGemini); failure == nil || failure.Suggestion == "" {
+		t.Fatalf("gemini in the built-in terminal = %+v", failure)
 	}
 	prepare(map[string]string{"effort": "high"}, "", "RESUME_SETTINGS_INVALID")
 	prepare(map[string]string{"channel": ""}, "", "CHANNEL_DISABLED")

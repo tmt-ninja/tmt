@@ -60,7 +60,8 @@ func openFixture(t *testing.T) (Source, string) {
 		Windows: []SnapshotWindow{{ID: "@1", Layout: "nonsense"}, {ID: "@2", Layout: "nonsense"}},
 		Panes:   []SnapshotPane{command, board, pane("%1", "@1", 0)},
 	}
-	return Source{Host: "tmux", Document: Document{Snapshot: snapshot}}, folder
+	allow := func([]string) string { return "" }
+	return Source{Host: "tmux", Document: Document{Snapshot: snapshot}, Refuse: allow}, folder
 }
 
 func TestSnapshotOpensInAHostWithoutLayoutsAndOnlyOnce(t *testing.T) {
@@ -96,6 +97,33 @@ func TestSnapshotOpensInAHostWithoutLayoutsAndOnlyOnce(t *testing.T) {
 	host.server.StartIdentity = "later"
 	if got := open(); strings.Contains(got, "skipped") {
 		t.Fatalf("open after the host restarted:\n%s", got)
+	}
+}
+
+// A pane whose command is held back opens as a plain shell, and says so.
+func TestAHeldCommandIsNotReportedAsStarted(t *testing.T) {
+	for name, test := range map[string]struct {
+		hold func(source *Source)
+		want string
+	}{
+		"not one that starts again": {func(source *Source) { source.Refuse = func([]string) string { return "only extensions start again" } },
+			"needs you (only extensions start again)"},
+		"its folder is gone": {func(source *Source) { source.Document.Snapshot.Panes[0].Cwd += "/gone" }, "is missing; recreate it, then run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source, _ := openFixture(t)
+			test.hold(&source)
+			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+			host := &fakeOpenHost{panes: map[string]bool{}}
+			result, err := source.Open(t.Context(), root, "fake", host, "/opt/tmt", nil)
+			if err != nil || len(result.Panes) != 3 || !strings.HasSuffix(host.calls[2], "|true") {
+				t.Fatalf("open = %+v, %v after %q", result, err, host.calls)
+			}
+			pane := result.Panes[2]
+			if pane.Status != "needs_you" || !strings.Contains(pane.Message, test.want) || pane.Native == nil || !result.Partial() {
+				t.Fatalf("only a shell opened, and the report says %+v", pane)
+			}
+		})
 	}
 }
 
