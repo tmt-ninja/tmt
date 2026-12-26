@@ -1,6 +1,9 @@
 package ops
 
 import (
+	"cmp"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -144,6 +147,10 @@ func plural(count int, one, many string) string {
 func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
 	if a.moving != nil && target == memberTarget(a.moving.source, a.moving.member) {
 		hint := tui.StyledLine("Tab ▾", a.role(clistyle.RoleAccent))
+		return &hint
+	}
+	if target.Kind == TargetMember && a.chatOnly(target.Identity) {
+		hint := tui.StyledLine(" chat only", a.role(clistyle.RoleMuted))
 		return &hint
 	}
 	if !a.stripEnabled() || a.talkRunReader() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {
@@ -450,13 +457,21 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					width := clistyle.DisplayWidth(marker)
 					state = tui.LineFromSpans(tui.StyledSpan(marker, look.role(clistyle.RoleWaiting)), tui.StyledSpan(" "+glanceBrief(glance.menu), look.role(clistyle.RoleText)))
 					primaryWidth, attention = &width, []bool{true, false}
+				} else if line, width, ok := a.stateRow(row.Target.Identity); ok && len(a.openForms(snapshot, row.Target.Identity)) == 0 {
+					state, primaryWidth, attention = line, &width, []bool{true, false}
 				} else if forms := a.openForms(snapshot, row.Target.Identity); len(forms) > 0 {
 					marker, role := "◆ form", clistyle.RoleWaiting
+					if a.chatOnly(row.Target.Identity) {
+						marker = "◆ " + forms[0].word()
+					}
 					switch {
 					case snapshot.FormsStale:
 						marker, role = "◆ stale form", clistyle.RoleMuted
 					case len(forms) > 1:
 						marker = "◆ " + itoa(len(forms)) + " forms"
+						if a.chatOnly(row.Target.Identity) {
+							marker = "◆ " + itoa(len(forms)) + " questions"
+						}
 					}
 					summary := ""
 					if len(forms) == 1 || snapshot.FormsStale {
@@ -474,6 +489,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				operation := a.operationOf(row.Target.Identity)
 				if a.conflictOf(row.Target.Identity) != nil {
 					operation = &memberOperation{state: "needs_you"}
+				}
+				if operation != nil && operation.state == "done" && a.menuOf(row.Target.Identity) != nil && a.chatOnly(row.Target.Identity) {
+					operation = nil // What it asks now is more than that it came.
 				}
 				// One that waits for the turn to end waits for this answer too.
 				asks := glance != nil && glance.menu != nil || len(a.openForms(snapshot, row.Target.Identity)) > 0
@@ -496,6 +514,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			var label *BoardLabel
 			if row.Target.Kind == TargetMember {
 				session = safe(a.memberSessionEvidence(row.Target.Identity).compact())
+				if a.chatOnly(row.Target.Identity) {
+					session = "chat"
+				}
 				label = snapshot.Preferences.Labels.assigned(row.Target.Identity)
 			}
 			a.tinted = a.tinted || inConversation
@@ -725,6 +746,36 @@ type agentJump struct {
 	target OpsTarget
 }
 
+// countFolded reports the members without a terminal that need the person and
+// whose squad (or the pool) is folded, at that row.
+func (a *boardApp) countFolded(rows []OpsTreeRow, count func(id string, index, group int)) {
+	roster := &a.snapshot().Roster
+	for i := range rows {
+		if i+1 < len(rows) && rows[i+1].Depth > rows[i].Depth {
+			continue
+		}
+		var ids []string
+		switch rows[i].Target.Kind {
+		case TargetSquad:
+			if at := slices.IndexFunc(roster.Squads, func(squad OpsSquad) bool { return squad.RoomID == rows[i].Target.Room }); at >= 0 {
+				ids = roster.Squads[at].Members
+			}
+		case TargetPool:
+			for _, member := range roster.pool() {
+				ids = append(ids, member.ID)
+			}
+		}
+		for _, id := range ids {
+			switch a.heldUp(id) {
+			case "blocked":
+				count(id, i, 0)
+			case "waiting":
+				count(id, i, 1)
+			}
+		}
+	}
+}
+
 func (a *boardApp) paintAgentPulse(buffer *tui.Buffer, area tui.Rect, rows []OpsTreeRow) {
 	var counts [4]int
 	var first, next [4]int
@@ -741,7 +792,7 @@ func (a *boardApp) paintAgentPulse(buffer *tui.Buffer, area tui.Rect, rows []Ops
 			continue
 		}
 		group := -1
-		explicit := agentSummary(r.State, r.Activity != nil && r.Activity.Waiting, activityLabel{}).state
+		explicit := cmp.Or(a.heldUp(r.Target.Identity), agentSummary(r.State, r.Activity != nil && r.Activity.Waiting, activityLabel{}).state)
 		switch {
 		case explicit == "blocked":
 			group = 0
@@ -759,12 +810,13 @@ func (a *boardApp) paintAgentPulse(buffer *tui.Buffer, area tui.Rect, rows []Ops
 			byID[r.Target.Identity] = statusRow{i, group}
 		}
 	}
-	for i := range rows {
-		item, ok := byID[rows[i].Target.Identity]
-		if !ok || item.index != i {
-			continue
+	a.countFolded(rows, func(id string, index, group int) {
+		if _, ok := byID[id]; !ok {
+			byID[id] = statusRow{index, group}
 		}
-		group := item.group
+	})
+	for _, item := range slices.SortedFunc(maps.Values(byID), func(x, y statusRow) int { return cmp.Compare(x.index, y.index) }) {
+		i, group := item.index, item.group
 		if counts[group] == 0 {
 			first[group] = i
 		}

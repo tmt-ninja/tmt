@@ -364,10 +364,10 @@ func inBatch(batch *string) func(timelineEntry) bool {
 // settleDraft drops the draft that the newest answer holds, so that the text
 // is never there twice, and one whose turn ended without an answer.
 func (s *convSession) settleDraft() {
-	if s.draft == "" || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+	page := s.timeline()
+	if s.draft == "" || page == nil {
 		return
 	}
-	page := s.paneOutput.page.timeline
 	for index := len(page.entries) - 1; index >= 0; index-- {
 		entry := page.entries[index]
 		if entry.waits() {
@@ -423,10 +423,10 @@ func (s *convSession) giveBack() {
 // unanswered: the agent is idle and Core has no answer to its last turn, so
 // nothing will come to take the place of empty rows.
 func (s *convSession) unanswered() bool {
-	if s.turn != turnOver || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+	if s.turn != turnOver || s.timeline() == nil {
 		return false
 	}
-	entries := s.paneOutput.page.timeline.entries
+	entries := s.timeline().entries
 	for index := len(entries) - 1; index >= 0; index-- {
 		if entries[index].kind != timelineReply && !entries[index].waits() {
 			return entries[index].kind != timelineFinal

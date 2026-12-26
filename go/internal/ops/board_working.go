@@ -49,6 +49,8 @@ type workingView struct {
 	draft     string
 	// steps is how many tools this turn has started; newMS when the last came.
 	steps, newMS uint64
+	// said: from the member's own stream (board_said.go).
+	said bool
 }
 
 // workingUpdate is one identity's answer to a working.read call.
@@ -519,6 +521,9 @@ func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
 					view = &workingView{}
 					w.views[id] = view
 				}
+				if view.said && !update.view.available {
+					continue // Core cannot read the transcript, and the stream says it
+				}
 				changed := view.merge(update)
 				a.showWorking(id, view, changed)
 			}
@@ -603,8 +608,11 @@ func (a *boardApp) workingToolOf(id string) *workingTool {
 func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSession) string {
 	id, _ := Str(row.Get("id"))
 	glance := a.glanceOf(id)
-	if glance != nil && glance.menu != nil {
+	if glance != nil && glance.menu != nil || a.chatOnly(id) && a.menuOf(id) != nil {
 		return "" // the form card says what it waits for
+	}
+	if _, line := a.stateLine(id); line != "" {
+		return line
 	}
 	var turn *uint64
 	if snapshot := a.snapshot(); snapshot != nil {
@@ -663,11 +671,11 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 // earlierWork is when the viewer sent the message that the turn works on, if
 // the chat has something newer than that turn's messages.
 func (s *convSession) earlierWork() *uint64 {
-	if s == nil || s.context.viewer == nil || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+	if s == nil || s.context.viewer == nil || s.timeline() == nil {
 		return nil
 	}
-	entries := s.paneOutput.page.timeline.entries
-	open := s.paneOutput.page.timeline.openTurn()
+	entries := s.timeline().entries
+	open := s.timeline().openTurn()
 	if open < 0 || entries[open].input.sender.identity == nil || *entries[open].input.sender.identity != *s.context.viewer {
 		return nil
 	}
@@ -827,6 +835,10 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 	if isQuiet {
 		role = clistyle.RoleWaiting
 	}
+	state, _ := a.stateLine(member)
+	if state != nil && state.kind != "command" {
+		role, isQuiet = clistyle.RoleWaiting, true
+	}
 	ink := a.role(role).WithModifier(tui.ModifierBold)
 	strength := 9
 	if now := nowMS(); a.motionAllowed(target) && now-min(now, working.newMS) < workingFlashMS {
@@ -850,13 +862,34 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 	if isQuiet {
 		motion, mark = false, cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "~")
 	}
+	if state != nil && !motion {
+		mark = state.mark(a.asciiGlyphs)
+	}
 	x := r.X + 1
 	buffer.SetString(x, r.Y, mark, ink.Patch(wash))
 	if motion && !a.modalOpen() && a.menu == nil && !a.searching && a.kept.picker == nil && a.palette == nil {
 		a.pulse.spinner = workingPulse{at: tui.Position{X: x, Y: r.Y}, glyph: mark}
 	}
 	w := int(r.Width) - 4
-	if len(working.items) > workingNotesShown && session.rendered != nil && len(session.rendered.updateRows) > 0 {
+	if state != nil && state.mayWait {
+		// The way out comes first, then stopping the turn, then the command.
+		span := " t  " + stateLeave + " "
+		if w < 60 {
+			span = " t  Terminal "
+		}
+		a.glance.leaveHit = tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
+		buffer.SetString(a.glance.leaveHit.X, r.Y, span, a.look.keycap(a.pointerCue == a.glance.leaveHit))
+		w -= len(span) + 1
+		r.Width -= uint16(len(span)) + 1
+	}
+	if state != nil && state.busy {
+		span := " s  " + stateStop + " "
+		if w-len(span) > 18 && (!state.mayWait || w-len(span) > 38) {
+			a.glance.stopHit = tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
+			buffer.SetString(a.glance.stopHit.X, r.Y, span, a.look.keycap(a.pointerCue == a.glance.stopHit))
+			w -= len(span)
+		}
+	} else if len(working.items) > workingNotesShown && session.rendered != nil && len(session.rendered.updateRows) > 0 {
 		hint := "All updates"
 		if session.allUpdates {
 			hint = "Fold updates"
@@ -873,7 +906,11 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 		}
 	}
 	// Fit the potentially long tool label between the name and elapsed time.
-	if at := strings.LastIndex(body, " · "); at >= 0 && clistyle.DisplayWidth(body) > w && at+1 < len(body) {
+	at := strings.LastIndex(body, " · ")
+	if advice := strings.LastIndex(body, keyAdvice); state != nil && state.mayWait && advice >= 0 {
+		at = advice
+	}
+	if at >= 0 && clistyle.DisplayWidth(body) > w && at+1 < len(body) {
 		rest := body[at:]
 		if room := w - clistyle.DisplayWidth(rest); room >= 5 {
 			body = fit(body[:at], room) + rest

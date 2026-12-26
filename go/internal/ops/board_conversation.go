@@ -246,10 +246,14 @@ type convSession struct {
 	tail           *convReply
 	pendingReplies map[string]bool
 	paneOutput     paneObservation
-	paneFresh      bool
-	silent         silentRead
-	far            farRead
-	olderDemand    bool
+	// said is what a chat only member's stream has; joined is Core's record
+	// with it.
+	said        *memberSaid
+	joined      joinedTimeline
+	paneFresh   bool
+	silent      silentRead
+	far         farRead
+	olderDemand bool
 	// filling: the filter left room in the pane, so older messages are read.
 	filling bool
 	// returning: the empty rows at the end go with the next prepare.
@@ -509,6 +513,9 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	if !slices.Equal(kept, s.keptKeys) {
 		s.keptKeys = kept
 		s.stale = true
+	}
+	if said := a.said.members[s.context.member]; s.said != said {
+		s.said, s.stale = said, true
 	}
 	filtered := s.onlyUs != a.onlyUs
 	if filtered {

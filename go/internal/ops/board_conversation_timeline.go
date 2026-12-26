@@ -643,8 +643,8 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	page := &timelinePage{}
 	if s.paneOutput.kind == observationObserved {
 		page = &timelinePage{coverage: s.paneOutput.page.coverage, capture: s.paneOutput.page.capture}
-		if s.paneOutput.page.timeline != nil {
-			page = s.paneOutput.page.timeline
+		if joined := s.timeline(); joined != nil {
+			page = joined
 		}
 	}
 	context := s.context
@@ -660,7 +660,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			paint.notice("○ older answers not kept")
 		}
 	}
-	if page.capture != nil && !*page.capture {
+	if page.capture != nil && !*page.capture && s.said == nil {
 		paint.notice("◆ answers are not captured for this agent: run tmt setup")
 	}
 	if s.paneFailure == answerOlder {
@@ -983,6 +983,8 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 		if request != nil {
 			keepKey = *request
 		}
+	} else if strings.HasPrefix(keepKey, saidPrefix) {
+		keepKey = ""
 	}
 	// A passthrough capture can be pinned by its canonical request key.
 	for _, ack := range entry.acknowledgements {
@@ -1027,6 +1029,8 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 	reference := "response " + entry.responseID
 	if entry.kind != timelineFinal {
 		reference = "request " + *request
+	} else if strings.HasPrefix(entry.responseID, saidPrefix) {
+		reference = "chat"
 	}
 	bodyStart, bodyEnd := paint.body(*text, muted, "", noteSource{kind: "reply", author: context.name, atMS: at, reference: reference})
 	paint.bodies = append(paint.bodies, bodySpan{start: bodyStart, end: bodyEnd, acknowledgements: slices.Clone(entry.acknowledgements), kind: kind, source: source})

@@ -23,6 +23,8 @@ type rowAction struct {
 	squad     bool
 	// edit opens the member's Edit, where its restart is; reset its terminal.
 	edit, reset bool
+	// stopTurn and leave are for a member without a terminal.
+	stopTurn, leave bool
 }
 
 func (a *boardApp) openMessageActions(at tui.Position) bool {
@@ -285,6 +287,14 @@ func (a *boardApp) chooseRowAction(entry boardMenuEntry) {
 	}
 	if item.restart != nil {
 		a.runOperationChoice(item)
+		return
+	}
+	if item.stopTurn {
+		a.stopTurn(item.target.Identity)
+		return
+	}
+	if item.leave {
+		a.leaveChatOnly(item.target.Identity)
 		return
 	}
 	if item.edit {

@@ -75,7 +75,7 @@ func (a *boardApp) openAttention() {
 		qs, _ := Arr(row.Get("waitingOnYou"))
 		it.count = len(qs)
 		question := oldestWaiting(row)
-		state := agentSummary(r.State, r.Activity != nil && r.Activity.Waiting, activityLabel{}).state
+		state := cmp.Or(a.heldUp(id), agentSummary(r.State, r.Activity != nil && r.Activity.Waiting, activityLabel{}).state)
 		switch {
 		case state == "blocked":
 			it.reason, it.rank, it.role, it.glyph = "Blocked", 0, clistyle.RoleBlocked, "!"

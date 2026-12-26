@@ -187,6 +187,9 @@ func (a *boardApp) takeEditNow(now *editNow) {
 	tool := now.agent.lastTool()
 	other := tool != e.initial[slotTool]
 	e.take(draft, slotTool, tool, false)
+	if e.goal == e.place() {
+		e.goal = "" // It is there now.
+	}
 	model, effort := recordedLaunch(now.agent.parameters, now.preset)
 	e.take(draft, slotModel, model, other)
 	e.take(draft, slotEffort, effort, other)

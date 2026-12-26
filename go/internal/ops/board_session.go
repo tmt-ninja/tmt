@@ -427,6 +427,9 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	if job, ok := b.app.memberStreamJob(); ok {
 		jobs = append(jobs, job)
 	}
+	if job, ok := b.app.saidJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
 	if job, ok := b.app.workingReadJob(time.Now()); ok {
 		jobs = append(jobs, job)
 	}
