@@ -2036,6 +2036,363 @@
         }
       ],
       "refused": "COLAB_CAPACITY"
+    },
+    {
+      "name": "an item without an order goes on top",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "order": "a4",
+            "by": "Bob"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        },
+        "n": {
+          "id": "n",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "order": "a4",
+          "by": "Bob"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "also after the last key of one length",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "az"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "order": "b00",
+            "by": "Bob"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "az"
+        },
+        "n": {
+          "id": "n",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "order": "b00",
+          "by": "Bob"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "and over a key between two others",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3V"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "order": "a4",
+            "by": "Bob"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3V"
+        },
+        "n": {
+          "id": "n",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "order": "a4",
+          "by": "Bob"
+        }
+      },
+      "deleted": {},
+      "restored": []
     }
   ]
 }

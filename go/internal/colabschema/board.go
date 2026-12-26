@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -226,6 +227,9 @@ func (r *BoardResult) apply(op BoardOp, trash Board, by BoardAuthor) error {
 			}
 		}
 		author(next, old, by)
+		if next["order"] == nil {
+			next["order"] = r.onTop()
+		}
 		if err := validBoardItem(op.ID, next); err != nil {
 			return err
 		}
@@ -262,6 +266,39 @@ func (r *BoardResult) apply(op BoardOp, trash Board, by BoardAuthor) error {
 	r.Board[op.ID] = next
 	r.Ops = append(r.Ops, BoardOp{ID: op.ID, Set: set})
 	return nil
+}
+
+// onTop is an order after every other one. An order is a key as the drawing
+// component makes them: a letter says how many digits its number has, more
+// digits may follow, and keys compare as text.
+func (r *BoardResult) onTop() string {
+	top := ""
+	for _, item := range r.Board {
+		if order, _ := item["order"].(string); order > top {
+			top = order
+		}
+	}
+	const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	if top < "a" {
+		return "a0"
+	}
+	size := int(top[0]-'a') + 2
+	if len(top) < size {
+		return top + "V"
+	}
+	number := []byte(top[:size])
+	for i := size - 1; i > 0; i-- {
+		if at := strings.IndexByte(digits, number[i]); at < len(digits)-1 {
+			number[i] = digits[at+1]
+			return string(number)
+		}
+		number[i] = '0'
+	}
+	if number[0] == 'z' {
+		return top + "V"
+	}
+	number[0]++
+	return string(number) + "0"
 }
 
 // author keeps who drew an item first, and that a guest had a hand in it.

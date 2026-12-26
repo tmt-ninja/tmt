@@ -25,6 +25,9 @@ const pageStoreProtocol = "colab-page-store-v1"
 // offerPage asks a tab to join its page, once it has what was signed so far.
 // A tab that has the page from a former serve also hears that there is none.
 func (p *peer) offerPage(sc scope) error {
+	if err := p.offerBoards(sc); err != nil {
+		return err
+	}
 	if !p.pageStore {
 		return nil
 	}

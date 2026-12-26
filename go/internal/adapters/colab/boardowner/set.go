@@ -18,6 +18,7 @@ type Set struct {
 	mu     sync.Mutex
 	store  *pagestore.Store
 	boards map[string]*Board
+	tended time.Time
 }
 
 func NewSet(store *pagestore.Store) *Set { return &Set{store: store, boards: map[string]*Board{}} }
@@ -86,9 +87,22 @@ func (s *Set) Delete(ctx context.Context, page string) error {
 }
 
 // Tend removes the boards of pages that are gone, and what is older than it
-// may be. Boards that nobody has open leave the memory.
-func (s *Set) Tend(ctx context.Context, pages []string, now time.Time) error {
-	if err := s.delete(ctx, func(id string) bool {
+// may be, once an hour. Boards that nobody has open leave the memory.
+func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, error)) error {
+	s.mu.Lock()
+	due := now.Sub(s.tended) >= time.Hour
+	if due {
+		s.tended = now
+	}
+	s.mu.Unlock()
+	if !due {
+		return nil
+	}
+	pages, err := list()
+	if err != nil {
+		return err
+	}
+	if err = s.delete(ctx, func(id string) bool {
 		page, _, _ := strings.Cut(id, "/")
 		return !slices.Contains(pages, page)
 	}); err != nil {
@@ -141,6 +155,18 @@ func (s *Set) delete(ctx context.Context, which func(string) bool) error {
 		return nil
 	}
 	return s.store.Delete(ctx, stored...)
+}
+
+// Check reads every board, and names them.
+func (s *Set) Check(ctx context.Context) ([]string, error) {
+	ids, err := s.store.Pages(ctx)
+	for _, id := range ids {
+		if err != nil {
+			break
+		}
+		err = (&Board{store: s.store, id: id}).load(ctx)
+	}
+	return ids, err
 }
 
 // Hold keeps the boards as they are now, to copy them.

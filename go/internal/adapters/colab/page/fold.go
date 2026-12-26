@@ -44,6 +44,8 @@ type Owner struct {
 	Room func(ctx context.Context, page string) error
 	// Folded hears of each checkpoint that made room for a write.
 	Folded func(colabstore.Envelope)
+	// Deleted hears of a page that was deleted.
+	Deleted func(ctx context.Context, page string)
 }
 type Writer struct {
 	ID   string

@@ -1,0 +1,257 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+// A tab opens a conversation's whiteboard on its page socket: it gets the
+// board, then every change in order, its own included. See "Whiteboards" in
+// colab-v1.md.
+
+// A tab offers this protocol if it knows boards. Others never hear of them.
+const boardProtocol = "colab-board-v1"
+
+// liveBytes is the most that a tab may show the others at once, such as the
+// stroke that it is drawing.
+const liveBytes = 16 << 10
+
+// boards is the space's boards.db. It is made when somebody opens a board.
+type boards struct {
+	mu   sync.Mutex
+	root string // empty in a share service, which has no boards yet
+	set  *boardowner.Set
+	done bool // the serve is ending
+}
+
+type joinedBoard struct {
+	board *boardowner.Board
+	sub   *boardowner.Sub
+}
+
+// startBoards opens the boards that there are. One that does not open stays as
+// it is, and the pages go on without it.
+func (s *Server) startBoards(ctx context.Context, root string) {
+	s.boards.root = root
+	_, err := os.Lstat(filepath.Join(root, "colab", pagestore.BoardsName))
+	if err == nil {
+		_, err = s.openBoards(ctx)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("colab: whiteboards are not available: %v", err)
+		s.boards.root = ""
+	}
+}
+
+func (s *Server) openBoards(ctx context.Context) (*boardowner.Set, error) {
+	b := &s.boards
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.set != nil || b.root == "" || b.done {
+		return b.set, nil
+	}
+	key, err := findPageKey(b.root, s.Space())
+	if err != nil {
+		return nil, err
+	}
+	store, err := pagestore.OpenBoards(ctx, b.root, s.Space(), key)
+	if err != nil {
+		return nil, err
+	}
+	b.set = boardowner.NewSet(store)
+	return b.set, nil
+}
+
+// openedBoards is nil while nobody has opened a board.
+func (s *Server) openedBoards() *boardowner.Set {
+	s.boards.mu.Lock()
+	defer s.boards.mu.Unlock()
+	return s.boards.set
+}
+
+func (s *Server) closeBoards() error {
+	b := &s.boards
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.done = true
+	if b.set == nil {
+		return nil
+	}
+	err := b.set.Close()
+	b.set = nil
+	return err
+}
+
+// tendBoards removes the boards of deleted pages and what is past its time.
+func (s *Server) tendBoards(ctx context.Context, now time.Time) {
+	set := s.openedBoards()
+	if set == nil {
+		return
+	}
+	if err := set.Tend(ctx, now, func() ([]string, error) { return s.pageIDs(ctx) }); err != nil {
+		log.Printf("colab: whiteboards: %v", err)
+	}
+}
+
+func (s *Server) pageIDs(ctx context.Context) ([]string, error) {
+	c, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, p := range c.Pages {
+		ids = append(ids, p.ID)
+	}
+	return ids, nil
+}
+
+// deletedPage removes the boards of a page that was just deleted.
+func (s *Server) deletedPage(ctx context.Context, page string) {
+	if set := s.openedBoards(); set != nil {
+		if err := set.Delete(ctx, page); err != nil {
+			log.Printf("colab: the whiteboards of page %s were not removed: %v", page, err)
+		}
+	}
+}
+
+func (p *peer) offerBoards(sc scope) error {
+	if !p.boards || p.reader != "" || p.pageMember() || p.server.boards.root == "" {
+		return nil
+	}
+	return p.send(sc, "board-ready", object{})
+}
+
+func (p *peer) leaveBoard() {
+	p.boardParts.drop()
+	if p.joinedBoard.sub != nil {
+		p.joinedBoard.board.Leave(p.joinedBoard.sub)
+		p.joinedBoard = joinedBoard{}
+	}
+}
+
+type boardAnswer struct {
+	Board string `json:"board"`
+	boardowner.Joined
+}
+
+func (p *peer) joinBoard(ctx context.Context, f frame) error {
+	from, ok := colabmodel.Decimal(f.From, true)
+	if !ok || !colabmodel.ValidGeneratedID(f.Writer) || f.Board != boardowner.Chat && !colabmodel.ValidGeneratedID(f.Board) || p.scope != f.scope {
+		return colabstore.ErrInvalid
+	}
+	if !p.boards || p.reader != "" || p.pageMember() {
+		return colabstore.ErrDenied
+	}
+	p.leaveBoard()
+	if !p.server.admit() {
+		return colabstore.ErrDenied
+	}
+	defer p.server.admitted.Done()
+	set, err := p.server.openBoards(ctx)
+	if err != nil {
+		log.Printf("colab: whiteboards: %v", err)
+	}
+	if err != nil || set == nil {
+		return p.send(f.scope, "board-refused", object{"board": f.Board, "number": "0", "code": "COLAB_UNAVAILABLE"})
+	}
+	board, sub, joined, err := set.Join(ctx, f.Page, f.Board, boardowner.Sub{Device: p.device.ID, Name: p.device.Name, Writer: f.Writer}, f.Fresh, from)
+	if errors.Is(err, boardowner.ErrDenied) {
+		return colabstore.ErrDenied
+	}
+	if err != nil {
+		return err
+	}
+	p.joinedBoard = joinedBoard{board, sub}
+	if err = p.sendWhole(f.scope, "board-joined", boardAnswer{f.Board, joined}); err != nil {
+		return err
+	}
+	// Started like the package's other workers. It ends with the connection.
+	time.AfterFunc(0, func() {
+		for e := range sub.Out {
+			if e.Live != nil {
+				err = p.send(f.scope, "board-live", object{"board": f.Board, "live": e.Live})
+			} else {
+				err = p.sendWhole(f.scope, "board-changed", boardEvent{f.Board, e.Change})
+			}
+			if err != nil {
+				break
+			}
+		}
+		// The board no longer sends to this tab, which has to come back.
+		if !p.lanes.closed.Load() && board.Ended(sub) {
+			_ = p.send(f.scope, "board-ended", object{"board": f.Board})
+		}
+	})
+	return nil
+}
+
+type boardEvent struct {
+	Board  string                          `json:"board"`
+	Change *colabschema.AppliedBoardChange `json:"change"`
+}
+
+// changeBoard makes a tab's change. Its answer is the change itself, in order
+// with everyone's, or a refusal that leaves the number free.
+func (p *peer) changeBoard(ctx context.Context, f frame) error {
+	raw, err := p.boardParts.take(f.Change, f.Index, f.Count, f.Bytes, p.end)
+	if err != nil || raw == nil {
+		return err
+	}
+	joined := p.joinedBoard
+	if joined.sub == nil || p.scope != f.scope {
+		return nil // the board went away while the change was on its way
+	}
+	var c colabschema.BoardChange
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	d.UseNumber()
+	if d.Decode(&c) != nil || c.Number == 0 {
+		return colabstore.ErrInvalid
+	}
+	if !p.server.admit() {
+		return colabstore.ErrDenied
+	}
+	defer p.server.admitted.Done()
+	err = joined.board.Change(ctx, joined.sub, c, uint64(time.Now().UnixMilli()))
+	var refused *colabschema.BlockRefused
+	refusal := object{"board": f.Board, "number": number(c.Number), "code": "COLAB_UNAVAILABLE"}
+	switch {
+	case err == nil, errors.Is(err, boardowner.ErrClosed): // that connection has heard that it ended
+		return nil
+	case errors.Is(err, boardowner.ErrDenied):
+		return colabstore.ErrDenied
+	case errors.As(err, &refused):
+		refusal["code"], refusal["message"] = refused.Code, refused.Reason
+	case errors.Is(err, boardowner.ErrInvalid), errors.Is(err, boardowner.ErrOther), errors.Is(err, boardowner.ErrUnknown):
+		refusal["code"] = "COLAB_INVALID"
+	default:
+		log.Printf("colab: whiteboards: %v", err)
+	}
+	return p.send(f.scope, "board-refused", refusal)
+}
+
+func (p *peer) showOnBoard(f frame) error {
+	if len(f.Live) > liveBytes {
+		return colabstore.ErrInvalid
+	}
+	if p.joinedBoard.sub == nil || p.scope != f.scope {
+		return nil
+	}
+	if err := p.joinedBoard.board.Show(p.joinedBoard.sub, f.Live); !errors.Is(err, boardowner.ErrClosed) {
+		return err
+	}
+	return nil
+}

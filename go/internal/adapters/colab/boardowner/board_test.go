@@ -193,7 +193,7 @@ func TestAPagesBoardsGoWithIt(t *testing.T) {
 	if bytes.Contains(raw, []byte("UNIQUEWORD")) {
 		t.Fatal("the file holds plain text")
 	}
-	must(t, set.Tend(ctx, []string{pageID}, time.UnixMilli(int64(start))))
+	must(t, set.Tend(ctx, time.UnixMilli(int64(start)), func() ([]string, error) { return []string{pageID}, nil }))
 	if items, _, _ := set.View(ctx, pageID, Chat); len(items) != 1 {
 		t.Fatal("a page that stays lost its board")
 	}

@@ -66,22 +66,13 @@ func (s *Server) tendPages(ctx context.Context, now time.Time) {
 			log.Printf("colab: %v", err)
 		}
 	}
+	s.tendBoards(ctx, now)
 	if s.owner.Pages == nil {
 		s.endPageStore(ctx, now)
 		return
 	}
 	s.noteUse(ctx, now)
-	s.owner.Pages.Tend(ctx, now, func() ([]string, error) {
-		c, err := s.owner.Store.Catalog(ctx, s.owner.Key)
-		if err != nil {
-			return nil, err
-		}
-		var ids []string
-		for _, p := range c.Pages {
-			ids = append(ids, p.ID)
-		}
-		return ids, nil
-	})
+	s.owner.Pages.Tend(ctx, now, func() ([]string, error) { return s.pageIDs(ctx) })
 }
 
 // idlePass visits the page that has waited longest, if any is due. It
