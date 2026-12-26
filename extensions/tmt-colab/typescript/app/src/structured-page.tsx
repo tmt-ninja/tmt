@@ -335,6 +335,8 @@ export interface StructuredPageProps {
   /** The page is shared with this person, who edits it as a guest (#8764): no other pages,
    * and some blocks only move (`guestMay`). */
   guest?: boolean;
+  /** These are the blocks of one topic, opened on its own (#9479). */
+  inTopic?: boolean;
   /** The insert menu open under the focused block. */
   menu?: InsertMenu;
   /** An insert entry was chosen, or the pointer is over one. */
@@ -470,6 +472,7 @@ type BlockPage = Pick<
   | 'drafts'
   | 'guest'
   | 'hasEarlier'
+  | 'inTopic'
   | 'mountMockup'
   | 'readonly'
   | 'recoveryHeld'
@@ -904,6 +907,7 @@ export function StructuredPage(props: StructuredPageProps) {
       drafts: props.drafts,
       focus,
       guest: props.guest,
+      inTopic: props.inTopic,
       hasEarlier: props.hasEarlier,
       mountMockup: props.mountMockup,
       onCommentStep,
@@ -1540,7 +1544,7 @@ const PageBlock = memo(function PageBlock({
           canCopy={!!rest.canCopyBlockLink?.(block.id)}
           hasEarlier={rest.hasEarlier}
           guest={rest.guest ? guestMay(tree, block.id) : undefined}
-          canTopic={mayBeTopic(tree, block.id)}
+          canTopic={mayBeTopic(tree, block.id, rest.inTopic)}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}

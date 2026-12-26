@@ -1238,6 +1238,8 @@ export const text = {
     archived: (at: number) =>
       `Archived ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
     menu: 'Topic actions',
+    /** Before the name of the page that a topic opened on its own is in. */
+    placeIn: 'Topic in',
     copyLink: (code: string) => `Copy link to ${code}`,
     copyReference: (code: string) => `Copy reference for ${code}`,
     referenceCopied: 'Topic reference copied',

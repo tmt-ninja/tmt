@@ -1,5 +1,6 @@
 import { type BlockOp, PAGE_PARENT } from './block-model.js';
 import type { BlockEntry } from './blocks.js';
+import { topicCodes } from './topics.js';
 import type { PageBinding, PageSnapshot, PageView } from './transport.js';
 
 /** What topic `id` holds, deleted blocks too, as a page of its own (#9479): the topic is the page
@@ -45,6 +46,16 @@ export function pageOps(ops: readonly BlockOp[], id: string): BlockOp[] {
   );
 }
 
+const codeOf = (blocks: Readonly<Record<string, BlockEntry>>, id: string) =>
+  topicCodes(
+    Object.entries(blocks).map(([at, { type, props, deleted }]) => ({
+      id: at,
+      type,
+      props,
+      deleted: deleted !== undefined,
+    })),
+  ).get(id)!;
+
 /** The page's view with only topic `id`: its title, its agent, its blocks and the comments on them. */
 export function aloneView(view: PageView, id: string): PageView | undefined {
   const blocks = view.blocks && aloneBlocks(view.blocks, id);
@@ -59,6 +70,7 @@ export function aloneView(view: PageView, id: string): PageView | undefined {
   const shown = new Set(threads?.map(({ threadId }) => threadId));
   return {
     ...view,
+    topic: { id, code: codeOf(view.blocks!, id), page: view.title },
     title: topic.text?.s ?? '',
     owner: (topic.props.owner as PageView['owner']) ?? view.owner,
     icon: undefined,
@@ -97,6 +109,7 @@ export function aloneBinding(binding: PageBinding, id: string): PageBinding {
           { op: 'text', id, set: body.title as string, base, overlap: 'both' },
         ]);
       }),
+    inTopic: true,
     // These are of the whole page.
     work: undefined,
     compact: undefined,
