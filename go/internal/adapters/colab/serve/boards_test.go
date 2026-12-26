@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -8,7 +9,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // boardTab opens a tab that knows whiteboards.
@@ -89,6 +92,7 @@ func TestTwoTabsDrawOnOneBoardAndTheServeComesBackWithIt(t *testing.T) {
 	ann.sees()
 	bob.sees()
 	// Another conversation has a board of its own.
+	f.startThread(t, otherDevice, id(77))
 	if got := bob.joinBoard(id(77), id(52), "0"); len(got.Items) != 0 {
 		t.Fatalf("%+v", got)
 	}
@@ -156,4 +160,65 @@ func TestABackupHoldsAndNamesTheBoards(t *testing.T) {
 	if exists(to) != exists(f.root) {
 		t.Fatal("the backup has another set of files than the space")
 	}
+}
+
+// startThread makes a thread of a device.
+func (f *fixture) startThread(t *testing.T, w page.Writer, thread string) {
+	t.Helper()
+	var value object
+	must(t, json.Unmarshal(wire(t, object{"version": 1, "kind": "thread", "spaceId": f.Space(), "pageId": id(1), "epoch": "1", "senderDevice": w.ID,
+		"revision": "1", "deleted": false, "deviceName": "Laptop", "at": "1", "threadId": thread, "anchor": nil, "resolved": false}), &value))
+	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
+		return f.owner.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), []page.Record{{Root: "threads", Key: thread + ":1", Value: value}})
+	})
+}
+
+func (f *fixture) resolves(t *testing.T, w page.Writer, thread, action string, resolved bool, previous any) {
+	t.Helper()
+	record := object{"version": 1, "kind": "thread-status", "spaceId": f.Space(), "pageId": id(1), "epoch": "1", "senderDevice": w.ID,
+		"revision": "1", "deleted": false, "deviceName": "Laptop", "at": "3", "actionId": action, "thread": object{"writer": w.ID, "id": thread},
+		"previous": previous, "resolved": resolved, "actor": "person", "agentName": nil, "recipients": []any{}}
+	var value object
+	must(t, json.Unmarshal(wire(t, record), &value))
+	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
+		return f.owner.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), []page.Record{{Root: "messages", Key: action + ":thread-status", Value: value}})
+	})
+}
+
+func TestABoardOfAResolvedThreadIsSeenAndNotDrawnOn(t *testing.T) {
+	f := boardFixture(t)
+	tab, thread := f.boardTab(t, 4), id(77)
+	refused := func(want string) {
+		t.Helper()
+		if got := tab.next("board-refused"); got["code"] != want {
+			t.Fatal(got)
+		}
+	}
+	tab.put("board-join", object{"board": thread, "writer": id(41), "fresh": true, "from": "0"})
+	refused("COLAB_THREAD_GONE")
+	f.comment(t, otherDevice, 60) // in Chat, which has no second name
+	tab.put("board-join", object{"board": otherDevice.ID, "writer": id(41), "fresh": true, "from": "0"})
+	refused("COLAB_THREAD_GONE")
+	f.startThread(t, otherDevice, thread)
+	tab.joinBoard(thread, id(41), "0")
+	tab.draws(thread, 1, boxNamed("a"))
+	tab.sees()
+
+	f.resolves(t, otherDevice, thread, id(61), true, nil)
+	tab.draws(thread, 2, boxNamed("b"))
+	refused("COLAB_THREAD_RESOLVED")
+	if got := tab.joinBoard(thread, id(41), "0"); len(got.Items) != 1 || got.Last != 1 {
+		t.Fatalf("a resolved thread's board is not seen: %+v", got)
+	}
+	f.resolves(t, otherDevice, thread, id(63), false, object{"writer": otherDevice.ID, "id": id(61)})
+	tab.draws(thread, 2, boxNamed("b"))
+	tab.sees()
+
+	f.manage(t, "page.archive", object{"pageId": id(1)})
+	tab = f.boardTab(t, 4)
+	if got := tab.joinBoard(thread, id(41), "0"); len(got.Items) != 2 {
+		t.Fatalf("an archived page's board is not seen: %+v", got)
+	}
+	tab.draws(thread, 3, boxNamed("c"))
+	refused("COLAB_PAGE_ARCHIVED")
 }
