@@ -274,20 +274,23 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	if got := w.member("worker"); got.Operation == nil || got.Operation.ID != waiting.Operation.ID || len(stream().Questions) != 1 {
 		t.Fatal("declining changed the waiting move")
 	}
+	interrupts := func() (count int) {
+		for _, record := range w.records() {
+			if record.Kind == "interrupt" {
+				count++
+			}
+		}
+		return count
+	}
 	starts = len(w.starts())
+	before := interrupts()
 	person.answers(move, "running step will end", "y")
 	moved := w.settled("worker", "done", "failed")
 	lastMove := w.starts()[len(w.starts())-1]
 	if moved.Operation.State != "done" || len(w.starts()) != starts+1 || !lastMove.Resumed || lastMove.Session != session || lastMove.Prompt == "headless" {
 		t.Fatalf("move now: %+v %+v", moved.Operation, w.records())
 	}
-	interrupts := 0
-	for _, record := range w.records() {
-		if record.Kind == "interrupt" {
-			interrupts++
-		}
-	}
-	if interrupts != 1 {
+	if interrupts() != before+1 {
 		t.Fatalf("want one interrupt: %+v", w.records())
 	}
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")

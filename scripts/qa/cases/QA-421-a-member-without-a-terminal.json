@@ -22,6 +22,7 @@
     "A long change can only be allowed after its last line was on the screen.",
     "A question that closes without the person says so.",
     "Each of these states has one plain line and an action, and always the way to a terminal.",
+    "A member at a usage limit counts in the row of its squad and in Blocked, also when the squad is folded.",
     "From a waiting question the member goes on in a terminal, and nothing is answered for the person.",
     "After a failed start the member is back where it was; without trust nothing moves, and the reason stands there.",
     "With the experiment off, nothing of it is on the board."

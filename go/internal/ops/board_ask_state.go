@@ -175,6 +175,25 @@ func (a *boardApp) actOnState(member, action string) {
 	}
 }
 
+// heldUp is the state in which a member without a terminal counts for its
+// squad: "blocked" or "waiting" while it goes on only when the person does
+// something, else empty.
+func (a *boardApp) heldUp(identity string) string {
+	if !a.chatOnly(identity) {
+		return ""
+	}
+	if state := a.stateOf(identity); state != nil && state.stands {
+		if state.mark(true) == "x" {
+			return "blocked"
+		}
+		return "waiting"
+	}
+	if a.asksNow(identity) {
+		return "waiting"
+	}
+	return ""
+}
+
 // asksNow: a question or an approval of the member is open.
 func (a *boardApp) asksNow(identity string) bool {
 	menu := a.menuOf(identity)

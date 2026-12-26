@@ -1,6 +1,9 @@
 package ops
 
 import (
+	"cmp"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -743,6 +746,36 @@ type agentJump struct {
 	target OpsTarget
 }
 
+// countFolded reports the members without a terminal that need the person and
+// whose squad (or the pool) is folded, at that row.
+func (a *boardApp) countFolded(rows []OpsTreeRow, count func(id string, index, group int)) {
+	roster := &a.snapshot().Roster
+	for i := range rows {
+		if i+1 < len(rows) && rows[i+1].Depth > rows[i].Depth {
+			continue
+		}
+		var ids []string
+		switch rows[i].Target.Kind {
+		case TargetSquad:
+			if at := slices.IndexFunc(roster.Squads, func(squad OpsSquad) bool { return squad.RoomID == rows[i].Target.Room }); at >= 0 {
+				ids = roster.Squads[at].Members
+			}
+		case TargetPool:
+			for _, member := range roster.pool() {
+				ids = append(ids, member.ID)
+			}
+		}
+		for _, id := range ids {
+			switch a.heldUp(id) {
+			case "blocked":
+				count(id, i, 0)
+			case "waiting":
+				count(id, i, 1)
+			}
+		}
+	}
+}
+
 func (a *boardApp) paintAgentPulse(buffer *tui.Buffer, area tui.Rect, rows []OpsTreeRow) {
 	var counts [4]int
 	var first, next [4]int
@@ -759,7 +792,7 @@ func (a *boardApp) paintAgentPulse(buffer *tui.Buffer, area tui.Rect, rows []Ops
 			continue
 		}
 		group := -1
-		explicit := agentSummary(r.State, r.Activity != nil && r.Activity.Waiting, activityLabel{}).state
+		explicit := cmp.Or(a.heldUp(r.Target.Identity), agentSummary(r.State, r.Activity != nil && r.Activity.Waiting, activityLabel{}).state)
 		switch {
 		case explicit == "blocked":
 			group = 0
@@ -777,12 +810,13 @@ func (a *boardApp) paintAgentPulse(buffer *tui.Buffer, area tui.Rect, rows []Ops
 			byID[r.Target.Identity] = statusRow{i, group}
 		}
 	}
-	for i := range rows {
-		item, ok := byID[rows[i].Target.Identity]
-		if !ok || item.index != i {
-			continue
+	a.countFolded(rows, func(id string, index, group int) {
+		if _, ok := byID[id]; !ok {
+			byID[id] = statusRow{index, group}
 		}
-		group := item.group
+	})
+	for _, item := range slices.SortedFunc(maps.Values(byID), func(x, y statusRow) int { return cmp.Compare(x.index, y.index) }) {
+		i, group := item.index, item.group
 		if counts[group] == 0 {
 			first[group] = i
 		}

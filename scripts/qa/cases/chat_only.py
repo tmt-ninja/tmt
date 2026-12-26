@@ -3,7 +3,7 @@ import json, os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, NotTested, main, until
 
-DOWN, ENTER, ESC, TAB = '\x1b[B', '\r', '\x1b', '\t'
+UP, DOWN, LEFT, RIGHT, ENTER, ESC, TAB = '\x1b[A', '\x1b[B', '\x1b[D', '\x1b[C', '\r', '\x1b', '\t'
 
 
 class Member:
@@ -259,6 +259,14 @@ def limit(w):
     m.says('please ask:limit')
     m.board.wait('USAGE LIMIT')
     w.check('✕ usage limit' in m.shown() and 'Go on in a terminal' in m.shown(), 'the row and the chat say it, with the way out', m.shown())
+    m.board.send(LEFT, .5)
+    m.board.send(UP, .5)
+    m.board.send(LEFT, .5)
+    row = next((line for line in m.board.lines() if '▸ qa' in line), '')
+    w.check('✕' in row and re.search(r'✕ Blocked +1 ', m.shown()), 'a folded squad shows it, and Blocked counts it', m.shown())
+    m.board.send(RIGHT, .5)
+    m.board.send(DOWN, .5)
+    m.board.wait('USAGE LIMIT')
     m.board.send(ENTER, 1)
     m.board.send(DOWN, .3)
     m.board.send(ENTER)

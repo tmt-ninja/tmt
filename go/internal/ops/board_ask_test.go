@@ -2,6 +2,7 @@ package ops
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -355,6 +356,54 @@ func TestTheKeysOfAChatOnlyMemberAskFirst(t *testing.T) {
 		pressKey(a, tui.KeyEnter, 0)
 		if a.confirm != nil || len(a.jobs) != 1 {
 			t.Errorf("%c: the button did nothing (%d jobs)", key, len(a.jobs))
+		}
+	}
+}
+
+// A member that goes on only when the person does something counts for its
+// squad and in the counts above, also in a folded squad. A state that passes
+// does not, and neither does any state of a member with a terminal.
+func TestAChatOnlyMemberThatNeedsThePersonCountsForItsSquad(t *testing.T) {
+	for _, each := range []struct {
+		kind, actions    string
+		terminal         bool
+		blocked, waiting string
+	}{
+		{"usageLimit", `"reply"`, false, "1", "0"},
+		{"signedOut", `"reply"`, false, "1", "0"},
+		{"failed", `"reply"`, false, "1", "0"},
+		{"input", `"reply"`, false, "0", "1"},
+		{"retrying", `"interrupt"`, false, "0", "0"},
+		{"command", `"interrupt"`, false, "0", "0"},
+		{"mcpFailed", `"reply"`, false, "0", "0"},
+		{"usageLimit", `"reply"`, true, "0", "0"},
+	} {
+		for _, folded := range []bool{false, true} {
+			a, draw := askScene(t)
+			a.workspace.Expanded[sceneRoom] = !folded
+			if folded {
+				target := squadTarget(sceneRoom)
+				a.workspace.Selected = &target
+			}
+			draw() // The squad's marks are kept from before the state came.
+			wait, err := Decode([]byte(`{"kind":"` + each.kind + `","line":"A line.","sinceMs":1,"actions":[` + each.actions + `]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			parameters := a.references.agents[sceneMember].parameters
+			parameters.Set("wait", wait)
+			parameters.Set("headless", !each.terminal)
+			screen := draw()
+			show(t, screen)
+			name := each.kind + " folded " + map[bool]string{true: "yes", false: "no"}[folded]
+			if got := regexp.MustCompile(`✕ Blocked +(\d+) ◆ Waiting +(\d+)`).FindStringSubmatch(screen); got == nil || got[1] != each.blocked || got[2] != each.waiting {
+				t.Errorf("%s: counts %q, want %s and %s:\n%s", name, got, each.blocked, each.waiting, screen)
+			}
+			mark := map[string]string{"10": "✕", "01": "◆"}[each.blocked+each.waiting]
+			row := regexp.MustCompile(`[▸▾] product[^│\n]*`).FindString(screen)
+			if row == "" || mark != "" && !strings.Contains(row, mark) || mark == "" && strings.ContainsAny(row, "✕◆") {
+				t.Errorf("%s: the squad's row is %q, want %q", name, row, mark)
+			}
 		}
 	}
 }
