@@ -275,6 +275,7 @@ import {
   TeamWorkDialog,
   TemplateDialogs,
   loadDialogs,
+  TopicArchiving,
   useIdleDialogs,
 } from './late-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
@@ -1199,9 +1200,6 @@ const LazyDesign = lazyRouteComponent(() => import('./design-route.js'), 'Design
 // In the same file as the blocks it lies on (still-blocks.tsx).
 const LazyBlockLocks = lazy(() =>
   loadBlocks().then(({ BlockLockLayer }) => ({ default: BlockLockLayer })),
-);
-const LazyTopicArchiving = lazy(() =>
-  loadBlocks().then(({ TopicArchiving }) => ({ default: TopicArchiving })),
 );
 function Design() {
   return (
@@ -4266,17 +4264,15 @@ function OpenPage({
       />
       <Toast message={templateToast} />
       {archivingTopic?.page === snapshot.id && transport.management?.topicArchive && (
-        <Suspense fallback={null}>
-          <LazyTopicArchiving
-            key={archivingTopic.id}
-            pageId={snapshot.id}
-            topicId={archivingTopic.id}
-            title={archivingTopic.title}
-            archive={transport.management.topicArchive}
-            settle={async () => settleBlocks.current?.()}
-            onClose={() => setArchivingTopic(undefined)}
-          />
-        </Suspense>
+        <TopicArchiving
+          key={archivingTopic.id}
+          pageId={snapshot.id}
+          topicId={archivingTopic.id}
+          title={archivingTopic.title}
+          archive={transport.management.topicArchive}
+          settle={async () => settleBlocks.current?.()}
+          onClose={() => setArchivingTopic(undefined)}
+        />
       )}
       {taskCheckbox.dialog}
       {questionsDialog && (

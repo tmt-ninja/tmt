@@ -136,14 +136,18 @@ vi.mock('../src/management.js', () => ({
     prepare = setup.managementPrepare;
     send = setup.managementSend;
     verify = setup.managementVerify;
-    archivedTopics = async () => ({ topics: [], unread: 0 });
-    topicArchive = { check: setup.topicCheck };
     async snapshot(signal?: AbortSignal) {
       setup.snapshotSignals.push(signal);
       await setup.snapshotGate;
       return { boot: { pages: setup.snapshotPages }, log: [] };
     }
   },
+}));
+vi.mock('../src/late-dialogs.js', () => ({
+  loadDialogs: async () => ({
+    readArchivedTopics: async () => ({ topics: [], unread: 0 }),
+    topicArchive: () => ({ check: setup.topicCheck }),
+  }),
 }));
 vi.mock('../src/live.js', () => ({
   Live: class {
@@ -1029,14 +1033,9 @@ it('the mounted port asks for archived topics, and says so when an answer cannot
   await expect(port.topicArchive!.check('page', 'topic')).resolves.toEqual({
     refused: 'COLAB_SHARED',
   });
-  expect(setup.topicCheck).toHaveBeenCalledWith('page', 'topic', undefined);
-  // The request may have been done before the connection was replaced: nobody knows.
-  let answer!: (value: unknown) => void;
-  setup.topicCheck.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-  const asked = port.topicArchive!.check('page', 'topic');
-  await vi.waitFor(() => expect(answer).toBeDefined());
-  await setup.owner!.reconnect(setup.first as never);
-  answer({ refused: 'COLAB_SHARED' });
-  await expect(asked).resolves.toEqual({ refused: '' });
+  expect(setup.topicCheck).toHaveBeenCalledWith('page', 'topic');
+  // Its code did not come, or it failed on the way: nobody knows whether it was done.
+  setup.topicCheck.mockRejectedValueOnce(new Error('gone'));
+  await expect(port.topicArchive!.check('page', 'topic')).resolves.toEqual({ refused: '' });
   mounted.close();
 });

@@ -31,7 +31,6 @@ import type { MentionPages } from './mention-pages.js';
 import type { attachment } from '@tmt/colab-client';
 
 export { BlockLockLayer } from './block-lock-layer.js';
-export { TopicArchiving } from './topic-archive-dialog.js';
 
 /** The live page's block write (`PageBinding.blocks`). */
 type BlockWrite = NonNullable<PageBinding['blocks']>;

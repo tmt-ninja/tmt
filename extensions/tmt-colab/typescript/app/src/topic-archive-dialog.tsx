@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserAction, BrowserDialog } from '@tmt/browser-ui/react';
 import { BlockToast } from '@tmt/browser-ui/blocks';
-import { bringBackFailure } from './strings.js';
+import { bringBackFailure } from './archived-topics-strings.js';
 import type { TopicAnswer, TopicArchive, TopicMoved } from './topic-archive.js';
 import { archiveRefusals, mayPass, topicArchiveText as t } from './topic-archive-strings.js';
 
