@@ -1,0 +1,33 @@
+# A measurement on this branch only, never to merge.
+name: zz-share-memory
+on:
+  push:
+    branches: [share-core-1/zz-share-memory]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        rounds: [180, 480]
+    env:
+      CGO_ENABLED: '0'
+      SHARE_MEMORY_OUT: ${{ github.workspace }}/out
+      SHARE_MEMORY_ROUNDS: ${{ matrix.rounds }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - run: mkdir -p "$SHARE_MEMORY_OUT" && cd go && go test -c -tags colabshare -o ../out/t ./internal/adapters/colab/serve
+      - run: cd go/internal/adapters/colab/serve && ../../../../../out/t -test.run '^TestMeasureMemoryOfALongEditedPage$' -test.v -test.timeout 85m
+      - if: always()
+        run: |
+          cd out
+          for f in first last rest; do echo "== $f"; go tool pprof -top -nodecount=25 t $f || true; done
+          echo "== growth"; go tool pprof -top -cum -nodecount=45 -diff_base first t last || true
