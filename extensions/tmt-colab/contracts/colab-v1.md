@@ -789,8 +789,8 @@ local device. Every other owner device rule, such as `Key()` and the management 
 
 A remote owner reads, edits and comments on every page. Both lists are closed, and everything else answers 403:
 
-- **Requests:** `sync`, `api/session`, `api/pages` with its wait and summary details, `api/devices/register`,
-  `api/work-numbers` and `api/serve-release`.
+- **Requests:** `sync`, `api/session`, `api/pages` with its wait, its names and summary details, `api/topics/named`,
+  `api/devices/register`, `api/work-numbers` and `api/serve-release`.
 - **Frames:** opening, awareness, `object`, `append`, `save`, `savestatus`, `blocks`, the page store's `page-*` frames, the
   metadata actions `page.title`, `page.icon`, `page.state`, `page.resource`, `html.checkbox`, `question.handle` and
   `question.reopen`, and the work actions `summary.set` and `summary.clear`.
@@ -7448,6 +7448,14 @@ that is neither, or that names no page, gets an empty `pages`. The
 browser opens a listed page by itself only when the selector is at least as long as that page's
 `shortLength` (else 8), or is its work number, and asks here otherwise. The CLI resolves every page
 operand the same way. `tmt colab ls --deleted` lists the deleted pages in parts.
+
+`GET /api/topics/named/<code>`, owner-only in the same way, answers which topics of the space a code names (#9479): `T-` and 4
+to 32 hexadecimal digits, in any letter case. The answer is exactly `{topics, more}`: at most 20 entries
+`{pageId, topicId, code, title, archived}` in the order of their IDs, and whether there are more. They are the topics with that
+code; when none has it, those whose ID starts with its digits. `pageId` is the page that holds an open topic. An archived one is
+a page of its own, so there both IDs are the same, and the line that it left is not listed. A heading that is only marked as a
+topic is not one here. Anything else gets an empty `topics`. When a page cannot be read the request fails, since "no such topic"
+would not be known. The serve reads the topics from the pages and stores them nowhere.
 
 A space that an earlier version let past 1,000 pages still lists, opens, archives, deletes, exports
 and backs up its pages. It takes new pages once it is under the limit.
