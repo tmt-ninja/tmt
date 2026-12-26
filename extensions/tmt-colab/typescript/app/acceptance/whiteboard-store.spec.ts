@@ -140,6 +140,12 @@ test('a lost connection takes nothing off the board, and an Undo without it hold
       await door.remote.kill();
       await draws(ann, '2', 400, 160);
       const all = await items(ann);
+      // It is only in this tab, so the browser asks. The person stays.
+      const asked = ann.waitForEvent('dialog');
+      await ann.close({ runBeforeUnload: true });
+      const question = await asked;
+      expect(question.type()).toBe('beforeunload');
+      await question.dismiss();
       await ann.keyboard.press('Delete');
       await expect.poll(async () => (await items(ann)).length).toBe(all.length - 1);
       await ann.keyboard.press('ControlOrMeta+z');
@@ -183,5 +189,66 @@ test('an archived page keeps its board, takes no stroke and says why', async () 
       ann.getByText('This page is archived, so its boards can only be seen.'),
     ).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => items(ann)).toEqual(before);
+  });
+});
+
+/** How much of the board shows this red, which nothing else on it has. */
+const red = (page: Page) =>
+  page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.board-surface canvas.static')!;
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+    let count = 0;
+    for (let at = 0; at < data.length; at += 4)
+      if (data[at]! > 200 && data[at + 1]! < 40 && data[at + 2]! < 40) count++;
+    return count;
+  });
+
+test('a picture on the board is there for the other person, and after the serve was killed', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const link = trialPage(world, door.address);
+    const ann = await person(world, 'ann', link);
+    const bob = await person(world, 'bob', link);
+    await ann.bringToFront();
+    await ann.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [400, 300];
+      const pen = canvas.getContext('2d')!;
+      pen.fillStyle = '#ff0000';
+      pen.fillRect(0, 0, 400, 300);
+      const blob = await new Promise<Blob>((done) =>
+        canvas.toBlob((made) => done(made!), 'image/png'),
+      );
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([blob], 'red.png', { type: 'image/png' }));
+      const at = document.querySelector('.board-surface')!.getBoundingClientRect();
+      const [clientX, clientY] = [at.left + 300, at.top + 300];
+      document
+        .elementFromPoint(clientX, clientY)!
+        .dispatchEvent(
+          new DragEvent('drop', {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+            clientX,
+            clientY,
+          }),
+        );
+    });
+    await expect.poll(() => red(ann)).toBeGreaterThan(5_000);
+    await bob.bringToFront();
+    await expect.poll(() => kinds(bob)).toEqual(['picture']);
+    await expect.poll(() => red(bob)).toBeGreaterThan(5_000);
+    await expect(waits(ann)).toBeHidden();
+
+    await door.colab.kill();
+    await restartColab(world, door);
+    const late = await bob.context().newPage();
+    await late.setViewportSize({ width: 1440, height: 900 });
+    await late.goto(link);
+    await openBoard(late);
+    expect(await kinds(late)).toEqual(['picture']);
+    await expect.poll(() => red(late)).toBeGreaterThan(5_000);
   });
 });

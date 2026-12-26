@@ -11,6 +11,13 @@ export class BoardFileRefused extends Error {
   }
 }
 
+/** The browser asks before it leaves the page, until the returned function is called. */
+export function askBeforeLeaving(): () => void {
+  const ask = (event: Event) => event.preventDefault();
+  globalThis.addEventListener('beforeunload', ask);
+  return () => globalThis.removeEventListener('beforeunload', ask);
+}
+
 const PART_BYTES = 32 * 1024;
 /** So many parts are on their way at once. What a person draws goes out between them. */
 const AHEAD = 4;
@@ -113,7 +120,8 @@ export class BoardFiles {
     for (let at = 0; at < bytes.length; at += PART_BYTES)
       parts.push(bytes.subarray(at, at + PART_BYTES));
     if (!parts.length) throw new BoardFileRefused('COLAB_INVALID');
-    await this.#start(this.#adds, { id, parts, kind, count: parts.length });
+    const stay = askBeforeLeaving();
+    await this.#start(this.#adds, { id, parts, kind, count: parts.length }).finally(stay);
   }
   #start(jobs: Job[], job: Pick<Job, 'id' | 'parts' | 'kind' | 'count'>) {
     return new Promise<Blob>((finish, fail) => {
