@@ -47,6 +47,11 @@ type AppliedBoardChange struct {
 	Writer   string    `json:"writer"`
 	Number   uint64    `json:"number"`
 	Ops      []BoardOp `json:"ops"`
+	// Agent names the agent that made it, and Undo is what takes it back. Others are
+	// the things in it that a person had drawn.
+	Agent  string    `json:"agent,omitempty"`
+	Undo   []BoardOp `json:"undo,omitempty"`
+	Others []string  `json:"others,omitempty"`
 }
 
 // BoardAuthor is who makes a change. The name is only to show.

@@ -233,6 +233,10 @@ let rekeyed = false;
 let releaseDraftRead: (() => void) | undefined;
 let releaseDraftWrites: (() => void) | undefined;
 /** Unmount the current React root and let its draft-session close flush settle before clearing storage. */
+let drawAsAgent: ReturnType<typeof serveBoards>;
+export function agentDraws(drawing: { by: string; items: Parameters<typeof drawAsAgent>[2] }) {
+  drawAsAgent('chat', drawing.by, drawing.items);
+}
 export async function unmount() {
   finishDraftRead();
   releaseDraftWrite();
@@ -443,7 +447,7 @@ export async function mount(
   resumeAttachmentUploads();
   finishStatusNotice();
   finishQuestionDirectory();
-  serveBoards(id(1));
+  drawAsAgent = serveBoards(id(1));
   root?.unmount();
   document.getElementById('ask-page-fixture')?.remove();
   document.getElementById('root')?.setAttribute('hidden', '');

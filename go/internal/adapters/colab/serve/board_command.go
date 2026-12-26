@@ -1,0 +1,187 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+// A command reads a conversation's whiteboard, and an agent draws on it. The
+// running serve does both, as it alone changes boards.
+
+const boardCommandPath = local + "board"
+
+// BoardCommand reads a board, or draws on it when it has operations.
+type BoardCommand struct {
+	Version int    `json:"version"`
+	Page    string `json:"pageId"`
+	Board   string `json:"board"` // "chat", or the thread's ID
+	// Agent is the caller's TMT identity, and Name the name to show. Without them a
+	// person runs the command.
+	Agent string              `json:"agent,omitempty"`
+	Name  string              `json:"name,omitempty"`
+	Draw  []boardowner.DrawOp `json:"draw,omitempty"`
+}
+
+// BoardShown is a board in words.
+type BoardShown struct {
+	Revision uint64           `json:"revision"`
+	Items    []map[string]any `json:"items"`
+	// VisitorItems are those that a visitor drew or changed.
+	VisitorItems []map[string]any `json:"visitorItems,omitempty"`
+	Removed      []string         `json:"removed,omitempty"`
+}
+
+var errNotAsked = &colabschema.BlockRefused{Code: "COLAB_NOT_ASKED", Reason: "no message of this conversation went to you, so its board is not yours to use; a person asks you there first"}
+
+type boardAnswered struct {
+	BoardShown
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// AskBoard has the running serve do a board command.
+func AskBoard(ctx context.Context, root string, command BoardCommand) (*BoardShown, error) {
+	command.Version = 1
+	raw, err := json.Marshal(command)
+	if err != nil {
+		return nil, err
+	}
+	code, reply, err := Post(ctx, root, boardCommandPath, raw)
+	switch {
+	case errors.Is(err, ErrNotServing), errors.Is(err, ErrBusy):
+		return nil, err
+	case err != nil && len(command.Draw) > 0:
+		return nil, errors.New("COLAB_OUTCOME_UNKNOWN: Colab stopped before it answered, so the drawing may be on the board. Read the board before you draw again.")
+	case err != nil:
+		return nil, err
+	case code == http.StatusNotFound:
+		return nil, errors.New("the running Colab has no whiteboards; restart it with tmt colab stop and tmt colab serve")
+	case code != http.StatusOK:
+		return nil, colabstore.ErrInvalid
+	}
+	var out boardAnswered
+	d := json.NewDecoder(bytes.NewReader(reply))
+	d.UseNumber()
+	if err = d.Decode(&out); err != nil {
+		return nil, err
+	}
+	if out.Code != "" {
+		return nil, &colabschema.BlockRefused{Code: out.Code, Reason: out.Message}
+	}
+	return &out.BoardShown, nil
+}
+
+func (s *Server) boardCommand(ctx context.Context, raw []byte) (any, error) {
+	var c BoardCommand
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	d.UseNumber()
+	if d.Decode(&c) != nil || c.Version != 1 || !colabmodel.ValidGeneratedID(c.Page) || c.Board != boardowner.Chat && !colabmodel.ValidGeneratedID(c.Board) || c.Name != "" && !colabschema.ValidMetaValue("publisherAgent", c.Name) || (c.Agent == "") != (c.Name == "") {
+		return nil, colabstore.ErrInvalid
+	}
+	shown, err := s.useBoard(ctx, c)
+	var refused *colabschema.BlockRefused
+	switch {
+	case errors.As(err, &refused):
+		return boardAnswered{Code: refused.Code, Message: refused.Reason}, nil
+	case errors.Is(err, boardowner.ErrInvalid):
+		return boardAnswered{Code: "COLAB_INVALID", Message: "a field of the drawing has a value that the board does not take"}, nil
+	case err != nil:
+		return nil, err
+	}
+	return boardAnswered{BoardShown: *shown}, nil
+}
+
+func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, error) {
+	rules, err := s.rulesOf(ctx, c.Page)
+	if err != nil {
+		return nil, err
+	}
+	if rules.chats[c.Board] { // tmt colab threads lists Chat with an ID as well
+		c.Board = boardowner.Chat
+	}
+	if _, there := rules.threads[c.Board]; c.Board != boardowner.Chat && !there {
+		return nil, errNoThread
+	}
+	if c.Agent != "" && !rules.asked[[2]string{c.Board, c.Agent}] {
+		return nil, errNotAsked
+	}
+	set, err := s.openBoards(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if set == nil {
+		return nil, &colabschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: "this Colab's whiteboards are not available"}
+	}
+	if len(c.Draw) == 0 {
+		board, revision, err := set.View(ctx, c.Page, c.Board)
+		if err != nil {
+			return nil, err
+		}
+		out := inWords(boardowner.Words(board))
+		out.Revision = revision
+		return out, nil
+	}
+	if err = s.mayDraw(ctx, c.Page, c.Board); err != nil {
+		return nil, err
+	}
+	name := c.Name
+	if name == "" {
+		name = "Local CLI" // as for a thread that a command resolves
+	}
+	// One writer for each agent on each board. It joins for this change alone.
+	sub := boardowner.Sub{Device: s.local.ID, Name: name, Writer: signerOf(s.local.ID, "board:"+c.Agent), Agent: c.Agent != ""}
+	board, joined, _, err := set.Join(ctx, c.Page, c.Board, sub, true, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer board.Leave(joined)
+	drawn, err := board.Draw(ctx, joined, c.Draw, uint64(time.Now().UnixMilli()))
+	if errors.Is(err, boardowner.ErrClosed) {
+		return nil, fmt.Errorf("%w: another command of the same agent drew on this board just now", colabstore.ErrConflict)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := inWords(drawn.Items)
+	out.Revision, out.Removed = drawn.Revision, drawn.Removed
+	if c.Agent != "" {
+		s.tellDrawn(c.Page, c.Board, name)
+	}
+	return out, nil
+}
+
+// inWords keeps what visitors drew apart.
+func inWords(items []map[string]any) *BoardShown {
+	out := &BoardShown{Items: []map[string]any{}}
+	for _, item := range items {
+		if item["guest"] == true {
+			out.VisitorItems = append(out.VisitorItems, item)
+		} else {
+			out.Items = append(out.Items, item)
+		}
+	}
+	return out
+}
+
+// tellDrawn tells the tabs on a page that an agent drew, also those that have
+// the board closed.
+func (s *Server) tellDrawn(page, board, agent string) {
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	for p := range s.peers {
+		if p.boards && p.reader == "" && !p.pageMember() && p.scope.Page == page {
+			_ = p.send(p.scope, "board-drawn", object{"board": board, "agent": agent})
+		}
+	}
+}
