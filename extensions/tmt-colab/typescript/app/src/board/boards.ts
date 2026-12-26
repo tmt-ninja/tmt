@@ -22,6 +22,8 @@ interface Open {
   readonly aside: boolean;
 }
 
+export const chatOf = (page: string): Conversation => ({ key: `chat:${page}`, label: 'Chat' });
+
 const DB = 'tmt-colab-board-trial';
 let database: Promise<IDBDatabase> | undefined;
 const store = () =>
@@ -103,12 +105,21 @@ export function openBoard(
   set({ conversation, aside: false });
 }
 export const closeBoard = () => set(undefined);
-export const putAside = (aside: boolean) => open && set({ ...open, aside });
+export function putAside(aside: boolean) {
+  if (!open) return;
+  // The board may have come without its Chat.
+  if (aside && open.conversation.key === pageChat?.key && !boxes.has(pageChat.key)) showChat?.();
+  set({ ...open, aside });
+}
+/** Here the board and its conversation take turns on the screen. */
+export const phone = () => matchMedia('(max-width: 760px)').matches;
 
 /** Opens the page's Chat, whose message box then says which conversation it is. */
 let showChat: (() => void) | undefined;
-export function onPage(chat: () => void) {
+let pageChat: Conversation | undefined;
+export function onPage(page: string, chat: () => void) {
   showChat = chat;
+  pageChat = chatOf(page);
   // The trial's way in for an agent's drawing, as `tmt-board-given` is the way out. The record of
   // step 2 replaces both.
   const drawn = (event: Event) => {
@@ -121,6 +132,7 @@ export function onPage(chat: () => void) {
     removeEventListener('pagehide', flush);
     removeEventListener('tmt-board-drawn', drawn);
     showChat = undefined;
+    pageChat = undefined;
     arriving = undefined;
     closeBoard();
   };
@@ -129,7 +141,8 @@ export function onPage(chat: () => void) {
 let atHand: Conversation | undefined;
 let arriving: Drawing | undefined;
 export const drawOn = (drawing: Drawing) => {
-  const conversation = open?.conversation ?? atHand;
+  // On a phone the board covers Chat, so it does not wait until Chat has opened.
+  const conversation = open?.conversation ?? atHand ?? (phone() ? pageChat : undefined);
   if (conversation) openBoard(conversation, { drawing });
   else arriving = drawing;
   if (!conversation) showChat?.();

@@ -10,6 +10,7 @@ import {
   keepBoard,
   loadBoard,
   PASSAGE,
+  phone,
   putAside,
   takeFromAgent,
   takeWaiting,
@@ -18,8 +19,6 @@ import {
 } from './boards.js';
 import { BoardCanvas, type BoardHandle, type KeptBoard } from './canvas.js';
 import type { Area, BoardItem } from './structure.js';
-
-const phone = () => matchMedia('(max-width: 760px)').matches;
 
 /** What an agent adds is blue unless it says otherwise, so that a person sees whose it is. */
 const inBlue = (item: BoardItem): BoardItem =>

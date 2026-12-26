@@ -23,8 +23,37 @@ export const lineStyle = (hand: boolean) => ({
   fontFamily: hand ? FONT_FAMILY.Excalifont : FONT_FAMILY.Nunito,
 });
 
-/** A note's paper. The component turns it over in the dark with the rest. */
+/** A note is yellow paper with dark words in both themes. In the dark the component turns every color
+ * over (`invert(93%) hue-rotate(180deg)`), so these are what comes out as #c0a863 and #1f1e1b. */
 const NOTE = '#f6e7a8';
+const NOTE_IN_THE_DARK = { paper: '#6c5000', words: '#f2f1ed' };
+
+/** The notes for this theme, or nothing when they have its colors already. What is kept has no
+ * color for a note, so the theme of one reader never reaches another. */
+export function toneNotes(
+  elements: readonly ExcalidrawElement[],
+  dark: boolean,
+): ExcalidrawElement[] | undefined {
+  const { paper, words } = dark ? NOTE_IN_THE_DARK : { paper: NOTE, words: COLORS.ink };
+  const notes = new Set(elements.flatMap((one) => (one.customData?.note ? [one.id] : [])));
+  let changed = false;
+  const toned = elements.map((one) => {
+    const letters = one.type === 'text' && notes.has(one.containerId ?? '');
+    if (!letters && !notes.has(one.id)) return one;
+    const strokeColor = letters ? words : paper;
+    const backgroundColor = letters ? one.backgroundColor : paper;
+    if (one.strokeColor === strokeColor && one.backgroundColor === backgroundColor) return one;
+    changed = true;
+    return {
+      ...one,
+      strokeColor,
+      backgroundColor,
+      version: one.version + 1,
+      versionNonce: one.versionNonce + 1,
+    };
+  });
+  return changed ? toned : undefined;
+}
 
 type Skeletons = NonNullable<Parameters<typeof convertToExcalidrawElements>[0]>;
 const make = (skeletons: unknown[]) =>

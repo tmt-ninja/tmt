@@ -18,7 +18,7 @@ export function Boards({ page, chat }: { page: string; chat(): void }) {
   const show = useRef(chat);
   show.current = chat;
   // Another page has other conversations, so its board does not stay open over this one.
-  useEffect(() => onPage(() => show.current()), [page]);
+  useEffect(() => onPage(page, () => show.current()), [page]);
   return (
     <>
       <DrawOn />

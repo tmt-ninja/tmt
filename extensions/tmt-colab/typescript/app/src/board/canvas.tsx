@@ -22,7 +22,7 @@ import {
 } from './bars.js';
 import { drawable, takeDrawing } from './draw-on.js';
 import { closedKey, isWriting, physicalKey } from './keys.js';
-import { drawBoard, editScene, lineStyle } from './scene.js';
+import { drawBoard, editScene, lineStyle, toneNotes } from './scene.js';
 import {
   boardAreas,
   keepBoard,
@@ -146,7 +146,7 @@ export function BoardCanvas({
   darkRef.current = dark;
   const initial = useMemo(
     () => ({
-      elements: kept?.elements ?? [],
+      elements: toneNotes(kept?.elements ?? [], dark) ?? kept?.elements ?? [],
       files: kept?.files ?? {},
       appState: {
         viewBackgroundColor: 'transparent',
@@ -193,6 +193,11 @@ export function BoardCanvas({
   }, [api, filled, hand]);
 
   useEffect(() => {
+    const elements = api && toneNotes(api.getSceneElements(), dark);
+    if (elements) api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
+  }, [api, dark]);
+
+  useEffect(() => {
     if (!api || !filled) return;
     if (!readonly && !kept?.elements.length) api.setActiveTool({ type: 'freedraw' });
     const view = (): BoardView => {
@@ -201,7 +206,10 @@ export function BoardCanvas({
     };
     const change = (elements: readonly ExcalidrawElement[]) =>
       // One entry in the component's own undo, so one press takes an agent's drawing back.
-      api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+      api.updateScene({
+        elements: toneNotes(elements, darkRef.current) ?? elements,
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
     const reversible = (run: () => void) => {
       const all = () => new Map(api.getSceneElements().map((one) => [one.id, { ...one }] as const));
       const before = all();
@@ -488,8 +496,9 @@ export function BoardCanvas({
       across,
       down,
     ];
+    const elements = editScene(api.getSceneElements(), { put: [{ id, kind: 'note', at }] }, hand);
     api.updateScene({
-      elements: editScene(api.getSceneElements(), { put: [{ id, kind: 'note', at }] }, hand),
+      elements: toneNotes(elements, dark) ?? elements,
       appState: { selectedElementIds: { [id]: true } } as never,
       captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     });
@@ -611,6 +620,10 @@ export function BoardCanvas({
               api?.updateScene({
                 appState: { croppingElementId: null, currentItemArrowType: 'round' } as never,
               });
+            // The words that a person types into a note, and a note that Undo brings back.
+            const toned = toneNotes(elements, darkRef.current);
+            if (toned)
+              api?.updateScene({ elements: toned, captureUpdate: CaptureUpdateAction.NEVER });
             setFilled(true);
             setTool(state.activeTool.type);
             onAreas(boardAreas(readBoard(elements as never).items).length);
