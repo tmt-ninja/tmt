@@ -211,6 +211,8 @@ type PreparedLayout struct {
 	Progress func(name, message string)
 	// Held are members that do not start before a person agreed to it.
 	Held map[core.IdentityID]bool
+	// Refuse decides about the commands that panes were saved with.
+	Refuse RefuseCommand
 }
 
 // PrepareLayout validates all geometry before any host observation or effect.

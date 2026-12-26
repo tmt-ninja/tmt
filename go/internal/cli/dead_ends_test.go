@@ -106,12 +106,11 @@ func TestRestartRefusalsNameTheNextStep(t *testing.T) {
 	pi := core.DriverName("pi")
 	view := restartView{identity: core.Identity{Name: "Worker"}, binding: &core.Binding{Server: core.ServerEvidence{Host: "pty"}}}
 	view.resume.PreferredDriver = &pi
-	_, failure := application{}.prepareRestart(t.Context(), root, view, invocation{})
-	if failure == nil || failure.Message != "The built-in terminal can start only Claude and Codex. Nothing was stopped. For pi, use a tmux, Herdr or Rex pane." {
-		t.Fatalf("%+v", failure)
+	if _, failure := (application{}).prepareRestart(t.Context(), root, view, invocation{}); failure != nil {
+		t.Fatalf("pi in the built-in terminal = %+v", failure)
 	}
 	view.operation = &core.MemberOperation{Kind: core.MemberRestart, State: core.OperationStarting, Worker: self}
-	_, failure = application{}.prepareRestart(t.Context(), root, view, invocation{})
+	_, failure := application{}.prepareRestart(t.Context(), root, view, invocation{})
 	if failure == nil || failure.Suggestion != "Follow it with: "+flavor.Binary+" ls -- Worker" {
 		t.Fatalf("%+v", failure)
 	}
