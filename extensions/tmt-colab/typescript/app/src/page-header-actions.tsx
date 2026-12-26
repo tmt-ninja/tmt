@@ -2,7 +2,14 @@ import { RemoteMoreMenu, useRemoteHeaderSource } from './remote-header.js';
 import { Ellipsis, MessagesSquare, Library, ListChecks, MousePointer2 } from 'lucide-react';
 import { useDocumentStrip } from './document-tabs.js';
 import { createPortal } from 'react-dom';
-import { type Ref, useContext, useState, useSyncExternalStore } from 'react';
+import {
+  type Ref,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { PageMenu as BrowserMenu } from './page-menu.js';
 import { BrowserIconAction, type BrowserMenuItem } from '@tmt/browser-ui/react';
 import {
@@ -219,6 +226,13 @@ export function PageHeaderActions({
   const sharedBar = useContext(SharedTopBar);
   const remoteAvailable = useRemoteHeaderSource() && !sharedBar;
   const [attentionOpen, setAttentionOpen] = useState(false);
+  // The trigger remounts when it crosses between the title and the sticky bar.
+  // Focus events from the portal still pass through the same navigation owner.
+  const focusedMore = useRef(false);
+  useLayoutEffect(() => {
+    if (focusedMore.current && document.activeElement === document.body)
+      moreButton()?.focus({ preventScroll: true });
+  }, [menuSlot]);
   const count = attention ? pendingNeedsYouCount(attention.ready, attention.items) : 0;
   const waiting = count
     ? [{ key: 'needs-you', label: text.needsYouLabel(count), leadingIcon: <CircleHelp /> }]
@@ -538,7 +552,16 @@ export function PageHeaderActions({
     </>
   );
   return (
-    <nav className="page-header-actions" aria-label={text.pageHeaderActions}>
+    <nav
+      className="page-header-actions"
+      aria-label={text.pageHeaderActions}
+      onFocusCapture={(event) => {
+        focusedMore.current = event.target.matches('button[aria-haspopup="menu"]');
+      }}
+      onBlurCapture={() => {
+        focusedMore.current = false;
+      }}
+    >
       {tools && <TabPin />}
       {tools && !elsewhere && canManage && (
         <button
@@ -548,6 +571,8 @@ export function PageHeaderActions({
             if (event.isTrusted) onSelect('manage');
           }}
           aria-label="Share"
+          aria-description={access}
+          title={access}
         >
           <Share2 aria-hidden="true" />
           <span>Share</span>

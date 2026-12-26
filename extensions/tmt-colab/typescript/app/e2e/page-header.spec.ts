@@ -4,8 +4,8 @@ import { moreAction, pendingDot } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
 
 /**
- * The lean page actions in the shared top bar: Search (the bar's own) stays, the side rail holds Chat and Comments; a
- * page attention mark remains in the bar and pending targets are under More.
+ * The shell keeps Search and page attention. The rail opens Chat. More beside the title
+ * opens Comments, Resources and pending targets.
  */
 const fixture = '/test/ask-page-browser.tsx';
 for (const width of [390, 1440])
@@ -82,9 +82,12 @@ test('More groups the admitted page actions with the proposal labels', async ({ 
   await page.getByRole('button', { name: 'More', exact: true }).click();
   const menu = page.locator('.tmt-ui-menu-surface[open]');
   await expect(menu).toBeVisible();
-  for (const label of ['Share', 'Organize', 'Content', 'Page']) {
+  for (const label of ['Organize', 'Content', 'Page']) {
     await expect(menu.getByText(label, { exact: true })).toBeVisible();
   }
+  await expect(menu.getByRole('menuitem', { name: /^Comments/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /^Resources/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /^Share…/ })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: /creator/i })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: /^Theme/ })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: /^Remote/ })).toHaveCount(0);
@@ -150,8 +153,7 @@ for (const width of [1440, 390])
       // Nothing waits and nothing shows; no Remote chip and no access chip.
       await expect(header.getByText('Nothing waits')).toBeHidden();
       await expect(header.locator('.remote-header-chip')).toHaveCount(0);
-      // Search is in the pill's menu (#7026), and More is the side rail's last control (Ben, 12-02):
-      // an idle bar has the pill alone.
+      // Search is in the pill's menu. More stays beside the visible page title.
       expect(await names(page)).toEqual([]);
       await expect(moreAction(page)).toBeVisible();
       await expect(header.getByRole('button', { name: /^tmt · / })).toBeVisible();
@@ -185,7 +187,7 @@ for (const width of [1440, 390])
       const order = await names(page);
       await expect(header.locator('.page-needs-dot')).toHaveCount(0);
       expect(order.join(' ')).toMatch(/^△.*◉/s);
-      // More is the side rail's, not the bar's (Ben, 12-02).
+      // More is beside the title while the title is on screen.
       expect(order).toHaveLength(2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
@@ -205,8 +207,12 @@ for (const width of [1440, 390])
         .getByRole('menuitem')
         .or(page.getByRole('menuitemradio'))
         .allInnerTexts();
+      await expect(page.locator('.tmt-ui-topbar:visible .page-connection')).toHaveText(
+        'Link · Live',
+      );
       expect(rows.map((row) => row.replace(/\s+/g, ' ').trim())).toEqual([
-        'Share… Link · Live',
+        'Comments 0',
+        'Resources 0',
         'Questions…',
         'Source',
         'Export page',
@@ -460,12 +466,15 @@ for (const width of [390, 1440])
       await expect(
         page.frameLocator('#ask-page-fixture iframe').locator('#selected'),
       ).toBeVisible();
+      const share = page.getByRole('button', { name: 'Share', exact: true });
+      await expect(share).toBeInViewport();
+      await expect(share).toHaveAccessibleDescription('Private · Live');
       await page.getByRole('button', { name: 'More', exact: true }).click();
       const menu = page.getByRole('menu', { name: 'More', exact: true });
-      for (const label of ['Share', 'Organize', 'Content', 'Page'])
+      for (const label of ['Organize', 'Content', 'Page'])
         await expect(menu.getByRole('group', { name: label, exact: true })).toBeVisible();
       await expect(menu.getByRole('menuitem', { name: 'Files 0', exact: true })).toBeVisible();
-      for (const name of ['Share…', 'Files 0']) {
+      for (const name of [/^Comments\b/, /^Resources\b/, 'Files 0']) {
         const item = menu.getByRole('menuitem', { name, exact: true });
         const icon = await item.locator('.tmt-ui-menu-leading-icon > svg').boundingBox();
         const label = await item.locator('.tmt-ui-menu-label > span').first().boundingBox();

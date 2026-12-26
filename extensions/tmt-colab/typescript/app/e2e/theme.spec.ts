@@ -56,8 +56,7 @@ async function choose(page: Page, theme: 'light' | 'dark') {
 }
 
 // The page's column is the shell's whole main area at every width: the menu floats over it, and
-// from 761px the page tools' 56px rail holds the window's end (#7026), so the 1280 px cap shows
-// from a 1364 px window up.
+// the desktop rail reserves 70 px, so with two 72 px gutters the cap starts at 1494 px.
 for (const width of [1280, 1440, 1800, 390]) {
   test(`starter container ${width}: centred cap and shared content width`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -82,7 +81,7 @@ for (const width of [1280, 1440, 1800, 390]) {
         content,
       };
     });
-    expect(column).toBe(width > 760 ? width - 56 : width);
+    expect(column).toBe(width > 900 ? width - 70 : width > 760 ? width - 56 : width);
     // Above a phone the page is a sheet with 72 px at both sides (#9003).
     const sheet = width > 640 ? column - 2 * 72 : column;
     expect(geometry.viewport).toBe(sheet);

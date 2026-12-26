@@ -133,7 +133,17 @@ export function useDocumentTabs(
   // Explicitly opened tabs are kept. Only the last ordinary visit is replaceable.
   const [kept, setKept] = useState<readonly string[]>([]);
   if (current && current !== left) setLeft(current);
-  const list = current === null ? listDocuments(search, left ?? undefined) : undefined;
+  const list = useMemo(() => {
+    if (current !== null) return;
+    const listed = listDocuments(search, left ?? undefined);
+    // Work links inherit the list's address, including its replaceable slot. A sole
+    // pinned page has no tabs parameter of its own, so name it on arrival too.
+    if (!listed.ids.length && left && kept.includes(left))
+      return { ids: [left], place: undefined, unnamed: true };
+    if (listed.place && kept.includes(listed.place))
+      return { ids: listed.ids, place: listed.ids.find((id) => !kept.includes(id)), unnamed: true };
+    return listed;
+  }, [current, search, left, kept]);
   // A short link is on its way to a page: nothing is rewritten under it.
   const settling = pathname.startsWith('/short/');
   const named =
@@ -155,9 +165,7 @@ export function useDocumentTabs(
   }, [named, pathname, search, router]);
   const tabs = useMemo((): DocumentTabs | undefined => {
     if (current === undefined) return undefined;
-    const { ids, place = undefined } = current
-      ? { ids: documentIds(search, current) }
-      : listDocuments(search, left ?? undefined);
+    const { ids, place } = list ?? { ids: documentIds(search, current!), place: undefined };
     // Links can also navigate directly through the router. A new ID must never inherit
     // the previous page's pin simply because both occupied the same slot.
     const selected = current ?? place;
@@ -297,7 +305,7 @@ export function useDocumentTabs(
         });
       },
     };
-  }, [current, left, pathname, search, pages, router, names, name, opening, kept]);
+  }, [current, list, pathname, search, pages, router, names, name, opening, kept]);
   // What a page was left with goes with its tab.
   useEffect(() => {
     if (tabs) leftPages.open(tabs.tabs.map((tab) => tab.id));

@@ -460,7 +460,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
-    test(`page header names the connection, shows no access words, and keeps its one fitting action: ${width}px ${theme}`, async ({
+    test(`page header names the connection and fits Pin, Share and More: ${width}px ${theme}`, async ({
       page,
     }, info) => {
       await page.setViewportSize({ width, height: 800 });
@@ -494,34 +494,39 @@ for (const width of [1440, 390, 320])
           .evaluate((node) => node.scrollWidth <= node.clientWidth),
       ).toBe(true);
       // The access words stay in the document for assistive technology, never on screen (#4116);
-      // Share… in the More menu carries them.
+      // The Share button carries them as its description.
       await expect(bar.locator('.page-connection')).toHaveText('Private · Live');
       expect((await bar.locator('.page-connection').boundingBox())!.width).toBeLessThanOrEqual(1);
       await expect(heading).toBeVisible();
       expect(await fittingCharacters(heading)).toBeGreaterThanOrEqual(width === 390 ? 12 : 1);
-      // More is the side rail's last control, after Comments and Chat (Ben, 12-02); the bar has none.
+      // The three actions belong to the title. Only More follows the reader into the top bar.
       await expect(bar.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
       const actions = page
-        .locator('.tmt-side-rail')
+        .locator('#chrome-fixture .page-title-row')
         .getByRole('navigation', { name: 'Page actions' });
-      await expect(actions.getByRole('button')).toHaveCount(1);
+      await expect(actions.getByRole('button')).toHaveCount(3);
+      await expect(actions.getByRole('button', { name: 'Pin tab' })).toBeVisible();
+      const share = actions.getByRole('button', { name: 'Share', exact: true });
+      await expect(share).toHaveAccessibleDescription('Private · Live');
+      await expect(share).toHaveAttribute('title', 'Private · Live');
+      const more = actions.getByRole('button', { name: 'More', exact: true });
+      await expect(more).toHaveClass(/tmt-ui-icon-action-control/);
       for (const button of await actions.getByRole('button').all()) {
         await expect(button).toBeInViewport();
         expect(await button.getAttribute('aria-label')).toBeTruthy();
-        await expect(button).toHaveClass(/tmt-ui-icon-action-control/);
+        await button.click({ trial: true });
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       await page.screenshot({ path: info.outputPath(`2314-${width}-${theme}-header.png`) });
-      const more = actions.getByRole('button', { name: 'More', exact: true });
       await more.click();
       const menu = actions.getByRole('menu');
       await expect(menu).toBeVisible();
-      // The same entries at every width, with the access words on Share….
-      for (const name of [/^Share…/, 'Source', 'Export page'])
-        await expect(menu.getByRole('menuitem', { name })).toBeVisible();
+      // The same entries at every width, without duplicating Share.
+      for (const name of [/^Comments/, /^Resources/, 'Source', 'Export page'])
+        await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
       // This page holds no file and the viewer cannot add one: no Files entry.
       await expect(menu.getByRole('menuitem', { name: /^Files/ })).toHaveCount(0);
-      await expect(menu.getByRole('menuitem', { name: /^Share…/ })).toContainText('Private · Live');
+      await expect(menu.getByRole('menuitem', { name: /^Share…/ })).toHaveCount(0);
       await expect(menu.getByRole('menuitem', { name: 'Agent status', exact: true })).toBeVisible();
       const surface = actions.getByRole('dialog', { name: 'More', exact: true });
       expect(await surface.evaluate((node) => node.matches(':modal'))).toBe(true);
@@ -592,16 +597,16 @@ for (const width of [1440, 390, 320])
       // What the bar shows takes the pointer; the page under the rest of it does too.
       await expect
         .poll(() =>
-          page.evaluate(() => {
-            const shown = [
-              ...document.querySelectorAll(
-                '#chrome-fixture :is(.tmt-ui-shell-open, .tmt-ui-document-tabs-row, .tmt-ui-document-tabs-more, .colab-topbar-label)',
-              ),
-            ];
-            const x = Math.max(...shown.map((node) => node.getBoundingClientRect().right)) + 20;
+          bar.evaluate((node) => {
+            // On a narrow phone 20px past the title can be inside More. Probe the shared gap.
+            const start = node
+              .querySelector('.tmt-ui-topbar-navigation')!
+              .getBoundingClientRect().right;
+            const end = node.querySelector('.tmt-ui-topbar-controls')!.getBoundingClientRect().left;
+            const x = (start + end) / 2;
             const hit = document.elementFromPoint(x, 20);
             return {
-              inside: x < innerWidth,
+              inside: start < x && x < end && x < innerWidth,
               content: !!hit?.closest('#chrome-fixture .tmt-ui-shell-main'),
             };
           }),
