@@ -2531,6 +2531,44 @@ it('a serve that asks for a fresh catch-up while the tab reconnects never ends t
   }
 });
 
+it('a block batch that a cut kept from the page waits for a page that comes back later', async () => {
+  const h = heldResync();
+  saves.blocks.mockImplementation(async (_connection, operationId: string) => ({
+    operationId,
+    state: 'committed',
+    revision: 'v1:revision',
+    appliedThrough: { streamId: 'serve-writer', seq: 7n },
+  }));
+  try {
+    await h.live.snapshot();
+    const first = connections.at(-1)!;
+    streams.heads.set(first, 7n);
+    streams.next = 7n;
+    unseen.undrawn.add(first);
+    let shown = false;
+    const batch = h.live.blocks([]).then(() => (shown = true));
+    await vi.waitFor(() => expect(saves.blocks).toHaveBeenCalledOnce());
+    // The connection that should replace it does not open either.
+    connectionPlans.push({ ready: h.ready, constructed: h.constructed, closed: () => {} });
+    first.failed(new Error(SYNC_DISCONNECTED));
+    await h.created;
+    const cut = new Error(SYNC_DISCONNECTED);
+    h.reject(cut);
+    connections.at(-1)!.failed(cut);
+    await expect(h.live.snapshot()).rejects.toBe(cut);
+    expect(h.failed.mock.calls[0]![0]).toBeInstanceOf(RecoveryRequiredError);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(shown).toBe(false);
+    expect(await h.live.reconnect()).toBe(true);
+    await batch;
+  } finally {
+    streams.next = 0n;
+    unseen.undrawn.clear();
+    saves.blocks.mockReset();
+    h.live.close();
+  }
+});
+
 it('explicit in-place recovery coalesces clicks, keeps failed retries read-only and restores one writer', async () => {
   const h = heldResync();
   const network = new TypeError('Failed to fetch');

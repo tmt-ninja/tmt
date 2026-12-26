@@ -1952,11 +1952,15 @@ export class Live implements PageBinding {
       if (c === this.#connection && c.active) return c;
     }
   }
+  /** Whether the page ended. One that waits to come back has not. */
+  get #over() {
+    return this.#closed || (this.#error && !(this.#error instanceof RecoveryRequiredError));
+  }
   /** The next connection of the page, however long it takes; none when the page is closed, or stopped
    * for a reason that it cannot mend itself. After a cut it opens again (`reconnect`), and its error
    * is gone then. */
   async #opensAgain(lost?: Connection): Promise<Connection | undefined> {
-    while (!this.#closed && (!this.#error || this.#error instanceof RecoveryRequiredError)) {
+    while (!this.#over) {
       // Not `#current`: one that is given up for another opening never ends.
       const next = this.#connection;
       if (next && next !== lost && next.active && !this.#opening?.pending) return next;
@@ -2015,7 +2019,7 @@ export class Live implements PageBinding {
    * line says so and the queue moves on. */
   async #holds(through: AppliedThrough, operationId: string) {
     for (;;) {
-      if (this.#closed || this.#error) return;
+      if (this.#over) return;
       const c = this.#connection;
       if (c && c.objects.head(through.streamId).seq >= through.seq) return;
       if (!c?.objects.noticeCovers(through.streamId, through.seq)) {
@@ -2024,7 +2028,7 @@ export class Live implements PageBinding {
       }
       // One catch-up, never a loop: the caught-up connection holds the commit or it is reported.
       const next = await this.#settled().catch(() => undefined);
-      if (this.#closed || this.#error) return;
+      if (this.#over) return;
       // Cut again: what the page took is not in doubt for that.
       if (!next) continue;
       if (next.objects.head(through.streamId).seq < through.seq)
@@ -2034,7 +2038,7 @@ export class Live implements PageBinding {
   }
   /** Whether the page has what its connection holds. If not, it may be worth asking again. */
   async #published(): Promise<boolean> {
-    if (this.#closed || this.#error || (await this.#connection?.applied())) return true;
+    if (this.#over || ((await this.#connection?.applied()) && !this.#error)) return true;
     await new Promise((resolve) => setTimeout(resolve, 25));
     return false;
   }
@@ -2042,8 +2046,7 @@ export class Live implements PageBinding {
     if (revision === undefined) return;
     const deadline = Date.now() + SAVE_REOPEN_MS;
     while (
-      !this.#closed &&
-      !this.#error &&
+      !this.#over &&
       Date.now() < deadline &&
       (await this.#connection?.objects.revision().catch(() => null)) !== revision
     )
