@@ -3,6 +3,8 @@ package ops
 // Selected-agent provider finals: bounded public observations, never
 // request results (board/recent_responses.rs, recent_responses/timeline.rs).
 
+import "strings"
+
 const (
 	recentMaxItems     = 50
 	recentMaxTextBytes = 16_384
@@ -184,7 +186,11 @@ type timelineBody struct {
 	originalBytes uint64
 }
 
-type timelineSender struct{ identity, name *string }
+type timelineSender struct {
+	identity, name *string
+	// job names the schedule that sent the message, when Core says so.
+	job string
+}
 
 type timelineInput struct {
 	request   string
@@ -279,6 +285,24 @@ func timelineBodyOf(value *Object) (*timelineBody, bool) {
 	return nil, false
 }
 
+// timelineJobOf is what to call the job that sent an input: its title, or its
+// number without one.
+func timelineJobOf(value *Object) (string, bool) {
+	if !value.Has("job") {
+		return "", true
+	}
+	job, _ := value.Get("job").(*Object)
+	display, okDisplay := filledString(job.Get("displayId"))
+	title, okTitle := optionalNonEmpty(job, "title")
+	if !okDisplay || !okTitle {
+		return "", false
+	}
+	if title != nil && strings.TrimSpace(*title) != "" {
+		return *title, true
+	}
+	return "job " + display, true
+}
+
 // messageOf is an input's message with what became of it.
 func messageOf(value *Object, request string, body *timelineBody) *Object {
 	if _, ok := U64(value.Get("sentAtMs")); !ok {
@@ -349,13 +373,14 @@ func parseTimeline(identity string, value any) *timelinePage {
 			}
 			senderID, okID := optionalNonEmpty(sender, "identityId")
 			name, okName := optionalNonEmpty(sender, "name")
+			job, okJob := timelineJobOf(value)
 			delivery, _ := Str(value.Get("delivery"))
 			body, okBody := timelineBodyOf(value)
-			if !okID || !okName || delivery != "delivered" && delivery != "uncertain" && delivery != "pending" || !okBody {
+			if !okJob || !okID || !okName || delivery != "delivered" && delivery != "uncertain" && delivery != "pending" || !okBody {
 				return nil
 			}
 			entry.kind = timelineInputKind
-			entry.input = timelineInput{request: request, sender: timelineSender{senderID, name}, uncertain: delivery == "uncertain", body: body,
+			entry.input = timelineInput{request: request, sender: timelineSender{senderID, name, job}, uncertain: delivery == "uncertain", body: body,
 				waits: delivery == "pending", message: messageOf(value, request, body)}
 		case "final":
 			response, okResponse := filledString(value.Get("responseId"))

@@ -18,6 +18,7 @@
 // The file $HOME/steps says how many steps each turn of Claude has; its transcript tells them.
 // Esc ends such a turn as Claude does: a line in the transcript, and no Stop hook.
 // With the file $HOME/quiet it ends a turn without words when the text has the word in that file.
+// The file $HOME/report has words between | in its first line and a text below: a turn whose text has one of them ends with that text.
 // With the file $HOME/pastemarks it reports a pasted text of several lines as Claude Code does 2.1.358:
 // between marks of its own. The record in turns.jsonl stays as it was pasted.
 // The file $HOME/flood makes it print numbered lines without a pause.
@@ -338,10 +339,18 @@ func (a *agent) steps(prompt string) bool {
 	return true
 }
 
-// lastWords is what the agent says at the end of a turn: "ok", and nothing for a text that has a word of $HOME/quiet.
+// lastWords is what the agent says at the end of a turn: "ok", the text of $HOME/report, or nothing for a text that has a word of $HOME/quiet.
 func (a *agent) lastWords(text string) string {
 	if word, err := os.ReadFile(filepath.Join(a.home, "quiet")); err == nil && strings.Contains(text, strings.TrimSpace(string(word))) {
 		return ""
+	}
+	if report, err := os.ReadFile(filepath.Join(a.home, "report")); err == nil {
+		asked, words, _ := strings.Cut(string(report), "\n")
+		for _, word := range strings.Split(asked, "|") {
+			if word != "" && strings.Contains(text, word) {
+				return strings.TrimSpace(words)
+			}
+		}
 	}
 	return "ok"
 }

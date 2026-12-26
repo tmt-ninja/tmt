@@ -39,7 +39,7 @@ func (s *convSession) askedTurns(page *timelinePage) *askedTurns {
 	}
 	turns := &askedTurns{batches: map[string]bool{}, last: true}
 	own := func(entry timelineEntry) bool {
-		return entry.input.sender.identity == nil || *entry.input.sender.identity == *viewer
+		return !entry.input.sender.other(viewer)
 	}
 	newest := -1
 	for index, entry := range page.entries {
@@ -218,8 +218,7 @@ func endedWithout(page *timelinePage, inputs committedBlock) bool {
 
 // leavesOutInput: another agent's message, for a viewer who left those out.
 func (s *convSession) leavesOutInput(entry timelineEntry) bool {
-	viewer := s.context.viewer
-	return s.onlyUs && viewer != nil && entry.kind == timelineInputKind && entry.input.sender.identity != nil && *entry.input.sender.identity != *viewer
+	return s.onlyUs && entry.kind == timelineInputKind && entry.input.sender.other(s.context.viewer)
 }
 
 // leavesOutDraft is leavesOutNote for the text being written, which belongs

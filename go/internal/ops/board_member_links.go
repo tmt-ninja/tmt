@@ -271,6 +271,8 @@ const (
 	linkTalkRun
 	// linkAnswer goes to the answer of a message: value is its entry.
 	linkAnswer
+	// linkReport opens or closes a report: value is its entry.
+	linkReport
 )
 
 // linkTarget is a member, address, inert path or command (member_links.rs Target).

@@ -128,8 +128,10 @@ func TestChatFilterReadsOnWhenNothingOfTheFirstPageIsShown(t *testing.T) {
 				}
 				f.entries, f.responses = nil, nil
 				f.entries = append(f.entries, f.input(batch, batch, sender, name, "question-"+batch))
-				if n < own || answered {
+				if n < own {
 					f.answer(batch, "the answer-"+batch)
+				} else if answered {
+					f.answerOther(batch, "the answer-"+batch)
 				}
 				entries, responses = append(entries, f.entries...), append(responses, f.responses...)
 				for len(ends) < len(entries) {
@@ -184,7 +186,11 @@ func (f *chatFilm) pages(turns, own int) (reads int) {
 			sender, name = timelineViewer, "Ben"
 		}
 		f.entries = append(f.entries, f.input(batch, batch, sender, name, "question-"+batch))
-		f.answer(batch, "the answer-"+batch)
+		if sender == timelineViewer {
+			f.answer(batch, "the answer-"+batch)
+		} else {
+			f.answerOther(batch, "the answer-"+batch)
+		}
 	}
 	const limit = 50
 	page := func(end int) *Object {

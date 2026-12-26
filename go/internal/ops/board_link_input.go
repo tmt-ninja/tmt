@@ -58,7 +58,7 @@ func (a *boardApp) memberLinkKey(key tui.KeyEvent) bool {
 		candidates = a.rowNameHits()
 	} else {
 		for _, hit := range a.links.hits {
-			if hit.reader {
+			if hit.reader && hit.target.kind != linkReport {
 				candidates = append(candidates, hit)
 			}
 		}
@@ -201,6 +201,8 @@ func (a *boardApp) openMemberLink(hit linkHit) {
 		a.openWorkLink(target.value, hit.area)
 	case linkAnswer:
 		a.openAnswer(target.value)
+	case linkReport:
+		a.toggleReport(target.value)
 	case linkTerminalSend:
 		a.terminalSendAction(target.value, terminalSendAction(target.actionID))
 	case linkTalkRun:
