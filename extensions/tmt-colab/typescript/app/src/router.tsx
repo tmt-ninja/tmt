@@ -126,7 +126,7 @@ import { PageLayoutSection } from './page-layout-section.js';
 import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
 import { openFailure } from './open-failure.js';
 import { mountUrl } from './bootstrap.js';
-import { FIRST_MOUNT_PROBE_DELAY_MS, nextMountProbeDelay } from './readmit.js';
+import { AnsweredFailures, FIRST_MOUNT_PROBE_DELAY_MS, nextMountProbeDelay } from './readmit.js';
 import { classify, passes } from './connection-state.js';
 import { addVisibilityListener, pageHidden, removeVisibilityListener } from './page-visibility.js';
 import {
@@ -744,14 +744,37 @@ type AppContext = {
 const pageOpenFailureTitle = (failure: { kind: 'retry' | 'large' }) =>
   failure.kind === 'retry' ? text.openFailed : text.openTooLarge;
 /** The view that was tried again by itself last. One that fails again waits longer each time. */
-let recovered: { pathname: string; delay: number; at: number } | undefined;
+let recovered:
+  | { pathname: string; delay: number; at: number; failures: AnsweredFailures }
+  | undefined;
 const RECOVERY_SETTLED_MS = 60_000;
+/** A view that `useMountRecovery` opens again. Once it stands, its failures before are over: the next
+ * one may be a stop (#9434). A view that fails as it is drawn never stands. */
+function Recovering({ view: View }: { view: () => ReactNode }) {
+  useEffect(() => {
+    // A child that fails in an effect takes this view away first.
+    const stands = setTimeout(() => {
+      if (recovered) recovered.failures = new AnsweredFailures();
+    });
+    return () => clearTimeout(stands);
+  }, []);
+  return <View />;
+}
 // Keep the failure card in place during the outage. Once the same mount responds, the
 // normal router loader still owns page/list verification and the resulting route. Every failure
 // that passes is waited out, whichever step of the open it stopped (#8174).
 function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
   const code = error instanceof CodeUnavailableError;
-  const eligible = code ? !codeReloaded() : passes(error);
+  const before = useCallback(
+    () =>
+      recovered?.pathname === pathname && Date.now() - recovered.at < RECOVERY_SETTLED_MS
+        ? recovered
+        : undefined,
+    [pathname],
+  );
+  // Decided once for each failure: a card that says so does not go back to waiting.
+  const stays = useMemo(() => !code && !!before()?.failures.stays(error), [before, code, error]);
+  const eligible = !stays && (code ? !codeReloaded() : passes(error));
   const cancel = useRef<(() => void) | undefined>(undefined);
   const [trying, setTrying] = useState(false);
 
@@ -770,10 +793,10 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
     }
 
     let stopped = false;
-    let delay =
-      recovered?.pathname === pathname && Date.now() - recovered.at < RECOVERY_SETTLED_MS
-        ? nextMountProbeDelay(recovered.delay)
-        : FIRST_MOUNT_PROBE_DELAY_MS;
+    const last = before();
+    const failures = last?.failures ?? new AnsweredFailures();
+    let away = false;
+    let delay = last ? nextMountProbeDelay(last.delay) : FIRST_MOUNT_PROBE_DELAY_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let probe: AbortController | undefined;
     const schedule = () => {
@@ -791,11 +814,15 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
       if (stopped || pageHidden()) return;
       if (!attempt.signal.aborted && reachable) {
         stop();
-        recovered = { pathname, delay, at: Date.now() };
+        failures.again(error, away);
+        recovered = { pathname, delay, at: Date.now(), failures };
         again();
         return;
       }
-      if (!attempt.signal.aborted) delay = nextMountProbeDelay(delay);
+      if (!attempt.signal.aborted) {
+        away = true;
+        delay = nextMountProbeDelay(delay);
+      }
       schedule();
     };
     function stop() {
@@ -818,14 +845,16 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
     addVisibilityListener(visibility);
     visibility();
     return stop;
-  }, [eligible, code, error, pathname, retry]);
+  }, [eligible, before, code, error, pathname, retry]);
 
   return {
     trying: eligible && trying,
+    stays,
     retry() {
       cancel.current?.();
       setTrying(false);
       if (code) reloadForCode();
+      else if (stays) location.reload();
       else retry();
     },
   };
@@ -845,10 +874,13 @@ function PageOpenFailure({
   failure,
   onRetry,
   trying,
+  stays,
 }: {
   failure: Exclude<ReturnType<typeof openFailure>, { kind: 'refused' }>;
   onRetry: () => void;
   trying: boolean;
+  /** Colab answers and it failed alike each time: only a new document may help. */
+  stays: boolean;
 }) {
   const retry = failure.kind === 'retry';
   return (
@@ -865,7 +897,7 @@ function PageOpenFailure({
             <BrowserAction
               type="button"
               variant="primary"
-              label={text.openRetry}
+              label={stays ? text.reload : text.openRetry}
               onActivate={onRetry}
             />
           )}
@@ -879,7 +911,9 @@ function PageOpenFailure({
       <RecoveryBody
         trying={trying}
         fallback={
-          retry ? (
+          stays ? (
+            text.mountRecoveryStays
+          ) : retry ? (
             text.openFailedBody
           ) : (
             <>
@@ -1038,7 +1072,12 @@ const root = createRootRouteWithContext<AppContext>()({
               </ColdPageList>
             </section>
           ) : failure && failure.kind !== 'refused' ? (
-            <PageOpenFailure failure={failure} onRetry={recovery.retry} trying={recovery.trying} />
+            <PageOpenFailure
+              failure={failure}
+              onRetry={recovery.retry}
+              trying={recovery.trying}
+              stays={recovery.stays}
+            />
           ) : (
             <NoticeCard
               view
@@ -1051,7 +1090,7 @@ const root = createRootRouteWithContext<AppContext>()({
                     <BrowserAction
                       type="button"
                       variant="text"
-                      label={text.crashRetry}
+                      label={recovery.stays ? text.reload : text.crashRetry}
                       onActivate={recovery.retry}
                     />
                   )}
@@ -1066,7 +1105,10 @@ const root = createRootRouteWithContext<AppContext>()({
                 <TerminalFailure error={error as Error} accessEnded={accessEnded} />
               ) : (
                 <>
-                  <RecoveryBody trying={recovery.trying} fallback={text.errorBody} />
+                  <RecoveryBody
+                    trying={recovery.trying}
+                    fallback={recovery.stays ? text.mountRecoveryStays : text.errorBody}
+                  />
                   <ErrorDetails error={error} />
                 </>
               )}
@@ -1141,7 +1183,7 @@ const workOverview = createRoute({
   getParentRoute: () => work,
   path: WORK_HOME_PATH,
   validateSearch: validateWorkSearch,
-  component: WorkHome,
+  component: () => <Recovering view={WorkHome} />,
 });
 const oldWork = createRoute({
   getParentRoute: () => root,
@@ -1154,7 +1196,7 @@ const workList = createRoute({
   getParentRoute: () => work,
   path: WORK_LIST_PATH,
   validateSearch: validateHomeSearch,
-  component: Home,
+  component: () => <Recovering view={Home} />,
 });
 const allPages = createRoute({
   getParentRoute: () => root,
@@ -1413,7 +1455,7 @@ const page = createRoute({
   // Staying on the page (a thread selection rewrites only the fragment) never reloads it: a reload
   // would replace the binding, closing the writer under any send in flight.
   staleTime: Infinity,
-  component: Page,
+  component: () => <Recovering view={Page} />,
 });
 
 const THREAD_FRAGMENT = /^#?t=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
