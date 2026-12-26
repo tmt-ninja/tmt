@@ -227,7 +227,11 @@ test('a board whose code does not come says so in its page, with nothing to clos
   const said = page.getByRole('alert').filter({ hasText: 'The whiteboard could not be shown.' });
   await expect(said).toContainText('Reload the page.');
   await expect(said.getByRole('button')).toHaveText(['Reload']);
-  await expect(page.getByRole('heading', { name: 'Checkout, first idea' }).first()).toBeVisible();
-  if (process.env.COLAB_CAPTURE_DIR)
-    await page.screenshot({ path: capturePath('whiteboard-page-no-code.png') });
+  // It stands where the board would, so the page's own tools are free.
+  const title = page.getByRole('heading', { name: 'Checkout, first idea' }).first();
+  const [head, notice] = [(await title.boundingBox())!, (await said.boundingBox())!];
+  expect(notice.y).toBeGreaterThanOrEqual(head.y + head.height);
+  expect(notice.y + notice.height).toBeLessThan(400);
+  await page.getByRole('button', { name: /^Chat/ }).first().click();
+  await expect(page.getByRole('complementary', { name: 'Page panel' })).toBeVisible();
 });

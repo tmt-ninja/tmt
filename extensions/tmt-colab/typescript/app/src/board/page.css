@@ -137,6 +137,12 @@
   padding: 0 calc(var(--colab-lane) + 12px) var(--tmt-ui-space-m)
     var(--tmt-ui-header-padding-inline);
 }
+/* What is said while there is no board stands in its place: over the window's foot it would cover the
+ * page's tools on a phone, and nothing closes it. */
+.board-page > .board-opening {
+  position: static;
+  width: fit-content;
+}
 .board-elsewhere {
   margin: 0;
   padding: var(--tmt-ui-space-l) var(--tmt-ui-header-padding-inline);
@@ -145,6 +151,10 @@
 @media (max-width: 760px) {
   .board-page {
     padding: 0;
+  }
+  .board-page > .board-opening {
+    margin: 0 var(--tmt-ui-header-padding-inline);
+    max-width: calc(100% - 2 * var(--tmt-ui-header-padding-inline));
   }
 }
 @media (max-width: 640px) {
