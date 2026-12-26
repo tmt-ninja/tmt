@@ -1149,6 +1149,7 @@ export const text = {
     mark: 'Mark as topic',
     unmark: 'Remove topic',
     toHeading: 'Turn into a heading',
+    archive: 'Archive…',
     marked: 'Marked as topic',
   },
   teamWorkPage: {

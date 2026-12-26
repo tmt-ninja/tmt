@@ -1200,6 +1200,9 @@ const LazyDesign = lazyRouteComponent(() => import('./design-route.js'), 'Design
 const LazyBlockLocks = lazy(() =>
   loadBlocks().then(({ BlockLockLayer }) => ({ default: BlockLockLayer })),
 );
+const LazyTopicArchiving = lazy(() =>
+  loadBlocks().then(({ TopicArchiving }) => ({ default: TopicArchiving })),
+);
 function Design() {
   return (
     <EmbeddedPageContext.Provider value={EmbeddedPage}>
@@ -3043,6 +3046,21 @@ function OpenPage({
   // The editor's drawn page includes this tab's changes still on their way to the serve.
   const [drawnBlocks, setDrawnBlocks] = useState<readonly BlockRecord[]>();
   const [removedOpen, setRemovedOpen] = useState(false);
+  /** The topic that is being archived (#9479): the question, then the notice. */
+  const [archivingTopic, setArchivingTopic] = useState<{
+    page: string;
+    id: string;
+    title: string;
+  }>();
+  const archiveTopic = useCallback(
+    (id: string) =>
+      setArchivingTopic({
+        page: snapshot.id,
+        id,
+        title: latest.current.blocks?.[id]?.text?.s.trim() ?? '',
+      }),
+    [snapshot.id],
+  );
   // The page's own status (its bar chip, details and band): on a page of blocks, the outline marks
   // the waiting questions, so the status names the rest of the work (#6997).
   const ownFacts = useMemo(
@@ -4247,6 +4265,19 @@ function OpenPage({
         onCreated={(pageId) => routing.open(`/pages/${pageId}`)}
       />
       <Toast message={templateToast} />
+      {archivingTopic?.page === snapshot.id && transport.management?.topicArchive && (
+        <Suspense fallback={null}>
+          <LazyTopicArchiving
+            key={archivingTopic.id}
+            pageId={snapshot.id}
+            topicId={archivingTopic.id}
+            title={archivingTopic.title}
+            archive={transport.management.topicArchive}
+            settle={async () => settleBlocks.current?.()}
+            onClose={() => setArchivingTopic(undefined)}
+          />
+        </Suspense>
+      )}
       {taskCheckbox.dialog}
       {questionsDialog && (
         <QuestionsDialog
@@ -4779,6 +4810,9 @@ function OpenPage({
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
+                      onArchiveTopic={
+                        embedded || !transport.management?.topicArchive ? undefined : archiveTopic
+                      }
                       mountMockup={mountMockup}
                       onDownloadFile={(id) => attachmentDownload.request(id)}
                       references={referenceLinks.references}

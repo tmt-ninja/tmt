@@ -31,6 +31,7 @@ import type { MentionPages } from './mention-pages.js';
 import type { attachment } from '@tmt/colab-client';
 
 export { BlockLockLayer } from './block-lock-layer.js';
+export { TopicArchiving } from './topic-archive-dialog.js';
 
 /** The live page's block write (`PageBinding.blocks`). */
 type BlockWrite = NonNullable<PageBinding['blocks']>;
@@ -103,6 +104,7 @@ export function LiveStructuredPage({
   blockPageHref,
   onCopyBlockLink,
   onCopyTopicReference,
+  onArchiveTopic,
   onAnnotateBlock,
   onOpenAnnotation,
   onDrawn,
@@ -147,6 +149,8 @@ export function LiveStructuredPage({
   blockPageHref?(page: string, block: string): string;
   onCopyBlockLink?(id: string): void;
   onCopyTopicReference?(id: string): void;
+  /** Asks whether to archive a topic; none where that cannot be done (#9479). */
+  onArchiveTopic?(id: string): void;
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
   onOpenAnnotation?(id: string): void;
   /** The page as this tab draws it, its own changes on their way included (#6687): what the page
@@ -348,6 +352,7 @@ export function LiveStructuredPage({
     binding?.texts,
     !!earlier,
     guest,
+    onArchiveTopic,
   );
   const {
     tree,
@@ -657,6 +662,7 @@ export function LiveStructuredPage({
       onDownloadFile={onDownloadFile}
       blockPageHref={blockPageHref}
       canCopyBlockLink={canCopyBlockLink}
+      canArchiveTopic={!!onArchiveTopic}
       hasEarlier={!!earlier}
       mention={mention}
       onPickMention={pickMention}
