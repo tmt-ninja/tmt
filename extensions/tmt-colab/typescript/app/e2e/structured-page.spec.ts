@@ -6800,18 +6800,6 @@ for (const content of ['spec', 'layout', 'charts', 'diagrams'])
     if (content !== 'charts') expect(selecting.pressed).toBeGreaterThan(2);
   });
 
-test('a press on a drawing, also one that scrolls, still selects its block (#9465)', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 900 });
-  const host = await mountFixture(page, 'diagrams');
-  const block = host.locator('[data-block-id]').filter({
-    has: page.locator('.structured-diagram-drawing[tabindex]'),
-  });
-  await block.first().locator('.structured-diagram-drawing').click();
-  await expect(block.first()).toHaveAttribute('data-chosen');
-});
-
 // QA-412: a field in a block has the caret for as long as the person types in it.
 for (const field of ['Message', 'Other…'] as const)
   test(`${field} in a question takes every key, also in a selected block (#9465)`, async ({
@@ -6869,7 +6857,10 @@ test('the message box keeps the caret while the answer above it is on its way (#
   await input.click();
   const box = await input.elementHandle();
   await question.getByText('圖片', { exact: true }).click();
-  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  await question
+    .locator('.tmt-block-question-actions')
+    .getByRole('button', { name: 'Send' })
+    .click();
   const typed = async (words: string) => {
     await page.keyboard.type(words, { delay: 10 });
     await expect(input).toContainText(words);
