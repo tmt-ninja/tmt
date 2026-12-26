@@ -2,6 +2,47 @@ import { expect, test, type Locator } from '@playwright/test';
 import { reviewScreenshot } from './captures.js';
 import { openModuleNavigation, showWorkView } from '../test/home-list.js';
 
+test('Work keeps the pinned tab and replaces only the preview, including a to-do link', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/page-list-browser.tsx';
+    await (
+      await import(path)
+    ).mountPageList('work-home', '/colab/pages/c0000001-1111-4111-8111-000000000001');
+  });
+  const pin = page.getByRole('button', { name: 'Pin tab', exact: true });
+  await pin.click();
+  const work = async () => {
+    await expect(pin).toHaveAttribute('aria-pressed', 'true');
+    const menu = await openModuleNavigation(page);
+    await menu.locator('a.tmt-ui-rail-item[data-id="colab"]').click();
+    await expect(page.locator('#list-fixture .work-landing')).toBeVisible();
+  };
+  const tabs = page.getByRole('tablist', { name: 'Open pages' }).getByRole('tab');
+  await work();
+  await expect(tabs).toHaveText([/Batch reads/]);
+  await page
+    .locator('#list-fixture .work-landing')
+    .getByRole('list', { name: 'In progress' })
+    .getByRole('link', { name: /Mockup toolbar/ })
+    .click();
+  await expect(tabs).toHaveText([/Batch reads/, /Mockup toolbar/]);
+  await expect(tabs.last()).toHaveAttribute('data-preview', '');
+  await tabs.first().click();
+  await work();
+  await showWorkView(page, 'todos');
+  await page.locator('.work-home-todo').filter({ hasText: 'Review the approved mockup' }).click();
+  const block = 'c0000702-1111-4111-8111-000000000001';
+  await expect(page).toHaveURL(new RegExp('anchor=' + block));
+  await expect(page.locator(`[data-block-id="${block}"]`)).toBeInViewport();
+  await expect(tabs).toHaveText([/Batch reads/, /A Colab page is the work/]);
+  await expect(tabs.first()).toHaveAttribute('aria-description', 'Pinned tab');
+  await expect(tabs.last()).toHaveAttribute('data-preview', '');
+});
+
 for (const width of [1440, 390]) {
   test(`Work landing shows compact activity at ${width} and ignores the old saved view`, async ({
     page,

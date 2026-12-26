@@ -38,6 +38,8 @@ vi.mock('../src/renderer.js', async (importOriginal) => ({
       slots() {},
       threadReferences() {},
       questions() {},
+      // This renderer has no scrollable frame to move when a panel takes space.
+      holdPlace: () => () => {},
       scrollAnchor() {},
       scrollOutline() {},
       focusThread() {},

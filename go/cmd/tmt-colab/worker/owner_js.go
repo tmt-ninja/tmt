@@ -120,6 +120,28 @@ func (t *turn) owner(op string) error {
 		return t.service.AddAddress(t, hashes[0], list[0])
 	case "end":
 		return t.service.End(t, t.text("address"), t.id, time.Now(), func(ids []string) { t.out["ended"] = encode(ids) })
+	case "state":
+		at, err := t.service.Standing(t, t.id)
+		if err != nil {
+			return err
+		}
+		t.answer(object{"state": at.State, "receipt": at.Receipt, "revision": at.Revision})
+	case "begin":
+		var given struct{ Receipt string }
+		if err := t.decode(&given); err != nil {
+			return err
+		}
+		at, err := t.service.Stage(t, t.id, given.Receipt)
+		if err != nil {
+			return err
+		}
+		t.answer(object{"state": at.State, "receipt": at.Receipt, "revision": at.Revision})
+	case "freeze":
+		revision, err := t.service.Freeze(t, t.id)
+		if err != nil {
+			return err
+		}
+		t.answer(object{"revision": revision})
 	case "remove":
 		return t.service.Remove(t, t.id)
 	case "list":
@@ -235,7 +257,7 @@ func (t *turn) publish() error {
 	if n, err = sharepage.HostedBytes(meta, blocks, len(files)); err != nil || n > sharepage.HostedLimit {
 		return objectstore.ErrCapacity
 	}
-	p := sharepage.Publication{Page: t.id, Title: given.Title, Icon: given.Icon, Blocks: blocks, Addresses: list, Hashes: hashes}
+	p := sharepage.Publication{Page: t.id, Title: given.Title, Icon: given.Icon, Blocks: blocks, Addresses: list, Hashes: hashes, Receipt: t.text("hash")}
 	return t.service.PublishStaged(t, fresh, p, files, time.Now())
 }
 
@@ -244,7 +266,7 @@ func (t *turn) read() error {
 	if err != nil {
 		return err
 	}
-	state, _ := p.View()
+	state, revision := p.View()
 	list, err := sharepage.FilesOf(p)
 	if err != nil {
 		return err
@@ -263,7 +285,7 @@ func (t *turn) read() error {
 	if icon := state.Meta["icon"]; icon != nil {
 		meta["icon"] = icon
 	}
-	t.answer(object{"meta": meta, "blocks": state.Blocks, "files": files, "replies": []object{}})
+	t.answer(object{"meta": meta, "blocks": state.Blocks, "files": files, "replies": []object{}, "revision": revision})
 	threads, err := p.Threads(t)
 	if err != nil {
 		return err

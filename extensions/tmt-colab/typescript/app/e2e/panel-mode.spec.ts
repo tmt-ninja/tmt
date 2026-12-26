@@ -23,7 +23,7 @@ async function open(page: Page, width: number, height = 900) {
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
 }
 
-/** How the side panel meets the page at a window width (#7026): from 1280px it pushes the page and
+/** How the side panel meets the page at a window width: from 901px it pushes the page and
  * its bar, narrower it lies over the page, and on a phone the sheet sits above the rail. */
 async function expectPlacement(page: Page, width: number) {
   const side = page.locator('#ask-page-fixture .tmt-side-panel[aria-label="Page panel"]');
@@ -36,12 +36,18 @@ async function expectPlacement(page: Page, width: number) {
     expect(box.y + box.height).toBeLessThanOrEqual(rail.y);
     return;
   }
-  expect(box).toMatchObject({ x: width - 66 - 384, y: 12, width: 384, height: 876 });
-  await expect(shell).toHaveCSS('padding-inline-end', `${width >= 1280 ? 66 + 384 : 56}px`);
+  const inset = width > 900 ? 15 : 12;
+  expect(box).toMatchObject({
+    x: width - (width > 900 ? 12 : 66) - 384,
+    y: inset,
+    width: 384,
+    height: 900 - 2 * inset,
+  });
+  await expect(shell).toHaveCSS('padding-inline-end', `${width > 900 ? 80 + 384 : 56}px`);
 }
 
-// The placement follows the viewport at the 1280 and 760 breakpoints.
-for (const width of [1600, 1280, 1279, 761, 760, 390])
+// The placement follows the viewport at the 901 and 760 breakpoints.
+for (const width of [1600, 1280, 1279, 901, 900, 761, 760, 390])
   test(`the side panel's placement at ${width}px`, async ({ page }) => {
     await open(page, width);
     await (await pageAction(page, 'Comments')).click();

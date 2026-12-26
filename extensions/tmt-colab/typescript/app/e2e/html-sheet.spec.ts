@@ -55,8 +55,10 @@ for (const sheet of ['banner', 'dark', 'white'] as const)
           expect(box.left - canvas.left).toBe(canvas.right - box.right);
           const title = await place(page, '.page-mobile-title h1');
           expect(Math.abs(title.left - box.left)).toBeLessThanOrEqual(1);
-          const outline = await place(page, '.html-outline .page-outline button');
-          expect(outline.right).toBeLessThanOrEqual(box.left);
+          const outline = await place(page, '.tmt-side-rail .page-outline-strip');
+          expect(outline.left).toBeGreaterThanOrEqual(canvas.right);
+          expect(outline.right).toBeLessThanOrEqual(width);
+          await expect(page.locator('.html-outline button')).toHaveCount(0);
           for (const marker of await page.locator('[data-sheet-marker]').all()) {
             const { x, width: size } = (await marker.boundingBox())!;
             expect(x).toBeGreaterThanOrEqual(box.right);

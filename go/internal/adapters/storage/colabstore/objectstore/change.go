@@ -37,8 +37,8 @@ func (t *tx) may(device, guest string) bool {
 
 func (s *Store) Know(ctx context.Context, p *colabpage.Page, writer, device, guest string, at uint64) error {
 	err := s.run(ctx, p, func(t *tx) error {
-		if !t.may(device, guest) {
-			return colabpage.ErrDenied
+		if err := t.guestMay(device, guest); err != nil {
+			return err
 		}
 		if t.guest != "" && len(t.query("SELECT 1 FROM writers LIMIT 1 OFFSET 1023")) != 0 {
 			return ErrCapacity
@@ -66,11 +66,16 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 			}
 			if step.Writer != "" {
 				w := step.From
-				if !t.may(w.Device, step.Guest) || len(t.query("UPDATE writers SET number=?,revision=?,hash=?,at=? WHERE id=? AND device=? AND number=?-1 RETURNING id", w.Number, rev+1, hex.EncodeToString(w.Hash), step.Change.At, step.Writer, w.Device, w.Number)) != 1 {
+				if err := t.guestMay(w.Device, step.Guest); err != nil {
+					return err
+				}
+				if len(t.query("UPDATE writers SET number=?,revision=?,hash=?,at=? WHERE id=? AND device=? AND number=?-1 RETURNING id", w.Number, rev+1, hex.EncodeToString(w.Hash), step.Change.At, step.Writer, w.Device, w.Number)) != 1 {
 					return colabpage.ErrDenied
 				}
-			} else if step.Guest != "" && !t.may(step.Guest, step.Guest) {
-				return colabpage.ErrDenied
+			} else if step.Guest != "" {
+				if err := t.guestMay(step.Guest, step.Guest); err != nil {
+					return err
+				}
 			}
 			t.rows(step)
 			if err := t.measure(); err != nil {

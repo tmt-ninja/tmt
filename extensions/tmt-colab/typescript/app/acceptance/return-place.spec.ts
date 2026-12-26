@@ -304,8 +304,8 @@ test('a jump right after the page comes ends where it ends on the whole page', a
     const HEADING = 180;
     const block = (n: number) => page.locator(`[data-block-id="${plan.ids[n]}"]`);
     // The outline stays open beside the page, and a comment on a far block is open in the panel.
-    await page.locator('.page-outline-strip').hover();
-    await page.getByRole('button', { name: 'Pin outline', exact: true }).click();
+    await page.getByRole('button', { name: 'Open outline column', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Collapse outline column' })).toBeVisible();
     await block(FAR).hover();
     await block(FAR).getByRole('button', { name: 'Comment on block', exact: true }).click();
     const compose = page.getByRole('dialog', { name: 'Annotate selection' });

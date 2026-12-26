@@ -10,12 +10,13 @@ import (
 
 // slowly holds each request of this kind to the service until the test lets it
 // go on, with the status that it is given then: 0 is the service's own answer.
+// Of the POST ones it is only what makes a page.
 func (h *fakeShare) slowly(t *testing.T, method, prefix string) (goOn chan int) {
 	goOn = make(chan int)
 	h.Lock()
 	defer h.Unlock()
 	h.fail = func(m, path string) int {
-		if m != method || !strings.HasPrefix(path, prefix) {
+		if m != method || !strings.HasPrefix(path, prefix) || m == "POST" && !makesAPage(m, path) {
 			return 0
 		}
 		h.Unlock()
@@ -81,8 +82,8 @@ func TestASlowStartGoesOnAndIsAskedForAgain(t *testing.T) {
 	if view["working"] != nil || len(view["shared"].(object)["addresses"].([]any)) != 1 {
 		t.Fatal(view)
 	}
-	if n := h.count("POST pages/"); n != 1 {
-		t.Error("the page went out", n, "times")
+	if n := h.count("POST pages/"); n != 2 { // it is noted first
+		t.Error("the page went out", n-1, "times")
 	}
 	// Its end is told once: this is a new start.
 	f.guestAction(t, 105, "share.start", home, 409)

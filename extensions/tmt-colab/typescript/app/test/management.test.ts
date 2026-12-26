@@ -813,6 +813,8 @@ it('shares a page, and tells a refusal from no answer', async () => {
     expect(await shares.stop(v.page)).toEqual({ view, saved: undefined });
     more = { share: view, unconfirmed: true };
     expect(await shares.stop(v.page)).toEqual({ view, unconfirmed: true });
+    more = { share: view, undeleted: true };
+    expect(await shares.stop(v.page)).toEqual({ view, undeleted: true });
     more = { share: { ...view, working: 'start' } };
     expect(await shares.read(v.page)).toEqual({ ...view, working: 'start' });
     more = { share: { ...view, working: 'copy' } };

@@ -1,6 +1,6 @@
 import { commentsRegion, discussionThread } from '../test/comments-region.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
-import { commentsAction, pageAction } from '../test/page-actions.js';
+import { commentsStatus, pageAction } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
@@ -2492,7 +2492,7 @@ test('paired checkpoints precede an authenticated interleaved tail, preserve edi
   );
   await expect(page.getByTestId('comments-empty').locator('svg[data-none]')).toHaveCount(1);
   await expect(page.locator('.tmt-side-rail-count')).toHaveCount(0);
-  await expect(commentsAction(page)).toHaveAccessibleName('Comments (0)');
+  await expect(commentsStatus(page)).toHaveAccessibleName('Comments (0)');
   await expect(page.getByTestId('comment-entry')).toHaveCount(0);
   await (await pageAction(page, 'Source')).click();
   await expect(page.getByRole('textbox')).toHaveValue('<p>after tail</p>' + 'x'.repeat(300_000));

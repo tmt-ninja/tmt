@@ -410,7 +410,8 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await dialog.getByRole('button', { name: 'Close Managed page', exact: true }).click();
     await expect(page.locator('iframe')).toBeVisible();
     await page.reload();
-    await expect(commentsAction(page)).toBeVisible();
+    await expect(await commentsAction(page)).toBeVisible();
+    await page.keyboard.press('Escape');
     expect(recipient.received()).toHaveLength(0);
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
       0,

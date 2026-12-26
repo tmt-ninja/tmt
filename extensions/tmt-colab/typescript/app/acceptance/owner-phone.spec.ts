@@ -461,6 +461,10 @@ test('a refused file or a machine that went silent does not leave the phone with
       await expect(picture).toBeVisible({ timeout: 30_000 });
       await expect.poll(async () => (await drawn()).whole).toBe(200);
       const seen = await drawn();
+      const bar = () =>
+        Promise.all([pill(page).boundingBox(), page.locator('.colab-document-tabs').boundingBox()]);
+      const connected = await bar();
+      expect(connected).not.toContain(null);
       between.goSilent();
       const sign = page.locator('.colab-topbar-phone-title');
       await expect(sign).toHaveText('Reconnecting…', { timeout: 45_000 });
@@ -475,12 +479,16 @@ test('a refused file or a machine that went silent does not leave the phone with
           return backgroundColor;
         }, name);
       await expect(dot).toHaveCSS('background-color', await colour('--tmt-ui-color-waiting'));
+      await expect(sign).toBeInViewport({ ratio: 1 });
+      expect(await bar()).toEqual(connected);
+      await page.screenshot({ path: test.info().outputPath('offline.png') });
       expect(
         await sign.locator('> span').evaluate((word) => word.scrollWidth - word.clientWidth),
       ).toBe(0);
       expect(await drawn()).toEqual(seen);
       between.comeBack();
       await expect(sign).toHaveCount(0, { timeout: 45_000 });
+      expect(await bar()).toEqual(connected);
       expect(await drawn()).toEqual(seen);
       await expect(dot).toHaveCSS('background-color', await colour('--tmt-ui-color-working'));
       await text.tap();

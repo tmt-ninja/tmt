@@ -710,10 +710,21 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
         '.page-mobile-title:visible .page-meta-line button.page-meta-state',
       );
       const rest = page.viewportSize()!;
-      // At 1100 the pinned outline fits only before the side rail takes its space (#7523).
+      // Cover a page with no headings first, then the expanded column and collapsed ticks.
       for (const width of [undefined, 1440, 1100]) {
         if (width !== undefined) {
-          await page.evaluate(() => localStorage.setItem('tmt:colab:outline-pin', 'pinned'));
+          if (width === 1440) {
+            colab([
+              'block',
+              'insert',
+              created.pageId,
+              '--type',
+              'heading',
+              '--text',
+              'Release notes',
+            ]);
+            await page.evaluate(() => localStorage.setItem('tmt:colab:outline-pin', 'pinned'));
+          } else await page.evaluate(() => localStorage.removeItem('tmt:colab:outline-pin'));
           await page.setViewportSize({ width, height: rest.height });
         }
         await page.reload();
@@ -721,8 +732,11 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
           page.locator('[data-block-id]').filter({ hasText: 'Ship the fix' }),
         ).toBeVisible();
         if (width === 1440)
-          await expect(page.locator('.page-outline[data-inline-pinned]')).toHaveCount(1);
-        if (width === 1100) await expect(page.locator('.page-outline[data-strip]')).toHaveCount(1);
+          await expect(
+            page.locator('.tmt-side-rail .page-outline[data-inline-pinned]'),
+          ).toBeVisible();
+        if (width === 1100)
+          await expect(page.locator('.tmt-side-rail .page-outline-strip')).toBeVisible();
         await trigger.evaluate(() => document.fonts.ready.then(() => undefined));
         await trigger.click({ trial: true });
         const first = await page.evaluate(

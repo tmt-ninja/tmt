@@ -61,9 +61,16 @@ function panelPush(host: PanelPushHost): BrowserSidePanelPush {
       apply();
       return [];
     }
-    const outline = workspace.querySelector<HTMLElement>('.page-outline');
+    // Only measure the tools of this page. A drawer can have its own rail.
+    const controls = [
+      workspace.querySelector<HTMLElement>('.page-outline'),
+      workspace.parentElement?.querySelector<HTMLElement>(':scope > .tmt-side-rail'),
+    ].flatMap((element) =>
+      element?.getClientRects().length
+        ? [{ element, left: element.getBoundingClientRect().left }]
+        : [],
+    );
     const start = columnStart(workspace);
-    const outlineStart = outline?.getBoundingClientRect().left;
     const line =
       held && Math.abs(held.line() - held.top) < 1 ? held.line : topLine(workspace, host.inset());
     const top = line?.();
@@ -80,9 +87,33 @@ function panelPush(host: PanelPushHost): BrowserSidePanelPush {
       ':scope > .page-mobile-title, .structured-page-stage, .canvas > :not(.structured-layout, .html-outline)',
     ))
       shifts.push({ element, by });
-    if (outline?.isConnected && outlineStart !== undefined)
-      shifts.push({ element: outline, by: outlineStart - outline.getBoundingClientRect().left });
+    for (const { element, left } of controls)
+      if (element.getClientRects().length)
+        shifts.push({ element, by: left - element.getBoundingClientRect().left });
     return shifts;
+  };
+}
+
+/** Measure around one layout change. A second press starts from the visible position,
+ * even if the previous slide has not yet finished. The rail animates its own width. */
+export function moveOutline(push: BrowserSidePanelPush) {
+  let running: Animation[] = [];
+  return (change: () => void) => {
+    const shifts = push(() => {
+      running.forEach((animation) => animation.cancel());
+      running = [];
+      flushSync(change);
+    });
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const { element, by } of shifts) {
+      if (Math.abs(by) < 0.5 || element.matches('.page-outline, .tmt-side-rail')) continue;
+      running.push(
+        element.animate(
+          { translate: [`${by}px 0`, '0px 0'] },
+          { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+        ),
+      );
+    }
   };
 }
 

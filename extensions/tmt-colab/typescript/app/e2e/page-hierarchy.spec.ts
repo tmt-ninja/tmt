@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { moreAction } from '../test/page-actions.js';
 import { capturePath, reviewScreenshot } from './captures.js';
@@ -10,6 +10,13 @@ const PAGE = { remote: id(1), launch: id(53), elsewhere: id(54) };
 
 /** Pages of tests whose cases run as steps, each case with one mount. */
 const stepped = new WeakSet<Page>();
+
+async function expectStateInHeading(chip: Locator, width: number) {
+  if (width > 900) return expect(chip).toHaveCount(0);
+  // The phone sizes its bar from the chip, but only the page heading announces the state.
+  await expect(chip).toHaveCSS('visibility', 'hidden');
+  await expect(chip).toBeHidden();
+}
 async function mount(
   page: Page,
   scenario: 'tree' | 'empty' | 'filled' | 'work-fields' = 'tree',
@@ -111,16 +118,18 @@ test('an owner change on another device refuses the stale choice', async ({ page
   expect(await page.evaluate(() => window.__workPage!.calls)).toEqual([]);
 });
 
-/** The bar's status chip opens the page's details: a popover, or a sheet up to 900px (#6652). */
+/** The status button opens page details. The bar's read-only summary has no action. */
 async function openDetails(page: Page) {
   await page
-    .locator('.tmt-ui-topbar:visible .page-bar-status, .page-mobile-title:visible .page-meta-state')
+    .locator(
+      '.tmt-ui-topbar:visible button.page-bar-status, .page-mobile-title:visible button.page-meta-state',
+    )
     .click();
   const details = page.locator('.page-status-details:visible');
   await expect(details).toBeVisible();
   return details;
 }
-const field = (details: import('@playwright/test').Locator, name: string) =>
+const field = (details: Locator, name: string) =>
   details
     .locator('.page-status-fields dt')
     .filter({ hasText: new RegExp(`^${name}$`) })
@@ -341,7 +350,9 @@ for (const width of [390, 320])
     expect(await title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
     await page.keyboard.press('Escape');
     await moreAction(page).click();
-    await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toBeVisible();
+    await expect(
+      page.getByRole('menuitem', { name: /^(Pin to Home|Unpin from Home)$/ }),
+    ).toBeVisible();
     await page.keyboard.press('Escape');
     await reviewScreenshot(page, `shared-long-title-bar-${width}.png`);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -471,7 +482,7 @@ for (const width of [1440, 390])
       await page.keyboard.press('Escape');
       await expect(capsule).toHaveAttribute('aria-expanded', 'false');
       await page.evaluate(() => window.scrollTo(0, 0));
-      await expect(bar.locator('.page-state-chip')).toHaveCount(0);
+      await expectStateInHeading(bar.locator('.page-state-chip'), width);
       await expect(topNumber).toHaveCount(0);
       await expect(pageNumber).toBeVisible();
 
@@ -803,6 +814,27 @@ for (const width of [1440, 390])
       }
     });
 
+for (const width of [1440, 390])
+  test(`More keeps keyboard focus in both directions at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'work-fields', true, true);
+    const more = moreAction(page);
+    await more.focus();
+    for (const depth of [600, 0]) {
+      await page.evaluate((y) => window.scrollTo(0, y), depth);
+      await expect(
+        page
+          .locator(depth ? '.page-more-sticky' : '.page-title-row')
+          .getByRole('button', { name: 'More', exact: true }),
+      ).toBeFocused();
+      expect(await page.evaluate(() => scrollY)).toBe(depth);
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('menuitem', { name: /^Comments/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+    }
+  });
+
 test('the scrolled page keeps its tab and shows its state at each width and color scheme', async ({
   page,
 }) => {
@@ -836,7 +868,7 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
             animations: 'disabled',
           });
 
-        await expect(chip).toHaveCount(0);
+        await expectStateInHeading(chip, width);
         await expect(crumb).toHaveCount(0);
         await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await frame('top');
@@ -890,7 +922,7 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
         };
         await page.evaluate(() => window.scrollTo(0, 1));
         await expectBareChrome();
-        await expect(chip).toHaveCount(0);
+        await expectStateInHeading(chip, width);
 
         const mid = await h1.evaluate((node) => {
           const bar = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
@@ -899,7 +931,7 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
           return Math.max(1, Math.floor((titleBottom - barBottom) / 2));
         });
         await page.evaluate((y) => window.scrollTo(0, y), mid);
-        await expect(chip).toHaveCount(0);
+        await expectStateInHeading(chip, width);
         await expectBareChrome();
         await frame('mid');
 
@@ -965,7 +997,7 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
         await page.keyboard.press('Escape');
         await expect(pill).toHaveAttribute('aria-expanded', 'false');
         await page.evaluate(() => window.scrollTo(0, 0));
-        await expect(chip).toHaveCount(0);
+        await expectStateInHeading(chip, width);
         await expect(crumb).toHaveCount(0);
         await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         if (width === 1440 && colorScheme === 'light') {

@@ -1,8 +1,17 @@
 import { RemoteMoreMenu, useRemoteHeaderSource } from './remote-header.js';
-import { Ellipsis } from 'lucide-react';
-import { useContext, useState, useSyncExternalStore } from 'react';
+import { Ellipsis, MessagesSquare, Library, ListChecks, MousePointer2 } from 'lucide-react';
+import { useDocumentStrip } from './document-tabs.js';
+import { createPortal } from 'react-dom';
+import {
+  type Ref,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { PageMenu as BrowserMenu } from './page-menu.js';
-import type { BrowserMenuItem } from '@tmt/browser-ui/react';
+import { BrowserIconAction, type BrowserMenuItem } from '@tmt/browser-ui/react';
 import {
   Share2,
   Folder,
@@ -55,19 +64,104 @@ export type PageHeaderAction =
   | 'template-settings'
   | 'template-remove';
 
-/** Where the More trigger is (the last visible button of the page's More menu on the side rail,
- * outside any open menu), for a menu opened from one of its items that belongs beside it. */
-export function moreButtonRect(): DOMRect | undefined {
-  const rects = [...document.querySelectorAll('.page-header-actions button')]
-    .filter((button) => !button.closest('dialog, [role="menu"]'))
-    .map((button) => button.getBoundingClientRect())
-    .filter((rect) => rect.width > 0);
-  return rects[rects.length - 1];
+/** The trigger stays in the heading when its menu closes and the selected tool opens. */
+export function moreButton(): HTMLButtonElement | undefined {
+  return [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '.page-header-actions button[aria-haspopup="menu"]',
+    ),
+  ].find(
+    (button) => !button.closest('dialog, [role="menu"]') && button.getClientRects().length > 0,
+  );
 }
 
-/** The page's More menu: the side rail's last control, after the page tools. */
+export function moreButtonRect(): DOMRect | undefined {
+  return moreButton()?.getBoundingClientRect();
+}
+
+/** Keeps this window's tab without changing the owner's Home list. */
+function TabPin() {
+  const tabs = useDocumentStrip();
+  if (!tabs?.current || !tabs.togglePin) return null;
+  const kept = tabs.preview !== tabs.current;
+  return (
+    <button
+      type="button"
+      className="page-tab-pin"
+      aria-label="Pin tab"
+      aria-pressed={kept}
+      title={kept ? 'Unpin this tab' : 'Pin to keep it as a tab'}
+      onClick={(event) => {
+        if (event.isTrusted) tabs.togglePin?.();
+      }}
+    >
+      <Pin aria-hidden="true" fill={kept ? 'currentColor' : 'none'} />
+      <span>{kept ? 'Pinned' : 'Pin'}</span>
+    </button>
+  );
+}
+
+export function ChatHeading({
+  name,
+  state,
+  closeButton,
+  close,
+}: {
+  name?: string;
+  state?: string;
+  closeButton?: Ref<HTMLButtonElement>;
+  close(): void;
+}) {
+  return (
+    <header className="page-chat-heading">
+      <Bot aria-hidden="true" />
+      <div>
+        <strong title={name}>{name ?? text.pageAgent}</strong>
+        <span data-state={state}>
+          {state === 'loading'
+            ? text.loading
+            : state === 'working'
+              ? 'Working'
+              : state === 'idle'
+                ? 'Idle'
+                : state === 'ended'
+                  ? 'Ended'
+                  : name
+                    ? 'Status unavailable'
+                    : 'Unassigned'}
+        </span>
+      </div>
+      <span className="page-chat-back">
+        <BrowserIconAction
+          buttonRef={closeButton}
+          type="button"
+          variant="text"
+          label={text.discussionClose}
+          icon={<X aria-hidden="true" />}
+          onActivate={(event) => {
+            if (event.isTrusted) close();
+          }}
+        />
+      </span>
+    </header>
+  );
+}
+
+interface PageTools {
+  comments?: number;
+  unseen: boolean;
+  resources?: number;
+  todos?: number;
+  selecting: boolean;
+  commentsOpen(): void;
+  resourcesOpen(): void;
+  tidyOpen?(): void;
+  select?(): void;
+}
 export function PageHeaderActions({
+  menuSlot,
   attention,
+  tools,
   files,
   canExport,
   canManage,
@@ -92,7 +186,9 @@ export function PageHeaderActions({
   template,
   onSelect,
 }: {
+  menuSlot?: HTMLElement | null;
   attention?: PageAttention;
+  tools?: PageTools;
   files: number;
   canExport: boolean;
   canManage: boolean;
@@ -130,11 +226,22 @@ export function PageHeaderActions({
   const sharedBar = useContext(SharedTopBar);
   const remoteAvailable = useRemoteHeaderSource() && !sharedBar;
   const [attentionOpen, setAttentionOpen] = useState(false);
+  // The trigger remounts when it crosses between the title and the sticky bar.
+  // Focus events from the portal still pass through the same navigation owner.
+  const focusedMore = useRef(false);
+  useLayoutEffect(() => {
+    if (focusedMore.current && document.activeElement === document.body)
+      moreButton()?.focus({ preventScroll: true });
+  }, [menuSlot]);
   const count = attention ? pendingNeedsYouCount(attention.ready, attention.items) : 0;
   const waiting = count
     ? [{ key: 'needs-you', label: text.needsYouLabel(count), leadingIcon: <CircleHelp /> }]
     : [];
-  const pinItem = pinMenuItem(pin, canProjects, readOnly);
+  const homePin = pinMenuItem(pin, canProjects, readOnly);
+  const pinItem =
+    homePin && tools
+      ? { ...homePin, label: pin?.pinned ? 'Unpin from Home' : 'Pin to Home' }
+      : homePin;
   // After Pin and before About, set apart (#5077).
   const templateItems: BrowserMenuItem[] =
     template === 'save'
@@ -222,7 +329,14 @@ export function PageHeaderActions({
         ...(canProjects
           ? [{ key: 'projects', label: text.projectsItem, leadingIcon: <Folder /> }]
           : []),
-        ...(pinItem ? [{ ...pinItem, leadingIcon: <Pin /> }] : []),
+        ...(pinItem
+          ? [
+              {
+                ...pinItem,
+                leadingIcon: <Pin />,
+              },
+            ]
+          : []),
         ...(canMove
           ? [{ key: 'put-under', label: text.workBand.putUnder, leadingIcon: <CornerDownRight /> }]
           : []),
@@ -325,10 +439,54 @@ export function PageHeaderActions({
       index === 0 ? { ...item, heading: group.heading, separated: groupIndex > 0 } : item,
     ),
   );
+  const menuItems = sharedBar ? groupedItems : legacyItems.filter(offered);
+  const commentsLabel = tools && text.commentsLabel(tools.comments, tools.unseen);
+  const shortcuts: BrowserMenuItem[] = tools
+    ? [
+        {
+          key: 'comments',
+          label: sharedBar ? text.comments : commentsLabel!,
+          meta: sharedBar && tools.comments !== undefined ? String(tools.comments) : undefined,
+          leadingIcon: <MessagesSquare />,
+          detail: tools.unseen ? text.threadUnseen : undefined,
+        },
+        ...(tools.tidyOpen
+          ? [
+              {
+                key: 'tidy',
+                label: text.tidy.tab,
+                leadingIcon: <ListChecks />,
+                meta: tools.todos === undefined ? undefined : String(tools.todos),
+              },
+            ]
+          : []),
+        ...(tools.select
+          ? [
+              {
+                key: 'select',
+                label: text.selectionMode,
+                role: 'menuitemcheckbox' as const,
+                checked: remoteAvailable ? undefined : tools.selecting,
+                leadingIcon: <MousePointer2 />,
+              },
+            ]
+          : []),
+        {
+          key: 'resources',
+          label: text.resources.tab,
+          leadingIcon: <Library />,
+          meta: tools.resources === undefined ? undefined : String(tools.resources),
+        },
+      ]
+    : [];
   const more = {
-    items: sharedBar ? groupedItems : legacyItems.filter(offered),
+    items: tools ? [...shortcuts, ...menuItems.filter((item) => item.key !== 'share')] : menuItems,
     onSelect: (key: string) => {
-      if (key === 'needs-you') setAttentionOpen(true);
+      if (key === 'comments') tools?.commentsOpen();
+      else if (key === 'tidy') tools?.tidyOpen?.();
+      else if (key === 'select') tools?.select?.();
+      else if (key === 'resources') tools?.resourcesOpen();
+      else if (key === 'needs-you') setAttentionOpen(true);
       else if (key === 'share') onSelect('manage');
       else if (key === 'convert') onConvert?.();
       else if (key === 'revert') onRevert?.();
@@ -359,10 +517,10 @@ export function PageHeaderActions({
       else setThemeChoice(key as ThemeChoice);
     },
   };
-  return (
-    <nav className="page-header-actions" aria-label={text.pageHeaderActions}>
+  const menu = (
+    <>
       {remoteAvailable ? (
-        <RemoteMoreMenu remoteAfter="share" {...more} />
+        <RemoteMoreMenu remoteAfter={tools ? 'resources' : 'share'} {...more} />
       ) : (
         <BrowserMenu
           label={text.more}
@@ -379,11 +537,54 @@ export function PageHeaderActions({
           {...more}
         />
       )}
+      {commentsLabel && (
+        <span role="status" className="page-comments-status" aria-label={commentsLabel}>
+          <span className="tmt-ui-visually-hidden">{commentsLabel}</span>
+          {tools?.unseen && !count && <span className="page-needs-dot" aria-hidden="true" />}
+        </span>
+      )}
       {count > 0 && (
         <span role="status" aria-label={text.needsYouLabel(count)} className="page-needs-dot" />
       )}
       {attention && (
         <NeedsYouMenu {...attention} open={attentionOpen} onOpenChange={setAttentionOpen} />
+      )}
+    </>
+  );
+  return (
+    <nav
+      className="page-header-actions"
+      aria-label={text.pageHeaderActions}
+      onFocusCapture={(event) => {
+        focusedMore.current = event.target.matches('button[aria-haspopup="menu"]');
+      }}
+      onBlurCapture={() => {
+        focusedMore.current = false;
+      }}
+    >
+      {tools && <TabPin />}
+      {tools && !elsewhere && canManage && (
+        <button
+          type="button"
+          className="page-share"
+          onClick={(event) => {
+            if (event.isTrusted) onSelect('manage');
+          }}
+          aria-label="Share"
+          aria-description={access}
+          title={access}
+        >
+          <Share2 aria-hidden="true" />
+          <span>Share</span>
+        </button>
+      )}
+      {menuSlot ? (
+        <>
+          <span className="page-more-reserve" aria-hidden />
+          {createPortal(menu, menuSlot)}
+        </>
+      ) : (
+        menu
       )}
     </nav>
   );

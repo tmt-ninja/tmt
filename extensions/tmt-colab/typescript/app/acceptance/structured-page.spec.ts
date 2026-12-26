@@ -3,13 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { backToComments, discussionThread, openCard } from '../test/comments-region.js';
-import { pageAction, sidePanelAtRest } from '../test/page-actions.js';
+import { pageAction, sidePanelAtRest, commentsAction } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, run } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
-import { OUTLINE_STRIP_WIDTH } from '../src/frame-geometry.js';
 import { text } from '../src/strings.js';
 import { topmostAtViewerCorner } from '../test/layer-order.js';
 import { capturePath } from '../e2e/captures.js';
@@ -341,7 +340,9 @@ test('Structured page chrome keeps the live count and title readable at desktop 
           await expect(copy).toBeVisible();
           await expect(copy).toHaveAccessibleDescription('Copy work number');
           const outline = page.locator('.structured-layout > .page-outline');
-          await expect(outline).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          // Cover the text under the sticky row even before the first scroll event.
+          const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
+          await expect(outline).toHaveCSS('background-color', paper);
           await expect(outline).toHaveCSS('border-top-width', '0px');
           await expect(outline).toHaveCSS('border-bottom-width', '0px');
           await expect(outline.locator('.page-outline-phone')).toBeVisible();
@@ -420,13 +421,9 @@ test('Structured page chrome keeps the live count and title readable at desktop 
         // Nothing else hangs from the scrolled bar either: no phone sub-row, no edge meter.
         await expect(page.locator('.page-bar-subrow')).toBeHidden();
         await expect(page.locator('.page-bar-edge')).toHaveCount(0);
-        // The page's More menu is the rail's last control, the phone bar's too (Ben, 12-02).
-        await expect(shellBar.getByRole('button', { name: text.more, exact: true })).toHaveCount(0);
-        await expect(
-          page
-            .getByRole('group', { name: text.pageTools, exact: true })
-            .getByRole('button', { name: text.more, exact: true }),
-        ).toBeVisible();
+        // Once the title leaves, the same action moves into the bare bar.
+        await expect(shellBar.getByRole('button', { name: text.more, exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: text.more, exact: true })).toHaveCount(1);
         const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
         expect(paper).toMatch(/^rgb\(/u);
         if (width === 390)
@@ -596,7 +593,7 @@ test('the collapsed desktop board uses one centered column for all block types a
 
     for (const width of [1440, 1280, 1512, 1920, 2560]) {
       await page.setViewportSize({ width, height: 1000 });
-      await expect(shell.locator('.page-outline[data-strip]')).toBeVisible();
+      await expect(shell.locator('.tmt-side-rail .page-outline[data-strip]')).toBeVisible();
       const commentLeft: Record<string, number> = {};
       for (const [kind, id] of Object.entries(ids)) commentLeft[kind] = await commentOn(id);
       await page.mouse.move(0, 0);
@@ -627,7 +624,8 @@ test('the collapsed desktop board uses one centered column for all block types a
         return {
           workspace: edge('.workspace:has(.structured-layout)'),
           rail: edge('.tmt-side-rail'),
-          strip: edge('.structured-layout > .page-outline[data-strip]'),
+          strip: edge('.tmt-side-rail .page-outline[data-strip]'),
+          actions: edge('.page-title-row > .page-header-actions'),
           stage: edge('.structured-page-stage[data-shell-content-column]'),
           titleRow: edge('.page-mobile-title .page-title-row'),
           title: edge('.page-mobile-title h1'),
@@ -667,9 +665,10 @@ test('the collapsed desktop board uses one centered column for all block types a
         expect
           .soft(Math.abs(actual - target), `${width}px ${what}: ${actual} vs ${target}`)
           .toBeLessThanOrEqual(1);
-      near(strip.left, workspace.left + 16, 'strip left padding');
-      near(strip.right - strip.left, OUTLINE_STRIP_WIDTH, 'strip width');
-      near(track.right - track.left, 960, 'stage width');
+      near(rail.left, workspace.right + 8, 'space before the tools');
+      near(strip.left + strip.right, rail.left + rail.right, 'strip centred on the rail');
+      near(strip.right - strip.left, 46, 'strip width');
+      near(track.right - track.left, 884, '800px column with handles and marker lane');
       // The title keeps the full stage. Each block’s content ends before the 28 px comment lane.
       const content = { left: track.left + 56, right: track.right - 28 };
       // That content is centred between the screen's left edge and the side rail (Ben, #7194):
@@ -690,7 +689,8 @@ test('the collapsed desktop board uses one centered column for all block types a
       expect(tile.left).toBe(content.left);
       near(tile.right - tile.left, 64, 'icon tile width');
       near(title.left, tile.right + 16, 'H1 start after the icon tile');
-      near(title.right, track.right, 'H1 end');
+      near(title.right, rects.actions.left - 16, 'H1 ends before the page actions');
+      near(rects.actions.right, track.right, 'page actions end');
       // A projectless top-level page renders no crumb prefix (#7113); the exact pill-to-crumb gap
       // (#7084) is asserted below on a page in a project.
       expect.soft(crumbPrefixCount, `${width}px no crumb prefix`).toBe(0);
@@ -783,7 +783,7 @@ for (const media of ['image', 'mockup'] as const) {
       const stage = page.locator('.structured-page-stage[data-shell-content-column]');
       await expect(stage).toBeVisible();
       await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
-      await expect(stage).toHaveCSS('width', '960px');
+      await expect(stage).toHaveCSS('width', '884px');
       if (media === 'image') {
         const image = stage.getByRole('img', { name: 'Phone crop' });
         await expect(image).toBeVisible();
@@ -1022,10 +1022,7 @@ for (const width of [1440, 390])
         }),
       ]);
       await expect(page.getByRole('img', { name: 'Release sketch' })).toBeVisible();
-      await page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: /^Comments/ })
-        .click();
+      await (await commentsAction(page)).click();
       await expect(page.locator('.tmt-side-panel[aria-label="Page panel"]')).toBeVisible();
       await sidePanelAtRest(page);
       await page.getByRole('button', { name: 'Image 1: open viewer' }).press('Enter');
@@ -1036,9 +1033,8 @@ for (const width of [1440, 390])
   });
 
 // Ben (12-02): a Colab page reserves no bar background and names no project in the bar, on HTML
-// pages as on block pages; scrolled, the title joins the pill; the page's More menu is the side
-// rail's last control.
-test('an HTML page in a project has a bare bar, no project crumb and More on the rail', async () => {
+// pages as on block pages. Scrolled, the title and More join the pill.
+test('an HTML page in a project has a bare bar, no project crumb and one reachable More', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const browser = await pairBrowser(world, 'bare-bar-owner');
@@ -1068,8 +1064,7 @@ test('an HTML page in a project has a bare bar, no project crumb and More on the
     ) as { path: string };
     const page = await browser.context.newPage();
     const shellBar = page.locator('.tmt-ui-shell-bar');
-    const rail = page.getByRole('group', { name: text.pageTools, exact: true });
-    const expectBare = async () => {
+    const expectBare = async (scrolled = false) => {
       await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
       await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(shellBar.locator('.tmt-ui-topbar')).toHaveCSS(
@@ -1081,8 +1076,9 @@ test('an HTML page in a project has a bare bar, no project crumb and More on the
       );
       await expect(shellBar.locator('.tmt-ui-shell-open')).toHaveCSS('background-color', /^rgb\(/u);
       await expect(shellBar.locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
-      await expect(shellBar.getByRole('button', { name: text.more, exact: true })).toHaveCount(0);
-      await expect(rail.getByRole('button', { name: text.more, exact: true })).toBeVisible();
+      const location = scrolled ? shellBar : page.locator('.page-title-row');
+      await expect(location.getByRole('button', { name: text.more, exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: text.more, exact: true })).toHaveCount(1);
     };
     for (const width of [1440, 390])
       for (const colorScheme of ['light', 'dark'] as const) {
@@ -1112,7 +1108,7 @@ test('an HTML page in a project has a bare bar, no project crumb and More on the
             }),
           )
           .toBe(900);
-        await expectBare();
+        await expectBare(true);
         // Scrolled, the page's tab names it, or a phone's title on a fill of its own (#8814), as on a
         // block page: nothing unbacked sits over the page (lead, 12-02).
         if (width === 390) {

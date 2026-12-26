@@ -281,6 +281,21 @@ test.describe('share by link', () => {
     await expect(links(page).getByRole('status')).toContainText('An earlier link of this page');
   });
 
+  test('says that the online copy is left when the page is home', async ({ page }, info) => {
+    for (const width of [1440, 390]) {
+      await shares(page, 'stop-undeleted', { width });
+      await links(page).getByRole('button', { name: 'Stop sharing…' }).click();
+      await links(page).getByRole('button', { name: 'Stop sharing', exact: true }).click();
+      const said = links(page).getByRole('status');
+      await expect(said).toContainText('The online copy is not deleted yet.');
+      await expect(said).toContainText('tmt colab share stop PAGE');
+      await expect(links(page).getByRole('alert')).toHaveCount(0);
+      await expect(links(page).getByRole('button', { name: 'Share page' })).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`undeleted-${width}.png`) });
+    }
+  });
+
   test('a long share says that it goes on, and Escape closes the dialog', async ({ page }) => {
     await shares(page, 'long');
     await links(page).getByRole('button', { name: 'Share page' }).click();

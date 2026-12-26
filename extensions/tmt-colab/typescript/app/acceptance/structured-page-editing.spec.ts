@@ -1664,7 +1664,10 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
         exact: true,
       }),
     ).toBeVisible();
-    await commentsClose(page, 'discussion').click();
+    const inline = page.locator('.inline-discussion');
+    await expect(inline.getByText(message, { exact: true })).toBeVisible();
+    await inline.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+    await expect(inline).toBeHidden();
     await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
     // The same drag quotes the selected text at phone width.
     await sidePanelAtRest(page);
@@ -1973,7 +1976,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
     await expect(preview).toBeVisible();
     // The image's frame fills the column; the image sits inside its inset (#7310).
     const framed = preview.locator('xpath=..');
-    await expect.poll(async () => (await framed.boundingBox())?.width).toBeCloseTo(876, 0);
+    await expect.poll(async () => (await framed.boundingBox())?.width).toBeCloseTo(800, 0);
 
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
     const action = (id: string) =>
@@ -2840,6 +2843,7 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
       await expect(target).not.toBeInViewport();
       await page.goto(direct.link);
       await expect(target).toBeInViewport();
+      const directTop = (await target.boundingBox())!.y;
       await page.goto(hereUrl);
       await expect(mention).toContainText('Tag the release');
       // The router records the document's scroll event before it snapshots a history entry.
@@ -2869,6 +2873,10 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
       await expect(page).toHaveURL(destination.href);
       await expect(target).toContainText('Tag the release');
       await expect(target, `mention destination at ${width}px`).toBeInViewport();
+      // Both paths land at the same block, including after the rail has mounted.
+      await expect
+        .poll(async () => Math.abs((await target.boundingBox())!.y - directTop))
+        .toBeLessThanOrEqual(1);
       const outline = page.getByRole('navigation', { name: 'Page outline' });
       if (width === 390)
         await expect(outline.locator('.page-outline-toggle')).toContainText('Release steps');

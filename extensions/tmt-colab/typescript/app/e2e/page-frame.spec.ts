@@ -95,11 +95,12 @@ test('a held open shows the frame by 400 ms and gives way as soon as the page is
       name: /files|share|export|manage/i,
     }),
   ).toHaveCount(0);
-  // The rail is there (#8815). Its openers work, because the panel is the window's; More waits.
-  await expect(frame(page).locator('[inert]').getByRole('button')).toHaveText(['More']);
-  await expect(
-    frame(page).getByRole('group', { name: 'Page tools' }).getByRole('button'),
-  ).toHaveText(['Chat', 'Comments', 'Resources', 'More']);
+  // A first open reserves the outline and exposes only the window's Chat action.
+  const tools = frame(page).getByRole('group', { name: 'Page tools' });
+  await expect(tools.getByRole('button')).toHaveText(['Chat']);
+  await expect(tools.getByRole('button', { name: 'Chat' })).toBeEnabled();
+  await expect(tools.locator('.page-outline-slot[data-opening]')).toHaveCount(1);
+  await expect(frame(page).getByText('More', { exact: true })).toHaveCount(0);
   // Reduced motion (this suite's default) shows the mark still.
   const animations = await frame(page).evaluate(
     (element) =>

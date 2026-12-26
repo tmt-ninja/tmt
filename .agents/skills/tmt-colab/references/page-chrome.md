@@ -65,9 +65,9 @@ The retained Files upload draft and admitted read owner do not unmount during
 that switch. Only explicit Preview/Download reads bytes, and only confirmation
 writes a file-reference removal; decorative type marks are inert.
 
-The rail's panel (`BrowserSidePanel`, named Page panel) holds Chat, Comments and, on a writable
-block page with an Owner, To-dos. The rail's Tidy to-dos only opens and closes that tab; it never
-sends (Ben, #7157). The tab lists the page's to-dos under the nearest heading above each
+The page uses one retained `BrowserSidePanel`. Chat has an Owner and activity heading with
+Close. More opens Comments, Resources and, on a writable block page with an Owner, To-dos.
+Choosing To-dos opens the tab without sending a message (#7157). The tab lists the page's to-dos under the nearest heading above each
 (`pageTodoGroups`), read only, a subsection indented under its heading and each heading with the
 page heading's own progress (`sectionProgress`), or an empty state. Its footer's one trusted Send,
 offered on a page without to-dos too (Ben, #7157), asks the page's Owner to tidy the checklists through Chat's quick send. Send is disabled, with its reason, while
@@ -79,16 +79,19 @@ opens and until its first answer, so the pill's one mark does not blink between 
 shell comes with Remote, of any age: what is new to it goes through a new optional method, never as a
 new value through an old one (#9299).
 
-`page-header-actions.tsx` owns the page's More menu. It is the side rail's last control, after
-Chat, Comments, Select and Tidy (`BrowserSideRail`'s `end` slot): after a separator on a wide
-window, the phone bar's last item, named there like the other tools (Ben, 12-02). A Design page has
-none; routes without the rail (Home, All pages, Remote) keep their own menus. Search is the shell
-pill's. More lists, top to bottom: Share… (the page's sharing and connection words as secondary text; it
-opens the Manage dialog), Remote (the submenu above), Projects… (when the viewer writes
-projects; opens the picker below), Pin to top / Unpin (below 640px, once the owner list confirms a
-non-archived page the viewer can write), Agent status (writers only; the read-only presence
-observations return focus to More on close), Files (count; while the page holds a file or the viewer can add
-one), Source, Removed blocks… (a page of the page store, for who can write it), Export page, a rule, then Manage page, Theme: Light/Dark/System and About this page.
+On a mounted document, `page-header-actions.tsx` puts Pin, Share and More beside the title.
+Share opens Manage when available. More moves into the bar once the heading scrolls out of
+view. A placeholder preserves the title's measure. The menu starts with Comments, To-dos
+when available, Selection mode on eligible HTML pages, and Resources. Counts and unseen
+state follow the same verified page data when the menu is closed. Remote, when present,
+follows Resources. The remaining groups offer page actions, files, source, export,
+management and About according to the viewer's capabilities. Design pages have no page
+menu. The embedded and shell routes retain their own controls.
+
+`document-tabs.tsx` uses an italic preview tab for ordinary visits. Pin keeps the page in
+this window when another page opens. Explicitly opened tabs are kept too. The title's Pin
+changes only the tab strip. The shared menu's Pin to Home changes the stored page list.
+
 Every Colab page route (an open page, its opening frame, a shell page) uses the
 [shared flat bar surface](../../../../design/browser-ui/README.md#shared-top-bar), at rest and
 scrolled; Work and section routes keep the standard bar. On a page route the bar reserves no background and no rule, content passes under the bare
@@ -107,11 +110,14 @@ then quiet project labels. The state word opens status details. More → Project
 existing project picker when the viewer can write. Section counts sit beside their headings;
 progress marks remain in the outline.
 
-On a wide page the reading column's content is centred between the screen's left edge and the
-side rail, or a pushing panel (#7194). The outline strip at the screen edge pushes it right only
-when it would come within 16px of the strip. Hovering the strip opens the outline with a gap on
-its content-facing side. While the list is open, a tick jumps directly to its heading. The list
-closes when the pointer leaves the strip and list or on Escape.
+Above 900px the right column holds Chat and the outline ticks on one surface. The preview
+opens to the left on hover or keyboard focus and leaves room above and below the viewport
+edges. A pointed tick highlights its row. The preview stays open on the way to the list and
+closes on Escape or after the pointer leaves both. The chevron replaces the ticks with the
+outline column. Collapse restores hover. The desktop outline preference follows the browser.
+Chat and outline open independently. When both are open, the outline sits beside Chat.
+A compact HTML view keeps its toggle. The phone's block outline opens over the document
+and closes on a jump without changing the article's height.
 
 When a pushing panel opens or closes, `panel-push.ts` is the page's part of the
 [shared movement](../../../../design/browser-ui/README.md#motion): it changes the width once, reads
@@ -135,7 +141,7 @@ shows Plus and Project.
 Below 640px only the header group reduces to Plus. List rows show the first pill, a count of the
 rest and Plus at both widths; empty rows show Plus alone. The group opens the existing
 `PageProjectsMenu` (up to eight projects, New project… names one and puts this page in it).
-The row's ⋯ → Projects… and `l`, and the rail's More → Projects…, use that same open request.
+The row's ⋯ → Projects… and `l`, and the page's More → Projects…, use that same open request.
 Each group is one visible focus target, exposes every membership in its accessible name/title,
 and restores focus on close without taking focus away from a new dialog. Writer row pills open
 the picker; a project is a search-bar condition chip selected through Filter. Its Project group
@@ -145,37 +151,25 @@ Access text uses an ellipsis with the full text available on hover. The chips co
 from the list reads nothing extra. A page opened by a link has no list yet: it reads `spaceHome(signal)`
 once on open (#4130), and leaving the page aborts that read through the signal, so no read outlives
 the page. The owner list is also read when the picker opens and after each write. A header whose viewer
-cannot write projects shows no project control. The desktop pin beside the chips and the phone's More item use
-the same `PageProjects` write, owner-list refresh and refusal words; the menu only projects its
-confirmed pin state and pending write. Archived pages and non-writers have no pin item. Below 480px a pin
+cannot write projects shows no project control. Pin to Home in More uses the `PageProjects` write, owner-list
+refresh and refusal words at every width. It reflects the confirmed pin state and pending
+write. Archived pages and non-writers have no Home pin item. Below 480px a pin
 refusal also appears in a closable shared inline Alert in flow under the header, using the same refusal
 words. In the shell it joins the header slot, pushing the phone sub-bar and page down by its height. That notice alone announces the failure at that width; the header keeps its mark. Success,
 leaving the page or Close clears it; at 480px and wider the existing header alert is unchanged.
 Each moved action keeps its accessible name and handler. Icons are centralized inline SVG;
 labels supply hover and keyboard-focus tooltips. Counts come from the existing page projection.
-The selection control, the Chat action and the Comments action are one capsule, the dock, in the page's
-corner (one border, radius and the design system's overlay shadow, token gaps between equal
-`floating-action-size` buttons), in
-that order. Each button's hover and keyboard tooltip is centered above the whole capsule,
-with at least the shared tooltip's `--tmt-ui-toggle-gap` spacing outside the painted label;
-`BrowserIconAction.tooltipPlacement` owns that geometry without changing names or activation.
-Chat and Discussion open in the same retained non-modal floating frame above the measured dock.
-Its width uses `dock-width`; narrow screens use `space-m` side gutters. Its height fills the
-available viewport from `space-m` below the top bar to the measured clearance above the dock. The dock remains visible and highlights the open action; the page remains
-interactive. Chat keeps its existing messages, composer, audience and mode. Unread is a decorative waiting
-dot at the action's upper-right corner; `Chat · Unread` remains its accessible name and tooltip,
-and opening clears it without resizing the dock. Comments shows
-the open-thread count (`.dock-count`, held while threads verify), as plain text; unseen status
-stays in the action's accessible name. The dock motion clips the window to the dock and is
-suppressed under reduced motion; a panel already open on mount has no opening motion.
-The rail opens Chat, Comments, To-dos when available and the separate Resources panel. On phones, the
-sheet sits above the rail so readers can switch panels directly.
-Resources counts the non-removed entries in its default list. Only HTML pages keep Selection
-mode, for picking whole rendered elements. Block pages offer Annotate for selected text and
-Comment on the block. Comments has no keyboard shortcut.
-Its mark plus `Unread` (also on the Chat menu entry) is device-local reply attention,
-not the unresolved/Unseen count. Only visible Chat history at its end clears it;
-toast dismissal/expiry, closing and reload do not. Close/Escape restores the opener.
+The Chat launcher shows an unread dot and the number of unconfirmed sends when present.
+Unread is device-local reply attention. Only visible history at its end clears it. Comments
+keeps its own open-thread count and unseen status in the heading and More. Resources counts
+the non-removed entries in its default list. While HTML selection is active, a temporary
+control beside Chat exits the mode. A block page offers Annotate on selected text and
+Comment on the block. Opening a block marker places the retained discussion under that
+block. Opening the list or an HTML marker uses the panel. Comments has no keyboard shortcut.
+
+On phones the Chat button floats at the bottom right. Chat fills the screen. Other sheets
+leave the button reachable. Changing views preserves both conversation drafts. Opening
+from a saved state skips the entrance motion, and reduced motion skips the slide.
 `BrowserMenu` retains its row trigger for conversation actions and accepts an icon for
 headers; keyboard navigation skips disabled entries, Escape returns focus, and selection
 returns focus before opening a portal. Open header menus sit above the update row and
@@ -198,9 +192,9 @@ project crumb. The display-only `local · <backendName>` identity
 root of the shared top bar's common controls: Search opens the route's quick switcher (the bar owns
 the one ⌘K listener), Theme is the bar's menu, and the page's status (needs-you, attention marks) and
 remaining actions go into the bar's action slot through `BrowserTopBar`; its More (no Theme or
-Remote entries) is the side rail's. The route's title goes into the bar's title slot as its one `h1`: a section route
+Remote entries) follows the page heading. The route's title goes into the bar's title slot as its one `h1`: a section route
 reads `Colab / <section>` (All pages or the scope, Settings, Open a page, the error title), a page
-its title alone, then the page's project chips, + and pin and the
+its title alone, then the page's project chips, + and the
 `by <author>` caption; on a phone (≤900px) only the last segment stays, ellipsized. A sub-page's
 title follows its place in the hierarchy (#5506, `page-hierarchy.tsx`, from the owner list the
 viewer already has): before the title a hierarchy icon, the direct parent's name linking to it and
@@ -227,10 +221,10 @@ not hide in a menu) and `○ Archived`. Below 480px a mark keeps its glyph and i
 hidden, never removed from the accessible name. The connection words (`Private · Live`,
 `Reconnecting…`) are not shown: they stay in the document, visually hidden, and are Share…'s
 secondary text; trouble surfaces in the notice below the header. The base actions and status names stay accessible at every
-width; the pin moves into More below 640px as described above, and CSS owns fitting. Header, body and
+width. CSS owns fitting. Header, body and
 update-notice offsets use shared heights, including at 320px. Reader and guidance headers keep their defaults. No menu grants writer admission.
 
-More places Questions… after Pin to top and before Agent status. The page's one Owner is changed under
+More places Questions… after the page and hierarchy actions and before Agent status. The page's one Owner is changed under
 the title alone; About shows it beside the immutable original author, and edits neither. The Questions
 dialog includes source-removed
 registrations and verified Open / Answered / Handled state; only the owner device gets Mark handled
@@ -304,8 +298,7 @@ the existing selection channel remain cosmetic and keep working after resize.
 Selection capture waits for pointer/keyboard release; the parent Annotate control (an icon-only round button named
 `Annotate`) sits at the selection's lower right, or beside or under it on a phone. With mode off, C annotates a completed selection; otherwise it toggles mode.
 It stays outside text entry, IME, repeats and modifiers;
-Alt+Enter keeps its explicit annotation action. The parent-only bottom-right toggle clears
-open panels spatially; overlapping anchored windows fit above its reserved bottom strip. Escape closes a nested menu or mention list, then the active drawer, then the retained anchored window, then exits mode, one level per press. Chat and anchored drafts are kept. Busy sends are not collapsed by Escape. In mode, one outline
+Alt+Enter keeps its explicit annotation action. The page owns Selection mode. The exit control appears beside Chat while selection is active. Escape closes a nested menu or mention list, then the active drawer, then the retained anchored window, then exits mode, one level per press. Chat and anchored drafts are kept. Busy sends are not collapsed by Escape. In mode, one outline
 marks the hovered target; text-bearing clicks and completed selections open the retained
 anchored discussion. Textless targets show a temporary hint and create nothing. Readers
 have no toggle. No selection navigation prepares, publishes or sends an Ask.
@@ -368,7 +361,7 @@ blocks keep the frame's own measurement of their passage. The frame's chip marke
 so it adds no blank line between blocks. `PageSnapshot.layout` and `PageView.layout` carry the verified
 `meta.layout` (and `layoutReason` for a canvas); `freeform`, `canvas` and absent bind no column: a
 mounted one is a sheet (#9003, `.canvas[data-sheet]` in `style.css`), with the same space at both sides, the
-outline in the left one and the markers, drawn by `sheet-markers.tsx`, in the right one. Every other
+markers drawn by `sheet-markers.tsx` in the right one and the desktop outline in the right rail. Every other
 page gets the frame's 28 px right marker lane (`--colab-lane`) from its first paint:
 the renderer stands a comment's number there, centred on its line, so it never covers text and the
 first thread moves none (on a framed page 4 px after the column's end, beside its text; otherwise at
@@ -512,8 +505,8 @@ Each target appears once, newest first by message time or target update time.
 Four chips (two on phones) precede an overflow control listing all targets.
 The team tree remains in Work → Team.
 
-The side panel starts closed. Explicit tab and close choices follow this window
-across pages (#7572). A thread address opens its discussion without saving a
+The side panel starts closed. Only an explicit Chat choice follows this window across
+pages. Old Comments and To-dos choices do not reopen those panels. A thread address opens its discussion without saving a
 panel choice. Comments starts on the Open list unless a filter was chosen.
 A link to a filtered-out thread reveals it in All for that discussion only.
 `comments-listing.ts` owns the Open / Needs you / Resolved / All sequence from the verified

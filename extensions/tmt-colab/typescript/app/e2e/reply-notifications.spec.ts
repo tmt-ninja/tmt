@@ -1,7 +1,15 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { receivesCenterHit } from '../test/layer-order.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
-import { pageAction, showResolvedOn, selectDiscussion } from '../test/page-actions.js';
+import {
+  chatAction,
+  commentsAction,
+  commentsStatus,
+  moreAction,
+  pageAction,
+  showResolvedOn,
+  selectDiscussion,
+} from '../test/page-actions.js';
 import { capturePath } from './captures.js';
 import { PNG, attach, send } from '../test/attachment-page.js';
 
@@ -73,11 +81,32 @@ test('a full reply queue leaves all five page tools reachable on a short phone',
     await run(page, 'arrive', { destination });
   await expect(cards(page)).toHaveCount(3);
   await expect(page.locator('.tmt-ui-notification-waiting')).toHaveText('2 more waiting');
-  const tools = page.locator('.tmt-side-rail button:visible');
-  await expect(tools).toHaveCount(5);
-  for (const tool of await tools.all()) expect(await tool.evaluate(receivesCenterHit)).toBe(true);
+  const queue = page.locator('.tmt-ui-notifications');
+  const bounds = (await queue.boundingBox())!;
+  const more = (await moreAction(page).boundingBox())!;
+  const chat = (await chatAction(page).boundingBox())!;
+  expect(bounds.y).toBeGreaterThanOrEqual(more.y + more.height);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(chat.y);
+  await page.screenshot({ path: capturePath('replies-short-phone.png') });
+  const last = cards(page).last().getByRole('button', { name: 'Open Chat' });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await last.evaluate(receivesCenterHit)).toBe(true);
+  for (const tool of [chatAction(page), moreAction(page)]) {
+    await expect(tool).toBeVisible();
+    expect(await tool.evaluate(receivesCenterHit)).toBe(true);
+  }
   await expect(cards(page)).toHaveCount(3);
-  await open(page, 'Comments');
+  const comments = await commentsAction(page);
+  for (const item of [
+    comments,
+    page.getByRole('menuitemcheckbox', { name: 'Selection mode' }),
+    page.getByRole('menuitem', { name: /^Resources/ }),
+  ]) {
+    await expect(item).toBeVisible();
+    await expect.poll(() => item.evaluate(receivesCenterHit)).toBe(true);
+  }
+  await comments.click();
   await expect(page.getByRole('tab', { name: 'Comments', selected: true })).toBeVisible();
 });
 
@@ -181,9 +210,7 @@ for (const destination of ['Chat', 'Thread'] as const) {
       await showResolvedOn(page);
       await mount(page);
       await run(page, 'secondThread');
-      const discussion = page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: /^Comments \(/, includeHidden: true });
+      const discussion = commentsStatus(page);
       await expect(discussion).toHaveAccessibleName('Comments (2)');
       await run(page, 'agentResolves');
       await expect(discussion).toHaveAccessibleName('Comments (1) · New');
@@ -318,7 +345,7 @@ test('Chat New messages attention leads to a reply above the reader without chan
   const attention = chat.getByRole('button', { name: 'New messages', exact: true });
   await expect(attention).toBeVisible();
   await expect(live(page)).toHaveText('');
-  await expect(page.locator('.tmt-side-rail-count').first()).toHaveText('1');
+  await expect(commentsStatus(page)).toHaveAccessibleName('Comments (1)');
   await run(page, 'repeat');
   await expect(attention).toBeVisible();
   await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
@@ -329,7 +356,7 @@ test('Chat New messages attention leads to a reply above the reader without chan
   await expect(chat.getByTestId('ask-reply')).toHaveText(
     'Retained reply beyond the reading position',
   );
-  await expect(page.locator('.tmt-side-rail-count').first()).toHaveText('1');
+  await expect(commentsStatus(page)).toHaveAccessibleName('Comments (1)');
   expect(await run(page, 'seenProof')).toBe(0);
   expect((await run(page, 'proof')).sends).toEqual([]);
 });
@@ -501,9 +528,7 @@ for (const width of [1440, 390]) {
       await mount(page);
       await run(page, 'secondThread');
       await run(page, 'agentResolves');
-      const discussion = page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: /^Comments \(/, includeHidden: true });
+      const discussion = commentsStatus(page);
       await expect(discussion).toHaveAccessibleName('Comments (1) · New');
       await page.clock.pauseAt(await page.evaluate(() => new Date(Date.now() + 100)));
       for (const destination of ['Chat', 'Thread', 'Chat', 'Thread'] as const) {
@@ -511,6 +536,9 @@ for (const width of [1440, 390]) {
       }
       await expect(cards(page)).toHaveCount(3);
       await expect(page.locator('.tmt-ui-notification-waiting')).toHaveText('1 more waiting');
+      for (const tool of [chatAction(page), moreAction(page)]) {
+        expect(await tool.evaluate(receivesCenterHit)).toBe(true);
+      }
       await page.screenshot({ path: capturePath(`counts-queue-${width}-${theme}.png`) });
       await cards(page).first().getByRole('button', { name: 'Open Chat', exact: true }).focus();
       await page.keyboard.press('Escape');
@@ -561,7 +589,7 @@ for (const [width, theme] of [
     await expect(cards(page)).toHaveCount(3);
     await expect(page.locator('.tmt-ui-notification-waiting')).toHaveText('2 more waiting');
     await expect(page.locator('.reply-announcement')).toHaveCount(0);
-    const count = await page.locator('.tmt-side-rail-count').first().textContent();
+    await expect(commentsStatus(page)).toHaveAccessibleName('Comments (1)');
     await page.screenshot({ path: capturePath(`replies-queue-${width}-${theme}.png`) });
     await cards(page)
       .filter({ has: page.getByRole('button', { name: 'Open Thread', exact: true }) })
@@ -570,7 +598,7 @@ for (const [width, theme] of [
     await expect(page.getByTestId('comment-thread')).toBeVisible();
     await expect(page.locator('.tmt-ui-notifications')).not.toBeVisible();
     await expect(live(page)).toHaveText('');
-    await expect(page.locator('.tmt-side-rail-count').first()).toHaveText(count!);
+    await expect(commentsStatus(page)).toHaveAccessibleName('Comments (1)');
     await page.screenshot({ path: capturePath(`replies-thread-${width}-${theme}.png`) });
     await run(page, 'arrive', { destination: 'Chat', body: 'Held while reading the thread' });
     await expect(page.locator('.tmt-ui-notifications')).not.toBeVisible();
