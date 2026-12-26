@@ -27,7 +27,7 @@ export const canTake = (
   holder: { type: EntryType; props: Record<string, unknown> },
   child: EntryType,
 ) => canHold(holder.type, child) && !isArchived(holder);
-export const isArchived = (block: { type: EntryType; props: Record<string, unknown> }) =>
+export const isArchived = (block: { type: string; props: Record<string, unknown> }) =>
   block.type === 'topic' && block.props.archived !== undefined;
 /** Types with a text body (`text`, a Y.Text in the page document). */
 export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([

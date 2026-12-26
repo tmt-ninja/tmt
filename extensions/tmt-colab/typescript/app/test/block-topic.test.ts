@@ -169,7 +169,7 @@ describe('moving over the border of a topic', () => {
     expect(at(1000, 'S')[0]).toBe(PAGE_PARENT);
     expect(at(4110, 'above')[0]).toBe(PAGE_PARENT);
     expect(() => moveBlock(tree, 'S', 'T', 0)).toThrow('A topic cannot hold a topic.');
-    expect(() => moveBlock(tree, 'above', 'Old', 0)).toThrow('An archived topic takes no blocks.');
+    expect(() => moveBlock(tree, 'above', 'Old', 0)).toThrow('That topic is archived.');
   });
 });
 
