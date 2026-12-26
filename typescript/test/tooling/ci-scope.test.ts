@@ -1224,6 +1224,10 @@ describe('native dependency notices selection', () => {
     const script = read('go/scripts/colab-worker-suite.sh');
     expect(script).toContain("grep -q -- '--- SKIP'");
     expect(script).toContain('--- PASS: $name ');
+    // So do the Worker's own checks, when they fail or end without their last case.
+    expect(script).toContain(
+      "own smoke.mjs\nsays '^Hosted sharing smoke passed$'\nown sign-in.mjs\n"
+    );
     const gate = job('native-install-gate');
     expect(gate).toContain('colab-worker,');
     expect(gate).toContain('WORKER_RESULT: ${{ needs.colab-worker.result }}');
