@@ -54,6 +54,16 @@
   "run": "chat_only.py",
   "variants": [
     {
+      "name": "chat",
+      "runs": 3,
+      "what": "a plain question of the agent and its answer are in Chat live, with both filters and later"
+    },
+    {
+      "name": "chat-no-hooks",
+      "runs": 3,
+      "what": "the same when the provider runs no hooks without a terminal"
+    },
+    {
       "name": "there-and-back",
       "runs": 3,
       "what": "Edit moves a tmux member to chat only and back"

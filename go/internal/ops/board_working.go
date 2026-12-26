@@ -49,6 +49,8 @@ type workingView struct {
 	draft     string
 	// steps is how many tools this turn has started; newMS when the last came.
 	steps, newMS uint64
+	// said: from the member's own stream (board_said.go).
+	said bool
 }
 
 // workingUpdate is one identity's answer to a working.read call.
@@ -519,6 +521,9 @@ func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
 					view = &workingView{}
 					w.views[id] = view
 				}
+				if view.said && !update.view.available {
+					continue // Core cannot read the transcript, and the stream says it
+				}
 				changed := view.merge(update)
 				a.showWorking(id, view, changed)
 			}
@@ -666,11 +671,11 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 // earlierWork is when the viewer sent the message that the turn works on, if
 // the chat has something newer than that turn's messages.
 func (s *convSession) earlierWork() *uint64 {
-	if s == nil || s.context.viewer == nil || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+	if s == nil || s.context.viewer == nil || s.timeline() == nil {
 		return nil
 	}
-	entries := s.paneOutput.page.timeline.entries
-	open := s.paneOutput.page.timeline.openTurn()
+	entries := s.timeline().entries
+	open := s.timeline().openTurn()
 	if open < 0 || entries[open].input.sender.identity == nil || *entries[open].input.sender.identity != *s.context.viewer {
 		return nil
 	}

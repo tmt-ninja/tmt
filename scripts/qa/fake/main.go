@@ -40,6 +40,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -60,6 +61,9 @@ type agent struct {
 var notInAName = regexp.MustCompile("[^a-zA-Z0-9]")
 
 func (a *agent) hook(event string, more map[string]any) {
+	if _, err := os.Stat(filepath.Join(a.home, "nohooks")); err == nil && len(os.Args) > 1 && slices.Contains(os.Args[1:], "app-server") {
+		return
+	}
 	if !a.provider {
 		return
 	}
@@ -510,6 +514,7 @@ func (a *agent) serve() {
 			turn = fmt.Sprintf("turn-%d-%d", os.Getpid(), a.turn)
 			reply(map[string]any{"turn": map[string]any{"id": turn}})
 			note("turn/started", map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress"}})
+			item("completed", map[string]any{"type": "userMessage", "id": "said-" + turn, "content": []any{map[string]any{"type": "text", "text": text}}})
 			a.hook("UserPromptSubmit", map[string]any{"turn_id": turn, "prompt": text})
 			switch {
 			case strings.Contains(text, "ask:command"):

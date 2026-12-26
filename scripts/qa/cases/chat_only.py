@@ -237,6 +237,48 @@ def stop(w):
     m.idle()
 
 
+def chat(w, hooks):
+    """What the agent says is in Chat: a plain question of its own and an answer, live, with both filters and later."""
+    m = Member(w)
+    if not hooks:  # A provider may run none of its hooks without a terminal.
+        open(f'{w.home}/nohooks', 'w').close()
+    m.go()
+
+    def once(name, *texts):
+        shown = m.shown()
+        places = [shown.find(text) for text in texts]
+        w.check(-1 not in places and places == sorted(places) and all(shown.count(text) == 1 for text in texts), name, shown)
+
+    def reports(asked, words):
+        with open(f'{w.home}/report', 'w') as file:
+            file.write(asked + '\n' + words)
+
+    reports('new page', 'Which color do you want for it?')
+    m.board.send(ENTER, 1)
+    m.board.send(ENTER, 1)
+    m.board.send('make a new page', .5)
+    m.board.send(ENTER)
+    m.board.wait('Which color do you want for it?')
+    reports('blue one', 'The page is blue now.')
+    m.board.send('the blue one', .5)
+    m.board.send(ENTER)
+    m.board.wait('The page is blue now.')
+    talk = ('make a new page', 'Which color do you want for it?', 'the blue one', 'The page is blue now.')
+    time.sleep(2)
+    once('the question and the answer are there live', *talk)
+    w.check('answers are not captured' not in m.shown(), 'nothing says that answers are missing', m.shown())
+    m.board.send(ESC, .5)
+    m.board.send('\x0f', 2)
+    w.check('You + agent' in m.shown(), 'the other filter', m.shown())
+    once('with You + agent too', *talk)
+    m.board.send('\x0f', 1)
+    m.board.close()
+    m.board = Board(w, 'bert', rows=50, cols=160)
+    m.board.wait('The page is blue now.')
+    time.sleep(2)
+    once('and for a board that opens later', *talk)
+
+
 def lost(w):
     """Agent and runner end while a question is open: the question is lost, says so, and is asked again."""
     m = Member(w)
@@ -329,4 +371,5 @@ def off(w):
 if __name__ == '__main__':
     main({'there-and-back': there_and_back('tmux'), 'there-and-back-pty': there_and_back('pty'), 'approve': approve, 'refuse': refuse,
           'choose': choose, 'long': long, 'elsewhere': elsewhere, 'way-out': way_out, 'fails': fails, 'untrusted': untrusted,
-          'stop': stop, 'lost': lost, 'limit': limit, 'signed-out': signed_out, 'unknown': unknown, 'command': command, 'crash': crash, 'off': off}, __doc__)
+          'stop': stop, 'lost': lost, 'limit': limit, 'signed-out': signed_out, 'unknown': unknown, 'command': command, 'crash': crash,
+          'chat': lambda w: chat(w, True), 'chat-no-hooks': lambda w: chat(w, False), 'off': off}, __doc__)
