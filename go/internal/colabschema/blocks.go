@@ -153,6 +153,7 @@ const blockTopic = "topic"
 func topicSpec() BlockSpec {
 	return BlockSpec{Name: blockTopic, HasText: true, RichText: true, Props: []BlockProperty{
 		customField("code", "T- plus 4 to 32 uppercase hexadecimal digits", validTopicCode),
+		enumField("progress", "done", "off").withDefault("auto"),
 		customField("owner", "{id, name}", validProjectionAgent),
 		customField("archived", "{at, by}", validTopicArchived),
 	}}
@@ -175,6 +176,17 @@ func validTopicArchived(value any) bool {
 	}
 	_, whole := jsonUint(archived["at"])
 	return whole && validProjectionMillis(archived["at"]) && validPublisherLabel(archived["by"])
+}
+
+// validTopicOf admits where the topic of an archived topic's page stood: the page
+// that has its line, and its code there.
+func validTopicOf(value any) bool {
+	of, ok := closedObject(value, []string{"page", "code"}, nil)
+	if !ok {
+		return false
+	}
+	_, page := generatedProjectionID(of["page"])
+	return page && validTopicCode(of["code"])
 }
 
 // holds reports whether a block of type parent may hold one of type child: a

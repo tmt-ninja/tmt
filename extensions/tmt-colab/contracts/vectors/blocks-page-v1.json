@@ -296,6 +296,59 @@
       "valid": true
     },
     {
+      "name": "the page of an archived topic",
+      "meta": {
+        "pageType": "blocks",
+        "topicOf": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "code": "T-8F4A"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "an ordinary page that says it was a topic",
+      "meta": {
+        "topicOf": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "code": "T-8F4A"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a page of an archived topic without its code",
+      "meta": {
+        "pageType": "blocks",
+        "topicOf": {
+          "page": "50000000-0000-4000-8000-000000000001"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a page of an archived topic with a code of another form",
+      "meta": {
+        "pageType": "blocks",
+        "topicOf": {
+          "page": "50000000-0000-4000-8000-000000000001",
+          "code": "8F4A"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a page of an archived topic of no page",
+      "meta": {
+        "pageType": "blocks",
+        "topicOf": {
+          "page": "root",
+          "code": "T-8F4A"
+        }
+      },
+      "valid": false
+    },
+    {
       "name": "a page of blocks holding the legacy source of a converted page",
       "html": "<h1>Old page</h1>\n<p>Kept exactly as it was.</p>\n",
       "meta": {

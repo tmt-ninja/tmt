@@ -4379,10 +4379,12 @@ marked heading. A program from before it refuses a page that has one, as it refu
 - Its `text` is its title, with marks. Its parent is always `root`. It holds every block but another topic; a card in it holds
   what a card holds. So a block can be two levels under it, and a deleted block takes off the page all that is under it, at
   any depth.
-- Props, all optional: `code`, by the rule of a marked heading above, and unique together with those codes; `owner`
+- Props, all optional: `code`, by the rule of a marked heading above, and unique together with those codes; `progress`, as a
+  heading's; `owner`
   `{id, name}`, as a page's owner; `archived` `{at, by}`, a time in milliseconds and a name.
 - With `archived` it is the line that is left on the page, and the page and the export show it so. Its blocks are on a page with
-  the topic's ID.
+  the topic's ID. That page has `meta.topicOf` `{page, code}`: the page with the line, and the topic's code there. Only a
+  page of blocks may have it, no operation sets it yet, and a guest does not get it.
 - Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
   another place with its ID.
 - A guest edits its title and what it holds, and moves it. They do not make, delete or archive one, nor set its code or owner.

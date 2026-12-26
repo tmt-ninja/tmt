@@ -76,7 +76,7 @@ ok("a topic heading, an H2 by default or by level", {
     bid(3): block("heading", pos="X", props={"level": 3, "topic": False}, text=rich("Not a topic")),
 })
 ok("a topic holds every block but a topic, a card too", {
-    bid(1): block("topic", props={"code": "T-1000", "owner": {"id": bid(700), "name": "n" * 128}}, text=rich("Launch", [{"from": 0, "to": 6, "mark": "bold"}])),
+    bid(1): block("topic", props={"code": "T-1000", "progress": "off", "owner": {"id": bid(700), "name": "n" * 128}}, text=rich("Launch", [{"from": 0, "to": 6, "mark": "bold"}])),
     bid(2): para(parent=bid(1)),
     bid(3): block("heading", parent=bid(1), pos="W", text=rich("An H2 in it")),
     bid(4): block("card", parent=bid(1), pos="X"),
@@ -796,6 +796,12 @@ page("a page of blocks made from a template", blocks_meta(fromTemplate={"name": 
 page("a page of blocks with a state", blocks_meta(pageState="done"), True)
 page("a page of blocks converted in place from an empty page: convertedAt, no legacy source", blocks_meta(convertedAt=CONVERTED_AT), True)
 page("a page of blocks converted at time zero", blocks_meta(convertedAt=0), True)
+topic_of = {"page": "50000000-0000-4000-8000-000000000001", "code": "T-8F4A"}
+page("the page of an archived topic", blocks_meta(topicOf=topic_of), True)
+page("an ordinary page that says it was a topic", {"topicOf": topic_of}, False)
+page("a page of an archived topic without its code", blocks_meta(topicOf={"page": topic_of["page"]}), False)
+page("a page of an archived topic with a code of another form", blocks_meta(topicOf={**topic_of, "code": "8F4A"}), False)
+page("a page of an archived topic of no page", blocks_meta(topicOf={**topic_of, "page": "root"}), False)
 page("a page of blocks holding the legacy source of a converted page", blocks_meta(), True, html=LEGACY)
 page(
     "a page of blocks with a legacy source, work, a state, attachments and fromTemplate",

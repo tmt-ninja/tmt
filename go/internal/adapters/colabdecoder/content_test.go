@@ -107,7 +107,7 @@ func TestBlocksPageMetadata(t *testing.T) {
 	if err = decoder.Decode(&v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Cases) != 54 {
+	if len(v.Cases) != 59 {
 		t.Fatal(len(v.Cases))
 	}
 	for _, r := range v.Cases {

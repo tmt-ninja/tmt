@@ -635,6 +635,7 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
   // archived one is the line that is left here: its blocks are on a page with the topic's ID.
   topic: {
     code: { kind: 'custom', check: (value) => requireValue(validTopicCode(value)) },
+    progress: choice('done', 'off'),
     owner: custom((value) => {
       const map = keys(value, ['id', 'name']);
       coreIdentity(map.id);
