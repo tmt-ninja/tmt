@@ -789,8 +789,8 @@ local device. Every other owner device rule, such as `Key()` and the management 
 
 A remote owner reads, edits and comments on every page. Both lists are closed, and everything else answers 403:
 
-- **Requests:** `sync`, `api/session`, `api/pages` with its wait and summary details, `api/devices/register`,
-  `api/work-numbers` and `api/serve-release`.
+- **Requests:** `sync`, `api/session`, `api/pages` with its wait, its names and summary details, `api/topics/named`,
+  `api/devices/register`, `api/work-numbers` and `api/serve-release`.
 - **Frames:** opening, awareness, `object`, `append`, `save`, `savestatus`, `blocks`, the page store's `page-*` frames, the
   metadata actions `page.title`, `page.icon`, `page.state`, `page.resource`, `html.checkbox`, `question.handle` and
   `question.reopen`, and the work actions `summary.set` and `summary.clear`.
@@ -2076,7 +2076,8 @@ backup's in its place. Put `remote/objects.db` in place too, and the key file wh
 
 ### Whiteboards (#9466)
 
-A conversation, which is a page's Chat or one thread, has one whiteboard. The serve keeps it in `boards.db` beside `space.db`,
+A conversation, which is a page's Chat or one thread, has one whiteboard. A topic's own Chat is a thread, so its board comes
+with its first message. The serve keeps it in `boards.db` beside `space.db`,
 item by item. The file is a store of the same kind as `pages.db`: the same sealing, the same key file, one owner that
 makes every change of a board in order, and seven days for what was deleted. It has its own file because
 `pages.db` goes some days after the page store is turned off. It is made when somebody opens a board, and a space
@@ -4459,9 +4460,11 @@ refuses every type that it does not know.
   page of blocks may have it, no operation sets it or `archived` yet, and a guest does not get it.
 - Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
   another place with its ID.
+- Its Chat is an ordinary thread for each device, with `anchor: {block: <topic ID>}` and a `threadId` made of the writer's ID and
+  the topic's: their digits, one XOR the other, as a version 4 UUID. It asks the topic's `owner`, else the page's. The topic on
+  its own shows these threads as its Chat; the page and an older app show them as comments on the topic. As Chat, it makes no
+  to-do, its messages take times after all that this Chat has, and a guest does not get it.
 - A guest edits its title and what it holds, and moves it. They do not make, delete or archive one, nor set its code or owner.
-- Its Chat is a thread on the topic whose ID is made of the writer's ID and the topic's, one XOR the other as a version 4 UUID. No
-  program writes one yet; a guest never gets it, as no Chat.
 - The page draws its title as a level 2 heading and its blocks after it, without a frame. Its code, owner and menu show at the
   title, for the pointer or the caret. An archived one is one line. Its section counts what it holds and nothing after it. The outline lists it with
   the headings in it as one group, what follows it apart, and an archived one not at all. The export writes `<section data-topic>` with `<h2 data-topic>` and its blocks.
@@ -7448,6 +7451,18 @@ that is neither, or that names no page, gets an empty `pages`. The
 browser opens a listed page by itself only when the selector is at least as long as that page's
 `shortLength` (else 8), or is its work number, and asks here otherwise. The CLI resolves every page
 operand the same way. `tmt colab ls --deleted` lists the deleted pages in parts.
+
+`GET /api/topics/named/<code>`, owner-only in the same way, answers which topics of the space a code names (#9479): `T-` and 4
+to 32 hexadecimal digits, in any letter case. The answer is exactly `{topics, more}`: at most 20 entries
+`{pageId, topicId, code, title, archived}` in the order of their IDs, and whether there are more. They are the topics with that
+code; when none has it, those whose ID starts with its digits. `pageId` is the page that holds an open topic. An archived one is
+a page of its own, so there both IDs are the same, and the line that it left is not listed. A heading that is only marked as a
+topic is not one here. Anything else gets an empty `topics`. When a page cannot be read the request fails, since "no such topic"
+would not be known. The serve reads the topics from the pages and stores them nowhere.
+
+In the app `/colab/p/<code>` opens the one topic that the code names, on its own: a view of its page over the page's own
+connection, with only the topic's blocks, the comments on them and its Chat. When the code names more than one topic, or also a
+page's work number, the person chooses. An archived topic opens as the page it is.
 
 A space that an earlier version let past 1,000 pages still lists, opens, archives, deletes, exports
 and backs up its pages. It takes new pages once it is under the limit.
