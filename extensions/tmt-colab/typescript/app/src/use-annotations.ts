@@ -65,6 +65,8 @@ export function useAnnotations({
   chatBusy: RefObject<boolean>;
 }) {
   const environment = usePageEnvironment();
+  // A topic opened on its own keeps what is unsent beside its page's: its Chat has another agent.
+  const draftsOf = snapshot.topic?.id ?? snapshot.id;
   // The renderer's thread handler outlives a render, so it reads the environment and the panels
   // through refs.
   const environmentRef = useRef(environment);
@@ -165,7 +167,7 @@ export function useAnnotations({
     setDraftsReady(false);
     let live = true;
     // Only the live session presents: a write that settles after leaving never sets the notice.
-    const current = new DraftSession(store, snapshot.id, (unsaved) => {
+    const current = new DraftSession(store, draftsOf, (unsaved) => {
       if (live) setDraftsUnsaved(unsaved);
     });
     session.current = current;
@@ -185,7 +187,7 @@ export function useAnnotations({
       session.current = undefined;
       void current.close();
     };
-  }, [snapshot.id, transport.drafts]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draftsOf, transport.drafts]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new pairing is a new device. Once it is proven to be the owner's, what an earlier pairing of
   // this browser kept unsent on this page comes back to its box (#8014), as typed blocks do (#6796).
   const owner = snapshot.binding?.blockDrafts;

@@ -25,6 +25,8 @@ import {
   nextSequence,
   readThreads,
   threadNumbers,
+  topicChatId,
+  topicOfChat,
   validateDiscussionRecord,
   type ThreadRecord,
   type CommentRecord,
@@ -1513,4 +1515,40 @@ it('a Work page Chat turn records the page it was said on, and its Ask names it 
   expect(
     formatAskMessage({ title: 'T', url: 'https://x/p/1', quote: '', comment: 'Hi' }),
   ).not.toContain('Said on');
+});
+
+it('the Chat of a topic is one thread per device on the topic, apart from the page Chat (#9479)', async () => {
+  // The service has the same example (topic_edit_test.go).
+  const id = topicChatId(
+    '0f1e2d3c-4b5a-4968-b777-8695a4b3c2d1',
+    'a1b2c3d4-e5f6-4a7b-8c9d-0123456789ab',
+  );
+  expect(id).toBe('aeaceee8-aeac-4313-bbea-87b6e1d44b7a');
+  const topic = 'a1b2c3d4-e5f6-4a7b-8c9d-0123456789ab';
+  const now = vi.spyOn(Date, 'now').mockReturnValue(500_000);
+  const f = storeFixture({ blockAnchors: () => true });
+  await f.store.createChat('To the page', undefined);
+  now.mockReturnValue(100_000);
+  const first = await f.store.createChat('To the topic', undefined, undefined, topic);
+  now.mockReturnValue(90_000);
+  const next = await f.store.createChat('And again', undefined, undefined, topic);
+  await f.store.create('A comment on the topic', { block: topic });
+  now.mockRestore();
+  expect(first.thread).toEqual({ writer: a, id: topicChatId(a, topic) });
+  expect(next.thread).toEqual(first.thread);
+  const threads = readThreads(
+    f.own,
+    fixture.scope,
+    () => new Uint8Array(32),
+    () => true,
+  );
+  expect(threads.filter(isChatThread).map(({ threadId }) => threadId)).toEqual([a]);
+  const [chat, ...more] = threads.filter((thread) => topicOfChat(thread) === topic);
+  expect(more).toEqual([]);
+  // Its own order of times: the page's Chat has a later one.
+  expect(chat!.comments.map(({ body, at }) => [body, Number(at)])).toEqual([
+    ['To the topic', 100_000],
+    ['And again', 100_001],
+  ]);
+  expect(commentForAsk(threads, first)).toMatchObject({ topicChat: true });
 });

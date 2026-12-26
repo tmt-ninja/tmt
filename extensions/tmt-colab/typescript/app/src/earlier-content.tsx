@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { BlockRecord } from './block-model.js';
 import type { RichText } from './blocks.js';
 import type { EarlierContent, EarlierText, RemovedBlock } from './page-channel.js';
-import { text } from './strings.js';
+import { earlierText } from './earlier-strings.js';
 import './earlier-content.css';
 
 /**
@@ -12,7 +12,7 @@ import './earlier-content.css';
  * block had, and the deleted blocks. See "The trash" in colab-v1.md.
  */
 
-const t = text.earlier;
+const t = earlierText;
 
 /** Runs of `then`, with the ones that `now` does not have. */
 export function missingRuns(then: string, now: string): { text: string; missing: boolean }[] {

@@ -3404,6 +3404,43 @@ it('a change of blocks is asked for on each new connection, and goes again if it
   }
 });
 
+it('a change of blocks that never arrived is asked about again before it goes, a stored one is not (#9479)', async () => {
+  const live = openLive();
+  saves.blocks.mockReset();
+  try {
+    await live.snapshot();
+    const lost = async (connection: { failed(error: Error): void }) => {
+      connection.failed(new Error('Sync disconnected'));
+      throw new Error('Sync disconnected');
+    };
+    const says = (state: SaveResult['state']) => async (_: unknown, operationId: string) => ({
+      operationId,
+      state,
+    });
+    const left = new SaveRefused('COLAB_BLOCK_NOT_FOUND', 'It left.');
+    const guard = vi.fn();
+    guard
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        expect(saves.status).toHaveBeenCalledOnce();
+        throw left;
+      });
+    saves.blocks.mockImplementationOnce(lost);
+    saves.status.mockImplementationOnce(says('absent'));
+    await expect(live.blocks([{ op: 'delete', id: 'a' }], undefined, guard)).rejects.toBe(left);
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(saves.blocks).toHaveBeenCalledOnce();
+
+    guard.mockReset();
+    saves.blocks.mockImplementationOnce(lost);
+    saves.status.mockImplementationOnce(says('committed'));
+    await live.blocks([{ op: 'delete', id: 'a' }], undefined, guard);
+    expect(guard).toHaveBeenCalledOnce();
+  } finally {
+    live.close();
+  }
+});
+
 it('a lost reply the page never recorded is reported as not applied; a failing status check names the operation', async () => {
   const live = openLive();
   try {
