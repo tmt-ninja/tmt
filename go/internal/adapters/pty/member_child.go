@@ -23,6 +23,9 @@ type memberChild struct {
 	stopped atomic.Bool
 	exit    ptyprotocol.Exit // read only after exited closes
 	waitErr error
+	// headless is a program that TMT drives over pipes. Its terminal only
+	// shows; nothing that arrives there is written to it.
+	headless bool
 }
 
 type memberSignal struct {

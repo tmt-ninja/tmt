@@ -299,6 +299,9 @@ func requireLaunchSettings(root home.Root, inv invocation) *output.Failure {
 	if inv.has("channel") && settings["experimental.channel"].value != true {
 		return bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
 	}
+	if inv.headless && settings[headlessSetting].value != true {
+		return headlessDisabled()
+	}
 	return nil
 }
 

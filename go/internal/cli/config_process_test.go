@@ -236,12 +236,12 @@ func defaultResolved(login string) string {
 	return `{"preambleMode":"always","preambleEvery":3,"pasteEnterDelayMs":500,
 		"defaults":{"timeout":180,"pollInterval":1,"captureLines":100,"preambleEvery":3,"pasteEnterDelayMs":500},
 		"exchange":{"retentionDays":90},"ui":{"paneBadge":"on"},"user":{"name":` + strconv.Quote(login) + `},
-		"notifications":{"replyBatchWindowMs":5000,"typingQuietMs":2000},"experimental":{"channel":false},
+		"notifications":{"replyBatchWindowMs":5000,"typingQuietMs":2000},"experimental":{"channel":false,"headless":false},
 		"notes":{"compactionReminder":true},"workspace":{"snapshotEnabled":true,"snapshotIntervalMs":60000},"service":{"mode":"auto"},"theme":{}}`
 }
 
 const defaultSources = `{"exchange":{"retentionDays":"default"},"ui":{"paneBadge":"default"},"user":{"name":"default"},
-	"notifications":{"replyBatchWindowMs":"default","typingQuietMs":"default"},"experimental":{"channel":"default"},
+	"notifications":{"replyBatchWindowMs":"default","typingQuietMs":"default"},"experimental":{"channel":"default","headless":"default"},
 	"notes":{"compactionReminder":"default"},"workspace":{"snapshotEnabled":"default","snapshotIntervalMs":"default"},"service":{"mode":"default"},"theme":"default"}`
 
 func requireDocument(t *testing.T, doc map[string]any, key string, want any) {
@@ -570,6 +570,7 @@ func TestConfigProcessShow(t *testing.T) {
 			}
 			want := [][]string{
 				{"experimental.channel", "false", "default", "global CLI", "true or false"},
+				{"experimental.headless", "false", "default", "global CLI", "true or false"},
 				{"notes.compactionReminder", "true", "default", "global CLI", "true or false"},
 				{"notifications.replyBatchWindowMs", "5000", "default", "global CLI", "an integer from 0 through 60000 milliseconds"},
 				{"notifications.typingQuietMs", "2000", "default", "global CLI", "an integer from 0 through 30000 milliseconds"},

@@ -45,7 +45,7 @@ DURATION_WEIGHTS = Path(__file__).with_name("race-duration-weights.json")
 RACE_PACKAGES = frozenset({
     "internal/extobjects/carrier", "internal/ops/run",
     *(f"internal/adapters/{name}" for name in (
-        "channel", "extserve", "process", "pty", "release", "remote/door", "remote/objecthub", "tick",
+        "channel", "extserve", "headless", "process", "pty", "release", "remote/door", "remote/objecthub", "tick",
     )),
 })
 

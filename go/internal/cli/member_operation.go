@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,6 +35,8 @@ type memberOperationDocument struct {
 	Model         string                    `json:"model,omitempty"`
 	Effort        string                    `json:"effort,omitempty"`
 	Fresh         bool                      `json:"fresh,omitempty"`
+	Host          string                    `json:"host,omitempty"`
+	FromHost      string                    `json:"fromHost,omitempty"`
 	Reason        string                    `json:"reason,omitempty"`
 	RequestedAtMs uint64                    `json:"requestedAtMs"`
 	SinceMs       uint64                    `json:"sinceMs"`
@@ -51,6 +54,9 @@ func (o memberOperationDocument) command(name core.Name) string {
 			words = append(words, option[0], core.CommandWord(option[1]))
 		}
 	}
+	if o.FromHost != "" {
+		words = append(words, "--host", o.Host)
+	}
 	if o.Fresh {
 		words = append(words, "--new")
 	}
@@ -61,8 +67,12 @@ func (o memberOperationDocument) command(name core.Name) string {
 }
 
 func projectOperation(o core.MemberOperation) *memberOperationDocument {
+	if o.Back {
+		// Going back is how it failed. What was asked for is the other way.
+		o.Host, o.FromHost = o.FromHost, o.Host
+	}
 	return &memberOperationDocument{ID: o.ID, Kind: o.Kind, State: o.State, Driver: o.Driver, From: o.From, Model: o.Model,
-		Effort: o.Effort, Fresh: o.Fresh, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs, whenIdle: o.WhenIdle}
+		Effort: o.Effort, Fresh: o.Fresh, Host: o.Host, FromHost: o.FromHost, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs, whenIdle: o.WhenIdle}
 }
 
 func readOperation(tx ports.StoreTx, id core.IdentityID) (*core.MemberOperation, error) {
@@ -185,8 +195,11 @@ func settledOperation(ctx context.Context, store ports.Store, view restartView) 
 	case operation.Working() && !unclaimed && !processAlive(ctx, operation.Worker):
 		if operation.State == core.OperationStarting && view.replaced() && view.ready() {
 			settle(core.OperationDone, "")
-		} else {
-			settle(core.OperationFailed, "The restart was interrupted.")
+			if operation.Back {
+				settle(core.OperationFailed, backMessage("The new place did not work.", string(operation.Driver), "The member", view.returnPlace(), confirmedThere))
+			}
+		} else if settle(core.OperationFailed, "The restart was interrupted."); operation.Moves() && operation.Stopped {
+			operation.Reason = "The restart was interrupted after the old agent had ended. TMT goes on with it when any member's turn ends."
 		}
 	case operation.State == core.OperationNeedsYou && view.replaced() && view.ready():
 		settle(core.OperationDone, "")
@@ -218,6 +231,10 @@ func (app application) continueWaitingOperations(ctx context.Context, root home.
 		return
 	}
 	for id, operation := range operations {
+		if operation.State == core.OperationStarting && operation.Moves() && !processAlive(ctx, operation.Worker) {
+			_ = startMemberOperation(ctx, root, id, operation.ID) // Its worker ended halfway.
+			continue
+		}
 		if operation.State != core.OperationWaiting {
 			continue
 		}
@@ -233,6 +250,27 @@ func (app application) continueWaitingOperations(ctx context.Context, root home.
 type operationLaunch struct {
 	identity core.IdentityID
 	refusal  *output.Failure
+	// headless: this launch gives the agent no screen.
+	headless bool
+	// place is the built-in host as --host names it, or empty for a pane.
+	place string
+}
+
+// startsFor says whether this launch is the one that a moving operation waits
+// for. One that failed can end after the member began to go back.
+func (l operationLaunch) startsFor(o core.MemberOperation) bool {
+	if !o.Moves() {
+		return true
+	}
+	if o.Host == core.HeadlessHost || o.Host == core.BuiltinHost {
+		return l.place == o.Host
+	}
+	return l.place == ""
+}
+
+// headless reports a launch without a screen.
+func (app application) headless() bool {
+	return app.operationLaunch != nil && app.operationLaunch.headless
 }
 
 // refuseLaunch prints a launch refusal, which also names the result of the
@@ -254,9 +292,16 @@ func (app application) runMemberLaunch(ctx context.Context, root home.Root, inv 
 	if app.operationLaunch == nil {
 		app.operationLaunch = &operationLaunch{}
 	}
+	app.operationLaunch.headless = inv.headless
+	if inv.options["host"] == core.BuiltinHost {
+		app.operationLaunch.place = inv.builtinHostWord()
+	}
 	var terminal *term.State
 	if app.stdin != nil {
 		terminal, _ = term.GetState(int(app.stdin.Fd()))
+	}
+	if failure := app.takeLaunch(ctx, root, inv); failure != nil {
+		return publish(stdout, stderr, failure, false)
 	}
 	status := launch(app, ctx, root, inv, stdout, stderr)
 	id := app.operationLaunch.identity
@@ -308,6 +353,36 @@ func (app application) relayLaunch(ctx context.Context, arguments []string, stdo
 	return process.ForegroundExit(child.Wait()), started
 }
 
+// takeLaunch refuses a start whose operation is no longer on record, and has
+// this launcher take a moving one before it starts an agent. Only one can, and none once the member goes back, so a launch that
+// comes late or twice never puts a second agent into the conversation.
+func (app application) takeLaunch(ctx context.Context, root home.Root, inv invocation) *output.Failure {
+	id := inv.options["operation"]
+	if id == "" || len(inv.operands) == 0 {
+		return nil
+	}
+	app, closeStore, failure := app.openOwnRestartStore(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	defer closeStore()
+	// Without its own record it belongs to a restart that is over.
+	self, wanted := ownNoticeProcess(ctx), false
+	err := app.updateOperation(ctx, core.IdentityID(inv.operands[0]), id, func(operation *core.MemberOperation) bool {
+		if !operation.Moves() {
+			wanted = true
+			return false
+		}
+		wanted = self != nil && operation.State == core.OperationStarting && operation.Owner == nil && app.operationLaunch.startsFor(*operation)
+		operation.Owner = self
+		return wanted
+	})
+	if !wanted || err != nil && !errors.Is(err, errOperationTaken) {
+		return bindingFailure("OPERATION_NOT_STARTED", "This start belongs to a restart that has ended or goes on elsewhere. No agent was started here.", 1)
+	}
+	return nil
+}
+
 // settleOperationLaunch records why the launch of an operation ended before
 // its agent was ready. A finished operation is left alone.
 func (app application) settleOperationLaunch(ctx context.Context, root home.Root, id core.IdentityID, operationID string, status int) {
@@ -317,10 +392,15 @@ func (app application) settleOperationLaunch(ctx context.Context, root home.Root
 	}
 	defer closeStore()
 	_ = app.updateOperation(ctx, id, operationID, func(operation *core.MemberOperation) bool {
-		if operation.Finished() || operation.Owner != nil {
+		if operation.Finished() || operation.Moves() != (operation.Owner != nil) {
 			return false
 		}
-		operation.State = core.OperationFailed
+		if self := ownNoticeProcess(ctx); operation.Moves() && (self == nil || *operation.Owner != *self) {
+			return false // Another launch has taken it.
+		}
+		if !operation.Moves() {
+			operation.State = core.OperationFailed
+		} // Else the worker reads the reason, and says how the move ended.
 		operation.Reason = fmt.Sprintf("%s ended before it was ready (exit status %d). Its pane shows why.", operation.Driver, status)
 		if refusal := app.operationLaunch.refusal; refusal != nil {
 			operation.Reason = refusal.Message
@@ -351,8 +431,13 @@ func (app application) takeOver(ctx context.Context, root home.Root, id core.Ide
 	}
 	operation := *view.operation
 	waited := operation.State == core.OperationWaiting
+	if waited && operation.Moves() {
+		// The next agent starts in another place, which is the worker's to do.
+		_ = startMemberOperation(bounded, root, id, operation.ID)
+		return nil
+	}
 	switch {
-	case operation.State == core.OperationStarting && operation.Owner != nil && *operation.Owner == owner:
+	case operation.State == core.OperationStarting && !operation.Moves() && operation.Owner != nil && *operation.Owner == owner:
 		// The worker is still recording the stop, which the resume builds on.
 		for !view.operation.Stopped {
 			waitForTalkTimer(bounded, restartPoll)

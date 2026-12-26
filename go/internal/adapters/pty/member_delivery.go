@@ -28,7 +28,7 @@ func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, 
 		return ports.DeliveryNotStarted, errors.New("the message exceeds the paste byte bound")
 	}
 	pasted, err := pasteMember(ctx, root, identity, binding, text, asWritten)
-	if err != nil {
+	if err != nil || pasted == ports.DeliveryDelivered {
 		return pasted, err
 	}
 	if err := delivery.WaitBeforeSubmit(ctx, beforeSubmit); err != nil {
@@ -52,10 +52,13 @@ func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, 
 	return ports.DeliveryDelivered, nil
 }
 
+// pasteMember gives the text to the member. A headless one has the whole
+// message then, which is delivered; any other still needs its Enter.
 func pasteMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, text string, asWritten bool) (ports.DeliveryOutcome, error) {
 	if text == "" {
 		return ports.DeliveryNotStarted, nil
 	}
+	whole := ctx
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
 	client, err := openMemberInput(ctx, root, identity, binding, asWritten)
@@ -65,6 +68,11 @@ func pasteMember(ctx context.Context, root home.Root, identity core.Identity, bi
 	defer client.Close()
 	if err := ctx.Err(); err != nil {
 		return ports.DeliveryNotStarted, err
+	}
+	if headless, err := client.headless(ctx); err != nil {
+		return ports.DeliveryNotStarted, err
+	} else if headless {
+		return messageHeadless(whole, root, binding.PaneID, text)
 	}
 	return ports.DeliveryUncertain, sendMemberInput(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)})
 }

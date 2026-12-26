@@ -59,19 +59,59 @@ type MemberOperation struct {
 	Blank bool `json:"blank,omitempty"`
 	// WhenIdle never stops the member inside a turn, however long it queued.
 	WhenIdle bool `json:"whenIdle,omitempty"`
+	// Host is HeadlessHost or BuiltinHost when the member runs there
+	// afterwards. FromHost is where it ran, when that is another place, and
+	// Back says that Host failed and the member returns there.
+	Host     string `json:"host,omitempty"`
+	FromHost string `json:"fromHost,omitempty"`
+	Back     bool   `json:"back,omitempty"`
+	// Launched: a start in the new place, or with Back in the old one, may have
+	// been asked for.
+	Launched bool `json:"launched,omitempty"`
 	// Accepted stands for the start options that a person agreed to miss.
 	Accepted      string `json:"accepted,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	RequestedAtMs uint64 `json:"requestedAtMs"`
 	SinceMs       uint64 `json:"sinceMs"`
 	// Worker is the process that carries the operation out. Owner is the
-	// launcher in the member's own pane, which starts the new agent there.
+	// launcher in the member's own pane, which starts the new agent there; of
+	// a move, the launcher that has taken it, wherever that runs.
 	// Runtime is the agent that is replaced, then the one that replaced it.
 	Worker  *ProcessIncarnation `json:"worker,omitempty"`
 	Owner   *ProcessIncarnation `json:"owner,omitempty"`
 	Runtime *ProcessIncarnation `json:"runtime,omitempty"`
 	// Stopped: the old agent's stop is recorded, so its launcher may go on.
 	Stopped bool `json:"stopped,omitempty"`
+}
+
+// MemberPlaceKey keeps the place that a moving member had, from before its
+// agent is stopped, so that another worker can go on.
+const MemberPlaceKey = "member.place"
+
+// MemberPlace is what a start needs to know of that place. It belongs to one
+// operation.
+type MemberPlace struct {
+	Operation string `json:"operation"`
+	Host      string `json:"host,omitempty"`
+	Socket    string `json:"socket,omitempty"`
+	PID       uint64 `json:"pid,omitempty"`
+	PaneID    string `json:"pane,omitempty"`
+	Folder    string `json:"folder,omitempty"`
+}
+
+// Document is the metadata value, false when it cannot be stored.
+func (p MemberPlace) Document() (string, bool) {
+	encoded, err := json.Marshal(p)
+	return string(encoded), err == nil && ValidateMetadataValue(string(encoded)) == nil
+}
+
+// ReadMemberPlace is the place kept for one operation, or nil.
+func ReadMemberPlace(document, operation string) *MemberPlace {
+	var place MemberPlace
+	if json.Unmarshal([]byte(document), &place) != nil || place.Operation != operation {
+		return nil
+	}
+	return &place
 }
 
 // Working reports a state a worker process carries out.
@@ -82,6 +122,10 @@ func (o MemberOperation) Working() bool {
 	}
 	return false
 }
+
+// Moves reports an operation that takes the member to another place: no
+// launcher of the old place may start the new agent there.
+func (o MemberOperation) Moves() bool { return o.FromHost != "" }
 
 // Finished reports a state nothing changes any more.
 func (o MemberOperation) Finished() bool {

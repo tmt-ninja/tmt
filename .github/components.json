@@ -628,6 +628,7 @@
         "go/internal/adapters/exthooks/**",
         "go/internal/adapters/extserve/**",
         "go/internal/adapters/framedstdio/**",
+        "go/internal/adapters/headless/**",
         "go/internal/adapters/herdr/**",
         "go/internal/adapters/host/**",
         "go/internal/adapters/interrupt/**",

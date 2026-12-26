@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/rex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -589,6 +590,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "__pty-serve":
 		defer app.watchClock(ctx, root)()
 		return runPTYServe(ctx, root, invocation, stdout, stderr)
+	case runtime.HeadlessCommand:
+		return app.runHeadless(ctx, root, invocation, stdout, stderr)
 	case "__reply-notice-worker", "__request-observer":
 		return app.runNoticeWorker(ctx, root, invocation, stdout, stderr)
 	case "__flush":
