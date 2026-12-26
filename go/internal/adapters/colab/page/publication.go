@@ -174,6 +174,26 @@ func (o *Owner) Commit(ctx context.Context, p *Publication) ([]byte, colabstore.
 func (o *Owner) CommitBatch(ctx context.Context, p *Publication, batch colabstore.Batch) ([]byte, colabstore.Accepted, error) {
 	return o.Store.PublishBatch(ctx, o.Key, p.base, p.job, p.packet, batch)
 }
+
+// CommitTogether commits publications to several pages, all of them or none. A
+// refusal comes back as the one outcome.
+func (o *Owner) CommitTogether(ctx context.Context, all ...*Publication) ([]colabstore.Outcome, colabstore.Accepted, error) {
+	joint := make([]colabstore.Joint, len(all))
+	for i, p := range all {
+		joint[i] = colabstore.Joint{Base: p.base, Job: p.job, Packet: p.packet}
+	}
+	raws, accepted, err := o.Store.PublishTogether(ctx, o.Key, joint)
+	if err != nil {
+		return nil, 0, err
+	}
+	outcomes := make([]colabstore.Outcome, len(raws))
+	for i, raw := range raws {
+		if err = json.Unmarshal(raw, &outcomes[i]); err != nil {
+			return nil, 0, err
+		}
+	}
+	return outcomes, accepted, nil
+}
 func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
@@ -189,6 +209,9 @@ func onlyFiles(edit colabdecoder.ContentEdit) bool {
 func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
 	if edit.Structured["kind"] != "content" && !onlyFiles(edit) && o.Away.Has(v.snapshot.Authority.Page) {
 		return nil, pageowner.ErrShared
+	}
+	if kind := edit.Structured["kind"]; kind != "content" && kind != "purge" && !onlyFiles(edit) && object(v.Content["meta"])["topicOf"] != nil {
+		return nil, pageowner.ErrTopic
 	}
 	return o.withRoom(ctx, v, w, func(v *View) (*Publication, error) { return o.prepareContent(ctx, v, w, op, edit) })
 }
@@ -279,6 +302,9 @@ func (o *Owner) PrepareOwn(ctx context.Context, v *View, w Writer, op string, re
 
 func (o *Owner) prepareOwn(ctx context.Context, v *View, w Writer, op string, records []Record) (*Publication, error) {
 	for _, r := range records {
+		if kind := r.Value["kind"]; object(v.Content["meta"])["topicOf"] != nil && (kind == "thread" || kind == "comment" || kind == "edit-lock") {
+			return nil, pageowner.ErrTopic
+		}
 		if r.Value["kind"] == "thread-status" && !v.ownerDevice(w.ID) {
 			return nil, ErrInvalid
 		}

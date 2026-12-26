@@ -110,6 +110,11 @@ func (p *Page) RemovedBlocks(ctx context.Context, s *Sub, now uint64) ([]Removed
 		if row.Root != id || rows[parent] != nil {
 			continue
 		}
+		// What an archived topic held comes back with the topic, from its own page.
+		topic, _ := p.now.Blocks[parent].(object)
+		if props, _ := topic["props"].(object); props["archived"] != nil {
+			continue
+		}
 		at, err := strconv.ParseUint(number(block["deleted"]), 10, 63)
 		if err != nil {
 			return nil, err

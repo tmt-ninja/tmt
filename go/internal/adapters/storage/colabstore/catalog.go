@@ -29,10 +29,12 @@ type CatalogPage struct {
 	RetentionSet   bool            `json:"-"`
 	ComputedStatus json.RawMessage `json:"computedStatus,omitempty"`
 	// Summary is filled by the serve's verified fold and never stored.
-	Summary         json.RawMessage `json:"summary,omitempty"`
-	Fingerprint     string          `json:"-"`
-	Revision        string          `json:"revision,omitempty"`
-	ContentRevision string          `json:"contentRevision,omitempty"`
+	Summary     json.RawMessage `json:"summary,omitempty"`
+	Fingerprint string          `json:"-"`
+	// Topic says that the page holds what an archived topic had. No list names it.
+	Topic           bool   `json:"-"`
+	Revision        string `json:"revision,omitempty"`
+	ContentRevision string `json:"contentRevision,omitempty"`
 
 	Projects []string `json:"projects"`
 	Title    string   `json:"title,omitempty"`
@@ -118,6 +120,10 @@ func catalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	topics, err := topicPages(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	pins := map[string]int64{}
 	recent := map[string]int64{}
 	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,p.last_activity_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
@@ -144,6 +150,7 @@ WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 			return nil, ErrInvalid
 		}
 		p.ShortLength, live = live[0].ShortLength, live[1:]
+		p.Topic = topics[p.ID]
 		c.PageIDs = append(c.PageIDs, ListedID{ID: p.ID})
 		a, err := membership.Fold(p.ID)
 		if err != nil {
@@ -222,6 +229,20 @@ WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 		return cmp.Compare(pins[a.ID], pins[b.ID])
 	})
 	return c, nil
+}
+
+// WithoutTopics leaves out the pages that hold what a topic had: a person finds
+// them by the line that the topic left.
+func (c *Catalog) WithoutTopics() {
+	topics := map[string]bool{}
+	c.Pages = slices.DeleteFunc(c.Pages, func(p CatalogPage) bool {
+		if p.Topic {
+			topics[p.ID] = true
+		}
+		return p.Topic
+	})
+	c.PageIDs = slices.DeleteFunc(c.PageIDs, func(p ListedID) bool { return topics[p.ID] })
+	c.IDs = slices.DeleteFunc(c.IDs, func(id string) bool { return topics[id] })
 }
 
 // DisplayTitle follows the owner-only page_titles projection. Never render

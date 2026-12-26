@@ -86,6 +86,8 @@ block props PAGE BLOCK [--set KEY=VALUE]... [--unset KEY]... [--as NAME] [--json
 block retype PAGE BLOCK --type TYPE [--level 2|3] [--as NAME] [--json]
 block topic PAGE HEADING [--through BLOCK] [--as NAME] [--json]
 block untopic PAGE TOPIC [--as NAME] [--json]
+topic archive PAGE TOPIC [--check] [--as NAME] [--json]
+topic unarchive PAGE TOPIC [--check] [--json]
 block move PAGE BLOCK [--parent BLOCK] [--after BLOCK | --first] [--as NAME] [--json]
 block delete PAGE BLOCK [--as NAME] [--json]
 block restore PAGE BLOCK [--as NAME] [--json]

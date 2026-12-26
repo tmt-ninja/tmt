@@ -142,6 +142,33 @@ func (c Conversations) GuestThreads() []Thread {
 	return out
 }
 
+// About are the conversations on these blocks, as an archived topic keeps them
+// (#9479): a record that is only shown. What a deleted comment said is not in it.
+func (c Conversations) About(blocks map[string]bool) Conversations {
+	threads, asks := c.Threads, c.Asks
+	c.Threads, c.Asks = []Thread{}, []Ask{}
+	kept := map[string]bool{}
+	for _, t := range threads {
+		if at, onBlock := t.Anchor.(BlockAnchor); !onBlock || !blocks[at.Block] || t.Deleted {
+			continue
+		}
+		comments := slices.Clone(t.Comments)
+		for i := range comments {
+			if comments[i].Deleted {
+				comments[i].Body, comments[i].Attachments = "", nil
+			}
+		}
+		t.Comments, kept[t.Id] = comments, true
+		c.Threads = append(c.Threads, t)
+	}
+	for _, a := range asks {
+		if kept[a.Thread] {
+			c.Asks = append(c.Asks, a)
+		}
+	}
+	return c
+}
+
 // GuestReply is what an agent answered in a thread. What it was asked and where
 // it runs stays with the owner.
 type GuestReply struct {

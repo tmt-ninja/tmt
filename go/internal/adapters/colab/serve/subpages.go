@@ -99,6 +99,9 @@ func linksOf(meta object) (workLinks, error) {
 func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, cache workGraph) (workGraph, error) {
 	g := make(workGraph, len(c.Pages))
 	for _, row := range c.Pages {
+		if row.Topic {
+			continue // it is no sub-page and has none
+		}
 		if known, ok := cache[row.ID]; ok && row.ContentRevision != "" && known.revision == row.ContentRevision {
 			g[row.ID] = known
 			continue

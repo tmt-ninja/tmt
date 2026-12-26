@@ -9,7 +9,7 @@ import (
 )
 
 var baselineKeys = map[string]string{
-	"publisher_agent": "publisherAgent", "original_author": "originalAuthor", "creator": "creator", "questions": "questions", "template": "template", "from_template": "fromTemplate", "creation_recipient": "creationRecipient", "attachments": "attachments", "work": "work", "page_state": "pageState", "icon": "icon", "resources": "resources", "converted_at": "convertedAt", "legacy_layout": "legacyLayout",
+	"publisher_agent": "publisherAgent", "original_author": "originalAuthor", "creator": "creator", "questions": "questions", "template": "template", "from_template": "fromTemplate", "creation_recipient": "creationRecipient", "attachments": "attachments", "work": "work", "page_state": "pageState", "icon": "icon", "resources": "resources", "converted_at": "convertedAt", "topic_of": "topicOf", "legacy_layout": "legacyLayout",
 }
 
 func baselineView(req object, text string) (object, error) {
