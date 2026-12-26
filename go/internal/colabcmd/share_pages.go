@@ -24,6 +24,7 @@ func init() {
 		"share url PAGE ADDRESS [--json]",
 		"share end PAGE ADDRESS [--json]",
 		"share stop PAGE [--keep-local [--yes]] [--json]",
+		"share forget PAGE [--json]",
 		"share hosted deploy NAME --host HOST --worker DIR [--app-dir DIR] [--new-key] [--dry-run] [--json]",
 		"share hosted access NAME",
 		"share hosted home NAME",
@@ -51,6 +52,8 @@ func (c *command) shareService(ctx context.Context, args []string) (known bool, 
 		return true, c.shareWorkspace(ctx, args)
 	case "ls", "list":
 		return true, c.sharedPages(ctx, args)
+	case "forget":
+		return true, c.forgetLeft(ctx, args)
 	case "start", "address", "url", "end", "stop":
 		return true, c.sharePage(ctx, verb, args)
 	}
@@ -125,11 +128,11 @@ func (c *command) askSharing(ctx context.Context, id, operation string, payload 
 }
 
 // sharedPageID also finds a page that is deleted here, as long as an earlier
-// share of it may be open.
+// share of it may be open, or a copy of it online.
 func (c *command) sharedPageID(ctx context.Context, selector string) (string, error) {
 	id, err := c.pageID(ctx, selector)
 	if err != nil {
-		if list, unread := shares.Read(c.root); unread == nil && len(list.Earlier(selector)) > 0 {
+		if list, unread := shares.Read(c.root); unread == nil && len(list.Earlier(selector))+len(list.LeftOf(selector)) > 0 {
 			return selector, nil
 		}
 	}
@@ -149,7 +152,7 @@ func (c *command) earlierRefused(id string, err error) error {
 		return err
 	}
 	w, _ := c.workspaceOf(id, "")
-	return says(refused, "The page is open here already, but its earlier sharing was not ended: the share service of the workspace %s, at %s, does not answer or is another one, so an old address may still show the copy there. Start that service, then run the command again. Until it says that the copy is gone, the page stays on the list.", w.Name, w.Address)
+	return says(refused, "The page is open here already, but its earlier sharing was not ended: the share service of the workspace %s, at %s, does not answer or is another one, so an old address may still show the copy there. Start that service, then run the command again. Until it says that the copy is gone, the page stays on the list. If the service is gone for good, tmt page share %s remove %s shows what may stay online, and asks.", w.Name, w.Address, map[bool]string{true: "hosted", false: "workspace"}[w.Hosted], w.Name)
 }
 
 // workspaceOf is where a page is shared, or else the named or default workspace.
@@ -469,6 +472,11 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 				ids = append(ids, p.ID)
 			}
 		}
+		for _, x := range list.Left {
+			if !slices.Contains(ids, x.Page) {
+				ids = append(ids, x.Page)
+			}
+		}
 	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
 		id, err := c.sharedPageID(ctx, args[0])
 		if err != nil {
@@ -485,8 +493,9 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			undeleted = undeleted || p.State == shares.AtHome
 			unconfirmed = unconfirmed || p.State != shares.AtHome
 		}
+		left := list.LeftOf(id)
 		var out sharing
-		if _, err := list.Page(id); err == nil || !unconfirmed && !undeleted { // else it may be deleted here
+		if _, err := list.Page(id); err == nil || !unconfirmed && !undeleted && len(left) == 0 { // else it may be deleted here
 			if out, err = c.askSharing(ctx, id, "share.read", object{}); err != nil {
 				return err
 			}
@@ -501,6 +510,9 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 		}
 		if undeleted {
 			row["undeleted"] = true
+		}
+		if len(left) > 0 {
+			row["mayBeOnline"] = left
 		}
 		rows = append(rows, row)
 		if c.json {
@@ -528,6 +540,9 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 		}
 		if unconfirmed {
 			fmt.Fprintf(c.out, "  An earlier sharing may still be open: its service did not say that it ended. When the page is not shared, tmt page share stop %s ends it.\n", id)
+		}
+		for _, x := range left {
+			fmt.Fprintf(c.out, "  May still be online: %s, %s\n    From the workspace %s, removed %s. Its service last: %s. TMT cannot close it. tmt page share forget %s clears this note.\n", named(x), x.Address, x.Workspace, x.At.Local().Format("2006-01-02 15:04"), x.Answer, id)
 		}
 	}
 	if c.json {
@@ -570,21 +585,31 @@ func (c *command) shareWorkspace(ctx context.Context, args []string) error {
 		if verb == "default" {
 			return c.changeWorkspaces(ctx, func(w *shares.Workspaces) error { return w.SetDefault(name) })
 		}
-		return c.changeWorkspaces(ctx, func(w *shares.Workspaces) error {
-			if slices.ContainsFunc(w.List, func(x shares.Workspace) bool { return x.Name == name && x.Hosted }) {
-				return errHostedWorkspace
-			}
-			return removeWorkspace(w, name)
-		})
+		list, err := shares.Read(c.root)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(list.List, func(x shares.Workspace) bool { return x.Name == name })
+		if i < 0 {
+			return workspaceRefusal(shares.ErrUnknown)
+		}
+		if list.List[i].Hosted {
+			return workspaceRefusal(errHostedWorkspace)
+		}
+		left, err := c.leaveCopies(ctx, list.List[i], func() error { return list.List[i].Reach(ctx) })
+		if err != nil {
+			return err
+		}
+		return c.changeWorkspaces(ctx, func(w *shares.Workspaces) error { return removeWorkspace(w, name, left...) })
 	}
 	return errInputInvalid
 }
 
 // removeWorkspace names the pages that keep a workspace here.
-func removeWorkspace(w *shares.Workspaces, name string) error {
-	err := w.Remove(name)
+func removeWorkspace(w *shares.Workspaces, name string, left ...shares.Left) error {
+	err := w.Remove(name, left...)
 	if errors.Is(err, shares.ErrInUse) {
-		return says(errors.Join(errInputInvalid, err), "The workspace was not removed: its service has these pages, or may still have a copy of them, and its key is needed to delete that: %s. While the service runs, tmt page share stop PAGE ends each. A service that does not answer may still have the copy.", strings.Join(w.Uses(name), ", "))
+		return says(errors.Join(errInputInvalid, err), "The workspace was not removed: its service has these pages, or may still have a copy of them, and its key is needed to delete that: %s. While the service runs, tmt page share stop PAGE ends each. If it is gone for good, tmt page share stop PAGE --keep-local opens the page here, and then this command asks about the copy.", strings.Join(w.Uses(name), ", "))
 	}
 	return err
 }

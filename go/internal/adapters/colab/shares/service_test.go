@@ -160,6 +160,23 @@ func TestAWorkspaceStaysWhileAPageIsThere(t *testing.T) {
 		}
 		w.Confirm(p)
 	}
+	// A person leaves one copy there. Another one, of which nobody told them, keeps it.
+	w.Leave(Page{ID: localPage, Workspace: "home", Remote: remotePage})
+	w.Leave(Page{ID: localPage, Workspace: "home", Remote: "another"})
+	left := Left{Page: localPage, Workspace: "home", Remote: remotePage}
+	if err := w.Remove("home", left); !errors.Is(err, ErrInUse) || len(w.Left) != 0 {
+		t.Fatal(w, err)
+	}
+	w.Confirm(Page{Remote: "another"})
+	gone := w
+	if err := gone.Remove("home", left, Left{Page: localPage, Remote: "another"}); err != nil || len(gone.LeftOf(localPage)) != 1 || len(gone.Unconfirmed) != 0 {
+		t.Fatal(gone, err)
+	}
+	gone.Clear(localPage)
+	if len(gone.Left) != 0 {
+		t.Fatal(gone.Left)
+	}
+	w = Workspaces{List: []Workspace{{Name: "home", Address: "http://127.0.0.1:1", Key: key}}, Default: "home"}
 	if err := w.Remove("home"); err != nil {
 		t.Fatal(w, err)
 	}

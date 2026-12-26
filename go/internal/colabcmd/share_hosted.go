@@ -146,7 +146,7 @@ func (c *command) hosted(ctx context.Context, args []string) error {
 	case "home":
 		return c.homeHosted(ctx, w)
 	case "remove":
-		return c.removeHosted(ctx, w, list.Uses(w.Name), dir)
+		return c.removeHosted(ctx, w, list.Active(w.Name), dir)
 	}
 	return c.closeHosted(ctx, in, w, dir)
 }
@@ -707,7 +707,7 @@ func unconfirmedClose(shut bool, site sharehost.Site, err error) error {
 // and cannot delete it. It always asks.
 func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []string, dir string) error {
 	if len(uses) > 0 {
-		return says(errInputInvalid, "Nothing was removed: these pages are shared there, or may still be: %s. Take each home first with tmt page share stop PAGE.", strings.Join(uses, ", "))
+		return says(errInputInvalid, "Nothing was removed: these pages are shared there: %s. Take each home first with tmt page share stop PAGE.", strings.Join(uses, ", "))
 	}
 	if c.reads == nil {
 		return says(errConfirm, "Nothing was removed. This cannot be undone, so it asks for the name of the workspace: run it in a terminal, without --json.")
@@ -728,7 +728,11 @@ func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []s
 	if typed != w.Name {
 		return says(errConfirm, "Nothing was removed: that is not the name.")
 	}
-	list, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error { return removeWorkspace(list, w.Name) })
+	left, err := c.leaveCopies(ctx, w, func() error { return cloudflare.answers(ctx, w) })
+	if err != nil {
+		return err
+	}
+	list, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error { return removeWorkspace(list, w.Name, left...) })
 	if err != nil {
 		return workspaceRefusal(err)
 	}

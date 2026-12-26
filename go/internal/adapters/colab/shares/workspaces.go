@@ -71,6 +71,20 @@ type Workspaces struct {
 	// Unconfirmed are earlier shares of pages that are open here again. Their
 	// service never said that nobody can open them.
 	Unconfirmed []Page `json:"unconfirmed,omitempty"`
+	// Left are copies whose workspace a person removed all the same.
+	Left []Left `json:"left,omitempty"`
+}
+
+// Left is a copy that may still be online and that nobody can close from here. It
+// has no key and no secret, and stays until a person clears it.
+type Left struct {
+	Page      string    `json:"page"`
+	Title     string    `json:"title,omitempty"`
+	Workspace string    `json:"workspace"`
+	Remote    string    `json:"remote"`
+	Address   string    `json:"address"`
+	At        time.Time `json:"at"`
+	Answer    string    `json:"answer"` // what its service said last
 }
 
 // Find returns the named workspace, or the default one without a name. It never
@@ -115,8 +129,15 @@ func (w *Workspaces) Hosting(name string, change func(*Workspace)) error {
 }
 
 // Uses returns the pages that a workspace has or may still have.
-func (w Workspaces) Uses(name string) (ids []string) {
-	for _, p := range slices.Concat(w.Pages, w.Unconfirmed) {
+func (w Workspaces) Uses(name string) []string {
+	return idsIn(name, slices.Concat(w.Pages, w.Unconfirmed))
+}
+
+// Active returns the pages that are shared in a workspace now.
+func (w Workspaces) Active(name string) []string { return idsIn(name, w.Pages) }
+
+func idsIn(name string, pages []Page) (ids []string) {
+	for _, p := range pages {
 		if p.Workspace == name && !slices.Contains(ids, p.ID) {
 			ids = append(ids, p.ID)
 		}
@@ -165,17 +186,26 @@ func (w *Workspaces) Add(x Workspace) error {
 }
 
 // Remove forgets a workspace. When it was the default and others are left, a
-// person names the next one, so that no page goes to one they did not choose.
-func (w *Workspaces) Remove(name string) error {
+// person names the next one, so that no page goes to one they did not choose. left
+// are the copies that the person leaves there, and any other one keeps it.
+func (w *Workspaces) Remove(name string, left ...Left) error {
 	i := w.index(name)
 	if i < 0 {
 		return ErrUnknown
 	}
 	// Without its key nobody could end the addresses, take the text home or
 	// delete a copy. A service that does not answer may still have one.
-	if len(w.Uses(name)) > 0 {
+	in := func(p Page) bool { return p.Workspace == name }
+	named := func(p Page) func(Left) bool { return func(x Left) bool { return x.Remote == p.Remote } }
+	if slices.ContainsFunc(w.Pages, in) || slices.ContainsFunc(w.Unconfirmed, func(p Page) bool { return in(p) && !slices.ContainsFunc(left, named(p)) }) {
 		return ErrInUse
 	}
+	for _, p := range w.Unconfirmed {
+		if in(p) {
+			w.Left = append(w.Left, left[slices.IndexFunc(left, named(p))])
+		}
+	}
+	w.Unconfirmed = slices.DeleteFunc(w.Unconfirmed, in)
 	w.List = slices.Delete(w.List, i, i+1)
 	if w.Default == name {
 		w.Default = ""

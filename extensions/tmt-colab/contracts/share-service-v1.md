@@ -193,8 +193,10 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   did not say that nobody can open the page there: an old address may still show the copy. The command then says so, with `stopped:false`, and
   `share ls` shows it. `share.stop` of the page ends such shares too and deletes the copies there. When the page is not shared, that is all it does, and it answers `earlier:true`. When it is, `unconfirmed:true` says that an earlier share did not end.
   `undeleted:true` says that all is home and open here, and that the service still has its closed copy, which nobody can open. `share ls` shows it, and `share.stop` again deletes it.
-  A copy whose text was given up is such a one too. A workspace is not removed while a page is there or may still be: the command names those pages.
-  A service that does not answer proves nothing about its copies.
+  A copy whose text was given up is such a one too. A workspace is not removed while a page is shared there, or while its service answers and may have
+  a copy. When the service is gone, another one or another computer's, a person can remove it all the same: the command names each page and address
+  that may still be online, and asks. A note without key and secret stays in `share ls` as `mayBeOnline`, until a person clears it with
+  `share forget PAGE`. A service that does not answer proves nothing about its copies.
 - **An end that nobody confirmed** is said to be one: the address may still open, it stays in the list, and the local page stays read-only. Only a
   person asks again.
 - After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
