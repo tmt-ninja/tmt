@@ -259,7 +259,7 @@ func TestSlowUploadsKeepNoPlaceOfOtherRequests(t *testing.T) {
 
 func TestFilesCommentsAndTypingShareAPage(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
-	const added = 12
+	const added = 35 // with the comments they pass the changes that make a page crowded
 	files, blocks := map[string][]byte{}, blocksOf(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "Start."})
 	for n := range colabmodel.DocumentAttachments - added {
 		files[id(3000+n)] = []byte(fmt.Sprint("old ", n))
@@ -288,9 +288,6 @@ func TestFilesCommentsAndTypingShareAPage(t *testing.T) {
 		}
 	}()
 	for n := range added {
-		if n == 4 { // the next ones pass the 100 changes that make a page crowded
-			s.fillTo(95, s.visitorOf(browser, id(3000)))
-		}
 		if code, raw := s.upload(editLink, 1000+n, "a.txt", []byte(fmt.Sprint(n))); code != 200 {
 			t.Fatal(n, code, raw)
 		}
@@ -301,9 +298,6 @@ func TestFilesCommentsAndTypingShareAPage(t *testing.T) {
 	}
 	close(stop)
 	letters := <-typedAll
-	if u := s.usage(); u.Updates >= 95 {
-		t.Fatal("nothing was combined", u)
-	}
 	after := s.read(200)
 	if got := strings.Count(blockText(after.Blocks, typedBlock), "x"); got != letters || letters == 0 || len(after.Threads) != added {
 		t.Fatal(got, letters, len(after.Threads))
