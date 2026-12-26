@@ -283,6 +283,26 @@ func TestRunnerCarriesATurn(t *testing.T) {
 
 // One table for all that an agent can ask: what the person sees, what Codex
 // gets, and that a second or an unfit answer changes nothing.
+func TestQuestionMarkerSpansAllOpenForms(t *testing.T) {
+	var marks []bool
+	r := &runner{Member: Member{Screen: &lockedBuffer{}, Waiting: func(open bool) error {
+		marks = append(marks, open)
+		return nil
+	}}, changed: make(chan struct{})}
+	for _, id := range []string{"a", "b"} {
+		r.take(Event{Kind: EventQuestionOpened, ID: id, Question: &core.ProviderForm{}})
+	}
+	r.take(Event{Kind: EventQuestionGone, ID: "a"})
+	r.take(Event{Kind: EventQuestionGone, ID: "a"})
+	if !slices.Equal(marks, []bool{true}) {
+		t.Fatalf("while b waits: %v", marks)
+	}
+	r.take(Event{Kind: EventQuestionGone, ID: "b"})
+	if !slices.Equal(marks, []bool{true, false}) {
+		t.Fatalf("after both: %v", marks)
+	}
+}
+
 func TestQuestionsAreAnsweredOnce(t *testing.T) {
 	yes, no := new(true), new(false)
 	for _, tc := range []struct {

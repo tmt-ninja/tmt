@@ -467,6 +467,7 @@ type externalDriver struct {
 	runner  ports.Process
 	env     []string
 	root    home.Root
+	patient bool
 }
 
 // ExternalApprovals is one read-only snapshot of the registry for a host operation.
@@ -474,6 +475,15 @@ type ExternalApprovals struct {
 	root       home.Root
 	records    []externalApproval
 	unreadable bool
+	patient    bool
+}
+
+// ForStart makes these drivers answer for a command that starts an agent, which
+// cannot do without the caller's pane: SelectFocus asks a driver again that was
+// late or busy, for RequiredCallerBudget in all.
+func (a ExternalApprovals) ForStart() ExternalApprovals {
+	a.patient = true
+	return a
 }
 
 type externalApproval struct {
@@ -582,7 +592,7 @@ func (a ExternalApprovals) driverFor(ctx context.Context, runner ports.Process, 
 			return nil, approval.reason, nil
 		}
 		driver := &externalDriver{record: record, caps: approval.caps, runner: runner,
-			env: driverChildEnv(os.Environ(), a.root), root: a.root}
+			env: driverChildEnv(os.Environ(), a.root), root: a.root, patient: a.patient}
 		if runner == nil || record.Protocol != driverprotocol.Protocol ||
 			driver.caps.Name != name || !slices.Contains(driver.caps.Protocols, driverprotocol.Protocol) {
 			return nil, "", ErrDriverUnavailable
@@ -715,6 +725,21 @@ func callExternalDriver[Request any, Answer driverprotocol.Answer[*driverprotoco
 ) (Answer, error) {
 	var zero Answer
 	op := zero.Op()
+	if d.patient && slices.Contains([]driverprotocol.Op{driverprotocol.OpCaller, driverprotocol.OpServer, driverprotocol.OpSnapshot}, op) {
+		once := *d
+		once.patient = false
+		for {
+			answer, err := callExternalDriver[Request, Answer](ctx, &once, body)
+			if !lateOrBusy(err) {
+				return answer, err
+			}
+			select {
+			case <-ctx.Done():
+				return zero, err
+			case <-time.After(callerAgainAfter):
+			}
+		}
+	}
 	output, err := d.run(ctx, op, body)
 	if err != nil {
 		return zero, err
@@ -727,6 +752,19 @@ func callExternalDriver[Request any, Answer driverprotocol.Answer[*driverprotoco
 		return zero, &DriverFailure{Driver: d.record.Name, Kind: DriverRefused, DriverError: refusal}
 	}
 	return answer, nil
+}
+
+const callerAgainAfter = 100 * time.Millisecond
+
+// lateOrBusy reports a driver that gave no answer in its time, or that says
+// failed, as one does whose own host was late. Every other answer stands.
+func lateOrBusy(err error) bool {
+	var failure *DriverFailure
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) || !errors.As(err, &failure) {
+		return false
+	}
+	return failure.Kind == DriverProcess && errors.Is(err, context.DeadlineExceeded) ||
+		failure.Kind == DriverRefused && failure.Code == driverprotocol.ErrorFailed
 }
 
 // DriverFailureKind is the native HostError variant of a driver call.

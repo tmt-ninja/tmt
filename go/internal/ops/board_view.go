@@ -203,7 +203,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.conversation.track = nil
 	a.conversation.progressHit = nil
 	a.conversation.usHits = nil
-	a.glance.hits = a.glance.hits[:0]
+	a.glance.hits, a.glance.shown = a.glance.hits[:0], ""
 	a.conversation.statusShown = false
 	a.glance.stopHit = tui.Rect{}
 	a.conversation.sendNowHit, a.conversation.jumpHit = nil, nil

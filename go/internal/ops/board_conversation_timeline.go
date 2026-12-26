@@ -68,6 +68,8 @@ type convPaint struct {
 	gapEnd int
 	// turns says who asked, for the filter; nil without it.
 	turns *askedTurns
+	// whose says it with and without the filter.
+	whose *askedTurns
 	// batches are those of the page; openBatch is that of its last turn
 	// while it has no answer.
 	batches   map[string]bool
@@ -667,9 +669,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		paint.notice("Recent pane output unavailable")
 	}
 	pending := slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending)
-	paint.turns = s.askedTurns(page)
-	paint.readTurns(page)
 	paint.readExchanges(page, context.viewer)
+	paint.turns = s.askedTurns(paint.whose)
+	paint.readTurns(page)
 	if activity := context.activity; activity != nil {
 		for _, caption := range activity.captions {
 			paint.notice(caption)
@@ -710,6 +712,10 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			s.timelineRun(paint, runs[0])
 			runs = runs[1:]
 		}
+		if block.kind == committedReply && paint.repeats(page, page.entries[block.start]) {
+			paint.entries = append(paint.entries, page.entries[block.start].id)
+			continue
+		}
 		if s.onlyUs && s.betweenAgents(paint, block, page) {
 			if block.kind == committedInputs {
 				inputs = page.entries[block.start:block.end]
@@ -720,6 +726,12 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				paint.leaveOut(page, entry)
 			}
+			// Another agent's message can join the viewer's own turn.
+			if block.kind != committedInputs || (paint.open < block.start || paint.open >= block.end) && endedWithout(page, block) {
+				if batch := page.entries[block.start].batch; batch != nil {
+					s.paintWorking(paint, batch, workingBoundary{})
+				}
+			}
 			continue
 		}
 		history.boundary()
@@ -728,7 +740,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		}
 		var after []string
 		if block.kind == committedFinal {
-			after = reportAfter(page.entries[block.start], paint.askedBy(page.entries[block.start], inputs), context.viewer)
+			after = paint.reportAfter(page.entries[block.start], paint.askedBy(page.entries[block.start], inputs), context.viewer)
 		}
 		folded := after != nil && s.folded(page.entries[block.start].id)
 		switch {
@@ -880,7 +892,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			}
 		case committedFinal, committedReply:
 			entry := page.entries[block.start]
-			if entry.batch != nil && (after == nil || !s.onlyUs) {
+			if entry.batch != nil {
 				s.paintWorking(paint, entry.batch, workingBoundary{})
 			}
 			s.paintCommittedAnswer(paint, page, entry, after)

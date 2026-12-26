@@ -43,10 +43,19 @@ func (r workspacePreviewReport) Human(w io.Writer) error {
 		panesByWindow[pane.Window] = append(panesByWindow[pane.Window], index)
 	}
 	for index, session := range r.snapshot.Sessions {
-		fmt.Fprintf(&text, "  session %q: %s\n", session.Name, r.preview.Sessions[index].Action)
+		tmux := r.snapshot.Server.Host == "" // the only host whose sessions and layouts are restored
+		fmt.Fprintf(&text, "  session %q", session.Name)
+		if tmux {
+			fmt.Fprintf(&text, ": %s", r.preview.Sessions[index].Action)
+		}
+		text.WriteByte('\n')
 		for _, link := range session.Windows {
 			window := windows[link.Window]
-			fmt.Fprintf(&text, "    window %d %q: layout %s\n", link.Index, window.Name, window.Layout)
+			fmt.Fprintf(&text, "    window %d %q", link.Index, window.Name)
+			if tmux {
+				fmt.Fprintf(&text, ": layout %s", window.Layout)
+			}
+			text.WriteByte('\n')
 			for _, index := range panesByWindow[window.ID] {
 				pane, planned := r.snapshot.Panes[index], r.preview.Panes[index]
 				fmt.Fprintf(&text, "      pane %d in %q: %s", pane.Index, pane.Cwd, workspacePaneDescription(planned.Action))
@@ -115,9 +124,10 @@ func (app application) workspaceCurrentSessions(ctx context.Context, socket stri
 }
 
 func (app application) runWorkspacePreview(ctx context.Context, root home.Root, inv invocation) output.Report {
-	socket := inv.options["socket"]
+	server := inv.server()
+	socket := server.Socket
 	if !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) {
-		return bindingFailure("USAGE_ERROR", "--socket requires an absolute tmux socket path.", 1)
+		return bindingFailure("USAGE_ERROR", "--socket requires the absolute path of a terminal server's socket.", 1)
 	}
 	var name *string
 	var selector string
@@ -125,7 +135,7 @@ func (app application) runWorkspacePreview(ctx context.Context, root home.Root, 
 		selector = inv.operands[0]
 		name = &selector
 	}
-	document, err := workspace.Acquire(root, socket, selector, "")
+	document, err := workspace.Acquire(root, server.Address(), selector, "")
 	if err != nil {
 		return workspaceSnapshotFailure(err, "WORKSPACE_PLAN_UNAVAILABLE", name == nil)
 	}
@@ -136,7 +146,11 @@ func (app application) runWorkspacePreview(ctx context.Context, root home.Root, 
 	if err != nil {
 		return bindingFailure("WORKSPACE_PLAN_UNAVAILABLE", "Could not read the workspace plan: "+err.Error(), 1)
 	}
-	preview, err := workspace.BuildPreview(document, name, records, app.workspaceCurrentSessions(hostCtx, socket))
+	var current []string // only tmux restores into sessions by name
+	if server.Host == "tmux" {
+		current = app.workspaceCurrentSessions(hostCtx, socket)
+	}
+	preview, err := workspace.BuildPreview(document, name, records, current)
 	if err != nil {
 		return bindingFailure("WORKSPACE_PLAN_UNAVAILABLE", "Could not encode the workspace plan: "+err.Error(), 1)
 	}
@@ -180,10 +194,14 @@ func runBuiltinWorkspacePreview(ctx context.Context, root home.Root, inv invocat
 		if implicit && errors.Is(err, fs.ErrNotExist) {
 			entries, inventoryErr := workspace.InventoryBuiltin(root)
 			if inventoryErr == nil && len(entries) == 0 {
-				if sockets := workspace.RecordedSockets(root); len(sockets) != 0 {
+				if saved := workspace.AllServers(root); len(saved) != 0 {
+					sockets := make([]string, 0, len(saved))
+					for _, server := range saved {
+						sockets = append(sockets, server.Socket)
+					}
 					failure := bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND",
 						"No built-in member snapshot exists. Nothing was changed.", 3)
-					failure.Suggestion = "tmux workspace snapshots exist; select one with " +
+					failure.Suggestion = saved[0].Host + " workspace snapshots exist; select one with " +
 						flavor.Binary + " workspace show --socket " + core.CommandWord(sockets[0])
 					return workspaceSocketHint{Failure: failure, sockets: sockets}
 				}
@@ -204,6 +222,9 @@ func runBuiltinWorkspacePreview(ctx context.Context, root home.Root, inv invocat
 			folder = *member.Cwd
 		}
 		fmt.Fprintf(&lines, "\n  %s  %s  %s", member.Name, strings.ReplaceAll(member.Action, "_", " "), folder)
+		if member.Headless {
+			lines.WriteString("  (saved without a terminal)")
+		}
 	}
 	return workspaceNamedReport{body: preview, text: lines.String()}
 }

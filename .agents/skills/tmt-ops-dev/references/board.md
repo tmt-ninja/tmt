@@ -532,12 +532,18 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   leaves the form open and the choice where it is. A form closed and opened again elsewhere
   between two readings looks like one that stayed open. When a form closes with a typed answer
   in it, `glanceClosed` adds the text to the message to that agent, after a draft that is there.
+  A key or click answers only what the last frame drew: `shown` holds the form whose request and
+  choice had room. Without room, the card shows the request alone, page by page, before the choices
+  (`unread`, `read`), and the guard counts from the frame that first draws a card. A request with
+  `cut` offers no choice, except a question that takes text or marks. An open form shows in the row
+  before a restart that waits for the turn.
 - A member without a terminal ("chat only" on the screen, never "headless") uses the same card.
   `board_ask.go` makes its menu from `forms.list`: nothing is chosen at first, letters and digits
   choose nothing, and choices come only with the last page of a long text. `board_ask_state.go` paints
   Core's `wait.line` as it is: a card when the member cannot go on by itself, else the row above the
   message field. Every state, also of an unknown kind, keeps "go on in a terminal".
-  `board_member_place.go` owns the move in Edit, the stop and the way out. QA-421 plays them.
+  `board_member_place.go` owns the move in Edit, the stop and the way out. A letter key (`s`, `t`)
+  only opens a question that any further letter closes, since it may start a message. QA-421 plays them.
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape

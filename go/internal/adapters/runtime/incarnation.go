@@ -282,6 +282,13 @@ func processObservation(pid int, stamp, state string, owned bool) Observation {
 	return Observation{State: observed, Incarnation: Incarnation{PID: pid, Start: "ps-v1:" + stamp}}
 }
 
+// StartedAt is the time in a process's start token, to the second.
+func StartedAt(start string) (time.Time, bool) {
+	stamp, found := strings.CutPrefix(start, "ps-v1:")
+	at, err := time.Parse("Mon Jan 2 15:04:05 2006", stamp)
+	return at, found && err == nil
+}
+
 func validStart(fields []string) bool {
 	if len(fields) != 5 || len(fields[3]) != 8 || len(fields[4]) != 4 {
 		return false

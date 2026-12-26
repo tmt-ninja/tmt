@@ -1,0 +1,161 @@
+"""QA-304 and QA-306: what an agent writes between its steps is in the chat of the person who asked, while it works and afterwards."""
+import json, os, re, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
+from world import Board, main, until
+
+SAYS = 'The export is ready for you.'
+SAID = re.compile(r'ask-[a-z]+|Step \d+ of the work')
+
+
+def start(w, provider, steps):
+    """The board shows the steps of a turn only where the hooks of TMT are set up."""
+    folder, file = {'claude': ('.claude', 'settings.json'), 'codex': ('.codex', 'hooks.json')}[provider]
+    os.makedirs(f'{w.home}/{folder}', 0o700, exist_ok=True)
+    with open(f'{w.home}/{folder}/{file}', 'w') as settings:
+        json.dump({'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': f"'{w.bin}/tmt' __hook {provider}", 'timeout': 3}]}]}}, settings)
+    for name, text in (('steps', str(steps)), ('joins', '')):
+        with open(f'{w.home}/{name}', 'w') as told:
+            told.write(text)
+    w.member('worker', provider)
+    w.squad('team', 'worker')
+
+
+def chat(w):
+    board = Board(w, 'worker', rows=60, cols=160)
+    board.send('\r', 1)
+    return board
+
+
+def shown(board):
+    """What the chat says, from the top; a message box or a list beside it does not count."""
+    rows = [line.split('│', 1)[1] if '│' in line else line for line in board.lines()[6:]]
+    return SAID.findall(re.sub(r'answers (?:\d+ of )?yours.*', '', '\n'.join(rows)))
+
+
+def happened(w):
+    """The same from the agent's own transcript and the moments at which the person sent."""
+    said = [(row[0], text) for row in w.query('SELECT prepared_at_ms, message_text FROM request_attempts') for text in SAID.findall(row[1] if len(row) > 1 else '')]
+    folder = w.home
+    for base, _, files in os.walk(folder):
+        for name in files:
+            if not name.endswith('.jsonl') or 'projects' not in base and 'sessions' not in base:
+                continue
+            for line in open(os.path.join(base, name)):
+                row = json.loads(line)
+                stamp = row.get('timestamp', '')
+                for text in SAID.findall(line) if 'assistant' in line else []:
+                    whole, part = re.match(r'(.*?)\.(\d+)Z', stamp).groups()
+                    at = time.mktime(time.strptime(whole, '%Y-%m-%dT%H:%M:%S')) - time.timezone
+                    said.append((at * 1000 + int(part[:3].ljust(3, '0')), text))
+    return [text for _, text in sorted(said)]
+
+
+def ended(w, count):
+    until('the turn to end', lambda: sum(row['event'] == 'Stop' for row in w.rows('hooks')) >= count, 40)
+
+
+def only_us(w):
+    board = chat(w)
+    board.send('\x0f')
+    board.wait('You + agent')
+    return board
+
+
+def filtered(provider, others_first):
+    def run(w):
+        """Two messages go into one turn: one of the person, one of another agent. Then a board with "You + agent" opens."""
+        start(w, provider, 16)
+        w.must('identity', 'create', 'colleague')
+        senders = ('colleague', 'qa-person') if others_first else ('qa-person', 'colleague')
+        steps = lambda: {text for text in happened(w) if 'Step' in text}
+        for number, sender in enumerate(senders):
+            until('the step before', lambda: len(steps()) >= number, 20)
+            if sender == 'qa-person':
+                w.must('talk', 'worker', 'ask-mine', '--identity', sender, '--passthrough')  # As the board sends it.
+            else:
+                w.must('talk', 'worker', 'ask-other', '--identity', sender, '--detach')
+            until(f'the message of {sender}', lambda: len(w.turns()) == number + 1, 20)
+        before = steps()
+        board = only_us(w)
+        new = lambda: {text for text in shown(board) if 'Step' in text} - before
+        end = time.time() + 10
+        while time.time() < end and not new() and len(steps()) < 16:
+            time.sleep(.1)
+        seen, running = new(), not any(row['event'] == 'Stop' for row in w.rows('hooks'))
+        w.check(running and seen, 'a step is in the chat while the turn runs', f'new {sorted(seen)}, running {running}, before {len(before)}, now {len(steps())}, chat {shown(board)}')
+        ended(w, 1)
+        for name in ('after the turn', 'on a board that is opened later'):
+            if name != 'after the turn':
+                board = only_us(w)
+            end = time.time() + 10
+            wanted = {f'Step {n} of the work' for n in range(13, 17)}  # The older ones are folded.
+            while time.time() < end and not wanted <= set(shown(board)):
+                time.sleep(.2)
+            w.check(wanted <= set(shown(board)) and 'ask-mine' in shown(board), f'{name}: the steps are there', board.text())
+            board.close()
+    return run
+
+
+def others(provider):
+    def run(w):
+        """Only another agent asks: with "You + agent" its steps are not in the chat."""
+        start(w, provider, 3)
+        w.must('identity', 'create', 'colleague')
+        board = only_us(w)
+        w.must('talk', 'worker', 'ask-other', '--identity', 'colleague', '--detach')
+        until('the message', lambda: w.turns(), 20)
+        seen = set()
+        until('the end of the turn', lambda: seen.update(shown(board)) or any(row['event'] == 'Stop' for row in w.rows('hooks')), 40)
+        time.sleep(3)
+        w.check(len(happened(w)) == 4 and not seen | set(shown(board)), 'nothing of it is there, during the turn and after it', f'{seen}\n' + board.text())
+    return run
+
+
+def answer(provider, others_first):
+    def run(w):
+        """Two messages go into one turn, one of the person and one of another agent. Its last text is for the person."""
+        start(w, provider, 3)
+        w.must('identity', 'create', 'colleague')
+        with open(f'{w.home}/report', 'w') as told:
+            told.write('ask\n' + SAYS + '\n')
+        senders = ('colleague', 'qa-person') if others_first else ('qa-person', 'colleague')
+        live = only_us(w)
+        for number, sender in enumerate(senders):
+            until('the step before', lambda: sum('Step' in text for text in happened(w)) >= number, 20)
+            how, text = ('--passthrough', 'ask-mine') if sender == 'qa-person' else ('--detach', 'ask-other')
+            w.must('talk', 'worker', text, '--identity', sender, how)
+            until(f'the message of {sender}', lambda: len(w.turns()) == number + 1, 20)
+        ended(w, 1)
+
+        def right(text):
+            return text.count(SAYS) == 1 and 'worker → qa-person' in text and '▸' not in text and 'worker → colleague' not in text
+        for opened in ('in the open chat', 'on a board that is opened later'):
+            board = live if opened == 'in the open chat' else only_us(w)
+            for shows in ('You + agent', 'Everyone'):
+                end = time.time() + 8
+                while time.time() < end and not right(chat_text(board)):
+                    time.sleep(.2)
+                w.check(right(chat_text(board)), f'{opened}, {shows}: the answer is there once, in full, to the person', chat_text(board))
+                board.send('\x0f')
+                time.sleep(.5)
+            board.close()
+    return run
+
+
+def chat_text(board):
+    """The chat beside the list, or below it."""
+    return '\n'.join(line.split('│', 1)[1] if '│' in line else line for line in board.lines()[6:])
+
+
+if __name__ == '__main__':
+    main({
+        'into-others-claude': filtered('claude', True),
+        'into-others-codex': filtered('codex', True),
+        'into-own-claude': filtered('claude', False),
+        'into-own-codex': filtered('codex', False),
+        'others-claude': others('claude'),
+        'others-codex': others('codex'),
+        'answer-others-codex': answer('codex', True),
+        'answer-own-codex': answer('codex', False),
+        'answer-others-claude': answer('claude', True),
+    }, __doc__)

@@ -259,3 +259,102 @@ func TestALostQuestionCanBeAskedAgain(t *testing.T) {
 		t.Fatalf("the next lost question is not shown:\n%s", screen)
 	}
 }
+
+// A small window (80x30) shows at least six rows of a change on each page.
+func TestASmallWindowShowsEnoughOfAChange(t *testing.T) {
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, "+line "+itoa(i)+".")
+	}
+	a, _ := askScene(t, askForm(askID, "permission", `"tool":{"name":"Edit","summary":"x","files":[{"path":"a.go","change":"update","diff":"`+strings.Join(lines, `\n`)+`"}]}`))
+	pressKey(a, tui.KeyPageDown, 0)
+	seen := 0
+	for range 20 {
+		screen := screenOf(a, 80, 30)
+		show(t, screen)
+		if strings.Contains(screen, "Allow once") {
+			if seen < 2 {
+				t.Fatalf("the choices came after %d pages:\n%s", seen, screen)
+			}
+			return
+		}
+		if at := strings.Count(screen, "+line"); seen > 0 && at < askPageRows {
+			t.Fatalf("page %d shows %d rows:\n%s", seen, at, screen)
+		}
+		if !strings.Contains(screen, "PgDn") || strings.Contains(screen, "Show the choices") {
+			t.Fatalf("nothing says how to read on:\n%s", screen)
+		}
+		seen++
+		pressKey(a, tui.KeyPageDown, 0)
+	}
+	t.Fatal("the choices never came")
+}
+
+// Words that someone types never stop, move or allow anything, also when they
+// think that they are in the message field, and when a card comes meanwhile.
+func TestTypedWordsNeverActOnAChatOnlyMember(t *testing.T) {
+	busy := func(a *boardApp) {
+		wait, err := Decode([]byte(`{"kind":"command","line":"Runs make","sinceMs":1,"actions":["interrupt","moveNow"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.references.agents[sceneMember].parameters.Set("wait", wait)
+	}
+	for _, words := range []string{"stop it now", "stay", "sy", "try yes", "ty", "type y", "yes", "test 1"} {
+		// The chat has the keys, no field is open.
+		for _, forms := range [][]string{nil, {askCommand("rm -rf build")}} {
+			a, draw := askScene(t, forms...)
+			busy(a)
+			draw()
+			for _, r := range words {
+				typeText(a, string(r))
+				draw()
+			}
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.jobs) != 0 || a.glance.sending != "" || a.glance.choice != -1 && len(forms) > 0 {
+				t.Errorf("%q with %d forms did something: %d jobs, sending %q", words, len(forms), len(a.jobs), a.glance.sending)
+			}
+		}
+		// The message field has the keys, and a card comes in the middle of a word.
+		a, draw := askScene(t)
+		busy(a)
+		draw()
+		a.composeMessage()
+		half := len(words) / 2
+		typeText(a, words[:half])
+		a.takeForms(askForms(t, askCommand("rm -rf build")))
+		draw()
+		typeText(a, words[half:])
+		draw()
+		if a.input == nil || a.input.text.String() != words {
+			t.Errorf("%q did not stay in the message field", words)
+		}
+		if a.confirm != nil || a.glance.sending != "" || a.glance.choice != -1 {
+			t.Errorf("%q reached the card", words)
+		}
+	}
+}
+
+// s and t ask first, and their button does it.
+func TestTheKeysOfAChatOnlyMemberAskFirst(t *testing.T) {
+	for key, title := range map[rune]string{'s': "Stop this turn of worker?", 't': "Go on with worker in a terminal?"} {
+		a, draw := askScene(t)
+		wait, err := Decode([]byte(`{"kind":"command","line":"Runs make","sinceMs":1,"actions":["interrupt","moveNow"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.references.agents[sceneMember].parameters.Set("wait", wait)
+		draw()
+		typeText(a, string(key))
+		if screen := draw(); !strings.Contains(screen, title) {
+			t.Fatalf("no %q:\n%s", title, screen)
+		} else {
+			show(t, screen)
+		}
+		pressKey(a, tui.KeyLeft, 0)
+		pressKey(a, tui.KeyEnter, 0)
+		if a.confirm != nil || len(a.jobs) != 1 {
+			t.Errorf("%c: the button did nothing (%d jobs)", key, len(a.jobs))
+		}
+	}
+}

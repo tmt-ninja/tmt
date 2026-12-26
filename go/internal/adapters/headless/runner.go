@@ -118,6 +118,11 @@ type Member struct {
 	Screen       io.Writer
 	// BelowAgent says whether an agent is above a process that answers.
 	BelowAgent func(ctx context.Context, pid int) (bool, error)
+	// ObserveTurn reports the provider turn before publishing its state.
+	ObserveTurn func(Event) error
+	TurnEnded   func()
+	// Waiting records only the first open and last close, never form contents.
+	Waiting func(bool) error
 }
 
 type runner struct {
@@ -237,7 +242,15 @@ func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
 			if !open {
 				return
 			}
+			if r.ObserveTurn != nil && (event.Kind == EventTurnStarted || event.Kind == EventTurnEnded) {
+				if err := r.ObserveTurn(event); err != nil {
+					r.take(Event{Kind: EventNotice, AtMs: event.AtMs, Text: err.Error()})
+				}
+			}
 			r.take(event)
+			if event.Kind == EventTurnEnded && r.TurnEnded != nil {
+				r.TurnEnded()
+			}
 			if event.Kind == EventWork && event.Work != nil && event.Work.Kind == "command" {
 				r.noteCommands(ctx)
 			}
@@ -267,6 +280,15 @@ func (r *runner) noteCommands(ctx context.Context) {
 }
 
 func (r *runner) take(event Event) {
+	// The event reader is the only writer of questions. Record the transition
+	// before publishing it, without holding the stream lock over storage I/O.
+	if r.Waiting != nil {
+		opening := event.Kind == EventQuestionOpened && len(r.questions) == 0
+		closing := event.Kind == EventQuestionGone && len(r.questions) == 1 && r.questions[0].asked == event.ID
+		if (opening || closing) && r.Waiting(opening) != nil {
+			r.take(Event{Kind: EventNotice, AtMs: event.AtMs, Text: "Could not save whether a question was waiting. After a restart, check the conversation."})
+		}
+	}
 	r.mu.Lock()
 	if event.cause == "resolved" && r.problemIndex(event.ID) < 0 {
 		r.mu.Unlock()

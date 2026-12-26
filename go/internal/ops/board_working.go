@@ -24,8 +24,11 @@ const (
 )
 
 type workingItem struct {
-	id        string
-	batch     *string
+	id    string
+	batch *string
+	// turn is every batch that the turn had when the note was written, nil
+	// when Core does not know them all.
+	turn      []string
 	text      string
 	truncated bool
 }
@@ -96,10 +99,11 @@ func parseWorkingRead(document any) map[string]workingUpdate {
 			text, okText := Str(item.Get("text"))
 			truncated, okTruncated := Bool(item.Get("truncated"))
 			batch, okBatch := optionalNonEmpty(item, "inputBatchId")
-			if !okItemID || !okText || len(text) > workingMaxText || !okTruncated || !okBatch {
+			turn, okTurn := noteTurn(item)
+			if !okTurn || !okItemID || !okText || len(text) > workingMaxText || !okTruncated || !okBatch {
 				return nil
 			}
-			update.view.items = append(update.view.items, workingItem{id: id, batch: batch, text: text, truncated: truncated})
+			update.view.items = append(update.view.items, workingItem{id: id, batch: batch, turn: turn, text: text, truncated: truncated})
 		}
 		if draft, ok := Str(row.Get("draft")); ok && len(draft) <= workingMaxText {
 			update.view.draft = draft
@@ -124,6 +128,20 @@ func parseWorkingRead(document any) map[string]workingUpdate {
 		updates[identity] = update
 	}
 	return updates
+}
+
+func noteTurn(item *Object) ([]string, bool) {
+	raw := item.Get("turnBatchIds")
+	if raw == nil {
+		return nil, true
+	}
+	values, ok := Arr(raw)
+	var turn []string
+	for _, value := range values {
+		batch, filled := filledString(value)
+		ok, turn = ok && filled, append(turn, batch)
+	}
+	return turn, ok
 }
 
 // merge applies one answer: a reset replaces the held items, otherwise new
@@ -272,9 +290,7 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	live := batch == nil && before == (workingBoundary{})
 	var notes []workingItem
 	for index, item := range s.working.items {
-		// Notes with their answer are in the chat because the answer is.
-		out := batch != nil && s.onlyUs && s.leftOut[item.id] || batch == nil && s.leavesOutNote(p.turns, item)
-		if out || p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
+		if s.leavesOutNote(p.turns, item) || p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
 			continue
 		}
 		if live && s.passed(p, index) {
@@ -531,9 +547,9 @@ func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
 		session.working = view
 		if items {
 			session.awaitInputs()
-			for id := range session.noteAges {
+			for id := range session.endedNotes {
 				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
-					delete(session.noteAges, id)
+					delete(session.endedNotes, id)
 				}
 			}
 			for id := range session.beforeInput {

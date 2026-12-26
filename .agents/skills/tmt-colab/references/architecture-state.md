@@ -540,6 +540,12 @@ read-only observation. Recovery keeps the admitted Ask view and mounted composer
 drafts; all sends and publications stay blocked until verification. An open annotation
 stays mounted while its retired Ask facade is absent and rebinds after replacement.
 
+A failure that passes by itself (`passes` in `connection-state.ts`: no answer, or a refusal that says so)
+is waited out by the page view and by the app that did not start: they ask the mount and open again once
+it answers. A fault of our own code is a `TypeError` too. `AnsweredFailures` (`readmit.ts`) tells them
+apart: five equal ones while the mount answers each time end the wait, and the card offers Reload. One
+unanswered probe is a stop and begins the count again (#9434).
+
 A tab that outlives an app upgrade says so (`app-build.ts`). The build is the hashed entry
 module the page references (`assets/index-<hash>.js`; every response is `no-store`, so a
 reload always fetches the served build). On a failure path (mounted registration, a live

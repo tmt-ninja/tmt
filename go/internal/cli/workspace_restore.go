@@ -76,9 +76,13 @@ func (app application) confirmSmallerWorkspace(inv invocation, document workspac
 		selector, panes, agents, baseline.ID, baseline.Panes, baseline.Agents, flavor.Binary, selector, document.Digest,
 		strings.ReplaceAll(socket, "'", "'\\''"), layoutFlag,
 	)
-	if host, named := inv.options["host"]; named {
-		retry = fmt.Sprintf("Selected %s has %d panes and %d agents; protected %s has %d panes and %d agents. Nothing was restored. To choose the smaller workspace explicitly, run %s workspace restore %s --expect %s --host %s.",
-			selector, panes, agents, baseline.ID, baseline.Panes, baseline.Agents, flavor.Binary, selector, document.Digest, host)
+	if host, named := inv.options["host"]; named || socket == "" {
+		destination := ""
+		if named {
+			destination = " --host " + host
+		}
+		retry = fmt.Sprintf("Selected %s has %d panes and %d agents; protected %s has %d panes and %d agents. Nothing was restored. To choose the smaller workspace explicitly, run %s workspace restore %s --expect %s%s.",
+			selector, panes, agents, baseline.ID, baseline.Panes, baseline.Agents, flavor.Binary, selector, document.Digest, destination)
 	}
 	diagnostic, terminal := stderr.(*os.File)
 	if inv.json || app.stdin == nil || !terminal ||

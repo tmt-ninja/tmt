@@ -490,7 +490,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				if operation != nil && operation.state == "done" && a.menuOf(row.Target.Identity) != nil && a.chatOnly(row.Target.Identity) {
 					operation = nil // What it asks now is more than that it came.
 				}
-				if operation != nil {
+				// One that waits for the turn to end waits for this answer too.
+				asks := glance != nil && glance.menu != nil || len(a.openForms(snapshot, row.Target.Identity)) > 0
+				if operation != nil && !(asks && operation.state == "waiting") {
 					if shown, ok := a.operationState(operation, stateWidth); ok {
 						width := shown.Width()
 						state, primaryWidth, attention = shown, &width, []bool{true}

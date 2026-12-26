@@ -60,11 +60,7 @@ type storedLaunchIntent struct {
 func validLaunchIntent(in ports.LaunchIntent) bool {
 	// Native run_command/run.rs marks the exact resume pending for every
 	// resumed harness, Pi included (mark_resume_pending before the spawn).
-	// A fresh Antigravity launch is prepared on any host (native
-	// drivers/agy.rs prepare_launch has no host gate); its exact resume
-	// stays on tmux.
-	validDriver := in.Driver.Valid() || in.Driver == piDriver ||
-		in.Driver == agyDriver && (in.Expected.Server.Host == "tmux" || in.Resume == nil)
+	validDriver := in.Driver.Valid() || in.Driver == piDriver || in.Driver == agyDriver
 	return validDriver && safeTime(in.Owner.PID) && validStart(in.Owner.StartIdentity) &&
 		safeTime(in.CreatedAtMs) && safeTime(in.ExpiresAtMs) && in.ExpiresAtMs > in.CreatedAtMs &&
 		in.ExpiresAtMs-in.CreatedAtMs <= launchMaximumLeaseMs
@@ -344,8 +340,12 @@ func (r bindingRows) matchesRacingAdmission(current *core.Binding, captured core
 	if !matchBinding(current, &next, false) {
 		return false, nil
 	}
+	admitted := "admitted"
+	if driver == piDriver {
+		admitted = "intent" // keepPiLateIntent leaves it for this start to settle.
+	}
 	launch, err := r.findLaunchIntent(ports.LaunchIntent{Expected: captured, Owner: owner})
-	if err != nil || launch == nil || launch.driver != driver || launch.status != "admitted" ||
+	if err != nil || launch == nil || launch.driver != driver || launch.status != admitted ||
 		observedAt < launch.starts || observedAt >= launch.expires {
 		return false, err
 	}

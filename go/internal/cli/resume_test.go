@@ -489,6 +489,14 @@ func TestPrepareAgyResumeReplaysModelAndRefusesUnsupportedSettings(t *testing.T)
 	}
 	prepare(nil, "observed", "")
 	prepare(map[string]string{"model": "explicit"}, "explicit", "")
+	prepare(map[string]string{"move": ""}, "observed", "")
+	prepare(map[string]string{"driver": "agy"}, "observed", "")
+	prepare(map[string]string{"host": "rex"}, "observed", "")
+	_, failure := prepareExactResume(t.Context(), root, invocation{options: map[string]string{"host": "pty"}}, &snapshot,
+		core.ResumePlan{}, io.Discard, providerconfig.Config{}, &startOptionsPlan{})
+	if failure == nil || !strings.HasPrefix(failure.Message, "The built-in terminal can start only Claude and Codex") {
+		t.Fatalf("agy in the built-in terminal = %+v", failure)
+	}
 	prepare(map[string]string{"effort": "high"}, "", "RESUME_SETTINGS_INVALID")
 	prepare(map[string]string{"channel": ""}, "", "CHANNEL_DISABLED")
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {

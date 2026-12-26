@@ -19,8 +19,10 @@ Unknown ancestry omits an optional command annotation. One read-only joined
 storage projection supplies current unretired bindings and preferences without
 initialization, migration, reconciliation or housekeeping. Binding,
 server, pane PID and recorded native pane incarnation must agree before an identity is annotated.
-One whose marker is missing or from another TMT store is annotated as `unverified`. Mismatch never retires or repairs durable state. External
-hosts without a capture port skip.
+One whose marker is missing or from another TMT store is annotated as `unverified`. Mismatch never retires or repairs durable state.
+A [host with a driver](../../../../contracts/workspace-v1.md#hosts-with-a-driver) is captured through its `layout` operation:
+`capture_driver.go` turns the answer into the same document, and `store_key.go` names its store (`ServerAddress`) and lists the saved servers. A host without the operation is skipped.
+A restore never types into [a pane that is there already](../../../../contracts/workspace-v1.md#panes-that-outlive-a-restart); a member gets a new tab.
 
 The built-in host has its own store ([contract](../../../../contracts/workspace-v1.md#built-in-host-snapshots)).
 The workspace adapter picks the directory and applies each document kind's
@@ -34,10 +36,12 @@ hosts: each save judges its shrink by it and then takes the save in, and `loadOw
 go through `ForgetMember` after their own effect; restart does not.
 Built-in restore (`go/internal/cli/workspace_builtin_restore.go`) is a sequential loop over the
 recorded members: it rechecks each through `builtin_member_check` (that member alone, on
-the host it is bound to now) and `member_plan` at that member's turn and starts it only by running ordinary `tmt resume --host pty` as a bounded child
-through the process adapter in the recorded folder, never by spawning a supervisor.
+the host it is bound to now) and `member_plan` at that member's turn. The built-in launcher runs
+ordinary resume in the recorded folder with the [selected mode](../../../../contracts/workspace-v1.md#built-in-host-snapshots).
+An explicit destination also travels with resume into an external pane when a bare resume could
+take the member back to headless.
 The CLI snapshot command resolves implicit selection (no `--socket`, no `--host`);
-The workspace adapter reads the tmux sockets back from their stores for its advisory hint.
+The workspace adapter reads the sockets back from their stores for its advisory hint.
 
 Publication keeps immutable generation bytes ahead of the atomic catalogue,
 then updates the legacy projection and prunes only verified owned orphans.

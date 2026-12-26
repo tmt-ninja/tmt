@@ -68,7 +68,11 @@ func main() {
 			}
 		}
 	}()
-	<-stop
+	// The first one to claim the file outlives its terminal, until it is killed.
+	if <-stop == syscall.SIGHUP && os.Rename(self+".deaf", self+".deaf-"+strconv.Itoa(os.Getpid())) == nil {
+		for range stop {
+		}
+	}
 	if _, err := os.Stat(self + ".slow"); err == nil {
 		time.Sleep(1500 * time.Millisecond)
 	}

@@ -237,6 +237,21 @@ def stop(w):
     m.idle()
 
 
+def lost(w):
+    """Agent and runner end while a question is open: the question is lost, says so, and is asked again."""
+    m = Member(w)
+    m.go()
+    m.ask('die', 'Run this command?')
+    m.board.wait('NOT RUNNING', 30)
+    m.w.must('restart', 'bert')
+    m.board.wait('QUESTION LOST', 40)
+    m.board.send(ENTER, 1)
+    m.board.send(DOWN, .3)
+    m.board.send(ENTER)
+    until('the message', lambda: 'Please ask it again' in m.turns()[-1]['text'], 15)
+    w.check(not m.answers(), 'nothing was answered for the person', m.answers())
+
+
 def limit(w):
     """A usage limit ends the turn: a line, an action, and it goes on."""
     m = Member(w)
@@ -306,4 +321,4 @@ def off(w):
 if __name__ == '__main__':
     main({'there-and-back': there_and_back('tmux'), 'there-and-back-pty': there_and_back('pty'), 'approve': approve, 'refuse': refuse,
           'choose': choose, 'long': long, 'elsewhere': elsewhere, 'way-out': way_out, 'fails': fails, 'untrusted': untrusted,
-          'stop': stop, 'limit': limit, 'signed-out': signed_out, 'unknown': unknown, 'command': command, 'crash': crash, 'off': off}, __doc__)
+          'stop': stop, 'lost': lost, 'limit': limit, 'signed-out': signed_out, 'unknown': unknown, 'command': command, 'crash': crash, 'off': off}, __doc__)

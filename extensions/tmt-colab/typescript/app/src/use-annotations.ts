@@ -99,8 +99,9 @@ export function useAnnotations({
   const [draftsReady, setDraftsReady] = useState(!transport.drafts);
   const [draftsUnsaved, setDraftsUnsaved] = useState(false);
   const [, setDraftKeys] = useState(0);
-  // How often an earlier pairing's words came in for the Chat box and for the other boxes.
-  const [adopted, setAdopted] = useState({ chat: 0, comments: 0 });
+  // How often stored words came in for each box. Only such a box is drawn anew: another one may
+  // have the words, the caret or the composition of someone who types in it now (#9459).
+  const [arrivals, setArrivals] = useState<ReadonlyMap<string, number>>(new Map());
   // Whether this pairing is marked as the owner's: only then its drafts come back to the next one.
   const draftsReturn = useRef(false);
   function keepDraft(key: string, edit: ComposerEdit | null) {
@@ -109,6 +110,29 @@ export function useAnnotations({
     else drafts.current.delete(key);
     session.current?.set(key, edit);
     if (had !== !!edit) setDraftKeys((n) => n + 1);
+  }
+  /** Text typed before a read finished is newer than anything stored. */
+  const typedIn = (key: string) => {
+    const now = drafts.current.get(key);
+    return !!now && persistable(now);
+  };
+  /** Puts stored words in the boxes that are not taken. */
+  function bringDrafts(
+    found: ReadonlyMap<string, StoredDraft>,
+    taken: (key: string) => boolean = typedIn,
+  ) {
+    const arrived = [...found].filter(([key]) => !taken(key));
+    if (!arrived.length) return;
+    for (const [key, edit] of arrived) drafts.current.set(key, edit);
+    // The box is drawn anew with the words, and keeps the cursor if it had it.
+    const box = '[data-testid="chat-panel"] [role="combobox"]';
+    if (arrived.some(([key]) => key === CHAT_DRAFT) && document.activeElement?.closest(box))
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(box)?.focus());
+    setArrivals((was) => {
+      const next = new Map(was);
+      for (const [key] of arrived) next.set(key, (was.get(key) ?? 0) + 1);
+      return next;
+    });
   }
   const annotationDraft = useRef<ComposerEdit>({ value: '' });
   const statusBusy = useRef(false);
@@ -147,12 +171,7 @@ export function useAnnotations({
     session.current = current;
     void current.load().then((saved) => {
       if (!live) return;
-      // Text typed before the read finished is newer than anything stored.
-      for (const [key, edit] of saved ?? []) {
-        const existing = drafts.current.get(key);
-        if (!existing || !persistable(existing)) drafts.current.set(key, edit);
-      }
-      setDraftKeys((n) => n + 1);
+      if (saved) bringDrafts(saved);
       setDraftsReady(true);
     });
     const leave = () => void current.flush();
@@ -166,7 +185,7 @@ export function useAnnotations({
       session.current = undefined;
       void current.close();
     };
-  }, [snapshot.id, transport.drafts]);
+  }, [snapshot.id, transport.drafts]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new pairing is a new device. Once it is proven to be the owner's, what an earlier pairing of
   // this browser kept unsent on this page comes back to its box (#8014), as typed blocks do (#6796).
   const owner = snapshot.binding?.blockDrafts;
@@ -174,29 +193,16 @@ export function useAnnotations({
   useEffect(() => {
     const current = session.current;
     if (!draftsReady || !ownerSession || !current) return;
-    const taken = (key: string) => {
-      const typedNow = drafts.current.get(key);
-      return (!!typedNow && persistable(typedNow)) || (key === CHAT_DRAFT && chatBusy.current);
-    };
+    const taken = (key: string) => typedIn(key) || (key === CHAT_DRAFT && chatBusy.current);
     void current
       .adopt(() => owner?.ownerDraftSession?.(), taken)
       .then((found) => {
         if (found) draftsReturn.current = true;
         // Also under a next connection the words found belong to this page.
-        if (session.current !== current || !found?.size) return;
-        for (const [key, edit] of found) if (!taken(key)) drafts.current.set(key, edit);
-        const chat = found.has(CHAT_DRAFT);
-        // The box is drawn anew with the words, and keeps the cursor if it had it.
-        const box = '[data-testid="chat-panel"] [role="combobox"]';
-        if (chat && document.activeElement?.closest(box))
-          requestAnimationFrame(() => document.querySelector<HTMLElement>(box)?.focus());
-        setAdopted((was) => ({
-          chat: was.chat + Number(chat),
-          comments: was.comments + Number(found.size > Number(chat)),
-        }));
+        if (session.current === current && found) bringDrafts(found, taken);
       })
       .catch(() => {}); // Kept where it was; the next open of the page looks again.
-  }, [draftsReady, owner, ownerSession, chatBusy]);
+  }, [draftsReady, owner, ownerSession, chatBusy]); // eslint-disable-line react-hooks/exhaustive-deps
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
   const annotate = useCallback(
@@ -445,7 +451,7 @@ export function useAnnotations({
     popover,
     drafts,
     draftsReady,
-    adopted,
+    draftArrivals: (key: string) => arrivals.get(key) ?? 0,
     draftsReturn,
     draftsUnsaved,
     keepDraft,

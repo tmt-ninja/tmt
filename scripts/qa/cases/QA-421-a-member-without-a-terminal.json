@@ -133,6 +133,11 @@
       "what": "the agent ends by itself and is started again"
     },
     {
+      "name": "lost",
+      "runs": 3,
+      "what": "a question is lost on a restart, and is asked again"
+    },
+    {
       "name": "off",
       "runs": 3,
       "what": "the experiment is off"

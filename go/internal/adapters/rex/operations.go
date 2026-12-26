@@ -37,22 +37,17 @@ type rexSnapshot struct {
 		InstanceID string `json:"instance_id"`
 	} `json:"status"`
 	// Lua encodes an empty list as an object.
-	Blocks blockList `json:"blocks"`
+	Blocks luaList[rexBlock] `json:"blocks"`
 }
 
-type blockList []rexBlock
+type luaList[T any] []T
 
-func (l *blockList) UnmarshalJSON(data []byte) error {
+func (l *luaList[T]) UnmarshalJSON(data []byte) error {
 	if string(data) == "{}" {
 		*l = nil
 		return nil
 	}
-	var rows []rexBlock
-	if err := json.Unmarshal(data, &rows); err != nil {
-		return err
-	}
-	*l = rows
-	return nil
+	return json.Unmarshal(data, (*[]T)(l))
 }
 
 func validPID(pid uint64) bool { return pid > 0 && pid < 1<<53 }

@@ -32,7 +32,7 @@ func SaveNamed(root home.Root, socket, name string) (SnapshotEntry, error) {
 	if socket == "" {
 		return SnapshotEntry{}, ErrInvalidSelector
 	}
-	return saveNamed(root, digestHex([]byte(socket)), name, socketNamedReader(socket))
+	return saveNamed(root, storeKey(socket), name, socketNamedReader(socket))
 }
 
 func SaveBuiltinNamed(root home.Root, name string) (SnapshotEntry, error) {
@@ -43,7 +43,7 @@ func saveNamed(root home.Root, key, name string, read namedReader) (SnapshotEntr
 	if !validSnapshotName(name) {
 		return SnapshotEntry{}, ErrInvalidSelector
 	}
-	store, err := openPublicationKey(root, key)
+	store, err := awaitPublicationKey(root, key)
 	if err != nil {
 		return SnapshotEntry{}, err
 	}
@@ -78,7 +78,7 @@ func RemoveNamed(root home.Root, socket, name string) error {
 	if socket == "" {
 		return ErrInvalidSelector
 	}
-	return removeNamed(root, digestHex([]byte(socket)), name, socketNamedReader(socket))
+	return removeNamed(root, storeKey(socket), name, socketNamedReader(socket))
 }
 
 func RemoveBuiltinNamed(root home.Root, name string) error {
@@ -89,7 +89,7 @@ func removeNamed(root home.Root, key, name string, read namedReader) error {
 	if !validSnapshotName(name) {
 		return ErrInvalidSelector
 	}
-	store, err := openPublicationKey(root, key)
+	store, err := awaitPublicationKey(root, key)
 	if err != nil {
 		return err
 	}

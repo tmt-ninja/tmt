@@ -388,6 +388,9 @@ func (a *boardApp) askCard(identity string, menu *glanceMenu) *formCard {
 	return card
 }
 
+// askPageRows is how much of a text one page should show at least.
+const askPageRows = 6
+
 // askFits: all that the form does shows above its choices.
 func (a *boardApp) askFits(card *formCard, area tui.Rect) bool {
 	inner := int(area.Width) - 4
@@ -432,13 +435,24 @@ func (a *boardApp) fitAsk(card *formCard, area tui.Rect) {
 		v.end = len(rows) - page
 		v.top = min(max(v.top, 0), v.end)
 		if v.top < v.end {
-			page = min(len(rows)-v.top, limit-3)
+			// A small card has only the text, its place and the keys.
+			full := limit - 3
+			if full < askPageRows {
+				full, card.compact = int(area.Height)-2, true
+			}
+			page = min(len(rows)-v.top, full)
 			left := len(rows) - v.top - page
 			said := itoa(left) + " more " + plural(left, "line", "lines") + " · PgDn read on"
 			if left == 0 {
 				said = "PgDn shows the choices"
 			}
-			card.lines = append(slices.Clone(rows[v.top:v.top+page]), formRow{line: tui.StyledLine(said, muted), option: -1})
+			// The last page is a full one too.
+			card.lines = slices.Clone(rows[max(0, min(v.top, len(rows)-full)) : v.top+page])
+			if card.compact {
+				card.tabs = said
+			} else {
+				card.lines = append(card.lines, formRow{line: tui.StyledLine(said, muted), option: -1})
+			}
 			card.question, card.options, card.button = "", nil, ""
 			card.foot = slices.DeleteFunc(card.foot, func(hint keyHint) bool { return hint.key == "↑↓" })
 			if !card.unkeyed {

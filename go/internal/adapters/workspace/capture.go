@@ -87,7 +87,7 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, comman
 	if err := os.MkdirAll(root.Dir, 0700); err != nil {
 		return false, err
 	}
-	key := digestHex([]byte(socket))
+	key := storeKey(socket)
 	if err := ensureWorkspaceStore(root, key); err != nil {
 		return false, err
 	}
@@ -284,11 +284,11 @@ const upgradeCaptureBudget = 3 * time.Second
 // the program and the store of the new release, so a restart right after the
 // upgrade does not restore what the older release saved. It names each host it
 // could not save. The earlier snapshots stay, as after any other capture.
-func CaptureAfterUpgrade(ctx context.Context, root home.Root, nowMs uint64, capture CaptureSocket) (unsaved []string) {
+func CaptureAfterUpgrade(ctx context.Context, root home.Root, nowMs uint64, capture CaptureSocket, runner ports.Process) (unsaved []string) {
 	ctx, cancel := context.WithTimeout(ctx, upgradeCaptureBudget)
 	defer cancel()
 	for _, socket := range RecordedSockets(root) {
-		key := digestHex([]byte(socket))
+		key := storeKey(socket)
 		// The older release may have saved a moment ago; that is no reason to wait.
 		if err := markCaptureMissed(root, key); err != nil {
 			unsaved = append(unsaved, "tmux "+socket)
@@ -299,6 +299,11 @@ func CaptureAfterUpgrade(ctx context.Context, root home.Root, nowMs uint64, capt
 		case "server_not_current", "server_changed": // The saved server is gone, so nothing of it runs.
 		default:
 			unsaved = append(unsaved, "tmux "+socket)
+		}
+	}
+	for _, server := range RecordedServers(root) {
+		if _, err := CaptureDriverEvent(ctx, root, server.Host, server.Socket, runner); err != nil && !errors.Is(err, ErrCaptureServerNotCurrent) {
+			unsaved = append(unsaved, server.Host+" "+server.Socket)
 		}
 	}
 	store, err := openStoreKey(root, builtinStoreKey)
@@ -353,7 +358,7 @@ func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs
 		return false, "refused"
 	}
 	server := previous.Snapshot.Server
-	if digestHex([]byte(server.Socket)) != key {
+	if server.Host != "" || digestHex([]byte(server.Socket)) != key {
 		return false, "refused"
 	}
 	if ctx.Err() != nil {
@@ -396,7 +401,7 @@ func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs
 }
 
 func sameSnapshotServer(a, b SnapshotServer) bool {
-	if a.Socket != b.Socket || a.Process != b.Process {
+	if a.Host != b.Host || a.Socket != b.Socket || a.Process != b.Process {
 		return false
 	}
 	if a.ID == nil || b.ID == nil {
