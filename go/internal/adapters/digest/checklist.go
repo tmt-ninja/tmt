@@ -495,6 +495,11 @@ func deliverWakeLine(ctx context.Context, store ports.DigestStore, claim *Claime
 // proof and before the host sees any of the exact rendered checklist.
 func DeliverIdleChecklist(ctx context.Context, store ports.DigestStore, input ClaimInput, target *PreparedDelivery) (*ports.DeliveryOutcome, error) {
 	input.Launch = &target.Launch
+	// The runner delivers the checklist itself, even without a prompt
+	// hook. Keep the same capture and final launch proof as a full paste.
+	if target.headless {
+		input.PromptWake = ""
+	}
 	if !target.Launch.Driver.CapturesReplies() {
 		return DeliverChecklist(ctx, store, input, target.Send)
 	}
