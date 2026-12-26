@@ -148,6 +148,19 @@ it('a known number opens without reading the catalog', async () => {
   expect(catalogs).toBe(0);
 });
 
+it('opening a block link on the current page applies the hint without a reload', async () => {
+  await open('/page/W-116');
+  await at('/page/W-116', plan);
+  location.hash = '#anchor=block-' + thread;
+  await at('/page/W-116?anchor=block-' + thread, plan);
+  await vi.waitFor(() =>
+    expect(router!.state.location.search).toMatchObject({ anchor: 'block-' + thread }),
+  );
+  expect(reads).toEqual([plan]);
+  history.back();
+  await at('/page/W-116', plan);
+});
+
 it('a link in the page to the page itself keeps it open', async () => {
   await open('/page/W-116');
   await at('/page/W-116', plan);
