@@ -700,8 +700,18 @@ footer {
 .page-main {
   min-height: 0;
 }
+/* The hosted heading starts below the pill. The page and its canvas must count
+   the same inset or a short page can scroll when the Chat editor takes focus. */
+.page,
+.canvas-structured,
+.frame-host {
+  --colab-page-height: calc(
+    100dvh - max(var(--page-bar-size), var(--tmt-ui-shell-head-top, 0px)) -
+      var(--tmt-ui-shell-lead, 0px)
+  );
+}
 .page {
-  min-height: calc(100dvh - var(--colab-header-height) - var(--tmt-ui-shell-lead, 0px));
+  min-height: var(--colab-page-height);
 }
 .page-header-meta {
   display: flex;
@@ -1211,13 +1221,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   min-width: 0;
   min-height: 0;
 }
-/* A hosted title starts below the pill. Counting only the physical bar leaves a short
-   page scrollable when the Chat editor takes focus. */
 .canvas-structured {
-  min-height: calc(
-    100dvh - max(var(--page-bar-size), var(--tmt-ui-shell-head-top, 0px)) -
-      var(--tmt-ui-shell-lead, 0px) - var(--colab-work-band-size, 0px)
-  );
+  min-height: calc(var(--colab-page-height) - var(--colab-work-band-size, 0px));
 }
 /* A page of blocks (#6273): the handle hangs 48px left of its block, so the page gives every block
    that room as an inset of its own. The page bar's title, the To do row and the block text all start
@@ -1589,9 +1594,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   padding-inline-start: max(16px, (100% - var(--colab-lane) - 1280px) / 2);
 }
 .frame-host {
-  min-height: calc(
-    100dvh - var(--page-bar-size) - var(--tmt-ui-shell-lead, 0px) - var(--colab-work-band-size, 0px)
-  );
+  min-height: calc(var(--colab-page-height) - var(--colab-work-band-size, 0px));
   /* Browser page canvas stays white; theme tokens belong to the surrounding chrome. */
   background: #fff;
 }
@@ -4391,8 +4394,7 @@ button.structured-topic-code:hover {
     margin-inline: var(--colab-sheet-start, var(--colab-sheet-side)) var(--colab-sheet-side);
     /* A short page and the space under it fill the window, and do not scroll it. */
     min-height: calc(
-      100dvh - var(--page-bar-size) - var(--tmt-ui-shell-lead, 0px) -
-        var(--colab-work-band-size, 0px) - var(--tmt-ui-space-l)
+      var(--colab-page-height) - var(--colab-work-band-size, 0px) - var(--tmt-ui-space-l)
     );
     overflow: clip;
     border-radius: var(--tmt-ui-radius-card);
