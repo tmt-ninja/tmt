@@ -224,6 +224,9 @@ jobs:
         uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
+      - name: Prepare Ruby before the lockfile tests
+        # The first start on a runner reads 6 MB from a cold disk, which once took more than the parser's 5 s (#9501).
+        run: ruby -rpsych -rjson -e 'JSON.generate(Psych.parse_stream("a").children.length)'
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
         working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version
@@ -891,6 +894,9 @@ jobs:
         with:
           name: go-tooling-fixtures-x86_64-unknown-linux-musl
           path: go/bin/fixtures
+      - name: Prepare Ruby before the lockfile tests
+        # The first start on a runner reads 6 MB from a cold disk, which once took more than the parser's 5 s (#9501).
+        run: ruby -rpsych -rjson -e 'JSON.generate(Psych.parse_stream("a").children.length)'
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
         working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version
