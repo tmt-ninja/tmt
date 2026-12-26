@@ -244,7 +244,8 @@ var errOver, errUnknown = errors.New("over"), errors.New("not in version 1")
 // a close, as after a sleep. The service sleeps on while it is answered.
 func (l *Line) ping(ctx context.Context, c *websocket.Conn, cut func()) {
 	for sleep(ctx, l.Ping) {
-		wait, cancel := context.WithTimeout(ctx, l.PingWait)
+		// Ending ctx during its write would cut the connection without a word.
+		wait, cancel := context.WithTimeout(context.Background(), l.PingWait)
 		err := c.Ping(wait)
 		cancel()
 		if err != nil && ctx.Err() == nil {
