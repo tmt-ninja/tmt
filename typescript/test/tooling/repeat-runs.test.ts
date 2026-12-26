@@ -7,8 +7,10 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   commands,
   describePlan,
+  parseRuns,
   plan,
   repeat,
+  RUNS,
   startCommand,
   waitingJobs,
 } from '../../scripts/repeat-runs.mjs';
@@ -298,12 +300,17 @@ describe('the ten runs (#8939)', () => {
       command.args[command.args.indexOf('-run') + 1],
     ]);
   const passed = JSON.stringify({ Action: 'pass', Test: 'TestOpens' });
-  const run = (status: (call: number) => number, output = passed) => {
+  const workflow = readFileSync(path.join(root, '.github/workflows/repeat-runs.yml'), 'utf8');
+  const jobs = [...workflow.matchAll(/^ +- runs: (.+)\n( +load: ' under load'\n)?/gm)].map(
+    ([, runs, load]) => ({ runs: parseRuns(runs), load: Boolean(load) })
+  );
+  const all = Array.from({ length: RUNS }, (_, index) => index + 1);
+  const run = (status: (call: number) => number, output = passed, runs = all) => {
     const printed: string[] = [];
     let loaded = 0;
     let calls = 0;
     const builds: string[] = [];
-    const code = repeat(work, {
+    const code = repeat(work, runs, {
       execute: (command) => {
         builds.push(command.build);
         return { status: status(++calls), output, errors: 'trace' };
@@ -324,6 +331,35 @@ describe('the ten runs (#8939)', () => {
     expect(result.loaded).toBe(5);
     expect(result.builds.filter((build) => build === 'nativecompat')).toHaveLength(10);
     expect(result.builds.filter((build) => build === 'standalone')).toHaveLength(1);
+  });
+
+  it('shares the ten runs out over the jobs, each made once and five under load (#9527)', () => {
+    expect(jobs.length).toBeGreaterThan(1);
+    expect(jobs.flatMap((job) => job.runs).sort((a, b) => a - b)).toEqual(all);
+    const results = jobs.map((job) => run(() => 0, passed, job.runs));
+    const builds = results.flatMap((result) => result.builds);
+    expect(builds.filter((build) => build === 'nativecompat')).toHaveLength(10);
+    expect(builds.filter((build) => build === 'standalone')).toHaveLength(1);
+    // A job's name says "under load" for all its runs or for none.
+    expect(results.map((result) => result.loaded)).toEqual(
+      jobs.map((job) => (job.load ? job.runs.length : 0))
+    );
+    expect(results.reduce((sum, result) => sum + result.loaded, 0)).toBe(5);
+    expect(workflow).toContain('name: Runs ${{ matrix.runs }} of 10 of');
+    expect(workflow).toContain('RUNS: ${{ matrix.runs }}\n');
+    expect(workflow).toContain('fail-fast: false\n');
+  });
+
+  it('says which runs a job makes, before them and in its result', () => {
+    const { printed } = run(() => 0, passed, [2, 4, 6]);
+    expect(printed.split('\n')[0]).toBe('This job makes runs 2, 4, 6 of 10, 3 under load.');
+    expect(printed).toContain('Green: runs 2, 4, 6 of 10, 3 under load.');
+    expect(run(() => 1, passed, [8, 10]).printed).toContain('Red: runs 8, 10 of 10, 2 under load;');
+  });
+
+  it('refuses a share that names no run, an unknown one or one twice', () => {
+    for (const text of [undefined, '', '0', '11', '1 1', '1.5', '2 4 ', '1,3', 'all'])
+      expect(() => parseRuns(text), text).toThrow('RUNS names');
   });
 
   it('runs a test only in the builds that have it', () => {

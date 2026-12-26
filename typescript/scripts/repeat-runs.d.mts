@@ -32,8 +32,10 @@ export function commands(
   temp: string,
   execute: (command: Command) => { status: number; output: string; errors: string }
 ): Work;
+export function parseRuns(text?: string): number[];
 export function repeat(
   work: Work,
+  runs: number[],
   ports: {
     execute: (command: Command) => { status: number; output: string; errors: string };
     load: () => () => void;
