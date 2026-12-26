@@ -284,6 +284,12 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 	if failure != nil {
 		return failure
 	}
+	if inv.has("now") {
+		warning := fmt.Sprintf("Move %s to a terminal now? The running step will end. An open question will not be asked again.", identity.Name)
+		if app.askPerson(ctx, inv.json, stderr)(warning) != saidYes {
+			return restartRefusal(core.HumanRequired, warning+" A person must confirm in a terminal. Nothing changed.")
+		}
+	}
 	if !operation.Moves() {
 		report.Notice = app.placeAtRisk(ctx, *view)
 	}
@@ -579,6 +585,9 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 	} else if place == core.HeadlessHost {
 		host = place
 	}
+	if inv.has("now") && (place != core.HeadlessHost || host != core.BuiltinHost) {
+		return nil, restartRefusal("RESUME_SETTINGS_INVALID", "--now requires a headless member and --host pty. Nothing changed.")
+	}
 	if moves := host != "" && host != place; moves && (inv.has("driver") || inv.has("new") || inv.has("model") || inv.has("effort")) {
 		failure := bindingFailure("RESUME_SETTINGS_INVALID", "A move to another place keeps the agent, its conversation and its settings, so that it can come back as it was. Nothing was stopped.", 1)
 		failure.Suggestion = "Move it first with: " + flavor.Binary + " restart --host " + host + " -- " + core.CommandWord(name) + ". Then restart it with the other options."
@@ -616,8 +625,9 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		Driver: target, From: current, Model: inv.options["model"], Effort: inv.options["effort"],
 		FreshAsked: inv.has("new"), WhenIdle: inv.has("when-idle"), Host: host, RequestedAtMs: now, SinceMs: now}
 	if host != "" && host != place {
-		// A move never cuts a turn short.
-		operation.FromHost, operation.WhenIdle = place, true
+		// For --now the verified stop shuts down the runner. It already
+		// interrupts the turn once before stopping the provider.
+		operation.FromHost, operation.WhenIdle = place, !inv.has("now")
 	}
 	if view.binding != nil {
 		operation.Runtime = view.binding.Session.Runtime
@@ -914,6 +924,12 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 		return false, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
 	}
 	operation := *view.operation
+	// A confirmation for a running member does not extend to a different
+	// process that took its place while the prompt or queue was open.
+	if operation.FromHost == core.HeadlessHost && operation.Host == core.BuiltinHost && !operation.WhenIdle && view.binding != nil &&
+		(view.place() != operation.FromHost || view.binding.Session.Runtime != nil && !reflect.DeepEqual(view.binding.Session.Runtime, operation.Runtime)) {
+		return false, restartRefusal("IDENTITY_CONFLICT", "The member changed before the move. Nothing was stopped.")
+	}
 	if view.begun(operation) {
 		return w.begun(ctx, view)
 	}

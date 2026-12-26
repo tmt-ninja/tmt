@@ -58,6 +58,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 			t.Fatalf("a refusal changed the member: %+v", w.records())
 		}
 	}
+	refused("requires a headless member", "--now", "worker")
 	refused("switched off", "worker")
 	refused("keeps the agent", "--new", "worker")
 	refused("keeps the agent", "--model", "other", "worker")
@@ -121,6 +122,42 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	}
 	w.until("the question", func() bool { return len(stream().Questions) == 1 })
 	question := stream().Questions[0]
+	// All four surfaces should agree even before any stream event is read by the board.
+	board := func(op string, input map[string]any) []byte {
+		request, err := json.Marshal(map[string]any{"version": 1, "operation": op, "input": input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.tmt, Args: []string{"api"}, Env: w.env, Dir: w.dir, Stdin: request, Timeout: 20 * time.Second, MaxOut: 1 << 20})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("%s: %v %s%s", op, err, res.Stdout, res.Stderr)
+		}
+		return res.Stdout
+	}
+	id := w.member("worker").ID
+	for _, raw := range [][]byte{[]byte(w.run(0, "ls", "--json")), []byte(w.run(0, "ls", "--json", "worker")), board("board.members", map[string]any{}), board("member.stream", map[string]any{"identityId": id})} {
+		var got struct {
+			Wait       *headless.Wait
+			Identities []struct {
+				ID   string
+				Wait *headless.Wait
+			}
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, member := range got.Identities {
+			if member.ID == id {
+				got.Wait = member.Wait
+			}
+		}
+		if got.Wait == nil || got.Wait.Kind != "approval" || got.Wait.SinceMs != question.OpenedMs || !slices.Contains(got.Wait.Actions, "moveNow") {
+			t.Fatalf("missing wait: %s", raw)
+		}
+	}
+	if got := w.run(0, "ls", "worker"); !strings.Contains(got, "Run touch x?") {
+		t.Fatalf("missing wait: %s", got)
+	}
 	db := w.database()
 	checkWaiting := func(want bool) {
 		t.Helper()
@@ -209,20 +246,97 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		t.Fatalf("ls still says headless:\n%s", listed)
 	}
 	lives("headless", "--host", "headless")
-	// No Stop hook is sent for this turn. The runner closes the question,
-	// reports idle and lets the restart proceed.
+	// After the screen's confirmation it interrupts once, then requests
+	// an ordinary move. No Stop hook is sent for this turn.
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask again")
 	w.until("a waiting question", func() bool {
 		return len(stream().Questions) == 1 && w.member("worker").Session.Activity.State == "waiting"
 	})
-	if answer := w.api("member.interrupt", map[string]any{"identityId": w.member("worker").ID}); answer.Error.Code != "" {
+	interrupted := stream().Questions[0].ID
+	if answer := w.api("member.interrupt", map[string]any{"identityId": id}); answer.Error.Code != "" {
 		t.Fatal(answer)
 	}
 	w.until("an interrupted turn to release the member", func() bool {
 		s := stream()
-		return !s.Working && len(s.Questions) == 0 && slices.ContainsFunc(s.Events, func(e headless.Event) bool { return e.Kind == headless.EventQuestionGone && e.State == "over" }) && w.member("worker").Session.Activity.State == "idle"
+		return !s.Working && len(s.Questions) == 0 && slices.ContainsFunc(s.Events, func(e headless.Event) bool {
+			return e.Kind == headless.EventQuestionGone && e.ID == interrupted && e.State == "over" && e.Answer == nil
+		}) && w.member("worker").Session.Activity.State == "idle"
 	})
 	lives("pty", "--host", "pty")
+	// A queued message wins the gap between the two calls. The original
+	// confirmation must not end this next turn.
+	lives("headless", "--host", "headless")
+	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask again")
+	w.until("another question", func() bool { return len(stream().Questions) == 1 })
+	first := stream().Questions[0].ID
+	if outcome, err := headless.Send(w.ctx, w.root, w.member("worker").Pane, headless.Message{ID: talkUUID(), Text: "please ask after this turn", After: true}); err != nil || outcome != headless.OutcomeAccepted {
+		t.Fatalf("queue: %s %v", outcome, err)
+	}
+	if answer := w.api("member.interrupt", map[string]any{"identityId": id}); answer.Error.Code != "" {
+		t.Fatal(answer)
+	}
+	w.until("the queued turn to ask its own question", func() bool {
+		s := stream()
+		return s.Working && len(s.Questions) == 1 && s.Questions[0].ID != first && slices.ContainsFunc(s.Events, func(e headless.Event) bool {
+			return e.Kind == headless.EventQuestionGone && e.ID == first && e.State == "over" && e.Answer == nil
+		})
+	})
+	next := stream().Questions[0].ID
+	w.run(0, "restart", "--host", "pty", "--", id)
+	waiting := w.settled("worker", "waiting")
+	if s := stream(); len(s.Questions) != 1 || s.Questions[0].ID != next || waiting.Session.Activity.State != "waiting" {
+		t.Fatalf("the ordinary move lost the new question: %+v", s)
+	}
+	move := "restart --host pty --now -- " + id
+	if got := w.run(1, "restart", "--host", "pty", "--now", "--json", "worker"); !strings.Contains(got, "HUMAN_REQUIRED") {
+		t.Fatalf("noninteractive move: %s", got)
+	}
+	person.answers(move, "will not be asked again", "n")
+	person.shows("Nothing changed")
+	if got := w.member("worker"); got.Operation == nil || got.Operation.ID != waiting.Operation.ID || len(stream().Questions) != 1 || stream().Questions[0].ID != next {
+		t.Fatal("declining changed the waiting move")
+	}
+	// Finish the waiting move before taking the socket away. Otherwise
+	// its worker can fail the ordinary move during the next confirmation.
+	confirmMove := func(command, previous string) {
+		t.Helper()
+		starts, beforeMove := len(w.starts()), len(w.records())
+		person.answers(command, "running step will end", "y")
+		person.shows("Restart requested")
+		moved := w.settled("worker", "done", "failed")
+		lastMove := w.starts()[len(w.starts())-1]
+		if moved.Operation.ID == previous || moved.Operation.State != "done" || len(w.starts()) != starts+1 || !lastMove.Resumed || lastMove.Session != session || lastMove.Prompt == "headless" {
+			t.Fatalf("move now: %+v %+v", moved.Operation, w.records())
+		}
+		interrupts := 0
+		for _, record := range w.records()[beforeMove:] {
+			if record.Kind == "interrupt" {
+				interrupts++
+			}
+		}
+		if interrupts != 1 {
+			t.Fatalf("want one interrupt: %+v", w.records())
+		}
+	}
+	confirmMove(move, waiting.Operation.ID)
+
+	// A separate question with no ordinary move pending. Keep the socket
+	// unreachable through confirmation and the move to prove it needs no reply.
+	unreachable := lives("headless", "--host", "headless")
+	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask before going silent")
+	w.until("the question before the runner falls silent", func() bool {
+		s := stream()
+		return s.Working && len(s.Questions) == 1 && s.Questions[0].ID != next
+	})
+	socket = headless.SocketPath(w.root, unreachable.Pane)
+	if err := os.Rename(socket, socket+"x"); err != nil {
+		t.Fatal(err)
+	}
+	fallback := w.api("member.interrupt", map[string]any{"identityId": id})
+	if fallback.Error.Code != "MEMBER_UNAVAILABLE" || fallback.Error.Fix != flavor.Binary+" "+move {
+		t.Fatalf("no terminal fallback: %+v", fallback)
+	}
+	confirmMove(strings.TrimPrefix(fallback.Error.Fix, flavor.Binary+" "), unreachable.Operation.ID)
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")
 	w.until("the message in the terminal", func() bool {
 		return slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool {

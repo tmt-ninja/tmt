@@ -159,6 +159,7 @@ func (doc *bindingLearningDocument) writeWarning(w io.Writer, term clistyle.Term
 }
 
 type bindingPresence struct {
+	wait          *headless.Wait
 	identity      *core.Identity
 	binding       *core.Binding
 	presence      string
@@ -410,6 +411,7 @@ func nativeDriverSupport(driver core.DriverName) string {
 }
 
 type bindingListDocument struct {
+	Wait *headless.Wait `json:"wait,omitempty"`
 	identityDocument
 	Presence string                   `json:"presence"`
 	Pane     *string                  `json:"pane"`
@@ -452,7 +454,7 @@ func (p bindingPresence) listed() bindingListDocument {
 		QuestionLost:     p.questionLost,
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation, Conflict: p.conflict, Headless: p.headless, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
+		Operation: p.operation, Conflict: p.conflict, Wait: p.wait, Headless: p.headless, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -1133,6 +1135,7 @@ func (b bindingCLI) runnerActivity(ctx context.Context, rows []bindingPresence) 
 			continue
 		}
 		row := members[i]
+		row.wait = state.Wait
 		phase := "idle"
 		if state.Working {
 			phase = "working"
@@ -1421,7 +1424,7 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	case mark == clistyle.MarkIdle:
 		table.AddAction("shell", cells...)
 	case mark == clistyle.MarkRunning && p.headless:
-		table.AddNote("headless", cells...)
+		table.AddNote("headless"+p.waitNote(), cells...)
 	case mark == clistyle.MarkRunning && p.driverSupport == "basic":
 		table.AddNote("basic", cells...)
 	default:
@@ -1475,8 +1478,9 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 		Operation    *memberOperationDocument `json:"operation,omitempty"`
 		Conflict     *bindingConflictDocument `json:"conflict,omitempty"`
 		Headless     bool                     `json:"headless,omitzero"`
+		Wait         *headless.Wait           `json:"wait,omitempty"`
 		QuestionLost bool                     `json:"questionLost,omitzero"`
-	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict, row.headless, row.questionLost},
+	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict, row.headless, row.wait, row.questionLost},
 		render: row.writeDetail}
 }
 
@@ -1497,6 +1501,13 @@ func (p bindingPresence) mark() clistyle.Mark {
 	return clistyle.MarkIdle
 }
 
+func (p bindingPresence) waitNote() string {
+	if p.wait == nil {
+		return ""
+	}
+	return " · " + clistyle.Escape(p.wait.Line) + " (since " + time.UnixMilli(int64(p.wait.SinceMs)).Local().Format("Jan 2 15:04:05") + ")"
+}
+
 func (p bindingPresence) writeDetail(w io.Writer) error {
 	address, pane, target, cwd, command := "-", "-", "-", "-", "-"
 	if p.address != nil {
@@ -1507,7 +1518,7 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	}
 	state := p.mark().Glyph(clistyle.CurrentGlyphs()) + " " + p.presence
 	if p.headless {
-		state += ", headless"
+		state += ", headless" + p.waitNote()
 	}
 	if p.questionLost {
 		state += ", a question was lost on restart"

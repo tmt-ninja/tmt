@@ -81,6 +81,7 @@ const (
 
 // Event is one thing that happened. Cursor rises by one with each.
 type Event struct {
+	cause  string    // adapter classification, only the current wait is exposed
 	Cursor uint64    `json:"cursor"`
 	AtMs   uint64    `json:"atMs"`
 	Kind   EventKind `json:"kind"`

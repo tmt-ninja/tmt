@@ -46,10 +46,23 @@ another start clears that warning. The mark contains no question or answer and c
 - The way back is the built-in terminal (`--host pty`, `operation.host` `pty`), also for a member that
   came from tmux, Herdr or Rex. To take it into a pane of such a host, stop it and run
   `tmt resume --move -- NAME` in that pane.
-- A move waits for the end of the turn, as with `--when-idle`. A question that waits for a person
+- By default a move waits for the end of the turn, as with `--when-idle`. A question that waits for a person
   keeps the turn open. The runner itself is asked, and takes no message from then to the stop: a
   sender is told that nothing was sent. A runner that does not say that it is idle is not stopped, and
   the move is `failed` with the command that ends the member all the same.
+- A person at a terminal can use `tmt restart --host pty --now -- NAME`. Before accepting,
+  TMT asks for confirmation that the running step ends and an open question will not be asked
+  again. The runner interrupts on shutdown. Only then can the same conversation resume.
+- On a screen, `moveNow` first asks the person the same question. “Move this member to a
+  terminal now? The running step will end. An open question will not be asked again.”
+  On confirmation call `member.interrupt` once with the member's `identityId`, then on success
+  run `tmt restart --host pty -- ID` with that same identity. The old question closes with
+  `questionGone` and state `over`. No answer is sent. Follow the returned operation in
+  `board.members` until `done` or `failed`. If a queued message starts another turn between
+  calls, show `waiting` and let that turn finish. Never interrupt it on the earlier consent.
+  If the runner does not answer, show the person `tmt restart --host pty --now -- ID`
+  in a terminal (`error.fix` on `MEMBER_UNAVAILABLE` from `member.interrupt`). This asks
+  again and can move without an idle acknowledgement. The screen cannot confirm for the person.
 - To headless it is `done` only when the runner's agent has the same conversation. Codex in a terminal
   says nothing before its next turn, so there `done` means that it was started with the conversation
   and stayed.
@@ -84,11 +97,26 @@ answer means that nothing was sent.
 ## Reading along
 
 `member.stream` `{identityId, after?, waitMs?}` answers `{identityId, run, conversation, working,
-cursor, missed, events, questions}`. `after` is the last cursor that the reader has, and `waitMs` (at
+cursor, missed, events, questions, wait?}`. `after` is the last cursor that the reader has, and `waitMs` (at
 most 20000) waits for something newer. `run` names this runner; another one begins its cursors anew.
 `missed` says that events before the first one here are gone: at most 4096 events and 4 MiB are kept,
 in memory only. The conversation itself is in the provider's own files. An event whose JSON is larger
 than 1 MiB is cut, and its `work` then says `cut: true`.
+
+The optional `wait` on a headless member in `ls --json`, `board.members` and `member.stream`
+comes from the same runner snapshot as its activity and open questions.
+It has `kind`, `line` (one plain line), `sinceMs` (Unix milliseconds)
+and `actions` (strings). Omission means no current reason is known. A form takes precedence.
+A completed reply or a plan remains visible above an earlier MCP startup failure or sign-in notice.
+The server notice remains available on the next turn until that server recovers.
+Kinds include `input` (waiting without an open form), `question`, `approval`,
+`message` (read the final reply, including ordinary questions),
+`plan`, `command`, `network`, `retrying`, `mcpSignIn`, `mcpFailed`, `signedOut`, `usageLimit`,
+`contextFull`, `updated`, `unknownRequest`, `notice` and `failed`. A command's time is its start.
+After five minutes a command can suggest a terminal if it needs a key. Only Codex can supply
+a reset time for a usage limit. Actions are `answer` (open the form), `reply` (send text),
+`interrupt`, and `moveNow` (either confirmed path above). Show the line even for unfamiliar kinds.
+Folder trust is checked before a member starts. A refusal gives the person the terminal step there.
 
 Each event has `cursor`, `atMs` and `kind`, and `id` where several belong together:
 
