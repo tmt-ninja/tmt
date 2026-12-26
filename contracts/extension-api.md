@@ -3131,7 +3131,8 @@ facts together in place of the idle report: TMT admitted the resume of exactly
 this process and conversation, the process has reported no activity, and its
 screen ends with Codex's empty input line. They are read again directly before
 the send. A dialog, a draft, a running turn, or a screen that cannot be read or
-is not known answers `not_idle`. Its activity stays unknown for every other reader.
+is not known answers `not_idle`. A status row that a narrow window broke
+counts as one row only when every break is where the window's width forces it. Its activity stays unknown for every other reader.
 
 The operation reads the configured paste-to-Enter delay, starts
 no timer and returns no message or captured pane text. `state` is `nothing_due`

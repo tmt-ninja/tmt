@@ -17,6 +17,9 @@ type ScreenRules struct {
 	Busy      *regexp.Regexp
 	Questions []string
 	Footer    func(string) bool
+	// Unwrap joins a row that a narrow window broke, on the plain lines of the
+	// whole screen. It returns the lines as they are when it is not sure.
+	Unwrap func([]string) []string
 }
 
 // ScreenState classifies the bottom of a plain or SGR-colored diagnostic capture.
@@ -25,6 +28,9 @@ type ScreenRules struct {
 // first turn only when DigestFirstTurnBinding holds too.
 func ScreenState(screen ports.Screen, rules ScreenRules) ports.DriverState {
 	lines := strings.Split(strings.TrimRight(screenSGR.ReplaceAllString(screen.Text, ""), " \t\r\n"), "\n")
+	if rules.Unwrap != nil {
+		lines = rules.Unwrap(lines)
+	}
 	lines = lines[max(0, len(lines)-12):]
 	for i, line := range lines {
 		line = strings.Trim(strings.TrimSpace(line), "│")

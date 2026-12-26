@@ -13,9 +13,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 )
 
-// The bottom of a resumed Codex, with IN for its input line.
-const codexFirstTurnFrame = "• the earlier answer\r\n\r\n────────────\r\nIN\r\n────────────\r\n" +
-	"  GPT-6 low · ~/dev · Context 0% used\r\n  ← for agents · ? for shortcuts   ⚠ 8 warnings · f2 to view\r\n"
+// The bottom of a resumed Codex in a window of 60 columns, where its status row
+// takes two lines, with IN for its input line.
+var codexFirstTurnFrame = "• the earlier answer\r\n\r\n" + strings.Repeat("─", 60) + "\r\nIN\r\n" + strings.Repeat("─", 60) + "\r\n" +
+	"  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me\r\n  · Context 0% used · weekly 95% left\r\n" +
+	"  ← for agents · ? for shortcuts  ⚠ 9 warnings · f2 to view\r\n"
 
 // A resumed Codex sends its first hook with its first turn, so it never
 // reports that it is idle. A message that the Digest held reaches it without a
@@ -158,7 +160,7 @@ func codexFirstTurnDigest(t *testing.T, w *cliProcessWorld, host string) {
 		{"a draft", "› half a thought"},
 		{"a trust question", "Do you trust the contents of this directory?\r\n› 1. Yes, continue"},
 		{"another dialog", "Choose a model\r\n› 1. The first one"},
-		{"a running turn", "• Working (2s • esc to interrupt)\r\n› Ask Codex to do anything"},
+		{"a running turn", "• Working (2s • esc to interrupt) · Running hook\r\n› Ask Codex to do anything"},
 	} {
 		draw(held.input)
 		if result := flush(); result.status != 0 || result.body["state"] != "not_idle" {
