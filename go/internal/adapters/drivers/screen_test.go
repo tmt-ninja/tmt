@@ -34,6 +34,32 @@ func TestProviderScreenFixtures(t *testing.T) {
 	}
 }
 
+// The frame of a resumed Codex 0.180.0 with warnings, before its first turn.
+func TestResumedCodexScreenShowsAnEmptyInputLine(t *testing.T) {
+	contents, err := os.ReadFile(filepath.Join("testdata", "codex-resumed.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := string(contents)
+	const empty = "› Ask Codex to do anything"
+	for name, tc := range map[string]struct {
+		screen string
+		want   ports.DriverState
+	}{
+		"empty input line":   {frame, ports.DriverIdle},
+		"draft":              {strings.Replace(frame, empty, "› half a thought", 1), ports.DriverUnknown},
+		"draft of two lines": {strings.Replace(frame, empty, empty+"\n  and more", 1), ports.DriverUnknown},
+		"trust question":     {strings.Replace(frame, empty, "Do you trust the contents of this directory?\n› 1. Yes, continue", 1), ports.DriverPrompt},
+		"other dialog":       {strings.Replace(frame, empty, "Resume in which folder?\n› 1. This one", 1), ports.DriverUnknown},
+		"running turn":       {strings.Replace(frame, "  Local", "• Working (2s • esc to interrupt)\n  Local", 1), ports.DriverBusy},
+		"a shell after it":   {frame + "$ ", ports.DriverUnknown},
+	} {
+		if got := (codex.Driver{}).Classify(ports.Screen{Text: tc.screen}); got != tc.want {
+			t.Errorf("%s: Classify = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestCodexComposerMustStillBeVisibleAtBottom(t *testing.T) {
 	const prompt = "› Ask Codex to do anything"
 	for _, tc := range []struct {

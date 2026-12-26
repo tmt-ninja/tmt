@@ -3124,7 +3124,16 @@ exact verified live binding and session, so an extension's cap can offer a held
 backlog to an agent that is busy or never reports its activity. The approval and
 host guards, the claim, the seal and settlement are unchanged, `nothing_due`
 means no unclaimed range is eligible, and `not_idle` then means no live session. It delivers
-what an ordinary message already delivers to a busy agent, never more. The operation reads the configured paste-to-Enter delay, starts
+what an ordinary message already delivers to a busy agent, never more.
+
+A resumed Codex reports nothing before its first turn. For it, flush accepts three
+facts together in place of the idle report: TMT admitted the resume of exactly
+this process and conversation, the process has reported no activity, and its
+screen ends with Codex's empty input line. They are read again directly before
+the send. A dialog, a draft, a running turn, or a screen that cannot be read or
+is not known answers `not_idle`. Its activity stays unknown for every other reader.
+
+The operation reads the configured paste-to-Enter delay, starts
 no timer and returns no message or captured pane text. `state` is `nothing_due`
 when no unclaimed range is mechanically eligible, `not_idle` when no idle claim
 (or, with `whenBusy`, no live session) is admitted, `delivered` after successful settlement, `uncertain` after uncertain

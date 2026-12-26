@@ -98,6 +98,8 @@ var screenRules = drivers.ScreenRules{
 	Busy:      regexp.MustCompile(`(?i)(?:^|[ (·•])esc to interrupt\)?$`),
 	Questions: []string{"do you trust the contents of this directory?", "would you like to run the following command?"},
 	Footer: func(line string) bool {
+		// Codex appends its warnings to the shortcuts row.
+		line, _, _ = strings.Cut(line, " ⚠ ")
 		return line == "? for shortcuts" || line == "← for agents · ? for shortcuts" ||
 			(strings.Count(line, " · ") >= 2 && strings.Contains(line, " · Context "))
 	},

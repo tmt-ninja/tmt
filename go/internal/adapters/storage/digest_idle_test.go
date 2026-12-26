@@ -265,6 +265,52 @@ func TestDigestIdleOnAdmittedResumeRequiresCurrentActivity(t *testing.T) {
 	}
 }
 
+// A resumed Codex has reported nothing yet: its stored activity is that of the
+// process before it. Only the admitted start of this process counts, and any
+// report of this process ends it.
+func TestDigestFirstTurnBindingNeedsTheAdmittedStartAndNoTurn(t *testing.T) {
+	store := resumedDigestMember(t, core.DriverCodex)
+	ctx := t.Context()
+	const old = "driver_state=json_set(driver_state,'$.activity.pid',77,'$.activity.start','old-start')"
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET "+old)
+	check := func(label string, want bool) {
+		t.Helper()
+		got, err := store.DigestFirstTurnBinding(ctx, bindingOwnerID)
+		if err != nil || (got != nil) != want || got != nil && (!got.BeforeFirstTurn || got.Driver != core.DriverCodex || got.ProviderSession != "captured-session") {
+			t.Fatalf("%s: first turn fence = %+v, %v, want %v", label, got, err, want)
+		}
+		if idle, err := store.DigestIdleBinding(ctx, bindingOwnerID); idle != nil || err != nil {
+			t.Fatalf("%s: a start counts as idle: %+v, %v", label, idle, err)
+		}
+	}
+	check("resumed", true)
+	for _, row := range []struct{ table, set, restore string }{
+		{"launch_observations", "status='intent'", "status='admitted'"},
+		{"launch_observations", "owner_start='reused'", "owner_start='owner-start'"},
+		{"launch_observations", "driver='agy'", "driver='codex'"},
+		{"bindings", "launch_owner_pid=NULL,launch_owner_start_identity=NULL", "launch_owner_pid=119,launch_owner_start_identity='owner-start'"},
+		{"bindings", "runtime_state='unknown'", "runtime_state='running'"},
+		{"bindings", "observed_provider_session_id='other'", "observed_provider_session_id='captured-session'"},
+		{"identity_session_preferences", "resume_pending_at_ms=11000", "resume_pending_at_ms=9000"},
+		{"identity_session_preferences", "stale_at_ms=11000", "stale_at_ms=NULL"},
+		{"identity_session_preferences", "driver_state_version=99", "driver_state_version=3"},
+		{"identity_session_preferences", "driver_state=json_set(driver_state,'$.activity.pid',120,'$.activity.start','runtime-start','$.activity.state','working')",
+			"driver_state=json_set(driver_state,'$.activity.pid',77,'$.activity.start','old-start','$.activity.state','idle')"},
+	} {
+		editResumeFixture(t, store, "UPDATE "+row.table+" SET "+row.set)
+		check(row.set, false)
+		editResumeFixture(t, store, "UPDATE "+row.table+" SET "+row.restore)
+		check(row.restore, true)
+	}
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverAgy, "pi"} {
+		other := resumedDigestMember(t, driver)
+		editResumeFixture(t, other, "UPDATE identity_session_preferences SET "+old)
+		if got, err := other.DigestFirstTurnBinding(ctx, bindingOwnerID); got != nil || err != nil {
+			t.Fatalf("%s got a Codex start: %+v, %v", driver, got, err)
+		}
+	}
+}
+
 func resumedDigestMember(t *testing.T, driver core.DriverName) *Storage {
 	t.Helper()
 	store := bindingFixture(t)
