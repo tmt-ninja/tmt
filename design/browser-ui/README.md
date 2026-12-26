@@ -1151,9 +1151,9 @@ child so Radix Presence can play the exit. A leaving layer (`data-state="closed"
 and the rail slide use the same tokens. `design/gui-style.md` owns the rule.
 
 `BrowserSidePanel` slides from the right on a wide window and from below on a phone
-(`src/side-rail/side-motion.ts`). The host owns the rail contents and placement. Colab documents
-move the outline from the rail into the open Chat panel and keep its expansion independent of
-Chat. Where the panel pushes the page, the host's `onPush`
+(`src/side-rail/side-motion.ts`). The host owns the rail contents and placement. Opening Chat
+moves the page outline into the panel. Readers can expand or collapse the outline independently
+of Chat. Where the panel pushes the page, the host's `onPush`
 measures the page, calls `apply` once to change the width and returns how far each part of the page
 has to go; the leaf moves those parts with the panel by `translate` alone, so no text wraps again
 while they move. While it runs, the scope carries `data-side-panel-moving`. A second turn starts from
@@ -1256,7 +1256,7 @@ state, a React component.
   Both its sheet and the overflow list offer individual close buttons and, when the
   host supplies `onCloseOthers`, Close others. The only tab has no close button while its page is
   on screen. With `add`, a "+" ends the row and starts the sheet (#8814). The host owns the open pages and their attention.
-  Colab marks the replaceable preview in italics. Its tab pin keeps that page in the current
+  The tab strip shows a replaceable page preview in italics. Pinning the tab keeps that page in the current
   window. The separate Home pin belongs to the page list.
 - **Work home parts** (`work.css`, #6474): their stylesheet is `@tmt/browser-ui/work.css`. Work home and design-system frames
   declaring a Work display part load the same rules. The React display parts are exported by

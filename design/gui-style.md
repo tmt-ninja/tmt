@@ -498,7 +498,7 @@ Source, Share and settings panels. Chat and Comments use the non-modal panel bel
 - One overlay at a time; opening another replaces it.
 - Shared owner: [BrowserDrawer](browser-ui/README.md#drawer-and-menu), with native HTML dialog containment at every width.
 - Source uses the shared header action slot for primary Save before Close (11px/620 type, 7px/10px padding and canonical 8px radius), with a truthful draft explanation, paper-toned bordered monospace editor and lower draft-equality metadata. The owner and editor-link save contracts and real notice states remain unchanged. No equality state claims a confirmed save.
-- Colab shared page drawers (Source, Agents, Files, Export and About) leave an 8 px gutter below the header and at the right and bottom edges; through 480 px use 4 px. Keep the header visible, an opaque rounded surface and one 1 px rule on every edge. Source may be wider; regular drawers are at most 430 px (viewport minus 18 px), and use viewport minus 12 px through 640 px. Compact drawers fill the available width between gutters. The scrim covers the visible header and author iframe; the first press only dismisses, with no click-through, and the second press acts. The drawer body contains overscroll; there is no body scroll lock. Neither changes the author frame width. The modal scrim dims and blurs the page using the shared scrim role and 3 px overlay blur.
+- Page drawers (Source, Agents, Files, Export and About) leave an 8 px gutter below the header and at the right and bottom edges. Use 4 px through 480 px. Keep the header visible, an opaque rounded surface and one 1 px rule on every edge. Source may be wider. Regular drawers are at most 430 px (viewport minus 18 px), and use viewport minus 12 px through 640 px. Compact drawers fill the available width between gutters. The scrim covers the visible header and author iframe. The first press dismisses the drawer without clicking through. The second press acts. Contain overscroll in the drawer without locking body scrolling or changing the author frame width. The modal scrim dims and blurs the page using the shared scrim role and 3 px overlay blur.
 
 ### Non-modal side panel
 
@@ -509,7 +509,7 @@ the heading; Escape inside and Close request dismissal, then return focus to the
 opener. There is no scrim, trap or inert page. The host coordinates it with modal
 drawers and retains content, drafts and breakpoints.
 
-Colab documents use `BrowserSideRail` for Chat and the outline. The chevron replaces the
+Pages use `BrowserSideRail` for Chat and the outline. The chevron replaces the
 ticks with a column, alone or beside Chat on one surface. Collapsing restores the hover
 preview. More in the page heading opens Comments, To-dos and Resources. A block marker
 opens its discussion below the block. The inset `BrowserSidePanel` pushes the document
