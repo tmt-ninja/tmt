@@ -29,10 +29,13 @@ member to the same place. `tmt ls --json` and `board.members` show it as `headle
 - The way back is the built-in terminal (`--host pty`, `operation.host` `pty`), also for a member that
   came from tmux, Herdr or Rex. To take it into a pane of such a host, stop it and run
   `tmt resume --move -- NAME` in that pane.
-- A move waits for the end of the turn, as with `--when-idle`. A question that waits for a person
+- By default a move waits for the end of the turn, as with `--when-idle`. A question that waits for a person
   keeps the turn open. The runner itself is asked, and takes no message from then to the stop: a
   sender is told that nothing was sent. A runner that does not say that it is idle is not stopped, and
   the move is `failed` with the command that ends the member all the same.
+- A person at a terminal can use `tmt restart --host pty --now -- NAME`. Before accepting,
+  TMT asks for confirmation that the running step ends and an open question will not be asked
+  again. The runner interrupts on shutdown. Only then can the same conversation resume.
 - To headless it is `done` only when the runner's agent has the same conversation. Codex in a terminal
   says nothing before its next turn, so there `done` means that it was started with the conversation
   and stayed.
@@ -67,11 +70,21 @@ answer means that nothing was sent.
 ## Reading along
 
 `member.stream` `{identityId, after?, waitMs?}` answers `{identityId, run, conversation, working,
-cursor, missed, events, questions}`. `after` is the last cursor that the reader has, and `waitMs` (at
+cursor, missed, events, questions, wait?}`. `after` is the last cursor that the reader has, and `waitMs` (at
 most 20000) waits for something newer. `run` names this runner; another one begins its cursors anew.
 `missed` says that events before the first one here are gone: at most 4096 events and 4 MiB are kept,
 in memory only. The conversation itself is in the provider's own files. An event whose JSON is larger
 than 1 MiB is cut, and its `work` then says `cut: true`.
+
+The optional `wait` on a headless member in `ls --json`, `board.members` and `member.stream`
+comes from the same runner. It has `kind`, `line` (one plain line), `sinceMs` (Unix milliseconds)
+and `actions` (strings). Omission means no current reason is known. A form takes precedence.
+Kinds include `input` (waiting without an open form), `question`, `approval`, `message` (read the final reply, including ordinary questions),
+`plan`, `command`, `network`, `retrying`, `mcpSignIn`, `mcpFailed`, `signedOut`, `usageLimit`,
+`contextFull`, `updated`, `unknownRequest`, `notice` and `failed`. A command's time is its start.
+There is no claim about keyboard input. Actions are `answer` (open the form), `reply` (send text),
+`interrupt`, and `moveNow` (the interactive command above). Show the line even for unfamiliar kinds.
+Folder trust is checked before a member starts. A refusal gives the person the terminal step there.
 
 Each event has `cursor`, `atMs` and `kind`, and `id` where several belong together:
 

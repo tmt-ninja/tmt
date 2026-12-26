@@ -58,7 +58,11 @@ func (c *Codex) ask(message wireMessage) {
 	}
 	refuseAs := func(what string) {
 		_ = c.wire.send(context.Background(), map[string]any{"id": message.ID, "error": wireError{Code: -32601, Message: "TMT cannot ask this"}})
-		c.emit(Event{Kind: EventNotice, Text: "Codex asked for something that TMT cannot show" + what + " (" + message.Method + "). It was refused."})
+		if message.Method == "mcpServer/elicitation/request" && asked.Mode == "url" {
+			c.emit(Event{Kind: EventNotice, cause: "mcpSignIn", Text: "MCP server " + asked.Server + " requested a browser. Continue in a terminal."})
+			return
+		}
+		c.emit(Event{Kind: EventNotice, cause: "unknownRequest", Text: "Codex asked for something that TMT cannot show" + what + " (" + message.Method + "). It was refused."})
 	}
 	refuse := func() { refuseAs("") }
 	// Even a request we refuse makes an earlier question under its ID ambiguous.
