@@ -6,13 +6,13 @@ const redo = 'ControlOrMeta+Shift+z';
 const textEnd = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
 const textStart = process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home';
 
-async function mount(page: Page, width = 1440) {
+async function mount(page: Page, width = 1440, guest = false) {
   await page.setViewportSize({ width, height: 900 });
   await page.goto('/');
-  await page.evaluate(async () => {
+  await page.evaluate(async (guest) => {
     const path = '/test/structured-page-browser.tsx';
-    (await import(path)).mount('topic-blocks');
-  });
+    (await import(path)).mount('topic-blocks', { guest });
+  }, guest);
   await expect(block(page, 'billing')).toBeVisible();
 }
 const block = (page: Page, id: string) =>
@@ -285,3 +285,57 @@ for (const width of [1440, 390])
       await expect.poll(() => drawn(page)).toEqual(START);
     });
   });
+
+test('a guest who deletes or types over a whole topic is told so, and nothing is drawn or sent', async ({
+  page,
+}) => {
+  await mount(page, 1440, true);
+  const told = page.getByText('You can move this block, but not copy or delete it.');
+  for (const key of ['Delete', 'x']) {
+    await select(page, 'billing');
+    await page.keyboard.press('Shift+ArrowDown');
+    await expect.poll(() => selected(page)).toContain('other');
+    await page.keyboard.press(key);
+    await expect(told.first()).toBeVisible();
+    expect(await drawn(page)).toEqual(START);
+    await page.keyboard.press('Escape');
+  }
+  await settled(page);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+  // What is in the topic is a guest's to delete as anywhere.
+  await select(page, 'audit');
+  await page.keyboard.press('Delete');
+  await expect.poll(() => drawn(page)).toEqual(without('audit'));
+});
+
+test('letters being composed at both ends of a topic keep Enter and Backspace', async ({
+  page,
+}) => {
+  await mount(page);
+  const ime = await page.context().newCDPSession(page);
+  const compose = async (id: string, key: string, before: string, after: string) => {
+    await caretIn(page, id, key);
+    await ime.send('Input.imeSetComposition', { text: 'ㄓㄨ', selectionStart: 2, selectionEnd: 2 });
+    for (const [name, code] of [
+      ['Backspace', 8],
+      ['Enter', 13],
+    ] as const) {
+      const init = {
+        key: name,
+        code: name,
+        windowsVirtualKeyCode: 229,
+        nativeVirtualKeyCode: code,
+      };
+      await ime.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...init });
+      await ime.send('Input.dispatchKeyEvent', { type: 'keyUp', ...init });
+    }
+    await ime.send('Input.insertText', { text: '中' });
+    await settled(page);
+    expect(await text(page, id)).toBe(`${before}中${after}`);
+    expect(await drawn(page)).toEqual(START);
+  };
+  await compose('billing', textEnd, 'Billing', '');
+  await compose('billing', textStart, '', 'Billing中');
+  await compose('deep', textEnd, 'Two levels down.', '');
+  await compose('other', textStart, '', 'Other work');
+});
