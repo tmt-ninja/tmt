@@ -13,6 +13,7 @@ import {
   putAside,
   takeFromAgent,
   takeWaiting,
+  tellMissed,
   useOpenBoard,
   type FromAgent,
 } from './boards.js';
@@ -35,6 +36,10 @@ const WHY: Record<string, string> = {
 };
 /** The person can draw on, but something is missing. */
 const LOST = 'The connection was away for long. Some of your last changes are not on the board.';
+const reason = (code: string, message?: string) =>
+  WHY[code] ?? (code === 'COLAB_STALE_BASE' ? LOST : (message ?? 'The board could not take that.'));
+const afterwards = (code: string, message?: string) =>
+  tellMissed(`What you drew last is not on it. ${reason(code, message)}`);
 interface Loaded {
   readonly key: string;
   readonly session: Session;
@@ -96,10 +101,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       },
       refused: (code, message) => {
         if (!current) return;
-        setNotice(
-          WHY[code] ??
-            (code === 'COLAB_STALE_BASE' ? LOST : (message ?? 'The board could not take that.')),
-        );
+        setNotice(reason(code, message));
         if (code in WHY) setRefused(code);
       },
       waiting: wait,
@@ -108,7 +110,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       wait(true);
       const mine = await openSession(key, watcher, () => current);
       if (!mine) return;
-      if (!current) return closeSession(mine);
+      if (!current) return closeSession(mine, afterwards);
       session = mine;
       const { channel } = mine;
       const [view] = await Promise.all([loadView(key), channel.ready()]);
@@ -128,7 +130,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       // The stroke or the words that nobody finished belong to the board, too.
       handle.current?.flush();
       handle.current = undefined;
-      if (session) closeSession(session);
+      if (session) closeSession(session, afterwards);
     };
   }, [key]);
   // Once the page knows it, the page also says when it is over: the comment was reopened.
@@ -341,7 +343,9 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
                 shown.current = channel.items;
               }}
               onView={(view) => keepView(loaded.key, view)}
-              onRefused={(reason) => setNotice(`The picture is not on the board. ${reason}`)}
+              onRefused={(why, gone) =>
+                (gone ? tellMissed : setNotice)(`The picture is not on the board. ${why}`)
+              }
               onAreas={setCount}
               onReady={setReady}
             />

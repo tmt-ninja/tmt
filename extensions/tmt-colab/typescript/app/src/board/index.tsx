@@ -1,6 +1,6 @@
 // All that a page mounts for its boards (#9466). The board itself comes with the first one that opens.
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import { onPage, type Show, useOpenBoard } from './boards.js';
+import { onPage, type Show, tellMissed, useMissed, useOpenBoard } from './boards.js';
 import { DrawOn } from './draw-on.js';
 import type { ThreadView } from '../thread-records.js';
 
@@ -26,6 +26,7 @@ export function Boards({
   threads: readonly ThreadView[] | undefined;
 }) {
   const open = useOpenBoard();
+  const missed = useMissed();
   const latest = useRef(show);
   latest.current = show;
   // Another page has other conversations, so its board does not stay open over this one.
@@ -44,6 +45,14 @@ export function Boards({
   return (
     <>
       <DrawOn />
+      {missed && (
+        <p role="alert" className="board-opening board-missed">
+          On the board that you closed: {missed}
+          <button type="button" onClick={() => tellMissed(undefined)}>
+            OK
+          </button>
+        </p>
+      )}
       {open && (
         <Suspense
           fallback={

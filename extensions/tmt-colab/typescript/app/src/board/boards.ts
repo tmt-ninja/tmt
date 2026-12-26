@@ -80,6 +80,21 @@ export const useOpenBoard = () =>
     () => open,
   );
 
+/** What a board did not take after the person closed it. It stands on the page until they put it away. */
+let missed: string | undefined;
+export function tellMissed(text: string | undefined) {
+  missed = text;
+  for (const listener of listeners) listener();
+}
+export const useMissed = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => missed,
+  );
+
 export const useDrawnByAgent = (key: string | undefined) =>
   useSyncExternalStore(
     (listener) => {

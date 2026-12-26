@@ -104,3 +104,25 @@
   box-shadow: var(--tmt-ui-shadow-elevation-2);
   font-size: 13px;
 }
+/* It says what is lost, so it waits for the person and lies over a board that is open. */
+.board-missed {
+  z-index: 62;
+  right: auto;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(460px, calc(100vw - 24px));
+  box-sizing: border-box;
+}
+.board-missed button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 10px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}

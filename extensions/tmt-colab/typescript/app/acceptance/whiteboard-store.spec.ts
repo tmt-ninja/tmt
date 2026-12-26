@@ -203,6 +203,28 @@ test('an archived page keeps its board, takes no stroke and says why', async () 
   });
 });
 
+test('a stroke that is refused after the board was closed is told on the page', async () => {
+  test.setTimeout(180_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const link = boardPage(world, door.address);
+    const ann = await person(world, 'ann', link);
+    await draws(ann, '2', 200, 160);
+    await expect(waits(ann)).toBeHidden();
+    await door.remote.kill();
+    await draws(ann, '2', 400, 160);
+    await button(ann, 'Close the whiteboard').click();
+    run(world, world.binaries.colab, ['archive', pageOf(world)]);
+    await restartRemote(world, door);
+    const told = ann.getByRole('alert').filter({ hasText: 'On the board that you closed' });
+    await expect(told).toContainText('What you drew last is not on it. This page is archived', {
+      timeout: 90_000,
+    });
+    await told.getByRole('button', { name: 'OK' }).click();
+    await expect(told).toBeHidden();
+  });
+});
+
 /** How much of the board shows this red, which nothing else on it has. */
 const red = (page: Page) =>
   page.evaluate(() => {

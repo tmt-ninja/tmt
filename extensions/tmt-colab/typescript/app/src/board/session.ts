@@ -50,8 +50,9 @@ export async function openSession(
   return session;
 }
 
-export function closeSession(session: Session) {
-  session.watcher = undefined;
+/** `refused` hears of what the board did not take after it was closed. */
+export function closeSession(session: Session, refused: NonNullable<BoardWatcher['refused']>) {
+  session.watcher = { moved: () => undefined, refused };
   closing.set(session.page, session);
   const end = () => {
     if (closing.get(session.page) !== session) return;

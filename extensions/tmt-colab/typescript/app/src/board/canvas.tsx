@@ -158,8 +158,8 @@ export function BoardCanvas({
   /** The whole board, each time a stroke, a drag or an edit is finished. */
   onDraw(items: readonly BoardItem[]): void;
   onView(view: BoardView): void;
-  /** A picture that the board did not take, and why. It is off the board again. */
-  onRefused(reason: string): void;
+  /** A picture that the board did not take, and why. It is off the board again, or the board is gone. */
+  onRefused(reason: string, gone?: boolean): void;
   onReady(handle: BoardHandle | undefined): void;
 }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI>();
@@ -244,7 +244,7 @@ export function BoardCanvas({
         api.addFiles([{ ...file, id: own as FileId, dataURL: (await pictureUrl(small)) as never }]);
       handOver(api, true);
     } catch (error) {
-      if (ended.current) return;
+      if (ended.current) return onRefused((error as Error).message, true);
       const without = api
         .getSceneElements()
         .filter((one) => one.type !== 'image' || one.fileId !== id);
