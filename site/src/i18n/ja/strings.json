@@ -1,7 +1,7 @@
 {
   "$source": {
     "source": "site/src/lang/strings.ts",
-    "sourceRevision": "d65e28c00cc10ece3b8ab2f9a4f43f7a1936f156"
+    "sourceRevision": "f53dfbfe8b78a9d4ae8e2296532ab97bc3ec857f"
   },
   "ui": {
     "notTranslated": "まだ翻訳されていないため、このページは英語で表示しています。",
@@ -26,7 +26,7 @@
       "drv-codex": "driver / Codex",
       "extensions": "拡張機能",
       "squad": "拡張機能 / Ops",
-      "colab": "拡張機能 / Colab",
+      "page": "拡張機能 / Pages",
       "meet": "拡張機能 / Meet",
       "remote": "拡張機能 / Remote",
       "dev-extension": "開発 / 拡張機能",
@@ -47,7 +47,7 @@
     "eyebrow": "ホーム",
     "title": "シンプルな基盤で、AI の協働を*さまざまな形*に。",
     "tagline": "agent 間の通信をシンプルに。機能を組み合わせて使えます。",
-    "lede": "異なるツールの agent を組み合わせて使えます。コマンドを実行できる CLI agent なら、tmt を使えます。Claude Code から Codex に作業を渡し、答えを受け取れます。receipt が返信をリクエストに結び付けます。ターミナルも agent もアカウントもそのままです。Ops と Colab はこのコアの上に作られており、Meet はその拡張機能として計画されています。",
+    "lede": "異なるツールの agent を組み合わせて使えます。コマンドを実行できる CLI agent なら、tmt を使えます。Claude Code から Codex に作業を渡し、答えを受け取れます。receipt が返信をリクエストに結び付けます。ターミナルも agent もアカウントもそのままです。Ops と Pages はこのコアの上に作られており、Meet はその拡張機能として計画されています。",
     "worksWith": "対応環境",
     "yourHarness": "お使いの harness",
     "planned": "計画中",
@@ -105,10 +105,10 @@
           "title": "各マークの意味は*1 つ*です。",
           "text": "Ops 拡張機能は、普段使っているターミナルの 1 つの board に lead とメンバーを表示します。"
         },
-        "colab": {
-          "eyebrow": "colab",
+        "page": {
+          "eyebrow": "page",
           "title": "*チーム全員*で共有する 1 つのページ。",
-          "text": "Colab（Alpha）：自分のマシンにページと議論の場を用意し、Remote 経由でブラウザーから開けます。"
+          "text": "Pages（Alpha）では、ページと議論を自分のマシンに保存し、Remote 経由でブラウザーから開けます。"
         },
         "meet": {
           "eyebrow": "meet",
@@ -149,9 +149,9 @@
       "tmtPane": "tmt",
       "exchange": "やり取り"
     },
-    "colab": {
-      "label": "colab ページの設計例です。リリース計画の項目に完了のチェックが付き、あなたの判断を待つ決定と、agent のコメントが表示されます。",
-      "pageTitle": "colab · リリース計画",
+    "page": {
+      "label": "共有のリリース計画のイメージです。完了した項目にチェックが付き、あなたの判断を待つ案件と agent のコメントが表示されます。",
+      "pageTitle": "Pages · リリース計画",
       "sketch": "設計例",
       "planHeading": "Release 5.0",
       "items": ["token の更新", "ログインのテスト", "5.0 のドキュメント", "#412 のリリース"],
@@ -193,7 +193,7 @@
         },
         {
           "title": "その後 · Web と音声",
-          "text": "colab 上の Web 画面、その後に音声対応"
+          "text": "まず Pages に Web 画面を追加し、その後に音声に対応します。"
         }
       ],
       "keys": "g 発言権を与える  @name 発言権を与える  m モード",
@@ -287,8 +287,8 @@
       {
         "hint": "1 つの共有ページ",
         "status": "alpha",
-        "caption": "Colab（Alpha）：自分のマシンにページと議論の場を用意し、Remote 経由でブラウザーから開けます。ここに示す画面は説明用の例です。",
-        "title": "3 · colab"
+        "caption": "Pages（Alpha）では、ページと議論を自分のマシンに保存し、Remote 経由でブラウザーから開けます。ここに示す画面は説明用の例です。",
+        "title": "3 · Pages"
       },
       {
         "hint": "agent と会議する",
@@ -310,7 +310,7 @@
       "yourLaptop": "あなたのノート PC",
       "sharedPage": "1 つの共有ページ",
       "inProgress": "説明用の例",
-      "pageTitle": "colab · リリース計画",
+      "pageTitle": "Pages · リリース計画",
       "planHeading": "Release 5.0 の計画",
       "planOne": "token の更新",
       "planTwo": "ログインのテスト",
@@ -368,16 +368,16 @@
     "opsDescription": "lead がほかの agent に作業を伝え、board を最新の状態に保ちます。",
     "exploreOps": "Ops を見る",
     "installOps": "Ops をインストール",
-    "colabEyebrow": "03 / COLAB",
-    "colabTagline": "ここに注釈を付け、agent に届ける。",
-    "colabDescription": "自分でホストできる Claude Artifacts の代替。agent や環境をまたいで使えます。",
-    "colabNote": "共有ドキュメント。その場での議論。自分のインフラ。",
-    "exploreColab": "Colab を見る",
-    "colabStatus": "ALPHA",
-    "installColab": "Colab をインストール",
+    "pageEyebrow": "03 / PAGES",
+    "pageTagline": "ここに注釈を付け、agent に届ける。",
+    "pageDescription": "自分でホストできる Claude Artifacts の代替。agent や環境をまたいで使えます。",
+    "pageNote": "共有ドキュメント。その場での議論。自分のインフラ。",
+    "explorePages": "Pages を見る",
+    "pageStatus": "ALPHA",
+    "installPages": "Pages をインストール",
     "nextEyebrow": "02 / 次のセッションへ"
   },
-  "colabLanding": {
+  "pageLanding": {
     "changeTheme": "テーマを変更",
     "overline": "人と AGENT のための、自分でホストするページ",
     "title": "作業に注釈を付け、\nagent と進める。",
@@ -386,7 +386,7 @@
       "highlight": "場所を選ぶ。",
       "after": "自分のマシン上のページで、TMT につながった agent をメンションし、agent と作業を話し合えます。返信は作業のそばに残ります。"
     },
-    "explore": "Colab を見る",
+    "explore": "Pages を見る",
     "installAndUse": "インストールと使い方",
     "featureIndex": "機能を詳しく見る",
     "features": [
@@ -439,11 +439,11 @@
       "eyebrow": "始める",
       "title": "まずは 1 ページから。",
       "copy": {
-        "before": "TMT と Colab をインストールし、",
+        "before": "TMT と Pages をインストールし、",
         "highlight": "ローカルのページを作成",
         "after": "します。案内に従って、新しいブラウザーをそれぞれペアリングしてください。"
       },
-      "steps": ["TMT をインストール", "Colab を追加", "Colab を開く", "ページを作成"]
+      "steps": ["TMT をインストール", "Pages を追加", "Pages を開く", "ページを作成"]
     }
   }
 }

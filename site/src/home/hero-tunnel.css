@@ -126,10 +126,10 @@
   }
 }
 
-.v9-home .colab-heading {
+.v9-home .page-heading {
   display: block;
 }
-.v9-home .rich-section .colab-heading > p {
+.v9-home .rich-section .page-heading > p {
   margin-top: 24px;
   max-width: 640px;
 }
@@ -325,7 +325,7 @@
   display: block;
 }
 .v9-home .squad-heading h2,
-.v9-home .colab-heading h2 {
+.v9-home .page-heading h2 {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;

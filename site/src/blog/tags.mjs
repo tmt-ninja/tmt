@@ -3,7 +3,7 @@ import { indexPath } from "./languages.mjs";
 // A small editorial vocabulary keeps tag pages useful and predictable.
 export const postTags = [
   "announcements",
-  "colab",
+  "page",
   "design",
   "engineering",
   "eval",
