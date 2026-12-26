@@ -147,8 +147,9 @@ func TestRestartKeepsThePlaceOfAMemberFromBeforeAnUpdate(t *testing.T) {
 				w.say(viewer, launcher.path+" attach worker")
 				w.answers(viewer, "before")
 				update(t, w)
+				// The first restart also brings a launcher that is as new as the store.
 				for _, effort := range []string{"high", "low"} {
-					if out := w.run(0, "restart", "--effort", effort, "--", "worker"); !strings.Contains(out, "Show it there again with: "+flavor.Binary+" attach -- worker") {
+					if out := w.run(0, "restart", "--effort", effort, "--", "worker"); strings.Contains(out, "Show it there again with: "+flavor.Binary+" attach -- worker") != (effort == "high") {
 						t.Fatalf("the restart does not say what a terminal that shows it may do: %s", out)
 					}
 					member := w.settled("worker", "done", "failed")
@@ -159,6 +160,9 @@ func TestRestartKeepsThePlaceOfAMemberFromBeforeAnUpdate(t *testing.T) {
 						t.Fatalf("member %+v operation %+v, before %+v\nstart %+v", member, member.Operation, before, last)
 					}
 					if !launcher.asks && effort == "high" {
+						// The stand-in prints nothing that would end the question by itself.
+						w.shows(viewer, "press Enter to leave")
+						w.server.Run("send-keys", "-t", viewer, "Enter")
 						w.shows(viewer, "resume with") // It cannot read where the member is.
 						w.say(viewer, w.tmt+" attach worker")
 					}
