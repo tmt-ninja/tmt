@@ -20,6 +20,7 @@ import (
 const (
 	memberStream    = "member.stream"
 	memberInterrupt = "member.interrupt"
+	memberHeadless  = "member.headlessCheck"
 
 	memberStreamWaitMs = 20_000
 	// One runner that does not answer never holds up the forms of the others.
@@ -52,21 +53,64 @@ func (s *requestSession) respondMemberStream(ctx context.Context, request Reques
 	return memberStreamDocument{IdentityID: input.ID, Stream: *stream}, nil
 }
 
-func (s *requestSession) respondMemberInterrupt(ctx context.Context, raw jsontext.Value) (any, *Fault) {
+// HeadlessRefusal is what stands between a member and a headless restart.
+type HeadlessRefusal struct {
+	Code     string `json:"code"`
+	Reason   string `json:"reason"`
+	NextStep string `json:"nextStep,omitempty"`
+}
+
+// respondMemberHeadless asks before a person chooses. It changes nothing, and
+// a restart checks again.
+func (s *requestSession) respondMemberHeadless(ctx context.Context, raw jsontext.Value) (any, *Fault) {
+	id, ok := decodeMemberID(raw)
+	if !ok {
+		return nil, invalid()
+	}
+	if s.board.HeadlessCheck == nil {
+		return nil, unavailable()
+	}
+	if fault := s.open(ctx); fault != nil {
+		return nil, fault
+	}
+	identity, _, err := readOpsIdentityBinding(ctx, s.store, id)
+	if err != nil {
+		return nil, unavailable()
+	}
+	if identity == nil {
+		return nil, &Fault{Code: "NAME_NOT_FOUND", Message: "The selected identity was not found."}
+	}
+	refusal, err := s.board.HeadlessCheck(ctx, s.store, id)
+	if err != nil {
+		return nil, unavailable()
+	}
+	return struct {
+		IdentityID core.IdentityID  `json:"identityId"`
+		Possible   bool             `json:"possible"`
+		Refusal    *HeadlessRefusal `json:"refusal,omitempty"`
+	}{id, refusal == nil, refusal}, nil
+}
+
+func decodeMemberID(raw jsontext.Value) (core.IdentityID, bool) {
 	var input struct {
 		ID core.IdentityID `json:"identityId"`
 	}
-	if !decodeObject(raw, &input) || !validOpsReferenceID(string(input.ID)) {
+	return input.ID, decodeObject(raw, &input) && validOpsReferenceID(string(input.ID))
+}
+
+func (s *requestSession) respondMemberInterrupt(ctx context.Context, raw jsontext.Value) (any, *Fault) {
+	id, ok := decodeMemberID(raw)
+	if !ok {
 		return nil, invalid()
 	}
-	pane, fault := s.headlessPane(ctx, input.ID)
+	pane, fault := s.headlessPane(ctx, id)
 	if fault != nil {
 		return nil, fault
 	}
 	if err := headless.Interrupt(ctx, s.root, pane); err != nil {
 		return nil, memberSilent()
 	}
-	return map[string]any{"identityId": input.ID, "interrupted": true}, nil
+	return map[string]any{"identityId": id, "interrupted": true}, nil
 }
 
 func (s *requestSession) headlessPane(ctx context.Context, id core.IdentityID) (string, *Fault) {

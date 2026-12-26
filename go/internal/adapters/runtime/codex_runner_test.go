@@ -113,6 +113,7 @@ func TestTheRunnerIsTheMainProcess(t *testing.T) {
 	}{
 		{"its hook", " __headless codex", "codex", rows, 40, 18},
 		{"itself", " __headless codex", "codex", rows, 18, 18},
+		{"its hook, with Codex from npm", " __headless codex", "codex", strings.Replace(rows, "20 18 codex", "19 18 /opt/bin/node\n20 19 codex", 1), 40, 18},
 		{"another program of ours above", " run codex", "codex", rows, 40, 20},
 		{"another program of ours itself", " run codex", "codex", rows, 18, 0},
 		{"another provider's hook", " __headless codex", "claude", rows, 40, 0},

@@ -40,10 +40,37 @@ func (o Observer) mainOrRunner(ctx context.Context, rows map[int]processRow, cal
 		rows[caller] = row
 		return findMain(rows, caller, pane, provider)
 	}
-	if runner := rows[main].parent; main != pane && o.isRunner(ctx, runner, rows[runner].rawCommand) {
-		return runner
+	if main != pane {
+		if runner := o.runnerAbove(ctx, parentsIn(rows, main)); runner != 0 {
+			return runner
+		}
 	}
 	return main
+}
+
+// runnerAbove finds the runner of an app-server, or 0. Codex from npm has its
+// Node script in between. at(1) is the app-server's parent, at(2) the next.
+func (o Observer) runnerAbove(ctx context.Context, at func(n int) (pid int, command string)) int {
+	for n := 1; n <= 2; n++ {
+		pid, command := at(n)
+		if o.isRunner(ctx, pid, command) {
+			return pid
+		}
+		if name := filepath.Base(command); name != "node" && name != "nodejs" {
+			return 0
+		}
+	}
+	return 0
+}
+
+func parentsIn(rows map[int]processRow, pid int) func(int) (int, string) {
+	return func(n int) (int, string) {
+		above := pid
+		for range n {
+			above = rows[above].parent
+		}
+		return above, rows[above].rawCommand
+	}
 }
 
 func runnerCommand(command, args string) bool {

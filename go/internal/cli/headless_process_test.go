@@ -85,6 +85,13 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	}
 	lives("headless", "--host", "headless")
 
+	if listed := w.run(0, "ls"); !strings.Contains(listed, "headless") {
+		t.Fatalf("ls does not say it:\n%s", listed)
+	}
+	if check := w.api("member.headlessCheck", map[string]any{"identityId": w.member("worker").ID}); check.Error.Code != "" {
+		t.Fatalf("%+v", check)
+	}
+
 	// A message starts a turn, and nothing reaches the terminal.
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask")
 	stream := func() *headless.Stream {

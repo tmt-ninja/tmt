@@ -621,6 +621,12 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		value = result
+	case memberHeadless:
+		result, fault := s.respondMemberHeadless(ctx, request.Input)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case memberInterrupt:
 		result, fault := s.respondMemberInterrupt(ctx, request.Input)
 		if fault != nil {
@@ -923,7 +929,7 @@ var nativeOperationOrder = []string{
 	"consumption.retired", "consumption.limits", "drivers.models", "extensions.uses",
 	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox, opsWorkingRead, opsPaneGlance, opsPaneChoose,
 	boardService, serviceStart, serviceStop, serviceEnsure, serviceDuty,
-	memberStream, memberInterrupt,
+	memberStream, memberInterrupt, memberHeadless,
 }
 
 func supportedOperations() []string {

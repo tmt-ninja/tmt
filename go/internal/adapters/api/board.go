@@ -27,6 +27,8 @@ type BoardReads struct {
 	Rooms   func(context.Context, *storage.Storage) (any, error)
 	// Inbox takes an optional originator: only its items.
 	Inbox func(context.Context, *storage.Storage, *core.Identity, *core.IdentityID, uint64) (any, error)
+	// HeadlessCheck says why a member cannot go headless now, or nil.
+	HeadlessCheck func(context.Context, *storage.Storage, core.IdentityID) (*HeadlessRefusal, error)
 }
 
 type boardFlowSnapshot struct {

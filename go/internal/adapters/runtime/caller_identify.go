@@ -180,8 +180,12 @@ func observeCodex(s callerSnapshot) (core.HostAttribution, error) {
 		if !ok {
 			return 0, ErrCallerAncestryUnavailable
 		}
-		if containsWord(tail, "app-server") &&
-			(i+1 == len(entries) || !s.observer.isRunner(s.ctx, entries[i+1].pid, entries[i+1].executable)) {
+		if containsWord(tail, "app-server") && s.observer.runnerAbove(s.ctx, func(n int) (int, string) {
+			if i+n >= len(entries) {
+				return 0, ""
+			}
+			return entries[i+n].pid, entries[i+n].executable
+		}) == 0 {
 			return core.HostAmbiguous, nil
 		}
 		if observed == 0 {

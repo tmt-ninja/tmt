@@ -176,6 +176,7 @@ type bindingPresence struct {
 	starting  bool
 	operation *memberOperationDocument
 	conflict  *bindingConflictDocument
+	headless  bool
 }
 
 // bindingConflictDocument names the pane that TMT recorded for a member and
@@ -430,6 +431,9 @@ type bindingListDocument struct {
 	Operation *memberOperationDocument `json:"operation,omitempty"`
 	// Conflict is set while the recorded pane does not prove the member.
 	Conflict *bindingConflictDocument `json:"conflict,omitempty"`
+	// Headless: its agent has no screen, now or, for one that is stopped, when
+	// it starts again.
+	Headless bool `json:"headless,omitzero"`
 	// Starting is set while a launch lives in the pane and its agent, which may
 	// run already, is not recorded.
 	Starting bool `json:"starting,omitzero"`
@@ -444,7 +448,7 @@ func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation, Conflict: p.conflict, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
+		Operation: p.operation, Conflict: p.conflict, Headless: p.headless, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -790,6 +794,7 @@ type listedBinding struct {
 	learning  *core.SessionLearningDisplay
 	preferred *core.DriverName
 	operation *core.MemberOperation
+	headless  bool
 	starting  *core.ProcessIncarnation
 	person    bool
 	beside    *core.StartedBeside
@@ -951,6 +956,14 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if err != nil {
 			return bindingFailure("IDENTITY_ERROR", "Could not read member operations.", 1)
 		}
+		headless := map[core.IdentityID]bool{}
+		marked, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: core.MemberHeadlessKey}})
+		if err != nil {
+			return err
+		}
+		for _, identity := range marked {
+			headless[identity.ID] = true
+		}
 		// One query names the person for every row; a target lookup reports no mark.
 		people := map[core.IdentityID]bool{}
 		beside := map[core.IdentityID]*core.StartedBeside{}
@@ -1009,7 +1022,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 				return rememberedDisplayFailure()
 			}
 			listed := listedBinding{reconciledBinding: row, display: display, person: people[row.entry.identity.ID],
-				beside: beside[row.entry.identity.ID]}
+				beside: beside[row.entry.identity.ID], headless: headless[row.entry.identity.ID]}
 			if operation, ok := operations[row.entry.identity.ID]; ok {
 				listed.operation = &operation
 			}
@@ -1076,6 +1089,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if withSupport {
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
 		}
+		row.headless = entry.headless
 		row.operation = settledOperation(ctx, b.store, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
 			display: entry.display, operation: entry.operation})
 		rows = append(rows, row)
@@ -1348,6 +1362,8 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		table.AddAction(action, cells...)
 	case mark == clistyle.MarkIdle:
 		table.AddAction("shell", cells...)
+	case mark == clistyle.MarkRunning && p.headless:
+		table.AddNote("headless", cells...)
 	case mark == clistyle.MarkRunning && p.driverSupport == "basic":
 		table.AddNote("basic", cells...)
 	default:
@@ -1400,7 +1416,8 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 		Driver    *string                  `json:"driver"`
 		Operation *memberOperationDocument `json:"operation,omitempty"`
 		Conflict  *bindingConflictDocument `json:"conflict,omitempty"`
-	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict},
+		Headless  bool                     `json:"headless,omitzero"`
+	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict, row.headless},
 		render: row.writeDetail}
 }
 
@@ -1429,9 +1446,13 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	if p.pane != nil {
 		pane, target, cwd, command = p.pane.ID, detailValue(p.pane.Target), detailValue(p.pane.CWD), p.pane.Command
 	}
+	state := p.mark().Glyph(clistyle.CurrentGlyphs()) + " " + p.presence
+	if p.headless {
+		state += ", headless"
+	}
 	fields := []clistyle.DetailField{
 		{Label: "lifetime", Value: string(p.identity.Lifetime)},
-		{Label: "state", Value: p.mark().Glyph(clistyle.CurrentGlyphs()) + " " + p.presence},
+		{Label: "state", Value: state},
 		{Label: "address", Value: address},
 		{Label: "pane", Value: pane},
 		{Label: "target", Value: target},

@@ -93,8 +93,10 @@ func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		}
 		rows := parseProcessRows(got.Stdout, true)
 		main, placed := embeddedCodexHookPlacement(rows, caller, int(binding.PanePID), owner.PID)
-		if runner := rows[main].parent; placed && runner != owner.PID && o.isRunner(ctx, runner, rows[runner].rawCommand) {
-			main, headless = runner, true
+		if placed {
+			if runner := o.runnerAbove(ctx, parentsIn(rows, main)); runner != 0 && runner != owner.PID {
+				main, headless = runner, true
+			}
 		}
 		return main, placed, nil
 	}
@@ -294,7 +296,7 @@ func (o Observer) ObserveCodexDigestHost(ctx context.Context, caller int) (Codex
 		return CodexDigestHostEvidence{}, err
 	}
 	var nearest CodexDigestHostEvidence
-	for i, pid := range chain {
+	for _, pid := range chain {
 		row := table.rows[pid]
 		if row.command != "codex" {
 			continue
@@ -310,8 +312,8 @@ func (o Observer) ObserveCodexDigestHost(ctx context.Context, caller int) (Codex
 			return CodexDigestHostEvidence{}, errCallerAncestry
 		}
 		if !embedded {
-			if i+1 < len(chain) && o.isRunner(ctx, chain[i+1], table.rows[chain[i+1]].rawCommand) {
-				return CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: chain[i+1]}, nil
+			if runner := o.runnerAbove(ctx, parentsIn(table.rows, pid)); runner != 0 {
+				return CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: runner}, nil
 			}
 			return CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: pid}, nil
 		}

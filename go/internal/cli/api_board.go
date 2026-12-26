@@ -12,6 +12,15 @@ import (
 
 func (app application) boardReads(root home.Root) api.BoardReads {
 	return api.BoardReads{
+		HeadlessCheck: func(ctx context.Context, store *storage.Storage, id core.IdentityID) (*api.HeadlessRefusal, error) {
+			app := app
+			app.store = store
+			failure, err := app.headlessCheck(ctx, root, id)
+			if failure == nil {
+				return nil, err
+			}
+			return &api.HeadlessRefusal{Code: failure.Code, Reason: failure.Message, NextStep: failure.Suggestion}, nil
+		},
 		Members: func(ctx context.Context, store *storage.Storage) (any, error) {
 			b := newBindingCLI(store, app.caller.lookup)
 			b.root = root

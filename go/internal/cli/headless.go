@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -26,7 +26,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const headlessSetting = "experimental.headless"
@@ -135,7 +134,7 @@ func (app application) runHeadless(ctx context.Context, root home.Root, inv invo
 	if inv.operands[0] != "codex" || !valid || host != "pty" || json.Unmarshal([]byte(inv.operands[2]), &start) != nil || start.Folder == "" {
 		return fail(bindingFailure("HEADLESS_FAILED", "This command is TMT's own.", 2))
 	}
-	ctx, stop := signal.NotifyContext(ctx, sys.TerminationSignal, sys.HangupSignal)
+	ctx, stop := interrupt.NotifyEnd(ctx)
 	defer stop()
 	if left, err := headless.EndLeftCommands(ctx, root, pane, observer); err != nil {
 		_ = warn(stderr, flavor.Binary+": could not look for commands that an earlier agent left running: "+err.Error())

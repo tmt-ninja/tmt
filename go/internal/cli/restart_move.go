@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"os"
@@ -11,13 +12,13 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // checkHeadless says what a headless start would miss, before anything of the
@@ -41,6 +42,19 @@ func (app application) checkHeadless(ctx context.Context, root home.Root, view r
 	return checkCodexHeadless(ctx, folder, words, "Nothing was stopped.")
 }
 
+// headlessCheck answers the board before a person chooses: what
+// "restart --host headless" would say now, or nil.
+func (app application) headlessCheck(ctx context.Context, root home.Root, id core.IdentityID) (*output.Failure, error) {
+	view, err := readRestartView(ctx, app.store, id)
+	if err != nil || view == nil {
+		return nil, cmp.Or(err, errAgentReplaced)
+	}
+	inv := invocation{operands: []string{string(id)}, options: map[string]string{"host": core.HeadlessHost}}
+	inv.settleHeadless()
+	_, failure := app.planRestart(ctx, root, *view, inv, io.Discard)
+	return failure, nil
+}
+
 // checkCodexHeadless asks Codex itself, which records nothing for it.
 func checkCodexHeadless(ctx context.Context, folder string, options []string, effect string) *output.Failure {
 	path, err := exec.LookPath(string(core.DriverCodex))
@@ -60,7 +74,7 @@ func checkCodexHeadless(ctx context.Context, folder string, options []string, ef
 // memberFolder is the folder of the running agent, or the last one recorded.
 func (app application) memberFolder(root home.Root, view restartView) string {
 	if view.binding != nil && view.binding.Session.Runtime != nil {
-		if folder, ok := sys.ProcessCwd(int(view.binding.Session.Runtime.PID)); ok {
+		if folder, ok := runtime.Folder(int(view.binding.Session.Runtime.PID)); ok {
 			return folder
 		}
 	}

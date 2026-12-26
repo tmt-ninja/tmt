@@ -271,20 +271,10 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 		}
 		return report
 	}
-	operation, failure := app.prepareRestart(ctx, root, *view, inv)
+	operation, failure := app.planRestart(ctx, root, *view, inv, os.Stderr)
 	if failure != nil {
 		return failure
 	}
-	plan, failure := app.checkRestartOptions(ctx, root, *view, operation, inv, os.Stderr)
-	if failure != nil {
-		return failure
-	}
-	if operation.Host == core.HeadlessHost {
-		if failure := app.checkHeadless(ctx, root, *view, plan); failure != nil {
-			return failure
-		}
-	}
-	operation.Accepted = plan.missing
 	endOccupant, failure := app.terminalOccupant(ctx, root, view.identity, view.binding,
 		flavor.Binary+" restart -- "+core.CommandWord(string(identity.Name)), app.askPerson(ctx, inv.json, stderr))
 	if failure != nil {
@@ -533,6 +523,25 @@ func restartInShell(ctx context.Context, view restartView, lookup func(string) (
 		view.identity.Name, binding.PaneID, binding.Server.Host))
 	failure.Suggestion = "Go there with: " + newBindingCLI(nil, lookup).reachCommand(view.identity.Name, *binding)
 	return failure
+}
+
+// planRestart makes every check of a restart that changes nothing.
+func (app application) planRestart(ctx context.Context, root home.Root, view restartView, inv invocation, stderr io.Writer) (*core.MemberOperation, *output.Failure) {
+	operation, failure := app.prepareRestart(ctx, root, view, inv)
+	if failure != nil {
+		return nil, failure
+	}
+	plan, failure := app.checkRestartOptions(ctx, root, view, operation, inv, stderr)
+	if failure != nil {
+		return nil, failure
+	}
+	if operation.Host == core.HeadlessHost {
+		if failure := app.checkHeadless(ctx, root, view, plan); failure != nil {
+			return nil, failure
+		}
+	}
+	operation.Accepted = plan.missing
+	return operation, nil
 }
 
 func (app application) prepareRestart(ctx context.Context, root home.Root, view restartView, inv invocation) (*core.MemberOperation, *output.Failure) {
