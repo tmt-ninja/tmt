@@ -124,7 +124,7 @@ func (e *memberEdit) nextMove(steps []string, goal string) []string {
 	lines := append(numbered(steps),
 		"You will miss: its live screen, and its own commands such as /model, /fast and /mcp.",
 		"Its questions and approvals come here, into the chat. An approval counts once.",
-		"If the start fails, it starts again where it was.")
+		"If the start fails, it starts again where it was. A workspace restore keeps it chat only.")
 	back := "The way back is this field: it then starts in TMT's own terminal"
 	if host != "" && host != builtInHost {
 		return append(lines, back+", not in "+hostLabel(host)+".", pane)
