@@ -18,7 +18,7 @@ import {
   useOpenBoard,
   type FromAgent,
 } from './boards.js';
-import { BoardCanvas, type BoardHandle, type BoardView } from './canvas.js';
+import { BoardCanvas, pictureOf, type BoardHandle, type BoardView } from './canvas.js';
 import type { Item, Items } from './record.js';
 import { addLate, closeSession, openSession, type Session } from './session.js';
 import { withUnknown, type Area, type BoardItem } from './structure.js';
@@ -38,6 +38,8 @@ const WHY: Record<string, string> = {
 };
 /** The person can draw on, but something is missing. */
 const LOST = 'The connection was away for long. Some of your last changes are not on the board.';
+/** How long an export waits for a picture that is on its way to the serve. */
+const UPLOAD_MS = 10_000;
 const reason = (code: string, message?: string) =>
   WHY[code] ?? (code === 'COLAB_STALE_BASE' ? LOST : (message ?? 'The board could not take that.'));
 const afterwards = (code: string, message?: string) =>
@@ -87,6 +89,8 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
     if (!key) return;
     let current = true;
     let session: Session | undefined;
+    let arrived = false;
+    let early: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const wait = (waits: boolean) => {
       clearTimeout(timer);
@@ -103,6 +107,11 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       },
       refused: (code, message) => {
         if (!current) return;
+        // It is not here, and no connection brings it: nobody waits.
+        if (!arrived) {
+          wait(false);
+          early = reason(code, message);
+        }
         setNotice(reason(code, message));
         if (code in WHY) setRefused(code);
       },
@@ -117,6 +126,12 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       const { channel } = mine;
       const [view] = await Promise.all([loadView(key), channel.ready()]);
       if (!current) return;
+      arrived = true;
+      if (early) {
+        // It was refused, and has come after all.
+        setRefused(undefined);
+        setNotice((now) => (now === early ? undefined : now));
+      }
       wait(channel.waits);
       shown.current = channel.items;
       setLoaded({
@@ -139,25 +154,31 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
     if (!open?.kept || !ready || !loaded) return;
     const { channel, page } = loaded.session;
     return boardCopies(page, async () => {
+      // A picture that is on its way is on the screen and not on the board yet.
+      const { pictures: coming } = loaded.session;
+      await Promise.race([Promise.all(coming), new Promise((done) => setTimeout(done, UPLOAD_MS))]);
+      if (coming.size) throw new Error('A picture is still on its way to the whiteboard.');
+      // All of the copy is of these, whatever the screen shows of them by now.
       const { items } = channel;
-      const { picture } = await ready.give(false);
       const files = [
         ...new Set(
           [...items.values()].flatMap(({ file }) => (typeof file === 'string' ? [file] : [])),
         ),
       ];
+      const blobs = new Map(
+        await Promise.all(files.map(async (id) => [id, await channel.file(id)] as const)),
+      );
+      const look = await pictureOf([...items.values()] as unknown as BoardItem[], blobs, dark);
+      const bytes = async (blob: Blob) => new Uint8Array(await blob.arrayBuffer());
       return {
         items: Object.fromEntries(items),
-        look: new Uint8Array(await picture.arrayBuffer()),
+        look: await bytes(look),
         pictures: await Promise.all(
-          files.map(async (id) => {
-            const file = await channel.file(id);
-            return { id, kind: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
-          }),
+          [...blobs].map(async ([id, blob]) => ({ id, kind: blob.type, bytes: await bytes(blob) })),
         ),
       };
     });
-  }, [open, ready, loaded]);
+  }, [open, ready, loaded, dark]);
   // Once the page knows it, the page also says when it is over: the comment was reopened.
   useEffect(() => {
     if (shut) setNotice(WHY[shut]);
@@ -189,9 +210,11 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
         setNotice(`An agent's drawing could not be shown. ${(error as Error).message}`);
       }
     }
-    const { view, drawing } = takeWaiting();
+    const { view, drawing, focus } = takeWaiting();
     if (view) ready.look(view);
     if (drawing) void ready.picture(drawing.file, drawing.name, drawing.size);
+    // A panel that closes gives the focus back to its own button first.
+    if (focus) requestAnimationFrame(() => ready.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, ready]);
   useEffect(() => {
@@ -479,14 +502,17 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
           {notice && !asking && (
             <p role="status" className="board-pill board-float">
               {notice}
-              <button
-                type="button"
-                className="board-icon"
-                aria-label="Dismiss"
-                onClick={() => setNotice(undefined)}
-              >
-                <X aria-hidden="true" />
-              </button>
+              {/* Without the board there would be nothing left that says why. */}
+              {loaded && (
+                <button
+                  type="button"
+                  className="board-icon"
+                  aria-label="Dismiss"
+                  onClick={() => setNotice(undefined)}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              )}
             </p>
           )}
         </div>

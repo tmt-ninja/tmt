@@ -114,6 +114,8 @@ func (s *Server) inviteGuest(ctx context.Context, page, name string) (string, er
 		return "", colabstore.ErrDenied
 	case view["person"] != nil || view["unavailable"] == "other-page":
 		return "", pagestore.ErrGuestTaken
+	case view["unavailable"] == "board":
+		return "", errBoardPage
 	case view["unavailable"] != nil, !remoteprotocol.ValidDeviceName(name), strings.HasPrefix(name, "-"):
 		return "", colabstore.ErrInvalid
 	}

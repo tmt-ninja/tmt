@@ -108,7 +108,7 @@ export const useDrawnByAgent = (key: string | undefined) =>
   );
 
 /** What an open board still has to do: go to a place, or take a picture. */
-let waiting: { view?: BoardView; drawing?: Drawing } = {};
+let waiting: { view?: BoardView; drawing?: Drawing; focus?: boolean } = {};
 export const takeWaiting = () => {
   const now = waiting;
   waiting = {};
@@ -119,9 +119,15 @@ export function openBoard(
   conversation: Conversation,
   next: { view?: BoardView; drawing?: Drawing } = {},
 ) {
-  waiting = next;
-  // Its Chat has no other board, so the button there leads to the one on the page.
-  set(kept?.conversation.key === conversation.key ? { ...kept } : { conversation, aside: false });
+  if (kept?.conversation.key !== conversation.key) {
+    waiting = next;
+    return set({ conversation, aside: false });
+  }
+  // Its Chat has no other board, so the button there leads to the one on the page. On a phone Chat
+  // lies over that.
+  waiting = { ...next, focus: true };
+  if (phone()) hide?.();
+  set({ ...kept });
 }
 let kept: Open | undefined;
 export const closeBoard = () => set(kept);
@@ -161,13 +167,16 @@ export const phone = () => matchMedia('(max-width: 760px)').matches;
 /** Opens a thread, or the page's Chat. Its message box then says which conversation it is. */
 export type Show = (thread?: { readonly writer: string; readonly id: string }) => void;
 let show: Show | undefined;
+/** Closes the panel that Chat is in. */
+let hide: (() => void) | undefined;
 function showConversation(key: string) {
   const [kind, writer, id] = key.split(':');
   show?.(kind === 'thread' ? { writer: writer!, id: id! } : undefined);
 }
 let pageChat: Conversation | undefined;
-export function onPage(page: string, opens: Show) {
+export function onPage(page: string, opens: Show, closes: () => void) {
   show = opens;
+  hide = closes;
   pageChat = chatOf(page);
   // The trial's way in for an agent's drawing, as `tmt-board-given` is the way out. The record of
   // step 2 replaces both.
@@ -181,6 +190,7 @@ export function onPage(page: string, opens: Show) {
     removeEventListener('pagehide', flush);
     removeEventListener('tmt-board-drawn', drawn);
     show = undefined;
+    hide = undefined;
     pageChat = undefined;
     arriving = undefined;
     closeBoard();

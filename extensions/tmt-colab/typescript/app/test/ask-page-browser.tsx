@@ -11,7 +11,7 @@ import { ReadRefusedError, type TerminalSend } from '../src/ask-remote.js';
 import type { AskBinding, PageAsk } from '../src/ask-panel.js';
 import type { MessageAttachments, ThreadBinding } from '../src/thread-store.js';
 import { copyOfBoard } from '../src/board/boards.js';
-import { serveBoards } from './board-serve.js';
+import { serveBoards, type BoardTrial } from './board-serve.js';
 import { statusBatch } from './status-batch.js';
 import {
   AttachmentStaleError,
@@ -233,10 +233,27 @@ let rekeyed = false;
 /** Reload-surviving stand-in for the encrypted device store (its crypto has unit tests). */
 let releaseDraftRead: (() => void) | undefined;
 let releaseDraftWrites: (() => void) | undefined;
+let boards: ReturnType<typeof serveBoards> | undefined;
+/** The same, begun while the serve holds the board's pictures back. */
+export async function exportedWhileHeld() {
+  const copy = exportedBoard();
+  // Long enough for a copy that does not wait to be made of what is there.
+  const early = await Promise.race([
+    copy.then(() => true),
+    new Promise<boolean>((done) => setTimeout(() => done(false), 700)),
+  ]);
+  boards?.release();
+  return { early, ...(await copy) };
+}
 /** What an export of the open page would have of its whiteboard. */
 export async function exportedBoard() {
   const { items, look, pictures } = await copyOfBoard(id(1));
+  const drawn = await createImageBitmap(new Blob([look as BlobPart], { type: 'image/png' }));
+  const canvas = new OffscreenCanvas(drawn.width, drawn.height).getContext('2d')!;
+  canvas.drawImage(drawn, 0, 0);
+  const middle = canvas.getImageData(drawn.width / 2, drawn.height / 2, 1, 1).data;
   return {
+    middle: Array.from(middle.subarray(0, 3)),
     kinds: Object.values(items).map((item) => (item as { kind: string }).kind),
     head: Array.from(look.subarray(1, 4)),
     pictures: pictures.length,
@@ -448,6 +465,8 @@ export async function mount(
     todoTexts?: readonly string[];
     /** The page's title, when it is not the fixture's short one. */
     pageTitle?: string;
+    /** How the serve of the page's boards behaves. */
+    boardTrial?: BoardTrial;
     /** What the mockup shows, on a phone's width. */
     structuredMarkup?: string;
     structuredKind?: 'diagram' | 'duplicate' | 'image' | 'mockup' | 'table';
@@ -456,7 +475,7 @@ export async function mount(
   resumeAttachmentUploads();
   finishStatusNotice();
   finishQuestionDirectory();
-  serveBoards(id(1));
+  boards = serveBoards(id(1), options.boardTrial);
   root?.unmount();
   document.getElementById('ask-page-fixture')?.remove();
   document.getElementById('root')?.setAttribute('hidden', '');

@@ -10,11 +10,30 @@ interface Kept {
   last: Map<string, number>;
 }
 
+export interface BoardTrial {
+  /** The Chat's board has one red picture. */
+  readonly red?: boolean;
+  /** The pictures that are read, or stored, wait until `release`. */
+  readonly hold?: 'read' | 'add';
+  /** The page keeps a board that is not there. */
+  readonly missing?: boolean;
+}
+/** One red point, as a PNG. */
+const RED =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg';
+
 /** Keeps the boards of one page for a browser test, as the serve does. It holds no rules: those are
  * tested against the real one. */
-export function serveBoards(page: string) {
+export function serveBoards(page: string, trial: BoardTrial = {}) {
   const boards = new Map<string, Kept>();
   const files = new Map<string, { kind: string; parts: Uint8Array[] }>();
+  if (trial.red) {
+    const file = '00000000-0000-4000-8000-00000000000f';
+    files.set(file, { kind: 'image/png', parts: [binary(RED, PART_BYTES)] });
+    const items = new Map([['red', { id: 'red', kind: 'picture', file, at: [0, 0, 200, 100] }]]);
+    boards.set('chat', { items, gone: new Map(), revision: 2, last: new Map() });
+  }
+  let held: (() => void)[] | undefined = trial.hold && [];
   let parts: Uint8Array[] = [];
   let writer = '';
   const tell = (frame: Record<string, unknown>) => setTimeout(() => boardFrame(page, frame));
@@ -42,7 +61,13 @@ export function serveBoards(page: string) {
   boardLine(page, {
     send(type, fields) {
       const board = fields.board as string;
-      if (type === 'board-join') {
+      if (held && type === `board-file-${trial.hold}`) {
+        held.push(() => this.send(type, fields));
+        return;
+      }
+      if (type === 'board-join' && trial.missing) {
+        tell({ type: 'board-refused', board, number: '0', code: 'COLAB_STATE_MISSING' });
+      } else if (type === 'board-join') {
         writer = fields.writer as string;
         const { items, revision, last } = keptOf(board);
         whole('board-joined', {
@@ -92,4 +117,11 @@ export function serveBoards(page: string) {
       }
     },
   });
+  return {
+    release() {
+      const waited = held ?? [];
+      held = undefined;
+      for (const send of waited) send();
+    },
+  };
 }

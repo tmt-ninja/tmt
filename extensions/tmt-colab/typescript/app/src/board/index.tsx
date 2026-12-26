@@ -38,20 +38,30 @@ export function BoardPage({ page, archived }: { page: string; archived: boolean 
 export function Boards({
   page,
   show,
+  hide,
   archived,
   threads,
 }: {
   page: string;
   show: Show;
+  hide: () => void;
   archived: boolean | undefined;
   threads: readonly ThreadView[] | undefined;
 }) {
   const open = useOpenBoard();
   const missed = useMissed();
-  const latest = useRef(show);
-  latest.current = show;
+  const latest = useRef({ show, hide });
+  latest.current = { show, hide };
   // Another page has other conversations, so its board does not stay open over this one.
-  useEffect(() => onPage(page, (thread) => latest.current(thread)), [page]);
+  useEffect(
+    () =>
+      onPage(
+        page,
+        (thread) => latest.current.show(thread),
+        () => latest.current.hide(),
+      ),
+    [page],
+  );
   const thread = threads?.find(
     ({ ref }) => open?.conversation.key === `thread:${ref.writer}:${ref.id}`,
   );

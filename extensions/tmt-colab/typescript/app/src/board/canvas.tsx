@@ -9,7 +9,11 @@ import {
   exportToCanvas,
 } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement, FileId } from '@excalidraw/excalidraw/element/types';
-import type { BinaryFileData, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import type {
+  BinaryFileData,
+  BinaryFiles,
+  ExcalidrawImperativeAPI,
+} from '@excalidraw/excalidraw/types';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
 import {
   BoardTools,
@@ -137,6 +141,41 @@ const chosen = (api: ExcalidrawImperativeAPI) => {
   const { selectedElementIds: ids } = api.getAppState();
   return api.getSceneElements().filter(({ id }) => ids[id]);
 };
+
+const render = (elements: readonly ExcalidrawElement[], files: BinaryFiles, dark: boolean) =>
+  exportToBlob({
+    elements: elements as never,
+    files,
+    mimeType: 'image/png',
+    exportPadding: 24,
+    maxWidthOrHeight: 1600,
+    appState: {
+      exportBackground: true,
+      // The component turns it over in the dark: this gives the board's own dark ground.
+      viewBackgroundColor: dark ? '#ebebeb' : '#ffffff',
+      exportWithDarkMode: dark,
+    },
+  });
+/** The picture of these items with these files, whatever a canvas shows meanwhile. */
+export async function pictureOf(
+  items: readonly BoardItem[],
+  pictures: ReadonlyMap<string, Blob>,
+  dark: boolean,
+) {
+  const drawn = drawBoard({ board: 1, items });
+  const files = await Promise.all(
+    [...pictures].map(async ([id, file]) => [
+      id,
+      {
+        id: id as FileId,
+        dataURL: (await pictureUrl(file)) as never,
+        mimeType: file.type as never,
+        created: Date.now(),
+      },
+    ]),
+  );
+  return render(toneNotes(drawn, dark) ?? drawn, Object.fromEntries(files), dark);
+}
 
 export function BoardCanvas({
   items,
@@ -422,19 +461,7 @@ export function BoardCanvas({
             (one) => !only || ids[one.id] || (one.type === 'text' && !!ids[one.containerId ?? '']),
           );
         const files = api.getFiles();
-        const picture = await exportToBlob({
-          elements,
-          files,
-          mimeType: 'image/png',
-          exportPadding: 24,
-          maxWidthOrHeight: 1600,
-          appState: {
-            exportBackground: true,
-            // The component turns it over in the dark: this gives the board's own dark ground.
-            viewBackgroundColor: darkRef.current ? '#ebebeb' : '#ffffff',
-            exportWithDarkMode: darkRef.current,
-          },
-        });
+        const picture = await render(elements, files, darkRef.current);
         return {
           picture,
           structure: readBoard(elements as never, (file) => names.current.get(file)),

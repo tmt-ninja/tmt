@@ -12,15 +12,16 @@ const kinds = (page: Page) =>
     };
     return tmtBoard ? (await tmtBoard.give()).structure.items.map(({ kind }) => kind) : [];
   });
-async function openPage(page: Page, width: number, height: number) {
+async function openPage(page: Page, width: number, height: number, boardTrial = {}) {
   await page.setViewportSize({ width, height });
   await page.goto(fixturePage);
   await runAsk(page, 'mount', {
     attachments: true,
     board: true,
+    boardTrial,
     pageTitle: 'Checkout, first idea',
   });
-  await expect(button(page, 'Give to agent')).toBeEnabled();
+  if (!('missing' in boardTrial)) await expect(button(page, 'Give to agent')).toBeEnabled();
 }
 async function box(page: Page, key: string, [x, y]: readonly [number, number]) {
   const at = (await page.locator('.board-surface').boundingBox())!;
@@ -101,9 +102,94 @@ test('an export gets what is on it, and nothing for another page', async ({ page
   await expect.poll(() => kinds(page)).toEqual(['box']);
   const copy = await runAsk(page, 'exportedBoard');
   expect(copy).toEqual({
+    middle: [255, 255, 255],
     kinds: ['box'],
     head: [0x50, 0x4e, 0x47],
     pictures: 0,
     elsewhere: 'The whiteboard is not open yet.',
   });
+});
+
+test('the picture in an export waits for what is on the board', async ({ page }) => {
+  // The page opened a moment ago, and its picture is still being read.
+  await openPage(page, 1440, 900, { red: true, hold: 'read' });
+  expect(await runAsk(page, 'exportedWhileHeld')).toMatchObject({
+    early: false,
+    kinds: ['picture'],
+    middle: [255, 0, 0],
+    pictures: 1,
+  });
+  // A picture was added a moment ago, and it is still being stored.
+  await openPage(page, 1440, 900, { hold: 'add' });
+  await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(200, 100);
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#0000ff';
+    context.fillRect(0, 0, 200, 100);
+    const { tmtBoard } = window as unknown as {
+      tmtBoard: { picture(file: Blob, name: string, size: [number, number]): Promise<void> };
+    };
+    await tmtBoard.picture(await canvas.convertToBlob(), 'blue.png', [200, 100]);
+  });
+  await expect.poll(() => kinds(page)).toEqual(['picture']);
+  const copy = (await runAsk(page, 'exportedWhileHeld')) as { middle: number[] };
+  expect(copy).toMatchObject({ early: false, kinds: ['picture'], pictures: 1 });
+  expect(copy.middle[2]).toBeGreaterThan(200);
+  expect(copy.middle[0]).toBeLessThan(60);
+});
+
+test('on a phone the button in Chat leads back to the board', async ({ page }) => {
+  await openPage(page, 390, 844);
+  const chat = page.locator('.discussion-region [contenteditable=true]').first();
+  await button(page, 'Chat').first().click();
+  await expect(chat).toBeVisible();
+  const back = async () => {
+    await button(page, 'Whiteboard').click();
+    await expect(chat).toBeHidden();
+    // The board has the keys: this one picks its box.
+    await expect(page.locator('.excalidraw-container')).toBeFocused();
+    await box(page, 'r', [60, 90]);
+  };
+  await back();
+  await expect.poll(() => kinds(page)).toEqual(['box']);
+  await button(page, 'Give to agent').click();
+  await button(page, 'Whole board').click();
+  await expect(page.getByTestId('attachment-chip').filter({ visible: true })).toHaveCount(1);
+  await back();
+  await expect.poll(() => kinds(page)).toEqual(['box', 'box']);
+});
+
+test('a board that is not there says so, and nobody waits for it', async ({ page }) => {
+  await page.clock.install();
+  await openPage(page, 1440, 900, { missing: true });
+  const said = board(page).getByText('The whiteboard of this page is not there.');
+  await expect(said).toBeVisible();
+  await page.clock.runFor(5000);
+  await expect(page.getByText('Waiting for the connection')).toHaveCount(0);
+  await expect(said).toBeVisible();
+  // It stays, as nothing else would say why the page is empty.
+  await expect(button(page, 'Dismiss')).toHaveCount(0);
+  if (process.env.COLAB_CAPTURE_DIR)
+    await page.screenshot({ path: capturePath('whiteboard-page-missing.png') });
+});
+
+test('the page never shows itself as one of blocks first', async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    Object.assign(window, { seenLayouts: seen });
+    new MutationObserver((records) => {
+      // What came and went before this ran is only among the removed ones.
+      for (const { addedNodes, removedNodes } of records)
+        for (const node of [...addedNodes, ...removedNodes])
+          if (node instanceof Element)
+            for (const name of ['structured-layout', 'board-page'])
+              if (node.matches(`.${name}`) || node.querySelector(`.${name}`)) seen.push(name);
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await openPage(page, 1440, 900);
+  const seen = await page.evaluate(
+    () => (window as unknown as { seenLayouts: string[] }).seenLayouts,
+  );
+  expect(seen).toContain('board-page');
+  expect(seen).not.toContain('structured-layout');
 });

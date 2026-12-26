@@ -1521,6 +1521,7 @@ const snapshotView = (snapshot: PageSnapshot): PageView => ({
   attachmentsReady: snapshot.attachmentsReady,
   pageType: snapshot.pageType,
   blocks: snapshot.blocks,
+  board: snapshot.board,
   seq: snapshot.seq,
   ownerOnlyContent: snapshot.ownerOnlyContent,
   ownerOnlyWorkBundle: snapshot.ownerOnlyWorkBundle,
@@ -4871,6 +4872,7 @@ function OpenPage({
         show={(thread) =>
           thread ? openReferenced.current(thread, { revealInPage: false }) : openChat()
         }
+        hide={close}
       />
       <BrowserSidePanel
         id={sidePanelId}
