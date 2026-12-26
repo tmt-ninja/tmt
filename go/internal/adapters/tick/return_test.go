@@ -111,7 +111,7 @@ func TestAPersonsStopIsNoGap(t *testing.T) {
 	if err != nil || record.missedFrom(now+100_000) != 0 {
 		t.Fatalf("jobs are missed during a stop: %+v, %v", record, err)
 	}
-	if begun, err := BeginRequestedStart(root, ServiceAuto, now+3_600_000); err != nil || !begun {
+	if begun, _, err := BeginRequestedStart(root, ServiceAuto, now+3_600_000); err != nil || !begun {
 		t.Fatal(begun, err)
 	}
 	if from := beginClock(root, &ClockProcess{Token: leaseToken(), PID: 1}, now+3_600_100); from != now+3_600_000 {
@@ -131,7 +131,7 @@ func TestInManualModeOnlyAPersonsClockReturns(t *testing.T) {
 	if mayReturn(root, awakeAt(now+1000)) {
 		t.Fatal("a clock that no person started returns")
 	}
-	if begun, err := BeginRequestedStart(root, ServiceManual, now+2000); err != nil || !begun {
+	if begun, _, err := BeginRequestedStart(root, ServiceManual, now+2000); err != nil || !begun {
 		t.Fatal(begun, err)
 	}
 	if !mayReturn(root, awakeAt(now+70_000)) {
@@ -176,7 +176,7 @@ func TestAHungClockNeedsASecondLook(t *testing.T) {
 	serviceState(t, root, needed, again+hangConfirm+1, "starting")
 
 	// A person's start does not wait for a second look.
-	if begun, err := BeginRequestedStart(root, ServiceAuto, again+hangConfirm+serviceStartWait); err != nil || !begun {
+	if begun, _, err := BeginRequestedStart(root, ServiceAuto, again+hangConfirm+serviceStartWait); err != nil || !begun {
 		t.Fatal(begun, err)
 	}
 }
@@ -279,7 +279,7 @@ func TestAReplacedClockEndedWithItsLastHeartbeat(t *testing.T) {
 	const now, stood = 10_000_000, 3_600_000
 	lease := holdClock(t, root, "run", now)
 	beginClock(root, &ClockProcess{Token: lease.holder.Token, PID: 1}, now)
-	if begun, err := BeginRequestedStart(root, ServiceAuto, now+stood); err != nil || !begun {
+	if begun, _, err := BeginRequestedStart(root, ServiceAuto, now+stood); err != nil || !begun {
 		t.Fatal(begun, err)
 	}
 	endClock(root, lease.holder.Token, now+stood+100, lease.holder.HeartbeatAtMs, nil)
@@ -318,7 +318,7 @@ func hungClock(t *testing.T) (home.Root, *Lease, *exec.Cmd) {
 		t.Fatal(err)
 	}
 	beginClock(root, &ClockProcess{Token: lease.holder.Token, PID: lease.holder.PID, Start: processStart(t, program.Process.Pid)}, then)
-	if begun, err := BeginRequestedStart(root, ServiceAuto, uint64(time.Now().UnixMilli())); err != nil || !begun {
+	if begun, _, err := BeginRequestedStart(root, ServiceAuto, uint64(time.Now().UnixMilli())); err != nil || !begun {
 		t.Fatal(begun, err)
 	}
 	return root, lease, program
