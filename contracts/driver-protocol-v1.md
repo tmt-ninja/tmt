@@ -94,6 +94,7 @@ driver that runs past its operation's deadline.
 |---|---|---|
 | `capabilities` | 1 s | 4 KiB |
 | `caller`, `server`, `resolve-target`, `publish`, `clear`, `focus` | 1 s | 4 KiB |
+| `host-status` | 1 s | 64 KiB |
 | `snapshot`, `probe`, `capture`, `layout` | 2 s | 1 MiB |
 | `input`, `prompt`, `name-agent` | 2 s | 4 KiB |
 
@@ -151,6 +152,8 @@ The request is `{}`. The answer:
   holds at least one `{n}`, and never has two `{n}` in a row. A target is
   case-sensitive: text with a lowercase letter where a `{n}` stands does not
   match this declared syntax.
+- **`title`:** optional display name, 1–32 bytes of text without control characters.
+  Core still identifies the driver by `name`.
 - **`callerEnv`:** at most 4 environment variables that `caller` reads, each
   `[A-Z][A-Z0-9_]*` and never `TMT_*`.
 - **`launch`:** optional. The host's default launch template, the command line
@@ -294,6 +297,29 @@ A `Pane`:
   template a user edited so that it leaves no mark gives a pane `--close` leaves
   open, with a next step.
 - **Text:** all text is free of control characters.
+
+### `host-status`
+
+An optional local read. A driver that lists `host-status` accepts
+`{"socket":null}` for the caller's local server or an absolute local socket
+path in place of `null`. It must never start a server, attach or switch sessions.
+
+```json
+{"installed":true,"running":true,"version":"1.0.1",
+ "sessions":[{"id":"s1","name":"work"}],"truncated":false,"keys":null}
+```
+
+All fields are required. A missing program answers `installed:false` and
+`running:false`. Only an installed program can be running. Only a running
+server can report sessions. A timeout or inconclusive probe is an error.
+`version` is 1–64 bytes of plain text or `null` when unavailable.
+`keys` is reserved and must be `null`.
+
+List sessions in display order. IDs are unique and match `[a-z0-9_-]{1,64}`.
+Names are display text of at most 256 bytes without controls. Return the
+first 256 sessions or as many as fit in the reply budget, whichever is
+smaller. Set `truncated` only when returning a nonempty prefix with more
+sessions omitted. An empty list is `[]`.
 
 ### `layout`
 
@@ -1089,6 +1115,32 @@ until it is approved again. For the first-party driver that release ships,
 TMT approves it again itself when a command that works with hosts next runs,
 and prints one line saying so; a first-party driver the user removed with
 `tmt driver rm` is approved again only by `tmt driver install`.
+
+## Host list
+
+`tmt host ls --json` reads local hosts without starting a host or approving
+or renewing any driver. It is unavailable over Remote. The version 1 document
+has `version:1` and a `hosts` array. Each row has this shape:
+
+```json
+{"host":"rex","title":"Rex","state":"ok","status":null,
+ "error":"driver does not support host-status"}
+```
+
+Rows list tmux and the built-in terminal (`pty`), registered host drivers
+in registry order and any remaining shipped drivers. The title falls back
+to the shipped name or driver identifier. `state` describes approval as
+`builtin`, `ok`, `unapproved`, `changed` or `missing`. Only `ok` drivers
+that declare [host-status](#host-status) are called. Each probe runs
+independently with a one-second budget. Exactly one of `status` (the
+host-status answer) and `error` (text) is non-null. On errors the state
+of the host program is unknown. Other rows still arrive and the command
+succeeds. An unreadable registry fails the command.
+
+tmux uses the caller's socket or the local default. Its session name is
+both identifier and display name, with tmux's own naming rules. The built-in
+terminal is part of the running TMT program, has no sessions and reports
+TMT's version. Its availability says nothing about individual members.
 
 ## Launch templates
 

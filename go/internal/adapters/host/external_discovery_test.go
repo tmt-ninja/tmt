@@ -489,3 +489,26 @@ func TestHookCallerNameElectsTheNearestOfTwoHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestHostStatusSkipsUnsupportedAndUnapprovedDrivers(t *testing.T) {
+	root, entry := fixtureDriverApproval(t)
+	runner := externalRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatal("called a driver without an approved host-status operation")
+		return ports.Bounded{}, nil
+	})
+	for _, expected := range []string{"ok", "unapproved"} {
+		probes, err := HostStatusProbes(root)
+		if err != nil || len(probes) == 0 || probes[0].Title != entry.Name {
+			t.Fatalf("host inventory: %v", err)
+		}
+		state, _, err := probes[0].Read(t.Context(), runner)
+		if err == nil || state != expected {
+			t.Fatalf("want %s with no status, got %s: %v", expected, state, err)
+		}
+		if expected == "ok" {
+			if err := userstate.ForgetProgram(t.Context(), root, userstate.Driver, entry.Name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

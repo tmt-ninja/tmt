@@ -329,6 +329,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   decoding, host and runtime serving (`Serve`, `ServeRuntime`) and conformance
   (`Check`, `CheckRuntime`). Both kinds share one `Op` set and answer `unsupported`
   for the other kind's operations.
+- [Host listing](../../../../contracts/driver-protocol-v1.md#host-list) reads
+  the registry before automatic approval or worker activation. The CLI runs
+  independent probes. Keep unsupported and late answers unknown.
 - `go/internal/cli/host_list.go` publishes launch templates as data for Ops to
   expand and run. Core never executes them. `tmt host templates` includes tmux
   and pty plus validated templates from `ok` drivers with the optional `launch`

@@ -159,9 +159,12 @@ func (h *noPanesHost) Capabilities() Capabilities {
 	c := herdrLike()
 	c.Ops = []string{
 		"capabilities", "caller", "server", "resolve-target", "snapshot",
-		"probe", "publish", "clear", "capture", "focus", "close", "name-agent",
+		"probe", "publish", "clear", "capture", "focus", "close", "name-agent", "host-status",
 	}
 	return c
+}
+func (h *noPanesHost) HostStatus(req Request[HostStatusRequest]) (HostStatusResponse, *DriverError) {
+	return HostStatusResponse{Installed: true, Running: req.Body.Socket != nil, Sessions: []HostStatusSession{}}, nil
 }
 func (h *noPanesHost) Caller(Request[CallerRequest]) (CallerResponse, *DriverError) {
 	return CallerResponse{}, nil

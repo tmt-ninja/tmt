@@ -316,6 +316,7 @@ func TestShippedHostApprovalEligibility(t *testing.T) {
 		args []string
 		want bool
 	}{
+		{args: []string{"host", "ls", "--json"}},
 		{args: []string{"host", "templates", "--json"}, want: true},
 		{args: []string{"config", "show"}, want: true},
 		{args: []string{"driver", "ls", "--json"}},

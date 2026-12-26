@@ -141,7 +141,7 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		path := filepath.Join(world, name)
 		caps := map[string]any{
 			"kind": "host", "name": name, "version": "1.2.3", "protocols": []int{1},
-			"ops": []string{"snapshot"}, "paneId": map[string]string{"prefix": state + "-"},
+			"title": "Fixture", "ops": []string{"snapshot", "host-status"}, "paneId": map[string]string{"prefix": state + "-"},
 			"callerEnv": []string{"FIXTURE_PANE_" + strings.ToUpper(state)}, "target": state + "{n}",
 			"launch": []string{"fixture-open", "{session}", "{command}"},
 		}
@@ -160,7 +160,11 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		script := "#!/bin/sh\n: > " + core.CommandWord(marker) + "\n" +
+		script := "#!/bin/sh\n" + `printf '%s\n' "$3" >> ` + core.CommandWord(marker) + "\n" + `if [ "$3" = host-status ]; then
+printf '%s\n' '{"ok":{"installed":true,"running":true,"version":null,"sessions":[{"id":"one","name":"work"}],"truncated":false,"keys":null}}'
+exit 0
+fi
+` +
 			`case "$3" in` + "\n" +
 			"capabilities) printf '%s\\n' " + core.CommandWord(string(declaration)) + ";;\n" +
 			"locations) printf '%s\\n' " + core.CommandWord(string(locations)) + ";;\nesac\n"
@@ -256,6 +260,30 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 					}
 				}
 			})
+		}
+	})
+	t.Run("host status", func(t *testing.T) {
+		out := runGo(t, 0, "host", "ls", "--json")
+		if calls, err := os.ReadFile(marker); err != nil || string(calls) != "host-status\n" {
+			t.Fatalf("expected exactly one read: %q (%v)", calls, err)
+		}
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+		var got hostStatusReport
+		if err := json.Unmarshal(out, &got); err != nil || got.Version != 1 || len(got.Hosts) != 7 {
+			t.Fatalf("host list: %s (%v)", out, err)
+		}
+		for i, name := range []string{"tmux", "pty", "inventory-changed", "inventory-missing", "inventory-ok", "herdr", "rex"} {
+			row := got.Hosts[i]
+			if row.Host != name || row.Title == "" ||
+				row.State != []string{"builtin", "builtin", "changed", "missing", "ok", "unapproved", "unapproved"}[i] ||
+				(row.Status == nil) == (row.Error == nil) || (row.Status != nil) != (i < 2 || i == 4) {
+				t.Fatalf("row %d: %s", i, out)
+			}
+		}
+		if row := got.Hosts[4]; row.Title != "Fixture" || !row.Status.Running || len(row.Status.Sessions) != 1 || row.Status.Sessions[0].Name != "work" {
+			t.Fatalf("driver status: %s", out)
 		}
 	})
 	t.Run("invalid stored launch", func(t *testing.T) {
