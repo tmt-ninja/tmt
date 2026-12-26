@@ -18,7 +18,7 @@
   justify-content: space-between;
   gap: var(--tmt-ui-space-s);
   padding: 8px 0;
-  border-top: 1px solid var(--tmt-ui-color-border);
+  border-top: 1px solid var(--tmt-ui-surface-rule);
 }
 .archived-topics li > div {
   min-width: 0;
@@ -39,6 +39,8 @@
 }
 .archived-topics a {
   color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .archived-topics-said {
   margin: 0 0 var(--tmt-ui-space-xs);
