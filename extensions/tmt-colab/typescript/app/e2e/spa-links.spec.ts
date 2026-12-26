@@ -326,7 +326,7 @@ test.describe('the door serving the TMT app', () => {
   });
 
   test('the old short entry redirects into /page/ and keeps its path', async ({ request }) => {
-    const short = await request.get(`${origin}/page/12345678`, { maxRedirects: 0 });
+    const short = await request.get(`${origin}/p/12345678`, { maxRedirects: 0 });
     expect(short.status()).toBe(308);
     expect(short.headers().location).toBe('/page/12345678');
   });

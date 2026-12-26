@@ -98,7 +98,11 @@ for (const theme of ['light', 'dark'] as const)
     await expect(page.locator('[role="tab"][data-document-tab][aria-selected="true"]')).toHaveCount(
       0,
     );
-    while (!(await here(page)).startsWith('/page/')) await page.goBack();
+    // The list and Work landing share the page prefix. Return through at most both entries.
+    await page.goBack();
+    if (new URL(page.url()).pathname === '/page/') await page.goBack();
+    await expect.poll(() => here(page)).toBe(at(gui, `-,${core}`));
+    await expect(body(page, 'GUI squad board')).toBeVisible();
     await expect(tabs(page)).toHaveCount(2);
 
     // Closing the current tab shows its neighbour, the last one, which stays.
@@ -322,7 +326,9 @@ test('a page that cannot open keeps its own tab when it is the only one (#8814)'
   await picker(page)
     .getByRole('option', { name: /Working notes/ })
     .click();
-  await expect.poll(() => here(page)).toBe(at('notes', `${id(0)},-`));
+  // This preview's synthetic ID is not a public page selector.
+  await expect.poll(() => here(page)).toBe(`/page/pages/notes?tabs=${id(0)},-`);
+  await expect(tab(page, 'Working notes')).toHaveAttribute('aria-selected', 'true');
 });
 
 test('the address of a deleted page keeps the other tabs in reach (#8723)', async ({ page }) => {
