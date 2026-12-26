@@ -424,7 +424,7 @@ func TestLastTextIsForTheViewerWhoJoinedTheTurn(t *testing.T) {
 			f.responses[len(f.responses)-1].(*Object).Set("responseId", "rsp-b2")
 		}, false},
 		{"two turns, the second is only theirs", func(f *chatFilm) {
-			f.entries = append(f.entries, f.input("c", "a", timelineViewer, "Ben", "question-c"), f.input("a", "b", timelineOther, "qa-1", "question-a"))
+			f.entries = append(f.entries, f.input("c", "a", timelineViewer, "Ben", "The question of Ben"), f.input("a", "b", timelineOther, "qa-1", "question-a"))
 			f.answer("a", "the answer-c")
 			f.answer("b", longReport)
 		}, false},

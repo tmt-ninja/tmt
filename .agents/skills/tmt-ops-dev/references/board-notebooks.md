@@ -181,6 +181,9 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
   asked for. Notes show, live and afterwards, from when the viewer's message is taken, also in a turn that others
   started or joined (`turnBatchIds`); those of a turn that only others asked for stay out. When nothing
   says who asked, they show while the turn runs.
+- A note stands by its time (`board_notes.go`; `atMs` of `working.read`), between the messages of its turn too,
+  and never by when the board saw it. Without a time, from an older Core, it stands above the answer of its
+  turn and until then at the end.
 - A note waits for the read that brings its message. A turn's last text stays until its answer is
   there and then goes in the same frame. Both waits end: after two reads, and after 10 s, or 3 s
   once Core let the text go. Each `working.read` asks for at most one more read of the stream while

@@ -512,6 +512,7 @@ storage, logs, notices or Digest. Closing the session discards it, and the chang
           "itemId": "<opaque>",
           "inputBatchId": "<batch>",
           "turnBatchIds": ["<batch>"],
+          "atMs": 1797522820112,
           "text": "Checking the test first.",
           "truncated": false
         }
@@ -533,7 +534,8 @@ storage, logs, notices or Digest. Closing the session discards it, and the chang
   [timeline](#ordered-captured-conversation) batch that was current when the item was written, also for
   a turn that nobody read while it ran; without it, the item's turn is unknown. A message that joins a
   running turn begins its own batch: `turnBatchIds` are all batches that the turn had by then, oldest
-  first. It is omitted when the turn began before what this session read of the transcript.
+  first. It is omitted when the turn began before what this session read of the transcript. `atMs` is when
+  the provider wrote the item, omitted when its transcript does not say: a client places an item by it.
 - `tool` is the main agent's running tool or `null`: `name` (at most 64 bytes), an optional `label`,
   and `startedAtMs` from the transcript. The label is the only text derived from tool arguments.
   For a shell it is up to three leading words, stopping before assignments, expansions, quotes,

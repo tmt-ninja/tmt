@@ -31,6 +31,8 @@ type workingItem struct {
 	turn      []string
 	text      string
 	truncated bool
+	// atMS is when the agent wrote it, 0 when Core does not say.
+	atMS uint64
 }
 
 type workingTool struct {
@@ -100,10 +102,11 @@ func parseWorkingRead(document any) map[string]workingUpdate {
 			truncated, okTruncated := Bool(item.Get("truncated"))
 			batch, okBatch := optionalNonEmpty(item, "inputBatchId")
 			turn, okTurn := noteTurn(item)
+			at, _ := U64(item.Get("atMs"))
 			if !okTurn || !okItemID || !okText || len(text) > workingMaxText || !okTruncated || !okBatch {
 				return nil
 			}
-			update.view.items = append(update.view.items, workingItem{id: id, batch: batch, turn: turn, text: text, truncated: truncated})
+			update.view.items = append(update.view.items, workingItem{id: id, batch: batch, turn: turn, text: text, truncated: truncated, atMS: at})
 		}
 		if draft, ok := Str(row.Get("draft")); ok && len(draft) <= workingMaxText {
 			update.view.draft = draft
@@ -181,130 +184,10 @@ func (v *workingView) merge(update workingUpdate) bool {
 	return changed
 }
 
-// working.read gives ordered items, not timestamps. Preserve a boundary
-// only for progress already shown when a new input arrives. Never infer
-// interleaving from the relative ages of two independent history reads.
-type workingBoundary struct {
-	sequence uint64 // optimistic send, replaced on acknowledgement
-	request  string
-}
-
-// of is the batch that begins there, whose own notes stay below it.
-func (s *convSession) splitUpdates(at workingBoundary, of *string) {
-	if s.rendered == nil || s.working == nil {
-		return
-	}
-	if s.beforeInput == nil {
-		s.beforeInput = make(map[string]workingBoundary)
-	}
-	for _, item := range s.working.items {
-		// An own message also comes after a note that is not in the chat yet.
-		waits := at.sequence != 0 && item.batch != nil && s.awaited[*item.batch] > 0
-		if (waits || slices.Contains(s.rendered.liveNotes, item.id)) && !(of != nil && sameOptional(item.batch, of)) {
-			s.beforeInput[item.id] = at
-		}
-	}
-}
-
-func (s *convSession) resolveUpdateSplit(e *outgoingEntry) {
-	for id, at := range s.beforeInput {
-		if at.sequence != e.ticket.sequence || at.sequence == 0 {
-			continue
-		}
-		if req := e.request(); req != nil {
-			s.beforeInput[id] = workingBoundary{request: *req}
-		} else {
-			delete(s.beforeInput, id)
-		}
-	}
-}
-
-// An input from another client has no local ticket. Only split on a
-// provable append after an existing entry, never on a page replacement.
-func (s *convSession) splitAppendedUpdates(old, next *timelinePage) {
-	if old == nil || next == nil || len(old.entries) == 0 || s.rendered == nil || len(s.rendered.liveNotes) == 0 {
-		return
-	}
-	// What follows the last entry that was no waiting message. One that waited
-	// can be the next that a turn takes.
-	last := len(old.entries) - 1
-	for last >= 0 && old.entries[last].waits() {
-		last--
-	}
-	if last < 0 {
-		return
-	}
-	idx := slices.IndexFunc(next.entries, func(e timelineEntry) bool { return e.id == old.entries[last].id })
-	if idx < 0 {
-		return
-	}
-	appended := next.entries[idx+1:]
-	for len(appended) > 0 && (appended[0].waits() || s.leavesOutInput(appended[0])) {
-		appended = appended[1:]
-	}
-	if len(appended) == 0 {
-		return
-	}
-	e := appended[0]
-	if e.kind != timelineInputKind || slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.pending() || send.requestIs(e.input.request) }) {
-		return
-	}
-	of := e.batch
-	if slices.ContainsFunc(old.entries, inBatch(of)) {
-		of = nil // it joined a turn that runs
-	}
-	s.splitUpdates(workingBoundary{request: e.input.request}, of)
-}
-
-func (s *convSession) paintBeforeInput(p *convPaint, at workingBoundary) bool {
-	if len(s.beforeInput) == 0 || at == (workingBoundary{}) {
-		return false
-	}
-	// Build the inverse once per paint so deep history doesn't rescan
-	// the working window for each input.
-	if p.noteBreaks == nil {
-		p.noteBreaks = make(map[workingBoundary]bool, len(s.beforeInput))
-		for _, b := range s.beforeInput {
-			p.noteBreaks[b] = true
-		}
-	}
-	if !p.noteBreaks[at] {
-		return false
-	}
-	before := len(p.lines)
-	s.paintWorking(p, nil, at)
-	if before == len(p.lines) {
-		return false
-	}
-	p.separate()
-	return true
-}
-
 // Use a short tail for every group. A new note must not push an entire
 // turn's worth of commentary between a just-sent message and its answer.
 // Keep the complete ordered text available, with separate copy owners.
-func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBoundary) {
-	if s.working == nil || !s.working.available {
-		return
-	}
-	live := batch == nil && before == (workingBoundary{})
-	var notes []workingItem
-	for index, item := range s.working.items {
-		if s.leavesOutNote(p.turns, item) || p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
-			continue
-		}
-		if live && s.passed(p, index) {
-			continue
-		}
-		if p.paintedNotes == nil {
-			p.paintedNotes = map[string]bool{}
-		}
-		p.paintedNotes[item.id] = true
-		if live {
-			p.liveNotes = append(p.liveNotes, item.id)
-		}
-		notes = append(notes, item)
-	}
+func (s *convSession) paintNotes(p *convPaint, notes []workingItem, live bool) {
 	// The text being written comes on top of the tail: it takes no note away
 	// that would return with the answer.
 	written := len(notes)
@@ -319,46 +202,48 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	// Nothing at the end looks live while the agent is idle.
 	settled := live && s.turn != turnRuns && s.draft == ""
 	p.gap()
-	start := 0
-	if !s.allUpdates {
-		start = max(0, written-workingNotesShown)
+	all := notes
+	foldable := slices.ContainsFunc(all, func(note workingItem) bool { return p.folded[note.id] })
+	if foldable && !s.allUpdates {
+		notes = slices.DeleteFunc(slices.Clone(all), func(note workingItem) bool { return p.folded[note.id] })
 	}
+	folded := len(all) - len(notes)
 	anchor := "updates live"
 	title := "Updates"
-	if before != (workingBoundary{}) {
-		anchor = "updates before " + notes[0].id
+	if !live {
+		anchor = "updates before " + all[0].id
 	}
-	if batch != nil || settled {
+	if !live || settled {
 		title = "Turn notes"
-	}
-	if batch != nil {
-		anchor = "updates batch " + *batch
 	}
 	role := clistyle.RoleAccent
 	if !live || settled {
 		role = clistyle.RoleMuted
 	}
 	label := title
-	if len(notes) == 1 && batch == nil && !settled {
+	if len(all) == 1 && live && !settled {
 		label = "Update"
 	}
-	if len(notes) > 1 {
-		label += "  " + itoa(len(notes))
+	if len(all) > 1 || folded > 0 {
+		label += "  " + itoa(len(all))
 	}
-	if written > workingNotesShown {
-		label = "▾ " + label + "   Fold"
-		if start > 0 {
-			label = "▸ " + title + "  ·  latest " + itoa(workingNotesShown) + " of " + itoa(written) + "   Show all"
+	if foldable {
+		switch {
+		case folded == 0:
+			label = "▾ " + label + "   Fold"
+		case folded == written:
+			label = "▸ " + label + "   Show all"
+		default:
+			label = "▸ " + title + "  ·  latest " + itoa(written-folded) + " of " + itoa(written) + "   Show all"
 		}
 		p.updateRows = append(p.updateRows, len(p.lines))
 	}
-	if s.working.dropped && batch == nil && before == (workingBoundary{}) {
+	if s.working.dropped && live {
 		label += "  ·  earlier notes unavailable"
 	}
 	p.line(exchangeBody(tui.StyledLine(fitCaption(label, max(1, p.width-bodyIndent)), p.look.role(role).WithModifier(tui.ModifierBold)), p.look), nil, anchor)
 	p.chrome()
-	for idx := start; idx < len(notes); idx++ {
-		item := notes[idx]
+	for idx, item := range notes {
 		latest := idx == len(notes)-1 && live && !settled
 		begin, end := p.body(item.text, !latest, s.context.name, noteSource{kind: "working", author: s.context.name})
 		for i := begin; i < end; i++ {
@@ -550,11 +435,6 @@ func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
 			for id := range session.endedNotes {
 				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
 					delete(session.endedNotes, id)
-				}
-			}
-			for id := range session.beforeInput {
-				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
-					delete(session.beforeInput, id)
 				}
 			}
 		}

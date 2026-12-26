@@ -451,6 +451,7 @@ func (s *convSession) talkRunRepresents(entry *outgoingEntry) bool {
 // timelineRun keeps command output in the transcript's own gutter.
 // Only the result text participates in drag selection.
 func (s *convSession) timelineRun(paint *convPaint, card talkRunCard) {
+	s.notesThrough(paint, card.startedMS)
 	paint.gap()
 	look := paint.look
 	inner := max(paint.width-bodyIndent-1, 1)

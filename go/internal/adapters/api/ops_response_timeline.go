@@ -97,6 +97,10 @@ func timelineEntryDocument(row storage.ResponseTimelineEntry) orderedObject {
 	if row.InputBatchID != nil {
 		entry = append(entry, orderedField{"inputBatchId", *row.InputBatchID})
 	}
+	if row.Kind != "input" {
+		// An input has sentAtMs: it stands where it was sent.
+		entry = append(entry, orderedField{"atMs", row.CreatedMs})
+	}
 	availability := func() {
 		if !row.Retained {
 			entry = append(entry, orderedField{"availability", "unavailable"})

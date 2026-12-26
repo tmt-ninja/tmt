@@ -198,9 +198,8 @@ func (c transcriptContext) equal(other transcriptContext) bool {
 // convSession is one viewer's conversation with one agent.
 type convSession struct {
 	// working is the in-memory preamble and running tool (#8040).
-	working     *workingView
-	beforeInput map[string]workingBoundary
-	allUpdates  bool
+	working    *workingView
+	allUpdates bool
 	// draft is the text the agent is writing now, not yet known as an update
 	// or as its answer. onlyUs leaves out messages between agents; ourAt is
 	// the message the last jump landed on.

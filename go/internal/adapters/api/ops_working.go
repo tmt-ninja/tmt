@@ -79,6 +79,7 @@ type workingItem struct {
 	ItemID       string   `json:"itemId"`
 	InputBatchID *string  `json:"inputBatchId,omitempty"`
 	TurnBatchIDs []string `json:"turnBatchIds,omitempty"`
+	AtMs         uint64   `json:"atMs,omitempty"`
 	Text         string   `json:"text"`
 	Truncated    bool     `json:"truncated"`
 }
@@ -274,7 +275,7 @@ func (e *workingEntry) row(row workingRow, since string) workingRow {
 	}
 	row.Token = strconv.FormatUint(state.Generation, 10) + "." + strconv.FormatUint(state.Seq, 10)
 	for _, item := range state.Since(seq) {
-		out := workingItem{ItemID: item.ID, Text: item.Text, Truncated: item.Truncated}
+		out := workingItem{ItemID: item.ID, AtMs: item.AtMs, Text: item.Text, Truncated: item.Truncated}
 		if batch, ok := e.batches[item.Seq]; ok {
 			out.InputBatchID, out.TurnBatchIDs = &batch.batch, batch.turn
 		}
