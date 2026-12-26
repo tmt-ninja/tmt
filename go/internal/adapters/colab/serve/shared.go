@@ -15,6 +15,9 @@ const SharingPath = local + "share"
 // service until the sharing stops.
 const sharedCode = "COLAB_SHARED"
 
+// topicCode refuses a change to the page of an archived topic.
+var topicCode = pageowner.ErrTopic.Error()
+
 // knowShared has the changes to shared pages refused from the first one on.
 func (s *Server) knowShared(root string) {
 	s.owner.Away = &pageowner.Away{}

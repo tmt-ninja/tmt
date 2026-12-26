@@ -160,6 +160,8 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = coded.status, coded.code
 	case errors.Is(err, pageowner.ErrShared):
 		status, code = 409, sharedCode
+	case errors.Is(err, pageowner.ErrTopic):
+		status, code = 409, topicCode
 	case errors.Is(err, colabstore.ErrUnsigned):
 		status, code = 409, "STOPPED"
 	case errors.Is(err, errExpired):

@@ -61,7 +61,7 @@ func TestAStopGoesOnWhileItIsUnfinished(t *testing.T) {
 		{slices.Repeat([]error{unfinished}, 10), 10, unfinished},
 	} {
 		asked := 0
-		_, err := stopSharing(func() (sharing, error) { asked++; return sharing{}, c.answers[asked-1] })
+		_, err := goOn("COLAB_SHARE_UNFINISHED", func() (sharing, error) { asked++; return sharing{}, c.answers[asked-1] })
 		if asked != c.asked || !errors.Is(err, c.last) {
 			t.Error(c.asked, asked, err)
 		}

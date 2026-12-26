@@ -89,6 +89,8 @@ func result(w http.ResponseWriter, data any, err error) {
 		respond(w, coded.status, object{"code": coded.code})
 	case errors.Is(err, pageowner.ErrShared):
 		respond(w, 409, object{"code": sharedCode})
+	case errors.Is(err, pageowner.ErrTopic):
+		respond(w, 409, object{"code": topicCode})
 	case errors.Is(err, colabstore.ErrDenied):
 		deny(w, 403)
 	case errors.Is(err, colabstore.ErrConflict), errors.Is(err, colabstore.ErrStaleEpoch):
@@ -446,6 +448,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 	case "POST " + SharingPath:
 		data, err := s.sharingCommand(ctx, body)
+		result(w, data, err)
+	case "POST " + TopicsPath:
+		data, err := s.topicRequest(ctx, body)
+		result(w, data, err)
+	case "POST " + browserTopicsPath:
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		data, err := s.topicRequest(ctx, body)
 		result(w, data, err)
 	case "POST " + local + "page-publish":
 		data, err := s.publish(ctx, body)

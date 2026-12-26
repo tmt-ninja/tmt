@@ -93,7 +93,7 @@ func (s *Server) summaryDetails(ctx context.Context, id string, bindings bool) (
 			return nil, err
 		}
 	}
-	open := openQuestions(states)
+	open := openQuestions(v, states)
 	ready := object{"pageId": id, "state": "ready", "fingerprint": hex.EncodeToString(digest[:]),
 		"summary": blockActivity(v, todos, numbers, open), "readings": []any{}, "needs": []any{}}
 	if bindings {
