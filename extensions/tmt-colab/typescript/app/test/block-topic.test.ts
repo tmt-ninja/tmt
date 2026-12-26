@@ -20,6 +20,7 @@ import {
   joinTarget,
   leaveTopic,
   madeAgain,
+  markTopic,
   moveBlock,
   newTopics,
   nudgeBlocks,
@@ -645,6 +646,25 @@ it('undo of a move out of a topic that is a heading by now puts the block back w
       { op: 'delete', id: 'card' },
     ]).slice(0, 4),
   ).toEqual(['root/above:above', 'root/T:T', 'root/one:one', 'root/two:two']);
+});
+
+it('marks an H2 as a topic at once: a block on the page, only its mark elsewhere, and nothing twice', () => {
+  const heading = (id: string, pos: string, parent: Parent = PAGE_PARENT, props = {}) =>
+    block(id, pos, parent, { type: 'heading', props: { level: 2, ...props } });
+  const tree = new BlockTree([
+    heading('H', 'b'),
+    block('box', 'c', PAGE_PARENT, { type: 'card', text: undefined }),
+    heading('inBox', 'b', 'box'),
+    heading('old', 'd', PAGE_PARENT, { topic: true }),
+    block('T', 'e', PAGE_PARENT, { type: 'topic' }),
+    block('text', 'f'),
+  ]);
+  const mark = (id: string): BlockOp => ({ op: 'props', id, set: { topic: true }, unset: [] });
+  expect(markTopic(tree, 'H')).toEqual([{ op: 'topic', id: 'H' }]);
+  expect(markTopic(tree, 'inBox')).toEqual([mark('inBox')]);
+  for (const id of ['old', 'T', 'text', 'gone']) expect(markTopic(tree, id)).toEqual([]);
+  newTopics.allowed = false;
+  expect(markTopic(tree, 'H')).toEqual([mark('H')]);
 });
 
 describe('a heading that becomes a topic, and back', () => {

@@ -15,6 +15,7 @@ import {
   TEXT_TYPES,
 } from './block-model.js';
 import type { BlockTree } from './block-tree.js';
+import { isTopic } from './topics.js';
 import type { PastedBlock } from './block-paste.js';
 
 /**
@@ -228,6 +229,16 @@ export const addRow = (table: string, row: string, after?: string | null): Block
   row,
   ...(after !== undefined && { after }),
 });
+
+/** Marks an H2 as a topic: a block that holds what follows it, or its mark alone where a topic holds
+ * nothing (a serve from before that, or a heading in a card). */
+export function markTopic(tree: BlockTree, id: string): BlockOp[] {
+  const block = tree.get(id);
+  if (!block || !tree.visible(id) || block.type !== 'heading' || isTopic(block)) return [];
+  return newTopics.allowed && tree.parentOf(id) === PAGE_PARENT
+    ? [{ op: 'topic', id }]
+    : [{ op: 'props', id, set: { topic: true }, unset: [] }];
+}
 
 /** What a selection takes. A card goes with all that is in it. A topic goes only when all its blocks
  * are selected; else the selected blocks go, with its title's words (`titles`), and the topic stays

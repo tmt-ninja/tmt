@@ -79,7 +79,6 @@ for (const pageStore of [false, true])
         const start = [billing, first, gone, last, other];
         await stands(start);
         await menu(billing, 'Mark as topic');
-        await page.getByRole('button', { name: 'Mark as topic' }).click();
         const topic = [billing, ...inside(first, gone, last), other];
         await stands(topic);
         await select(gone, 'Gone');

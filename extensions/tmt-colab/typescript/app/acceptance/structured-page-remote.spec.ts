@@ -201,8 +201,8 @@ for (const task of ['heading actions', 'annotation'] as const)
         await expect
           .poll(() => cli(['block', 'get', created.pageId, id!]).block.props.progress)
           .toBe('off');
-        // The same menu makes the H2 a topic (#7243, #9479): it asks first, and the dialog is reached
-        // and answered from the keys alone; removing the mark asks nothing.
+        // The same menu makes the H2 a topic (#7243, #9479): neither way asks
+        // anything.
         const pick = async (action: string) => {
           await expect(heading).toBeFocused();
           await page.keyboard.press('Shift+F10');
@@ -216,12 +216,7 @@ for (const task of ['heading actions', 'annotation'] as const)
           await page.keyboard.press('Enter');
         };
         await pick('topic-on');
-        const ask = page.getByRole('dialog', { name: 'Mark “Details” as a topic?' });
-        await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
-        await page.keyboard.press('Tab');
-        await expect(ask.getByRole('button', { name: 'Mark as topic' })).toBeFocused();
-        await page.keyboard.press('Enter');
-        await expect(ask).toHaveCount(0);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect
           .poll(() => cli(['block', 'get', created.pageId, id!]).block.type)
           .toBe('topic');

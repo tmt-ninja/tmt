@@ -1069,7 +1069,7 @@ const channels = (colour: string) => colour.match(/\d+/g)!.slice(0, 3).map(Numbe
 // Within one step a channel: the topic tint is only 3 steps from the selection in the light theme.
 const near = (a: number[], b: number[]) => a.every((value, at) => Math.abs(value - b[at]!) <= 1);
 
-test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove topic asks nothing (#7243)', async ({
+test('an H2 becomes a topic at once, ⌘Z takes it back, and Remove topic asks nothing (#7243)', async ({
   page,
 }) => {
   const host = await mountFixture(page, 'topics');
@@ -1081,7 +1081,6 @@ test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove to
     await block(id).getByRole('button', { name: 'Block actions' }).click();
     await expect(menu).toBeVisible();
   };
-  const sent = () => page.evaluate(() => window.sent.length);
   const lastProps = () => page.evaluate(() => window.sent.filter((op) => op.op === 'props').at(-1));
   const surfaces = host.locator('.structured-topic-surface:not([hidden])');
   await expect(surfaces).toHaveCount(1);
@@ -1092,28 +1091,9 @@ test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove to
   await open('search');
   await expect(menu.getByRole('menuitem', { name: 'Remove topic' })).toHaveCount(0);
   await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
-  const ask = page.getByRole('dialog', { name: 'Mark “Search revamp” as a topic?' });
-  await expect(ask).toBeVisible();
-  await expect(ask).toContainText('It holds the blocks below it, up to the next big heading');
-  await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  // Cancel and Escape write nothing and go back to the heading.
-  const before = await sent();
-  await ask.getByRole('button', { name: 'Cancel' }).click();
-  await expect(ask).toHaveCount(0);
-  await expect(block('search')).toBeFocused();
-  await open('search');
-  await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
-  await expect(ask).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(ask).toHaveCount(0);
-  await expect(block('search')).toBeFocused();
-  expect(await sent()).toBe(before);
-  await expect(block('search')).not.toHaveAttribute('data-topic');
-  // Confirmed: one op makes it a topic that holds every block up to Billing.
-  await open('search');
-  await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
-  await ask.getByRole('button', { name: 'Mark as topic' }).click();
-  await expect(ask).toHaveCount(0);
+  // One op makes it a topic that holds every block up to Billing, and the line says so.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Marked as topic')).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => window.sent.at(-1)))
     .toEqual({ op: 'topic', id: 'search' });

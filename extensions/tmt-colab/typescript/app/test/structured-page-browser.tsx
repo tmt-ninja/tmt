@@ -1619,8 +1619,6 @@ export function mount(
       mention,
       pickMention,
       hoverMention,
-      topicAsk,
-      answerTopic,
       settle,
     } = useBlockEditing(
       view.records,
@@ -1693,8 +1691,6 @@ export function mount(
             onAuthor={author}
             turning={turning}
             onTurnIntoQuestion={turnedIntoQuestion}
-            topicAsk={topicAsk}
-            onAnswerTopic={answerTopic}
             onQuestionEdit={questionEdit}
             {...(content === 'spec' && {
               mountMockup,

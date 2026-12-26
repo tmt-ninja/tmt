@@ -42,6 +42,7 @@ import {
   leaveTopic,
   topicBefore,
   madeAgain,
+  markTopic,
   newTopics,
   moveBlock,
   newQuestionProps,
@@ -216,7 +217,7 @@ export const BLOCK_MENU_ACTIONS = ['move-up', 'move-down', 'duplicate', 'delete'
 /** A heading's section setting (#6619): not progress, or counted automatically. Progress is
  * counted from to-dos, never marked done by hand (#6997). */
 export const HEADING_MENU_ACTIONS = ['progress-off', 'progress-auto'] as const;
-/** An H2's topic mark (#7243): marking asks first; unmarking does not, since ⌘Z brings it back. */
+/** An H2's topic mark (#7243). Neither way asks first, since ⌘Z brings it back. */
 export const TOPIC_MENU_ACTIONS = ['topic-on', 'topic-off'] as const;
 /** What Turn into offers (#6742), in its list's order. */
 export const TURN_INTO: readonly TurnInto[] = [
@@ -423,6 +424,10 @@ function formatKeyOf(event: KeyboardEvent): 'bold' | 'italic' | 'code' | 'strike
 export interface DeleteToast {
   /** How many blocks the delete took. */
   count: number;
+  /** What was done, when it was no delete: a heading marked as a topic. */
+  done?: string;
+  /** The block it was done to, which the line does not cover. */
+  about?: string;
   /** What a cut left in place, and why (#9057). */
   kept?: string;
   /** Why files were not added (#6202), or that a batch was refused (#6220); no Undo then. */
@@ -920,7 +925,7 @@ export function useBlockEditing(
     list?: 'turn-into';
   }>();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** The line of a delete is shown. Its Undo is ⌘Z, so it goes when that takes back something else:
+  /** The line of a delete, or of a topic made, is shown. Its Undo is ⌘Z, so it goes when that takes back something else:
    * with the next step of this tab, or its first typed letter (#9430). */
   const deleteShown = useRef(false);
   const endDeleteLine = useCallback(() => {
@@ -939,8 +944,6 @@ export function useBlockEditing(
   const [authoring, setAuthoring] = useState<string>();
   /** The text block whose Turn into question… editor is open (#7452). */
   const [turning, setTurning] = useState<string>();
-  /** The H2 whose topic mark waits on the confirm dialog (#7243). */
-  const [topicAsk, setTopicAsk] = useState<string>();
   /** The text block whose earlier texts are open (#8101). */
   const [earlierOf, setEarlierOf] = useState<string>();
   const menuRef = useRef(menuAt);
@@ -3481,6 +3484,13 @@ export function useBlockEditing(
     },
     [gesture, leave],
   );
+  /** The line of a gesture just made, with its Undo for a moment. */
+  const undoLine = useCallback((line: Omit<DeleteToast, 'id'>) => {
+    clearTimeout(toastTimer.current);
+    setToast((now) => ({ ...line, id: (now?.id ?? 0) + 1 }));
+    deleteShown.current = true;
+    toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
+  }, []);
   /** Delete these blocks: they go at once, and the status line offers Undo. */
   const deleteIds = useCallback(
     (
@@ -3504,16 +3514,12 @@ export function useBlockEditing(
       const next = cut?.stay.at(-1)?.id ?? neighbour(ids, first, last, stays, !!cut);
       setSelection(next ? selectBlock(drawnAs(before, next)) : undefined);
       if (!gesture(ops)) return;
-      clearTimeout(toastTimer.current);
-      setToast((now) => ({
+      undoLine({
         count: ops.filter(({ op }) => op === 'delete').length || 1,
         kept: cut?.kept,
-        id: (now?.id ?? 0) + 1,
-      }));
-      deleteShown.current = true;
-      toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
+      });
     },
-    [gesture, guestRefused],
+    [gesture, guestRefused, undoLine],
   );
 
   const canCopyBlockLink = useCallback(
@@ -3560,9 +3566,10 @@ export function useBlockEditing(
         return;
       }
       if (action === 'delete') return deleteIds(allOf(tree, id));
-      // Marking a topic asks first (#7243): the dialog's confirm sends the mark.
       if (action === 'topic-on') {
-        setTopicAsk(id);
+        const marked = gesture(markTopic(tree, id));
+        setSelection(selectBlock(id));
+        if (marked) undoLine({ count: 0, done: strings.topic.marked, about: id });
         return;
       }
       if (action === 'topic-off') {
@@ -3594,7 +3601,7 @@ export function useBlockEditing(
       const copy = gesture(ops) && ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
-    [canCopyBlockLink, copyBlockLink, deleteIds, gesture],
+    [canCopyBlockLink, copyBlockLink, deleteIds, gesture, undoLine],
   );
 
   /** A drop from the handle: `id` goes to `index` among `parent`'s children. */
@@ -4132,25 +4139,9 @@ export function useBlockEditing(
     author: setAuthoring,
     turning,
     turnedIntoQuestion,
-    topicAsk,
     earlierOf,
     closeEarlier,
     restoreBlock,
-    /** The confirm dialog's answer: mark the asked H2 as a topic, or leave it as it is. */
-    answerTopic: (mark: boolean) => {
-      const id = topicAsk;
-      setTopicAsk(undefined);
-      if (!id || !mark) return;
-      const block = treeRef.current.get(id);
-      if (!block || !treeRef.current.visible(id) || block.type !== 'heading' || isTopic(block))
-        return;
-      gesture([
-        newTopics.allowed && treeRef.current.parentOf(id) === PAGE_PARENT
-          ? { op: 'topic', id }
-          : { op: 'props', id, set: { topic: true }, unset: [] },
-      ]);
-      setSelection(selectBlock(id));
-    },
     questionEdit,
     typed,
     flush,

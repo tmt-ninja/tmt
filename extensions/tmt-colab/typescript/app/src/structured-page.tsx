@@ -32,13 +32,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import {
-  BrowserAction,
-  BrowserDialog,
-  BrowserIconAction,
-  BrowserNotice,
-} from '@tmt/browser-ui/react';
-import { createPortal, flushSync } from 'react-dom';
+import { BrowserAction, BrowserIconAction, BrowserNotice } from '@tmt/browser-ui/react';
+import { flushSync } from 'react-dom';
 import { isTopic, topicMembers } from './topics.js';
 import { Archive, Bot, Copy, Ellipsis, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
@@ -319,10 +314,6 @@ export interface StructuredPageProps {
   onQuestionEdit?(id: string, edit: QuestionEdit): Promise<boolean>;
   /** A question's editor opens, or closes (`undefined`). */
   onAuthor?(id: string | undefined): void;
-  /** The H2 whose topic mark waits on its confirm dialog (#7243). */
-  topicAsk?: string;
-  /** The topic dialog's answer: mark it, or leave it as it is. */
-  onAnswerTopic?(mark: boolean): void;
   /** A link in a block was activated (a click at rest, ⌘-click while typing): the page's trusted
    * open path decides, as for any page link. */
   onLink?(href: string, newTab: boolean): void;
@@ -1101,12 +1092,6 @@ export function StructuredPage(props: StructuredPageProps) {
         {drag && <DragGhost drag={drag} tree={props.tree} root={root.current} />}
       </BlockDocument>
       <CommentPlaces root={root} tree={props.tree} />
-      {props.topicAsk && (
-        <TopicConfirm
-          heading={props.tree.get(props.topicAsk)}
-          onAnswer={(mark) => props.onAnswerTopic?.(mark)}
-        />
-      )}
       {props.onAttach && (
         <input
           ref={picker}
@@ -1121,7 +1106,7 @@ export function StructuredPage(props: StructuredPageProps) {
         />
       )}
       {props.toast && (
-        <div className="tmt-block-toast-place" key={props.toast.id}>
+        <ToastPlace key={props.toast.id} about={props.toast.about}>
           {props.toast.notice ? (
             // A refused batch offers Retry in the toast's action place, without the Undo shortcut.
             <BlockToast onUndo={props.toast.retry} undoLabel={strings.blockEdit.retry} shortcut="">
@@ -1129,13 +1114,33 @@ export function StructuredPage(props: StructuredPageProps) {
             </BlockToast>
           ) : (
             <BlockToast onUndo={props.onUndo} undoLabel={strings.blockDelete.undo}>
-              {strings.blockDelete.deleted(props.toast.count)}
+              {props.toast.done ?? strings.blockDelete.deleted(props.toast.count)}
               {props.toast.kept && `. ${props.toast.kept}`}
             </BlockToast>
           )}
-        </div>
+        </ToastPlace>
       )}
     </CommentTooltips>
+  );
+}
+
+/** The place of a line at the bottom. It moves the page up by what it covers of the title it is
+ * `about`, which on a phone can stand there. */
+function ToastPlace({ about, children }: { about?: string; children: ReactNode }) {
+  const place = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const line = place.current?.firstElementChild;
+    const title =
+      about &&
+      document.querySelector(`[data-block-id="${CSS.escape(about)}"]`)?.querySelector('h1, h2, h3');
+    if (!line || !title) return;
+    const over = title.getBoundingClientRect().bottom - line.getBoundingClientRect().top;
+    if (over > 0) scrollBy({ top: over + 8 });
+  }, [about]);
+  return (
+    <div className="tmt-block-toast-place" ref={place}>
+      {children}
+    </div>
   );
 }
 
@@ -2244,54 +2249,6 @@ function TopicSurfaces({ topics }: { topics: readonly string[] }) {
 }
 /** How far a topic's surface reaches past its first and last block. */
 const TOPIC_INSET = 12;
-
-/** Marking an H2 as a topic asks first (#7243); unmarking does not. */
-function TopicConfirm({
-  heading,
-  onAnswer,
-}: {
-  heading: BlockRecord | undefined;
-  onAnswer(mark: boolean): void;
-}) {
-  const cancel = useRef<HTMLSpanElement>(null);
-  const title = (heading?.text ?? '').trim().slice(0, 80);
-  return createPortal(
-    <BrowserDialog
-      open
-      presentation="confirm"
-      title={strings.topic.confirmTitle(title)}
-      initialFocus={() => cancel.current?.querySelector('button') ?? null}
-      // Cancel and Escape go back to the heading the menu was on.
-      focusFallback={() =>
-        heading
-          ? document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(heading.id)}"]`)
-          : null
-      }
-      onDismiss={() => onAnswer(false)}
-      actions={
-        <>
-          <span ref={cancel}>
-            <BrowserAction
-              type="button"
-              variant="secondary"
-              label={strings.commentCancel}
-              onActivate={() => onAnswer(false)}
-            />
-          </span>
-          <BrowserAction
-            type="button"
-            variant="primary"
-            label={strings.topic.confirm}
-            onActivate={() => onAnswer(true)}
-          />
-        </>
-      }
-    >
-      <p>{strings.topic.confirmBody}</p>
-    </BrowserDialog>,
-    document.body,
-  );
-}
 
 /** The insert menu under the block the slash was typed in: focus stays in the editor, and the
  * active row follows the keys and the pointer. A phone gets the bottom sheet. */

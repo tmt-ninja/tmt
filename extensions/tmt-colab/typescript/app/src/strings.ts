@@ -1244,10 +1244,7 @@ export const text = {
     mark: 'Mark as topic',
     unmark: 'Remove topic',
     toHeading: 'Turn into a heading',
-    confirmTitle: (title: string) => (title ? `Mark “${title}” as a topic?` : 'Mark as a topic?'),
-    confirmBody:
-      'It holds the blocks below it, up to the next big heading, and gets a code to refer to. The to-dos in it count as before. You can turn it back into a heading at any time.',
-    confirm: 'Mark as topic',
+    marked: 'Marked as topic',
   },
   teamWorkPage: {
     item: 'Set as team Work page…',

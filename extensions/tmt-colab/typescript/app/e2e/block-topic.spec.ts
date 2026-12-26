@@ -397,3 +397,46 @@ test('the pointer that goes from a block in a topic up to its title gets the han
   await expect(handle('billing')).toBeVisible();
   await expect(handle('invoice')).toHaveCount(0);
 });
+
+for (const width of [1440, 390])
+  test(`marking a heading as a topic says so, and its Undo takes back only that, at ${width}`, async ({
+    page,
+  }) => {
+    await mount(page, width);
+    const handle = async (item: string) => {
+      await select(page, 'search');
+      await page.keyboard.press('Shift+F10');
+      await page.getByRole('menuitem', { name: item }).click();
+    };
+    const line = page.getByText('Marked as topic', { exact: true });
+    const marked = async () => {
+      await handle('Mark as topic');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(line).toBeVisible();
+      await expect.poll(() => drawn(page)).toContain('search/find');
+    };
+    // The title stands at the bottom, where the line comes.
+    await block(page, 'search').evaluate((node) => {
+      document.body.style.paddingBottom = '100vh';
+      node.scrollIntoView({ block: 'end' });
+    });
+    await marked();
+    const at = async (what: ReturnType<Page['locator']>) => (await what.boundingBox())!;
+    const title = await at(block(page, 'search').getByRole('heading', { level: 2 }).first());
+    expect(title.y + title.height).toBeLessThanOrEqual((await at(line)).y);
+    expect(title.y).toBeGreaterThan(0);
+    await page.getByRole('button', { name: /^Undo/ }).click();
+    await expect.poll(() => drawn(page)).toEqual(START);
+    await expect(line).toHaveCount(0);
+
+    // Typing after it is the latest step, so the line goes: its Undo would take back the letters.
+    await marked();
+    await caretIn(page, 'intro', textEnd);
+    await page.keyboard.type('x');
+    await expect(line).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press(undo);
+    await expect.poll(() => drawn(page)).toContain('search/find');
+    await page.keyboard.press(undo);
+    await expect.poll(() => drawn(page)).toEqual(START);
+  });
