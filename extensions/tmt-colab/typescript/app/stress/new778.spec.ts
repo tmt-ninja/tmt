@@ -53,7 +53,7 @@ for (const pace of [60, 25])
         const read = (page: Page) => page.locator('[data-block-id]').allInnerTexts();
         const stored = (colab(['block', 'ls', made.pageId]).blocks as { text?: { s: string } }[]).map((x) => x.text?.s ?? '');
         const all = { stored, first: await read(first), second: await read(second) };
-        const flat = (list: string[]) => list.map((x) => x.replace(/[\n\u200b\ufeff]/g, '')).join('¶');
+        const flat = (list: string[]) => list.map((x) => x.replace(/[\n\u200b\ufeff]/g, '').trimEnd()).join('¶');
         if (flat(all.first) !== flat(stored) || flat(all.second) !== flat(stored)) faults.push(`round ${round}: the three differ: ${JSON.stringify(all).slice(0, 900)}`);
         const text = stored.join(' ');
         for (const w of words) if (text.split(w).length !== 2) faults.push(`round ${round}: ${w} is there ${text.split(w).length - 1} times`);
@@ -68,6 +68,25 @@ for (const pace of [60, 25])
       console.log(`ok   QA-082, a key each ${pace} ms: 3 of 3`);
     });
   });
+
+test('caret: another person presses Enter before the place where I type', async () => {
+  test.setTimeout(100_000);
+  await withWorld(async (world) => {
+    const { door, colab, make } = await start(world);
+    const [a, b] = [await pairBrowser(world, 'enter-a'), await pairBrowser(world, 'enter-b')];
+    const made = make('Caret', ['one two three FOUR five']);
+    const pages = [await a.context.newPage(), await b.context.newPage()] as const;
+    for (const page of pages) { await page.goto(new URL(made.path, `${door.address}/`).href); await expectLive(page); }
+    const [first, second] = pages; const block = (p: Page) => p.locator(`[data-block-id="${made.ids[0]}"]`);
+    await block(second).click(); await second.keyboard.press(END); for (let n = 0; n < 5; n++) await second.keyboard.press('ArrowLeft');
+    await second.keyboard.type('X1'); await expect(block(first)).toContainText('X1'); await second.waitForTimeout(500);
+    await block(first).click(); await first.keyboard.press(END); await first.keyboard.press('Home'); for (let n = 0; n < 8; n++) await first.keyboard.press('ArrowRight');
+    await first.keyboard.press('Enter'); await expect(second.locator('[data-block-id]')).toHaveCount(2); await second.waitForTimeout(500);
+    await second.keyboard.type('X2'); await second.waitForTimeout(1000);
+    const stored = (colab(['block', 'ls', made.pageId]).blocks as { text?: { s: string } }[]).map((x) => x.text?.s ?? '');
+    console.log(`     caret: ${JSON.stringify(stored)}; the caret ${stored.join('').includes('X1X2') ? 'went with its text' : 'left its text'}`);
+  });
+});
 
 /** After each painted frame: which page is there, a ring, and the words of the head. */
 const film = (page: Page) => page.evaluate(() => {
@@ -115,7 +134,7 @@ for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light']] a
       await page.setViewportSize({ width, height: 900 });
       const press = async (to: typeof A) => {
         if (width === 390) { await page.getByRole('button', { name: '2 tabs', exact: true }).click(); await page.getByRole('button', { name: to.title, exact: true }).last().click(); }
-        else await page.locator(`[data-document-tab="${to.pageId}"]`).locator('button').first().click();
+        else await page.locator(`[data-document-tab="${to.pageId}"]`).click();
       };
       const shows = (to: typeof A) => expect(block(to.ids[0]!)).toBeVisible();
       for (const to of [B, A, B, A]) { await press(to); await shows(to); await expectLive(page); await page.waitForTimeout(1200); }

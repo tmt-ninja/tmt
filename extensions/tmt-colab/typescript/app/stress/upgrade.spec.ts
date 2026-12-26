@@ -92,7 +92,7 @@ for (const changes of [20, 55])
       const goes = async (when: string, to: number, reload = false) => {
         try {
           if (reload) await walker.reload();
-          await walker.locator(`[data-document-tab="${made[to].pageId}"]`).locator('button').first().click({ timeout: 10_000 });
+          await walker.locator(`[data-document-tab="${made[to].pageId}"]`).click({ timeout: 10_000 });
           await expect(walker.getByText(`Body ${to + 1}`, { exact: true })).toBeVisible({ timeout: 20_000 });
           console.log(`ok   the tab from before goes to another page: ${when}`);
         } catch {

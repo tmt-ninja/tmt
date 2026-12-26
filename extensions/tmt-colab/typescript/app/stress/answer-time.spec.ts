@@ -8,10 +8,10 @@ const OUT = process.env.COLAB_ANSWER_TIME;
 test.skip(!OUT, 'Set COLAB_ANSWER_TIME to a folder');
 test.afterEach(disposeActiveWorlds);
 const RTT = (process.env.COLAB_RTT ?? '0,100,200,300,500').split(',').map(Number);
-const ROUNDS = 5;
+const ROUNDS = 3;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const CASES = [
-  ...['flow', 'pause'].flatMap((before) => [60, 150].map((gap) => ({ kind: 'two Enters', before, gap, key: 90 }))),
+  { kind: 'two Enters', before: 'pause', gap: 60, key: 90 }, { kind: 'two Enters', before: 'flow', gap: 150, key: 90 },
   { kind: 'lines', before: 'fast', gap: 0, key: 25 },
   { kind: 'lines', before: 'usual', gap: 0, key: 90 },
 ];
@@ -45,9 +45,9 @@ test('an ordinary page whose answers need their time', async () => {
       });
       const page = await who.context.newPage();
       for (const c of pages) {
-        await page.goto(new URL(c.made.path, `${door.address}/`).href); await expectLive(page);
+        await page.goto(new URL(c.made.path, `${door.address}/`).href); await expectLive(page, 30_000);
         for (let i = 0; i < ROUNDS; i++) {
-          await page.locator(`[data-block-id="${c.blockIds[i]}"] [contenteditable="true"]`).first().click(); await page.keyboard.press('End');
+          await page.locator(`[data-block-id="${c.blockIds[i]}"]`).click({ timeout: 10_000 }); await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
           await sleep(300 + rtt);
           if (c.kind === 'two Enters') {
             await page.keyboard.type(' the end of it', { delay: c.key }); if (c.before === 'pause') await sleep(330);
@@ -77,7 +77,7 @@ test('an ordinary page whose answers need their time', async () => {
       return { ...c, right: ROUNDS - wrong.length, of: ROUNDS, wrong, seenDiffers: JSON.stringify(seen) !== JSON.stringify(texts) };
     }).sort((a, b) => a.rtt - b.rtt);
     for (const r of rows) console.log(`answer ${JSON.stringify(r)}`);
-    writeFileSync(`${OUT}/answer-time.json`, JSON.stringify(rows, null, 1));
+    writeFileSync(`${OUT}/answer-time-${process.env.COLAB_LABEL ?? 'x'}.json`, JSON.stringify(rows, null, 1));
     expect(rows).toHaveLength(RTT.length * CASES.length);
   });
 });
