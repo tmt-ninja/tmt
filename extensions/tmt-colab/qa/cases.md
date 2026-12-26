@@ -1686,6 +1686,24 @@ IDs are never reused. A removed case leaves a gap.
   `e2e/draft-retention.spec.ts`.
 - **Origin:** #9394
 
+### QA-411 Type in Chat right after the page is loaded again
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page and its Chat, and load the page again. As soon as the message box shows, type or paste a
+     sentence without a stop. Repeat 10 times, also with an input method that composes (Chinese).
+  2. Do the same with an older unsent draft in the box, and in a reply box under Comments.
+  3. Stop Colab while the words stand in the box, wait for "Reconnecting…", and start it again.
+- **Expected:** Each word that was typed stays, in order, and the cursor stays in the box. An older draft
+  comes back only into a box in which nothing was typed.
+- **Reproduce:** On a version without the fix, a script that types right after the load loses the words in
+  about 1 of 20 tries.
+- **Verify:** 10 tries out of 10.
+- **Automated by:** "words typed in Chat as the stored drafts arrive stay" in
+  `e2e/draft-retention.spec.ts`, and "Ask publishes owner own envelopes" in `e2e/live.spec.ts`.
+- **Origin:** #9459
+
 ### QA-403 Ask again when nobody knows whether the agent has it
 
 - **Kind:** functional

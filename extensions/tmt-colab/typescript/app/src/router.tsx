@@ -2408,7 +2408,7 @@ function OpenPage({
     popover,
     drafts,
     draftsReady,
-    adopted,
+    draftArrivals,
     draftsReturn,
     draftsUnsaved,
     keepDraft,
@@ -5429,7 +5429,7 @@ function OpenPage({
                               transport,
                               (onWorkChat && teamChat?.pageId) || snapshot.id,
                             )}
-                            composerKey={`${draftsReady ? 'ready' : 'loading'}:${adopted.chat}`}
+                            composerKey={String(draftArrivals(CHAT_DRAFT))}
                             initialEdit={drafts.current.get(CHAT_DRAFT)}
                             activation={
                               panel === 'chat' &&
@@ -5640,7 +5640,9 @@ function OpenPage({
                                   blockPage={blockPage}
                                   numbers={numbers}
                                   key={`discussion:${snapshot.id}`}
-                                  composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}:${adopted.comments}`}
+                                  composerKey={(ref) =>
+                                    `${commentRecoveryRevision}:${draftArrivals(`${ref.writer}:${ref.id}`)}`
+                                  }
                                   threads={(view.threads ?? []).filter(
                                     (thread) => !isChatThread(thread),
                                   )}
