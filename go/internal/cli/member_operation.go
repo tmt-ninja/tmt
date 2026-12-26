@@ -200,7 +200,7 @@ func settledOperation(ctx context.Context, store ports.Store, view restartView) 
 		if operation.State == core.OperationStarting && view.replaced() && view.ready() {
 			settle(core.OperationDone, leftBehind(operation, view.binding))
 			if operation.Back {
-				settle(core.OperationFailed, backMessage("The new place did not work.", string(operation.Driver), "The member", confirmedThere))
+				settle(core.OperationFailed, backMessage("The new place did not work.", string(operation.Driver), "The member", view.returnPlace(), confirmedThere))
 			}
 		} else if settle(core.OperationFailed, "The restart was interrupted."); operation.Moves() && operation.Stopped {
 			operation.Reason = "The restart was interrupted after the old agent had ended. TMT goes on with it when any member's turn ends."

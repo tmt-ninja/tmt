@@ -195,10 +195,10 @@ func TestAMoveGoesOnAfterItsWorkerEnded(t *testing.T) {
 }
 
 func TestAMoveSaysOnlyWhatIsConfirmed(t *testing.T) {
-	if said := backMessage("No.", "codex", "worker", startedThere); strings.Contains(said, "is back") {
+	if said := backMessage("No.", "codex", "worker", "without a terminal", startedThere); strings.Contains(said, "is back") {
 		t.Error(said)
 	}
-	if said := backMessage("No.", "codex", "worker", confirmedThere); !strings.Contains(said, "is back") {
+	if said := backMessage("No.", "codex", "worker", "without a terminal", confirmedThere); !strings.Contains(said, "is back") {
 		t.Error(said)
 	}
 }

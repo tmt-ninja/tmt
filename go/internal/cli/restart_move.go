@@ -163,16 +163,16 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 		return failure
 	}
 	failed := view.binding
-	arrived, again := notArrived, w.launch(ctx, *view, w.formerBinding(), false)
+	arrived, place, again := notArrived, "", w.launch(ctx, *view, w.formerBinding(), false)
 	if again == nil {
-		arrived, again = w.await(ctx)
+		arrived, place, again = w.await(ctx)
 	}
 	switch {
 	case again != nil:
 		failure.Message = reason + " " + name + " could not be brought back either: " + again.Message
 		return failure
 	case arrived == notArrived:
-		failure.Message = reason + " " + name + " was started again where it was, but has not answered yet. Look at it with: " +
+		failure.Message = reason + " " + name + " has not confirmed a return yet. Look at it with: " +
 			flavor.Binary + " ls -- " + core.CommandWord(name)
 		return failure
 	}
@@ -180,17 +180,28 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 		// Nobody can reach the terminal of the start that failed any more.
 		_ = pty.CloseLeftMember(ctx, w.root, view.identity, *failed)
 	}
-	failure.Message = backMessage(reason, string(view.operation.Driver), name, arrived)
+	failure.Message = backMessage(reason, string(view.operation.Driver), name, place, arrived)
 	return failure
+}
+
+// returnPlace uses the binding that answered, not the pane saved before the move.
+func (view restartView) returnPlace() string {
+	switch view.operation.Host {
+	case core.HeadlessHost:
+		return "without a terminal"
+	case core.BuiltinHost:
+		return "in the built-in terminal"
+	}
+	return fmt.Sprintf("in a new %s window (pane %s)", view.binding.Server.Host, view.binding.PaneID)
 }
 
 // backMessage is how a move ends whose member went back. It says no more than
 // the agent has confirmed.
-func backMessage(reason, driver, name string, arrived arrival) string {
+func backMessage(reason, driver, name, place string, arrived arrival) string {
 	if arrived == startedThere {
-		return reason + " " + name + " was started again where it was, in its conversation. " + driver + " confirms that with its next turn."
+		return reason + " " + name + " was started again " + place + ", in its conversation. " + driver + " confirms that with its next turn."
 	}
-	return reason + " " + name + " is back where it was, with its conversation."
+	return reason + " " + name + " is back " + place + ", with its conversation."
 }
 
 // keepPlace records where the member runs, before anything of it is stopped.

@@ -20,7 +20,7 @@ import (
 
 // A member goes headless and comes back, with one conversation all the way.
 // What a headless start would miss is said before its agent is stopped, and a
-// start that fails brings it back where it was.
+// start that fails returns it to its previous host.
 func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	// The built-in terminal's socket has to fit its short limit.
 	dir, err := os.MkdirTemp("", "tmt-hl-")
@@ -92,9 +92,10 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 			return !strings.Contains(w.system("/bin/ps", "-A", "-o", "args="), " __pty-serve "+filepath.Join(w.root.Dir, "pty"))
 		})
 	}
+	oldPane := w.member("worker").Pane
 	w.mode("codex-refuse", true)
 	if back := w.restart("worker", "--host", "headless"); back.Operation.State != "failed" ||
-		!strings.Contains(back.Operation.Reason, "started again where it was, in its conversation") || !strings.HasPrefix(back.Pane, "%") {
+		back.Pane == oldPane || !strings.Contains(back.Operation.Reason, "started again in a new tmux window (pane "+back.Pane+"), in its conversation") || !strings.HasPrefix(back.Pane, "%") {
 		t.Fatalf("%+v %+v", back, back.Operation)
 	}
 	noTerminal("a failed start")
@@ -219,7 +220,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	w.mode("codex-refuse", true)
 	member := w.restart("worker", "--host", "headless")
 	if member.Operation.State != "failed" || !strings.Contains(member.Operation.Reason, "the test refuses it") ||
-		!strings.Contains(member.Operation.Reason, "started again where it was, in its conversation") {
+		!strings.Contains(member.Operation.Reason, "started again in the built-in terminal, in its conversation") {
 		t.Fatalf("%+v\n%s", member.Operation, w.screens())
 	}
 	last := w.starts()[len(w.starts())-1]
