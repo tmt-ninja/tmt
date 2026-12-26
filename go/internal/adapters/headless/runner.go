@@ -120,6 +120,9 @@ type Member struct {
 	Screen       io.Writer
 	// BelowAgent says whether an agent is above a process that answers.
 	BelowAgent func(ctx context.Context, pid int) (bool, error)
+	// ObserveTurn reports the provider turn before publishing its state.
+	ObserveTurn func(Event) error
+	TurnEnded   func()
 	// Waiting records only the first open and last close, never form contents.
 	Waiting func(bool) error
 }
@@ -238,7 +241,15 @@ func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
 			if !open {
 				return
 			}
+			if r.ObserveTurn != nil && (event.Kind == EventTurnStarted || event.Kind == EventTurnEnded) {
+				if err := r.ObserveTurn(event); err != nil {
+					r.take(Event{Kind: EventNotice, AtMs: event.AtMs, Text: err.Error()})
+				}
+			}
 			r.take(event)
+			if event.Kind == EventTurnEnded && r.TurnEnded != nil {
+				r.TurnEnded()
+			}
 			if event.Kind == EventWork && event.Work != nil && event.Work.Kind == "command" {
 				r.noteCommands(ctx)
 			}

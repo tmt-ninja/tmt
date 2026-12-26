@@ -10,7 +10,11 @@ what it does, sends it messages and answers what it asks (#9458). It is an exper
 `tmt run`, `tmt resume` and `tmt restart`. Inside, it is the [built-in host](terminal-stream-v1.md)
 with the runner `tmt __headless` in place of the agent's screen: the binding's host is `pty`, and
 status, stop, removal and restart are those of a built-in member. The runner is the member's agent
-process; a hook of the provider below it proves the runner.
+process. Once Codex has saved the conversation, the runner reports its ID through the same
+admission path as a provider hook. The pane, live launch owner and admitted process must still
+match. A later hook may confirm that conversation but cannot replace it with a different ID.
+A live runner reports working, waiting for an answer or idle to the list and board. Its report
+wins over late hooks, including when an interrupted turn ends without a Stop hook.
 
 The identity metadata key `member.headless` says where the member lived last. Each start writes or
 clears it, so a plain `restart` or `resume` and a relaunch return the
