@@ -1647,3 +1647,21 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "a message that arrived is not unconfirmed too after a reload, and an equal one that did
   not is" in `acceptance/discussion.spec.ts`.
 - **Origin:** #9419
+
+### QA-406 A question on an HTML page stays when the page grows a few times in a row
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open an HTML page with a question and a button that adds 60 px of content above it. Press the button
+     eight times, once each 200 ms. Load the page again and repeat with 320, 400, 500 and 700 ms.
+  2. Go on pressing for 13 s without a pause.
+  3. Open an HTML page with a question and a part as tall as the window and 120 px more (`100vh`).
+- **Expected:** In steps 1 and 2 the question is still there, in the space that the page keeps for it, and can
+  be answered. In step 3 the page soon stops growing and scrolls in its own frame.
+- **Reproduce:** On a version without the fix the question is gone after eight presses 320 to 500 ms apart,
+  until the page is loaded again.
+- **Verify:** 10 rounds out of 10 at each pace.
+- **Automated by:** the tests of #9432 and "a page whose height follows the window" in
+  `e2e/card-in-its-space.spec.ts`.
+- **Origin:** #9432
