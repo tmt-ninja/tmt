@@ -43,7 +43,9 @@ export function NeedsYouMenu({
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
   const more = () =>
-    anchor.current?.closest('nav')?.querySelector<HTMLButtonElement>('button') ?? null;
+    anchor.current
+      ?.closest('.page-header-actions')
+      ?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') ?? null;
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
 
   const [clearItems, setClearItems] = useState<readonly NeedsYouCandidate[]>();

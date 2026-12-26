@@ -1,4 +1,9 @@
-import { pageAction, commentsAction, showResolvedOn } from '../test/page-actions.js';
+import {
+  pageAction,
+  commentsAction,
+  commentsStatus,
+  showResolvedOn,
+} from '../test/page-actions.js';
 import { commentsRegion, lastCards, openCard } from '../test/comments-region.js';
 import { capturePath } from './captures.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -23,7 +28,7 @@ async function open(page: Page) {
   // Comments opens to its cards (#7089); the thread's card opens its view.
   await openCard(page);
   return {
-    toggle: commentsAction(host),
+    toggle: commentsStatus(host),
     markers: sheetMarkers(page),
     // The Discussion view's status line, once a thread is open.
     state: page.getByTestId('discussion-state'),
@@ -74,7 +79,7 @@ test('an agent resolution stays unseen until the person reopens the selected dis
   await expect(toggle).toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(1);
   await page.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
-  await toggle.click();
+  await (await pageAction(page, 'Comments')).click();
   await openCard(page);
   await expect(state).toHaveText('Resolved by Atlas · just now');
   await expect(toggle).not.toHaveAccessibleName(/New/);
@@ -88,10 +93,12 @@ test('Chat and back to Comments acknowledges the thread its view shows again', a
   await run(page, 'agentResolves');
   await expect(toggle).toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(1);
-  // The panel's tabs: Chat, then Comments, which shows the same thread's view again (#7064).
+  // Switch to Chat and reopen Comments on the same thread (#7064).
   const tabs = page.locator('.tmt-side-panel:not([hidden])').getByRole('tablist');
   await tabs.getByRole('tab', { name: /^Chat/ }).click();
-  await tabs.getByRole('tab', { name: /^Comments/ }).click();
+  await expect(tabs).toBeHidden();
+  await expect(page.locator('.page-chat-heading:visible')).toHaveCount(1);
+  await (await commentsAction(page)).click();
   await expect(state).toHaveText('Resolved by Atlas · just now');
   await expect(toggle).not.toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(2);
@@ -108,7 +115,9 @@ test('a thread that left Open while Chat showed stays unseen, and Comments shows
   await expect(toggle).toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(1);
   // Comments returns to its cards rather than the thread's view, so nothing acknowledges it.
-  await tabs.getByRole('tab', { name: /^Comments/ }).click();
+  await expect(tabs).toBeHidden();
+  await expect(page.locator('.page-chat-heading:visible')).toHaveCount(1);
+  await (await commentsAction(page)).click();
   await expect(commentsRegion(page).getByTestId('comments-list')).toBeVisible();
   await expect(page.getByTestId('comment-thread')).toBeHidden();
   await expect(toggle).toHaveAccessibleName(/New/);

@@ -94,7 +94,11 @@ for (const pageStore of [false, true])
         await rows.nth(0).getByRole('button').click();
         await expect(block(billing)).toBeInViewport();
         await page.mouse.move(700, 700);
-        await expect(rows).toHaveCount(0);
+        await expect(outline.locator('.page-outline-float')).toBeHidden();
+        await expect(outline.locator('.page-outline-strip')).toHaveAttribute(
+          'aria-expanded',
+          'false',
+        );
         await select(gone, 'Gone');
         await page.keyboard.press('Delete');
         const without = [billing, ...inside(first, last), other];

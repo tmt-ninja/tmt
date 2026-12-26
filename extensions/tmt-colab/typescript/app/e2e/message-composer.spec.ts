@@ -214,7 +214,10 @@ for (const width of [1440, 390]) {
           if (width === 390 && panel === chat) {
             await expect
               .poll(async () => {
-                const bar = await page.locator('.tmt-ui-topbar:visible').boundingBox();
+                // Full-screen Chat covers the shell. Its own heading and editor stay in view.
+                const bar = await page
+                  .locator('.tmt-side-panel:not([hidden]) .page-chat-heading')
+                  .boundingBox();
                 const field = await input.boundingBox();
                 return (
                   !!bar &&
@@ -584,7 +587,7 @@ for (const width of [1440, 390]) {
             !button.marked &&
             ((!button.hovered && !button.focusVisible) || button.disabled)
           )
-            expect(button.background).toBe('rgba(0, 0, 0, 0)');
+            expect(button.background, button.label).toBe('rgba(0, 0, 0, 0)');
           if (button.disabled && button.variant === 'text')
             expect(button.color, `${button.label} reads as disabled`).toBe(button.disabledColor);
         }

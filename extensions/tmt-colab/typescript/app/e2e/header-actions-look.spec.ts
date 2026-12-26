@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { captureDirectory } from './captures.js';
-import { commentsAction } from '../test/page-actions.js';
+import { chatAction } from '../test/page-actions.js';
 const directory = `${captureDirectory()}/header-actions`;
 mkdirSync(directory, { recursive: true });
 for (const width of [1440, 1024, 390])
@@ -16,10 +16,11 @@ for (const width of [1440, 1024, 390])
         await (await import(path)).mount({ attachments: true });
       }, theme);
       const actions = page.getByRole('navigation', { name: 'Page actions' });
-      // The header holds More alone; Comments is on the side rail, after Chat.
-      const discussion = commentsAction(page);
+      // Chat stays on the rail. The page heading owns More.
+      const discussion = chatAction(page);
       const more = actions.getByRole('button', { name: 'More', exact: true });
-      await expect(actions.getByRole('button')).toHaveCount(1);
+      await expect(more).toBeVisible();
+      await expect(actions.getByRole('button', { name: 'Pin tab' })).toHaveCount(1);
       await expect(discussion).toBeVisible();
       await discussion.hover();
       expect(await discussion.evaluate((node) => node.matches(':focus-visible'))).toBe(false);

@@ -5,7 +5,7 @@ import { expect, test, type WebSocket } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { text } from '../src/strings.js';
 import { discussionThread } from '../test/comments-region.js';
-import { pageAction, selectDiscussion } from '../test/page-actions.js';
+import { selectDiscussion } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
   annotationInput,
@@ -246,7 +246,11 @@ test('an @agent comment on a design-system example becomes a live patch of that 
       reply(composed.delivered()),
     );
     await expect(warning).toHaveCount(0);
-    await (await pageAction(page, 'Comments')).click();
+    // Design owns a separate rail and has no page heading menu.
+    await page
+      .locator('.tmt-side-rail:visible')
+      .getByRole('button', { name: /^Comments\b/ })
+      .click();
     await selectDiscussion(page, 'Make this the outline variant.');
     await expect(discussionThread(page).getByTestId('ask-reply')).toHaveText(reply(asked));
     expect(agent.received()).toHaveLength(2);

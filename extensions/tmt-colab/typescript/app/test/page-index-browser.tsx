@@ -67,6 +67,8 @@ export async function mountPageIndex(
             page(5, { title: '', archived: true, lastUpdateAtMs: unknownUpdateAtMs }),
           ];
   const transport = localTransport('Studio pages', pages);
+  // Start on All before the router reads its initial location. These pages have no task summary.
+  location.hash = '/work/list?stage=all';
   const router = createAppRouter({
     ...transport,
     ...(size === 'missing'
@@ -112,8 +114,6 @@ export async function mountPageIndex(
     spaceHome: async () => ({ title: 'Studio pages', pages }),
   });
   reread = () => router.invalidate();
-  // The list opens on In progress; these pages have not reported tasks and the index is the subject.
-  location.hash = '/work/list?stage=all';
   const content = (
     <Profiler
       id="page-index"

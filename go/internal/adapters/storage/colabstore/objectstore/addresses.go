@@ -13,12 +13,12 @@ const AddressLimit = 64
 
 var _ sharepage.Store = (*Store)(nil)
 
-func (s *Store) Publish(ctx context.Context, p *colabpage.Page, at uint64, parts map[string][]byte, hashes [][32]byte, list []colabpage.Address) error {
+func (s *Store) Publish(ctx context.Context, p *colabpage.Page, at uint64, parts map[string][]byte, hashes [][32]byte, list []colabpage.Address, receipt string) error {
 	if len(list) == 0 {
 		return colabpage.ErrDenied
 	}
 	return s.owner(ctx, nil, func(t *tx) error {
-		if t.exists() && len(t.query("SELECT 1 FROM page UNION ALL SELECT 1 FROM retired")) != 0 {
+		if now := t.standing(); now.State != colabpage.Staged || now.Receipt != receipt {
 			return colabpage.ErrPageTaken
 		}
 		if err := s.create(t, p, at, parts, nil); err != nil {
@@ -32,6 +32,9 @@ func (s *Store) MakeAddresses(ctx context.Context, hashes [][32]byte, list []col
 	return s.owner(ctx, nil, func(t *tx) error {
 		if !t.exists() || len(t.query("SELECT 1 FROM page WHERE id=?", s.id)) != 1 {
 			return colabpage.ErrNoPage
+		}
+		if t.frozen() {
+			return colabpage.ErrFrozen
 		}
 		return s.add(t, hashes, list)
 	})

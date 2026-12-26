@@ -175,6 +175,27 @@ test('archived navigation retains the pending target without exposing a write ac
   expect(await run(page, 'proof')).toEqual(before);
 });
 
+test('sticky More regains focus after Needs you closes or empties', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 480 });
+  await page.goto('/');
+  await run(page, 'mount');
+  await run(page, 'chipPage', { count: 1 });
+  const trigger = pendingDot(page, 1);
+  await expect(trigger).toBeVisible();
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  const sticky = page
+    .locator('.page-more-sticky')
+    .getByRole('button', { name: 'More', exact: true });
+  await expect(sticky).toBeVisible();
+  await openNeedsYou(page, trigger, 'Enter');
+  await page.keyboard.press('Escape');
+  await expect(sticky).toBeFocused();
+  await openNeedsYou(page, trigger);
+  await run(page, 'handleQuestions');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(sticky).toBeFocused();
+});
+
 test('replacement markup withdraws vanished targets and Escape returns focus without publication', async ({
   page,
 }) => {
@@ -246,9 +267,8 @@ for (const width of [1440, 390])
       expect(rest.decoration).toBe('none');
 
       await more.hover();
-      const hovered = await look();
-      expect(hovered.decoration).toBe('none');
-      expect(hovered.background).not.toBe(rest.background);
+      await expect.poll(async () => (await look()).background).not.toBe(rest.background);
+      expect((await look()).decoration).toBe('none');
       await page.mouse.move(0, 0);
       await more.press('Shift+Tab');
       await page.keyboard.press('Tab');
