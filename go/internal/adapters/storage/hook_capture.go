@@ -499,6 +499,15 @@ func equalOptionalText(a, b *string) bool {
 }
 
 func sameHookFinal(r records, c *core.HookPendingCapture, now uint64) (bool, error) {
+	// Stop and the runner can both finish one Codex turn. The admitted
+	// batch and provider turn identify the answer even if either copy was
+	// truncated. A continuation can still carry a later answer.
+	if c.Provider == string(core.DriverCodex) && c.Batch != nil && c.Turn != nil && c.Response != nil && !c.Continuation {
+		var found bool
+		err := r.one(`SELECT EXISTS(SELECT 1 FROM capture_batches b JOIN capture_entries e ON e.batch_id=b.id
+ WHERE b.id=? AND b.provider_turn=? AND e.kind='final')`, c.Batch, c.Turn).Scan(&found)
+		return found, err
+	}
 	if c.Batch == nil || c.Response == nil || c.Response.OriginalBytes != uint64(len(c.Response.Text)) {
 		return false, nil
 	}
