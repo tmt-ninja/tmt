@@ -111,7 +111,7 @@ is required, 1–200 code points. Do not put control characters in those fields.
 50 anchors per page. Do not nest them with reading anchors, questions, question groups or review
 sections. Run `tmt colab page check page.html --json` before publishing.
 
-Colab draws the band and its trusted `Mark read` action. Page HTML, scroll position and your own
+The app draws the band and its trusted `Mark read` action. Page HTML, scroll position and your own
 thread resolution cannot mark a passage read. The person's action records an ordinary anchored
 thread comment and a person Resolve, then attempts to notify only the named agent once. A
 notification can be unavailable or uncertain; do not infer delivery from the read state, and do
@@ -139,7 +139,7 @@ Use a unique canonical UUID (one namespace with question and group IDs) and exac
 told; it must match one directory entry. At most 50 per page. Sections do not nest and do not
 sit inside a question or group. Run `tmt colab page check` before publishing.
 
-Colab draws the controls under the section; page HTML cannot confirm, close or count anything.
+The app draws the controls under the section; page HTML cannot confirm, close or count anything.
 `✓ Confirm and close` resolves the section's thread and tells you once. `✎ Needs change…` adds a
 comment, asks you, and leaves the thread open.
 Read results with `tmt colab threads PAGE --json`. Only a

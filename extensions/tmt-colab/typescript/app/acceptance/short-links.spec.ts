@@ -206,7 +206,7 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
     const workUnavailable = overview.getByRole('alert');
     const waitForOutage = async (tab: Page, route: 'page' | 'home') => {
       const unavailable = tab.getByRole(route === 'page' ? 'status' : 'alert').filter({
-        hasText: 'Colab registration unavailable (404)',
+        hasText: 'Pages registration unavailable (404)',
       });
       await expect(unavailable).toBeVisible();
       const retry = route === 'page' ? 'Retry' : 'Try again';

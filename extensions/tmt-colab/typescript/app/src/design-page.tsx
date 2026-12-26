@@ -119,7 +119,7 @@ export function DesignPage({
     [transport, pageId, title, source],
   );
   const EmbeddedPage = useContext(EmbeddedPageContext);
-  if (!EmbeddedPage) throw new Error('Design pages need the Colab page view.');
+  if (!EmbeddedPage) throw new Error('Design pages need the page view.');
   // The context carries one module-level component, so nothing is created during render.
   return (
     // eslint-disable-next-line react/static-components

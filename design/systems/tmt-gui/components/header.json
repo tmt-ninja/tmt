@@ -24,7 +24,7 @@
   "examples": [
     {
       "title": "Page header",
-      "markup": "<tmt-ui-header heading=\"Pages\" product=\"Colab\" caption=\"Find and organize your pages\"></tmt-ui-header>",
+      "markup": "<tmt-ui-header heading=\"All pages\" product=\"Pages\" caption=\"Find and organize your pages\"></tmt-ui-header>",
       "widths": [
         1440,
         390

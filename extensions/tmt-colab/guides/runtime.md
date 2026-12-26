@@ -1,6 +1,6 @@
 # Page runtime
 
-Use React for interactive HTML. Colab loads React 19, htm and curated Lucide icons with no network
+Use React for interactive HTML. The app loads React 19, htm and curated Lucide icons with no network
 or build step. For utilities, see [page style](page-style.md#tailwind-utilities).
 
 ## Ask for React
@@ -54,10 +54,10 @@ A page frame is as tall as the page, so `position: fixed` with `inset: 0` covers
 not the screen. Design-system dialogs and sheets already open where the reader is. For your own
 modal, place it in the part on screen with `top: var(--tmt-ui-viewport-top, 0)` and
 `height: var(--tmt-ui-viewport-height, 100vh)`. For the same reason, never size content in the
-page's flow with `vh` or `dvh`: it grows with the page, and Colab falls back to scrolling inside
+page's flow with `vh` or `dvh`: it grows with the page, and the app falls back to scrolling inside
 the frame.
 
-On a `column` or `full` page Colab sets the width and gaps ([layout](layout.md)); do not set your own
+On a `column` or `full` page, the app sets the width and gaps ([layout](layout.md)); do not set your own
 page width, margin or block gap. Do not add a header, product mark or sticky bar.
 
 ## Icons

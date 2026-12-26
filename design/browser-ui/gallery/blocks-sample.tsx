@@ -57,7 +57,7 @@ export const sampleBlocks: SampleBlock[] = [
     label: 'Heading: First block set',
     body: (
       <HeadingBlock level={2}>
-        First block set: Colab and the design system own the look, authors fill in content
+        First block set: Pages and the design system own the look, authors fill in content
       </HeadingBlock>
     ),
   },
@@ -145,7 +145,7 @@ export const partStates: Record<string, [string, ReactNode][]> = {
     [
       'Level 2 (##), long',
       <HeadingBlock key="k-long" level={2}>
-        First block set: Colab and the design system own the look, authors fill in content
+        First block set: Pages and the design system own the look, authors fill in content
       </HeadingBlock>,
     ],
     [

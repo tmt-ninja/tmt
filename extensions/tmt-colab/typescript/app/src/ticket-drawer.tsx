@@ -94,7 +94,7 @@ export function TicketDrawer({
   }, [page, prefix, currentId, transport]);
 
   const view = self ? current : loaded;
-  let title = 'Colab page';
+  let title = 'Page';
   if (target.kind === 'github') title = '#' + target.number;
   else if (view && view !== 'unavailable')
     title = target.workNumber ? target.workNumber + ' · ' + view.title : view.title;

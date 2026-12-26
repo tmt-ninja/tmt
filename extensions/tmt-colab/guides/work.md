@@ -15,7 +15,7 @@ for the source. A to-do returns `kind: "todo"`, `pageId`, `blockId`, `workNumber
 and the current `block`, even when the Work summary omits it. A reserved number whose page or
 to-do is unavailable yields an error.
 
-A request from a Colab comment on a block page can end with a to-do it became: `To-do: TEXT` and
+A request from a comment on a block page can end with a to-do it became: `To-do: TEXT` and
 `Check it when done:` with the `block lock` and `block props` commands. Run that line when the
 work is done; the to-do is added only once the request is sent, and a reply never checks it.
 
@@ -49,7 +49,7 @@ Under an HTML page's `h2` or `h3`, use native task checkboxes outside forms and 
 ```
 
 This section shows 1/2. An enclosing section also includes those two tasks. On an owner device,
-click the checkbox and confirm the saved change in Colab. Work and the outline update when the
+click the checkbox and confirm the saved change in Pages. Work and the outline update when the
 save lands, and the tick survives reload. If the page changed before the save, review the latest
 state and select the task again. A shared reader's toggle stays in its frame. Saving a source edit
 that adds or removes `checked` also records progress.
@@ -72,7 +72,7 @@ in that picker. Use **Clear team** to remove the assignment without moving the p
 
 ## Agent pages
 
-Each saved agent has a page of its own, titled with its name and owned by it. Colab's serve makes
+Each saved agent has a page of its own, titled with its name and owned by it. The Pages service makes
 the missing ones at start, every 10 minutes, and soon after an identity change when
 `tmt extension hooks enable colab` is on; `tmt colab agents sync --json` makes them now. A new
 agent page goes under its squad's Work page when exactly one squad room lists the agent;

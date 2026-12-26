@@ -24,7 +24,7 @@ Copy the question in the [board example](blocks.md#make-a-board-from-blocks).
 
 A block batch registers each question automatically. Answers follow the registry assignee or the page's Owner.
 Single- and multiple-choice questions provide **Other…** with a text field by default.
-List your authored choices in `props.choices` and leave the built-in choice to Colab.
+List your authored choices in `props.choices` and leave the built-in choice to Pages.
 After an answer, open the answered question to read its conversation. Use **Follow up** in that
 thread for clarification about the same decision. Use a new question block for a separate
 decision. Read the thread before acting on an earlier answer that has since changed.

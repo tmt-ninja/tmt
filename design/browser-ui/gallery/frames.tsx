@@ -84,7 +84,7 @@ const answer: ShellAnswer = {
   modules: [
     {
       extension: 'colab',
-      rail: { label: 'Colab', icon: 'file-text', path: `${origin}/colab/`, order: 100 },
+      rail: { label: 'Pages', icon: 'file-text', path: `${origin}/colab/`, order: 100 },
       menu: [
         {
           id: 'pages',
@@ -107,7 +107,7 @@ const answer: ShellAnswer = {
         { id: 'brand', label: 'Brand', path: `${origin}/colab/p/brand`, group: 'Projects' },
       ],
       settings: [
-        { id: 'colab-settings', label: 'Colab settings', path: `${origin}/colab/settings` },
+        { id: 'colab-settings', label: 'Pages settings', path: `${origin}/colab/settings` },
       ],
       needsYou: 3,
     },
@@ -796,8 +796,8 @@ export function ShellSection() {
         width={1080}
       />
       <FramePair
-        title="Rail counts · expanded (Colab 3, Remote 12, Ops 0 shows nothing)"
-        note="A needs-you count is a number pill right-aligned on its row; zero draws nothing. The item's name carries it: Colab, 3 need you."
+        title="Rail counts · expanded (Pages 3, Remote 12, Ops 0 shows nothing)"
+        note="A needs-you count is a number pill right-aligned on its row; zero draws nothing. The item's name carries it: Pages, 3 need you."
         frame="shell"
         height={400}
         width={920}

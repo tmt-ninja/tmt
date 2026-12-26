@@ -32,7 +32,7 @@ const rows: {
   {
     state: 'needs-you',
     number: 'COLAB-140',
-    title: 'A Colab page is the work',
+    title: 'A page is the work',
     next: 'Needs you: answer 4 questions',
     owner: 'tmt-gui-lead',
     time: '10 min',
@@ -220,7 +220,7 @@ export function WorkSection() {
             </span>
             <span className="tmt-ui-field-chip">
               <span className="tmt-ui-field-chip-key">Parent</span>
-              <span>Colab stability</span>
+              <span>Pages stability</span>
             </span>
             <span className="tmt-ui-field-chip">
               <span>3 sub-pages</span>

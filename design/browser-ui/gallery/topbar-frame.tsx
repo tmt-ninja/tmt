@@ -38,14 +38,14 @@ const identities: Record<
   { prefix?: string; current: string; chips?: boolean; author?: string; tabs?: boolean }
 > = {
   home: { current: 'Home' },
-  'colab-list': { prefix: 'Colab / ', current: 'pm' },
+  'colab-list': { prefix: 'Pages / ', current: 'pm' },
   'colab-page': {
     prefix: 'Spec / ',
     current: 'Night design: editor hints and history cleanup',
     chips: true,
     author: 'by Ben',
   },
-  'colab-settings': { prefix: 'Colab / ', current: 'Settings' },
+  'colab-settings': { prefix: 'Pages / ', current: 'Settings' },
   remote: { current: 'Remote' },
   'remote-members': { prefix: 'Remote / This machine / ', current: 'Members' },
   digest: { current: 'Digest' },
@@ -94,8 +94,8 @@ function TitleContent({ identity }: { identity: Identity }) {
 
 const destinations = [
   ['home', 'Home'],
-  ['colab', 'Colab pages'],
-  ['projects', 'Colab projects'],
+  ['colab', 'Pages'],
+  ['projects', 'Projects in Pages'],
   ['remote', 'Remote'],
   ['devices', 'Remote devices'],
   ['remote-settings', 'Remote settings'],
@@ -107,7 +107,7 @@ const view: ShellView = {
     paired: true,
     main: [
       { id: 'home', label: 'Home', icon: 'house', href: '/', current: true },
-      { id: 'colab', label: 'Colab', icon: 'file-text', href: '/colab/', current: false },
+      { id: 'colab', label: 'Pages', icon: 'file-text', href: '/colab/', current: false },
       {
         id: 'remote',
         label: 'Remote',

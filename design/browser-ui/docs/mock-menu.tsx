@@ -122,7 +122,7 @@ function SettingsBar() {
     <BrowserTopBar
       title={
         <h1>
-          <span className="tmt-ui-topbar-title-prefix">Colab / </span>
+          <span className="tmt-ui-topbar-title-prefix">Pages / </span>
           <span className="tmt-ui-topbar-title-current">Settings</span>
         </h1>
       }
@@ -144,7 +144,7 @@ export function SettingsScreen({ globals }: { globals: ReactNode }) {
       <SettingsBar />
       <div className="menu-settings">
         <header>
-          <h2 className="menu-h2">Colab settings</h2>
+          <h2 className="menu-h2">Pages settings</h2>
           <p className="menu-quiet">Reference defaults and a clear path to your terminal.</p>
         </header>
         <Card>
