@@ -175,7 +175,7 @@ it('admits only routes of this origin and well-formed items', () => {
     searchSnapshotProblem({ state: 'ready', items: [item('a', { href })] });
   for (const href of [
     '/',
-    '/colab/p/abc',
+    '/page/abc',
     '/digest/#summary',
     '/settings/?section=modules#modules',
   ])

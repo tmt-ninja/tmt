@@ -311,6 +311,11 @@ export async function loadShellAnswer(address: string): Promise<ShellAnswer | un
   }
 }
 
+/** Public page addresses are independent of the paired extension mount. */
+export const pageBase = '/page';
+export const pageHome = pageBase + '/';
+export const pagePath = (selector: string) => pageHome + encodeURIComponent(selector);
+
 /**
  * The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module
  * hosts it. A module the composed answer does not describe stays, dimmed, with the reason. Each
@@ -318,9 +323,9 @@ export async function loadShellAnswer(address: string): Promise<ShellAnswer | un
  * the answer comes.
  */
 const RAIL: readonly { id: string; label: string; icon: ShellIcon; path: string }[] = [
-  { id: 'colab', label: 'Work', icon: 'file-text', path: '/colab/' },
+  { id: 'colab', label: 'Work', icon: 'file-text', path: pageHome },
   // Design is Colab's extra module, a peer beside it (#5873).
-  { id: 'design', label: 'Design', icon: 'palette', path: '/colab/design/' },
+  { id: 'design', label: 'Design', icon: 'palette', path: pageHome + 'design/' },
   { id: 'remote', label: 'Remote', icon: 'monitor-smartphone', path: '/remote/' },
   { id: 'digest', label: 'Digest', icon: 'chart-column', path: '/digest/' },
 ];
