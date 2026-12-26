@@ -167,7 +167,8 @@ func identifyCodexCaller(s callerSnapshot, markers CallerMarkers) (core.HostAttr
 
 func observeCodex(s callerSnapshot) (core.HostAttribution, error) {
 	var observed core.HostAttribution
-	for _, entry := range s.entries() {
+	entries := s.entries()
+	for i, entry := range entries {
 		if filepath.Base(entry.name) != "codex" {
 			continue
 		}
@@ -179,7 +180,8 @@ func observeCodex(s callerSnapshot) (core.HostAttribution, error) {
 		if !ok {
 			return 0, ErrCallerAncestryUnavailable
 		}
-		if containsWord(tail, "app-server") {
+		if containsWord(tail, "app-server") &&
+			(i+1 == len(entries) || !s.observer.isRunner(s.ctx, entries[i+1].pid, entries[i+1].executable)) {
 			return core.HostAmbiguous, nil
 		}
 		if observed == 0 {

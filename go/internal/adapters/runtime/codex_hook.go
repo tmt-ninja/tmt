@@ -77,6 +77,7 @@ func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	default:
 		return Incarnation{}, nil
 	}
+	headless := false
 	readMain := func(reportProbeFailure bool) (int, bool, error) {
 		got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm=")
 		if reportProbeFailure {
@@ -92,6 +93,9 @@ func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		}
 		rows := parseProcessRows(got.Stdout, true)
 		main, placed := embeddedCodexHookPlacement(rows, caller, int(binding.PanePID), owner.PID)
+		if runner := rows[main].parent; placed && runner != owner.PID && o.isRunner(ctx, runner, rows[runner].rawCommand) {
+			main, headless = runner, true
+		}
 		return main, placed, nil
 	}
 	reportSessionMismatch := running && o.ReportCallerProbeFailure && session.Runtime.PID <= math.MaxInt32 &&
@@ -129,6 +133,10 @@ func (o Observer) proveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 	var parsed bool
 	independent, err := o.ProbeLaunchCommand(ctx, live.Incarnation, func(command, args string) bool {
 		var embedded bool
+		if headless {
+			parsed = true
+			return runnerCommand(command, args)
+		}
 		embedded, parsed = embeddedCodexHookCommand(command, args)
 		return embedded
 	})
@@ -286,7 +294,7 @@ func (o Observer) ObserveCodexDigestHost(ctx context.Context, caller int) (Codex
 		return CodexDigestHostEvidence{}, err
 	}
 	var nearest CodexDigestHostEvidence
-	for _, pid := range chain {
+	for i, pid := range chain {
 		row := table.rows[pid]
 		if row.command != "codex" {
 			continue
@@ -302,6 +310,9 @@ func (o Observer) ObserveCodexDigestHost(ctx context.Context, caller int) (Codex
 			return CodexDigestHostEvidence{}, errCallerAncestry
 		}
 		if !embedded {
+			if i+1 < len(chain) && o.isRunner(ctx, chain[i+1], table.rows[chain[i+1]].rawCommand) {
+				return CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: chain[i+1]}, nil
+			}
 			return CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: pid}, nil
 		}
 		if nearest.PID == 0 {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -46,6 +47,19 @@ func TestObserveCodexDigestHostUsesBoundedCallerChain(t *testing.T) {
 			want: CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: 30}},
 		{name: "first app-server stops the walk",
 			rows: chain, argv: []argvStep{{pid: 30, stdout: "/private/bin/codex exec app-server"}},
+			want: CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: 30}},
+		{name: "the app-server of a headless runner belongs to its member",
+			rows: "40 30 tmt\n30 20 codex\n20 10 /private/tool dir/" + flavor.Binary + "\n10 1 sh",
+			argv: []argvStep{{pid: 30, stdout: "codex app-server --listen stdio://"},
+				{pid: 20, stdout: "/private/tool dir/" + flavor.Binary + " __headless codex"}},
+			want: CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: 20}},
+		{name: "a runner's word behind another command is no runner",
+			rows: "40 30 tmt\n30 20 codex\n20 10 " + flavor.Binary + "\n10 1 sh",
+			argv: []argvStep{{pid: 30, stdout: "codex app-server"}, {pid: 20, stdout: flavor.Binary + " talk __headless"}},
+			want: CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: 30}},
+		{name: "an unreadable parent is no runner",
+			rows: "40 30 tmt\n30 20 codex\n20 10 " + flavor.Binary + "\n10 1 sh",
+			argv: []argvStep{{pid: 30, stdout: "codex app-server"}, {pid: 20, err: failure}},
 			want: CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: 30}},
 		{name: "no Codex in the caller chain", rows: "40 35 tmt\n35 1 sh\n30 35 codex\n1 0 codex"},
 		{name: "missing ancestor", rows: "40 30 tmt", wantErr: true},

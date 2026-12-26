@@ -86,6 +86,9 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 		if s.state.ended != nil {
 			return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "the program has ended"}
 		}
+		if s.member.child.headless {
+			return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: headlessInputRefused}
+		}
 		if request.Tag == ptyprotocol.ControlEnter {
 			*pending = append(*pending, '\r')
 		} else if s.screen.Screen().Modes().BracketedPaste {
@@ -140,6 +143,9 @@ func (s *memberService) snapshot(client *memberClient) {
 // own quit, typed only while the exact process leads the terminal's
 // foreground group. Anything uncertain refuses with nothing typed.
 func (s *memberService) stopKey(request ptyprotocol.Control, pending *[]byte) ptyprotocol.StopKeyResult {
+	if s.member.child.headless {
+		return ptyprotocol.StopKeyNotForeground
+	}
 	if s.state.ended != nil || s.closing || s.paused() || len(*pending) > 0 || s.inputInFlight {
 		return ptyprotocol.StopKeyBusy
 	}
