@@ -1530,6 +1530,7 @@ const PageBlock = memo(function PageBlock({
           block={block}
           active={rest.blockMenu.active}
           list={rest.blockMenu.list}
+          topicCode={block.type === 'topic' ? rest.topicCodes?.get(block.id) : undefined}
           canCopy={!!rest.canCopyBlockLink?.(block.id)}
           hasEarlier={rest.hasEarlier}
           guest={rest.guest ? guestMay(tree, block.id) : undefined}
@@ -1969,6 +1970,7 @@ function ActionsPopover({
   block,
   active,
   list,
+  topicCode,
   canCopy,
   hasEarlier,
   guest,
@@ -1980,6 +1982,9 @@ function ActionsPopover({
   active?: string;
   /** Turn into's own list is open (#6742). */
   list?: 'turn-into';
+  /** A topic's code, which the menu's head shows with its agent: a touch screen and a long title
+   * have no other place for them (#9479). */
+  topicCode?: string;
   canCopy: boolean;
   hasEarlier?: boolean;
   guest?: GuestMay;
@@ -2037,6 +2042,30 @@ function ActionsPopover({
         placement={sheet ? 'sheet' : 'below'}
         activeId={active && `block-action-${active}`}
       >
+        {topicCode && (
+          <BlockMenuGroup>
+            <span className="structured-topic-menu-head">
+              {canCopy ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="structured-topic-code"
+                  aria-label={strings.topic.copyLink(topicCode)}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    onAction?.('copy-link', block.id);
+                  }}
+                >
+                  {topicCode}
+                </button>
+              ) : (
+                <span className="structured-topic-code">{topicCode}</span>
+              )}
+              <TopicOwner block={block} />
+            </span>
+          </BlockMenuGroup>
+        )}
         {list === 'turn-into' &&
           blockMenuActions(block, list, false, false, false, guest).map((id) => {
             const turn = id.slice('turn-'.length) as keyof typeof strings.blockActions.turnTypes;
@@ -3015,17 +3044,29 @@ function SectionHeading({
 const onTitle = (target: Element, block: Element) =>
   target.closest('.structured-section-heading')?.closest('[data-block-id]') === block;
 
+function TopicOwner({ block }: { block: BlockRecord }) {
+  const owner = block.props.owner as { name: string } | undefined;
+  return (
+    owner && (
+      <span className="structured-topic-owner">
+        <Bot aria-hidden />
+        {owner.name}
+      </span>
+    )
+  );
+}
+
 /** What a topic says besides its title, while the pointer or the caret is there: its code, its
  * agent and its menu (#9479). The place is always kept, so nothing moves. */
 function TopicDetails({
+  block,
   code,
-  owner,
   menuOpen,
   onCopy,
   onMenu,
 }: {
+  block: BlockRecord;
   code?: string;
-  owner?: string;
   menuOpen: boolean;
   onCopy?(): void;
   onMenu?(): void;
@@ -3050,12 +3091,7 @@ function TopicDetails({
           ) : (
             <span className="structured-topic-code">{code}</span>
           ))}
-        {owner && (
-          <span className="structured-topic-owner">
-            <Bot aria-hidden />
-            {owner}
-          </span>
-        )}
+        <TopicOwner block={block} />
       </span>
       {onMenu && (
         <BrowserIconAction
@@ -3260,8 +3296,8 @@ function Content({
               block={block.id}
               after={
                 <TopicDetails
+                  block={block}
                   code={code}
-                  owner={(block.props.owner as { name: string } | undefined)?.name}
                   menuOpen={rest.blockMenu?.id === block.id}
                   onCopy={
                     rest.onCopyTopicReference && (() => rest.onCopyTopicReference?.(block.id))
