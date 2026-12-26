@@ -209,7 +209,7 @@ func planned(board colabschema.Board, ops []DrawOp, agent string) (out []colabsc
 func sound(where string, i, old item, op DrawOp) error {
 	for _, key := range []string{"by", "guest", "around", "over", "near", "on", "part"} {
 		if op.Put[key] != nil || op.Set[key] != nil {
-			return wrong("%s: %q is worked out by Colab; leave it out", where, key)
+			return wrong("%s: %q is worked out from the drawing; leave it out", where, key)
 		}
 	}
 	if kind := text(i, "kind"); !slices.Contains(drawKinds, kind) && (old == nil || kind != old["kind"]) {
