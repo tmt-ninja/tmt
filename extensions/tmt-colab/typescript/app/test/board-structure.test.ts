@@ -1,0 +1,114 @@
+import { expect, it } from 'vite-plus/test';
+import {
+  applyEdit,
+  arrowBetween,
+  parseBoard,
+  placeItems,
+  readBoard,
+  readMark,
+  type Drawn,
+  type Place,
+} from '../src/board/structure.js';
+
+const box = (id: string, at: Place, more: Partial<Drawn> = {}): Drawn => ({
+  id,
+  type: 'rectangle',
+  x: at[0],
+  y: at[1],
+  width: at[2],
+  height: at[3],
+  ...more,
+});
+const ring = (x: number, y: number, rx: number, ry: number) =>
+  Array.from({ length: 33 }, (_, at): readonly [number, number] => {
+    const turn = (at / 32) * Math.PI * 1.95;
+    return [x + rx * Math.cos(turn), y + ry * Math.sin(turn)];
+  });
+
+it('reads things, their words, and what an arrow joins', () => {
+  const board = readBoard(
+    [
+      box('a', [0, 0, 100, 60]),
+      box('a:t', [10, 10, 50, 20], { type: 'text', text: 'Page', containerId: 'a' }),
+      box('b', [300, 0, 100, 60], { type: 'ellipse', strokeColor: '#b4442f' }),
+      box('c', [100, 30, 200, 0], {
+        type: 'arrow',
+        startBinding: { elementId: 'a' },
+        endBinding: { elementId: 'b' },
+      }),
+      box('c:t', [180, 20, 50, 20], { type: 'text', text: 'put in?', containerId: 'c' }),
+      box('d', [100, 200, 80, 0], { type: 'arrow', startBinding: { elementId: 'gone' } }),
+      box('p', [0, 300, 200, 100], { type: 'image', fileId: 'f1' }),
+      box('x', [0, 0, 9, 9], { isDeleted: true }),
+    ],
+    () => 'shot.png',
+  );
+  expect(board.items).toEqual([
+    { id: 'a', kind: 'box', text: 'Page', at: [0, 0, 100, 60] },
+    { id: 'b', kind: 'box', shape: 'ellipse', color: 'red', at: [300, 0, 100, 60] },
+    { id: 'c', kind: 'arrow', from: 'a', to: 'b', text: 'put in?', at: [100, 30, 200, 0] },
+    { id: 'd', kind: 'arrow', at: [100, 200, 80, 0] },
+    { id: 'p', kind: 'picture', file: 'f1', name: 'shot.png', at: [0, 300, 200, 100] },
+  ]);
+});
+
+it('says what a pen mark means only where the drawing is clear', () => {
+  const items = [
+    { id: 'a', at: [100, 100, 100, 60] as Place },
+    { id: 'b', at: [400, 100, 100, 60] as Place },
+  ];
+  expect(readMark(ring(150, 130, 90, 60), items)).toEqual({ around: ['a'] });
+  // It cuts the item in half.
+  expect(readMark(ring(210, 130, 60, 60), items)).toEqual({});
+  const line = (from: readonly [number, number], to: readonly [number, number]) =>
+    Array.from({ length: 21 }, (_, at): readonly [number, number] => [
+      from[0] + ((to[0] - from[0]) * at) / 20,
+      from[1] + ((to[1] - from[1]) * at) / 20,
+    ]);
+  expect(readMark(line([90, 95], [210, 165]), items)).toEqual({ over: ['a'] });
+  expect(readMark(line([250, 300], [180, 180]), items)).toEqual({ near: 'a' });
+  // Between the two: it names neither.
+  expect(readMark(line([210, 130], [390, 130]), items)).toEqual({});
+});
+
+it('places what has no place in the direction of the arrows, below the rest', () => {
+  const at = Object.fromEntries(
+    placeItems([
+      { id: 'old', kind: 'box', at: [40, 40, 200, 100] },
+      { id: 'a', kind: 'box', text: '一般頁面' },
+      { id: 'b', kind: 'box' },
+      { id: 'c', kind: 'box' },
+      { id: 'ab', kind: 'arrow', from: 'a', to: 'b' },
+      { id: 'bc', kind: 'arrow', from: 'b', to: 'c' },
+      { id: 'ca', kind: 'arrow', from: 'c', to: 'a' },
+    ]).map((item) => [item.id, item.at]),
+  );
+  expect(at.old).toEqual([40, 40, 200, 100]);
+  for (const id of ['a', 'b', 'c']) expect(at[id]![1]).toBeGreaterThan(140);
+  expect(new Set(['a', 'b', 'c'].map((id) => at[id]![0])).size).toBe(3);
+  expect(arrowBetween([0, 0, 100, 60], [300, 0, 100, 60])).toEqual([
+    [106, 30],
+    [294, 30],
+  ]);
+});
+
+it('changes items by their id, keeps an unknown kind, and refuses what it cannot read', () => {
+  const board = parseBoard({
+    board: 1,
+    items: [
+      { id: 'a', kind: 'box', text: 'A', at: [1, 2, 3, 4] },
+      { id: 'b', kind: 'page', work: 'W-9' },
+      { id: 'c', kind: 'arrow', from: 'a', to: 'b' },
+    ],
+  });
+  const next = applyEdit(board, { change: [{ id: 'a', text: 'New' }], remove: ['b'] });
+  expect(next.items).toEqual([
+    { id: 'a', kind: 'box', text: 'New', at: [1, 2, 3, 4] },
+    { id: 'c', kind: 'arrow', from: 'a' },
+  ]);
+  expect(board.items[1]).toEqual({ id: 'b', kind: 'page', work: 'W-9' });
+  expect(() => applyEdit(board, { remove: ['z'] })).toThrow('"z" is not on the board.');
+  expect(() => parseBoard({ board: 1, items: [{ id: 'x', kind: 'arrow', to: 'y' }] })).toThrow(
+    'goes to "y"',
+  );
+});

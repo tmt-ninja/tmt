@@ -1,0 +1,26 @@
+/* A plain working look; the look itself follows the drafts. */
+.colab-board {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--tmt-ui-surface-sheet);
+}
+.colab-board-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+}
+.colab-board-surface {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+/* The component's own bars and menus. */
+.colab-board .excalidraw .layer-ui__wrapper,
+.colab-board .excalidraw .App-bottom-bar,
+.colab-board .excalidraw .context-menu {
+  display: none;
+}
