@@ -53,7 +53,7 @@ func TestOnlyAFailedStartThatIsOverIsStartedAgain(t *testing.T) {
 			world := newPlaceWorld(t)
 			world.exec("UPDATE identity_session_preferences SET " + test.preferences + " WHERE identity_id='" + placeAnn + "'")
 			world.exec("UPDATE bindings SET " + test.binding + " WHERE identity_id='" + placeAnn + "'")
-			rows, _, err := world.source.plan(t.Context(), world.root, "/opt/tmt", nil)
+			rows, _, err := world.source.plan(t.Context(), world.root, "/opt/tmt", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

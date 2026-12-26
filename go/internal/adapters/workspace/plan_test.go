@@ -169,7 +169,7 @@ func TestWorkspaceRevivalStartsOnlyTheCommandsThatAreNotRefused(t *testing.T) {
 		}
 		return ""
 	}
-	rows := prepareRevival(Snapshot{Panes: panes}, nil, "/fixture/tmt")
+	rows := prepareRevival(Snapshot{Panes: panes}, nil, "/fixture/tmt", "tmux")
 	holdCommands(rows, refuse)
 	if row := rows[0]; row.Status != "relaunched" || !slices.Equal(row.argv, []string{"/fixture/tmt", "board", "x"}) {
 		t.Fatalf("allowed = %+v", row)
