@@ -88,8 +88,16 @@ another start clears that warning. The mark contains no question or answer and c
 
 ## What a start says
 
-A start names the folder, the sandbox, the approval policy and that a person reviews approvals. It
-never relies on a provider's default, and it changes no file of the provider. A folder without trust
+Both `thread/start` and `thread/resume` name the folder, sandbox, approval policy and reviewer.
+A member's own `approvals_reviewer` wins. Otherwise use the highest enabled user, system, MDM
+or enterprise-managed layer of `config/read` that names one, then `user`. Ignore project files
+and session flags. Pass through `user`, `auto_review` or `guardian_subagent` as reported.
+A successful `member.headlessCheck` and `member.stream` expose `approvalsReviewer`.
+TMT checks that Codex took the reviewer it was given. The two automatic names are equivalent.
+On return to a terminal, the launcher passes the reviewer as a Codex option for that process.
+An inherited value stays out of the member's saved options.
+Codex decides automatic reviews. Requests referred to a person follow the usual form path.
+TMT changes no provider file. A folder without trust
 is a question for the person: TMT asks the provider with a read, records nothing and refuses. Only
 trust in the provider's own user or administrator settings counts. An option of the start or a file of
 the project proves none, and one contrary record, in whatever place Codex reads, is enough to refuse.
@@ -117,6 +125,9 @@ It has `kind`, `line` (one plain line), `sinceMs` (Unix milliseconds)
 and `actions` (strings). Omission means no current reason is known. A form takes precedence.
 A completed reply or a plan remains visible above an earlier MCP startup failure or sign-in notice.
 The server notice remains available on the next turn until that server recovers.
+Automatic review appears as `review`. A refusal, timeout or cancellation produces a stream notice
+and `reviewStopped` until work continues. The notice has an ID beginning with `review/`,
+a plain `text` line and a `state` of `denied`, `timedOut` or `aborted`. A warning is a notice.
 Kinds include `input` (waiting without an open form), `question`, `approval`,
 `message` (read the final reply, including ordinary questions),
 `plan`, `command`, `network`, `retrying`, `mcpSignIn`, `mcpFailed`, `signedOut`, `usageLimit`,

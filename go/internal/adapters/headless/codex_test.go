@@ -69,7 +69,7 @@ func TestOnlyATriedVersionRunsHeadless(t *testing.T) {
 	}
 	f := newFixture(t, "trusted")
 	f.write("version", "0.170.0")
-	err := CheckCodex(f.ctx, runtime.Observer{Process: process.Runner{}}, ports.ProcessSpec{Path: os.Args[0], Dir: f.folder, Env: append(os.Environ(), fakeCodexEnv+"="+f.dir)})
+	_, err := CheckCodex(f.ctx, runtime.Observer{Process: process.Runner{}}, ports.ProcessSpec{Path: os.Args[0], Dir: f.folder, Env: append(os.Environ(), fakeCodexEnv+"="+f.dir)}, "")
 	if err == nil || !strings.Contains(err.Error(), "too old") {
 		t.Fatal(err)
 	}

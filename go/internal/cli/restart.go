@@ -280,7 +280,7 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 		}
 		return report
 	}
-	operation, failure := app.planRestart(ctx, root, *view, inv, os.Stderr)
+	operation, _, failure := app.planRestart(ctx, root, *view, inv, os.Stderr)
 	if failure != nil {
 		return failure
 	}
@@ -542,22 +542,23 @@ func restartInShell(ctx context.Context, view restartView, lookup func(string) (
 }
 
 // planRestart makes every check of a restart that changes nothing.
-func (app application) planRestart(ctx context.Context, root home.Root, view restartView, inv invocation, stderr io.Writer) (*core.MemberOperation, *output.Failure) {
+func (app application) planRestart(ctx context.Context, root home.Root, view restartView, inv invocation, stderr io.Writer) (*core.MemberOperation, string, *output.Failure) {
 	operation, failure := app.prepareRestart(ctx, root, view, inv)
 	if failure != nil {
-		return nil, failure
+		return nil, "", failure
 	}
 	plan, failure := app.checkRestartOptions(ctx, root, view, operation, inv, stderr)
 	if failure != nil {
-		return nil, failure
+		return nil, "", failure
 	}
+	var reviewer string
 	if operation.Host == core.HeadlessHost {
-		if failure := app.checkHeadless(ctx, root, view, plan); failure != nil {
-			return nil, failure
+		if reviewer, failure = app.checkHeadless(ctx, root, view, plan); failure != nil {
+			return nil, "", failure
 		}
 	}
 	operation.Accepted = plan.missing
-	return operation, nil
+	return operation, reviewer, nil
 }
 
 func (app application) prepareRestart(ctx context.Context, root home.Root, view restartView, inv invocation) (*core.MemberOperation, *output.Failure) {
@@ -935,7 +936,7 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 	plan, failure := w.app.checkRestartOptions(ctx, w.root, *view, &operation, invocation{}, io.Discard)
 	if failure == nil && operation.Host == core.HeadlessHost {
 		// Much can change while a restart waits.
-		failure = w.app.checkHeadless(ctx, w.root, *view, plan)
+		_, failure = w.app.checkHeadless(ctx, w.root, *view, plan)
 	}
 	if failure != nil {
 		return false, failure

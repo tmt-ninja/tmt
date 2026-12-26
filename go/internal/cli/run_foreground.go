@@ -122,6 +122,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		// For a built-in terminal the command that opens it says so.
 		_, _ = fmt.Fprintln(stderr, startsInText(entry.identity.Name, folder))
 	}
+	if plan.resume != nil && plan.resume.Driver == core.DriverCodex && !app.headless() && plan.codexChannel == nil {
+		if failure := returnCodexReviewer(ctx, store, plan.resume, &plan.command); failure != nil {
+			return refuse(failure)
+		}
+	}
 	app.refreshForegroundPane(ctx, root, entry, stderr)
 	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume, plan.binding.resume)
 	command, intent, hooksInstalled := prepared.Spec, prepared.Intent, prepared.HooksInstalled

@@ -45,6 +45,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	if err := os.WriteFile(settings, []byte("# mine\nmodel = \"x\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	w.mode("codex-automatic", true)
 	w.start("worker", "codex")
 	session := w.member("worker").Resume.Session
 	refused := func(code string, words ...string) {
@@ -82,6 +83,15 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 			t.Fatalf("to %s: %+v\n%+v\n%s", place, member.Operation, w.records(), w.screens())
 		}
 		last := w.starts()[len(w.starts())-1]
+		if place == "pty" && last.Reviewer != "guardian_subagent" {
+			t.Fatalf("return reviewer: %+v", last)
+		}
+		if place == "headless" {
+			snapshot, err := headless.ReadStream(w.ctx, w.root, member.Pane, 0, 0)
+			if err != nil || snapshot.Reviewer != "guardian_subagent" {
+				t.Fatalf("reviewer in chat: %+v %v", snapshot, err)
+			}
+		}
 		if len(w.starts()) != starts+1 || last.Session != session || !last.Resumed || (last.Prompt == "headless") != (place == "headless") {
 			t.Fatalf("to %s: %+v", place, w.starts())
 		}
@@ -107,7 +117,7 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	if listed := w.run(0, "ls"); !strings.Contains(listed, "headless") {
 		t.Fatalf("ls does not say it:\n%s", listed)
 	}
-	if check := w.api("member.headlessCheck", map[string]any{"identityId": w.member("worker").ID}); check.Error.Code != "" {
+	if check := w.api("member.headlessCheck", map[string]any{"identityId": w.member("worker").ID}); check.Error.Code != "" || check.ApprovalsReviewer != "guardian_subagent" {
 		t.Fatalf("%+v", check)
 	}
 
@@ -366,7 +376,10 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &start); err != nil {
 			t.Fatal(err)
 		}
-		for _, field := range []string{"cwd", "sandbox", "approvalPolicy", "approvalsReviewer"} {
+		if start.Params["approvalsReviewer"] != "guardian_subagent" {
+			t.Errorf("wrong reviewer: %s", line)
+		}
+		for _, field := range []string{"cwd", "sandbox", "approvalPolicy"} {
 			if text, _ := start.Params[field].(string); text == "" {
 				t.Errorf("a start does not name its %s: %s", field, line)
 			}
