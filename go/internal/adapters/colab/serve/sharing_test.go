@@ -400,7 +400,10 @@ func TestAPageIsReadBackBeforeItsServiceRemovesIt(t *testing.T) {
 	if len(blocks) == 0 {
 		t.Fatal("the page has no block")
 	}
-	must(t, f.readBack(t.Context(), id(1), blocks, true, nil, nil))
+	home := &shares.Home{}
+	meta := view.Content["meta"].(object)
+	home.Meta.Title, home.Meta.Icon = str(meta["title"]), meta["icon"]
+	must(t, f.readBack(t.Context(), id(1), blocks, true, true, home, nil))
 	missing := maps.Clone(blocks)
 	missing[id(40)] = object{"type": "paragraph"}
 	changed, moved := object{}, object{}
@@ -414,7 +417,7 @@ func TestAPageIsReadBackBeforeItsServiceRemovesIt(t *testing.T) {
 	}
 	for name, written := range map[string]object{"missing": missing, "changed": changed, "moved": moved} {
 		for _, placed := range []bool{true, false} {
-			err := f.readBack(t.Context(), id(1), written, placed, nil, nil)
+			err := f.readBack(t.Context(), id(1), written, placed, true, home, nil)
 			if name == "moved" && !placed {
 				must(t, err)
 			} else if !errors.Is(err, errUnfinished) {
@@ -422,7 +425,8 @@ func TestAPageIsReadBackBeforeItsServiceRemovesIt(t *testing.T) {
 			}
 		}
 	}
-	if err := f.readBack(t.Context(), id(1), blocks, true, []shares.File{{ID: id(42)}}, nil); !errors.Is(err, errUnfinished) {
+	home.Files = []shares.File{{ID: id(42)}}
+	if err := f.readBack(t.Context(), id(1), blocks, true, true, home, nil); !errors.Is(err, errUnfinished) {
 		t.Errorf("a file that is missing: %v", err)
 	}
 }
@@ -529,15 +533,16 @@ func TestAPageComesHomeOnlyWhole(t *testing.T) {
 	} {
 		home := &shares.Home{}
 		home.Meta.Title, home.Meta.Icon = str(meta["title"]), meta["icon"]
-		must(t, f.readBackRest(t.Context(), id(1), home, nil))
+		must(t, f.readBack(t.Context(), id(1), nil, true, true, home, nil))
 		change(home)
-		if err := f.readBackRest(t.Context(), id(1), home, nil); !errors.Is(err, errUnfinished) {
+		if err := f.readBack(t.Context(), id(1), nil, true, true, home, nil); !errors.Is(err, errUnfinished) {
 			t.Errorf("another %s: %v", name, err)
 		}
+		must(t, f.readBack(t.Context(), id(1), nil, true, false, home, nil)) // renamed since an earlier try
 	}
 	wrong := &shares.Home{Files: []shares.File{{ID: old, Name: "plan.png", Bytes: uint64(len("something else")), SHA256: shares.HashOf([]byte("something else"))}}}
 	wrong.Meta.Title, wrong.Meta.Icon = str(meta["title"]), meta["icon"]
-	if err := f.readBackRest(t.Context(), id(1), wrong, nil); !errors.Is(err, errUnfinished) {
+	if err := f.readBack(t.Context(), id(1), nil, true, true, wrong, nil); !errors.Is(err, errUnfinished) {
 		t.Error("other bytes:", err)
 	}
 }

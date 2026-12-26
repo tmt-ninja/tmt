@@ -716,24 +716,39 @@ func (s *Server) writeHome(ctx context.Context, p *shares.Page, home *shares.Hom
 	}); err != nil {
 		return err
 	}
-	if err = s.readBack(ctx, p.ID, written, true, home.Files, names); err != nil {
-		return err
-	}
-	return s.readBackRest(ctx, p.ID, home, names)
+	return s.readBack(ctx, p.ID, written, true, true, home, names)
 }
 
-// readBackRest compares what a page has besides its blocks: title, icon, and each
-// file's name and bytes as they are stored here.
-func (s *Server) readBackRest(ctx context.Context, id string, home *shares.Home, names map[string]string) error {
+// readBack reads a page from the store again, before its service is told to
+// remove its copy: title, icon, every block as it was written, and each file's
+// name and bytes. Another try writes what is not there. A page of comments that an
+// earlier try made is only added to, so there a block may stand at another place:
+// placed is false. titled is whether this try wrote the title: a page that an
+// earlier one made got its title then, and may have been renamed since.
+func (s *Server) readBack(ctx context.Context, id string, written object, placed, titled bool, home *shares.Home, names map[string]string) error {
 	v, err := s.owner.Read(ctx, id)
 	if err != nil {
 		return err
+	}
+	stored, _ := v.Content["blocks"].(object)
+	for block, value := range written {
+		here := stored[block]
+		if !placed {
+			value, here = withoutPlace(value), withoutPlace(here)
+		}
+		same, err := sameJSON(value, here)
+		if err != nil {
+			return err
+		}
+		if !same {
+			return fmt.Errorf("%w: a block is not here as it was sent", errUnfinished)
+		}
 	}
 	meta, _ := v.Content["meta"].(object)
 	for _, pair := range [][2]any{{home.Meta.Title, meta["title"]}, {home.Meta.Icon, meta["icon"]}} {
 		if same, err := sameJSON(pair[0], pair[1]); err != nil {
 			return err
-		} else if !same {
+		} else if titled && !same {
 			return fmt.Errorf("%w: the title or icon is not here as it was sent", errUnfinished)
 		}
 	}
@@ -744,21 +759,25 @@ func (s *Server) readBackRest(ctx context.Context, id string, home *shares.Home,
 	if err != nil {
 		return err
 	}
+	errFile := fmt.Errorf("%w: a file is not here as it was sent", errUnfinished)
+	var listed []colabmodel.AttachmentDescriptor
+	for _, f := range home.Files {
+		name := cmp.Or(names[f.ID], f.ID)
+		i := slices.IndexFunc(cut.Listed, func(d colabmodel.AttachmentDescriptor) bool { return d.AttachmentID == name })
+		if i < 0 {
+			return errFile
+		}
+		listed = append(listed, cut.Listed[i])
+	}
 	here, err := s.filesHere(ctx, id)
 	if err != nil {
 		return err
 	}
-	for _, f := range home.Files {
-		name := cmp.Or(names[f.ID], f.ID)
-		i := slices.IndexFunc(cut.Listed, func(d colabmodel.AttachmentDescriptor) bool { return d.AttachmentID == name })
-		same := false
-		if i >= 0 {
-			if same, err = here.same(ctx, cut.Listed[i], f); err != nil {
-				return err
-			}
-		}
-		if !same {
-			return fmt.Errorf("%w: a file is not here as it was sent", errUnfinished)
+	for i, f := range home.Files {
+		if same, err := here.same(ctx, listed[i], f); err != nil {
+			return err
+		} else if !same {
+			return errFile
 		}
 	}
 	return nil
@@ -804,45 +823,6 @@ func (f filesHere) same(ctx context.Context, d colabmodel.AttachmentDescriptor, 
 	}
 	data, err := f.read(ctx, d.AttachmentID)
 	return err == nil && shares.HashOf(data) == file.SHA256, err
-}
-
-// readBack reads a page from the store again, before its service is told to
-// remove its copy: every block as it was written, and every file listed. Another
-// try writes what is not there. A page of comments that an earlier try made is only
-// added to, so there a block may stand at another place: placed is false.
-func (s *Server) readBack(ctx context.Context, id string, written object, placed bool, files []shares.File, names map[string]string) error {
-	v, err := s.owner.Read(ctx, id)
-	if err != nil {
-		return err
-	}
-	stored, _ := v.Content["blocks"].(object)
-	for block, value := range written {
-		here := stored[block]
-		if !placed {
-			value, here = withoutPlace(value), withoutPlace(here)
-		}
-		same, err := sameJSON(value, here)
-		if err != nil {
-			return err
-		}
-		if !same {
-			return fmt.Errorf("%w: a block is not here as it was sent", errUnfinished)
-		}
-	}
-	if len(files) == 0 {
-		return nil
-	}
-	cut, err := nativePage{s}.Capture(ctx, id)
-	if err != nil {
-		return err
-	}
-	for _, f := range files {
-		name := cmp.Or(names[f.ID], f.ID)
-		if !slices.ContainsFunc(cut.Listed, func(d colabmodel.AttachmentDescriptor) bool { return d.AttachmentID == name }) {
-			return fmt.Errorf("%w: a file is not here", errUnfinished)
-		}
-	}
-	return nil
 }
 
 func withoutPlace(value any) any {
@@ -981,10 +961,12 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 	if err != nil {
 		return "", err
 	}
+	there := false // since an earlier try
 	create := func(blocks object) error {
 		s.writer.Lock()
 		defer s.writer.Unlock()
 		if _, err := s.owner.Store.Snapshot(ctx, s.owner.Key, id); err == nil {
+			there = true
 			return nil
 		}
 		return s.owner.CreateIn(ctx, id, s.local, object{"html": "", "meta": content["meta"], "blocks": blocks}, "")
@@ -1003,10 +985,7 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 		if err = s.fill(ctx, id, blocks); err != nil {
 			return "", err
 		}
-		if err = s.readBack(ctx, id, blocks, true, home.Files, names); err != nil {
-			return "", err
-		}
-		return id, s.readBackRest(ctx, id, home, names)
+		return id, s.readBack(ctx, id, blocks, true, !there, home, names)
 	}
 	if err = create(blocks); doesNotFit(err) || errors.Is(err, colabdecoder.ErrInvalidOutput) {
 		var some object
@@ -1020,10 +999,7 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 	if err = s.fill(ctx, id, blocks); err != nil {
 		return "", err
 	}
-	if err = s.readBack(ctx, id, blocks, comments == nil, nil, nil); err != nil {
-		return "", err
-	}
-	return id, s.readBackRest(ctx, id, home, nil)
+	return id, s.readBack(ctx, id, blocks, comments == nil, !there, home, nil)
 }
 
 // fill adds the blocks that a new page does not have yet.
