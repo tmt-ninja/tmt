@@ -1,6 +1,7 @@
 import '@tmt/browser-ui/work.css';
 import { SECTIONS, SECTION_TITLE, type SectionState, type SectionSummary } from './bootstrap.js';
 import type { BlockRecord } from './block-model.js';
+import { ROOT } from './blocks.js';
 import { text } from './strings.js';
 
 /** How a counted section draws (#6619): one of four marks, its tone, and its count with the state
@@ -214,8 +215,12 @@ export function pageTodoGroups(blocks: readonly BlockRecord[]): TodoGroup[] {
   let current: (typeof groups)[number] = { level: 0, todos: [], kept: false };
   groups.push(current);
   for (const block of blocks) {
-    if (block.type === 'heading') {
-      const level = typeof block.props.level === 'number' ? block.props.level : 2;
+    if (block.parent === ROOT && open[0]?.level === TOPIC_LEVEL) {
+      open.length = 0;
+      current = groups[0]!; // under no heading
+    }
+    const level = sectionLevel(block);
+    if (level) {
       while (open.length && open.at(-1)!.level >= level) open.pop();
       current = { id: block.id, title: cutTitle(block.text ?? ''), level, todos: [], kept: false };
       groups.push(current);
@@ -230,8 +235,24 @@ export function pageTodoGroups(blocks: readonly BlockRecord[]): TodoGroup[] {
       for (const section of open) section.kept = true;
     }
   }
-  return groups.filter((group) => group.kept).map(({ kept: _kept, ...group }) => group);
+  return groups
+    .filter((group) => group.kept)
+    .map(({ kept: _kept, level, ...group }) => ({ ...group, level: shownLevel(level) }));
 }
+
+/** A topic block (#9479) holds its sections, and what follows it on the page is outside it. */
+const TOPIC_LEVEL = 1;
+const sectionLevel = ({ type, props }: BlockRecord): number | undefined =>
+  type === 'topic'
+    ? TOPIC_LEVEL
+    : type === 'heading'
+      ? typeof props.level === 'number'
+        ? props.level
+        : 2
+      : undefined;
+
+/** A topic's title reads as an H2, as the topics that are still marked headings do. */
+const shownLevel = (level: number) => (level === TOPIC_LEVEL ? 2 : level);
 
 interface ScannedSection {
   id: string;
@@ -253,8 +274,9 @@ function scanSections(
   const found: ScannedSection[] = [];
   const open: ScannedSection[] = [];
   for (const block of blocks) {
-    if (block.type === 'heading') {
-      const level = typeof block.props.level === 'number' ? block.props.level : 2;
+    if (block.parent === ROOT && open[0]?.level === TOPIC_LEVEL) open.length = 0;
+    const level = sectionLevel(block);
+    if (level) {
       while (open.length && open.at(-1)!.level >= level) open.pop();
       const progress = block.props.progress;
       const section: ScannedSection = {
@@ -369,7 +391,7 @@ export function liveSections(
       return {
         id: section.id,
         title: section.title,
-        level: section.level,
+        level: shownLevel(section.level),
         done: section.done,
         total: section.total,
         state,

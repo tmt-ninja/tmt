@@ -1229,6 +1229,7 @@ export const text = {
   /** An H2 marked as a topic, the page's big ticket (#7243). */
   topic: {
     chip: 'Topic',
+    archived: 'Archived',
     copyReference: (code: string) => `Copy reference for ${code}`,
     referenceCopied: 'Topic reference copied',
     mark: 'Mark as topic',

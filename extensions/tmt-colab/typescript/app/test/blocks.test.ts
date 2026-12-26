@@ -3,7 +3,14 @@ import * as Y from 'yjs';
 import vectors from '../../../contracts/vectors/blocks-v1.json';
 import pageVectors from '../../../contracts/vectors/blocks-page-v1.json';
 import { canonical } from '../src/closed.js';
-import { autolinks, richFromRuns, validateBlocks, validateRich, type Mark } from '../src/blocks.js';
+import {
+  autolinks,
+  onPage,
+  richFromRuns,
+  validateBlocks,
+  validateRich,
+  type Mark,
+} from '../src/blocks.js';
 import { inlineMarkdown } from '../src/block-markdown.js';
 import { mockupLayout, mockupScreens, mockupThemed } from '../src/block-parts.js';
 import type { BlockRecord } from '../src/block-model.js';
@@ -511,4 +518,19 @@ it('a mockup follows the theme when its built-in markup reads a token or uses a 
   expect(
     mockupThemed(mockup({ system: 'acme', markup: '<main style="color:#222">x</main>' })),
   ).toBe(true);
+});
+
+it('a block goes off the page with whatever it is in (#9479)', () => {
+  const block = (parent: string, deleted?: number) => ({
+    type: 'topic',
+    parent,
+    pos: 'V',
+    props: {},
+    ...(deleted !== undefined && { deleted }),
+  });
+  const page = (deleted?: number) => ({ t: block('root', deleted), c: block('t'), q: block('c') });
+  expect(onPage(page(), 'q')).toBe(true);
+  expect(onPage(page(1), 'q')).toBe(false);
+  // Two moves that put blocks inside each other end the walk.
+  expect(onPage({ a: block('b'), b: block('a') }, 'a')).toBe(true);
 });

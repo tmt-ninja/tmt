@@ -692,10 +692,10 @@ export function StructuredPage(props: StructuredPageProps) {
       if (at) clearRecentUpdate(block);
     }
   }, [props.lockedBlocks]);
-  // The page's topics, by their H2s (#7243).
+  // The page's topics that are still marked H2s (#7243); a topic block draws its own surface.
   const topics = props.tree
     .children(PAGE_PARENT)
-    .filter(isTopic)
+    .filter((block) => block.type === 'heading' && isTopic(block))
     .map((block) => block.id);
   const anchor = props.anchorBlock;
   const jumpedToAnchor = useRef(false);
@@ -1374,7 +1374,9 @@ function Blocks({
       ? topicMembers(
           siblings.map((block) => ({
             id: block.id,
+            // A topic block ends a marked H2's topic, and holds its own blocks.
             ...(block.type === 'heading' && { level: headingLevel(block), topic: isTopic(block) }),
+            ...(block.type === 'topic' && { level: 2 }),
           })),
         )
       : undefined;
@@ -1430,7 +1432,7 @@ function Blocks({
       page={page}
       state={waits(block.id) ? { waiting } : stateIn(state, tree, block.id)}
       standsFor={waits(block.id) ? siblings[first!]!.type : undefined}
-      depth={parent === PAGE_PARENT ? 0 : 1}
+      depth={parent === PAGE_PARENT || tree.get(parent)?.type === 'topic' ? 0 : 1}
       number={numbers.get(block.id)}
       topic={topics?.get(block.id)}
       {...(indents.has(block.id) && {
@@ -1529,7 +1531,8 @@ const PageBlock = memo(function PageBlock({
       level={block.type === 'heading' ? headingLevel(block) : undefined}
       depth={depth}
       selected={
-        rest.editing?.id === block.id ||
+        // Typing in a topic's title does not select what the topic holds.
+        (rest.editing?.id === block.id && block.type !== 'topic') ||
         rest.selected?.includes(block.id) ||
         // A card a drag would drop into takes the selection tint.
         drag?.target?.into === block.id
@@ -1632,6 +1635,8 @@ const PageBlock = memo(function PageBlock({
           !(event.target as HTMLElement).closest('[contenteditable="true"]')
         )
           return;
+        // Between a topic's blocks is nobody's text.
+        if (block.type === 'topic' && !target.closest('.structured-section-heading')) return;
         if (!rest.readonly && TEXT_TYPES.has(block.type))
           rest.onFocus?.(block.id, clickedAt(event, block.text));
         // A card's own text blocks and a table's cells take their clicks themselves.
@@ -3066,7 +3071,7 @@ function Content({
   const placeholder =
     block.type === 'paragraph'
       ? strings.blockText.paragraph
-      : block.type === 'heading'
+      : block.type === 'heading' || block.type === 'topic'
         ? strings.blockText.heading
         : undefined;
   const references = block.type === 'code' ? undefined : rest.references;
@@ -3129,6 +3134,7 @@ function Content({
       />
     );
   switch (block.type) {
+    case 'topic':
     case 'heading': {
       const heading = (
         <HeadingBlock level={headingLevel(block)} placeholder="" editing={typing}>
@@ -3137,7 +3143,7 @@ function Content({
       );
       const topic = isTopic(block);
       const code = topic ? rest.topicCodes?.get(block.id) : undefined;
-      return (
+      const title = (
         <SectionHeading
           block={block.id}
           chip={
@@ -3159,6 +3165,21 @@ function Content({
         >
           {heading}
         </SectionHeading>
+      );
+      if (block.type === 'heading') return title;
+      // An archived topic is one line: its blocks are on a page of their own (#9479).
+      const archived = block.props.archived !== undefined;
+      return (
+        <div className="structured-topic" data-archived={archived || undefined}>
+          {title}
+          {archived ? (
+            <span className="structured-topic-archived">{strings.topic.archived}</span>
+          ) : (
+            <Blocks tree={tree} parent={block.id} page={page} state={state} />
+          )}
+          {rest.pointer.drag?.target?.parent === block.id &&
+            !rest.pointer.drag.target.lineBefore && <BlockDropLine />}
+        </div>
       );
     }
     case 'list': {
