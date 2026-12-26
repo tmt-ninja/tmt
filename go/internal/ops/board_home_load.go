@@ -222,7 +222,7 @@ func loadHome(core *Core, config *Config, squads []Squad, me *Me, listed any, li
 		}
 		rates[squad.Name] = rateView{input: input, settings: settings}
 	}
-	home := &boardHome{workspace: snapshotFromAcquired(squads, got, idleSource)}
+	home := &boardHome{workspace: snapshotFromAcquired(squads, got, idleSource), inboxWhole: got.inboxWhole}
 	if err := home.workspace.configure(config); err != nil {
 		return nil, nil, err
 	}

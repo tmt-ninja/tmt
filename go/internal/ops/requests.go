@@ -214,8 +214,15 @@ func RoomWindow(core *Core, squad *Squad) (*Window, *SquadError) {
 
 // Inbox reads the user's inbox, up to the window's size (board.inbox: the
 // `inbox` page, read on the API session without acknowledging anything).
-func Inbox(core *Core, me string) (*Window, *SquadError) {
-	inbox, err := core.API("board.inbox", Obj("identityId", me, "limit", Num(requestPage*requestPages)))
+func Inbox(core *Core, me string) (*Window, *SquadError) { return inboxOf(core, me, nil) }
+
+// inboxOf is the inbox, or only what one sender has in it.
+func inboxOf(core *Core, me string, sender *string) (*Window, *SquadError) {
+	input := Obj("identityId", me, "limit", Num(requestPage*requestPages))
+	if sender != nil {
+		input.Set("originatorId", *sender)
+	}
+	inbox, err := core.API("board.inbox", input)
 	if err != nil {
 		return nil, err
 	}

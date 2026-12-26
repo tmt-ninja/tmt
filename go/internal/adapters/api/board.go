@@ -25,7 +25,8 @@ type BoardReads struct {
 	Members func(context.Context, *storage.Storage) (any, error)
 	Config  func(context.Context) (any, error)
 	Rooms   func(context.Context, *storage.Storage) (any, error)
-	Inbox   func(context.Context, *storage.Storage, *core.Identity, uint64) (any, error)
+	// Inbox takes an optional originator: only its items.
+	Inbox func(context.Context, *storage.Storage, *core.Identity, *core.IdentityID, uint64) (any, error)
 }
 
 type boardFlowSnapshot struct {
@@ -131,11 +132,18 @@ func (s *requestSession) respondBoard(ctx context.Context, req Request, now uint
 
 func (s *requestSession) readBoardInbox(ctx context.Context, raw jsontext.Value) (any, *Fault) {
 	var input struct {
-		ID    core.IdentityID `json:"identityId"`
-		Limit jsontext.Value  `json:"limit"`
+		ID         core.IdentityID `json:"identityId"`
+		Originator jsontext.Value  `json:"originatorId"`
+		Limit      jsontext.Value  `json:"limit"`
 	}
 	if !decodeObject(raw, &input) || !core.IsCanonicalIdentityID(string(input.ID)) {
 		return nil, invalid()
+	}
+	var originator *core.IdentityID
+	if input.Originator != nil {
+		if json.Unmarshal(input.Originator, &originator) != nil || originator == nil || !core.IsCanonicalIdentityID(string(*originator)) {
+			return nil, invalid()
+		}
 	}
 	var limit uint64 // zero selects the CLI default only when omitted
 	if input.Limit != nil && (json.Unmarshal(input.Limit, &limit) != nil || limit < 1 || limit > 200) {
@@ -158,7 +166,7 @@ func (s *requestSession) readBoardInbox(ctx context.Context, raw jsontext.Value)
 	if recipient == nil {
 		return nil, &Fault{Code: "IDENTITY_NOT_FOUND", Message: "The inbox identity was not found."}
 	}
-	doc, err := s.board.Inbox(ctx, s.store, recipient, limit)
+	doc, err := s.board.Inbox(ctx, s.store, recipient, originator, limit)
 	if err != nil || ctx.Err() != nil {
 		return nil, unavailable()
 	}
