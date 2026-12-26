@@ -31,18 +31,19 @@ async function check(status, path, method = 'GET', headers = {}, body) {
     ? JSON.parse(text)
     : text;
 }
+const as = (given) => ({ 'X-Trial-Access': given, 'X-Trial-Origin': 'https://' + host });
 const by = { sharedBy: 'Robin', at: 1766750000000 };
 function content(title, addresses) {
   const block = randomUUID();
   const text = { s: 'Test', marks: [] };
   const blocks = { [block]: { type: 'paragraph', parent: 'root', pos: 'a', props: {}, text } };
-  return { block, page: { title, blocks, addresses, files: [], ...by } };
+  return { block, page: { title, blocks, addresses, files: [] } };
 }
-async function publish(title = 'Weekly') {
+async function publish(title = 'Weekly', more = {}) {
   const id = randomUUID(),
     who = signedIn();
   const { block, page } = content(title, [who]);
-  await check(204, '/owner/pages/' + id, 'POST', admin, JSON.stringify(page));
+  await check(204, '/owner/pages/' + id, 'POST', admin, JSON.stringify({ ...page, ...more }));
   return { id, block, grant: who.id, path: '/owner/pages/' + id, guest: '/api/guest/' + id };
 }
 const change = (block, number, base = number) => ({
@@ -73,9 +74,10 @@ test('a secret opens nothing, and a page that has one is not taken', async () =>
   await check(401, '/api/guest/' + old, 'GET', access(secret));
   const { path } = await publish();
   await check(400, path + '/addresses', 'POST', admin, JSON.stringify(grant(secret)));
-  // What is known to everybody about such a grant is no key to it either.
-  for (const guess of ['owner', signIn.ACCESS_PERSON])
-    await check(404, path.replace('/owner/pages/', '/mcp/'), 'POST', access(guess), '{}');
+  // Tools wait for their own sign-in.
+  const tools = path.replace('/owner/pages/', '/mcp/');
+  await check(403, tools, 'POST', access(secret), '{}');
+  await check(404, tools, 'POST', { ...access(secret), ...as(token('person')) }, '{}');
 });
 
 test('one person is one author on every device, by the name that came with the page', async () => {
@@ -96,6 +98,18 @@ test('nobody signs in as somebody else by saying so', async () => {
   const tab = await person(server.base, id);
   tab.send({ ...comment(block, 'x'), name: 'Kim' });
   assert.equal(await tab.ended, 1008);
+});
+
+test('another person never takes over what somebody else had', async () => {
+  const { path, guest } = await publish();
+  const other = { ACCESS_PERSON: 'kim@example.com' };
+  await check(200, path, 'GET', { ...admin });
+  const theirs = {
+    'X-Trial-Access': token('person', 60, { email: other.ACCESS_PERSON }),
+    'X-Trial-Env': JSON.stringify(other),
+  };
+  await check(204, path, 'GET', { ...admin, 'X-Trial-Settings': JSON.stringify(other) });
+  await check(401, guest, 'GET', theirs);
 });
 
 test('another site writes nothing with the cookie of a person', async () => {
@@ -125,8 +139,12 @@ test('a connection stands for 15 minutes at most, and no longer than its sign-in
   const long = await person(server.base, id);
   const [{ until }] = await check(200, path, 'GET', { ...admin, 'X-Trial-Sockets': '1' });
   assert.ok(until <= Date.now() + 15 * MINUTE && until > Date.now() + 14 * MINUTE, String(until));
-  const brief = await person(server.base, id, { 'X-Trial-Access': token('person', 2) });
+  const soon = { 'X-Trial-Access': token('person', 2) };
+  const [brief, idle] = [await person(server.base, id, soon), await publish()];
+  // Nobody says anything on the other page, and its connection ends all the same.
+  const alone = await person(server.base, idle.id, { 'X-Trial-Access': token('person', 2) });
   await wait(2100);
+  assert.equal(await Promise.race([alone.ended, wait(5000, 'open', { ref: false })]), 1008);
   // It hears nothing more, though it says nothing itself.
   long.send(change(block, 1));
   await long.next('page-changed');
@@ -159,7 +177,7 @@ test('taking a page back ends whoever has it open', async () => {
 test('the list has every page, also when some do not answer', async () => {
   const { pages: before } = await check(200, '/api/pages');
   const shared = [];
-  for (const title of ['One', 'Two', 'Three', 'Four']) shared.push(await publish(title));
+  for (const title of ['One', 'Two', 'Three', 'Four']) shared.push(await publish(title, by));
   const mode = (at, value) =>
     check(204, shared[at].path, 'GET', { ...admin, 'X-Trial-Mode': value });
   await mode(1, 'broken');

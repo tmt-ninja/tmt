@@ -11,7 +11,15 @@ export const key = () => randomBytes(32).toString('base64url');
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const access = (secret) => ({ Authorization: 'Bearer ' + secret });
 /** The one grant of a page that is opened by signing in. It has no secret. */
-export const signedIn = (name = 'Robin') => ({ id: randomUUID(), kind: 'person', edit: true, name });
+export const signedIn = (edit = true, name = 'Robin') => ({
+  id: randomUUID(),
+  kind: 'person',
+  edit,
+  name,
+  hash: createHash('sha256')
+    .update('tmt-colab-person-v1\n' + signIn.ACCESS_PERSON)
+    .digest('base64url'),
+});
 export function grant(secret, kind = 'browser', edit = true) {
   return {
     id: randomUUID(),
@@ -29,7 +37,6 @@ export const signIn = {
   ACCESS_AUD: 'a'.repeat(64),
   ACCESS_PERSON: 'person@example.com',
   ACCESS_OWNER: '1'.repeat(32) + '.access',
-  ACCESS_AGENT: '2'.repeat(32) + '.access',
 };
 const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 export function token(who, seconds = 3600, change = {}) {
@@ -45,7 +52,7 @@ export function token(who, seconds = 3600, change = {}) {
       exp: now + seconds,
       ...(who === 'person'
         ? { email: signIn.ACCESS_PERSON, sub: randomUUID() }
-        : { common_name: signIn['ACCESS_' + who.toUpperCase()], sub: '' }),
+        : { common_name: who === 'owner' ? signIn.ACCESS_OWNER : '2'.repeat(32) + '.access', sub: '' }),
       ...change,
     });
   return body + '.' + createSign('SHA256').update(body).sign(signer.privateKey, 'base64url');
@@ -189,7 +196,7 @@ export class Page extends LivePage {
  const end=req.headers.get("X-Trial-End");
  const interrupt=async()=>{
  if(end==="interrupt")throw Error("Interrupted");
- const response=await super.fetch(new Request("https://page.invalid"+end,{method:"DELETE"}));
+ const response=await super.fetch(new Request("https://page.invalid"+end,{method:"DELETE",headers:{"X-Colab-Settings":req.headers.get("X-Colab-Settings")}}));
  if(response.status!==204)throw Error("End failed");
  };
  if(end && req.body){
@@ -248,6 +255,7 @@ export default {fetch(req,env){
  }
  if(h.has("X-Trial-Line"))return env.INDEX.get(env.INDEX.idFromName("workspace")).fetch(request);
  const config={...env};
+  if(h.has("X-Trial-Env"))Object.assign(config,JSON.parse(h.get("X-Trial-Env")));
  if(h.has("X-Trial-Bad"))delete config[h.get("X-Trial-Bad")];
  if(h.has("X-Trial-Door"))return door.fetch(request,{...config,PROOF:"trial"});
  return worker.fetch(request,{...config,GATE:{limit:()=>({success:true})}});

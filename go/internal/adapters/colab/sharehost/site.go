@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -32,10 +33,9 @@ const (
 
 // Site is one hosted service as Cloudflare is told of it.
 type Site struct {
-	Host   string
-	Closed bool
-	// Now resets the pages that are open, so that none goes on with what ran before.
-	Now bool
+	Host         string
+	Closed       bool
+	Registration uint64 // of the computer that has the key
 	// Team and Audience name the Access application that stands before it. The
 	// Worker answers nobody without them.
 	Team, Audience string
@@ -49,7 +49,7 @@ type Site struct {
 
 // Entrants are who may enter. Cloudflare keeps them as secrets of the Worker: a
 // person's address stands in no configuration.
-type Entrants struct{ Person, Owner, Agent string }
+type Entrants struct{ Person, Owner string }
 
 // Secrets are what a deployment changes, by name. What it does not name stays.
 func Secrets(key string, who *Entrants) map[string]string {
@@ -59,7 +59,7 @@ func Secrets(key string, who *Entrants) map[string]string {
 		secrets["OWNER_SHA256"] = hex.EncodeToString(hash[:])
 	}
 	if who != nil {
-		secrets["ACCESS_PERSON"], secrets["ACCESS_OWNER"], secrets["ACCESS_AGENT"] = who.Person, who.Owner, who.Agent
+		secrets["ACCESS_PERSON"], secrets["ACCESS_OWNER"] = who.Person, who.Owner
 	}
 	return secrets
 }
@@ -108,12 +108,9 @@ type object = map[string]any
 // preview of a version is reachable. It names no route or domain: Wrangler then
 // leaves the one that the person made as it is.
 func (s Site) config() object {
-	closed, update := "false", "deferred"
+	closed := "false"
 	if s.Closed {
 		closed = "true"
-	}
-	if s.Now {
-		update = "immediate"
 	}
 	site := object{
 		"name":               s.Worker(),
@@ -131,11 +128,12 @@ func (s Site) config() object {
 		},
 		"tail_consumers":           []string{},
 		"streaming_tail_consumers": []string{},
-		"vars":                     object{"HOST": s.Host, "CLOSED": closed, "ACCESS_TEAM": s.Team, "ACCESS_AUD": s.Audience},
+		"vars":                     object{"HOST": s.Host, "CLOSED": closed, "REGISTRATION": strconv.FormatUint(s.Registration, 10), "ACCESS_TEAM": s.Team, "ACCESS_AUD": s.Audience},
 		"assets":                   object{"directory": appFiles, "binding": "ASSETS", "run_worker_first": true, "html_handling": "none"},
 		"durable_objects": object{
-			"bindings":             []object{{"name": "PAGE", "class_name": "Page"}, {"name": "INDEX", "class_name": "Index"}},
-			"code_update_strategy": object{"mode": update},
+			"bindings": []object{{"name": "PAGE", "class_name": "Page"}, {"name": "INDEX", "class_name": "Index"}},
+			// Otherwise a page that is open goes on with the old settings for minutes.
+			"code_update_strategy": object{"mode": "immediate"},
 		},
 		"migrations": []object{{"tag": "v1", "new_sqlite_classes": []string{"Page", "Index"}}},
 		"ratelimits": []object{{"name": "GATE", "namespace_id": "8980", "simple": object{"limit": 300, "period": 60}}},

@@ -86,7 +86,8 @@ export type GuestState =
       right: 'edit' | 'view';
       /** What this person's comments are signed with, empty until they say. */
       name: string;
-      rename(name: string): void;
+      /** Not for whoever signed in: the service has their name. */
+      rename?(name: string): void;
     }
   | { kind: 'ended' }
   /** This tab was opened without the secret part of an address. */

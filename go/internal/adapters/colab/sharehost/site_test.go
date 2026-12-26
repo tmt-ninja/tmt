@@ -60,8 +60,8 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			t.Errorf("%s would be uploaded: %v", name, err)
 		}
 	}
-	for _, s := range []Site{{Host: "pages.example.com"}, {Host: "pages.example.com", Closed: true, Now: true}} {
-		done, err := s.configure(dir, Secrets("the-key", &Entrants{Person: "person@example.com", Owner: "o", Agent: "a"}))
+	for _, s := range []Site{{Host: "pages.example.com", Registration: 2}, {Host: "pages.example.com", Registration: 2, Closed: true}} {
+		done, err := s.configure(dir, Secrets("the-key", &Entrants{Person: "person@example.com", Owner: "o"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,6 +95,9 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			if off == nil || *off {
 				t.Errorf("%s are not off", name)
 			}
+		}
+		if !strings.Contains(string(raw), `"REGISTRATION": "2"`) || !strings.Contains(string(raw), `"mode": "immediate"`) {
+			t.Errorf("an open page would go on with old settings: %s", raw)
 		}
 		if c.Name != "tmt-pages-example-com" || c.WorkersDev == nil || *c.WorkersDev || !c.Assets.First || strings.Contains(string(raw), "the-key") || strings.Contains(string(raw), "person@example.com") {
 			t.Errorf("the configuration: %s", raw)

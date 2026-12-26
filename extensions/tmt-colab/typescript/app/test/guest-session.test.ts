@@ -1,6 +1,6 @@
 import { encodeBinary, text as bytes } from '@tmt/colab-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { guestDiscussion, GuestSession } from '../src/guest-session.js';
+import { guestDiscussion, type GuestLink, GuestSession } from '../src/guest-session.js';
 import type { GuestState } from '../src/guest-app.js';
 
 const id = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -97,10 +97,12 @@ let asked: { url: string; authorization?: string }[];
 let status: number | undefined;
 let state: GuestState;
 let session: GuestSession;
-const start = async () => {
+const start = async (
+  link: GuestLink = { page: PAGE, name: 'Sam', bearer: { secret: SECRET, person: PERSON } },
+) => {
   session = new GuestSession(
     new URL('https://hub.example/r/x/x/colab/'),
-    { page: PAGE, secret: SECRET, name: 'Sam', person: PERSON },
+    link,
     (next: GuestState) => (state = next),
   );
   session.start();
@@ -230,6 +232,26 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     expect([held, shown.id, shown.title]).toEqual([false, PAGE, 'Weekly']);
     expect(shown.threads[0]).toMatchObject({ threadId: THREAD, comments: [{ body: 'Look' }] });
     expect(shown.asks).toMatchObject([{ agentName: 'helper', reply: 'Done', message: '' }]);
+  });
+
+  it('says nothing of who it is where a person signs in, and has the name from the service', async () => {
+    const fetched = vi.fn(async (_url: URL, _options: RequestInit) =>
+      Response.json({ right: 'edit', stream: true, name: 'Robin' }),
+    );
+    vi.stubGlobal('fetch', fetched);
+    await start({ page: PAGE, name: '' });
+    const [socket] = Socket.all;
+    socket!.open();
+    expect(fetched.mock.calls[0]![1].headers).toEqual({ 'X-Requested-With': 'XMLHttpRequest' });
+    expect(socket!.sent.map(({ type }) => type)).toEqual(['page-join']);
+    const { name, rename, session: open } = ready();
+    expect([name, rename]).toEqual(['Robin', undefined]);
+    void open.discussion.create('Hello', { block: BLOCK! });
+    expect(socket!.sent[1]).toEqual({
+      type: 'comment',
+      operation: expect.any(String),
+      comment: { block: BLOCK, body: 'Hello' },
+    });
   });
 
   it('sends an edit, and shows it once it is stored', async () => {

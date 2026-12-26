@@ -29,12 +29,11 @@ export const shareText = {
     'browser view': 'Link to view',
     'mcp edit': 'Agent (MCP), can edit',
     'mcp view': 'Agent (MCP), can view',
+    'person edit': 'Only you, signed in',
   },
   copy: 'Copy',
   copied: 'Copied',
   copiedStatus: 'The address is on the clipboard.',
-  copiedBoth:
-    'The address and its Authorization header are on the clipboard, one line each. The agent needs both.',
   copyOne: (kind: string, name = '') => `Copy: ${kind} ${name}`.trim(),
   byHand: 'The clipboard is not available. Select and copy the address.',
   end: 'End…',
@@ -68,6 +67,8 @@ export const shareText = {
   lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.',
   shutDown:
     'The share service is shut down, so nothing new was shared. You can still stop sharing, which brings the shared text back.',
+  noPerson:
+    'This workspace does not know yet who may sign in. Nothing was shared. Run `tmt colab share hosted access WORKSPACE` in a terminal on this computer.',
   unfinishedWorkspace:
     'This workspace was not finished, and nothing was changed. Run its tmt colab share hosted deploy command again.',
   daily:

@@ -230,24 +230,25 @@ test.describe('share by link', () => {
     }
   });
 
-  test('gives the agent of a hosted page its address and its header', async ({ page }) => {
+  test('has no link to make for a page that opens by signing in', async ({ page }) => {
     await ownClipboard(page);
     await shares(page, 'hosted-shared');
-    const copy = links(page).getByRole('button', { name: 'Copy: Agent (MCP), can edit Scout' });
+    const copy = links(page).getByRole('button', { name: 'Copy: Only you, signed in Robin' });
     await copy.click();
-    await expect(links(page).getByRole('status')).toContainText('The agent needs both.');
+    await expect(links(page).getByRole('status')).toContainText('The address is on the clipboard.');
     expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(
-      `https://pages.example.dev/mcp/P\nAuthorization: Bearer ${'3'.repeat(43)}`,
+      'https://pages.example.dev/P',
     );
+    await expect(links(page).getByRole('button', { name: /^(Make link|End)/ })).toHaveCount(0);
     await page.evaluate(() => {
       navigator.clipboard.writeText = () => Promise.reject(new Error('no'));
     });
     await copy.click();
-    await expect(links(page).getByRole('textbox')).toHaveCount(2);
+    await expect(links(page).getByRole('textbox')).toHaveCount(1);
   });
 
   test('says that an end was not confirmed, and asks again only when told to', async ({ page }) => {
-    await shares(page, 'hosted-shared');
+    await shares(page, 'stop-unsure');
     await links(page).getByRole('button', { name: 'End: Link to view' }).click();
     await links(page).getByRole('button', { name: 'End link' }).click();
     await expect(links(page).getByRole('alert')).toContainText('it may still open');

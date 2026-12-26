@@ -83,6 +83,9 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 	}
 	r.Header.Set("Authorization", "Bearer "+w.Key)
 	w.Access.sign(r.Header)
+	if w.Hosted {
+		r.Header.Set("X-Colab-Registration", strconv.FormatUint(w.Registration, 10))
+	}
 	if kind != "" {
 		r.Header.Set("Content-Type", kind)
 	}

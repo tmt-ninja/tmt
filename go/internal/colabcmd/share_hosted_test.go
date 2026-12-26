@@ -40,6 +40,8 @@ type standIn struct {
 	proof   string // of the last upload
 	put     int    // how often something was uploaded
 	enters  error
+	// registration is the number of the computer that the service listens to.
+	registration string
 }
 
 func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, error) {
@@ -66,7 +68,7 @@ func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, er
 	var config struct {
 		Name    string
 		Main    string
-		Vars    struct{ HOST, CLOSED, ACCESS_TEAM, ACCESS_AUD, PROOF string }
+		Vars    struct{ HOST, CLOSED, REGISTRATION, ACCESS_TEAM, ACCESS_AUD, PROOF string }
 		Objects struct {
 			Update struct{ Mode string } `json:"code_update_strategy"`
 		} `json:"durable_objects"`
@@ -81,7 +83,7 @@ func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, er
 	if args[1] == "--dry-run" {
 		return []byte("Total Upload: 9900.00 KiB / gzip: 2700.00 KiB\n"), fail("check")
 	}
-	var given struct{ OWNER_SHA256, ACCESS_PERSON, ACCESS_OWNER, ACCESS_AGENT string }
+	var given struct{ OWNER_SHA256, ACCESS_PERSON, ACCESS_OWNER string }
 	if err == nil {
 		s.texts = append(s.texts, string(secret))
 		if json.Unmarshal(secret, &given) != nil || given.OWNER_SHA256+given.ACCESS_PERSON == "" {
@@ -91,10 +93,11 @@ func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, er
 			s.hash = given.OWNER_SHA256
 		}
 		if given.ACCESS_PERSON != "" {
-			s.who = sharehost.Entrants{Person: given.ACCESS_PERSON, Owner: given.ACCESS_OWNER, Agent: given.ACCESS_AGENT}
+			s.who = sharehost.Entrants{Person: given.ACCESS_PERSON, Owner: given.ACCESS_OWNER}
 		}
 	}
 	s.door, s.vars.TEAM, s.vars.AUD = strings.HasSuffix(config.Main, "/door.mjs"), config.Vars.ACCESS_TEAM, config.Vars.ACCESS_AUD
+	s.registration = config.Vars.REGISTRATION
 	s.put, s.proof = s.put+1, config.Vars.PROOF
 	s.closed, s.mode = config.Vars.CLOSED == "true", config.Objects.Update.Mode
 	return []byte("Deployed\n  https://" + config.Vars.HOST + "\n"), fail("deploy")
@@ -181,10 +184,9 @@ func workspaceNow(t *testing.T, c *command) shares.Workspace {
 const trialHost = "pages.example.com"
 
 var (
-	macToken    = strings.Repeat("1", 32) + ".access"
-	agentsToken = strings.Repeat("2", 32) + ".access"
-	macSecret   = "cfast_" + strings.Repeat("s", 48)
-	signIn      = []string{"https://Team.cloudflareaccess.com/", strings.Repeat("a", 64), "person@example.com", macToken, macSecret, agentsToken}
+	macToken  = strings.Repeat("1", 32) + ".access"
+	macSecret = "cfast_" + strings.Repeat("s", 48)
+	signIn    = []string{"https://Team.cloudflareaccess.com/", strings.Repeat("a", 64), "person@example.com", "Robin", macToken, macSecret}
 )
 
 // types answers the questions in turn. Only the secret's is a hidden one.
@@ -233,8 +235,8 @@ func TestNothingOfOursIsThereBeforeTheAddressIsProvenClosed(t *testing.T) {
 	for i := range signIn {
 		wrong := slices.Clone(signIn)
 		wrong[i] = "x y"
-		if i == 5 {
-			wrong[i] = macToken // one token for both
+		if i == 3 {
+			wrong[i] = " Robin"
 		}
 		types(t, c, wrong...)
 		before := len(s.calls)
@@ -259,7 +261,7 @@ func TestNothingOfOursIsThereBeforeTheAddressIsProvenClosed(t *testing.T) {
 	if text, err := run("access", "trial"); err != nil || !s.door || !strings.Contains(text, "Proven") || !strings.Contains(text, "private window") {
 		t.Fatalf("the proof: %v %s", err, text)
 	}
-	if want := (sharehost.Entrants{Person: "person@example.com", Owner: macToken, Agent: agentsToken}); s.who != want || s.vars.TEAM != "team.cloudflareaccess.com" || s.vars.AUD != signIn[1] {
+	if want := (sharehost.Entrants{Person: "person@example.com", Owner: macToken}); s.who != want || s.vars.TEAM != "team.cloudflareaccess.com" || s.vars.AUD != signIn[1] {
 		t.Fatalf("who may enter: %+v %+v", s.who, s.vars)
 	}
 	// The proof is asked for again before each deployment of ours.
@@ -273,16 +275,16 @@ func TestNothingOfOursIsThereBeforeTheAddressIsProvenClosed(t *testing.T) {
 	}
 	// Another token for this computer, with the service running.
 	fresh := slices.Clone(signIn)
-	fresh[3], fresh[4] = strings.Repeat("3", 32)+".access", "cfast_"+strings.Repeat("n", 48)
+	fresh[4], fresh[5] = strings.Repeat("3", 32)+".access", "cfast_"+strings.Repeat("n", 48)
 	types(t, c, fresh...)
-	if text, err := run("access", "trial"); err != nil || s.door || workspaceNow(t, c).Access.Secret != fresh[4] {
+	if text, err := run("access", "trial"); err != nil || s.door || workspaceNow(t, c).Access.Secret != fresh[5] {
 		t.Fatalf("a new token: %v %s", err, text)
 	}
 	// The secrets of the token are in nothing that left or was shown, and the
-	// person only in the file for Cloudflare. That name is not kept here either.
+	// person only in the file for Cloudflare. Their address is not kept here either.
 	kept, _ := json.Marshal(workspaceNow(t, c))
 	for _, text := range append(s.texts, string(kept)) {
-		if (strings.Contains(text, macSecret) || strings.Contains(text, fresh[4])) && text != string(kept) || strings.Contains(text, "person@example.com") && !strings.HasPrefix(text, `{"ACCESS_AGENT"`) {
+		if (strings.Contains(text, macSecret) || strings.Contains(text, fresh[5])) && text != string(kept) || strings.Contains(text, "person@example.com") && !strings.HasPrefix(text, `{"ACCESS_OWNER"`) {
 			t.Fatalf("it is in %q", text)
 		}
 	}
@@ -346,7 +348,7 @@ func TestAHostedServiceIsMadeShutOpenedAndDeleted(t *testing.T) {
 	}
 	made(t, c, run)
 	first := workspaceNow(t, c)
-	if first.Ready() != nil || !first.Hosted || s.mode != "deferred" || s.closed {
+	if first.Ready() != nil || !first.Hosted || first.Registration != 1 || s.registration != "1" || s.mode != "immediate" || s.closed {
 		t.Fatalf("made: %+v %+v", first, s)
 	}
 	hash := s.hash
@@ -355,7 +357,7 @@ func TestAHostedServiceIsMadeShutOpenedAndDeleted(t *testing.T) {
 		t.Fatal("an update changed the key")
 	}
 	must("runs at", "deploy", "trial", "--new-key")
-	if now := workspaceNow(t, c); now.Key == first.Key || s.hash == hash || now.Ready() != nil {
+	if now := workspaceNow(t, c); now.Key == first.Key || now.Registration != 2 || s.registration != "2" || s.hash == hash || now.Ready() != nil {
 		t.Fatal("the key is still the old one")
 	}
 	must("nothing was sent", "close", "trial", "--dry-run")

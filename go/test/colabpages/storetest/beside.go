@@ -15,7 +15,6 @@ import (
 func RunBeside(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("Comments", func(t *testing.T) { checkComments(t, fresh(t)) })
 	t.Run("Publish", func(t *testing.T) { checkPublish(t, fresh(t)) })
-	t.Run("Person", func(t *testing.T) { checkPerson(t, fresh(t)) })
 	t.Run("Freeze", func(t *testing.T) { checkFreeze(t, fresh(t)) })
 	t.Run("CommentLimits", func(t *testing.T) { checkCommentLimits(t, fresh(t)) })
 }
@@ -235,13 +234,13 @@ type grants interface {
 	FindAddress(ctx context.Context, page string, hash [32]byte, kind string) (colabpage.Address, error)
 }
 
-// checkPerson has a page whose only grant names a person. Whoever signs in as
+// RunPerson checks a store that knows people who sign in. It has a page whose only grant names a person. Whoever signs in as
 // that person finds it, and nobody by presenting a secret.
-func checkPerson(t *testing.T, f Fixture) {
+func RunPerson(t *testing.T, f Fixture) {
 	ctx, s, g := t.Context(), f.Store.(pageowner.Beside), f.Store.(grants)
 	f.Invite("")
 	grant := colabpage.Address{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.PersonAddress, Name: "Robin", Made: now}
-	hash := colabpage.PersonHash("owner")
+	hash := colabpage.PersonHash("robin@example.com")
 	made, err := s.Fresh(page)
 	must(t, err)
 	must(t, s.Publish(ctx, made, now, parts("One"), [][32]byte{hash}, []colabpage.Address{grant}))
@@ -255,7 +254,7 @@ func checkPerson(t *testing.T, f Fixture) {
 		_, err = g.FindAddress(ctx, page, hash, kind)
 		want(t, err, colabpage.ErrDenied)
 	}
-	_, err = g.FindAddress(ctx, page, colabpage.PersonHash("other"), colabpage.PersonAddress)
+	_, err = g.FindAddress(ctx, page, colabpage.PersonHash("kim@example.com"), colabpage.PersonAddress)
 	want(t, err, colabpage.ErrDenied)
 
 	p := load(t, f, page)

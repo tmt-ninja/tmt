@@ -166,11 +166,14 @@ type Comment =
 /** What this tab knows of its address. */
 export interface GuestLink {
   readonly page: string;
-  readonly secret: string;
+  /** None at a hosted service: there a person signs in, and it knows who they are. */
+  readonly bearer?: {
+    readonly secret: string;
+    /** This browser, among all that have the same address: whose comment it is. */
+    readonly person: string;
+  };
   /** What this person calls themselves, or nothing yet. */
   name: string;
-  /** This browser, among all that have the same address: whose comment it is. */
-  readonly person: string;
 }
 interface Pending {
   readonly comment: Comment;
@@ -307,10 +310,15 @@ export class GuestSession {
         return 'away';
       }
       if (response.status !== 200) return 'away';
-      const { right, stream } = (await response.json()) as {
+      const { right, stream, name } = (await response.json()) as {
         right: 'edit' | 'view';
         stream?: boolean;
+        name?: string;
       };
+      if (!this.link.bearer) {
+        requireValue(typeof name === 'string' && name !== '');
+        this.link.name = name;
+      }
       this.#stream = stream === true;
       requireValue(right === 'edit' || right === 'view');
       this.#right = right;
@@ -322,10 +330,15 @@ export class GuestSession {
     }
   }
 
+  /** A sign-in goes along by itself, and nothing else opens a page there. */
+  #headers(): Record<string, string> {
+    const { bearer } = this.link;
+    return { ...(bearer && { authorization: `Bearer ${bearer.secret}` }), ...ASKED };
+  }
   #fetch(path: string, patience: number, form?: FormData): Promise<Response> {
     return fetch(new URL(`api/guest/${this.link.page}${path}`, this.mount), {
       cache: 'no-store',
-      headers: { authorization: `Bearer ${this.link.secret}`, ...ASKED },
+      headers: this.#headers(),
       signal: AbortSignal.timeout(patience),
       ...(form && { method: 'POST', body: form }),
     });
@@ -352,8 +365,8 @@ export class GuestSession {
     return new Promise((resolve) => {
       socket.onopen = () => {
         this.#line = line;
-        const { secret, person } = this.link;
-        socket.send(JSON.stringify({ type: 'open', secret, person }));
+        const { bearer } = this.link;
+        if (bearer) socket.send(JSON.stringify({ type: 'open', ...bearer }));
         this.#texts.connect(line);
       };
       socket.onmessage = ({ data }) => {
@@ -423,7 +436,11 @@ export class GuestSession {
     clearTimeout(pending.timer);
     // No answer: the next connection tells.
     pending.timer = setTimeout(() => line?.lost(), ANSWER_MS);
-    line?.send('comment', { operation, name: this.link.name, comment: pending.comment });
+    line?.send('comment', {
+      operation,
+      ...(this.link.bearer && { name: this.link.name }),
+      comment: pending.comment,
+    });
   }
   /** Resolves once the serve stored it. */
   #comment(comment: Comment, operation: string = crypto.randomUUID()): Promise<void> {
@@ -497,8 +514,7 @@ export class GuestSession {
             redirect: 'error',
             signal: AbortSignal.timeout(UPLOAD_MS),
             headers: {
-              authorization: 'Bearer ' + this.link.secret,
-              ...ASKED,
+              ...this.#headers(),
               'X-Colab-Name': encodeURIComponent(input.filename),
               'X-Content-SHA256': await attachmentDigest(input.bytes),
             },
@@ -583,7 +599,7 @@ export class GuestSession {
       full: this.#full || this.#texts.full,
       right: this.#right!,
       name: this.link.name,
-      rename: this.#rename,
+      ...(this.link.bearer && { rename: this.#rename }),
       page: shown,
       session: {
         binding: this.#binding(),

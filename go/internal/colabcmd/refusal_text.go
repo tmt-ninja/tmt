@@ -93,6 +93,8 @@ var refusals = map[string]string{
 	"COLAB_SHARE_TOO_LARGE":              "The page is too large to be shared, so nothing was shared. Move a part of it to another page, then share it.",
 	"COLAB_SHARE_REFUSED":                "The share service did not take this. tmt colab share ls PAGE shows how the page stands now.",
 	"COLAB_SHARE_UNREACHABLE":            "The share service does not answer. " + unreachable,
+	"COLAB_SHARE_NO_PERSON":              "Nothing was shared, and nothing was sent: this hosted workspace was made before pages there opened by signing in, and does not know who may. Run tmt colab share hosted access WORKSPACE, which asks for that person.",
+	"COLAB_SHARE_SIGN_IN_ONLY":           "No address was made: a page in a hosted workspace has no links. You open it by signing in, and nobody else can. To give somebody a link, take it home with tmt colab share stop PAGE and share it in a workspace on this computer.",
 	"COLAB_SHARE_WORKSPACE_UNFINISHED":   "The hosted share service was not finished, so nothing was changed. Run its tmt colab share hosted deploy command again: it goes on from there.",
 	"COLAB_SHARE_WORKSPACE_UNKNOWN":      "There is no such share workspace, so nothing was shared. tmt colab share workspace ls lists them.",
 	"COLAB_SPACE_FULL":                   "The space holds as many pages as it can, archived ones included, so nothing was created. Delete a page you no longer need with tmt colab delete PAGE --yes.",

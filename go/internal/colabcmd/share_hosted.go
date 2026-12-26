@@ -4,6 +4,7 @@ package colabcmd
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -12,8 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharehost"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 )
 
@@ -42,8 +45,8 @@ const hostWanted = "It is a new name below a domain that you have at Cloudflare,
 // byHand is what a person makes first. The order matters: the name is closed
 // before it leads anywhere.
 const byHand = `Make these by hand once, in Cloudflare's dashboard and in this order. TMT changes no domain, no DNS record and no rule.
-1. Zero Trust, Access controls, Service credentials: two service tokens, one for this computer and one for agents.
-2. Zero Trust, Access controls, Applications: a self-hosted application for exactly %[1]s, not for a Worker, which would stop every live connection. Session Duration: 24 hours or less. Cookies: HttpOnly on, SameSite Lax. Managed OAuth and 401 Response for Service Auth policies stay off. Its policies: one that allows your email address alone, and one with the action Service Auth for those two tokens alone. Change no rule for the whole domain.
+1. Zero Trust, Access controls, Service credentials: a service token for this computer.
+2. Zero Trust, Access controls, Applications: a self-hosted application for exactly %[1]s, not for a Worker, which would stop every live connection. Session Duration: 24 hours or less. Cookies: HttpOnly on, SameSite Lax. Managed OAuth and 401 Response for Service Auth policies stay off. Its policies: one that allows your email address alone, and one with the action Service Auth for that token alone. Change no rule for the whole domain.
 3. Workers & Pages: an empty Worker with the name %[2]s. Under its Domains & Routes turn off workers.dev and the preview addresses, and add the custom domain %[1]s.
 4. Manage account, Account API tokens: a token with the scope Specified Workers, there %[2]s alone, with Editor, and nothing else. An account-wide one could move every name of your domains.
 Give this terminal the token without showing it: read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
@@ -57,7 +60,7 @@ const dashboard = "In Cloudflare's dashboard, under Workers & Pages, choose %s, 
 func proven(w shares.Workspace) bool { return w.Access != nil && w.Access.Proven }
 
 func siteOf(w shares.Workspace) sharehost.Site {
-	site := sharehost.Site{Host: w.Host(), Closed: w.Closed, Door: !proven(w)}
+	site := sharehost.Site{Host: w.Host(), Closed: w.Closed, Registration: max(w.Registration, 1), Door: !proven(w)}
 	if w.Access != nil {
 		site.Team, site.Audience = w.Access.Team, w.Access.Audience
 	}
@@ -105,7 +108,7 @@ func (c *command) hosted(ctx context.Context, args []string) error {
 		if in.host == "" {
 			return says(errInputInvalid, "Nothing was made: --host is missing. "+hostWanted)
 		}
-		return c.deployHosted(ctx, in, shares.Workspace{Name: in.name, Address: "https://" + in.host, Hosted: true, Unmade: true, Key: shares.NewKey()}, true, dir)
+		return c.deployHosted(ctx, in, shares.Workspace{Name: in.name, Address: "https://" + in.host, Hosted: true, Unmade: true, Registration: 1, Key: shares.NewKey()}, true, dir)
 	case i < 0:
 		return workspaceRefusal(shares.ErrUnknown)
 	case !list.List[i].Hosted:
@@ -252,10 +255,13 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 	key := ""
 	if _, err = shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
 		return list.Hosting(w.Name, func(x *shares.Workspace) {
+			defer func() { w.Registration, site.Registration = x.Registration, x.Registration }()
+			x.Registration = max(x.Registration, 1)
 			if x.Unmade {
 				key = x.Key
 			} else if in.newKey && x.Next == "" {
 				x.Next = shares.NewKey()
+				x.Registration++
 			}
 			if x.Next != "" {
 				key = x.Next
@@ -335,10 +341,14 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 	}{
 		{c.reads, "Your team's address, NAME.cloudflareaccess.com: ", "the team's address", func(s string) (ok bool) { next.Team, ok = sharehost.Team(s); return ok }},
 		{c.reads, "The application's Audience (AUD) tag: ", "an AUD tag, which has 64 characters", func(s string) bool { next.Audience = s; return sharehost.Audience(s) }},
-		{c.reads, "The email address of the one person who may enter: ", "an email address", func(s string) bool { who.Person = s; return sharehost.Person(s) }},
+		{c.reads, "The email address of the one person who may enter: ", "an email address", func(s string) bool {
+			hash := colabpage.PersonHash(s)
+			who.Person, next.Person = s, base64.RawURLEncoding.EncodeToString(hash[:])
+			return sharehost.Person(s)
+		}},
+		{c.reads, "Their name, as it stands beside their comments: ", "a name of at most 64 characters", func(s string) bool { next.Name = s; return sharepage.ValidPersonName(s) }},
 		{c.reads, "This computer's service token, Client ID: ", "a Client ID, which ends in .access", func(s string) bool { next.Client, who.Owner = s, s; return sharehost.Client(s) }},
 		{c.hidden, "This computer's service token, Client Secret (it is not shown): ", "a Client Secret", func(s string) bool { next.Secret = s; return len(s) >= 32 && !strings.ContainsAny(s, " \t:") }},
-		{c.reads, "The agents' service token, Client ID (not its secret): ", "the Client ID of the other token", func(s string) bool { who.Agent = s; return sharehost.Client(s) && s != who.Owner }},
 	} {
 		typed, err := q.ask(q.text)
 		if err != nil {
@@ -393,7 +403,7 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 	}
 	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "proven", "next": "tmt colab share hosted deploy " + w.Name}, `Proven at https://%[1]s: the name leads to your empty Worker, a stranger, a wrong token and a stranger's live connection are turned away, and this computer gets through, also with a live connection.
 Check these yourself before you go on:
-- In a private window, https://%[1]s/signed-in asks for a sign-in, and another account of yours is refused.
+- In a private window, https://%[1]s asks for a sign-in, and another account of yours is refused.
 - In the dashboard, under the Worker's Domains & Routes, only this address is on: no workers.dev, version or preview address.
 - In the Worker's metrics, see whether the refused requests are counted.
 Then run its tmt colab share hosted deploy command again, which puts the share service there.`, w.Host())
@@ -426,9 +436,8 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 	if !sharehost.Bundled(dir) {
 		return says(errInputInvalid, "Nothing was changed: the program of %s is not on this computer. Run its tmt colab share hosted deploy command first. "+dashboard, w.Name, sharehost.Site{Host: w.Host()}.Worker())
 	}
-	// Now cuts the connections of the pages that are open.
 	site := siteOf(w)
-	site.Closed, site.Now = shut, true
+	site.Closed = shut
 	tool, err := c.wrangler(dir)
 	if errors.Is(err, sharehost.ErrNode) && !in.dry {
 		return unconfirmedClose(shut, site, err)
@@ -497,7 +506,7 @@ func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []s
 	}
 	site := siteOf(w)
 	if err := cloudflare.answers(ctx, w); err == nil || !errors.Is(err, shares.ErrUnreachable) || errors.Is(err, shares.ErrAccess) {
-		return says(errors.Join(errInputInvalid, err), "Nothing was removed: https://%s still answers, and only you can delete it. "+dashboard+" Its name goes with it. Then delete its Access application, both service tokens and the API token, and run this command again.", site.Host, site.Worker())
+		return says(errors.Join(errInputInvalid, err), "Nothing was removed: https://%s still answers, and only you can delete it. "+dashboard+" Its name goes with it. Then delete its Access application, its service token and the API token, and run this command again.", site.Host, site.Worker())
 	}
 	typed, err := c.reads(fmt.Sprintf("https://%s does not answer. If you deleted the Worker %s in Cloudflare's dashboard, this forgets the workspace and its key here, for good. Type its name, %s, to go on: ", site.Host, site.Worker(), w.Name))
 	if err != nil {

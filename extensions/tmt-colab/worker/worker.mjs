@@ -1,8 +1,8 @@
-import { entered, guarded } from './access.mjs';
+import { entered, guarded, personHash, settings } from './access.mjs';
 import { upload, download } from './files.mjs';
 import { Bridge } from './bridge.mjs';
 import { Index, allowance, daily, index } from './limits.mjs';
-import { sockets, send, close, authenticate, message as handleSocket } from './tabs.mjs';
+import { sockets, stands, send, close, sweep, authenticate, message as handleSocket } from './tabs.mjs';
 export { Index };
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -16,6 +16,8 @@ function configured(env) {
     new RegExp('^(?:' + label + '\\.){2,}' + label + '$').test(env.HOST) &&
     typeof env.OWNER_SHA256 === 'string' &&
     /^[a-f0-9]{64}$/.test(env.OWNER_SHA256) &&
+    /^[1-9][0-9]{0,15}$/.test(env.REGISTRATION) &&
+    Number.isSafeInteger(Number(env.REGISTRATION)) &&
     (env.CLOSED === 'true' || env.CLOSED === 'false') &&
     guarded(env)
   );
@@ -62,8 +64,6 @@ function route(path, method) {
       if (method === 'POST' && last === undefined) return { id, op: 'add' };
     }
   }
-  if (first === 'mcp' && uuid.test(second) && id === undefined && method === 'POST')
-    return { id: second, op: 'mcp' };
   if (first === 'api' && second === 'guest' && uuid.test(id)) {
     if (what === undefined && method === 'GET') return { id, op: 'check' };
     if (what === 'files' && uuid.test(last) && method === 'GET')
@@ -81,17 +81,17 @@ async function app(env, url) {
   );
   if (!asset.ok) return refuse(404, 'NOT_FOUND');
   const body = entry
-    ? (await asset.text()).replace('</head>', '<meta name="tmt-colab-guest" content=""></head>')
+    ? (await asset.text()).replace('</head>', '<meta name="tmt-colab-guest" content="person"></head>')
     : asset.body;
   const h = headers(asset.headers.get('Content-Type') ?? 'application/octet-stream');
   if (url.pathname === '/renderer.html' || url.pathname === '/mockup-renderer.html')
     h['Content-Security-Policy'] = rendererPolicy;
   return new Response(body, { headers: h });
 }
-// Where a person signs in before opening a link, or again beside an open page.
+// Where a person signs in again beside an open page.
 const signedIn =
   '<!doctype html><html lang="en"><meta charset="utf-8"><title>Signed in · tmt</title>' +
-  '<p>You are signed in. Close this tab and go back to the page, or open its link now.</p></html>';
+  '<p>You are signed in. Close this tab and go back to the page.</p></html>';
 const recovery = new Set(['pages', 'read', 'file', 'remove', 'end', 'list']);
 async function request(req, env) {
   if (!configured(env)) return refuse(503, 'UNAVAILABLE');
@@ -107,12 +107,13 @@ async function request(req, env) {
   )
     return refuse(400, 'INVALID');
   const isOwner = url.pathname.startsWith('/owner/');
-  if (origin !== null && (isOwner || origin !== url.origin || url.pathname.startsWith('/mcp/')))
+  // A browser sends its sign-in along for any site. So whatever changes something,
+  // and a socket, has to say that it comes from here.
+  const reads = req.method === 'GET' && !req.headers.has('Upgrade');
+  if (isOwner ? origin !== null : origin !== url.origin && !(origin === null && reads))
     return refuse(403, 'INVALID');
   if (!isOwner && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
-  // Each service token opens one part, so that one alone can be taken back.
-  const part = isOwner ? 'owner' : url.pathname.startsWith('/mcp/') ? 'agent' : 'person';
-  if (guest.who !== part) return refuse(403, 'SIGN_IN');
+  if (guest.who !== (isOwner ? 'owner' : 'person')) return refuse(403, 'SIGN_IN');
   if (url.pathname === '/signed-in' && req.method === 'GET')
     return new Response(signedIn, { headers: headers('text/html; charset=utf-8') });
   if (!isOwner || !(await owner(req, env))) {
@@ -122,6 +123,9 @@ async function request(req, env) {
       return refuse(429, 'BUSY');
     if (isOwner) return refuse(401, 'SHARE_KEY');
   }
+  // Another Mac has taken over since, or this one has not heard of it.
+  if (isOwner && req.headers.get('X-Colab-Registration') !== env.REGISTRATION)
+    return refuse(409, 'SHARE_REPLACED');
   const r = route(url.pathname, req.method);
   if (!r?.op) return !isOwner && req.method === 'GET' ? app(env, url) : refuse(404, 'NOT_FOUND');
   if (!recovery.has(r.op) && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
@@ -138,7 +142,9 @@ async function request(req, env) {
   h.delete('Cf-Access-Jwt-Assertion');
   h.delete('Cookie');
   h.set('X-Colab-Until', String(guest.until));
-  if (!isOwner) h.set('Authorization', 'Bearer ' + bearer(req));
+  h.set('X-Colab-Settings', settings(env));
+  h.delete('X-Colab-Person');
+  if (!isOwner) h.set('X-Colab-Person', await personHash(env));
   return env.PAGE.get(env.PAGE.idFromName(r.id)).fetch(new Request(req, { headers: h }));
 }
 export default {
@@ -180,18 +186,11 @@ async function body(req, max, recheck) {
   return data.subarray(0, length);
 }
 async function input(req, r, recheck) {
-  const type = req.headers.get('Content-Type') ?? '';
-  const arg = {
-    ...r,
-    secret: bearer(req),
-    type,
-    protocol: req.headers.get('MCP-Protocol-Version') ?? '',
-  };
+  const arg = { ...r, person: req.headers.get('X-Colab-Person') ?? '' };
   switch (r.op) {
-    case 'mcp':
     case 'add':
     case 'publish': {
-      const bytes = await body(req, { mcp: 4 * MiB, publish: 5 * MiB, add: 4096 }[r.op], recheck);
+      const bytes = await body(req, { publish: 5 * MiB, add: 4096 }[r.op], recheck);
       if (r.op === 'publish') arg.hash = await hash(bytes);
       try {
         arg.body = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -257,7 +256,15 @@ export class Page {
     if (req.headers.get('X-Colab-List') === '1' && r.op === 'read') r.op = 'list';
     if (this.env.CLOSED === 'true' && !recovery.has(r.op)) return refuse(503, 'SHARE_CLOSED');
     const db = new Bridge(this.ctx.storage);
-    const guest = ['mcp', 'check', 'download', 'upload'].includes(r.op);
+    const guest = ['check', 'download', 'upload'].includes(r.op);
+    const person = req.headers.get('X-Colab-Person') ?? '';
+    const entry = {
+      person,
+      settings: req.headers.get('X-Colab-Settings'),
+      until: Number(req.headers.get('X-Colab-Until')),
+    };
+    // One of the two has newer settings than the other.
+    if (entry.settings !== settings(this.env)) return refuse(503, 'UNAVAILABLE');
     const ws = r.op === 'check' && req.headers.get('Upgrade') === 'websocket';
     if (ws) {
       if (
@@ -265,13 +272,13 @@ export class Page {
         req.headers.get('Sec-WebSocket-Protocol') !== 'colab-guest-v1'
       )
         return refuse(403, 'INVALID');
-      return sockets(this, r.id, Number(req.headers.get('X-Colab-Until')));
+      return await sockets(this, db, r.id, entry);
     }
-    if (guest && !db.live()) return refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
+    if (guest && !db.live()) return refuse(401, 'SHARE_ENDED');
     let key = recovery.has(r.op) ? 'recovery' : 'owner';
     if (guest) {
-      const check = authenticate(db, r.id, bearer(req), r.op === 'mcp');
-      if (!check) return refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
+      const check = authenticate(db, r.id, person);
+      if (!check) return refuse(401, 'SHARE_ENDED');
       if (!check.edit && r.op === 'upload') return refuse(403, 'SHARE_VIEW_ONLY');
       key = check.address;
       if (!this.admit(key)) return refuse(429, 'BUSY');
@@ -279,32 +286,28 @@ export class Page {
     const n = this.busy.get(key) ?? 0;
     if (n >= 3 || (guest && this.busy.size >= 12)) return refuse(503, 'BUSY');
     let spending = false;
-    const large = r.op === 'mcp' || r.op === 'publish';
+    const large = r.op === 'publish';
     if (large && this.reading) return refuse(503, 'BUSY');
     if (large) this.reading = true;
     this.busy.set(key, n + 1);
     try {
       const generation = this.generation;
+      // Runs again in the same step as whatever is stored or handed out.
       const recheck = () => {
+        if (entry.settings !== settings(this.env)) throw refuse(503, 'UNAVAILABLE');
         if (this.env.CLOSED === 'true' && !recovery.has(r.op)) throw refuse(503, 'SHARE_CLOSED');
-        if (
-          guest &&
-          !db.rows(
-            'SELECT 1 FROM addresses WHERE id=? AND kind=? AND ended=0',
-            key,
-            r.op === 'mcp' ? 'mcp' : 'browser'
-          ).length
-        )
-          throw refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
+        if (guest && !(entry.until > Date.now())) throw refuse(403, 'SIGN_IN');
+        if (guest && !stands(db, key)) throw refuse(401, 'SHARE_ENDED');
       };
       const arg = await input(req, r, recheck);
+      arg.recheck = recheck;
       recheck();
       if (!recovery.has(r.op)) {
         spending = await allowance(this, r.id, r.op, arg.body?.length);
         if (!spending) return daily();
       }
       if (r.op === 'upload' || r.op === 'stage')
-        return await upload(this, db, r, req, arg.secret, refuse);
+        return await upload(this, db, r, req, arg, refuse);
       if (r.op === 'publish') {
         if (this.uploading) return refuse(503, 'BUSY');
         return await this.ctx.blockConcurrencyWhile(async () => {
@@ -328,6 +331,7 @@ export class Page {
     }
   }
   finish(db, r, arg) {
+    arg.recheck();
     if (!recovery.has(r.op)) db.credit = this.credit;
     const result = db.run(r.id, r.op, arg);
     if (result.status === 429) return daily();
@@ -337,7 +341,7 @@ export class Page {
     }
     if (result.status === 204 && (r.op === 'end' || r.op === 'remove')) close(this.ctx, r.address);
     if (result.change || result.commented) send(this, db, r.id, result);
-    if (result.object) return download(this, db, r, result, headers);
+    if (result.object) return download(db, r, result, headers, arg.recheck);
     return response(result);
   }
   charge(db) {
@@ -347,25 +351,43 @@ export class Page {
     this.credit.write -= db.written;
     if (keep) this.ctx.storage.kv.put('balance', this.credit);
   }
+  // The one alarm serves the daily cleanup and the ends of the connections.
+  async wake(at) {
+    const storage = this.ctx.storage;
+    const next = await storage.getAlarm();
+    if (next === null || next > at) await storage.setAlarm(at);
+  }
   async scheduleCleanup() {
     // An earlier alarm will read the committed expiry and reschedule if needed.
-    const storage = this.ctx.storage;
-    if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + 86400000);
+    await this.wake(Date.now() + 86400000);
   }
   async alarm() {
+    const { kv } = this.ctx.storage;
+    const now = Date.now();
     this.suspended();
+    const due = [];
+    const next = sweep(this.ctx);
+    if (next) due.push(next);
+    const cleanup = kv.get('cleanup') ?? 0;
     const db = new Bridge(this.ctx.storage);
-    db.expire();
     if (db.live()) {
-      if (!this.uploading) db.discard();
-      const id = db.rows('SELECT id FROM page')[0][0];
-      const result = db.run(id, 'expire', {});
-      if (result.status !== 204) throw Error('Expiry failed');
-      await this.ctx.storage.setAlarm(Date.now() + 86400000);
-    } else if (db.has('publication')) {
-      const at = db.rows('SELECT expires FROM publication WHERE receipt IS NULL')[0];
-      if (at) await this.ctx.storage.setAlarm(at[0]);
+      if (cleanup <= now) {
+        if (!this.uploading) db.discard();
+        const id = db.rows('SELECT id FROM page')[0][0];
+        const result = db.run(id, 'expire', {});
+        if (result.status !== 204) throw Error('Expiry failed');
+        kv.put('cleanup', now + 86400000);
+      }
+      due.push(kv.get('cleanup'));
+    } else {
+      kv.delete('cleanup');
+      db.expire();
+      if (db.has('publication')) {
+        const at = db.rows('SELECT expires FROM publication WHERE receipt IS NULL')[0];
+        if (at) due.push(at[0]);
+      }
     }
+    if (due.length) await this.wake(Math.min(...due));
   }
   webSocketMessage(ws, message) {
     if (this.suspended()) return;

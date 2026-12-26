@@ -164,10 +164,10 @@ func (l *line) publish() shares.Page {
 // why it was refused.
 func Tool(t *testing.T, w shares.Workspace, p shares.Page, a shares.Address, tool string, arguments map[string]any) (ok bool, said string) {
 	t.Helper()
-	url, bearer := p.URL(w, a)
+	url := p.URL(w, a)
 	body, err := json.Marshal(object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": object{"name": tool, "arguments": arguments}})
 	must(t, err)
-	code, raw := Ask(t, w, "POST", strings.TrimPrefix(url, w.Address), bearer, body, "Content-Type", "application/json", "Accept", "application/json, text/event-stream", "MCP-Protocol-Version", "2025-11-25")
+	code, raw := Ask(t, w, "POST", strings.TrimPrefix(url, w.Address), "", body, "Content-Type", "application/json", "Accept", "application/json, text/event-stream", "MCP-Protocol-Version", "2025-11-25")
 	return code == 200 && !bytes.Contains(raw, []byte(`"isError":true`)) && bytes.Contains(raw, []byte(`"result"`)), fmt.Sprintf("%d %s", code, raw)
 }
 

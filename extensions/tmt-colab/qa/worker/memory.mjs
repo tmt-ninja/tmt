@@ -1,11 +1,11 @@
 // Run only with synthetic data and a local workerd. Pass --hour to sustain
-// overlapping edits and MCP requests for one hour after the boundary cases.
+// overlapping edits and reads of whole pages for one hour after the boundary cases.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { local, key, access, grant, sha, tab } from './local.mjs';
+import { local, key, access, person, sha, signedIn } from './local.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'colab-memory-'));
 const owner = key(),
@@ -27,8 +27,6 @@ async function call(path, method, headers, body) {
 }
 async function publish(n, large = false) {
   const id = randomUUID(),
-    secret = key(),
-    agent = key(),
     title = 'Sample ' + n,
     path = '/owner/pages/' + id;
   const blocks = {};
@@ -54,25 +52,11 @@ async function publish(n, large = false) {
   const raw = JSON.stringify({
     title,
     blocks,
-    addresses: [grant(secret), grant(agent, 'mcp')],
+    addresses: [signedIn()],
     files: [],
   });
   await call(path, 'POST', admin, large ? raw.padEnd(5 * MiB) : raw);
-  const tool = async (name, args) => {
-    const r = await call(
-      '/mcp/' + id,
-      'POST',
-      { ...access(agent), 'Content-Type': 'application/json' },
-      JSON.stringify({
-        id: 1,
-        jsonrpc: '2.0',
-        method: 'tools/call',
-        params: { name, arguments: args },
-      })
-    );
-    assert.ok(r.result && !r.result.isError, JSON.stringify(r).slice(0, 160));
-  };
-  return { id, title, secret, block, path, tool, read: () => call(path, 'GET', admin) };
+  return { id, title, block, read: () => call(path, 'GET', admin) };
 }
 
 async function run() {
@@ -80,7 +64,7 @@ async function run() {
   const small = [];
   for (let n = 0; n < 8; n++) {
     const p = await publish(n);
-    const client = await tab(server.base, p.id, p.secret);
+    const client = await person(server.base, p.id);
     small.push({ ...p, ...client, number: 0 });
   }
   const big = await publish(9, true);
@@ -99,7 +83,7 @@ async function run() {
     admin,
     JSON.stringify({
       title: 'Upload',
-      addresses: [grant(key())],
+      addresses: [signedIn()],
       files: [{ id: file, name: 'example', bytes: bytes.length, sha256: digest }],
       blocks: {
         [randomUUID()]: {
@@ -119,8 +103,14 @@ async function run() {
   assert.ok(maxPiece >= 524288 && maxPiece <= 524288 + 2048);
   console.log('Two full pages and an 8 MiB upload', { peak, requests, maxPiece, rows });
   if (process.argv.includes('--upload')) return;
-  for (let i = 0; i < 128; i++)
-    await big.tool('comment', { block: big.block, body: 'a'.repeat(16 << 10) });
+  const talk = await person(server.base, big.id);
+  for (let i = 0; i < 128; i++) {
+    const comment = { block: big.block, body: 'a'.repeat(16 << 10) };
+    talk.send({ type: 'comment', operation: randomUUID(), comment });
+    assert.equal((await talk.next('commented')).code, undefined);
+    await talk.next('threads');
+  }
+  talk.socket.close();
   async function verify() {
     const home = await big.read();
     assert.equal(home.meta.title, big.title);
@@ -145,7 +135,7 @@ async function run() {
     p.send({ type: 'page-change', change });
     const [done] = await Promise.all([
       p.next('page-changed'),
-      (n % 8 ? small[(n + 1) % 8] : second).tool('read_page', {}),
+      (n % 8 ? small[(n + 1) % 8] : second).read(),
     ]);
     assert.equal(done.revision, p.number + 1);
   }

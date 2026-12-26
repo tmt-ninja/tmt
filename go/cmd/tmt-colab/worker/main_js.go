@@ -55,25 +55,13 @@ func dispatch(_ js.Value, args []js.Value) (reply any) {
 	switch op {
 	case "seal", "open":
 		err = t.piece(op)
-	case "check", "mcpCheck", "socket", "upload", "download", "mcp":
-		kind := colabpage.BrowserAddress
-		if op == "mcp" || op == "mcpCheck" {
-			kind = colabpage.MCPAddress
-		}
-		if op == "socket" {
-			t.address, err = t.service.StillOpen(t, t.text("address"))
-		} else {
-			t.address, err = t.service.Address(t, t.id, t.text("secret"), kind)
-		}
-		if err != nil || t.address.Kind != kind || t.address.Page != t.id {
-			if op == "mcp" || op == "mcpCheck" {
-				return fail(404, "SHARE_ENDED")
-			}
+	case "check", "socket", "upload", "download":
+		t.address, err = t.service.Person(t, t.id, t.text("person"))
+		if err != nil || op == "socket" && t.address.ID != t.text("address") {
 			return fail(401, "SHARE_ENDED")
 		}
 		t.service.Close()
-		t.store, err = objectstore.ForGuest(db, t.id, t.address.ID, kind)
-		if err != nil {
+		if t.store, err = objectstore.ForGuest(db, t.id, t.address.ID); err != nil {
 			return failure(err)
 		}
 		t.service = sharepage.New(t.store, nil, t)
@@ -121,6 +109,8 @@ func failure(err error) object {
 		return fail(409, "SHARE_EXISTS")
 	case errors.Is(err, objectstore.ErrCapacity):
 		return fail(413, "CAPACITY")
+	case errors.Is(err, colabpage.ErrFrozen):
+		return fail(409, "SHARE_FROZEN")
 	case errors.Is(err, pageops.ErrEnded), errors.Is(err, colabpage.ErrDenied):
 		return fail(401, "SHARE_ENDED")
 	case errors.Is(err, pageops.ErrViewOnly):

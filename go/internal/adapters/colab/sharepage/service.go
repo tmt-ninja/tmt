@@ -6,6 +6,7 @@ package sharepage
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -279,6 +280,16 @@ func (s *Service) Address(ctx context.Context, page, secret, kind string) (colab
 		return colabpage.Address{}, pageops.ErrEnded
 	}
 	a, err := s.store.FindAddress(ctx, page, sha256.Sum256(raw), kind)
+	return a, ended(err)
+}
+
+// Person returns what lets the person who signed in use a page.
+func (s *Service) Person(ctx context.Context, page, hash string) (colabpage.Address, error) {
+	raw, err := hex.DecodeString(hash)
+	if err != nil || len(raw) != 32 || !colabmodel.ValidGeneratedID(page) {
+		return colabpage.Address{}, pageops.ErrEnded
+	}
+	a, err := s.store.FindAddress(ctx, page, [32]byte(raw), colabpage.PersonAddress)
 	return a, ended(err)
 }
 

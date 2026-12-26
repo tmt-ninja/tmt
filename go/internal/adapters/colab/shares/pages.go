@@ -14,6 +14,10 @@ var (
 	ErrShared    = errors.New("the page is shared already")
 	ErrNotShared = errors.New("the page is not shared")
 	ErrNoAddress = errors.New("the page has no such address")
+	// ErrNoPerson reports a hosted service that was not told who signs in there.
+	ErrNoPerson = errors.New("the hosted share service does not know who may sign in")
+	// ErrSignIn reports that a hosted service opens pages by a sign-in alone.
+	ErrSignIn = errors.New("a hosted share service has no links")
 )
 
 // How far a page has come. It is stored before each step, so whatever is cut off
@@ -29,6 +33,7 @@ const (
 const (
 	Browser = "browser"
 	MCP     = "mcp"
+	Person  = "person" // of a hosted service: whoever signs in there as that person
 )
 
 // Page is a local page that is shared. Its text is in the service, as the page
@@ -50,12 +55,26 @@ type Address struct {
 	Edit   bool   `json:"edit"`
 	Kind   string `json:"kind"`
 	Name   string `json:"name,omitempty"`
-	Secret string `json:"secret"`
+	Secret string `json:"secret,omitempty"`
+	// Person stands in the place of a secret: see Access.
+	Person string `json:"person,omitempty"`
 }
 
 // NewAddress makes an address with a secret of its own.
 func NewAddress(kind string, edit bool, name string) Address {
 	return Address{ID: colabmodel.NewGeneratedID(), Edit: edit, Kind: kind, Name: name, Secret: NewKey()}
+}
+
+// FirstAddress is what a page is shared with. A hosted service has no address
+// with a secret: there it is the one person who signs in.
+func (w Workspace) FirstAddress() (Address, error) {
+	if !w.Hosted {
+		return NewAddress(Browser, true, ""), nil
+	}
+	if w.Access == nil || w.Access.Person == "" || w.Access.Name == "" {
+		return Address{}, ErrNoPerson
+	}
+	return Address{ID: colabmodel.NewGeneratedID(), Edit: true, Kind: Person, Name: w.Access.Name, Person: w.Access.Person}, nil
 }
 
 // NewKey returns 256 random bits, for an address or for the owner of a hosted service.
@@ -67,22 +86,24 @@ func NewKey() string {
 
 // hash is what the service keeps of an address.
 func (a Address) hash() string {
+	if a.Kind == Person {
+		return a.Person
+	}
 	secret, _ := colabmodel.Binary(a.Secret, 32)
 	sum := sha256.Sum256(secret)
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// URL is what a person gives to others. A hosted service takes the secret of an
-// MCP client in the Authorization header only, because paths get logged. It comes
-// back as bearer then, and is not in the URL.
-func (p Page) URL(w Workspace, a Address) (url, bearer string) {
-	if a.Kind == MCP && w.Hosted {
-		return w.Address + "/mcp/" + p.Remote, a.Secret
+// URL is where a page opens. Whoever has one of the local share can use it. That
+// of a hosted service holds no secret.
+func (p Page) URL(w Workspace, a Address) string {
+	switch a.Kind {
+	case Person:
+		return w.Address + "/" + p.Remote
+	case MCP:
+		return w.Address + "/mcp/" + p.Remote + "/" + a.Secret
 	}
-	if a.Kind == MCP {
-		return w.Address + "/mcp/" + p.Remote + "/" + a.Secret, ""
-	}
-	return w.Address + "/" + p.Remote + "#" + a.Secret, ""
+	return w.Address + "/" + p.Remote + "#" + a.Secret
 }
 
 // Address returns one of the page's addresses.

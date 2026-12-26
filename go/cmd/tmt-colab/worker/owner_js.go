@@ -113,7 +113,7 @@ func (t *turn) owner(op string) error {
 		if err := t.decode(&g); err != nil {
 			return err
 		}
-		hashes, list, err := sharepage.ReadAddresses(t.id, []sharepage.GivenAddress{g})
+		hashes, list, err := sharepage.ReadGrants(t.id, []sharepage.GivenAddress{g})
 		if err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func (t *turn) publish() error {
 	if n-sharepage.HostedBraces(0)+len(given.Blocks) > sharepage.HostedLimit {
 		return objectstore.ErrCapacity
 	}
-	hashes, list, err := sharepage.ReadAddresses(t.id, given.Addresses)
+	hashes, list, err := sharepage.ReadGrants(t.id, given.Addresses)
 	if err != nil || len(list) > objectstore.AddressLimit {
 		return sharepage.ErrInvalid
 	}

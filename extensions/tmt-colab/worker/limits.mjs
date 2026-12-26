@@ -1,4 +1,5 @@
 import { Mac } from './mac.mjs';
+import { settings } from './access.mjs';
 // The index grants bounded batches. A sleeping page keeps its unspent
 // balance. Remove the checkpoint before spending so a crash cannot replay it.
 const day = 86400000;
@@ -40,7 +41,7 @@ export async function allowance(page, id, op, length = 0) {
           : 2304
         : op === 'check' || op === 'download'
           ? 0
-          : op === 'mcp' || op === 'page-change'
+          : op === 'page-change'
             ? 1024
             : 64),
   };
@@ -151,7 +152,7 @@ export class Index {
     for (const { id, generation } of this.sql.exec('SELECT * FROM pages ORDER BY id').toArray()) {
       const page = this.env.PAGE.get(this.env.PAGE.idFromName(id));
       const response = await page.fetch('https://page.invalid/owner/pages/' + id, {
-        headers: { 'X-Colab-List': '1' },
+        headers: { 'X-Colab-List': '1', 'X-Colab-Settings': settings(this.env) },
       });
       if (response.status === 404) {
         this.sql.exec('DELETE FROM pages WHERE id=? AND generation=?', id, generation);
