@@ -1118,7 +1118,7 @@
               1,
               1
             ],
-            "order": "b",
+            "order": "a4V",
             "bars": [
               1,
               2.5
@@ -1138,7 +1138,7 @@
               1,
               1
             ],
-            "order": "b",
+            "order": "a4V",
             "bars": [
               1,
               2.5
@@ -1188,7 +1188,7 @@
             1,
             1
           ],
-          "order": "b",
+          "order": "a4V",
           "bars": [
             1,
             2.5
@@ -2603,6 +2603,340 @@
         }
       },
       "restored": []
+    },
+    {
+      "name": "an order that no drawing can sort",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "b1"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "an order without a number",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "an order that starts with a digit",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "1a"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "an order whose fraction ends in 0",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a10"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "the order that nothing can be below",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "A00000000000000000000000000"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "a changed order that no drawing can sort",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "order": "b1"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
     }
   ]
 }
