@@ -1034,7 +1034,12 @@ test("the code in the head of a topic's menu copies the topic's link, on a phone
     expect(
       Math.abs((await middle(code)) - (await middle(menu.locator('.structured-topic-owner')))),
     ).toBeLessThan(2);
-    await expect(menu.locator('[id^="block-action-"]').first()).toHaveText('Copy link to block');
+    const names = await menu.locator('[id^="block-action-"]').allInnerTexts();
+    expect(names[0]).toBe('Copy link');
+    expect(names.slice(-2).map((name) => name.split('\n')[0])).toEqual([
+      'Turn into a heading',
+      'Delete',
+    ]);
     await code.click();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))

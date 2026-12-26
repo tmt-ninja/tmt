@@ -193,6 +193,7 @@ export const text = {
     editQuestion: 'Edit question',
     comment: 'Comment',
     copyLink: 'Copy link to block',
+    copyTopicLink: 'Copy link',
     linkCopied: 'Block link copied.',
     linkCopyFailed: 'Could not copy the block link.',
     commentOnBlock: 'Comment on block',
@@ -1242,6 +1243,7 @@ export const text = {
     referenceCopied: 'Topic reference copied',
     mark: 'Mark as topic',
     unmark: 'Remove topic',
+    toHeading: 'Turn into a heading',
     confirmTitle: (title: string) => (title ? `Mark “${title}” as a topic?` : 'Mark as a topic?'),
     confirmBody:
       'It holds the blocks below it, up to the next big heading, and gets a code to refer to. The to-dos in it count as before. You can remove it at any time.',

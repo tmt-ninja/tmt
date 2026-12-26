@@ -2093,7 +2093,10 @@ function ActionsPopover({
           })}
         {!list &&
           blockMenuActions(block, undefined, canComment, canCopy, hasEarlier, guest)
-            .filter((id) => !id.startsWith('progress-') && !id.startsWith('topic-'))
+            .filter(
+              (id) =>
+                !id.startsWith('progress-') && (block.type === 'topic' || !id.startsWith('topic-')),
+            )
             .map((id) => {
               // Turn into (#6742) opens its list in this menu; the rest are the catalog's actions.
               const action = actions.find((entry) => entry.id === id);
@@ -2102,13 +2105,18 @@ function ActionsPopover({
                 id === 'copy-link' ||
                 id === 'edit-question' ||
                 id === 'turn-into' ||
-                id === 'earlier-text'
+                id === 'earlier-text' ||
+                id === 'topic-off'
                   ? {
                       comment: strings.blockActions.comment,
-                      'copy-link': strings.blockActions.copyLink,
+                      'copy-link':
+                        block.type === 'topic'
+                          ? strings.blockActions.copyTopicLink
+                          : strings.blockActions.copyLink,
                       'edit-question': strings.blockActions.editQuestion,
                       'turn-into': strings.blockActions.turnInto,
                       'earlier-text': strings.blockActions.earlierText,
+                      'topic-off': strings.topic.toHeading,
                     }[id]
                   : action?.label;
               if (!label) return null;
@@ -2134,6 +2142,7 @@ function ActionsPopover({
         {/* An H2's topic mark (#7243) and a heading's section setting (#6619), after the block's own
             actions. */}
         {!list &&
+          block.type !== 'topic' &&
           blockMenuActions(block, undefined, false, false, false, undefined, canTopic)
             .filter((id) => id.startsWith('progress-') || id.startsWith('topic-'))
             .map((id) => (

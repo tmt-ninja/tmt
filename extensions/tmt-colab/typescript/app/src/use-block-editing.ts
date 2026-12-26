@@ -292,7 +292,8 @@ export function blockMenuActions(
   const actions =
     block?.type === 'topic' ? [...link, ...comment, ...own] : [...comment, ...link, ...own];
   if (block?.type === 'topic' && newTopics.allowed && !guest && !isArchived(block))
-    return [...actions, 'topic-off'];
+    // Its blocks stay, so it is no kind of Delete, which is last.
+    return [...actions.filter((action) => action !== 'delete'), 'topic-off', 'delete'];
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   const topic: readonly BlockMenuAction[] =

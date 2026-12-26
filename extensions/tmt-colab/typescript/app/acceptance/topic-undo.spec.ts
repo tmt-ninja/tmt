@@ -86,7 +86,7 @@ for (const pageStore of [false, true])
         await page.keyboard.press('Delete');
         const without = [billing, ...inside(first, last), other];
         await stands(without);
-        await menu(billing, 'Remove topic');
+        await menu(billing, 'Turn into a heading');
         const heading = [billing, first, last, other];
         await stands(heading);
 
