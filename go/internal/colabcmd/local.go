@@ -836,7 +836,7 @@ func (c *command) confirmDelete(ctx context.Context, args []string) (done bool, 
 	if err != nil {
 		return false, err
 	}
-	stay := topicsStay(len(topics.Topics))
+	stay := topicsStay(topics)
 	if c.ask != nil {
 		yes, err := c.ask(fmt.Sprintf("Delete page %s for good, with its comments and attachments?%s [y/N] ", c.pageName(ctx, id), stay))
 		if err != nil || yes {

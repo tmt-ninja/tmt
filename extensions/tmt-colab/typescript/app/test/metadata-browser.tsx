@@ -14,6 +14,7 @@ import type { ThreadView } from '../src/thread-records.js';
 import type { MetadataAction } from '../src/save.js';
 import { SaveRefused } from '../src/save.js';
 import { PageOperationDialog } from '../src/page-operation-dialog.js';
+import '../src/page-operation-dialog.css';
 import type { ManagementPort, NewPageRequest } from '../src/management.js';
 import { destination, id } from './ask-fixtures.js';
 import vector from '../../../contracts/vectors/discussion-v1.json';

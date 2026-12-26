@@ -45,6 +45,8 @@ import {
   ManageProjectsDialog,
   NewProjectDialog,
   ShortcutDialog,
+  ArchivedTopicsList,
+  PageOperationDialog,
 } from './late-dialogs.js';
 import { pinFailureText } from './pins.js';
 import {
@@ -76,9 +78,9 @@ import { ShortcutMenuRequestSlot } from './shortcut-menu-request.js';
 import { inProjects } from './project-scope.js';
 import { RetentionHint } from './retention-hint.js';
 import { CopyCommand } from './copy-command.js';
-import { PageOperationDialog } from './page-operation-dialog.js';
-import { ArchivedTopicsList } from './archived-topics-list.js';
-import { topicsOnPages, useArchivedTopics } from './archived-topics.js';
+import './page-operation-dialog.css';
+import './archived-topics-list.css';
+import { useArchivedTopics } from './archived-topics.js';
 import { runPageOperations, type PageOperation } from './page-operations.js';
 import { operationStatus } from './page-operation-status.js';
 import { usePageListKeys } from './page-list-keys.js';
@@ -1282,17 +1284,18 @@ export function Home() {
           </Empty>
         </UiTheme>
       )}
-      {archived && port?.bringTopicBack && topics.list && (
+      {archived && port?.topicArchive && (topics.list || topics.failed) && (
         <UiTheme theme={theme}>
           <ArchivedTopicsList
-            list={topics.list}
+            unread={topics.list?.unread ?? 0}
+            failed={topics.failed}
             topics={(topicsInScope ?? []).filter((topic) =>
               `${topic.title} ${topic.code}`
                 .toLowerCase()
                 .includes(filter.text.trim().toLowerCase()),
             )}
-            bringBack={(topic) => port.bringTopicBack!(topic)}
-            onBack={() => {
+            bringBack={(topic) => port.topicArchive!.unarchive(topic.pageId, topic.topicId)}
+            reload={() => {
               void topics.read();
               void router.invalidate();
             }}
@@ -1405,7 +1408,8 @@ export function Home() {
           <PageOperationDialog
             operation={operation?.kind}
             titles={operation ? operation.pages.map(pageTitle) : []}
-            topics={topicsOnPages(topics.list, operation?.pages.map((page) => page.id) ?? [])}
+            pages={operation?.pages.map((page) => page.id)}
+            management={port}
             busy={operating}
             onConfirm={() => void confirmOperation()}
             onCancel={cancelOperation}

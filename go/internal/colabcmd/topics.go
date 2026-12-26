@@ -72,7 +72,7 @@ func tellTopics(out io.Writer, all *serve.Topics) error {
 		}
 		lines = append(lines, fmt.Sprintf("%s  %q, %s\n  tmt colab topic unarchive %s %s", t.Code, t.Title, where, t.Page, t.Topic))
 	}
-	if len(lines) == 0 {
+	if len(lines) == 0 && all.Unread == 0 {
 		lines = append(lines, "No archived topics.")
 	}
 	switch {
@@ -93,12 +93,16 @@ func (c *command) topicsArchivedOn(ctx context.Context, id string) (all *serve.T
 	return all, err
 }
 
-// topicsStay is said before a page is deleted.
-func topicsStay(count int) string {
-	switch count {
-	case 0:
+// topicsStay is said before a page is deleted. One that cannot be read may be
+// of this page too, so there is no number then.
+func topicsStay(on *serve.Topics) string {
+	count := len(on.Topics)
+	switch {
+	case on.Unread > 0:
+		return " Archived topics stay: tmt colab topic ls."
+	case count == 0:
 		return ""
-	case 1:
+	case count == 1:
 		return " 1 archived topic stays: tmt colab topic ls."
 	}
 	return fmt.Sprintf(" %d archived topics stay: tmt colab topic ls.", count)

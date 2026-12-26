@@ -8,7 +8,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // ArchivedTopic is one row of the list of archived topics.
@@ -66,15 +65,13 @@ func ArchivedTopics(ctx context.Context, o *page.Owner, of string) (*Topics, err
 		}
 		rests := topicOf(v)
 		home := str(rests["page"])
-		if !colabmodel.ValidGeneratedID(home) || of != "" && of != home {
+		if !colabmodel.ValidGeneratedID(home) || of != "" && of != home || !topicRests(v) {
 			continue
 		}
+		// The topic's own page is enough to know. The page that it was on only
+		// adds its title, so one that cannot be read hides no topic.
 		if _, read := homes[home]; there[home] && !read {
 			homes[home], _ = o.Read(ctx, home)
-		}
-		held, _ := v.Content["blocks"].(object)
-		if on := homes[home]; on != nil && !archivedOn(on, p.ID, len(held) > 0) || !there[home] && len(held) == 0 && colabschema.TopicRecordOf(v.Content) == "" {
-			continue
 		}
 		row := ArchivedTopic{Topic: p.ID, Page: home, Code: str(rests["code"]), Title: titleOf(v), Gone: !there[home]}
 		if on := homes[home]; on != nil {
@@ -83,16 +80,6 @@ func ArchivedTopics(ctx context.Context, o *page.Owner, of string) (*Topics, err
 		out.Topics = append(out.Topics, row)
 	}
 	return out, nil
-}
-
-// archivedOn tells whether a topic of this page is archived. Its line says so,
-// deleted or not. Without a line, the topic is archived if its own page holds
-// something.
-func archivedOn(v *page.View, topic string, holds bool) bool {
-	blocks, _ := v.Content["blocks"].(object)
-	block, _ := blocks[topic].(object)
-	props, _ := block["props"].(object)
-	return !open(v, topic) && (props["archived"] != nil || holds)
 }
 
 func titleOf(v *page.View) string {

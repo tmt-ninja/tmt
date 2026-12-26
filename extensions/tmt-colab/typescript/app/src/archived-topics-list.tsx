@@ -1,46 +1,47 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@tmt/browser-ui/ui';
-import { bringBackFailure, text } from './strings.js';
-import type { ArchivedTopic, ArchivedTopics, TopicBack } from './archived-topics.js';
-import './archived-topics-list.css';
-
-const t = text.archivedTopics;
+import { archivedTopicsText as t, bringBackFailure } from './archived-topics-strings.js';
+import type { ArchivedTopic } from './archived-topics.js';
+import type { TopicAnswer } from './topic-archive.js';
 
 /** The archived topics under the archived pages, each with its way back. */
 export function ArchivedTopicsList({
-  list,
+  unread,
+  failed,
   topics,
   bringBack,
-  onBack,
+  reload,
 }: {
-  list: ArchivedTopics;
-  /** Those of the list that the search and the projects leave. */
+  /** How many cannot be read now. */
+  unread: number;
+  /** Whether the last read of the list did not work. */
+  failed: boolean;
+  /** Those of the list last known that the search and the projects leave. */
   topics: readonly ArchivedTopic[];
-  bringBack(topic: ArchivedTopic): Promise<TopicBack>;
-  onBack(): void;
+  bringBack(topic: ArchivedTopic): Promise<TopicAnswer>;
+  /** Reads the list again. */
+  reload(): void;
 }) {
   const [busy, setBusy] = useState<string>();
   const [said, setSaid] = useState<{ words: string; failed: boolean; pageId?: string }>();
   async function back(topic: ArchivedTopic) {
     if (busy) return;
     setBusy(topic.topicId);
-    let result: TopicBack;
-    try {
-      result = await bringBack(topic);
-    } catch {
-      result = { refused: '' };
-    }
+    const result = await bringBack(topic);
     setBusy(undefined);
+    // Also after a refusal: another tab may have changed the list.
+    reload();
     if ('refused' in result) {
       setSaid({ words: bringBackFailure(result.refused), failed: true });
       return;
     }
-    const words = topic.pageGone ? t.backAlone(topic.title) : t.back(topic.title, topic.pageTitle);
-    setSaid({ words, failed: false, pageId: result.pageId });
-    onBack();
+    const words = result.moved.apart
+      ? t.backAlone(topic.title)
+      : t.back(topic.title, topic.pageTitle);
+    setSaid({ words, failed: false, pageId: result.moved.pageId });
   }
-  if (!topics.length && !list.unread && !said) return null;
+  if (!topics.length && !unread && !failed && !said) return null;
   return (
     <section className="archived-topics" aria-labelledby="archived-topics-title">
       <h2 id="archived-topics-title">{t.title}</h2>
@@ -87,7 +88,15 @@ export function ArchivedTopicsList({
           ))}
         </ul>
       )}
-      {list.unread > 0 && <p className="archived-topics-from">{t.unread(list.unread)}</p>}
+      {unread > 0 && !failed && <p className="archived-topics-from">{t.unread(unread)}</p>}
+      {failed && (
+        <p className="archived-topics-failed" role="alert">
+          {t.listFailed}{' '}
+          <Button type="button" variant="outline" size="sm" onClick={reload}>
+            {t.tryAgain}
+          </Button>
+        </p>
+      )}
     </section>
   );
 }

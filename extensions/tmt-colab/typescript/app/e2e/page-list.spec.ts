@@ -787,6 +787,82 @@ test('archived topics are under Archived with their code, and come back from the
   await expect(app(page).getByRole('tab', { name: 'Archived, 1' })).toBeVisible();
 });
 
+test('the question before a delete opens whole, and a list that cannot be read says so', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.__archivedTopics = {
+      topics: [
+        {
+          topicId: 'd0000001-1111-4111-8111-000000000001',
+          pageId: 'c0000001-1111-4111-8111-000000000001',
+          code: 'T-120001',
+          title: 'Launch notes',
+          pageTitle: 'Alpha plan',
+          pageGone: false,
+        },
+      ],
+      unread: 0,
+    };
+  });
+  await mount(page);
+  const ask = async (title: string) => {
+    await rows(page)
+      .filter({ hasText: title })
+      .getByRole('button', { name: `More for ${title}` })
+      .click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+  };
+  const dialog = page.getByRole('dialog', { name: /^Delete/ });
+  const stays = dialog.getByText(/archived topic/i);
+
+  // It waits for the count, so that no line comes or goes in it.
+  let known = () => {};
+  await page.exposeFunction('topicsKnown', () => new Promise<void>((done) => (known = done)));
+  await page.evaluate(() => {
+    window.__holdTopics = (window as unknown as { topicsKnown(): Promise<void> }).topicsKnown();
+  });
+  await ask('Beta review');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  known();
+  await expect(dialog).toBeVisible();
+  await expect(stays).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Not for ever: then it says it without a number.
+  await page.evaluate(() => {
+    window.__holdTopics = new Promise(() => {});
+  });
+  await ask('Beta review');
+  await expect(stays).toHaveText('Archived topics stay. You find them under Archived.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Another tab deletes the page: what is said is what was done, not what the row said.
+  await page.evaluate(() => {
+    window.__holdTopics = undefined;
+    window.__pageGone = true;
+  });
+  await app(page)
+    .getByRole('tab', { name: /^Archived/ })
+    .click();
+  const topics = app(page).getByRole('region', { name: 'Topics' });
+  await topics.getByRole('button', { name: 'Bring back “Launch notes”' }).click();
+  await expect(topics.getByRole('status')).toHaveText(
+    '“Launch notes” is now a page of its own. Open the page',
+  );
+
+  await page.evaluate(() => (window.__topicsFail = true));
+  await app(page).getByRole('tab', { name: /^All/ }).click();
+  await app(page)
+    .getByRole('tab', { name: /^Archived/ })
+    .click();
+  await expect(topics.getByRole('alert')).toContainText('The archived topics cannot be read now.');
+  await page.evaluate(() => (window.__topicsFail = false));
+  await topics.getByRole('button', { name: 'Try again' }).click();
+  await expect(topics).toHaveCount(0);
+});
+
 test('a change your machine accepted but has not confirmed says so in plain words at each width and theme', async ({
   page,
 }) => {
