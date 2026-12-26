@@ -2103,8 +2103,9 @@ count too, but the ones deleted first are forgotten before their seven days when
 
 **Pictures** lie in `boards.db` too, sealed with the board's key. An item names one as `file`, the SHA-256 of its bytes.
 PNG, WebP, JPEG and GIF, 1 MiB a picture and 20 MiB a board. A tab adds a picture before the item that names it. One that no item
-names goes after a day, and that of a deleted item with it; a board that needs the room drops those first. A tab that takes back a delete
-adds the picture again if it is gone. Cleaning gives the file's room back in small steps, so that nobody who draws waits for it.
+names goes after a day, and that of a deleted item with it; a board that needs the room drops those first. A change that shows a
+picture which is not there is refused with `COLAB_STATE_MISSING`: the tab adds the picture again and sends the change once more.
+A picture's type is what its bytes say. Cleaning gives the file's room back in small steps, so that nobody who draws waits for it.
 
 **A tab on a board** uses its page socket. It offers `colab-board-v1`; other tabs never get one of these messages.
 
@@ -2118,7 +2119,7 @@ adds the picture again if it is gone. Cleaning gives the file's room back in sma
 | `board-refused`      | Serve | `number`, `code` and `message`. Number `0` refuses the join                                                   |
 | `board-live`         | Both  | What is not finished, such as a growing stroke or a pointer, at most 16 KiB. It is passed on and never stored |
 | `board-ended`        | Serve | The tab was too slow, or its access changed: it joins again                                                   |
-| `board-file-add`     | Tab   | One part of a picture: `file`, `kind` (its type), `index`, `count` and `bytes`                                |
+| `board-file-add`     | Tab   | One part of a picture: `file`, `index`, `count` and `bytes`                                                   |
 | `board-file-added`   | Serve | `next`, the part to send next; `count` once the board has the picture                                         |
 | `board-file-read`    | Tab   | Asks for the part `index` of a picture                                                                        |
 | `board-file`         | Serve | That part, with `kind` and `count`                                                                            |

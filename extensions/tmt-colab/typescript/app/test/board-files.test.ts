@@ -8,7 +8,7 @@ vi.stubGlobal('addEventListener', (_: string, ask: unknown) => asking.add(ask));
 vi.stubGlobal('removeEventListener', (_: string, ask: unknown) => asking.delete(ask));
 
 const PART = 32 * 1024;
-type Frame = { file: string; kind: string; index: number; count: number; bytes: string };
+type Frame = { file: string; index: number; count: number; bytes: string };
 
 /** A serve that keeps pictures. It answers when asked, so that what is on its way can be counted. */
 class Serve {
@@ -44,7 +44,7 @@ class Serve {
     else {
       const whole = there?.parts.length === there?.count && there;
       if (!whole) {
-        const kept = frame.index ? there! : { kind: frame.kind, parts: [], count: frame.count };
+        const kept = frame.index ? there! : { kind: 'image/webp', parts: [], count: frame.count };
         expect(frame.index).toBe(kept.parts.length);
         kept.parts.push(binary(frame.bytes, PART));
         this.has.set(file, kept);

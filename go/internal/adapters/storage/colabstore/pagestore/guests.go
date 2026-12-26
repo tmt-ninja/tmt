@@ -63,7 +63,7 @@ func (s *Store) ForgetGuests(ctx context.Context) error {
 	if !s.guests.Load() {
 		return nil
 	}
-	if err := s.remove(ctx, []removal{{"DELETE FROM guest_devices WHERE ?=1", 1}, {"DELETE FROM guests WHERE ?=1", 1}}); err != nil {
+	if err := s.remove(ctx, []removal{{"DELETE FROM guest_devices WHERE ?=1", []any{1}}, {"DELETE FROM guests WHERE ?=1", []any{1}}}); err != nil {
 		return err
 	}
 	return s.alone(ctx, func(tx *sql.Tx) error {

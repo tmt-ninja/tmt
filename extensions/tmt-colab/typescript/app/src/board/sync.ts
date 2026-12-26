@@ -1,5 +1,5 @@
 import { requireValue, encodeBinary, text as bytesOf } from '@tmt/colab-client';
-import { askBeforeLeaving, BoardFiles } from './files.js';
+import { askBeforeLeaving, type BoardFileRefused, BoardFiles } from './files.js';
 import { MessageParts, WHOLE_CHANGE_BYTES } from '../page-channel.js';
 import { takeBoardLine, type BoardLine, type BoardPort } from './line.js';
 import {
@@ -39,6 +39,8 @@ const PART_BYTES = 32 * 1024;
 const CHANGE_OPS = 15_000;
 const CHANGE_BYTES = 1024 * 1024;
 const MOST_BYTES = 4 * CHANGE_BYTES;
+/** Refusals that are about one draw, and not about those that went out with it. */
+const SPLITS = new Set(['COLAB_CAPACITY', 'COLAB_INVALID', 'COLAB_STATE_MISSING']);
 
 export class BoardChannel implements BoardPort {
   #writer = crypto.randomUUID();
@@ -57,6 +59,9 @@ export class BoardChannel implements BoardPort {
   #queue: (readonly BoardOp[])[] = [];
   /** So many go out one by one, after they were refused together. */
   #alone = 0;
+  /** A picture is stored again before what shows it goes out. Each draw waits for that once. */
+  #held = false;
+  readonly #heldOnce = new WeakSet<readonly BoardOp[]>();
   /** What was on its way when the serve forgot this tab, so it may be stored or not. */
   #unsure: readonly BoardOp[] = [];
   #shown: Items = this.#ordered;
@@ -104,12 +109,6 @@ export class BoardChannel implements BoardPort {
     this.#queue.push(ops);
     this.#stay ??= askBeforeLeaving();
     this.#show();
-    // A full board can have dropped the picture of a deleted item. This tab still has it.
-    for (const op of ops) {
-      const file = 'restore' in op ? this.#shown.get(op.id)?.file : undefined;
-      if (typeof file === 'string')
-        this.#files.keep(file).catch((error) => this.watcher.refused?.(error.code, error.message));
-    }
     this.#next();
     if (!waited) this.watcher.waiting?.(true);
   }
@@ -273,7 +272,7 @@ export class BoardChannel implements BoardPort {
     this.#stay = undefined;
   }
   #next() {
-    if (!this.#joined || !this.#line || this.#sent) return;
+    if (!this.#joined || !this.#line || this.#sent || this.#held) return;
     if (!this.#queue.length) {
       this.#stored();
       this.watcher.waiting?.(false);
@@ -314,17 +313,38 @@ export class BoardChannel implements BoardPort {
     this.#number--;
     const { draws } = this.#sent!;
     this.#sent = undefined;
-    if (draws.length > 1 && (code === 'COLAB_CAPACITY' || code === 'COLAB_INVALID')) {
+    if (draws.length > 1 && SPLITS.has(code as string)) {
       // One of them is at fault, and the others are not lost with it.
       this.#queue.unshift(...draws);
       this.#alone = draws.length;
       this.#next();
       return;
     }
+    const [draw] = draws;
+    if (code === 'COLAB_STATE_MISSING' && !this.#heldOnce.has(draw!))
+      return void this.#pictures(draw!);
+    this.#off(code as string, message as string | undefined);
+  }
+  /** The board gave the room of a picture to another one, before what shows it was stored. */
+  async #pictures(draw: readonly BoardOp[]) {
+    this.#heldOnce.add(draw);
+    this.#queue.unshift(draw);
+    this.#held = true;
+    const items = applyOps(this.#ordered, draw, this.#gone);
+    const files = new Set(draw.flatMap(({ id }) => items.get(id)?.file ?? []));
+    let failed: BoardFileRefused | undefined;
+    for (const file of files)
+      await this.#files.keep(file as string).catch((error: BoardFileRefused) => (failed ??= error));
+    this.#held = false;
+    if (!failed) return this.#next();
+    this.#queue = this.#queue.filter((one) => one !== draw);
+    this.#off(failed.code, failed.message);
+  }
+  #off(code: string, message?: string) {
     // What was drawn since may stand on what was refused, but each item stands for itself.
     this.#show();
     this.watcher.moved(this.#shown);
-    this.watcher.refused?.(code as string, message as string | undefined);
+    this.watcher.refused?.(code, message);
     this.#next();
   }
 }

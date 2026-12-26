@@ -69,7 +69,12 @@ export class BoardFiles {
   /** Stores a picture again that this tab has. The serve says at once if it still has it too. */
   async keep(id: string): Promise<void> {
     const picture = await this.#pictures.get(id)?.catch(() => undefined);
-    if (picture) await this.#store(id, picture.type, new Uint8Array(await picture.arrayBuffer()));
+    if (!picture)
+      throw new BoardFileRefused(
+        'COLAB_STATE_MISSING',
+        'A picture is not with the board any more. Add it again.',
+      );
+    await this.#store(id, picture.type, new Uint8Array(await picture.arrayBuffer()));
   }
 
   connect(line: BoardLine) {
@@ -139,7 +144,6 @@ export class BoardFiles {
         this.#line.send('board-file-add', {
           board: this.board,
           file: job.id,
-          kind: job.kind,
           index: job.next,
           count: job.count,
           bytes: encodeBinary(job.parts[job.next]!),

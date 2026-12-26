@@ -22,6 +22,9 @@ class Serve {
   slow?: (() => void)[];
   parts: Uint8Array[] = [];
   refuse?: string;
+  /** The pictures that it has, and those it has no room for. */
+  files = new Set<string>();
+  full = false;
 
   connect(page: string) {
     const line = {
@@ -42,6 +45,17 @@ class Serve {
               ? missed.length && { missed }
               : this.items.size && { items: Object.fromEntries(this.items) }),
           });
+        } else if (type === 'board-file-add') {
+          const { file, count } = fields;
+          if (this.full && !this.files.has(file as string))
+            return boardFrame(page, {
+              type: 'board-file-refused',
+              board: 'chat',
+              file,
+              code: 'COLAB_CAPACITY',
+            });
+          this.files.add(file as string); // of one part, in these tests
+          boardFrame(page, { type: 'board-file-added', board: 'chat', file, next: count });
         } else if (type === 'board-change') {
           if (fields.change) return this.take(page, fields.change as never);
           this.parts.push(binary(fields.bytes, 32 * 1024));
@@ -69,6 +83,11 @@ class Serve {
     } catch (error) {
       if (error instanceof Refused) return refuse(error.code);
       throw error;
+    }
+    for (const { id } of taken.applied) {
+      const file = taken.items.get(id)?.file as string | undefined;
+      if (file && file !== this.items.get(id)?.file && !this.files.has(file))
+        return refuse('COLAB_STATE_MISSING');
     }
     this.items = taken.items;
     this.gone = new Map(taken.gone);
@@ -150,6 +169,46 @@ describe('a board in two tabs', () => {
     expect([...ann.channel.items.keys()].sort()).toEqual(['a', 'b', 'c', 'd']);
     expect(serve.changes.filter(({ ops }) => ops.some(({ id }) => id === 'b'))).toHaveLength(1);
     expect(waiting).toHaveBeenLastCalledWith(false);
+    ann.channel.close();
+    bob.channel.close();
+  });
+
+  it('stores a picture again before what shows it, if the board gave its room away', async () => {
+    const serve = new Serve();
+    const refused = vi.fn();
+    const [ann, bob] = [tab('p8', { refused }), tab('q8')];
+    serve.connect('p8');
+    serve.connect('q8');
+    const png = (text: string) => new Blob([text], { type: 'image/png' });
+    const file = await ann.channel.addFile(png('one'));
+    serve.files.clear(); // before the item was drawn
+    put(ann.channel, item('p', { kind: 'picture', file }));
+    put(ann.channel, item('b'));
+    expect(serve.items.size).toBe(0);
+    await vi.waitFor(() => expect([...bob.channel.items.keys()]).toEqual(['p', 'b']));
+    expect(serve.files.has(file)).toBe(true);
+
+    const drop = () =>
+      ann.channel.draw(new Map([...ann.channel.items].filter(([id]) => id !== 'p')));
+    const before = ann.channel.items;
+    drop();
+    serve.files.clear();
+    ann.channel.draw(before); // Undo
+    expect(bob.channel.items.has('p')).toBe(false);
+    await vi.waitFor(() => expect(bob.channel.items.has('p')).toBe(true));
+    expect(serve.files.has(file)).toBe(true);
+    expect(refused).not.toHaveBeenCalled();
+
+    drop();
+    serve.files.clear();
+    serve.full = true;
+    ann.channel.draw(before);
+    put(ann.channel, item('c'));
+    await vi.waitFor(() =>
+      expect(refused).toHaveBeenCalledWith('COLAB_CAPACITY', expect.anything()),
+    );
+    for (const { channel } of [ann, bob]) expect([...channel.items.keys()]).toEqual(['b', 'c']);
+    expect(ann.channel.waits).toBe(false);
     ann.channel.close();
     bob.channel.close();
   });

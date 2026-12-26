@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
@@ -35,8 +36,10 @@ func FileID(value []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// AddFile stores a picture before a change names it.
-func (b *Board) AddFile(ctx context.Context, from *Sub, kind string, value []byte, at uint64) (string, error) {
+// AddFile stores a picture before a change names it. Its type is what the bytes
+// say: a browser goes by the name of the file that somebody chose.
+func (b *Board) AddFile(ctx context.Context, from *Sub, value []byte, at uint64) (string, error) {
+	kind := http.DetectContentType(value)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
@@ -44,7 +47,7 @@ func (b *Board) AddFile(ctx context.Context, from *Sub, kind string, value []byt
 		return "", ErrClosed
 	case from.Writer == "":
 		return "", ErrDenied
-	case !slices.Contains(fileTypes, kind) || len(value) == 0:
+	case !slices.Contains(fileTypes, kind):
 		return "", ErrInvalid
 	case len(value) > FileBytes:
 		return "", ErrTooLarge
@@ -53,48 +56,75 @@ func (b *Board) AddFile(ctx context.Context, from *Sub, kind string, value []byt
 		return "", err
 	}
 	id := FileID(value)
-	files, err := b.store.Files(ctx, b.page)
-	if _, there := files[id]; there || err != nil {
+	there, drop, err := b.room(ctx, id, len(value))
+	if there || err != nil {
 		return id, err
 	}
-	size := len(value)
-	for _, f := range files {
-		size += f.Size
-	}
-	if size > BoardFileBytes {
-		// What the board does not show makes room, the oldest first. Who takes
-		// back a delete then has the picture in their tab, and adds it again.
-		shown := names(b.now.items)
-		loose := slices.DeleteFunc(slices.Collect(maps.Keys(files)), func(id string) bool { return shown[id] })
-		slices.SortFunc(loose, func(x, y string) int { return cmp.Or(cmp.Compare(files[x].At, files[y].At), cmp.Compare(x, y)) })
-		var drop []string
-		for _, id := range loose {
-			if size <= BoardFileBytes {
-				break
-			}
-			size -= files[id].Size
-			drop = append(drop, id)
-		}
-		if size > BoardFileBytes {
-			return "", &colabschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the board's pictures would be larger than %d MiB; delete one, or use a new thread's board", BoardFileBytes>>20)}
-		}
-		if err = b.store.DropFiles(ctx, b.page, drop...); err != nil {
-			return "", err
-		}
+	if err = b.store.DropFiles(ctx, b.page, drop...); err != nil {
+		return "", err
 	}
 	return id, b.store.PutFile(ctx, b.page, id, kind, value, at)
 }
 
-// HasFile says whether the board has a picture, so that nobody sends it twice.
-func (b *Board) HasFile(ctx context.Context, id string) (bool, error) {
+// Takes says whether the board has a picture, so that nobody sends it twice,
+// and refuses one that it has no room for before all of it was sent.
+func (b *Board) Takes(ctx context.Context, id string, size int) (there bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	there, _, err = b.room(ctx, id, size)
+	return there, err
+}
+
+// room says whether a picture is there, or else which others go for it. What the
+// board does not show makes room, the oldest first. A tab that puts one of them
+// on the board after that is told so, and adds it again.
+func (b *Board) room(ctx context.Context, id string, size int) (there bool, drop []string, err error) {
 	if b.page == nil {
-		return false, nil
+		return false, nil, nil
 	}
 	files, err := b.store.Files(ctx, b.page)
-	_, there := files[id]
-	return there, err
+	if _, there = files[id]; there || err != nil {
+		return there, nil, err
+	}
+	for _, f := range files {
+		size += f.Size
+	}
+	shown := names(b.now.items)
+	loose := slices.DeleteFunc(slices.Collect(maps.Keys(files)), func(id string) bool { return shown[id] })
+	slices.SortFunc(loose, func(x, y string) int { return cmp.Or(cmp.Compare(files[x].At, files[y].At), cmp.Compare(x, y)) })
+	for _, id := range loose {
+		if size <= BoardFileBytes {
+			break
+		}
+		size -= files[id].Size
+		drop = append(drop, id)
+	}
+	if size > BoardFileBytes {
+		return false, nil, &colabschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the board's pictures would be larger than %d MiB; delete one, or use a new thread's board", BoardFileBytes>>20)}
+	}
+	return false, drop, nil
+}
+
+// hasPictures refuses a change that shows a picture which the board does not
+// have, or has no longer.
+func (b *Board) hasPictures(ctx context.Context, r colabschema.BoardResult) error {
+	var files map[string]pagestore.FileFacts
+	for _, op := range r.Ops {
+		file, _ := r.Board[op.ID]["file"].(string)
+		if before, _ := b.now.items[op.ID]["file"].(string); file == "" || file == before {
+			continue
+		}
+		if files == nil && b.page != nil {
+			var err error
+			if files, err = b.store.Files(ctx, b.page); err != nil {
+				return err
+			}
+		}
+		if _, there := files[file]; !there {
+			return &colabschema.BlockRefused{Code: "COLAB_STATE_MISSING", Reason: "a picture is not with the board any more; add it again"}
+		}
+	}
+	return nil
 }
 
 // File reads a picture, for anybody who sees the board.
@@ -141,12 +171,18 @@ func (b *Board) loose(ctx context.Context, now uint64) ([]string, error) {
 	return out, nil
 }
 
-// checkFiles reads every picture, and compares it with its name.
+// checkFiles reads every picture, and compares it with its name. What the board
+// shows has to be among them.
 func (b *Board) checkFiles(ctx context.Context) error {
 	if b.page == nil {
 		return nil
 	}
 	files, err := b.store.Files(ctx, b.page)
+	for id := range names(b.now.items) {
+		if _, there := files[id]; !there && err == nil {
+			err = fmt.Errorf("whiteboard %s shows a picture that is not stored; delete it there first", b.id)
+		}
+	}
 	for id := range files {
 		if err != nil {
 			break
