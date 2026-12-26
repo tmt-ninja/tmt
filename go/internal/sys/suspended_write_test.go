@@ -25,6 +25,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+
+	"modernc.org/sqlite"
 )
 
 const (
@@ -209,8 +211,10 @@ func TestNoStoreStaysLockedBesideASuspendedProcess(t *testing.T) {
 			if err := clitest.Start(child); err != nil {
 				t.Fatal(err)
 			}
-			// A process that never stops ends the wait below.
-			late := time.AfterFunc(time.Minute, func() { _ = sys.KillChildGroup(child.Process.Pid) })
+			// A process that does not stop ends the wait below. The limit is for one
+			// stop, not for all of them.
+			const stopWithin = 20 * time.Second
+			late := time.AfterFunc(stopWithin, func() { _ = sys.KillChildGroup(child.Process.Pid) })
 			defer func() {
 				late.Stop()
 				_ = sys.KillChildGroup(child.Process.Pid)
@@ -221,6 +225,7 @@ func TestNoStoreStaysLockedBesideASuspendedProcess(t *testing.T) {
 			}
 			for stop := range 80 {
 				time.Sleep(rand.N(5 * time.Millisecond))
+				late.Reset(stopWithin)
 				if err := child.Process.Signal(sys.TerminalSuspendSignal()); err != nil {
 					t.Fatal(err)
 				}
@@ -243,22 +248,32 @@ func TestNoStoreStaysLockedBesideASuspendedProcess(t *testing.T) {
 	}
 }
 
-// writeBeside writes as another process does. A plain connection would take the
-// Core store's WAL file away when it closes, which no command does.
-func writeBeside(ctx context.Context, root home.Root, file string) error {
-	if file == home.DatabaseName {
-		store, err := storage.Open(ctx, root)
-		if err != nil {
-			return err
-		}
-		return errors.Join(store.Write(ctx, func(ports.StoreTx) error { return nil }), store.Close())
-	}
+// writeBeside takes the write lock as another process does and gives it back. It
+// opens the file anew each time and does no more: a whole store reads its schema
+// first, which is a quarter of a second under the race detector, 80 times (#9509).
+// Like every command it leaves the WAL file where it is.
+func writeBeside(ctx context.Context, root home.Root, file string) (err error) {
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(root.Dir, file)+"?_pragma=busy_timeout(100)")
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, "BEGIN IMMEDIATE; COMMIT")
-	return errors.Join(err, db.Close())
+	defer func() { err = errors.Join(err, db.Close()) }()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, conn.Close()) }()
+	if err := conn.Raw(func(driver any) error {
+		kept, err := driver.(sqlite.FileControl).FileControlPersistWAL("main", 1)
+		if err == nil && kept != 1 {
+			err = errors.New("the WAL file would go away")
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	_, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE; COMMIT")
+	return err
 }
 
 func TestSuspendedStepChild(t *testing.T) {
