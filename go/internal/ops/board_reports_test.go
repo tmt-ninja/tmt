@@ -451,3 +451,34 @@ func TestLastTextIsForTheViewerWhoJoinedTheTurn(t *testing.T) {
 		}
 	}
 }
+
+// Core records the last text of a Codex turn also as the reply to the agent
+// that asked. With everyone's messages it stands once, with its time.
+func TestAnswerToAnotherAgentStandsOnce(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		t.Run(fmt.Sprintf("opened later %t", later), func(t *testing.T) {
+			f := reportFilm(t, [2]uint16{160, 44}, later, func(f *chatFilm) {
+				f.entries = append(f.entries, f.input("a", "b", timelineOther, "qa-1", "question-a"))
+				f.answer("b", longReport)
+				reply := func(request, text string) *Object {
+					return Obj("entryId", "reply-"+text[:3], "inputBatchId", "b", "kind", "reply", "requestId", request, "availability", "retained",
+						"text", text, "truncated", false, "originalBytes", Num(len(text)), "acknowledgements", []any{}, "acknowledgementsTruncated", false)
+				}
+				f.entries = append(f.entries, reply("a", "An answer before the last text"), reply("a", longReport))
+			})
+			for range 3 {
+				chat, want := strings.Join(f.chat(), "\n"), 1
+				if f.app.onlyUs {
+					want = 0
+				}
+				for _, text := range []string{"the answer-report", "An answer before the last text"} {
+					if got := strings.Count(chat, text); got != want {
+						t.Errorf("filter %t: %q is there %d times, want %d:\n%s", f.app.onlyUs, text, got, want, chat)
+					}
+				}
+				f.app.toggleOnlyUs()
+				f.draw()
+			}
+		})
+	}
+}
