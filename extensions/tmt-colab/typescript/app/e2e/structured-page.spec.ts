@@ -6764,6 +6764,93 @@ test('a press on a control of a question never selects the block (#9465)', async
   await expect(chosen).toHaveCount(1);
 });
 
+// No list of names: whatever a block draws that takes the focus, also one that comes later.
+for (const content of ['spec', 'layout', 'charts', 'diagrams'])
+  test(`a press on any control of the ${content} page never selects its block (#9465)`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page, content);
+    await expect(host.locator('[data-block-id]').first()).toBeVisible();
+    const selecting = await host.evaluate(async (root) => {
+      const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      const controls = [
+        ...root.querySelectorAll<HTMLElement>(
+          '[data-block-id] :is(label, button, input, select, textarea, summary, a[href], [contenteditable="true"], [role="button"], [role="tab"], [role="row"])',
+        ),
+      ];
+      const faults: string[] = [];
+      let pressed = 0;
+      for (const control of controls) {
+        if (!control.isConnected || control.matches(':disabled')) continue;
+        pressed++;
+        // Its own work is not wanted here, only what the block makes of the press.
+        const stay = (event: Event) => event.preventDefault();
+        addEventListener('click', stay, { capture: true, once: true });
+        control.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await frame();
+        if (root.querySelector('[data-chosen]')) {
+          faults.push(control.outerHTML.slice(0, 120));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          break;
+        }
+      }
+      return { faults, pressed };
+    });
+    console.log(content, selecting.pressed);
+    expect(selecting.faults).toEqual([]);
+    // The block itself still answers a press on what is no control.
+    const plain = host
+      .locator('[data-kind="question"] .tmt-block-question-mark, .structured-diagram-drawing')
+      .first();
+    if (await plain.count()) {
+      await plain.click();
+      await expect(host.locator('[data-chosen]')).toHaveCount(1);
+    }
+  });
+
+// QA-412: a field in a block has the caret for as long as the person types in it.
+for (const field of ['Message', 'Other…'] as const)
+  test(`${field} in a question takes every key, also in a selected block (#9465)`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page, 'spec');
+    const question = host.locator(`[data-block-id="${QUESTION}"]`);
+    if (field === 'Message') await question.getByRole('button', { name: 'Discuss Mockup' }).click();
+    else await question.getByText('Other…', { exact: true }).click();
+    const input =
+      field === 'Message'
+        ? question.locator('.question-discuss-panel').getByRole('combobox', { name: 'Message' })
+        : question.locator('textarea');
+    const client = await page.context().newCDPSession(page);
+    const letters = 'the quick brown fox jumps over it '.repeat(3);
+    const type = async () => {
+      await page.keyboard.type(letters);
+      for (const text of ['ㄋ', 'ㄋㄧ', 'ㄋㄧˇ'])
+        await client.send('Input.imeSetComposition', {
+          text,
+          selectionStart: text.length,
+          selectionEnd: text.length,
+        });
+      await client.send('Input.insertText', { text: '你' });
+      await expect(input).toBeFocused();
+    };
+    const words = () =>
+      input.evaluate((node) =>
+        node instanceof HTMLTextAreaElement ? node.value : (node.textContent ?? ''),
+      );
+    await input.click();
+    await type();
+    await expect(host.locator('[data-chosen]')).toHaveCount(0);
+    expect(await words()).toContain(`${letters}你`);
+    // Selected on purpose first, then a press into the field.
+    await question.locator('.tmt-block-question-mark').click();
+    await expect(question).toHaveAttribute('data-chosen');
+    await input.click();
+    await page.keyboard.press(textEnd);
+    await type();
+    expect((await words()).split(`${letters}你`)).toHaveLength(3);
+  });
+
 test('an answer is not called answered, and leaving asks first, until its agent was asked (#9353)', async ({
   page,
 }) => {

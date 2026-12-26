@@ -24,6 +24,7 @@ import {
   tableColumns,
   type EntryType,
 } from './block-model.js';
+import { OWN_FIELD } from './use-block-range.js';
 import { filterInsert, insertType, opensInsert, type InsertEntry } from './block-insert.js';
 import { BlockHistory, RUN_PAUSE_MS } from './block-history.js';
 import {
@@ -851,7 +852,9 @@ export function useBlockEditing(
   // One selection at a time (#9057): blocks that are selected end the marking of letters, and
   // letters that are marked end the selection of blocks (`useBlockRange`).
   useEffect(() => {
-    if (selection && !sync.current && !inWaiting(document.activeElement))
+    const active = document.activeElement;
+    // The caret of a field that has the focus is no marking: without it the field takes no key.
+    if (selection && !sync.current && !inWaiting(active) && !active?.matches(OWN_FIELD))
       getSelection()?.removeAllRanges();
   }, [selection]);
   const endSelection = useCallback(() => setSelection(undefined), []);

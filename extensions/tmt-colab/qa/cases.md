@@ -715,12 +715,18 @@ IDs are never reused. A removed case leaves a gap.
      Discuss, the arrow that folds it, and Send.
   2. Before each press, hold the pointer still on the button. Do it in light and in dark.
   3. Press an empty place of the question, and look at its buttons again under the pointer.
-- **Expected:** Only step 3 selects the block (it turns blue). Every button shows its words at rest, under the
+  4. Open Discuss, press into the message box and type a few sentences without a pause, some of them with
+     an input method (Zhuyin or Pinyin). Do the same in the field of Other, in a comment, in a table cell and
+     in a field that a mockup draws. Do it once more after step 3, with the block still blue.
+- **Expected:** Only step 3 selects the block (it turns blue). In step 4 the caret stays in the field and
+  every letter arrives. Every button shows its words at rest, under the
   pointer, with keyboard focus, while pressed, while it works and when it is off.
 - **Reproduce:** On a version without the fix, a press on the words of a choice turns the block blue, and Send is
-  an empty dark box under the pointer.
+  an empty dark box under the pointer. A press into the message box turns the block blue and the box takes
+  no key.
 - **Verify:** Each control once in both themes, at 1440 and 390 px.
-- **Automated by:** "a press on a control of a question never selects the block" in
+- **Automated by:** "a press on a control of a question never selects the block" and "takes every key,
+  also in a selected block" in
   `e2e/structured-page.spec.ts`, and `e2e/button-states.spec.ts`, which measures the contrast of every
   button variant in every state.
 - **Origin:** #9465
