@@ -31,6 +31,13 @@ type OpenHost interface {
 	Open(ctx context.Context, session, directory, command string) (string, error)
 }
 
+// RestartedHost keeps its panes over a restart of its server.
+type RestartedHost interface {
+	OpenHost
+	// SameServer reports whether the server that Open uses is the saved one.
+	SameServer(ctx context.Context, saved SnapshotServer) bool
+}
+
 // Source is an acquired snapshot of any host, as every other host can open it.
 type Source struct {
 	Host     string
@@ -49,6 +56,7 @@ type Source struct {
 // SourceMember is a member that a snapshot can start.
 type SourceMember struct {
 	ID, Name string
+	Headless bool
 	// Unverified says that TMT saved the member from its record alone.
 	Unverified bool
 	// Unnamed says that an older release saved its pane without a name, and
@@ -67,24 +75,20 @@ func (s Source) Members() []SourceMember {
 			slices.ContainsFunc(members, func(member SourceMember) bool { return member.ID == identity.ID }) {
 			continue
 		}
-		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Unverified: identity.Unverified != nil,
+		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Headless: identity.Headless, Unverified: identity.Unverified != nil,
 			Unnamed: identity.Unverified != nil && *identity.Unverified == paneUnnamed, Ended: identity.Ended})
 	}
 	return members
 }
 
 // Without leaves out members that another snapshot opens. Their panes stay as
-// plain shells where the layout is kept, and are not opened otherwise.
-func (s Source) Without(claimed map[string]bool, keepLayout bool) Source {
-	var panes []SnapshotPane
-	for _, pane := range s.Document.Snapshot.Panes {
-		if pane.Identity != nil && pane.Command == nil && claimed[pane.Identity.ID] {
-			if !keepLayout {
-				continue
-			}
-			pane.Identity = nil
+// plain shells in a layout, and get no tab of their own.
+func (s Source) Without(claimed map[string]bool) Source {
+	panes := slices.Clone(s.Document.Snapshot.Panes)
+	for i := range panes {
+		if pane := &panes[i]; pane.Identity != nil && pane.Command == nil && claimed[pane.Identity.ID] {
+			pane.Identity, pane.LeftBy = nil, pane.Identity.ID
 		}
-		panes = append(panes, pane)
 	}
 	s.Document.Snapshot.Panes = panes
 	if s.builtin != nil {
@@ -158,7 +162,7 @@ func (s Source) BuiltinMembers() (choice BuiltinRestoreChoice, others int) {
 	}
 	seen := make(map[string]bool)
 	members := []BuiltinMember{}
-	rows := s.panes(nil, "")
+	rows := s.panes(nil, "", "")
 	for _, row := range rows {
 		identity := row.saved.Identity
 		if identity == nil || row.saved.Command != nil {
@@ -185,11 +189,13 @@ func (s Source) BuiltinMembers() (choice BuiltinRestoreChoice, others int) {
 }
 
 // panes plans every saved pane in the order the person sees them. A tab of its
-// own holds any pane, so a floating pane needs no special case here.
-func (s Source) panes(records []PreviewRecord, executable string) []preparedRevival {
+// own holds any pane, so a floating pane needs no special case here. The pane of
+// a member who opens elsewhere would only be an empty tab.
+func (s Source) panes(records []PreviewRecord, executable, destination string) []preparedRevival {
 	snapshot := s.Document.Snapshot
 	snapshot.Windows = nil
-	rows := prepareRevival(snapshot, records, executable)
+	snapshot.Panes = slices.DeleteFunc(slices.Clone(snapshot.Panes), func(pane SnapshotPane) bool { return pane.LeftBy != "" })
+	rows := prepareRevival(snapshot, records, executable, destination)
 	orderAsShown(snapshot, rows)
 	return rows
 }
@@ -210,7 +216,7 @@ type Plan struct {
 	Waiting []string
 }
 
-func (s Source) plan(ctx context.Context, root home.Root, executable string, running MemberRunning) ([]preparedRevival, []PreviewRecord, error) {
+func (s Source) plan(ctx context.Context, root home.Root, executable, destination string, running MemberRunning) ([]preparedRevival, []PreviewRecord, error) {
 	snapshot := s.Document.Snapshot
 	records, err := readSettled(ctx, func(ctx context.Context) ([]PreviewRecord, error) { return ReadPreviewRecords(ctx, root, snapshot) })
 	if err != nil {
@@ -219,7 +225,7 @@ func (s Source) plan(ctx context.Context, root home.Root, executable string, run
 	if len(records) == 0 && slices.ContainsFunc(snapshot.Panes, func(pane SnapshotPane) bool { return pane.Identity != nil }) {
 		return nil, nil, ErrRestoreMembersUnknown
 	}
-	rows := s.panes(records, executable)
+	rows := s.panes(records, executable, destination)
 	skipRunningMembers(ctx, rows, records, running)
 	holdMembers(rows, s.Held)
 	return rows, records, nil
@@ -227,7 +233,7 @@ func (s Source) plan(ctx context.Context, root home.Root, executable string, run
 
 // Plan reads current identities and hosts without changing anything.
 func (s Source) Plan(ctx context.Context, root home.Root, running MemberRunning) (Plan, error) {
-	rows, _, err := s.plan(ctx, root, "", running)
+	rows, _, err := s.plan(ctx, root, "", "", running)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -254,12 +260,14 @@ func (s Source) Plan(ctx context.Context, root home.Root, running MemberRunning)
 	return plan, nil
 }
 
-// Open opens the snapshot in a host that did not save it. A member that runs
-// anywhere stays there. Panes an earlier open made and that still exist are not
-// made again.
+// Open opens the snapshot in a host, pane by pane. A member that runs anywhere
+// stays there. Panes an earlier open made and that still exist are not made
+// again. The host that saved it can keep its panes: there a plain pane that is
+// still open is not opened twice. A member always gets a new pane: nobody can
+// prove that no person typed in the old one, so nothing is ever typed there.
 func (s Source) Open(ctx context.Context, root home.Root, hostName string, host OpenHost, executable string, running MemberRunning) (OpenResult, error) {
 	snapshot := s.Document.Snapshot
-	rows, records, err := s.plan(ctx, root, executable, running)
+	rows, records, err := s.plan(ctx, root, executable, hostName, running)
 	if err != nil {
 		return OpenResult{}, err
 	}
@@ -276,6 +284,9 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 		return OpenResult{}, err
 	}
 	opened := readOpened(root, hostName, server)
+	keeper, keeps := host.(RestartedHost)
+	keeps = keeps && s.Host == hostName && snapshot.Server.ID != nil && keeper.SameServer(ctx, snapshot.Server)
+	sameRun := keeps && server == snapshot.Server.Process
 	// A start that ends with an error says so here, whatever shell the host runs.
 	ended, err := os.MkdirTemp("", "tmt-open-")
 	if err != nil {
@@ -310,7 +321,7 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 			pane.Status, pane.Message = "failed", "failed (not attempted: the host stopped answering; start it and restore again, which opens only what is missing)"
 		case member && known:
 			pane.Status, pane.Message = "needs_you", "needs you (its pane is open, but it is not running; "+row.retry("")+")"
-		case known:
+		case known || !member && keeps && (sameRun || live[row.saved.Native] || !complete):
 			pane.Status, pane.Message = "skipped", "skipped (already open)"
 		default:
 			command, mark := openCommand(root, row.argv), ""
@@ -327,6 +338,12 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 				break
 			}
 			pane.Native = &native
+			if server.PID == 0 {
+				// The first pane started the server.
+				if now, _, _, err := host.Observe(ctx); err == nil {
+					server, opened.Server = now, snapshotProcessWire(now)
+				}
+			}
 			opened.Panes[key] = native
 			if err := writeOpened(root, hostName, opened); err != nil && len(result.Failures) == 0 {
 				result.Failures = append(result.Failures, "Could not record the opened panes, so opening again would open plain panes twice: "+err.Error())
@@ -459,6 +476,9 @@ type openedPanes struct {
 
 func openedFile(hostName string) string { return "restore-opened-" + hostName + ".json" }
 
+// standsForLimit bounds the name of the saved pane that another one stands for.
+const standsForLimit = 256
+
 // readOpened starts afresh for another server, whose panes are gone, and for a
 // record it cannot read: the worst that follows is a plain pane opened twice.
 func readOpened(root home.Root, hostName string, server core.ProcessIncarnation) openedPanes {
@@ -486,13 +506,13 @@ func WriteOpenReport(root home.Root, hostName string, value any) (string, error)
 	return writeRestoreReport(root, "restore-last-"+hostName+".json", value)
 }
 
-// SelectorSources lists the stores that hold a selector: tmux sockets, and
-// whether the built-in store does. A generation names its bytes, so any one of
-// its stores is right; a manual name can mean different snapshots.
-func SelectorSources(root home.Root, selector string) (sockets []string, builtin bool, err error) {
-	for _, socket := range RecordedSockets(root) {
-		if _, err := Acquire(root, socket, selector, ""); err == nil {
-			sockets = append(sockets, socket)
+// SelectorSources lists the stores that hold a selector: servers, and whether
+// the built-in store does. A generation names its bytes, so any one of its
+// stores is right; a manual name can mean different snapshots.
+func SelectorSources(root home.Root, selector string) (servers []RecordedServer, builtin bool, err error) {
+	for _, server := range AllServers(root) {
+		if _, err := AcquireSource(root, server.Host, server.Socket, selector, ""); err == nil {
+			servers = append(servers, server)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, false, err
 		}
@@ -501,5 +521,5 @@ func SelectorSources(root home.Root, selector string) (sockets []string, builtin
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, false, err
 	}
-	return sockets, err == nil, nil
+	return servers, err == nil, nil
 }

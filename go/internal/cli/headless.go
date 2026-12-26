@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -175,13 +177,102 @@ func (app application) runHeadless(ctx context.Context, root home.Root, inv invo
 		return fail(headlessStartFailure(err, "No conversation was opened."))
 	}
 	_, _ = fmt.Fprintln(stdout, "Headless: this terminal only shows. Write to the agent on the board ("+flavor.Binary+" ops) or with "+flavor.Binary+" talk.")
+	observe := func(event headless.Event) error {
+		bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		return app.observeRunnerTurn(bounded, root, pane, conversation, start, event)
+	}
+	// A new thread may not have a rollout until the first turn.
+	if err := observe(headless.Event{}); err != nil && start.Conversation != "" {
+		_ = warn(stderr, err.Error())
+	}
 	left, err := headless.Serve(ctx, headless.Member{Root: root, Pane: pane, Agent: agent, Conversation: conversation,
-		Observer: observer, Screen: stdout, BelowAgent: observer.BelowAgent})
+		Observer: observer, Screen: stdout, BelowAgent: observer.BelowAgent,
+		ObserveTurn: observe,
+		TurnEnded: func() {
+			bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			app.continueWaitingOperations(bounded, root, conversation)
+		},
+		Waiting: func(waiting bool) error {
+			bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			return recordWaitingQuestion(bounded, root, pane, waiting)
+		}})
 	warnCommandsLeft(stderr, left)
 	if err != nil {
 		return fail(bindingFailure("HEADLESS_FAILED", err.Error()+".", 1))
 	}
 	return 0
+}
+
+// observeRunnerTurn has first-hand evidence of the thread from the child
+// it owns. It still needs the exact admitted launcher, pane and incarnation.
+func (app application) observeRunnerTurn(ctx context.Context, root home.Root, pane, conversation string, start headless.Start, event headless.Event) error {
+	refused := errors.New("Could not verify the runner for this conversation. Check the member before restarting.")
+	claim, probe, failure, builtin := app.observeVerifiedHookCaller(ctx, root)
+	if !builtin || failure != nil || claim.pane.PaneID != pane || probe.Server.Host != core.BuiltinHost {
+		return refused
+	}
+	self := ownNoticeProcess(ctx)
+	if self == nil {
+		return refused
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		return refused
+	}
+	defer store.Close()
+	capture, err := loadHookCapture(ctx, store, nil, claim, probe)
+	if err != nil || capture.Binding.ID == "" || capture.Owner.PID != uint64(os.Getppid()) || !processAlive(ctx, &capture.Owner) {
+		return refused
+	}
+	binding := capture.Binding
+	if state, _ := core.EvaluateBinding(capture.Identity, &binding, probe); state != core.BindingActive || binding.Session.RuntimeState != "running" || binding.Session.Runtime == nil || *binding.Session.Runtime != *self || binding.Session.PlainProgram != nil {
+		return refused
+	}
+	evidence := codexHookEvidence{expected: binding, owner: capture.Owner, main: *self, mode: core.ResumeRuntimeEmbedded, observedAt: capture.ObservedAtMs, probe: probe}
+	if id := binding.Session.ProviderSessionID; id != nil && *id != conversation {
+		return errors.New("Codex and the member reported different conversations. Nothing was replaced.")
+	}
+	if binding.Session.ProviderSessionID == nil {
+		if runtime.ProbeSessionPresence(ctx, core.DriverCodex, conversation, invoke.LookupEnv) != runtime.SessionPresent {
+			if event.Kind == headless.EventTurnStarted {
+				return nil
+			}
+			return errors.New("Codex has not saved this conversation for resume.")
+		}
+		launch := codex.LifecycleHook{Session: conversation, Transition: codex.HookStarted}
+		if start.Conversation != "" {
+			launch.Transition = codex.HookResumed
+		}
+		if start.Model != "" {
+			launch.Model = &start.Model
+		}
+		if ok, err := commitCodexHook(ctx, store, launch, evidence, false); err != nil || !ok {
+			return errors.New("Could not record this Codex conversation for resume.")
+		}
+		capture, err = loadHookCapture(ctx, store, nil, claim, probe)
+		if err != nil || capture.Binding.ID != binding.ID {
+			return refused
+		}
+		evidence.expected = capture.Binding
+		_, _ = workspace.CaptureBuiltinEvent(ctx, root)
+	}
+	if !exactCodexActivitySession(evidence, conversation) {
+		return refused
+	}
+	switch event.Kind {
+	case headless.EventTurnStarted:
+		return store.Write(ctx, func(tx ports.StoreTx) error {
+			_, err := tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main, Session: conversation, Turn: event.ID, Model: start.Model, Kind: core.CodexHookTurnStarted, Mode: evidence.mode, ObservedAtMs: hookNowMs()})
+			return err
+		})
+	case headless.EventTurnEnded:
+		_, err := app.commitCodexActivity(ctx, root, store, evidence, codex.ActivityHook{Session: conversation, Turn: event.ID, Model: start.Model, Kind: codex.HookTurnEnded, Interrupted: event.State != "done"}, true)
+		return err
+	}
+	return nil
 }
 
 // warnCommandsLeft shows what could not be ended: it is never silent.
@@ -197,18 +288,61 @@ func warnCommandsLeft(stderr io.Writer, left []headless.Command) {
 	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "look at each, then end it with: kill PROCESS")
 }
 
+const questionMark = "member.headless-question"
+
+// Only the current runner can change the marker for its member.
+func recordWaitingQuestion(ctx context.Context, root home.Root, pane string, waiting bool) error {
+	self := ownNoticeProcess(ctx)
+	if self == nil {
+		return errors.New("could not identify the question owner")
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.Write(ctx, func(tx ports.StoreTx) error {
+		rows, err := tx.Bindings().ListByPane(core.BuiltinHost, pane)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].Session.Runtime == nil || *rows[0].Session.Runtime != *self {
+			return errors.New("the question owner changed")
+		}
+		change := core.MetadataChange{Key: questionMark}
+		if waiting {
+			change.Value = new("waiting")
+		}
+		_, err = tx.Identities().ApplyMetadata(rows[0].IdentityID, []core.MetadataChange{change})
+		return err
+	})
+}
+
 // recordHeadless keeps where this member lives from this start on.
 func (app application) recordHeadless(ctx context.Context, store ports.Store, id core.IdentityID, stderr io.Writer) {
 	err := store.Write(ctx, func(tx ports.StoreTx) error {
 		metadata, err := tx.Identities().ReadMetadata(id)
-		if err != nil || (metadata[core.MemberHeadlessKey] != "") == app.headless() {
+		if err != nil {
 			return err
 		}
-		change := core.MetadataChange{Key: core.MemberHeadlessKey}
-		if app.headless() {
-			change.Value = new("true")
+		var changes []core.MetadataChange
+		if (metadata[core.MemberHeadlessKey] != "") != app.headless() {
+			change := core.MetadataChange{Key: core.MemberHeadlessKey}
+			if app.headless() {
+				change.Value = new("true")
+			}
+			changes = append(changes, change)
 		}
-		_, err = tx.Identities().ApplyMetadata(id, []core.MetadataChange{change})
+		switch metadata[questionMark] {
+		case "waiting":
+			changes = append(changes, core.MetadataChange{Key: questionMark, Value: new("lost")})
+		case "lost":
+			changes = append(changes, core.MetadataChange{Key: questionMark})
+		}
+		if len(changes) == 0 {
+			return nil
+		}
+		_, err = tx.Identities().ApplyMetadata(id, changes)
 		return err
 	})
 	if err != nil {

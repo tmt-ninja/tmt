@@ -475,7 +475,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				if a.conflictOf(row.Target.Identity) != nil {
 					operation = &memberOperation{state: "needs_you"}
 				}
-				if operation != nil {
+				// One that waits for the turn to end waits for this answer too.
+				asks := glance != nil && glance.menu != nil || len(a.openForms(snapshot, row.Target.Identity)) > 0
+				if operation != nil && !(asks && operation.state == "waiting") {
 					if shown, ok := a.operationState(operation, stateWidth); ok {
 						width := shown.Width()
 						state, primaryWidth, attention = shown, &width, []bool{true}

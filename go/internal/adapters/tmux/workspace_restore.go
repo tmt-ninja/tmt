@@ -758,6 +758,20 @@ func (h *WorkspaceRestoreHost) AdoptBootstrap(ctx context.Context, session, mark
 	return target, found
 }
 
+// LivePanes lists the panes that the server had when the restore began.
+func (h *WorkspaceRestoreHost) LivePanes() map[string]bool {
+	panes := make(map[string]bool, len(h.live))
+	for _, pane := range h.live {
+		panes[pane.Pane] = true
+	}
+	return panes
+}
+
+// Restored says that an earlier restore had opened a saved layout on this server.
+func (h *WorkspaceRestoreHost) Restored() bool {
+	return slices.ContainsFunc(h.live, func(pane markedPane) bool { return pane.mark != "" })
+}
+
 // Marked says that a live pane stood for this saved one when the restore began.
 func (h *WorkspaceRestoreHost) Marked(mark string) bool {
 	return slices.ContainsFunc(h.live, func(pane markedPane) bool { return pane.mark == mark })

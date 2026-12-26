@@ -672,6 +672,9 @@ def verify(directory):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["cli-shards"]:  # For a caller that runs them on separate runners.
+            print(json.dumps({"package": CLI, "shards": ORDINARY_CLI_SHARDS}))
+            sys.exit()
         operation, path, *extra = sys.argv[1:]
         if operation == "nativecompat":
             output, = extra

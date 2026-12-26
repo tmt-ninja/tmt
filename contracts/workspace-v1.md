@@ -246,17 +246,16 @@ A declined choice restores nothing. No broad consent flag is added.
 
 Version 1 list JSON is `{version,socket,snapshots}`. Save adds its entry fields
 to `{version,socket}`; remove returns `{version,socket,name,removed:true}`. Missing
-explicit selections use `WORKSPACE_SNAPSHOT_NOT_FOUND` (exit 3). Busy manual
-publication is `WORKSPACE_BUSY` (exit 5), duplicate names are
+explicit selections use `WORKSPACE_SNAPSHOT_NOT_FOUND` (exit 3). Save and
+remove wait up to five seconds for a capture that is being published; a store
+that stays busy is `WORKSPACE_BUSY` (exit 5), duplicate names are
 `WORKSPACE_SNAPSHOT_EXISTS` (exit 5), and the manual cap is
 `WORKSPACE_SNAPSHOT_LIMIT` (exit 1). Digest mismatch is exit 5. Invalid selector
 or digest syntax remains a parser `USAGE_ERROR`.
 
 The digest is lowercase SHA-256 of the exact acquired bytes, including
 whitespace, not a re-encoding. There is no lock held through launch or new token
-store. An explicit socket selects tmux recovery outside its original pane;
-implicit external-host recovery returns `WORKSPACE_HOST_UNSUPPORTED`, never an
-empty inventory or default-host fallback.
+store. An explicit socket selects the saved server with that socket, of any host, outside its original pane.
 
 Manual names contain 1–64 lowercase ASCII letters, digits, underscores or
 hyphens, starting with a letter or digit; `latest` is reserved. Manual
@@ -264,6 +263,32 @@ hyphens, starting with a letter or digit; `latest` is reserved. Manual
 without refreshing it. Its 16-name cap, no-replacement publication, explicit
 removal and names disjoint from `g:` are unchanged. Manual saves cannot be
 removed by automatic retention.
+
+## Hosts with a driver
+
+A host whose driver answers [`layout`](driver-protocol-v1.md#layout) and gives a `serverId`, as Rex does, is saved like tmux: same
+document, generations, protection, owed members and names. Another host has nothing saved, and its members are `host_not_saved`.
+
+- **Store.** `<global_dir>/workspace/<host>-<sha256(socket)>/`. Older releases pass over the name.
+- **Document.** `server.host` names the host and `server.id` is the `serverId`. Each pane has the host's own ID in `native`
+  and a tmux ID made from it in `id`. Layouts are drawn on a grid of 1000 × 1000 cells, as a driver gives shares and no
+  sizes. A floating pane and a `detached` one, which no window shows, are saved as windows of their own.
+- **Capture.** After a binding change, a member's launch, a provider hook and an upgrade. Observing takes at most 1 second.
+  An answer that is not whole saves nothing.
+- **An empty answer.** A server without panes, as right after its start, is never saved. Members that a new run lacks
+  stay [owed](#owed-members), so a save made while they are still closed loses nobody.
+- **Another `serverId`** on the same socket is another server. Its panes are not those of the snapshot; the members stay owed.
+
+### Panes that outlive a restart
+
+Rex gives a pane the same ID after a restart, with a new shell in it. A restore types no text and sends no key into a pane that was
+there before: a person may have typed in it, and neither Rex nor the system can prove that nobody did. So every member starts in a new
+tab, and the old pane stays as it is; the list before the question and the result say so. Plain panes that are there already are not opened a second time.
+
+A binding of an earlier server run does not hold its pane once the recorded server, shell, agent and launcher have provably ended,
+each by process number and start time. One that cannot be read counts as running, and the start is refused with `NAME_ALREADY_ACTIVE`.
+
+A restart of the server in the same release is covered by a test. An upgrade of Rex itself between save and restore is not tried.
 
 ## Built-in host snapshots
 
@@ -273,7 +298,15 @@ loses no durable state, so a built-in document records only what a restart loses
 members were running and where. Version 1 is `{version:1, host:"pty", capturedAtMs, members}`;
 each member is `{cwd, identity}`, with `cwd` the program's live directory (`null` when it could
 not be read) and `identity` the same annotation as a tmux pane's. The `host` key keeps the two
-codecs disjoint. A member is recorded only when its binding, supervisor and program incarnation
+codecs disjoint. A [headless member](headless-agents-v1.md) has `headless: true` on its saved
+identity. Absence means a terminal. Its folder is saved here. As with other members, the current
+resume record and launch preferences own the conversation, model and effort.
+Without a destination, even with a snapshot name or generation, restore keeps the saved mode.
+Choosing a destination in the list or with `--host pty|tmux|rex|herdr` starts each eligible member
+with a terminal there. The list names headless members and explains the change before asking.
+Members already running stay where they are.
+
+A member is recorded only when its binding, supervisor and program incarnation
 agree; capture never starts, stops or repairs a supervisor. Publication, the index, the legacy
 `latest.json` projection, retention, named saves and digest selection are the tmux store's.
 
@@ -284,23 +317,28 @@ the built-in store only when it already exists and reports it in the same counts
 
 Members end one by one at logout or reboot, so a built-in capture that only lost members is a
 shrink and the baseline keeps the last full set. A capture that lost members but started others
-publishes the baseline plus the new members instead, so a member started after an unexplained end
+publishes the baseline plus the new members instead. A member switching between a terminal and
+headless also updates its saved place and folder in that baseline, even while a peer is missing.
+This way a member started after an unexplained end
 (an exit or a crash) is protected at once. Only a member taken out on purpose (`tmt unbind`, `tmt stop`, `tmt rm`) or one that
 [moved](#owed-members) leaves the baseline: a derived document without it becomes the protected generation,
 so the default restore never brings it back.
 
 `tmt workspace ls|show|save|rm --host pty` select this store, exclusive with `--socket`; `restore --host pty`
-opens in this host and [prefers this store](#opening-a-snapshot-in-another-host).
-Without either, a caller inside tmux keeps its server's socket; any other caller selects this store. On an external
-host `save` and `rm` are refused instead, because TMT does not save that host's layout. A relative `--socket` is resolved.
+opens [everybody](#opening-a-snapshot-in-another-host) in this host.
+`--host rex` selects the saved server of a [host with a driver](#hosts-with-a-driver) in the same way.
+Without either, a caller in a pane of a host with a saved server selects that server, and a caller inside tmux its server's
+socket; any other caller selects this store. In a pane of a host that has saved nothing, `save` and `rm` are refused. A relative `--socket` is resolved.
 When that implicit selection finds no built-in snapshot while tmux stores exist (for example a tmux
 user in a plain terminal after their server ended), the selected store does not change: `ls`
 reports its empty list, and the other commands fail with `WORKSPACE_SNAPSHOT_NOT_FOUND` (exit 3).
-Both add `socketStores`, the tmux sockets that have a store (read from each store's newest
-document), and a hint naming the `--socket` form. List and save add `host` (`"tmux"` or `"pty"`) to their documents; a built-in
+Both add `socketStores`, the sockets that have a store, those of tmux first (read from each store's newest
+document), and a hint naming the `--socket` form. List and save add `host` (`"tmux"`, `"pty"` or the name of a driver's host) to their documents; a built-in
 document has no `socket`. `show --host pty` reports each member with its current `action`
 (`resumable`, `no_remembered_session`, `stale_requires_retry`, `identity_missing`, `live`,
-`ended` or `folder_missing`) from current durable state, never the annotation.
+`ended` or `folder_missing`) from current durable state, never the annotation. Its optional
+`headless: true` describes the saved mode. In built-in restore rows that field describes the
+requested start mode, including for retry commands. A skipped live member keeps its actual mode.
 
 `tmt workspace restore --host pty [SNAPSHOT] [--expect DIGEST] [--fresh]` selects as the tmux
 restore does, including smaller-than-protected consent, and then handles members one at a time
@@ -337,15 +375,15 @@ a snapshot of it is refused with the command that starts its members.
 
 - **What it opens:** for the built-in host and for each tmux server the snapshot that this host's own restore would
   choose. A member that several of them hold starts once, from the newest one, and never when it already runs on any host;
-  its pane in the older snapshot stays a plain shell. One host that is refused does not stop the others.
+  a window of an older tmux snapshot that held only such members stays closed, and beside other panes the member's pane stays a plain shell. One host that is refused does not stop the others.
 - **At a terminal** the screen first lists, for each host, how many members will start, already run or cannot start and why,
   the age of the snapshot, members whose agent had ended before it, and known members that no listed snapshot holds. Then it asks one question.
   Enter, the first answer, is everybody where they were. The other answers are everybody in one usable host, and another saved
-  workspace, which shows the nine most useful ones with the most complete one of the store saved last marked, and asks the same
-  question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
+  workspace. In one host for everybody [no pane is opened empty or twice](#members-who-moved). The list of saved workspaces shows
+  the nine most useful ones with the most complete one of the store saved last marked, and asks the same question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
   `WORKSPACE_RESTORE_DECLINED`. Tmux servers saved more than seven days ago are only named with their command.
-- **With `--json` or without a terminal** nothing is asked. Of the tmux servers only the caller's own opens, or else the one
-  saved last; every other one is named with its command, because nobody saw the list. A snapshot that needs consent is refused
+- **With `--json` or without a terminal** nothing is asked. Each host opens one server: the one saved last, in tmux the
+  caller's own if it saved one. Every other server is named with its command, because nobody saw the list. A snapshot that needs consent is refused
   for its host alone. With a selector the snapshot opens on the host that saved it.
 - **At the end** the members are observed as `tmt ls` does. Each member of an opened snapshot that does not run is named with the
   reason and the command that brings it back, then each other known member that runs nowhere: those recorded in a pane, and
@@ -364,20 +402,27 @@ reason, and 130 when a person stopped it.
 
 ## Opening a snapshot in another host
 
-`tmt workspace restore --host tmux|rex|herdr|pty [SNAPSHOT] [--socket PATH] [--expect DIGEST]` opens a
-snapshot in the named host, whichever host saved it. The documents do not change and nothing is
+`tmt workspace restore --host tmux|rex|herdr|pty [SNAPSHOT] [--socket PATH] [--expect DIGEST]` says
+**where** to open, never whose members. Without a snapshot it opens the members of every host in the named one: the same
+set, the same one start for each member, the same document, list of who is missing and exit status as a
+[restore without options](#a-restore-without-options). A snapshot that the named host saved itself does not
+take the place of the others. At a terminal the same list is shown first, and one question asks whether to open these members in the
+named host: Enter opens them, `q` or the end of input opens nothing and returns `WORKSPACE_RESTORE_DECLINED`. `--socket` narrows the set to the members of one saved server. A member that ran in a
+host whose members TMT does not save is in no snapshot, so it is named with its command and not started.
+
+A named snapshot, or `--expect`, opens that snapshot only, whichever host saved it. The documents do not change and nothing is
 converted or stored for it. Where the named host saved the snapshot itself, this is the ordinary restore
-above or below. `--host` is where to open, and `--socket` is which tmux server's snapshots to read.
-Without `--socket` a selector is looked up in every store. With no selector the caller's tmux server wins,
-then the only one that has a store; `--host pty` prefers the built-in store. Of several candidates
-a person at a terminal picks one from the list of a [restore without options](#a-restore-without-options); otherwise they are refused with
+above or below.
+Without `--socket` a selector is looked up in every store. Of several that fit, a store of the named host wins, then the caller's
+tmux server. Any other choice is refused with
 `WORKSPACE_SELECTION_REQUIRED` and the exact command for each. A host that is not running, has no
 approved driver or publishes no [launch template](driver-protocol-v1.md#launch-templates) is refused with
 `WORKSPACE_HOST_UNSUPPORTED`, which names the cause and the exact command for each host that can open one. Nothing is opened then.
 
 - **One tab for each pane.** The caller's side of the launch template opens every saved pane in a session
   of the saved name, in the saved order and folder. Splits, sizes and window names are not
-  recreated; saved rectangles and layouts are never read, so bad ones cannot fail the open.
+  recreated; saved rectangles and layouts are never read, so bad ones cannot fail the open. Nothing is typed
+  into [a pane that is there already](#panes-that-outlive-a-restart).
 - **Members** start through ordinary `tmt resume` in their new pane, and TMT commands with their
   recorded arguments. The folder, name and conversation rules are those of a full restore.
 - **A member that runs anywhere stays there** and is `skipped`. The open never stops or moves one.
@@ -386,6 +431,11 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
   command whose pane still exists is `skipped`; a member whose pane exists but that does not run is
   `needs_you` with the exact command. The record is no authority over a pane and a new server
   incarnation starts it afresh, as does a record that cannot be read: a plain pane may then open twice.
+- <a id="members-who-moved"></a>**No pane is opened empty or twice.** The saved pane of a member who opens elsewhere, or was taken out, gets no tab. When
+  everybody opens in tmux, a member of another host goes back to the pane that the snapshot of that tmux server still has for them,
+  in its split, with the conversation and folder saved last. This needs a server that is not the saved one and on which nothing
+  was restored yet; otherwise the member gets a tab. A plain pane that several snapshots hold opens once: a capture records the
+  saved pane that a tab was opened for (`standsFor`), from the record of the opened panes above.
 - **On the built-in host** only members start, one at a time, as in its own restore; `notOpened`
   counts the plain shells and commands left out.
 

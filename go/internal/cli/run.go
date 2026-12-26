@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
@@ -198,13 +199,16 @@ func externalHostRefused(host string) *output.Failure {
 
 // launchCaller is native Host::for_caller: the caller's verified pane in a
 // host that run and resume know by name (clapLaunchHost), after nested tmux
-// precedence, or nil outside one.
-func (app application) launchCaller(ctx context.Context, root home.Root) *host.ExternalFocusCaller {
-	selection, failure := app.externalFocusSelection(ctx, root)
-	if failure != nil || selection.Caller == nil || !slices.Contains(clapLaunchHost, selection.Caller.Server.Host) {
-		return nil
+// precedence, or nil outside one. A host that is too slow to say is a failure.
+func (app application) launchCaller(ctx context.Context, root home.Root) (*host.ExternalFocusCaller, *output.Failure) {
+	selection, failure := app.selectExternalCaller(ctx, host.ReadExternalApprovals(root).ForStart(), host.RequiredCallerBudget+time.Second)
+	if failure != nil && failure.Code == "PANE_NOT_FOUND" {
+		return nil, failure
 	}
-	return selection.Caller
+	if failure != nil || selection.Caller == nil || !slices.Contains(clapLaunchHost, selection.Caller.Server.Host) {
+		return nil, nil
+	}
+	return selection.Caller, nil
 }
 
 // callerOutsideAnyHost is native run_observed's built-in fallback test:
@@ -532,8 +536,9 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		return publish(stdout, stderr, failure, false)
 	}
 	var external *host.ExternalFocusCaller
+	var slow *output.Failure
 	hosts := runCallerHosts{external: func() string {
-		if external = app.launchCaller(ctx, root); external == nil {
+		if external, slow = app.launchCaller(ctx, root); external == nil {
 			return ""
 		}
 		return external.Server.Host
@@ -568,6 +573,9 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		}
 	}
 	plan, failure := prepareRun(ctx, root, inv, hosts, app.providers)
+	if slow != nil {
+		failure = slow
+	}
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}

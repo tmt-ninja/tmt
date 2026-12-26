@@ -1,6 +1,6 @@
 /**
  * Hosted affected tests (#8724): `dispatch` selects and waits locally; `run-go` and `run-ts` are
- * the two jobs of `.github/workflows/hosted-test.yml`. Job names, logs and test names are data.
+ * the jobs of `.github/workflows/hosted-test.yml`. Job names, logs and test names are data.
  */
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -23,6 +23,7 @@ export const EXIT = {
 export const WORKFLOW = 'hosted-test.yml';
 export const JOBS = { go: 'Hosted Go tests', ts: 'Hosted TypeScript tests' };
 export const FAIL_MARK = 'hosted-test-fail: ';
+export const TIMEOUT_MARK = 'hosted-test-timeout: ';
 const POLL_SECONDS = 30;
 const CAP_SECONDS = 45 * 60;
 const FIND_ATTEMPTS = 20;
@@ -31,6 +32,8 @@ const WAIT_SECONDS = 60;
 const STALE_SECONDS = 24 * 60 * 60;
 const NAME_LIMIT = 30;
 const GO_MODULE_ROOT = 'go';
+const ALL = 'all';
+const REST = 'rest';
 
 export class Stop extends Error {
   constructor(code, message) {
@@ -194,6 +197,30 @@ export function readHead(run, root) {
   return { branch, sha };
 }
 
+/** The package that takes several runners, and its parts: race-shards.py owns the split. */
+function readCliShards(run, root) {
+  return JSON.parse(
+    command(run, 'python3', ['-I', 'scripts/race-shards.py', 'cli-shards'], {
+      cwd: join(root, GO_MODULE_ROOT),
+    })
+  );
+}
+
+/** Whether a Go package pattern selects the package, as `go list` reads `...`. */
+export function selectsPackage(pattern, name) {
+  const text = pattern
+    .replace(/\/$/, '')
+    .replaceAll('.', '\\.')
+    .replaceAll('\\.\\.\\.', '.*')
+    .replace(/\/\.\*$/, '(?:/.*)?');
+  return new RegExp(`^${text}$`).test(`./${name}`);
+}
+
+/** One Go job, or one for each part of internal/cli and one for the rest of the selection. */
+export function goParts(patterns, { package: name, shards }) {
+  return patterns.some((pattern) => selectsPackage(pattern, name)) ? [...shards, REST] : [ALL];
+}
+
 function api(run, args) {
   return JSON.parse(command(run, 'gh', ['api', ...args]) || 'null');
 }
@@ -234,19 +261,21 @@ export function runnersBusy(run, now) {
   return oldest;
 }
 
-export function failedNames(log) {
+function markedNames(log, mark) {
   const names = new Set();
   for (const line of log.split('\n')) {
-    const at = line.indexOf(FAIL_MARK);
+    const at = line.indexOf(mark);
     // The workflow log prefixes a timestamp; anything else before the mark is test output.
     if (at >= 0 && /^(?:\S+Z )?$/.test(line.slice(0, at)))
-      names.add(clean(line.slice(at + FAIL_MARK.length).trim()));
+      names.add(clean(line.slice(at + mark.length).trim()));
   }
   return [...names];
 }
 
-/** Waits for the dispatched run and judges only the exact head and every selected job. */
-function judge(run, sleep, { sha, nonce, branch, selected }, print) {
+export const failedNames = (log) => markedNames(log, FAIL_MARK);
+
+/** Waits for the dispatched run and judges only the exact head and every expected job. */
+function judge(run, sleep, { sha, nonce, branch, expected }, print) {
   let found;
   for (let attempt = 0; !found && attempt < FIND_ATTEMPTS; attempt += 1) {
     if (attempt > 0) sleep(5);
@@ -274,7 +303,7 @@ function judge(run, sleep, { sha, nonce, branch, selected }, print) {
   if (found.conclusion === 'cancelled')
     throw new Stop(EXIT.cancelled, `Cancelled or replaced by a newer call: ${found.html_url}`);
   const { jobs } = api(run, [runsPath(`runs/${found.id}/jobs?per_page=100`)]);
-  const picked = selected.map((kind) => jobs.find((job) => job.name === JOBS[kind]));
+  const picked = expected.map((name) => jobs.find((job) => job.name === name));
   if (found.conclusion === 'success' && picked.every((job) => job?.conclusion === 'success')) {
     print(
       `PASS ${sha.slice(0, 12)} (${picked.length} job${picked.length === 1 ? '' : 's'}) ${found.html_url}`
@@ -282,8 +311,15 @@ function judge(run, sleep, { sha, nonce, branch, selected }, print) {
     return EXIT.passed;
   }
   const names = [];
-  for (const job of picked.filter((entry) => entry?.conclusion === 'failure'))
-    names.push(...failedNames(readJobLog(run, job.id)));
+  const timeouts = new Set();
+  for (const job of picked.filter((entry) => entry?.conclusion === 'failure')) {
+    const log = readJobLog(run, job.id);
+    names.push(...failedNames(log));
+    for (const name of markedNames(log, TIMEOUT_MARK)) timeouts.add(name);
+  }
+  const late = `go test reached its time limit in ${[...timeouts].join(', ')}`;
+  if (names.length === 0 && timeouts.size > 0)
+    throw new Stop(EXIT.unknown, `No verdict: ${late}: ${found.html_url}`);
   if (names.length === 0)
     throw new Stop(
       EXIT.unknown,
@@ -292,6 +328,7 @@ function judge(run, sleep, { sha, nonce, branch, selected }, print) {
   print(`FAIL ${sha.slice(0, 12)} ${found.html_url}`);
   for (const name of names.slice(0, NAME_LIMIT)) print(`  ${name}`);
   if (names.length > NAME_LIMIT) print(`  and ${names.length - NAME_LIMIT} more`);
+  if (timeouts.size > 0) print(`  ${late}`);
   return EXIT.failed;
 }
 
@@ -321,6 +358,12 @@ export function dispatch(args, { run, root, sleep, print, nonce = randomUUID(), 
     const selected = ['go', 'ts'].filter((kind) => selection[kind].length > 0);
     if (selected.length === 0)
       throw new Stop(EXIT.nothing, 'Nothing to run: the diff selects no hosted test.');
+    const parts = selection.go.length > 0 ? goParts(selection.go, readCliShards(run, root)) : [ALL];
+    const expected = selected.flatMap((kind) =>
+      kind === 'go'
+        ? parts.map((part) => (part === ALL ? JOBS.go : `${JOBS.go} (${part})`))
+        : [JOBS[kind]]
+    );
     const wait = runnersBusy(run, now());
     if (wait > 0)
       throw new Stop(
@@ -341,12 +384,14 @@ export function dispatch(args, { run, root, sleep, print, nonce = randomUUID(), 
       '-f',
       `inputs[go]=${selection.go.join(' ')}`,
       '-f',
+      `inputs[go_parts]=${JSON.stringify(parts)}`,
+      '-f',
       `inputs[ts]=${selection.ts.join(' ')}`,
     ]);
     print(
-      `Dispatched ${selected.map((kind) => JOBS[kind]).join(' and ')} for ${sha.slice(0, 12)}; waiting.`
+      `Dispatched ${selected.map((kind) => JOBS[kind]).join(' and ')} (${expected.length} job${expected.length === 1 ? '' : 's'}) for ${sha.slice(0, 12)}; waiting.`
     );
-    return judge(run, sleep, { sha, nonce, branch, selected }, print);
+    return judge(run, sleep, { sha, nonce, branch, expected }, print);
   } catch (error) {
     if (!(error instanceof Stop)) throw error;
     print(error.message);
@@ -368,7 +413,25 @@ export function goEvents(jsonLines) {
   });
 }
 
+const TIMED_OUT = /^panic: test timed out after /m;
+
+/** Packages that `go test -timeout` stopped: Go reports no failed test for the one it ended. */
+export function goTimeouts(jsonLines) {
+  const events = goEvents(jsonLines);
+  const failed = new Set(
+    events.filter((event) => event.Action === 'fail' && !event.Test).map((event) => event.Package)
+  );
+  return [
+    ...new Set(
+      events
+        .filter((event) => event.Action === 'output' && TIMED_OUT.test(event.Output))
+        .map((event) => event.Package)
+    ),
+  ].filter((path) => failed.has(path));
+}
+
 export function goFailures(jsonLines) {
+  const timeouts = goTimeouts(jsonLines);
   const tests = [];
   const packages = [];
   for (const event of goEvents(jsonLines)) {
@@ -376,10 +439,12 @@ export function goFailures(jsonLines) {
     if (event.Test) tests.push({ package: event.Package, name: `${event.Package} ${event.Test}` });
     else packages.push(event.Package ?? event.ImportPath);
   }
-  // A package with no failed test of its own failed to build, panicked or timed out.
+  // A package with no failed test of its own failed to build or panicked.
   return [
     ...tests.map((test) => test.name),
-    ...packages.filter((path) => !tests.some((test) => test.package === path)),
+    ...packages.filter(
+      (path) => !timeouts.includes(path) && !tests.some((test) => test.package === path)
+    ),
   ];
 }
 
@@ -392,18 +457,47 @@ export function workspaceBudget(workflow) {
   return { tests, packages: packages.split(' ') };
 }
 
+/** One part of internal/cli. race-shards.py lists, selects and runs its tests, and refuses a gap. */
+function runCliPart(part, path, { run, cwd, env, print, report }) {
+  const receipt = `${report}.receipt.json`;
+  const result = run('python3', ['-I', 'scripts/race-shards.py', part, receipt], {
+    cwd,
+    env: { ...env, ORDINARY_TAGS: 'nativecompat' },
+    report,
+  });
+  const output = readFileSync(report, 'utf8');
+  rmSync(report);
+  const finished = existsSync(receipt) ? JSON.parse(readFileSync(receipt, 'utf8')).finished : [];
+  rmSync(receipt, { force: true });
+  const lines = result.status === 0 ? output.match(/^Test ordinary-.*$/gm) : output.split('\n');
+  for (const line of lines ?? [])
+    print(line.replaceAll(FAIL_MARK, '').replaceAll(TIMEOUT_MARK, ''));
+  return {
+    status: result.status === 0 ? 0 : 1,
+    failures: finished
+      .filter(([, , state]) => state === 'fail')
+      .map(([owner, name]) => `${owner} ${name}`),
+    timeouts: result.status !== 0 && TIMED_OUT.test(output) ? [path] : [],
+  };
+}
+
 export function runGo(env, { run, root, print }) {
   const named = checkNames('go', words(env.HOSTED_GO));
   const cwd = join(root, GO_MODULE_ROOT);
-  const list = command(run, 'go', ['list', '-tags', 'nativecompat', ...named], { cwd })
-    .split('\n')
-    .filter(Boolean);
-  if (list.length === 0) throw new Stop(EXIT.unknown, 'No Go package matched.');
-  const budget = workspaceBudget(readFileSync(join(root, '.github/workflows/go.yml'), 'utf8'));
-  const budgetPaths = command(run, 'go', ['list', '-tags', 'nativecompat', ...budget.packages], {
-    cwd,
-  }).split('\n');
-  const timed = budgetPaths.filter((path) => list.includes(path));
+  const part = env.HOSTED_PART || ALL;
+  const list = (...patterns) =>
+    command(run, 'go', ['list', '-tags', 'nativecompat', ...patterns], { cwd })
+      .split('\n')
+      .filter(Boolean);
+  const selected = list(...named);
+  if (selected.length === 0) throw new Stop(EXIT.unknown, 'No Go package matched.');
+  const cli = readCliShards(run, root);
+  const [cliPath] = list(`./${cli.package}`);
+  if (part !== ALL && part !== REST && !cli.shards.includes(part))
+    throw new Stop(EXIT.usage, `Unknown part: ${clean(part)}`);
+  // The caller chose the jobs from the names alone; the package list has to agree.
+  if (selected.includes(cliPath) !== (part !== ALL))
+    throw new Stop(EXIT.unknown, `The part ${part} does not fit the selected packages.`);
   const version = readFileSync(join(cwd, 'VERSION'), 'utf8').trim();
   const testEnv = {
     ...env,
@@ -411,34 +505,68 @@ export function runGo(env, { run, root, print }) {
   };
   delete testEnv.TMUX;
   delete testEnv.TMUX_PANE;
+  const reportPath = (name) =>
+    join(env.RUNNER_TEMP ?? tmpdir(), `hosted-go-${process.pid}-${name}.jsonl`);
+  const finish = (status, failures, timeouts) => {
+    for (const name of failures) print(`${FAIL_MARK}${clean(name)}`);
+    for (const name of new Set(timeouts)) print(`${TIMEOUT_MARK}${clean(name)}`);
+    return status;
+  };
+  if (cli.shards.includes(part)) {
+    const report = reportPath(part);
+    const ran = runCliPart(part, cliPath, { run, cwd, env: testEnv, print, report });
+    return finish(ran.status, ran.failures, ran.timeouts);
+  }
+  const budget = workspaceBudget(readFileSync(join(root, '.github/workflows/go.yml'), 'utf8'));
+  const budgetPaths = list(...budget.packages);
+  const timed = budgetPaths.filter((path) => selected.includes(path));
+  const rest = selected.filter((path) => path !== cliPath);
   const base = ['test', '-json', '-tags', 'nativecompat', '-count=1', '-timeout', '14m'];
-  const passes = [[...base, '-skip', budget.tests, ...list]];
+  const passes = [];
+  if (rest.length > 0) passes.push([...base, '-skip', budget.tests, ...rest]);
   if (timed.length > 0) passes.push([...base, '-p', '1', '-run', budget.tests, ...timed]);
   let status = 0;
   const failures = [];
+  const timeouts = [];
+  const started = [];
   for (const [index, args] of passes.entries()) {
-    const report = join(env.RUNNER_TEMP ?? tmpdir(), `hosted-go-${process.pid}-${index}.jsonl`);
+    const report = reportPath(index);
     const result = run('go', args, { cwd, env: testEnv, report });
-    const events = readFileSync(report, 'utf8');
+    const text = readFileSync(report, 'utf8');
     rmSync(report);
-    const failed = goFailures(events);
-    if (failed.length > 0) {
+    const events = goEvents(text);
+    const failed = goFailures(text);
+    const late = goTimeouts(text);
+    if (failed.length + late.length > 0) {
       // Keep the failed packages' own output in the job log.
-      for (const event of goEvents(events)) {
+      for (const event of events) {
         if (
           /^(?:output|build-output)$/.test(event.Action) &&
-          failed.some((name) =>
+          [...failed, ...late].some((name) =>
             `${name} `.startsWith(`${String(event.Package ?? event.ImportPath).split(' ')[0]} `)
           )
         )
-          print(event.Output.replace(/\n$/, '').replaceAll(FAIL_MARK, ''));
+          print(
+            event.Output.replace(/\n$/, '').replaceAll(FAIL_MARK, '').replaceAll(TIMEOUT_MARK, '')
+          );
       }
     }
     failures.push(...failed);
+    timeouts.push(...late);
+    if (args.includes('-run'))
+      for (const event of events)
+        if (event.Action === 'run' && !event.Test.includes('/')) started.push(event.Test);
     if (result.status !== 0) status = 1;
   }
-  for (const name of failures) print(`${FAIL_MARK}${clean(name)}`);
-  return status;
+  // With every budget package selected, each budget test ran once: the other passes skip them.
+  if (status === 0 && timed.length === budgetPaths.length) {
+    const names = budget.tests.slice(2, -2).split('|');
+    if (started.sort().join() !== names.sort().join()) {
+      print(`Workspace budget tests: ${started.length} ran, ${names.length} are listed in go.yml.`);
+      status = 1;
+    }
+  }
+  return finish(status, failures, timeouts);
 }
 
 export function tsFailures(report, root) {

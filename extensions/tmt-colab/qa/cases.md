@@ -706,6 +706,31 @@ IDs are never reused. A removed case leaves a gap.
   reaches the agent once, adds no second answer, and the notice leaves. After a change, only the
   answer on show can be asked again. An unconfirmed delivery offers no resend.
 
+### QA-412 Answer a question with the mouse
+
+- **Kind:** visual
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks with an open question that has choices. Press the words of a choice, Other,
+     Discuss, the arrow that folds it, and Send.
+  2. Before each press, hold the pointer still on the button. Do it in light and in dark.
+  3. Press an empty place of the question, and look at its buttons again under the pointer.
+  4. Open Discuss, press into the message box and type a few sentences without a pause, some of them with
+     an input method (Zhuyin or Pinyin). Do the same in the field of Other, in a comment, in a table cell and
+     in a field that a mockup draws. Do it once more after step 3, with the block still blue.
+- **Expected:** Only step 3 selects the block (it turns blue). In step 4 the caret stays in the field and
+  every letter arrives. Every button shows its words at rest, under the
+  pointer, with keyboard focus, while pressed, while it works and when it is off.
+- **Reproduce:** On a version without the fix, a press on the words of a choice turns the block blue, and Send is
+  an empty dark box under the pointer. A press into the message box turns the block blue and the box takes
+  no key.
+- **Verify:** Each control once in both themes, at 1440 and 390 px.
+- **Automated by:** "a press on a control of a question never selects the block" and "takes every key,
+  also in a selected block" in
+  `e2e/structured-page.spec.ts`, and `e2e/button-states.spec.ts`, which measures the contrast of every
+  button variant in every state.
+- **Origin:** #9465
+
 ## Work, page lists and Design
 
 ### QA-013 Follow a filtered list link
@@ -1685,6 +1710,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "a page that goes at any moment after Enter keeps the words once, or has sent them" in
   `e2e/draft-retention.spec.ts`.
 - **Origin:** #9394
+
+### QA-411 Type in Chat right after the page is loaded again
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page and its Chat, and load the page again. As soon as the message box shows, type or paste a
+     sentence without a stop. Repeat 10 times, also with an input method that composes (Chinese).
+  2. Do the same with an older unsent draft in the box, and in a reply box under Comments.
+  3. Stop Colab while the words stand in the box, wait for "Reconnecting…", and start it again.
+- **Expected:** Each word that was typed stays, in order, and the cursor stays in the box. An older draft
+  comes back only into a box in which nothing was typed.
+- **Reproduce:** On a version without the fix, a script that types right after the load loses the words in
+  about 1 of 20 tries.
+- **Verify:** 10 tries out of 10.
+- **Automated by:** "words typed in Chat as the stored drafts arrive stay" in
+  `e2e/draft-retention.spec.ts`, and "Ask publishes owner own envelopes" in `e2e/live.spec.ts`.
+- **Origin:** #9459
 
 ### QA-403 Ask again when nobody knows whether the agent has it
 

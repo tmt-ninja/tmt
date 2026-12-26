@@ -32,13 +32,12 @@ const askedServerAge = 7 * 24 * time.Hour
 type restorePart struct {
 	source  workspace.Source
 	members []workspace.SourceMember
-	// elsewhere is the same snapshot for another host, where the pane of a
-	// member that a newer snapshot opens would only be an empty tab.
-	elsewhere workspace.Source
 	// note is who else the store knows; the first part of a store carries it.
 	note workspace.StoreNote
 	// failure is why this part cannot open; it never stops the others.
 	failure *output.Failure
+	// where is the host the caller named for the whole restore.
+	where string
 }
 
 func (p restorePart) origin() string {
@@ -64,13 +63,15 @@ func (p restorePart) plain() bool { return p.source.Document.PlainOf != "" }
 func (p restorePart) savedAt() uint64 { return p.source.Document.Snapshot.CapturedAtMs }
 
 // everybody is what a restore without options opens: for the built-in host and
-// for each tmux server the snapshot that its own restore would take.
+// for each other server the snapshot that its own restore would take.
 type everybody struct {
 	parts []restorePart
-	// later are saved tmux servers that this restore only names.
+	// later are saved servers that this restore only names.
 	later []restorePart
 	// notOpened are windows with a plain pane that stay closed.
 	notOpened []*workspace.WindowsNotOpened
+	// left are snapshots whose members all open from another one.
+	left []restorePart
 	// noAgents says that a snapshot was found but none holds a member.
 	noAgents bool
 }
@@ -79,28 +80,31 @@ type everybody struct {
 func (app application) findEverybody(root home.Root, asked bool) everybody {
 	var found everybody
 	var servers []restorePart
-	for _, socket := range workspace.RecordedSockets(root) {
-		part := restorePart{source: workspace.Source{Host: "tmux", Socket: socket}}
-		document, err := workspace.Acquire(root, socket, "", "")
+	for _, server := range workspace.AllServers(root) {
+		source, err := workspace.AcquireSource(root, server.Host, server.Socket, "", "")
+		part := restorePart{source: source}
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			part.failure = storeFailure(root, "tmux", socket, err, "WORKSPACE_RESTORE_UNAVAILABLE")
+			part.failure = storeFailure(root, server.Host, server.Socket, err, "WORKSPACE_RESTORE_UNAVAILABLE")
 		}
-		part.source.Document = document
 		servers = append(servers, part)
 	}
 	newest := func(a, b restorePart) int { return cmp.Compare(b.savedAt(), a.savedAt()) }
 	slices.SortStableFunc(servers, newest)
-	main := 0
-	if own := app.ownTmuxSocket(); own != "" {
-		main = max(0, slices.IndexFunc(servers, func(part restorePart) bool { return part.source.Socket == own }))
+	// Each host opens one server: the one saved last, in tmux the caller's own.
+	main := make(map[string]int)
+	own := app.ownTmuxSocket()
+	for i, part := range servers {
+		if _, chosen := main[part.source.Host]; !chosen || part.source.Host == "tmux" && part.source.Socket == own {
+			main[part.source.Host] = i
+		}
 	}
 	now := wallClock{}.NowMs()
 	for i, part := range servers {
 		recent := now-int64(part.savedAt()) < askedServerAge.Milliseconds()
-		if i == main || asked && recent || part.failure != nil {
+		if i == main[part.source.Host] || asked && recent || part.failure != nil {
 			found.parts = append(found.parts, part)
 		} else if len(part.source.Members()) != 0 {
 			found.later = append(found.later, part)
@@ -179,11 +183,10 @@ func (e *everybody) withRest(root home.Root) {
 			at, listed := part.note.Seen[member.ID]
 			moved[member.ID] = listed && at < seen[member.ID]
 		}
-		part.source = part.source.Without(moved, part.source.Host == "tmux")
-		part.elsewhere = part.source.Without(claimed, false)
-		part.source = part.source.Without(claimed, part.source.Host == "tmux")
+		part.source = part.source.Without(moved).Without(claimed)
 		if part.members = part.source.Members(); len(part.members) == 0 {
 			found.noAgents = found.noAgents || saved == 0
+			found.left = append(found.left, part)
 			continue
 		}
 		for _, member := range part.members {
@@ -340,9 +343,12 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 			doubted[member.ID] = true
 		}
 	}
-	servers := make(map[string]bool)
+	servers, saves := make(map[string]bool), make(map[string]bool)
+	for _, part := range e.parts {
+		saves[part.source.Host] = true
+	}
 	for _, part := range e.later {
-		servers[part.source.Socket] = true
+		servers[workspace.ServerAddress(part.source.Host, part.source.Socket)] = true
 	}
 	for _, row := range rows {
 		if held[string(row.identity.ID)] || memberRuns(row) {
@@ -362,9 +368,9 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 			}
 		case row.presence == "active":
 			missing.Reason, missing.Message = "pane_without_agent", "its pane is open, but no agent runs in it"
-		case binding.Server.Host == "tmux" && servers[binding.Server.Socket]:
-			missing.Reason, missing.Message = "server_not_opened", "its tmux server was not opened"
-		case binding.Server.Host == "tmux" || binding.Server.Host == "pty":
+		case servers[workspace.ServerAddress(binding.Server.Host, binding.Server.Socket)]:
+			missing.Reason, missing.Message = "server_not_opened", "its "+binding.Server.Host+" server was not opened"
+		case binding.Server.Host == "tmux" || binding.Server.Host == "pty" || saves[binding.Server.Host]:
 			missing.Reason, missing.Message = "not_in_snapshot", "it is not in the snapshot"
 		default:
 			missing.Reason, missing.Message = "host_not_saved", flavor.Binary+" does not save members of this host"
@@ -480,7 +486,11 @@ func (e everybody) laterText() string {
 }
 
 func laterCommand(part restorePart) string {
-	return flavor.Binary + " workspace restore --socket " + core.CommandWord(part.source.Socket)
+	command := flavor.Binary + " workspace restore " + serverChoice(workspace.RecordedServer{Host: part.source.Host, Socket: part.source.Socket})
+	if part.where != "" {
+		command += " --host " + part.where
+	}
+	return command
 }
 
 func savedAge(at uint64) string {
@@ -728,6 +738,7 @@ func (app application) restoreEverybody(ctx context.Context, root home.Root, inv
 		// Another host opens members only.
 		found.parts = slices.DeleteFunc(slices.Clone(found.parts), func(part restorePart) bool { return part.plain() })
 	}
+	found.arrange(ctx, target)
 	var members []workspace.SourceMember
 	for _, part := range found.parts {
 		members = append(members, part.members...)
@@ -789,17 +800,28 @@ func (app application) restorePart(ctx context.Context, root home.Root, inv invo
 	}
 	source, host := part.source, templateHost{name: part.source.Host, socket: part.source.Socket, root: root}
 	if target != nil {
-		if host = *target; host.name != source.Host {
-			source = part.elsewhere
+		host = *target
+	} else if source.Host != "tmux" && source.Host != "pty" {
+		hosts, _, unusable, failure := app.restoreHosts(ctx, root)
+		if failure != nil {
+			return failure
 		}
+		index := slices.IndexFunc(hosts, func(host templateHost) bool { return host.name == source.Host })
+		if index < 0 {
+			return hostUnusable(source.Host, unusable[source.Host], hosts, inv)
+		}
+		host = hosts[index]
 	}
 	source.Progress = progress
 	inv.operands = nil
 	inv.options = maps.Clone(inv.options)
+	if target != nil {
+		inv.options["host"] = target.name
+	}
 	if part.source.Document.RequiresConfirmation {
 		// Nobody saw the counts. The refusal names the exact command.
 		inv.json = true
-		if source.Host == "pty" {
+		if _, named := inv.options["host"]; !named && source.Host != "tmux" && source.Host != "pty" {
 			inv.options["host"] = source.Host
 		}
 		selector := ""
@@ -832,8 +854,26 @@ func (app application) nothingToRestore(ctx context.Context, root home.Root, fou
 	return failure
 }
 
+func describeHeadless(out io.Writer, members []workspace.SourceMember, destination string) {
+	var names []string
+	for _, member := range members {
+		if member.Headless {
+			names = append(names, clistyle.Escape(member.Name))
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "    Saved without a terminal: %s. ", strings.Join(names, ", "))
+	if destination == "" {
+		fmt.Fprintln(out, "Keep their saved places to start them without a terminal. Choosing a host gives them a terminal there.")
+	} else {
+		fmt.Fprintf(out, "Those that start will have a terminal in %s.\n", hostLabel(destination))
+	}
+}
+
 // describe shows what a restore of these parts will do, before the question.
-func (app application) describe(ctx context.Context, root home.Root, out io.Writer, found *everybody) {
+func (app application) describe(ctx context.Context, root home.Root, out io.Writer, found *everybody, destination string) {
 	fmt.Fprintln(out, "Saved members:")
 	for i := range found.parts {
 		part := &found.parts[i]
@@ -868,6 +908,10 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 		}
 		fmt.Fprintln(out)
 		notes := append([]string{part.indexText(), part.unreadableText(), part.damagedText()}, plan.Waiting...)
+		describeHeadless(out, part.members, destination)
+		if part.keepsPanes() && plan.Resume != 0 {
+			notes = append(notes, oldPanesText(part.source.Host))
+		}
 		var unnamed []string
 		for _, member := range part.members {
 			if member.Ended {
@@ -906,7 +950,7 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 	chosen := inv.selector() != "" || inv.has("expect")
 	var found everybody
 	one := func(source workspace.Source) everybody {
-		return everybody{parts: []restorePart{{source: source, elsewhere: source, members: source.Members()}}}
+		return everybody{parts: []restorePart{{source: source, members: source.Members()}}}
 	}
 	switch {
 	case chosen && interactive:
@@ -916,11 +960,6 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 		}
 		found = one(source)
 	case chosen:
-		source, failure := app.restoreSource(root, inv)
-		if failure != nil {
-			return failure
-		}
-		inv.options["host"] = source.Host
 		return app.runWorkspaceOpen(ctx, root, inv, stderr)
 	default:
 		if found = app.findEverybody(root, interactive); len(found.parts) == 0 {
@@ -935,19 +974,16 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 		return failure
 	}
 	for {
-		app.describe(ctx, root, stderr, &found)
+		app.describe(ctx, root, stderr, &found, "")
 		target, another, err := ask.place(found, hosts, caller, !chosen)
 		if err != nil {
 			return restoreDeclined()
 		}
 		if !another {
 			fmt.Fprintln(stderr)
-			// The person saw what each part holds, and chose.
-			for i := range found.parts {
-				found.parts[i].source.Document.RequiresConfirmation = false
-			}
+			found.seen()
 			return app.restoreEverybody(ctx, root, inv, found, target,
-				func(name, message string) { fmt.Fprintf(stderr, "  %s: %s\n", name, message) }, stderr)
+				restoreProgress(stderr), stderr)
 		}
 		source, failure := app.guidedSource(ask, root, inv, restoreDeclined())
 		if failure != nil {
@@ -958,11 +994,27 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 	}
 }
 
+// keepsPanes says that the host of this part still has its panes after a restart.
+func (p restorePart) keepsPanes() bool {
+	return p.source.Host != "tmux" && p.source.Host != "pty"
+}
+
+// seen says that the person saw what each part holds, and chose.
+func (e everybody) seen() {
+	for i := range e.parts {
+		e.parts[i].source.Document.RequiresConfirmation = false
+	}
+}
+
 // place asks the one question: where to open. No target means that everybody
 // goes back to where they were.
 func (g guide) place(found everybody, hosts []templateHost, caller string, pick bool) (target *templateHost, another bool, _ error) {
 	fmt.Fprintln(g.out, "\nOpen:")
-	fmt.Fprintln(g.out, "  1  everybody, each where they were")
+	tabs := ""
+	if at := slices.IndexFunc(found.parts, restorePart.keepsPanes); at >= 0 {
+		tabs = "  (in " + found.parts[at].source.Host + " in new tabs)"
+	}
+	fmt.Fprintln(g.out, "  1  everybody, each where they were"+tabs)
 	for i, host := range hosts {
 		note := ""
 		if host.name == caller {

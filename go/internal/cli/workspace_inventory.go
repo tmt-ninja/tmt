@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -51,6 +52,7 @@ type workspaceInventory struct {
 	SocketStores []string                  `json:"socketStores,omitempty"`
 	Damaged      []workspace.DamagedFile   `json:"damaged,omitempty"`
 	unsavedMembers
+	storeHost string // of the first of SocketStores
 }
 
 func (r workspaceInventory) JSON() any                  { return r }
@@ -59,12 +61,12 @@ func (r workspaceInventory) ExitStatus() int            { return 0 }
 func (r workspaceInventory) Human(w io.Writer) error {
 	var lines strings.Builder
 	if len(r.SocketStores) != 0 {
-		_, err := fmt.Fprintf(w, "No built-in member snapshots. tmux workspace snapshots exist; select one with %s workspace ls --socket %s.\n%s%s",
-			flavor.Binary, core.CommandWord(r.SocketStores[0]), damagedFilesText(r.Damaged), r.unsavedMembers.text())
+		_, err := fmt.Fprintf(w, "No built-in member snapshots. %s workspace snapshots exist; select one with %s workspace ls --socket %s.\n%s%s",
+			r.storeHost, flavor.Binary, core.CommandWord(r.SocketStores[0]), damagedFilesText(r.Damaged), r.unsavedMembers.text())
 		return err
 	}
 	label, nouns := "Built-in member snapshots:", "members"
-	if r.Host == "tmux" {
+	if r.Host != "pty" {
 		label, nouns = fmt.Sprintf("Workspace snapshots on %s:", r.Socket), "panes"
 	}
 	fmt.Fprintln(&lines, label)
@@ -121,7 +123,8 @@ func storeFailure(root home.Root, host, socket string, err error, code string) *
 }
 
 func runWorkspaceInventory(ctx context.Context, root home.Root, inv invocation, builtin, implicit bool) output.Report {
-	socket := inv.options["socket"]
+	server := inv.server()
+	socket := server.Socket
 	if builtin {
 		entries, err := workspace.InventoryBuiltin(root)
 		if err != nil {
@@ -129,16 +132,19 @@ func runWorkspaceInventory(ctx context.Context, root home.Root, inv invocation, 
 		}
 		report := workspaceInventory{Version: 1, Host: "pty", Snapshots: entries, Damaged: workspace.DamagedFiles(root, "pty", ""), unsavedMembers: readUnsaved(ctx, root)}
 		if implicit && len(entries) == 0 {
-			report.SocketStores = workspace.RecordedSockets(root)
+			for _, saved := range workspace.AllServers(root) {
+				report.SocketStores = append(report.SocketStores, saved.Socket)
+				report.storeHost = cmp.Or(report.storeHost, saved.Host)
+			}
 		}
 		return report
 	}
 	if !filepath.IsAbs(socket) || strings.ContainsRune(socket, '\x00') {
-		return bindingFailure("USAGE_ERROR", "--socket requires an absolute tmux socket path.", 1)
+		return bindingFailure("USAGE_ERROR", "--socket requires the absolute path of a terminal server's socket.", 1)
 	}
-	entries, err := workspace.Inventory(root, socket)
+	entries, err := workspace.Inventory(root, server.Address())
 	if err != nil {
-		return storeFailure(root, "tmux", socket, err, "WORKSPACE_LIST_UNAVAILABLE")
+		return storeFailure(root, server.Host, socket, err, "WORKSPACE_LIST_UNAVAILABLE")
 	}
-	return workspaceInventory{Version: 1, Host: "tmux", Socket: socket, Snapshots: entries, Damaged: workspace.DamagedFiles(root, "tmux", socket), unsavedMembers: readUnsaved(ctx, root)}
+	return workspaceInventory{Version: 1, Host: server.Host, Socket: socket, Snapshots: entries, Damaged: workspace.DamagedFiles(root, server.Host, socket), unsavedMembers: readUnsaved(ctx, root)}
 }

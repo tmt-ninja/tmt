@@ -613,9 +613,11 @@ observeLaunch:
 	if admitted != nil && child.ProcessState != nil {
 		replaced, err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe)
 		switch {
+		case storage.IsNewerSchema(err) && app.operationLaunch != nil:
+			// Not worth a word when a restart stopped this agent: runMemberLaunch.
+			app.operationLaunch.unrecorded = true
 		case storage.IsNewerSchema(err):
-			_ = warn(stderr, "command exited, but a newer "+flavor.Binary+" upgraded identity storage while it ran, so this exit was not recorded; no command was retried.")
-			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "to continue this pane's remembered session, use the current "+flavor.Binary+": "+flavor.Binary+" resume")
+			warnUnrecordedExit(stderr)
 		case err != nil:
 			_ = warn(stderr, "command exited, but its final state could not be stored; no command was retried.")
 		case replaced && !app.restarting(ctx, root, admitted.IdentityID):
@@ -664,17 +666,14 @@ const (
 // an npm launcher owner proves a foreground behind it, so a Claude, Codex or
 // Agy foreground, fresh or resumed, is admitted as the exact owned child
 // (spawned pid and start identity), never identified by its process name
-// (an exec-style wrapper keeps another name). A resumed Agy is owned this
-// way on tmux only.
+// (an exec-style wrapper keeps another name).
 func ownedChildIsForeground(intent hookLaunchIntent, leased, npm bool) bool {
 	if leased || npm {
 		return false
 	}
 	switch intent.Driver {
-	case core.DriverClaude, core.DriverCodex:
+	case core.DriverClaude, core.DriverCodex, core.DriverAgy:
 		return true
-	case core.DriverAgy:
-		return intent.Resume == nil || intent.Expected.Server.Host == "tmux"
 	}
 	return false
 }
@@ -986,8 +985,8 @@ func (app application) retireFailedAutoLaunch(ctx context.Context, plan runPlan,
 	}
 }
 
-// Native run.rs refreshes the committed marker before spawning. Only tmux
-// also refreshes workspace state and can display a border hint.
+// Native run.rs refreshes the committed marker before spawning. The workspace is
+// saved again with it, and only tmux can display a border hint.
 func (app application) refreshForegroundPane(ctx context.Context, root home.Root, entry bindingEntry, stderr io.Writer) {
 	if entry.binding.Server.Host == "pty" {
 		return
@@ -998,9 +997,7 @@ func (app application) refreshForegroundPane(ctx context.Context, root home.Root
 	} else if hint {
 		writePaneBorderHint(stderr, entry.binding)
 	}
-	if entry.binding.Server.Host == "tmux" {
-		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
-	}
+	app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
 }
 
 // launchPlainForeground is native run.rs for a command no driver claims

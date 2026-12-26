@@ -514,6 +514,7 @@ storage, logs, notices or Digest. Closing the session discards it, and the chang
         {
           "itemId": "<opaque>",
           "inputBatchId": "<batch>",
+          "turnBatchIds": ["<batch>"],
           "text": "Checking the test first.",
           "truncated": false
         }
@@ -532,8 +533,10 @@ storage, logs, notices or Digest. Closing the session discards it, and the chang
   With `reset: true` they are every held item, and the caller replaces what it held for that identity.
   An item has at most 2,048 UTF-8 bytes and is cut on a scalar boundary with `truncated`. An identity
   holds at most 64 items and 32 KiB; `dropped` says older items left. `inputBatchId` is the
-  [timeline](#ordered-captured-conversation) batch of the turn the item belongs to, when Core saw that
-  batch open; without it, the item's turn is unknown.
+  [timeline](#ordered-captured-conversation) batch that was current when the item was written, also for
+  a turn that nobody read while it ran; without it, the item's turn is unknown. A message that joins a
+  running turn begins its own batch: `turnBatchIds` are all batches that the turn had by then, oldest
+  first. It is omitted when the turn began before what this session read of the transcript.
 - `tool` is the main agent's running tool or `null`: `name` (at most 64 bytes), an optional `label`,
   and `startedAtMs` from the transcript. The label is the only text derived from tool arguments.
   For a shell it is up to three leading words, stopping before assignments, expansions, quotes,
@@ -563,6 +566,10 @@ screen asks the person to sign in or to trust the folder; it is absent when it a
 cannot be told. A menu contains `id`,
 `state`, `title`, optional `tabs`, `body`, `options` and `hint`. Each option has
 a label and optional description, cursor, check state or text-input flag.
+`cut` is true when `title`, `body` and the options may not be the whole
+request: its start is not on the visible screen or cannot be told, or text
+was dropped or shortened. It is absent otherwise. A client must not offer
+to allow such a request; it names the terminal as the place to read it.
 For scoped permissions, `scope` is `picker` for scope selection, `decision`
 for the field and buttons, or `terminal` for manual review only.
 

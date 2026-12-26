@@ -16,6 +16,8 @@ interface Discussion {
   asks: readonly PageAsk[];
   title: string;
   blocked: boolean;
+  /** `blocked` passes by itself: the answer is on its way, or the connection comes back. */
+  passing: boolean;
   connectionPresentation?: ComposerConnectionPresentation;
 }
 
@@ -45,6 +47,7 @@ export function useQuestionDiscussion({
   asks,
   title,
   blocked,
+  passing,
   connectionPresentation,
 }: Discussion) {
   const id = useId();
@@ -139,6 +142,7 @@ export function useQuestionDiscussion({
               onBusy={setSending}
               onUnsent={setUnsent}
               blocked={blocked}
+              keepsTyping={passing}
               connectionPresentation={connectionPresentation}
               cancel={close}
               committed={() => {}}

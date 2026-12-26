@@ -30,8 +30,23 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(event.Expected.IdentityID)
-	if err != nil || !matchBinding(binding, &event.Expected, false) {
+	if err != nil || binding == nil {
 		return false, err
+	}
+	if !matchBinding(binding, &event.Expected, false) {
+		if event.Owner == nil || event.Kind != core.PiHookStarted && event.Kind != core.PiHookResumed {
+			return false, nil
+		}
+		ok, err := r.matchesRacingAdmission(binding, event.Expected, *event.Owner, event.Runtime,
+			piDriver, event.Session, event.ObservedAtMs)
+		if err != nil || !ok {
+			return false, err
+		}
+		// The admission can have remembered the driver; it stored the new fence.
+		if event.PreferencesFingerprint, err = launchPreferencesFingerprint(r.records, binding.ID); err != nil {
+			return false, err
+		}
+		event.Expected = *binding
 	}
 	session := binding.Session
 	sameRuntime := session.Runtime != nil && *session.Runtime == event.Runtime

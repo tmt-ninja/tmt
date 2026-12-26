@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -20,6 +21,18 @@ func (s *Storage) SchemaVersion(ctx context.Context) (uint64, error) {
 		return r.one("SELECT COALESCE(MAX(version), 0) FROM _migrations").Scan(&version)
 	})
 	return version, err
+}
+
+// SchemaChangedAt is when the store took its newest form: a tmt that has run
+// since before then may not be able to read it.
+func (s *Storage) SchemaChangedAt(ctx context.Context) (time.Time, error) {
+	var applied string
+	if err := s.transact(ctx, true, func(r records) error {
+		return r.one("SELECT applied_at FROM _migrations ORDER BY version DESC LIMIT 1").Scan(&applied)
+	}); err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, applied)
 }
 
 func (s *Storage) WakeAdmissionMs(ctx context.Context) (uint64, error) {

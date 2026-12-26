@@ -25,6 +25,7 @@ type Handler interface {
 	Focus(Request[FocusRequest]) (FocusResponse, *DriverError)
 	Close(Request[CloseRequest]) *DriverError
 	NameAgent(Request[NameAgentRequest]) *DriverError
+	Layout(Request[LayoutRequest]) (LayoutResponse, *DriverError)
 }
 
 // BaseHandler provides default unsupported implementations for every host operation
@@ -69,6 +70,9 @@ func (BaseHandler) Close(Request[CloseRequest]) *DriverError {
 }
 func (BaseHandler) NameAgent(Request[NameAgentRequest]) *DriverError {
 	return unsupported(OpNameAgent)
+}
+func (BaseHandler) Layout(Request[LayoutRequest]) (LayoutResponse, *DriverError) {
+	return LayoutResponse{}, unsupported(OpLayout)
 }
 
 // RuntimeHandler is implemented by a runtime driver. Locations is required; embed
@@ -130,6 +134,8 @@ func (d hostDispatch) answer(op Op, request []byte) []byte {
 		return callEmptyOp(op, request, d.h.Close)
 	case OpNameAgent:
 		return callEmptyOp(op, request, d.h.NameAgent)
+	case OpLayout:
+		return callOp(op, request, d.h.Layout)
 	default:
 		return encodeError(unsupported(op))
 	}
