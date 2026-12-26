@@ -17,7 +17,7 @@ import {
 } from './attachments.js';
 import type { Connection } from './connection.js';
 import type { OwnRecord } from './fold-protocol.js';
-import { hex } from './export.js';
+import { hex } from './hex.js';
 
 /** An upload request carries its own bound; a late reply ends the connection's generation. */
 const REQUEST_MS = 15_000;

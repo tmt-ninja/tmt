@@ -1,5 +1,4 @@
 /** English chrome catalog; page content and fixture text are not UI strings. */
-import { BLOCK_DOCUMENT_BYTES } from './block-page-size.js';
 import type { TooLarge } from './page-channel.js';
 
 /** A size in binary units, short: 18 bytes, 1.2 KiB, 2.5 MiB. */
@@ -22,7 +21,7 @@ function humanSize(bytes: number): string {
 }
 
 /** Why a change cannot go out, and what works. */
-function tooLarge({ size, most, page, count, store }: TooLarge): string {
+export function tooLarge({ size, most, page, count, store }: TooLarge): string {
   if (page)
     return `It takes ${binarySize(size)} and the page has room for ${binarySize(most)}. Use a smaller part, or continue in a new page.`;
   const what = count
@@ -31,7 +30,7 @@ function tooLarge({ size, most, page, count, store }: TooLarge): string {
   return `${what} Use smaller parts.${store ? ` ${PAGE_STORE}` : ''}`;
 }
 /** Read by the owner and by visitors. */
-const PAGE_STORE =
+export const PAGE_STORE =
   'More at once needs the page store, which the owner turns on with tmt colab settings.';
 
 /** Where an edit conflicts: near a quoted line when it holds text, else at its line number. */
@@ -183,11 +182,6 @@ export const text = {
     report: (line: number | undefined, reason: string) =>
       `This diagram could not be drawn${line === undefined ? '' : ` at line ${line}`}.${reason ? `\n\n${reason}` : ''}`,
   },
-  blockText: {
-    paragraph: 'Type / for blocks',
-    heading: 'Heading',
-    todo: 'To-do',
-  },
   blockActions: {
     label: 'Block actions',
     editQuestion: 'Edit question',
@@ -211,26 +205,6 @@ export const text = {
       code: 'Code',
       question: 'Question…',
     },
-  },
-  blockTable: {
-    addRow: 'Add a row',
-    cell: (column: string, row: number) => `${column}, row ${row}`,
-    rowActions: (row: number) => `Row ${row} actions`,
-    rowActionsHeading: 'Row actions',
-    insertAbove: 'Insert a row above',
-    insertBelow: 'Insert a row below',
-    removeRow: 'Remove the row',
-    columnActions: (column: string) => `Column actions: ${column}`,
-    rename: 'Rename',
-    moveLeft: 'Move left',
-    moveRight: 'Move right',
-    firstColumn: 'Already the first column',
-    lastColumn: 'Already the last column',
-    addColumn: 'Add a column after',
-    removeColumn: 'Remove the column',
-    lastOne: 'A table keeps at least one column',
-    columnName: 'Column name',
-    newColumn: (count: number) => `Column ${count}`,
   },
   blockDelete: {
     remote: 'The block was deleted.',
@@ -262,72 +236,10 @@ export const text = {
     },
   },
   /** A batch of this tab the serve refused for good (#6220): said in the status line. */
+  /** The other words of the editor are in `block-strings.ts`. */
   blockEdit: {
-    leaveUnsaved: 'Your latest text has not been saved. Leave this page?',
-    restored: 'Your unsaved text was restored',
-    keepRestored: 'Keep and continue',
-    retry: 'Retry',
-    stale: 'The page kept changing, so your last change was not saved.',
-    refused: (reason: string) => `Your last change was not saved: ${reason}`,
-    /** The serve's own words are for the CLI; what a page of blocks holds is in the contract. */
-    pageFull: `This change was not saved, because the page is full. A page holds ${binarySize(BLOCK_DOCUMENT_BYTES)}, 2,048 blocks and 512 rows in a table, and what was deleted in the last seven days still counts. Continue in a new page.`,
-    notApplied: 'Your last change was not applied.',
-    unknown:
-      'Your last change may not have been saved. Reload the page to check before you make it again.',
-    failed: 'Your last change was not saved. Reload the page, then make it again.',
-    held: 'The page is reconnecting, so that change was not made. What you type is kept; try it again once the page is back.',
-    kept: 'This page cannot take edits now. What you typed is kept on this device.',
-    saving: 'Saving your change…',
-    /** The label of the editor that waits while blocks are selected. */
-    typeOver: (blocks: number) => `${blocks} blocks selected. Type to replace them`,
-    pasteAsText: (blocks: number) =>
-      `That paste went in as plain text in one block. This page cannot make ${blocks.toLocaleString('en')} blocks with their formats at once. ${PAGE_STORE}`,
-    pasteTooMany: (blocks: number, room: number, undone: boolean) =>
-      `Nothing was pasted. It makes ${blocks.toLocaleString('en')} blocks and the page has room for ${room.toLocaleString('en')}. A page holds 2,048, and what was deleted or undone counts for seven days. ${undone ? 'Redo brings back what you just undid. Else paste' : 'Paste'} a smaller part, or continue in a new page.`,
     /** A change that cannot be sent, whatever made it. */
     tooLarge: (over: TooLarge) => `This change was not made. ${tooLarge(over)}`,
-    pasteTooBig: (over: TooLarge) => `Nothing was pasted. ${tooLarge(over)}`,
-    blockFull:
-      'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt colab block text.',
-    cellFull: 'This cell is full. Move part of the text to another cell.',
-    /** In place of a write the serve refuses for a question (#7436); nothing is sent. */
-    questionUndescribed:
-      'A question without a description cannot be duplicated. Add its description first.',
-    questionDescriptionKept: 'A question keeps its description. Edit it to change it.',
-    questionTitleLong: (points: number) =>
-      `A question is at most ${points} characters, so this was not done.`,
-    pasteTooLong: (kib: number) =>
-      `That paste would make a block longer than ${kib} KB, so nothing was pasted. Paste a shorter part.`,
-  },
-  blockFiles: {
-    full: (limit: number) =>
-      `A page holds at most ${limit} files, and these would pass that, so nothing was added. Delete files the page no longer uses, or ask an agent to run block detach, then add again.`,
-    empty: (name: string) => `${name} is empty, so it was not added.`,
-    'too-large': (name: string) => `${name} is larger than 8 MiB, so it was not added.`,
-    unreadable: (name: string) => `${name} could not be read, so it was not added.`,
-    noPlace: 'Files cannot go inside that block. Select another block and add again.',
-    unavailable:
-      'Files cannot be added to this page now, so nothing was added. Reload the page, then try again.',
-    pick: 'Choose an image or file',
-  },
-  blockLink: {
-    label: 'Link',
-    apply: 'Apply',
-    cancel: 'Cancel',
-    remove: 'Remove link',
-    open: 'Open',
-    refused: 'A link starts with https://, http:// or mailto:, with no spaces.',
-  },
-  blockMention: {
-    label: '@ mention',
-    empty: 'No matching agent or block',
-    reading: 'Reading this page…',
-    otherPages: 'Other pages',
-  },
-  blockInsert: {
-    label: 'Insert a block',
-    empty: 'No matching block',
-    keys: { choose: 'choose', insert: 'insert', open: 'open', back: 'back', close: 'close' },
   },
   /** A Colab link on a registered remote: another space, so only its alias names it (#7354). */
   remotePageChip: (alias: string) => `${alias} · Work page`,
@@ -965,15 +877,6 @@ export const text = {
     'Pairing this browser again will not bring back what you typed on this page. Copy your draft text before pairing again.',
   blockDraftsKeptForOwner:
     'What you typed here is kept for this owner in this browser and comes back when you pair it again.',
-  blockDraftsRecoveryUnavailable: 'Some draft text could not be recovered.',
-  blockDraftRecoveryProblems: {
-    key: 'The key for some saved draft text is missing. This browser cannot open that text.',
-    unreadable: 'Some saved draft data is unreadable. This browser cannot open that text.',
-    count:
-      'These drafts would exceed this page’s 32-draft limit. Keep or discard a draft, then reopen the page to recover more.',
-    bytes:
-      'This page has reached its draft storage size limit. Keep or discard some draft text, then reopen the page to recover more.',
-  },
   dismissDraftRecoveryNotice: 'Dismiss',
   copyBlockDrafts: 'Copy draft text',
   copyDeviceBlockDrafts: 'Copy device draft text',
@@ -2183,48 +2086,12 @@ export const text = {
     ownerOnly: 'Open Work on the machine hosting this space to view templates and set a default.',
     general: 'General',
   },
+  /** The other words of the settings are in `settings-strings.ts`. */
   colabSettings: {
     title: 'Work settings',
     /** The settings route's heading, in its head row (#7305). */
     section: 'Settings',
-    subtitle: 'Review machine settings and choose the default template.',
     shells: 'Dashboards',
-    machine: 'Machine settings',
-    cliManaged: 'CLI managed',
-    current: 'Current settings',
-    loading: 'Reading Work settings…',
-    readFailed: 'Could not read Work settings.',
-    retry: 'Try again',
-    terminalHelp: 'Run this command on the machine hosting Work.',
-    readOnly: 'To change a value, run the corresponding command on the machine hosting Work.',
-    commands: 'How to change these settings',
-    commandHelp:
-      'Add one value to a command before running it. Use 1 to 3,650 days for expiry, off to disable it, or default to restore the original period.',
-    agentPages: 'Agent pages',
-    agentPagesHelp: 'Create missing Work pages for saved agents automatically.',
-    pageStore: 'Page store',
-    pageStoreHelp:
-      'Stop Colab before switching. Turning it on backs up and verifies all block pages.',
-    pageStoreSince: (date: string) => `On since ${date}`,
-    storeClosed: 'Closed',
-    storeStopped: 'Stopped',
-    storePending: 'On after restart',
-    storeCannotOpen: 'Colab could not open the page store.',
-    storeDiffers: (n: number) =>
-      `${n} ${n === 1 ? 'page' : 'pages'} did not match or could not be read.`,
-    storeWaiting: (n: number) =>
-      `Text on ${n} ${n === 1 ? 'page' : 'pages'} could not be written back yet.`,
-    storeCheck: 'Stopped taking new pages. Run tmt colab settings to see why.',
-    storeRestart: 'Before changing the page store, run',
-    restartThen: 'and after the change run',
-    open: 'Open in browser',
-    openHelp: 'Open a browser when you start Work or create a page from the terminal.',
-    expiry: 'Page expiry',
-    expiryHelp: 'Set the inactivity period used to calculate an archive date.',
-    on: 'On',
-    off: 'Off',
-    never: 'Never',
-    days: (days: number) => (days === 1 ? '1 day' : `${days} days`),
   },
   pageLayout: {
     heading: 'Layout',

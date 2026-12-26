@@ -20,6 +20,7 @@ import {
 } from '@tmt/browser-ui/react';
 import { TemplateSettings } from './template-settings.js';
 import { text } from './strings.js';
+import { settingsText } from './settings-strings.js';
 import './colab-settings.css';
 
 /**
@@ -32,7 +33,7 @@ export function ColabSettings({ stopped }: { stopped: boolean }) {
   const navigate = route.useNavigate();
   // Read on first visit, then keep the panel mounted while a save is pending or has a result.
   const [visitedTemplates, setVisitedTemplates] = useState(tab === 'templates');
-  const t = text.colabSettings;
+  const t = settingsText;
   const tabs: BrowserTab[] = [
     {
       id: 'general',
@@ -51,16 +52,16 @@ export function ColabSettings({ stopped }: { stopped: boolean }) {
     <section
       className="home colab-settings colab-catalog-column"
       data-shell-content-column="padded"
-      aria-label={t.title}
+      aria-label={text.colabSettings.title}
     >
       <header className="colab-catalog-head colab-settings-hero" data-shell-head-row>
         <div>
-          <h1 className="colab-catalog-title">{t.section}</h1>
+          <h1 className="colab-catalog-title">{text.colabSettings.section}</h1>
           <p className="colab-catalog-subtitle">{t.subtitle}</p>
         </div>
       </header>
       <BrowserTabs
-        label={t.title}
+        label={text.colabSettings.title}
         tabs={tabs}
         selected={tab}
         onSelect={(id) => {
@@ -86,7 +87,7 @@ export function ColabSettings({ stopped }: { stopped: boolean }) {
 }
 
 function pageStoreRow(store: ColabSettingsView['pageStore']) {
-  const t = text.colabSettings;
+  const t = settingsText;
   switch (store?.state) {
     case 'on': {
       const date = new Date(store.sinceMs ?? NaN);
@@ -156,7 +157,7 @@ export function GeneralSettings({
     if (document.activeElement === document.body && !result.current?.closest('[hidden]'))
       result.current?.querySelector<HTMLElement>('button, h2')?.focus();
   }, [view]);
-  const t = text.colabSettings;
+  const t = settingsText;
   if (view === undefined) return <p role="status">{t.loading}</p>;
   if (view === 'failed')
     return (

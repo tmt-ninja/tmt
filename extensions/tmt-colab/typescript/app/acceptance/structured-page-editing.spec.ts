@@ -17,6 +17,7 @@ import {
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { text } from '../src/strings.js';
+import { blockWords } from '../src/block-strings.js';
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
@@ -223,7 +224,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
     expect(pairedMachine(world, fresh).clientId).not.toBe(oldId);
     const reopened = await fresh.context.newPage();
     await reopened.goto(address);
-    const notice = reopened.getByRole('status').filter({ hasText: text.blockEdit.restored });
+    const notice = reopened.getByRole('status').filter({ hasText: blockWords.blockEdit.restored });
     await expect(notice).toHaveCount(1, { timeout: 30_000 });
     await expect(reopened.locator(selector)).toHaveAttribute('aria-label', 'paragraph: Before');
     await expect(notice).toContainText('Before kept through pairing');
@@ -235,7 +236,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
     await expect(rendered.getByText('Before', { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(rendered.getByText('Before kept through pairing', { exact: true })).toHaveCount(0);
     await expect(
-      reader.getByRole('status').filter({ hasText: text.blockEdit.restored }),
+      reader.getByRole('status').filter({ hasText: blockWords.blockEdit.restored }),
     ).toHaveCount(0);
     await reader.close();
     await expect(notice).toHaveCount(1);
@@ -251,7 +252,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
       });
       return evidence;
     });
-    const keep = notice.getByRole('button', { name: text.blockEdit.keepRestored });
+    const keep = notice.getByRole('button', { name: blockWords.blockEdit.keepRestored });
     const discard = notice.getByRole('button', { name: text.blockDelete.discard });
     for (let reconnect = 0; reconnect < 2; reconnect++) {
       await restartColab(world, door, async () => {
@@ -1149,7 +1150,7 @@ for (const pageStore of [false, true])
         ).toBeVisible({ timeout: 30_000 });
         await expect(block).toHaveText('Before');
         // Wherever the person has scrolled, the block line says where the text went.
-        await expect(page.getByText(text.blockEdit.kept)).toBeVisible();
+        await expect(page.getByText(blockWords.blockEdit.kept)).toBeVisible();
         expect(texts()).toEqual(['Before']);
         // Restored: the kept text lands once by itself, so nothing is left to choose. The page offers
         // what is still unlanded only after its own sends settle, so it never shows an offer and
@@ -1170,7 +1171,7 @@ for (const pageStore of [false, true])
         );
         await expect.poll(texts, { timeout: 30_000 }).toEqual(['Before after']);
         await expect(
-          page.getByRole('status').filter({ hasText: text.blockEdit.restored }),
+          page.getByRole('status').filter({ hasText: blockWords.blockEdit.restored }),
         ).toHaveCount(0);
         await expect(block).toHaveText('Before after');
         // The status region says what is true now.
@@ -1473,7 +1474,7 @@ test('one press asks once about leaving while text is not stored (#9068)', async
     await page.evaluate(() =>
       (window as Window & { releaseDraftWrite?: () => void }).releaseDraftWrite?.(),
     );
-    await expect.poll(() => asked).toEqual([text.blockEdit.leaveUnsaved]);
+    await expect.poll(() => asked).toEqual([blockWords.blockEdit.leaveUnsaved]);
     await expect(block).toContainText('Plan Friday');
     await expect(tab(plan.pageId)).toHaveAttribute('aria-selected', 'true');
 
@@ -2428,7 +2429,7 @@ test('a person writes, rearranges and edits a table while an agent edits the sam
     await page.reload();
     await expect(work.locator('tbody tr').first()).toContainText(long.trim(), { timeout: 30_000 });
     await page.waitForFunction(() => (window as Window & { offered?: boolean }).offered);
-    await expect(page.getByText(text.blockEdit.restored)).toHaveCount(0);
+    await expect(page.getByText(blockWords.blockEdit.restored)).toHaveCount(0);
     await expect
       .poll(() => Object.values(table().rows[0]!).some((cell) => cell.trim() === long.trim()))
       .toBe(true);

@@ -25,6 +25,8 @@ type Config struct {
 	// globalTheme is `config show`'s resolved theme; themeError why it is unused.
 	globalTheme [][2]string
 	themeError  string
+	// headless: members can run without a terminal here (experimental.headless).
+	headless bool
 }
 
 const (
@@ -66,6 +68,7 @@ func configFrom(shown any) (*Config, *SquadError) {
 		return nil, err
 	}
 	config.applyGlobalTheme(shown)
+	config.headless = Path(shown, "resolved", "experimental", "headless") == true
 	return config, nil
 }
 

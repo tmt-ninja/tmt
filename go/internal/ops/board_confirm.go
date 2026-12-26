@@ -23,6 +23,9 @@ type boardConfirm struct {
 	state             tui.DialogState
 	hits              tui.DialogHits
 	reviewArea        tui.Rect
+	// typed: one letter in the chat opened it, which may be the start of a
+	// message. Any further letter closes it, also y; the buttons confirm.
+	typed bool
 }
 
 func confirmButtons(action string, destructive bool) []tui.Button {
@@ -116,7 +119,9 @@ func (a *boardApp) confirmEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
 		cancel = 0
 		c.state.Focus = tui.Focus{Kind: tui.FocusButtons}
 	}
-	if key != nil {
+	if key != nil && c.typed && key.Code.Kind == tui.KeyChar && key.Code.Char != ' ' {
+		input = tui.DialogInput{Kind: tui.DialogInputCancel}
+	} else if key != nil {
 		input = agentDialogKey(&c.state, tui.DialogConfirm, *key, nil, buttons, -1)
 		if input.Kind == tui.DialogInputIgnored && key.Code == tui.CharKey('n') {
 			input = tui.DialogInput{Kind: tui.DialogInputChoose, Index: cancel}

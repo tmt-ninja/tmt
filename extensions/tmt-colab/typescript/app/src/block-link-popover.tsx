@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 import { BrowserAction, BrowserField } from '@tmt/browser-ui/react';
 import { linkHref } from '@tmt/browser-ui/blocks';
 import { validMarkValue } from './blocks.js';
-import { text as strings } from './strings.js';
+import { blockWords } from './block-strings.js';
 
 /** What ⌘K opened the link popover on (#7218): a range of the block's text, and its link if it has
  * one. */
@@ -65,12 +65,12 @@ export function BlockLinkPopover({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onClose(false);
       }}
     >
-      <div className="tmt-block-link-popover" role="dialog" aria-label={strings.blockLink.label}>
+      <div className="tmt-block-link-popover" role="dialog" aria-label={blockWords.blockLink.label}>
         <BrowserField
           controlId={`${id}-url`}
-          label={strings.blockLink.label}
+          label={blockWords.blockLink.label}
           invalid={refused || undefined}
-          error={refused ? strings.blockLink.refused : undefined}
+          error={refused ? blockWords.blockLink.refused : undefined}
           errorId={`${id}-error`}
           renderControl={(props) => (
             <input
@@ -99,7 +99,7 @@ export function BlockLinkPopover({
             <BrowserAction
               type="button"
               variant="secondary"
-              label={strings.blockLink.remove}
+              label={blockWords.blockLink.remove}
               onActivate={onRemove}
             />
           ) : (
@@ -110,7 +110,7 @@ export function BlockLinkPopover({
               <BrowserAction
                 type="button"
                 variant="ghost"
-                label={strings.blockLink.open}
+                label={blockWords.blockLink.open}
                 onActivate={() => onOpen(href)}
               />
             ) : (
@@ -118,7 +118,7 @@ export function BlockLinkPopover({
                 <BrowserAction
                   type="button"
                   variant="ghost"
-                  label={strings.blockLink.cancel}
+                  label={blockWords.blockLink.cancel}
                   onActivate={() => onClose(true)}
                 />
               )
@@ -126,7 +126,7 @@ export function BlockLinkPopover({
             <BrowserAction
               type="button"
               variant="primary"
-              label={strings.blockLink.apply}
+              label={blockWords.blockLink.apply}
               disabled={refused}
               onActivate={apply}
             />
