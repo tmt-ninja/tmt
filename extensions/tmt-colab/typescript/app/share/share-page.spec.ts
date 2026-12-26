@@ -251,6 +251,42 @@ for (const kb of [50, 55, 60, 70, 120, 400, 600])
     expect(whole(await service.texts(), wanted)).toBe(count);
   });
 
+test('a lost change before Enter follows the caret out of the paragraph', async ({ browser }) => {
+  const { edit } = await service.publish();
+  const sam = await browser.newPage();
+  let drop: (() => Promise<void>) | undefined;
+  await sam.routeWebSocket(/\/api\/guest\//, (tab) => {
+    const server = tab.connectToServer();
+    let held = false;
+    tab.onMessage((message) => {
+      if (!drop && (JSON.parse(String(message)) as { type: string }).type === 'page-change') {
+        held = true;
+        drop = async () => {
+          await Promise.all([server.close(), tab.close()]);
+        };
+      }
+      if (!held) server.send(message);
+    });
+    server.onMessage((message) => tab.send(message));
+  });
+  await sam.goto(edit.url);
+  await typeAtEnd(sam, INTRO, 'A');
+  await expect.poll(() => !!drop).toBe(true);
+  await sam.keyboard.press('Enter');
+  await sam.keyboard.insertText('Behind');
+  await expect(sam.locator('[data-block-id] [contenteditable="true"]')).toHaveText('Behind');
+  await block(sam, SECOND).getByText('More.').click();
+  await expect(block(sam, SECOND).locator('[contenteditable="true"]')).toBeFocused();
+  expect(await service.texts()).toEqual(['Start.', 'More.', '']);
+  await drop!();
+  const wanted = ['Start.A', 'Behind', 'More.', ''];
+  await expect.poll(() => service.texts(), { timeout: 15_000 }).toEqual(wanted);
+  await sam.reload();
+  await expect(block(sam, INTRO)).toContainText('Start.A');
+  await expect(sam.getByText('Behind', { exact: true })).toBeVisible();
+  expect(await service.texts()).toEqual(wanted);
+});
+
 test('what was typed without a line survives a closed tab', async ({ browser }) => {
   const { edit } = await service.publish();
   const sam = await visitor(browser, edit.url);
