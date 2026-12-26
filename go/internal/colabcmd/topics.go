@@ -60,6 +60,10 @@ func (c *command) archivedTopics(ctx context.Context) error {
 	if c.json {
 		return c.print(all)
 	}
+	return tellTopics(c.out, all)
+}
+
+func tellTopics(out io.Writer, all *serve.Topics) error {
 	lines := []string{}
 	for _, t := range all.Topics {
 		where := fmt.Sprintf("on page %q", t.PageTitle)
@@ -71,10 +75,13 @@ func (c *command) archivedTopics(ctx context.Context) error {
 	if len(lines) == 0 {
 		lines = append(lines, "No archived topics.")
 	}
-	if all.Unread > 0 {
+	switch {
+	case all.Unread == 1:
+		lines = append(lines, "1 archived topic cannot be read now. Run the command again in a moment.")
+	case all.Unread > 1:
 		lines = append(lines, fmt.Sprintf("%d archived topics cannot be read now. Run the command again in a moment.", all.Unread))
 	}
-	_, err = fmt.Fprintln(c.out, strings.Join(lines, "\n"))
+	_, err := fmt.Fprintln(out, strings.Join(lines, "\n"))
 	return err
 }
 
