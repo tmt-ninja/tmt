@@ -337,3 +337,4 @@ export function selectColabSmoke(
   map?: unknown,
   tmtSources?: () => unknown
 ): boolean;
+export function selectColabWorker(paths: readonly string[]): boolean;
