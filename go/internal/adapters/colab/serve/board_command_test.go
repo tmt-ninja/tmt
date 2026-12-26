@@ -71,10 +71,15 @@ func TestAnAgentDrawsOnTheBoardOfAMessageToIt(t *testing.T) {
 	// A message in a comment opens that comment's board alone.
 	f.startThread(t, otherDevice, thread)
 	f.asksAgent(t, otherDevice, 80, thread, sol)
-	if shown, err := command(thread, sol); err != nil || len(shown.Items) != 0 {
-		t.Fatal(shown, err)
+	empty, err := command(thread, sol)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err := command("chat", sol)
+	// A program gets lists, never null.
+	if raw, _ := json.Marshal(empty); string(raw) != `{"revision":0,"items":[],"visitorItems":[],"removed":[]}` {
+		t.Fatal(string(raw))
+	}
+	_, err = command("chat", sol)
 	refusedWith(t, err, "COLAB_NOT_ASKED")
 	_, err = command(id(78), sol)
 	refusedWith(t, err, "COLAB_THREAD_GONE")

@@ -2137,8 +2137,15 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
   wrong. A thing without `at` gets a place beside what is there, along its arrows. A new one without `color` is blue, but not a note. It touches only what the file names, and
   the agent's own arrows to a thing that goes. An arrow of somebody else to that thing has to be named, too.
 
+With `--json` both give `pageId`, `board` (`chat`, or the thread as it was named), `revision`, and the lists `items`, `visitorItems` and
+`removed`. For `show`, the first two lists are the whole board and `removed` is empty; for `draw`, they are the things that it put or
+changed, and `removed` has the ids of what went. A list with nothing in it is empty, never `null`.
+
+When the serve stops before it answers a `draw`, the command ends with `COLAB_OUTCOME_UNKNOWN`: the drawing may be on the board. Read
+the board before you draw again.
+
 An agent uses only the board of a conversation in which a signed message went to its TMT identity; any other is refused with
-`COLAB_NOT_ASKED`. `by` is the agent's name. The rules and limits of a person hold for it too. The stored change carries the agent's name
+`COLAB_NOT_ASKED`. A person at the command line may use every board of a page. `by` is the agent's name. The rules and limits of a person hold for it too. The stored change carries the agent's name
 as `agent`, what takes it back as `undo`, and the things in it that a person had drawn as `others`; `board-joined` lists such changes as `drawn`. An open board offers Undo
 and Keep for them; which of them a person has answered is remembered in that browser alone. `vectors/board-words-v1.json` holds the
 words and the places for Go and TypeScript.

@@ -37,8 +37,8 @@ type BoardShown struct {
 	Revision uint64           `json:"revision"`
 	Items    []map[string]any `json:"items"`
 	// VisitorItems are those that a visitor drew or changed.
-	VisitorItems []map[string]any `json:"visitorItems,omitempty"`
-	Removed      []string         `json:"removed,omitempty"`
+	VisitorItems []map[string]any `json:"visitorItems"`
+	Removed      []string         `json:"removed"`
 }
 
 var errNotAsked = &colabschema.BlockRefused{Code: "COLAB_NOT_ASKED", Reason: "no message of this conversation went to you, so its board is not yours to use; a person asks you there first"}
@@ -77,6 +77,13 @@ func AskBoard(ctx context.Context, root string, command BoardCommand) (*BoardSho
 	}
 	if out.Code != "" {
 		return nil, &colabschema.BlockRefused{Code: out.Code, Reason: out.Message}
+	}
+	// Lists that a program can go through, also when nothing is in them.
+	if out.VisitorItems == nil {
+		out.VisitorItems = []map[string]any{}
+	}
+	if out.Removed == nil {
+		out.Removed = []string{}
 	}
 	return &out.BoardShown, nil
 }

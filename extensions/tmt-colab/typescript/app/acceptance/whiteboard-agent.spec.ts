@@ -37,7 +37,7 @@ test('an agent that was asked draws on the board, and Undo takes back only that'
           ops && JSON.stringify(ops),
           sol.pane,
         ),
-      ) as { items: Item[]; removed?: string[] };
+      ) as { items: Item[]; removed: string[] };
     const { context } = await pairBrowser(world, 'ann', { talk: true });
     const ann = await context.newPage();
     await ann.setViewportSize({ width: 1440, height: 900 });
