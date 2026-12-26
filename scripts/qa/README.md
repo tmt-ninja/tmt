@@ -72,7 +72,7 @@ build is known, `--fault` lets the fake agent make a mistake that the case has t
   restore proof uses its own socket, because it needs a server with the default name; it asserts
   first that the directory is not the host's.
 
-QA-112, QA-192 and the `comes-back` variants of QA-109 run the public installer, so their scripts refuse
+QA-112, QA-192, QA-198 and the `comes-back` variants of QA-109 run the public installer, so their scripts refuse
 every computer except a hosted runner. Start them with the workflow `qa-first-start.yml`.
 QA-116 `live` and `away` and QA-185 `usage` run `tmt setup`, which writes settings of a provider, so
 they refuse in the same way.

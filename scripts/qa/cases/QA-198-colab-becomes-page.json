@@ -1,0 +1,75 @@
+{
+  "id": "QA-198",
+  "title": "An installed Colab becomes page, and everything a person has goes on",
+  "area": "install",
+  "severity": "high",
+  "origin": [
+    9535
+  ],
+  "start": [
+    "A hosted CI runner with the last public release before the new name: Core, Ops, Remote, Digest and Colab with its skill.",
+    "A page with text, a changed setting, a running service, a paired laptop and a paired phone. Each has the page open and an unsent message in it."
+  ],
+  "steps": [
+    "Run `tmt upgrade`. Run it once more only if the first one says so.",
+    "Look at the open page, then open its old `/colab/p/...` address on both devices.",
+    "Stop the service and start it again."
+  ],
+  "expect": [
+    "`page` is installed with the new Core, `colab` is gone, and the other extensions are still there.",
+    "The page, the setting and both unsent messages are as before. Neither device pairs again, and the old address leads to `/page/...`.",
+    "Agents have the skill under its new name. A skill that the person changed stays as it is, and the upgrade says so.",
+    "A pinned `colab` becomes `page` too, or the upgrade names the one command that does it.",
+    "After an interruption between the two, one of them shows the page, and the next upgrade finishes.",
+    "No command and nothing in the app says the old name."
+  ],
+  "symptom": [
+    "Pages seem to be gone, a phone has to pair again, or an old link leads nowhere.",
+    "Both names are installed, or a pinned installation keeps the old name without a word."
+  ],
+  "control": "Before the upgrade the old release shows the page, the setting, both devices and both unsent messages.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": [],
+    "by": "nobody yet: no public release has the new name. The control before the upgrade held on 2026-12-27 for all four on hosted macOS and Ubuntu, with Core .991 and Colab .810 (run 52017404343)"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3",
+      "node"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 900,
+  "run": "page_upgrade.py",
+  "variants": [
+    {
+      "name": "follows",
+      "runs": 1,
+      "what": "a colab that follows the channel, with a laptop and a phone"
+    },
+    {
+      "name": "pinned",
+      "runs": 1,
+      "what": "a colab that is pinned to its version"
+    },
+    {
+      "name": "own-skill",
+      "runs": 1,
+      "what": "the person changed the skill"
+    },
+    {
+      "name": "interrupted",
+      "runs": 1,
+      "what": "the upgrade is ended after page came and before colab went"
+    }
+  ],
+  "automated_by": "Core tests the change on a throwaway prefix; none starts from a public release with paired devices. On any other computer the script refuses"
+}
