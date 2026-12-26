@@ -79,6 +79,8 @@ export interface BoardHandle {
   look(view: BoardView): void;
   /** The board stands somewhere else in the window. */
   moved(): void;
+  /** Gives the keys to the board, after a button beside it was pressed. */
+  focus(): void;
   /** Where an item stands on the surface now, in its pixels. */
   where(id: string): Place | undefined;
 }
@@ -93,15 +95,28 @@ const dataUrl = (file: Blob) =>
     reader.onerror = () => reject(reader.error ?? new Error('The picture could not be read.'));
     reader.readAsDataURL(file);
   });
-const bounds = (elements: readonly ExcalidrawElement[]) =>
-  elements.length
-    ? {
-        left: Math.min(...elements.map(({ x, width }) => Math.min(x, x + width))),
-        top: Math.min(...elements.map(({ y, height }) => Math.min(y, y + height))),
-        right: Math.max(...elements.map(({ x, width }) => Math.max(x, x + width))),
-        bottom: Math.max(...elements.map(({ y, height }) => Math.max(y, y + height))),
-      }
-    : { left: 0, top: 0, right: -GAP, bottom: 0 };
+/** The first point of a line is its place, and the others can lie on any side of it. */
+const reachOf = (one: ExcalidrawElement) => {
+  const points = 'points' in one ? one.points : [[0, 0] as const, [one.width, one.height] as const];
+  const xs = points.map(([x]) => one.x + x);
+  const ys = points.map(([, y]) => one.y + y);
+  return {
+    left: Math.min(...xs),
+    top: Math.min(...ys),
+    right: Math.max(...xs),
+    bottom: Math.max(...ys),
+  };
+};
+const bounds = (elements: readonly ExcalidrawElement[]) => {
+  const all = elements.map(reachOf);
+  if (!all.length) return { left: 0, top: 0, right: -GAP, bottom: 0 };
+  return {
+    left: Math.min(...all.map(({ left }) => left)),
+    top: Math.min(...all.map(({ top }) => top)),
+    right: Math.max(...all.map(({ right }) => right)),
+    bottom: Math.max(...all.map(({ bottom }) => bottom)),
+  };
+};
 
 /** What is selected and still there: the component keeps the ids of things that have gone. */
 const chosen = (api: ExcalidrawImperativeAPI) => {
@@ -441,9 +456,12 @@ export function BoardCanvas({
       where(id) {
         const one = api.getSceneElements().find((element) => element.id === id);
         const { x, y, zoom } = view();
-        return one && [(one.x + x) * zoom, (one.y + y) * zoom, one.width * zoom, one.height * zoom];
+        if (!one) return undefined;
+        const { left, top, right, bottom } = bounds([one]);
+        return [(left + x) * zoom, (top + y) * zoom, (right - left) * zoom, (bottom - top) * zoom];
       },
       moved: () => api.refresh(),
+      focus: () => surface.current?.querySelector<HTMLElement>('.excalidraw-container')?.focus(),
       look: ({ x, y, zoom }) =>
         api.updateScene({
           appState: { scrollX: x, scrollY: y, zoom: { value: zoom as never } } as never,

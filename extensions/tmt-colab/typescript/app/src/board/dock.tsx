@@ -189,6 +189,7 @@ export function BoardDock() {
             onClick={() => {
               setAreas(undefined);
               ready?.area();
+              ready?.focus();
             }}
           >
             <Plus aria-hidden="true" /> <span>New area</span>
@@ -208,7 +209,10 @@ export function BoardDock() {
             className="board-icon board-wider"
             aria-label={wide ? 'Show the page beside it' : 'Fill the page'}
             title={wide ? 'Show the page beside it' : 'Fill the page'}
-            onClick={() => setWide(!wide)}
+            onClick={() => {
+              setWide(!wide);
+              ready?.focus();
+            }}
           >
             {wide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
           </button>
@@ -246,6 +250,7 @@ export function BoardDock() {
                   onClick={() => {
                     setAreas(undefined);
                     ready?.show(area.at);
+                    ready?.focus();
                   }}
                 >
                   <img src={area.picture} alt="" />
@@ -258,6 +263,7 @@ export function BoardDock() {
                 onClick={() => {
                   setAreas(undefined);
                   ready?.area();
+                  ready?.focus();
                 }}
               >
                 <Plus aria-hidden="true" /> New area

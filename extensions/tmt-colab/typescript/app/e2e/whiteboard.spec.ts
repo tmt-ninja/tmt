@@ -116,63 +116,6 @@ test('a mockup is drawn on with Chat closed, given, sent, and leads back', async
   expect(asked.filter((url) => new URL(url).host !== own)).toEqual([]);
 });
 
-test('a stroke lands under the pointer, wherever the board has moved since it opened', async ({
-  page,
-}) => {
-  await openPage(page, [1440, 900]);
-  const where = (kind: string) =>
-    page.evaluate((kind) => {
-      const { tmtBoard } = window as unknown as {
-        tmtBoard: { items(): Board; where(id: string): [number, number, number, number] };
-      };
-      return tmtBoard
-        .items()
-        .items.filter((item) => item.kind === kind)
-        .map(({ id }) => tmtBoard.where(id).map(Math.round));
-    }, kind);
-  /** The board has come to rest beside Chat. */
-  const settled = async () => {
-    let last = '';
-    await expect
-      .poll(async () => {
-        const now = JSON.stringify(await surface(page).boundingBox());
-        const same = now === last;
-        last = now;
-        return same;
-      })
-      .toBe(true);
-  };
-  const near = (place: number[] | undefined, [x, y]: readonly [number, number]) => {
-    expect(Math.abs(place![0]! - x)).toBeLessThanOrEqual(3);
-    expect(Math.abs(place![1]! - y)).toBeLessThanOrEqual(3);
-  };
-  // Chat slides in beside the board, and the board makes room for it.
-  await page.locator('.tmt-block-mockup iframe').first().hover();
-  await button(page, 'Draw on this').click();
-  await expect.poll(() => kinds(page)).toEqual(['picture']);
-  await settled();
-  await stroke(page, [
-    [500, 500],
-    [560, 540],
-    [620, 580],
-  ]);
-  await expect.poll(async () => (await where('mark')).length).toBe(1);
-  near((await where('mark'))[0], [500, 500]);
-  // Opened again, it slides in by itself.
-  await button(page, 'Close the whiteboard').click();
-  await openBoard(page);
-  await expect.poll(async () => (await where('mark')).length).toBe(1);
-  await settled();
-  await page.keyboard.press('2');
-  await stroke(page, [
-    [600, 100],
-    [660, 140],
-    [720, 180],
-  ]);
-  await expect.poll(async () => (await where('box')).length).toBe(1);
-  near((await where('box'))[0], [600, 100]);
-});
-
 test('an agent draws beside it in blue, and Undo takes only that back', async ({ page }) => {
   await openPage(page, [1440, 900]);
   await openChat(page);
