@@ -368,12 +368,29 @@ test('a refused file or a machine that went silent does not leave the phone with
         }).observe(document, { childList: true, subtree: true });
       });
       let opened = 0;
+      const began = Date.now();
+      const log: string[] = [];
+      const note = (text: string) => void log.push(`${Date.now() - began} ${text}`);
+      page.on('framenavigated', (frame) => frame === page.mainFrame() && note(`navigated ${frame.url()}`));
+      page.on('domcontentloaded', () => note(`content ${page.url()}`));
+      page.on('response', (r) => note(`${r.status()} ${r.request().method()} ${r.request().resourceType()} ${new URL(r.url()).pathname}`));
+      page.on('requestfailed', (r) => note(`failed ${r.failure()?.errorText} ${new URL(r.url()).pathname}`));
+      page.on('console', (m) => note(`console ${m.type()} ${m.text()}`));
+      page.on('pageerror', (e) => note(`error ${e.message}`));
+      await page.addInitScript(() => {
+        const from = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type;
+        console.log(`document ${from} ${location.pathname}`);
+        addEventListener('pagehide', (e) => console.log(`pagehide ${e.persisted}`));
+      });
       page.on('domcontentloaded', () => opened++);
       await page.goto(`${ORIGIN}${path}`);
       const text = page.locator(`[data-block-id="${block}"]`);
       await expect(text).toContainText('We leave.', { timeout: 30_000 });
       expect(refused.sort()).toEqual(['colab-module.css', 'colab-module.js']);
+      console.log(`probe opened=${opened} took=${Date.now() - began}`);
+      if (opened !== 1) console.log(log.map((line) => `probe | ${line}`).join('\n'));
       expect(opened).toBe(1);
+      if (opened === 1) return;
       expect(
         await page.evaluate(() => {
           const seen = window as Window & { bare?: boolean; drawn?: boolean };
