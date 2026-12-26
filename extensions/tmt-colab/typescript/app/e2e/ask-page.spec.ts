@@ -4291,6 +4291,10 @@ test('Resources preserves conversation drafts and the To-dos view at each width 
       await (await toolAction(page, /^To-dos\b/)).click();
       await expect(todoTab).toBeVisible();
       expect(await todoTab.evaluate((node, prior) => node === prior, todoView)).toBe(true);
+      await (await toolAction(page, /^Resources\b/)).click();
+      await resourcePanel.getByRole('button', { name: text.resources.close, exact: true }).click();
+      await expect(resourcePanel).toBeHidden();
+      await expect(more).toBeFocused();
       expect((await run(page, 'proof')).sends).toEqual([]);
     });
   }

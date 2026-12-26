@@ -3858,9 +3858,15 @@ function OpenPage({
     if (selectPending) setSelectionMode(!selectionRequested);
     else toggleSelectionMode.current();
   };
+  // Return More to the title in the same commit that closes a phone sheet. Waiting for the
+  // detached slot's ref to clear would leave the panel without a focus target on dismissal.
+  const stickyMore =
+    pageHead &&
+    ((scrolled && !headingInView) ||
+      (phoneSheet && sidePanelOpen && !inlineTarget && panel !== 'chat'));
   const pageActions = design ? undefined : (
     <PageHeaderActions
-      menuSlot={menuSlot}
+      menuSlot={stickyMore ? menuSlot : null}
       tools={
         pageHead
           ? {
@@ -4164,11 +4170,9 @@ function OpenPage({
           }
           actions={
             <>
-              {pageHead &&
-                ((scrolled && !headingInView) ||
-                  (phoneSheet && sidePanelOpen && !inlineTarget && panel !== 'chat')) && (
-                  <div className="page-header-actions page-more-sticky" ref={setMenuSlot} />
-                )}
+              {stickyMore && (
+                <div className="page-header-actions page-more-sticky" ref={setMenuSlot} />
+              )}
               {view.template && transport.management && !archived && (
                 <span className="page-use-template">
                   <BrowserAction
