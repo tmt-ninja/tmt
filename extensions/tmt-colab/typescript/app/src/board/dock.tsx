@@ -1,7 +1,15 @@
 // The board beside its conversation (#9466). It lies over the page, never over the conversation.
 import './dock.css';
 import { Maximize2, Minimize2, MessageSquare, X } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { getTheme, subscribeTheme } from '../theme.js';
 import {
   closeBoard,
@@ -9,15 +17,20 @@ import {
   give,
   keepBoard,
   loadBoard,
+  PASSAGE,
   putAside,
+  takeFromAgent,
   takeWaiting,
   useOpenBoard,
 } from './boards.js';
 import type { BoardHandle, KeptBoard } from './canvas.js';
 
-const Canvas = lazy(() =>
-  import('./canvas.js').then(({ BoardCanvas }) => ({ default: BoardCanvas })),
-);
+const Canvas = lazy(async () => {
+  // The component's fonts come from this app; without this it asks a public host for them. It reads
+  // the place while its module is evaluated, so it stands here before the import.
+  Object.assign(window, { EXCALIDRAW_ASSET_PATH: new URL('/colab/board/', location.href).href });
+  return { default: (await import('./canvas.js')).BoardCanvas };
+});
 
 export function BoardDock() {
   const open = useOpenBoard();
@@ -29,6 +42,9 @@ export function BoardDock() {
   const [notice, setNotice] = useState<string>();
   const key = open?.conversation.key;
   const region = useRef<HTMLElement>(null);
+  const held = useRef(false);
+  /** Whether the board, and not the conversation or the page, has the keys. */
+  const [keys, setKeys] = useState(false);
   useEffect(() => {
     setReady(undefined);
     if (!key) return setLoaded(undefined);
@@ -45,13 +61,43 @@ export function BoardDock() {
   // Each request to open, also of a board that is open already, may bring a picture or a place.
   useEffect(() => {
     if (!open || !ready) return;
+    if (open.conversation.passage && !loaded?.board)
+      ready.start({ id: PASSAGE, kind: 'words', text: open.conversation.passage });
+    for (const drawn of takeFromAgent(open.conversation.key)) {
+      try {
+        if ('board' in drawn) ready.replace(drawn.board);
+        else ready.edit(drawn.edit);
+        setNotice('An agent drew on this board. Undo takes it back.');
+      } catch (error) {
+        setNotice(`An agent's drawing could not be shown. ${(error as Error).message}`);
+      }
+    }
     const { view, drawing } = takeWaiting();
     if (view) ready.look(view);
     if (drawing) void ready.picture(drawing.file, drawing.name, drawing.size);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, ready]);
   useEffect(() => {
     Object.assign(window, { tmtBoard: ready });
   }, [ready]);
+  // It stands at the edge of the conversation, wherever the page's layout puts that. Without an open
+  // conversation it takes the window's end.
+  useLayoutEffect(() => {
+    if (!open) return;
+    let frame = 0;
+    const place = () => {
+      frame = requestAnimationFrame(place);
+      const chat = document.querySelector('.discussion-region')?.closest('.tmt-side-panel');
+      const box = chat?.getBoundingClientRect();
+      const end = box?.width ? innerWidth - box.left + 8 : 12;
+      const next = `${Math.max(12, Math.round(end))}px`;
+      const style = region.current?.style;
+      if (style && style.getPropertyValue('--board-end') !== next)
+        style.setProperty('--board-end', next);
+    };
+    place();
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
   if (!open) return null;
   const { conversation, aside } = open;
   return (
@@ -59,9 +105,23 @@ export function BoardDock() {
       ref={region}
       className="colab-board-dock"
       aria-label="Whiteboard"
+      data-key={key}
       data-wide={wide || undefined}
       data-aside={aside || undefined}
-      onKeyDown={(event) => event.stopPropagation()}
+      data-keys={keys || undefined}
+      onFocus={() => setKeys(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setKeys(false);
+      }}
+      onKeyDownCapture={(event) => {
+        // The component ends a selection on this very press, so what it had is read before it.
+        if (event.key === 'Escape') held.current = !!ready?.busy();
+      }}
+      // A key on the board is not one for the page.
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === 'Escape' && !held.current && !event.nativeEvent.isComposing) closeBoard();
+      }}
     >
       <header className="colab-board-head">
         <h2>Whiteboard</h2>

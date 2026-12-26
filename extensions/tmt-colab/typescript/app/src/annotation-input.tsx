@@ -59,6 +59,7 @@ import {
   COMMENT_BYTES,
   type DiscussionRef,
   type ThreadAnchor,
+  anchorQuote,
   type ThreadView,
 } from './thread-records.js';
 
@@ -324,12 +325,18 @@ export function AnnotationInput({
   }, [discussion?.attachments]);
   const [files] = useState(() => new AttachmentDraft(() => attachments.current));
   // The board of this conversation (#9466): the page's Chat, or the thread that is replied to.
+  const passage = chat ? undefined : anchorQuote(thread?.anchor)?.exact;
   const conversationKey = chat
     ? `chat:${discussion?.scope?.pageId ?? 'page'}`
     : thread && `thread:${thread.ref.writer}:${thread.ref.id}`;
   const conversation = useMemo(
-    () => conversationKey && { key: conversationKey, label: chat ? 'Chat' : 'Comment' },
-    [conversationKey, chat],
+    () =>
+      conversationKey && {
+        key: conversationKey,
+        label: chat ? 'Chat' : 'Comment',
+        ...(passage && { passage }),
+      },
+    [conversationKey, chat, passage],
   );
   useEffect(
     () => (conversation ? registerBox(conversation, (given) => void files.add(given)) : undefined),

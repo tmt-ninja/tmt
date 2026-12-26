@@ -14,7 +14,7 @@ export type Color = keyof typeof COLORS;
 
 export interface BoardItem {
   readonly id: string;
-  /** `box`, `words`, `arrow`, `picture`, `mark`; another kind is kept as it came. */
+  /** `box`, `note`, `words`, `arrow`, `picture`, `mark`; another kind is kept as it came. */
   readonly kind: string;
   readonly at?: readonly number[];
   readonly text?: string;
@@ -160,7 +160,7 @@ export function readBoard(
       return [
         {
           id: one.id,
-          kind: 'box',
+          kind: one.customData?.note ? 'note' : 'box',
           ...(one.type !== 'rectangle' && { shape: one.type as 'ellipse' | 'diamond' }),
           ...rest,
           at: common.at,

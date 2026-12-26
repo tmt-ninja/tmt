@@ -18,8 +18,24 @@
   flex: 1;
   min-height: 0;
 }
+.colab-board-tools button {
+  position: relative;
+}
+.colab-board-number {
+  position: absolute;
+  inset: auto 3px 1px auto;
+  font-size: 9px;
+  opacity: 0.7;
+}
+/* The links of the component's own help lead out of the app. */
+.excalidraw .HelpDialog__header {
+  display: none;
+}
 /* The component's own bars and menus. */
 .colab-board .excalidraw .layer-ui__wrapper,
+.colab-board .excalidraw .FixedSideContainer,
+.colab-board .excalidraw .mobile-misc-tools-container,
+.colab-board .excalidraw .HintViewer,
 .colab-board .excalidraw .App-bottom-bar,
 .colab-board .excalidraw .context-menu {
   display: none;

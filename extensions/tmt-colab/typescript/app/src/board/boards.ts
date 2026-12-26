@@ -2,11 +2,14 @@
 // drawing component. The trial keeps boards in this browser; the record comes in step 2.
 import { useSyncExternalStore } from 'react';
 import type { BoardView, KeptBoard } from './canvas.js';
+import { parseBoard, type Board, type BoardEdit } from './structure.js';
 
 export interface Conversation {
   /** `chat:<page>` or `thread:<id>`. */
   readonly key: string;
   readonly label: string;
+  /** The passage a comment is on: its board begins with it. */
+  readonly passage?: string;
 }
 export interface Drawing {
   readonly file: Blob;
@@ -44,6 +47,22 @@ const write = async (name: string, key: string, value: unknown) => {
   db.transaction(name, 'readwrite').objectStore(name).put(value, key);
 };
 
+/** What an agent drew and no open board has shown yet, by conversation. */
+export type FromAgent = { readonly board: Board } | { readonly edit: BoardEdit };
+const fromAgent = new Map<string, FromAgent[]>();
+export function agentDraws(key: string, drawing: FromAgent) {
+  // Refused here, so that the agent hears why and nobody sees half a board.
+  if ('board' in drawing) parseBoard(drawing.board);
+  fromAgent.set(key, [...(fromAgent.get(key) ?? []), drawing]);
+  set(open && { ...open });
+}
+export const takeFromAgent = (key: string) => {
+  const drawn = fromAgent.get(key) ?? [];
+  fromAgent.delete(key);
+  if (drawn.length) set(open && { ...open });
+  return drawn;
+};
+
 let open: Open | undefined;
 const listeners = new Set<() => void>();
 const set = (next: Open | undefined) => {
@@ -57,6 +76,15 @@ export const useOpenBoard = () =>
       return () => listeners.delete(listener);
     },
     () => open,
+  );
+
+export const useDrawnByAgent = (key: string | undefined) =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => !!key && fromAgent.has(key),
   );
 
 /** What an open board still has to do: go to a place, or take a picture. */
@@ -96,12 +124,13 @@ export function registerBox(conversation: Conversation, take: (files: readonly F
 }
 export const canGive = (key: string) => boxes.has(key);
 
+export const PASSAGE = 'passage';
 export const loadBoard = (key: string) => read<KeptBoard>('boards', key);
 const pending = new Map<string, KeptBoard>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 export function keepBoard(key: string, board: KeptBoard) {
   // The first mark makes the board; looking at an empty one does not.
-  if (!board.elements.length) return;
+  if (board.elements.every(({ id }) => id === PASSAGE)) return;
   pending.set(key, board);
   timer ??= setTimeout(flush, 400);
 }
@@ -124,6 +153,8 @@ export function give(
   const take = boxes.get(key);
   if (!take) return false;
   const name = `whiteboard-${crypto.randomUUID().slice(0, 8)}`;
+  // The trial's stand-in for the agent's side reads this once the message is sent.
+  dispatchEvent(new CustomEvent('tmt-board-given', { detail: { name, key, picture, structure } }));
   void write('places', `${name}.png`, { conversation: { key, label }, view });
   take([
     new File([picture], `${name}.png`, { type: 'image/png' }),

@@ -2,21 +2,20 @@
 .colab-board-dock {
   position: fixed;
   z-index: 49;
-  inset: var(--tmt-ui-space-m)
-    calc(var(--tmt-side-panel-end, 60px) + var(--tmt-ui-side-panel-width) + 8px)
-    var(--tmt-ui-space-m) auto;
+  inset: var(--tmt-ui-space-m) var(--board-end, 12px) var(--tmt-ui-space-m) auto;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: min(
-    760px,
-    100vw - var(--tmt-side-panel-end, 60px) - var(--tmt-ui-side-panel-width) - 24px
-  );
+  width: min(760px, 100vw - var(--board-end, 12px) - 12px);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-elevation-2);
   overflow: clip;
+}
+/* The keys go to the board now. */
+.colab-board-dock[data-keys] {
+  border-color: var(--tmt-ui-color-text);
 }
 .colab-board-dock[data-wide] {
   width: auto;

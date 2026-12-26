@@ -1,6 +1,5 @@
 // The drawing surface (#9466): the component, without its own menus, library and web embeds. This
 // module and all it imports load when a board is opened, never with a page.
-import './assets.js';
 import '@excalidraw/excalidraw/index.css';
 import './board.css';
 import { CaptureUpdateAction, Excalidraw, exportToBlob } from '@excalidraw/excalidraw';
@@ -9,18 +8,22 @@ import type { BinaryFileData, ExcalidrawImperativeAPI } from '@excalidraw/excali
 import {
   ArrowUpRight,
   Circle,
+  Diamond,
   Eraser,
   Hand,
   ImagePlus,
   MousePointer2,
+  Minus,
   Pencil,
   Redo2,
   SquareDashed,
   Square,
+  StickyNote,
   Type,
   Undo2,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
+import { closedKey, isWriting, physicalKey } from './keys.js';
 import { editScene, lineStyle } from './scene.js';
 import {
   parseBoard,
@@ -28,7 +31,9 @@ import {
   COLORS,
   type Board,
   type BoardEdit,
+  type BoardItem,
   type Color,
+  type Place,
 } from './structure.js';
 
 /** Where the person looks: kept with the board, and with each message that carries it. */
@@ -50,30 +55,41 @@ export interface BoardPicture {
 export interface BoardHandle {
   give(): Promise<BoardPicture>;
   edit(edit: BoardEdit): void;
+  /** Whether Escape still has something to end on the board itself. */
+  busy(): boolean;
+  /** What an empty board begins with. It is not a step to undo. */
+  start(item: BoardItem): void;
   replace(board: unknown): void;
   /** Put a picture into an empty place and look at it. */
   picture(file: Blob, name: string, size: readonly [number, number]): Promise<void>;
   look(view: BoardView): void;
+  /** Where an item stands on the surface now, in its pixels. */
+  where(id: string): Place | undefined;
 }
 
 type Tool =
   | 'selection'
-  | 'hand'
-  | 'freedraw'
   | 'rectangle'
+  | 'diamond'
   | 'ellipse'
   | 'arrow'
+  | 'line'
+  | 'freedraw'
   | 'text'
+  | 'image'
   | 'eraser';
-const TOOLS: readonly (readonly [Tool, string, typeof Hand, string])[] = [
-  ['selection', 'Select', MousePointer2, 'V'],
-  ['hand', 'Move the board', Hand, 'H'],
-  ['freedraw', 'Pen', Pencil, 'P'],
-  ['rectangle', 'Box', Square, 'R'],
-  ['ellipse', 'Ellipse', Circle, 'O'],
-  ['arrow', 'Arrow', ArrowUpRight, 'A'],
-  ['text', 'Text', Type, 'T'],
-  ['eraser', 'Eraser', Eraser, 'E'],
+/** In the order of their number keys: the place is the number, and the last one is 0. */
+const TOOLS: readonly (readonly [Tool, string, typeof Hand])[] = [
+  ['selection', 'Select', MousePointer2],
+  ['rectangle', 'Box', Square],
+  ['diamond', 'Diamond', Diamond],
+  ['ellipse', 'Ellipse', Circle],
+  ['arrow', 'Arrow', ArrowUpRight],
+  ['line', 'Line', Minus],
+  ['freedraw', 'Pen', Pencil],
+  ['text', 'Text', Type],
+  ['image', 'Picture', ImagePlus],
+  ['eraser', 'Eraser', Eraser],
 ];
 const GAP = 120;
 
@@ -195,6 +211,14 @@ export function BoardCanvas({
           view: view(),
         };
       },
+      start: (item) => {
+        if (api.getSceneElements().length) return;
+        const text = item.text!.replace(/(.{1,48})(?:\s+|$)/g, '$1\n').trim();
+        api.updateScene({
+          elements: editScene([], { put: [{ ...item, text }] }, handRef.current),
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
+      },
       edit: (edit) => change(editScene(api.getSceneElements(), edit, handRef.current)),
       replace(value) {
         const board = parseBoard(value);
@@ -242,6 +266,20 @@ export function BoardCanvas({
         api.scrollToContent(added, { fitToViewport: true, viewportZoomFactor: 0.7, maxZoom: 1 });
         api.setActiveTool({ type: 'freedraw' });
       },
+      busy() {
+        const state = api.getAppState();
+        return (
+          Object.keys(state.selectedElementIds).length > 0 ||
+          state.activeTool.type !== 'selection' ||
+          !!state.editingTextElement ||
+          !!state.openDialog
+        );
+      },
+      where(id) {
+        const one = api.getSceneElements().find((element) => element.id === id);
+        const { x, y, zoom } = view();
+        return one && [(one.x + x) * zoom, (one.y + y) * zoom, one.width * zoom, one.height * zoom];
+      },
       look: ({ x, y, zoom }) =>
         api.updateScene({
           appState: { scrollX: x, scrollY: y, zoom: { value: zoom as never } } as never,
@@ -256,7 +294,63 @@ export function BoardCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, filled]);
 
-  const pick = (next: Tool) => api?.setActiveTool({ type: next });
+  const surface = useRef<HTMLDivElement>(null);
+  const chooser = useRef<HTMLInputElement>(null);
+  // Our buttons take no keys: after a press the board has them again.
+  const focus = () =>
+    surface.current?.querySelector<HTMLElement>('.excalidraw-container')?.focus({
+      preventScroll: true,
+    });
+  const pick = (next: Tool | 'hand') => {
+    api?.setActiveTool({ type: next } as never);
+    focus();
+  };
+  const send = (init: KeyboardEventInit) =>
+    surface.current
+      ?.querySelector('.excalidraw-container')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  /** A note where the person looks, open for its words. */
+  const note = () => {
+    if (!api) return;
+    const { scrollX, scrollY, zoom, width, height } = api.getAppState();
+    const id = crypto.randomUUID();
+    const [across, down] = [180, 120];
+    // The next one does not cover the last one.
+    const step = (api.getSceneElements().filter((one) => one.customData?.note).length % 6) * 24;
+    const at = [
+      Math.round(width / 2 / zoom.value - scrollX - across / 2 + step),
+      Math.round(height / 2 / zoom.value - scrollY - down / 2 + step),
+      across,
+      down,
+    ];
+    api.updateScene({
+      elements: editScene(api.getSceneElements(), { put: [{ id, kind: 'note', at }] }, hand),
+      appState: { selectedElementIds: { [id]: true } } as never,
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    api.setActiveTool({ type: 'selection' });
+    api.updateScene({ appState: { selectedElementIds: { [id]: true } } as never });
+    focus();
+    requestAnimationFrame(() => send({ key: 'Enter', code: 'Enter' }));
+  };
+  const keyDown = (event: ReactKey) => {
+    if (readonly || event.nativeEvent.isComposing || isWriting(event.target)) return;
+    if (closedKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    const key = plain ? physicalKey(event) : undefined;
+    const now = key ?? event.key;
+    const ours = plain && (now === 'n' || now === 'N' || now === '9');
+    if (!key && !ours) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (now === '9') chooser.current?.click();
+    else if (ours) note();
+    else send({ key: now, code: event.code, shiftKey: event.shiftKey });
+  };
   const paint = (name: Color) => {
     if (!api) return;
     setColor(name);
@@ -276,23 +370,14 @@ export function BoardCanvas({
       ) as ExcalidrawElement[],
       captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     });
+    focus();
   };
   // The component keeps its history to itself; its keys are the only way in.
-  const surface = useRef<HTMLDivElement>(null);
   const press = (redo: boolean) => {
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-    surface.current?.querySelector('.excalidraw')?.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: redo ? 'Z' : 'z',
-        code: 'KeyZ',
-        shiftKey: redo,
-        ctrlKey: !mac,
-        metaKey: mac,
-        bubbles: true,
-      }),
-    );
+    send({ key: redo ? 'Z' : 'z', code: 'KeyZ', shiftKey: redo, ctrlKey: !mac, metaKey: mac });
+    focus();
   };
-  const chooser = useRef<HTMLInputElement>(null);
   const area = () => {
     if (!api) return;
     const { right, top } = bounds(api.getSceneElements());
@@ -306,28 +391,46 @@ export function BoardCanvas({
     pick('freedraw');
   };
   return (
-    <div className="colab-board" ref={surface} data-tool={tool}>
+    <div className="colab-board" ref={surface} data-tool={tool} onKeyDownCapture={keyDown}>
       {!readonly && (
         <div className="colab-board-tools" role="toolbar" aria-label="Drawing tools">
-          {TOOLS.map(([type, label, Icon, key]) => (
-            <button
-              key={type}
-              type="button"
-              aria-pressed={tool === type}
-              aria-label={label}
-              title={`${label} · ${key}`}
-              onClick={() => pick(type)}
-            >
-              <Icon aria-hidden="true" />
-            </button>
-          ))}
           <button
             type="button"
-            aria-label="Picture"
-            title="Picture"
-            onClick={() => chooser.current?.click()}
+            aria-pressed={tool === 'hand'}
+            aria-label="Move the board"
+            aria-keyshortcuts="H"
+            title="Move the board · H, or hold Space"
+            onClick={() => pick('hand')}
           >
-            <ImagePlus aria-hidden="true" />
+            <Hand aria-hidden="true" />
+          </button>
+          {TOOLS.map(([type, label, Icon], at) => {
+            const number = (at + 1) % 10;
+            return (
+              <button
+                key={type}
+                type="button"
+                aria-pressed={tool === type}
+                aria-label={label}
+                aria-keyshortcuts={`${number}`}
+                title={`${label} · ${number}`}
+                onClick={() => (type === 'image' ? chooser.current?.click() : pick(type))}
+              >
+                <Icon aria-hidden="true" />
+                <span className="colab-board-number" aria-hidden="true">
+                  {number}
+                </span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            aria-label="Note"
+            aria-keyshortcuts="N"
+            title="Note · N"
+            onClick={note}
+          >
+            <StickyNote aria-hidden="true" />
           </button>
           <input
             ref={chooser}

@@ -18,6 +18,9 @@ export const lineStyle = (hand: boolean) => ({
   fontFamily: hand ? FONT_FAMILY.Excalifont : FONT_FAMILY.Nunito,
 });
 
+/** A note's paper. The component turns it over in the dark with the rest. */
+const NOTE = '#f6e7a8';
+
 type Skeletons = NonNullable<Parameters<typeof convertToExcalidrawElements>[0]>;
 const make = (skeletons: unknown[]) =>
   convertToExcalidrawElements(skeletons as Skeletons, {
@@ -81,10 +84,17 @@ function drawItem(item: BoardItem, places: ReadonlyMap<string, Place>, hand: boo
     return make([
       { ...base, type: 'image', fileId: item.file, status: 'saved', x, y, width, height },
     ]);
-  const known = item.kind === 'box';
+  const known = item.kind === 'box' || item.kind === 'note';
+  const isNote = item.kind === 'note';
   return make([
     {
       ...base,
+      ...(isNote && {
+        backgroundColor: NOTE,
+        fillStyle: 'solid',
+        strokeColor: NOTE,
+        customData: { note: true },
+      }),
       type: known ? (item.shape ?? 'rectangle') : 'rectangle',
       x,
       y,
