@@ -209,6 +209,7 @@ export function BoardCanvas({
         change([...left, ...removed] as ExcalidrawElement[]);
       };
     };
+    const narrow = () => api.getAppState().width < 590;
     /** What somebody else drew must not appear out of sight. */
     const inSight = (ids: readonly string[]) => {
       const { items } = readBoard(api.getSceneElements() as never);
@@ -224,10 +225,13 @@ export function BoardCanvas({
           y + at[3]! * zoom.value > height - 70
         );
       });
-      const seen = boardAreas(items).findLast(({ at: [x, , across] }) =>
-        items.some(({ id, at }) => ids.includes(id) && at && at[0]! >= x && at[0]! <= x + across),
+      if (!out) return;
+      // A phone has no room for all of it, so it shows what is new.
+      const shown = narrow() ? items.filter(({ id }) => ids.includes(id)) : items;
+      const seen = boardAreas(shown).findLast(({ at: [x, , across] }) =>
+        shown.some(({ id, at }) => ids.includes(id) && at && at[0]! >= x && at[0]! <= x + across),
       );
-      if (out && seen) made.show(seen.at);
+      if (seen) made.show(seen.at);
     };
     const made: BoardHandle = {
       async give(only = false) {
@@ -313,7 +317,13 @@ export function BoardCanvas({
         const added = api.getSceneElements().filter((one) => one.id === item.id);
         const [one] = added;
         // Room beside it for the first remark, where the board is wide enough.
-        if (one) made.show([one.x, one.y, one.width + (one.width < 480 ? 300 : 0), one.height]);
+        if (one)
+          made.show([
+            one.x,
+            one.y,
+            one.width + (one.width < 480 && !narrow() ? 300 : 0),
+            one.height,
+          ]);
         api.setActiveTool({ type: 'freedraw' });
       },
       area() {
