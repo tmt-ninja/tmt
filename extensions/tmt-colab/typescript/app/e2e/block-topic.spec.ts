@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reviewScreenshot } from './captures.js';
 
 // #9479: a topic holds its blocks, and keys, mouse and clipboard go over its border as on one page.
 const undo = 'ControlOrMeta+z';
@@ -439,4 +440,64 @@ for (const width of [1440, 390])
     await expect.poll(() => drawn(page)).toContain('search/find');
     await page.keyboard.press(undo);
     await expect.poll(() => drawn(page)).toEqual(START);
+  });
+
+for (const [width, theme] of [
+  [390, 'light'],
+  [390, 'dark'],
+  [1440, 'light'],
+  [1440, 'dark'],
+] as const)
+  test(`"Updated just now" stays clear of the handle at ${width} ${theme} (#9558)`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await mount(page, width);
+    // Where the note is, from the right end of its block, and the handle's box when it shows.
+    const places = (id: string) =>
+      block(page, id).evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const note = getComputedStyle(node, '::after');
+        const handle = [...node.children].find((child) => child.matches('.tmt-block-handle'));
+        const at = handle?.getBoundingClientRect();
+        const right = box.right - parseFloat(note.right);
+        return {
+          note: { right: Math.round(right), left: Math.round(right - parseFloat(note.width)) },
+          handle: at?.width ? { left: Math.round(at.left), right: Math.round(at.right) } : null,
+          box: { left: Math.round(box.left), right: Math.round(box.right) },
+        };
+      });
+    const change = async (id: string, turn: number) => {
+      await page.evaluate(
+        ([id, turn]) => {
+          const text = window.serveText(id as string)!;
+          window.agentReplace(id as string, text, `${text.replace(/ \d$/, '')} ${turn}`);
+        },
+        [id, turn] as const,
+      );
+      await expect(block(page, id)).toHaveAttribute('data-recent-update', 'Updated just now');
+    };
+    for (const id of ['intro', 'billing']) {
+      await page.mouse.move(0, 0);
+      await change(id, 1);
+      const without = await places(id);
+      expect(without.handle).toBeNull();
+      await block(page, id).locator('h2, p').first().click();
+      await page.keyboard.press('Escape');
+      // A topic is selected with all it holds.
+      await expect.poll(async () => (await selected(page))[0]).toBe(id);
+      await change(id, 2);
+      const both = await places(id);
+      expect(both.handle).not.toBeNull();
+      expect(both.note).toEqual(without.note);
+      expect(both.note.left).toBeGreaterThanOrEqual(both.box.left);
+      // With a gutter the handle is in it and the note stays at the block's end.
+      if (width === 390) expect(both.note.right).toBeLessThanOrEqual(both.handle!.left - 4);
+      else {
+        expect(both.handle!.right).toBeLessThanOrEqual(both.box.left);
+        expect(both.note.right).toBe(both.box.right);
+      }
+      await reviewScreenshot(page, `9558-${id}-${width}-${theme}.png`);
+      await page.keyboard.press('Escape');
+    }
   });

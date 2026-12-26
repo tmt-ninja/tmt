@@ -3517,6 +3517,19 @@ button.structured-topic-code:hover {
   border-radius: var(--tmt-ui-radius-field);
   font: var(--tmt-ui-caption-size) / 1.5 var(--tmt-ui-font-body);
 }
+/* Without a gutter the handle has the block's end, so the note always leaves room for it there: it
+   does not move when the handle comes or goes (#9558). */
+.tmt-block-doc {
+  --colab-note-end: calc(var(--tmt-block-handle-end, 0px) + 52px);
+}
+.tmt-block-doc[data-narrow] .tmt-block[data-recent-update]::after {
+  inset-inline-end: var(--colab-note-end);
+}
+@container tmt-block-doc (max-width: 480px) {
+  .tmt-block[data-recent-update]::after {
+    inset-inline-end: var(--colab-note-end);
+  }
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .chat-messages .conversation-turn[data-arriving] {

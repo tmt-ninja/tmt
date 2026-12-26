@@ -428,6 +428,15 @@ export function LiveStructuredPage({
   } = blockEditing;
   settled.current = settle;
   const waitForVisit = usePendingVisit();
+  // The guest router uses memory history, which has no browser unload event.
+  useEffect(() => {
+    if (!guest || !editable || !recovery) return;
+    const ask = (event: BeforeUnloadEvent) => {
+      if (recovery.unsafe()) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [guest, editable, recovery]);
   useBlocker({
     disabled: !editable,
     enableBeforeUnload: () => recovery?.unsafe() ?? false,
