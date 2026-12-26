@@ -74,6 +74,8 @@ type frame struct {
 	Block      string          `json:"block"`
 	Board      string          `json:"board"`
 	Live       json.RawMessage `json:"live"`
+	File       string          `json:"file"`
+	Kind       string          `json:"kind"`
 	// batch is the admitted request of a subpage.createBatch, never read from a frame.
 	batch *colabstore.Batch
 }
@@ -88,6 +90,7 @@ var required = map[string]string{
 	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
 	"page-join": "writer fresh from", "page-change": "change", "page-earlier": "number block",
 	"board-join": "board writer fresh from", "board-change": "board change", "board-live": "board live", "board-leave": "",
+	"board-file-read": "board file index", "board-file-add": "board file kind index count bytes",
 }
 
 func parseFrame(raw []byte) (frame, error) {
@@ -182,7 +185,9 @@ type peer struct {
 	joined         joinedPage // of the document lane
 	boards         bool       // it knows whiteboards
 	joinedBoard    joinedBoard
-	boardParts     changeParts // both of the document lane
+	boardParts     changeParts
+	boardAdd       boardFile
+	boardRead      boardFile // all of the document lane
 }
 
 // admit rechecks the current grant before a read or a live delivery.
@@ -572,6 +577,10 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return p.changeBoard(ctx, f)
 	case "board-live":
 		return p.showOnBoard(f)
+	case "board-file-read":
+		return p.readBoardFile(ctx, f)
+	case "board-file-add":
+		return p.addBoardFile(ctx, f)
 	case "board-leave":
 		p.leaveBoard()
 		return nil

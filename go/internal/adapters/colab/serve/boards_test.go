@@ -20,6 +20,7 @@ import (
 func (f *fixture) boardTab(t *testing.T, n int) *openTab {
 	t.Helper()
 	tab := f.openTab(t, f.dial(t, n, boardProtocol), id(n))
+	tab.c.SetReadLimit(frameLimit) // as a browser, which has none
 	tab.next("board-ready")
 	return tab
 }

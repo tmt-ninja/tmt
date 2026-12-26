@@ -27,7 +27,7 @@ func remoteOwnerFrame(f frame) bool {
 	switch f.Type {
 	case "hello", "subscribe", "ack", "awareness", "object", "chunk", "append", "save", "savestatus",
 		"blocks", "page-join", "page-change", "page-earlier",
-		"board-join", "board-change", "board-live", "board-leave":
+		"board-join", "board-change", "board-live", "board-leave", "board-file-read", "board-file-add":
 		return true
 	case "metadata":
 		switch f.Action {

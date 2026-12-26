@@ -22,7 +22,10 @@ const (
 	looseFor = 24 * 60 * 60 * 1000
 )
 
-var ErrNoFile = pagestore.ErrNoFile
+var (
+	ErrNoFile   = pagestore.ErrNoFile
+	ErrTooLarge = &colabschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the picture is larger than %d MiB; cut it or make it smaller", FileBytes>>20)}
+)
 
 var fileTypes = []string{"image/png", "image/webp", "image/jpeg", "image/gif"}
 
@@ -44,7 +47,7 @@ func (b *Board) AddFile(ctx context.Context, from *Sub, kind string, value []byt
 	case !slices.Contains(fileTypes, kind) || len(value) == 0:
 		return "", ErrInvalid
 	case len(value) > FileBytes:
-		return "", &colabschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the picture is larger than %d MiB; cut it or make it smaller", FileBytes>>20)}
+		return "", ErrTooLarge
 	}
 	if err := b.know(ctx, from, at); err != nil {
 		return "", err

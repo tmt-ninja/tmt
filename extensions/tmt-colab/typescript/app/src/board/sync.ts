@@ -1,4 +1,5 @@
-import { encodeBinary, requireValue, text as bytesOf } from '@tmt/colab-client';
+import { requireValue, encodeBinary, text as bytesOf } from '@tmt/colab-client';
+import { BoardFiles } from './files.js';
 import { MessageParts, WHOLE_CHANGE_BYTES } from '../page-channel.js';
 import { takeBoardLine, type BoardLine, type BoardPort } from './line.js';
 import {
@@ -53,6 +54,7 @@ export class BoardChannel implements BoardPort {
   #queue: BoardOp[] = [];
   #shown: Items = this.#ordered;
   readonly #waiters: (() => void)[] = [];
+  readonly #files: BoardFiles;
   readonly #leave: () => void;
 
   constructor(
@@ -61,11 +63,13 @@ export class BoardChannel implements BoardPort {
     readonly board: string,
     readonly watcher: BoardWatcher,
   ) {
+    this.#files = new BoardFiles(board);
     this.#leave = takeBoardLine(page, this);
   }
   close() {
     this.#leave();
     this.disconnect();
+    this.#files.close();
   }
 
   /** The board as this tab shows it. */
@@ -87,8 +91,23 @@ export class BoardChannel implements BoardPort {
     const waited = this.waits;
     this.#queue.push(...ops);
     this.#show();
+    // A full board can have dropped the picture of a deleted item. This tab still has it.
+    for (const op of ops) {
+      const file = 'restore' in op ? this.#shown.get(op.id)?.file : undefined;
+      if (typeof file === 'string')
+        this.#files.keep(file).catch((error) => this.watcher.refused?.(error.code, error.message));
+    }
     this.#next();
     if (!waited) this.watcher.waiting?.(true);
+  }
+  /** Stores a picture, and gives the ID that an item names as its `file`. Fails with a
+   * `BoardFileRefused` if the board does not take it. Without a connection it waits. */
+  addFile(picture: Blob): Promise<string> {
+    return this.#files.add(picture);
+  }
+  /** A picture on this board, whoever added it. */
+  file(id: string): Promise<Blob> {
+    return this.#files.read(id);
   }
   /** Shows the others what is not finished yet. It is never stored. */
   show(data: unknown): void {
@@ -96,6 +115,7 @@ export class BoardChannel implements BoardPort {
   }
 
   connect(line: BoardLine): void {
+    this.#files.disconnect();
     this.#line = line;
     this.#joined = false;
     this.#parts = new MessageParts();
@@ -107,6 +127,7 @@ export class BoardChannel implements BoardPort {
     });
   }
   disconnect(): void {
+    this.#files.disconnect();
     this.#line = undefined;
     this.#joined = false;
   }
@@ -125,6 +146,7 @@ export class BoardChannel implements BoardPort {
         this.#next();
       }
     } else if (frame.board !== this.board) return;
+    else if (String(type).startsWith('board-file')) this.#files.receive(frame);
     else if (type === 'board-live') this.watcher.live?.(frame.live as Live);
     else if (type === 'board-refused') this.#refused(frame);
     else if (type === 'board-ended' && this.#line) this.connect(this.#line);
@@ -159,6 +181,7 @@ export class BoardChannel implements BoardPort {
       this.#sent = undefined;
     }
     this.#show();
+    this.#files.connect(this.#line!);
     for (const resolve of this.#waiters.splice(0)) resolve();
     if (changeOps(before, this.#shown).length) this.watcher.moved(this.#shown);
     this.#next();

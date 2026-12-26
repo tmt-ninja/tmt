@@ -222,6 +222,7 @@ func (p *peer) offerBoards(sc scope) error {
 
 func (p *peer) leaveBoard() {
 	p.boardParts.drop()
+	p.boardAdd, p.boardRead = boardFile{}, boardFile{}
 	if p.joinedBoard.sub != nil {
 		p.joinedBoard.board.Leave(p.joinedBoard.sub)
 		p.joinedBoard = joinedBoard{}
