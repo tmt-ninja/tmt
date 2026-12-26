@@ -4049,6 +4049,10 @@ svg.tmt-ui-tree-chevron {
   .tmt-side-panel-grip {
     display: block;
   }
+  
+  .tmt-side-panel-body {
+    overscroll-behavior: contain;
+  }
 }
 
 
