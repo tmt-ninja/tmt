@@ -111,7 +111,7 @@ describe('the binding of a topic opened on its own', () => {
   it('shows the topic of each view, and says when the page has it no longer', () => {
     const { binding, show } = page();
     const [seen, gone] = [vi.fn(), vi.fn()];
-    aloneBinding(binding as unknown as PageBinding, T).subscribe(seen, gone);
+    aloneBinding(binding as unknown as PageBinding, T, PAGE).subscribe(seen, gone);
     show(VIEW);
     expect(seen.mock.lastCall![0].title).toBe('The topic');
     expect(gone).not.toHaveBeenCalled();
@@ -121,7 +121,7 @@ describe('the binding of a topic opened on its own', () => {
   });
   it('sends its changes to the page, a new title as the text of the topic', async () => {
     const { binding } = page();
-    const alone = aloneBinding(binding as unknown as PageBinding, T);
+    const alone = aloneBinding(binding as unknown as PageBinding, T, PAGE);
     await alone.blocks!([{ op: 'move', id: 'deep', parent: 'root', after: null }]);
     expect(binding.blocks.mock.lastCall).toEqual([
       [{ op: 'move', id: 'deep', parent: T, after: null }],
@@ -134,9 +134,30 @@ describe('the binding of a topic opened on its own', () => {
     ]);
     await expect(alone.metadata!('page.icon', { icon: 'y' }, base)).rejects.toThrow();
   });
+  it('lists only what was deleted in the topic', async () => {
+    const removed = [
+      { id: 'gone', block: PAGE.gone },
+      { id: 'x', block: entry('paragraph', 'card', 'x') },
+      { id: 'lostCard', block: entry('card', T, 'y') },
+      { id: 'under', block: entry('paragraph', 'lostCard', 'z') },
+      { id: 'outside', block: entry('paragraph', 'root', 'z') },
+      { id: 'other', block: entry('paragraph', 'nobody', 'z') },
+    ];
+    const binding = {
+      ...page().binding,
+      earlier: { texts: vi.fn(), removed: async () => removed },
+    };
+    const alone = aloneBinding(binding as unknown as PageBinding, T, PAGE);
+    expect((await alone.earlier!.removed()).map(({ id }) => id)).toEqual([
+      'gone',
+      'x',
+      'lostCard',
+      'under',
+    ]);
+  });
   it('is the page in everything else', () => {
     const { binding } = page();
-    const alone = aloneBinding(binding as unknown as PageBinding, T);
+    const alone = aloneBinding(binding as unknown as PageBinding, T, PAGE);
     expect(alone.texts).toBe(binding.texts);
     expect(alone.close()).toBe('the page');
   });

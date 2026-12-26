@@ -10,9 +10,19 @@ export function aloneBlocks(
   blocks: Readonly<Record<string, BlockEntry>>,
   id: string,
 ): Record<string, BlockEntry> | undefined {
-  const at = (block: string) => (Object.hasOwn(blocks, block) ? blocks[block] : undefined);
-  const topic = at(id);
+  const topic = Object.hasOwn(blocks, id) ? blocks[id] : undefined;
   if (topic?.type !== 'topic' || topic.deleted !== undefined) return undefined;
+  const inside = isInside(id, (block) =>
+    Object.hasOwn(blocks, block) ? blocks[block] : undefined,
+  );
+  return Object.fromEntries(
+    Object.entries(blocks)
+      .filter(([block]) => block !== id && inside(block))
+      .map(([block, entry]) => [block, entry.parent === id ? own(entry) : entry]),
+  );
+}
+/** Whether a block is topic `id` or in it, however deep. */
+function isInside(id: string, at: (block: string) => BlockEntry | undefined) {
   const kept = new Map<string, boolean>([[id, true]]);
   const inside = (block: string): boolean => {
     const known = kept.get(block);
@@ -24,11 +34,7 @@ export function aloneBlocks(
     kept.set(block, value);
     return value;
   };
-  return Object.fromEntries(
-    Object.entries(blocks)
-      .filter(([block]) => block !== id && inside(block))
-      .map(([block, entry]) => [block, entry.parent === id ? own(entry) : entry]),
-  );
+  return inside;
 }
 /** An entry on the topic's page. Kept with the page's entry: one that did not change stays the same. */
 const owned = new WeakMap<BlockEntry, BlockEntry>();
@@ -89,10 +95,16 @@ export function aloneView(view: PageView, id: string): PageView | undefined {
 /** The page's binding for topic `id` opened on its own: one connection and one history, so an edit
  * here is an edit of the page. When the page has the topic
  * no longer, this view of it has failed. */
-export function aloneBinding(binding: PageBinding, id: string): PageBinding {
+export function aloneBinding(
+  binding: PageBinding,
+  id: string,
+  opened: PageView['blocks'],
+): PageBinding {
+  let blocks = opened ?? {};
   const changed: Partial<PageBinding> = {
     subscribe: (publish, failed) =>
       binding.subscribe((view) => {
+        blocks = view.blocks ?? {};
         const alone = aloneView(view, id);
         if (alone) publish(alone);
         else failed(new Error('This topic is no longer on its page.'));
@@ -110,6 +122,16 @@ export function aloneBinding(binding: PageBinding, id: string): PageBinding {
         ]);
       }),
     inTopic: true,
+    earlier: binding.earlier && {
+      texts: (block) => binding.earlier!.texts(block),
+      removed: async () => {
+        const all = await binding.earlier!.removed();
+        // The page store has a deleted block here only, not in the page.
+        const gone = new Map(all.map(({ id: block, block: entry }) => [block, entry]));
+        const inside = isInside(id, (block) => gone.get(block) ?? blocks[block]);
+        return all.filter((entry) => entry.id !== id && inside(entry.id));
+      },
+    },
     // These are of the whole page.
     work: undefined,
     compact: undefined,
@@ -131,7 +153,7 @@ export function aloneSnapshot(page: PageSnapshot, id: string): PageSnapshot | un
     alone && {
       ...page,
       ...alone,
-      ...(binding && { binding: aloneBinding(binding, id) }),
+      ...(binding && { binding: aloneBinding(binding, id, page.blocks) }),
     }
   );
 }
