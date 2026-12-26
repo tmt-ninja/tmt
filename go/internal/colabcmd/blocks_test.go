@@ -242,10 +242,11 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	origin := pageDoorFixture(t, 200)
 	c.core = filepath.Join(t.TempDir(), "fixture-core")
 	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
 case "$*" in
- "remote status --machine --json") echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
+ "remote status --machine --json") echo '{"running":true,"origin":"`+origin+`","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
  "remote members --json --limit 10") echo '{"members":[],"nextCursor":null}' ;;
  *) echo unexpected > "$0.unexpected"; exit 1 ;;
 esac
@@ -253,11 +254,11 @@ esac
 		t.Fatal(err)
 	}
 	home := run("", "open")
-	if home["pageId"] != nil || home["link"] != "http://127.0.0.1:8888/page/" || home["running"] != true || home["paired"] != false {
+	if home["pageId"] != nil || home["link"] != origin+"/page/" || home["running"] != true || home["paired"] != false {
 		t.Fatalf("home: %v", home)
 	}
 	link := run("", "open", id, "--block", block, "--open")
-	if link["opened"] != false || link["shortLink"] != link["link"] || link["link"] != "http://127.0.0.1:8888"+offline["path"].(string) {
+	if link["opened"] != false || link["shortLink"] != link["link"] || link["link"] != origin+offline["path"].(string) {
 		t.Fatalf("block link: %v", link)
 	}
 	if _, err := os.Stat(c.core + ".unexpected"); !os.IsNotExist(err) {
@@ -593,11 +594,12 @@ func TestPageCreationRecordsObservedCallerAndMachine(t *testing.T) {
 		}
 		return result
 	}
+	origin := pageDoorFixture(t, 200)
 	for _, id := range []string{agent, "invalid"} {
 		script := `#!/bin/sh
 case "$*" in
 "identity show --json") echo '{"identity":{"name":"Reviewer","id":"` + id + `"}}' ;;
-"remote status --machine --json") echo '{"running":true,"origin":"http://127.0.0.1:53253","path":"/r/abcdefghijkl2345","machineId":"` + machine + `"}' ;;
+"remote status --machine --json") echo '{"running":true,"origin":"` + origin + `","path":"/r/abcdefghijkl2345","machineId":"` + machine + `"}' ;;
 *) exit 1 ;;
 esac
 `

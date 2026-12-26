@@ -278,3 +278,12 @@ func TestMockupRendererMirrorsRendererHeadersAndVersion(t *testing.T) {
 		t.Errorf("stale versioned mockup-renderer: code=%d cc=%q", stale.Code, stale.Header().Get("Cache-Control"))
 	}
 }
+
+func TestPageRouteIsAdvertisedOnlyOnRequest(t *testing.T) {
+	if _, ok := navigation("home,modules")["pageRoute"]; ok {
+		t.Fatal("unrequested capability")
+	}
+	if navigation("home, page,modules")["pageRoute"] != true {
+		t.Fatal("missing capability")
+	}
+}

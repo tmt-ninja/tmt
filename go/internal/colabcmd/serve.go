@@ -193,10 +193,11 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 }
 func status(ctx context.Context, s *serve.Server, d serve.Door) object {
 	value := object{"state": "mounted", "profile": "colab-sync-v2", "socket": s.Path, "spaceId": s.Space(), "door": d.State, "origin": nil, "url": nil, "paired": nil, "devices": d.Devices, "pages": nil, "page": nil, "shortLink": nil, "opened": false, "warning": nil, "memoryLimit": colabdecoder.MemoryLimit()}
+	home := pageHome(ctx, d.Origin)
 	next := []string{}
 	if d.Origin != "" {
 		value["origin"] = d.Origin
-		value["url"] = d.Origin + pageHome
+		value["url"] = d.Origin + home
 		if d.Devices != nil {
 			value["paired"] = *d.Devices > 0
 		}
@@ -213,7 +214,7 @@ func status(ctx context.Context, s *serve.Server, d serve.Door) object {
 			next = append(next, "tmt colab page create --title <title>")
 		} else {
 			id := catalog.ShortID(pages[0])
-			value["page"] = d.Origin + pageAddress(id, catalog.Number(pages[0]))
+			value["page"] = d.Origin + pageAddress(home, id, catalog.Number(pages[0]))
 			if d.Origin != "" {
 				value["shortLink"] = value["page"]
 			}

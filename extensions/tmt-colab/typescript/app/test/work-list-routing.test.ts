@@ -37,6 +37,7 @@ async function start(path: string, entry: 'shell' | 'mounted' | 'preview') {
 }
 
 it.each([
+  ['older door', `/colab/p/${page}`, 'shell', '/colab' + pagePath, '/pages/$pageId'],
   ['shell owner fragment', '/page/' + ownerFragment, 'shell', '/page' + pagePath, '/pages/$pageId'],
   [
     'mounted owner history',

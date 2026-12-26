@@ -5370,11 +5370,11 @@ function shellHistory(pages: () => KnownPages) {
     if (!written) return pathname;
     // A complete page ID already names the page, even before the catalog arrives.
     const id = written.length === 36 ? written : listedPage(pages(), written);
-    return id ? `/page/pages/${id}` : `/page/short/${workNumber(written) ?? written}`;
+    return id ? `${pageHome}pages/${id}` : `${pageHome}short/${workNumber(written) ?? written}`;
   };
   const createHref = (path: string) =>
     path.replace(
-      /^\/page\/(pages|short)\/([^/?#]+)(?=[?#]|$)/,
+      /^\/(?:page|colab)\/(pages|short)\/([^/?#]+)(?=[?#]|$)/,
       (route, kind: string, id: string) => {
         const selector = pageSelector(id);
         if (!selector) return route;
@@ -5410,7 +5410,7 @@ function shellHistory(pages: () => KnownPages) {
   const settle = () => {
     history.flush();
     const { pathname } = history.location;
-    if (!pathname.startsWith('/page/pages/') || routed(location.pathname) !== pathname) return;
+    if (!pathname.startsWith(pageHome + 'pages/') || routed(location.pathname) !== pathname) return;
     const address = createHref(pathname);
     if (address !== location.pathname)
       replaceState(window.history.state, '', address + location.search + location.hash);
@@ -5459,7 +5459,8 @@ export function shellLocation() {
     )
   ) {
     const publicPath = path.replace(/^\/(?:pages|short|p)\/([^/]+)$/, '/$1');
-    const address = `${pageBase}${publicPath}${search}${keep}`;
+    const selector = pageSelector(publicPath.slice(1));
+    const address = (selector ? shortLocation(selector) : pageBase + publicPath) + search + keep;
     // A module that comes back reads its own address again: nothing to change.
     if (address !== location.pathname + location.search + location.hash)
       history.replaceState(history.state, '', address);
@@ -5469,7 +5470,7 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
   let knownPages = pages;
   // An owner link to another space opens the blocked view, never a page of this one.
   if (inShell() && space && linkSpace !== undefined && linkSpace !== space)
-    window.history.replaceState(window.history.state, '', '/page/blocked');
+    window.history.replaceState(window.history.state, '', pageHome + 'blocked');
   linkSpace = undefined;
   const shell = inShell() ? shellHistory(() => knownPages) : undefined;
   const history = shell

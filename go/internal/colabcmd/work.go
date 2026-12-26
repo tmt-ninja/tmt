@@ -252,9 +252,9 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 			return err
 		}
 	}
-	path := pageAddress(catalog.ShortID(id), catalog.Number(id))
-	out["path"], out["link"], out["shortLink"], out["paired"], out["next"] = path, nil, nil, nil, []string{}
 	door := serve.CreationDoor(c.core, c.stop.Load)
+	path := pageAddress(pageHome(ctx, door.Origin), catalog.ShortID(id), catalog.Number(id))
+	out["path"], out["link"], out["shortLink"], out["paired"], out["next"] = path, nil, nil, nil, []string{}
 	if door.Origin != "" {
 		out["link"], out["shortLink"] = door.Origin+path, door.Origin+path
 		if door.Devices != nil {

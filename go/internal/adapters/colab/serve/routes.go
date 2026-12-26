@@ -552,6 +552,8 @@ func navigation(features string) object {
 	out := object{"version": 1, "rail": object{"label": "Work", "icon": "file-text", "path": "/", "order": 100}, "menu": []object{{"id": "pages", "label": "All pages", "path": "/work/list"}}, "settings": []any{}, "entry": "/assets/colab-module.js"}
 	for _, f := range strings.Split(features, ",") {
 		switch strings.TrimSpace(f) {
+		case "page":
+			out["pageRoute"] = true
 		case "home":
 			out["homePage"] = "/"
 		case "modules":

@@ -6759,6 +6759,10 @@ runs; the same bounded lookup as `serve`). `page create`, `ls`, `show` and the `
 print the **short owner link**, `<origin>/page/<selector>`, while a door runs: a route of the
 [one TMT web app](#colab-in-the-tmt-web-app-3937), which does not bypass pairing or grant
 admission. The selector is the work number when available, else the unique ID prefix.
+During an upgrade, Colab advertises `pageRoute: true` only if Remote asks for the
+`page` feature. The browser follows the public root the door served. For local links the
+CLI checks the running loopback door with a one-second `HEAD /page/` without following
+redirects. Unless it answers 200, the CLI uses `/colab/` and `/colab/p/<ID prefix>`.
 Colab uses validated Remote `tmt-mount` only for its internal transport, as defined below.
 Without a door they print root-relative `/page/<selector>` and the
 reason: the install line when Remote gave no answer; Remote's own message for an error envelope,

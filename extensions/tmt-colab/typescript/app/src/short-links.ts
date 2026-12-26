@@ -69,6 +69,7 @@ export function listedPage(pages: readonly ListedPage[], selector: string): stri
 export function addressSelector(pathname: string): string | undefined {
   if (!pathname.startsWith(pageHome)) return undefined;
   const raw = pathname.slice(pageHome.length);
+  if (pageHome === '/colab/' && raw.startsWith('p/')) return pageSelector(raw.slice(2));
   return pageSelector(raw) ? raw : undefined;
 }
 
@@ -88,7 +89,7 @@ export function shortLocationPrefix(pathname: string, shell: boolean): string | 
 export function carriesThreadFragment(pathname: string, shell: boolean): boolean {
   if (addressSelector(pathname)) return true;
   return shell
-    ? /^\/page\/(?:pages|short)\/[0-9a-f-]+$/.test(pathname)
+    ? /^\/(?:page|colab)\/(?:pages|short)\/[0-9a-f-]+$/.test(pathname)
     : shortLocationPrefix(pathname, false) !== undefined;
 }
 export function shortPageUrl(origin: string, page: string, prefix: string): string {

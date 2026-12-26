@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
@@ -87,14 +89,35 @@ func linkableBlock(blocks object, block string) error {
 	return nil
 }
 
-const pageHome = "/page/"
+// Ask the running loopback door whether it serves /page/. No user data, proxy or redirects.
+func pageHome(ctx context.Context, origin string) string {
+	if origin == "" {
+		return "/page/"
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, origin+"/page/", nil)
+	if err == nil && req.URL.Scheme == "http" && req.URL.Hostname() == "127.0.0.1" {
+		if res, err := (&http.Transport{DisableKeepAlives: true}).RoundTrip(req); err == nil {
+			res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return "/page/"
+			}
+		}
+	}
+	// Both generations accept the old form, including when the probe was inconclusive.
+	return "/colab/"
+}
 
 // Prefer the durable work number, falling back to the unique ID prefix.
-func pageAddress(prefix, number string) string {
-	if number != "" {
-		return pageHome + number
+func pageAddress(home, prefix, number string) string {
+	if home == "/colab/" {
+		return home + "p/" + prefix
 	}
-	return pageHome + prefix
+	if number != "" {
+		return home + number
+	}
+	return home + prefix
 }
 
 func (c *command) open(ctx context.Context, args []string) error {
@@ -124,7 +147,8 @@ func (c *command) open(ctx context.Context, args []string) error {
 	if block != "" && operand == "" {
 		return colabstore.ErrInvalid
 	}
-	path := pageHome
+	door := serve.CreationDoor(c.core, c.stop.Load)
+	path := pageHome(ctx, door.Origin)
 	facts := object{"pageId": nil, "opened": false, "link": nil, "paired": nil}
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
@@ -143,7 +167,7 @@ func (c *command) open(ctx context.Context, args []string) error {
 		if number := catalog.Number(id); number != "" {
 			facts["workNumber"] = number
 		}
-		path = pageAddress(catalog.ShortID(id), catalog.Number(id))
+		path = pageAddress(path, catalog.ShortID(id), catalog.Number(id))
 		if block != "" {
 			if err := checkBlock(ctx, o, id, block); err != nil {
 				return err
@@ -159,7 +183,6 @@ func (c *command) open(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	door := serve.CreationDoor(c.core, c.stop.Load)
 	next := []string{}
 	shown := path
 	if door.Origin != "" {
