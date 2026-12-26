@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -44,12 +45,6 @@ var FastForTests bool
 //go:embed schema.sql
 var schema string
 
-var (
-	ErrNotOwner = errors.New("another process owns the page")
-	ErrDenied   = errors.New("this device may not change the page")
-	ErrNoPage   = errors.New("the page store does not have this page")
-)
-
 // Store is the open page store of one space. Its process holds the space's
 // serve lock.
 type Store struct {
@@ -58,7 +53,7 @@ type Store struct {
 	space string
 	file  KeyFile
 	keys  *keys
-	saves Together[save]
+	saves colabpage.Together[save]
 	// shared says that the other store is there, whose key is never replaced.
 	shared bool
 	// boards says that this is boards.db, which also has files.

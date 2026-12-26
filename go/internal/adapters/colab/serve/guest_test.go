@@ -46,7 +46,7 @@ func hubFixture(t *testing.T) *fixture {
 func (f *fixture) invite(t *testing.T, member int) {
 	t.Helper()
 	now := uint64(time.Now().UnixMilli())
-	must(t, f.owner.Pages.Guests().InviteGuest(t.Context(), pagestore.Guest{Member: id(member), Page: id(1), Name: "Sam", Invite: "i", Expires: now + 60_000, Invited: now}))
+	must(t, f.owner.Pages.Local.InviteGuest(t.Context(), pagestore.Guest{Member: id(member), Page: id(1), Name: "Sam", Invite: "i", Expires: now + 60_000, Invited: now}))
 }
 
 type guestTab struct {
@@ -497,7 +497,7 @@ func TestARestoredHubIsClosedToGuests(t *testing.T) {
 	if _, code := restored.dialGuest(t, memberContext(guestMember, guestPhone)); code != 403 {
 		t.Fatal(code)
 	}
-	if list, err := restored.owner.Pages.Guests().Guests(t.Context()); err != nil || len(list) != 0 {
+	if list, err := restored.owner.Pages.Local.Guests(t.Context()); err != nil || len(list) != 0 {
 		t.Fatal(list, err)
 	}
 	f.guestTab(t) // the one that was copied goes on

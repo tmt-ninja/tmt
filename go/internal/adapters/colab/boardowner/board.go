@@ -13,12 +13,13 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 var (
-	ErrDenied  = pagestore.ErrDenied
+	ErrDenied  = colabpage.ErrDenied
 	ErrInvalid = colabschema.ErrInvalid
 	ErrOther   = errors.New("another change already has this number")
 	ErrUnknown = errors.New("this writer is no longer known")
@@ -37,7 +38,7 @@ type Board struct {
 	mu    sync.Mutex
 	store *pagestore.Store
 	id    string
-	page  *pagestore.Page // nil until somebody draws
+	page  *colabpage.Page // nil until somebody draws
 	now   state
 	subs  map[*Sub]bool
 }
@@ -99,7 +100,7 @@ func decode(raw []byte, into any) error {
 // load reads the board. One that nobody has drawn on is empty and not stored.
 func (b *Board) load(ctx context.Context) error {
 	page, err := b.store.Load(ctx, b.id)
-	if errors.Is(err, pagestore.ErrNoPage) {
+	if errors.Is(err, colabpage.ErrNoPage) {
 		b.page, b.now = nil, state{items: colabschema.Board{}, sizes: map[string]int{}}
 		return nil
 	}
@@ -160,9 +161,9 @@ func (b *Board) join(s Sub, fresh bool, from uint64) (*Sub, Joined, error) {
 	return sub, j, nil
 }
 
-func (b *Board) writer(name string) (pagestore.Writer, bool) {
+func (b *Board) writer(name string) (colabpage.Writer, bool) {
 	if b.page == nil {
-		return pagestore.Writer{}, false
+		return colabpage.Writer{}, false
 	}
 	w, known := b.page.Writers[name]
 	return w, known
@@ -227,10 +228,10 @@ func (b *Board) Change(ctx context.Context, from *Sub, c colabschema.BoardChange
 	if err != nil {
 		return err
 	}
-	step.Change = pagestore.Change{Revision: applied.Revision, At: at, Value: value}
+	step.Change = colabpage.Change{Revision: applied.Revision, At: at, Value: value}
 	step.KeepFrom = next.changes[0].Revision
-	step.Writer, step.From = from.Writer, pagestore.Writer{Device: from.Device, Number: c.Number, Revision: applied.Revision, Hash: b.page.Hash(raw)}
-	if err = b.store.Save(context.WithoutCancel(ctx), b.page, []*pagestore.Step{step}); err != nil {
+	step.Writer, step.From = from.Writer, colabpage.Writer{Device: from.Device, Number: c.Number, Revision: applied.Revision, Hash: b.page.Hash(raw)}
+	if err = b.store.Save(context.WithoutCancel(ctx), b.page, []*colabpage.Step{step}); err != nil {
 		return err
 	}
 	b.page.Writers[from.Writer], b.now = step.From, next
@@ -270,7 +271,7 @@ func (b *Board) know(ctx context.Context, from *Sub, at uint64) error {
 	if err := b.store.Know(ctx, b.page, from.Writer, from.Device, "", at); err != nil {
 		return err
 	}
-	b.page.Writers[from.Writer] = pagestore.Writer{Device: from.Device}
+	b.page.Writers[from.Writer] = colabpage.Writer{Device: from.Device}
 	return nil
 }
 
@@ -308,11 +309,11 @@ func (b *Board) deleted(ctx context.Context, at uint64) (colabschema.Board, erro
 }
 
 // step is what a result stores, and the state after it.
-func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, number, at uint64) (state, *pagestore.Step, error) {
+func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, number, at uint64) (state, *colabpage.Step, error) {
 	next := b.now
 	next.revision, next.items, next.sizes = b.now.revision+1, r.Board, maps.Clone(b.now.sizes)
-	step := &pagestore.Step{Parts: map[string][]byte{}, Trash: map[string]*pagestore.Trashed{}}
-	who := pagestore.Who{Name: by.Name}
+	step := &colabpage.Step{Parts: map[string][]byte{}, Trash: map[string]*colabpage.Trashed{}}
+	who := colabpage.Who{Name: by.Name}
 	touched := map[string]bool{}
 	for _, op := range r.Ops {
 		touched[op.ID] = true
@@ -325,7 +326,7 @@ func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, nu
 			if err != nil {
 				return next, nil, err
 			}
-			step.Versions = append(step.Versions, pagestore.Version{ID: id, Person: by.Device, Value: raw, Who: who})
+			step.Versions = append(step.Versions, colabpage.Version{ID: id, Person: by.Device, Value: raw, Who: who})
 		}
 		if r.Board[id] == nil {
 			if b.now.items[id] != nil {
@@ -351,7 +352,7 @@ func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, nu
 		if err != nil {
 			return next, nil, err
 		}
-		step.Trash[id] = &pagestore.Trashed{HiddenBlock: colabschema.HiddenBlock{Root: id, Until: at + pagestore.KeptFor}, Value: raw, Who: who}
+		step.Trash[id] = &colabpage.Trashed{HiddenBlock: colabschema.HiddenBlock{Root: id, Until: at + colabpage.KeptFor}, Value: raw, Who: who}
 	}
 	if err := b.forget(ctx, next, step, at); err != nil {
 		return next, nil, err
@@ -371,7 +372,7 @@ func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, nu
 // forget lets the things go that were deleted first, if there is no room left
 // for all of them beside what the board shows. Nobody has to wait for seven
 // days before they can draw again.
-func (b *Board) forget(ctx context.Context, next state, step *pagestore.Step, at uint64) error {
+func (b *Board) forget(ctx context.Context, next state, step *colabpage.Step, at uint64) error {
 	count, size := len(next.items), next.bytes
 	if b.page != nil {
 		count, size = count+b.page.Left.Blocks, size+b.page.Left.Bytes
@@ -384,7 +385,7 @@ func (b *Board) forget(ctx context.Context, next state, step *pagestore.Step, at
 	if colabschema.WithinBoardLimits(count, size) == nil {
 		return nil
 	}
-	all := map[string]*pagestore.Trashed{}
+	all := map[string]*colabpage.Trashed{}
 	if b.page != nil {
 		var err error
 		if all, err = b.store.Trash(ctx, b.page, at); err != nil {
@@ -419,7 +420,7 @@ func trim(changes []kept, now uint64) []kept {
 	from, size := len(changes)-1, 0
 	for i := len(changes) - 1; i >= 0; i-- {
 		size += changes[i].bytes
-		if i < len(changes)-1 && (len(changes)-i > keepChanges || size > keepBytes || now > changes[i].at+pagestore.KeptFor) {
+		if i < len(changes)-1 && (len(changes)-i > keepChanges || size > keepBytes || now > changes[i].at+colabpage.KeptFor) {
 			break
 		}
 		from = i

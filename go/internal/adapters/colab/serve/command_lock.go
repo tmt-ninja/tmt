@@ -8,10 +8,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -60,7 +60,7 @@ func LockBlocks(ctx context.Context, root string, lock CommandLock) (*CommandLoc
 }
 
 type lockTurn struct {
-	pagestore.Together[waitingLock]
+	colabpage.Together[waitingLock]
 }
 
 type waitingLock struct {

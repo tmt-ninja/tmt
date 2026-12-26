@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -183,7 +184,7 @@ func (s *Server) tendBoards(ctx context.Context, now time.Time) {
 		}
 		rules, err := s.rulesOf(ctx, page)
 		at, deleted := rules.deleted[board]
-		return err == nil && deleted && uint64(now.UnixMilli()) > at+pagestore.KeptFor
+		return err == nil && deleted && uint64(now.UnixMilli()) > at+colabpage.KeptFor
 	}
 	if err := set.Tend(ctx, now, func() ([]string, error) { return s.pageIDs(ctx) }, gone); err != nil {
 		log.Printf("colab: whiteboards: %v", err)

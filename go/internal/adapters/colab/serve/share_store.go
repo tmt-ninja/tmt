@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
@@ -186,11 +187,11 @@ func (s *Server) startShare(ctx context.Context, root string) error {
 		return errors.Join(err, store.Close())
 	}
 	report := func(err error) { log.Printf("colab share: %v", err) }
-	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
+	s.owner.Pages = &page.Pages{Local: store, Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
 	s.owner.Pages.TakeGuestFiles()
 	for _, id := range unwritten {
 		err := s.owner.WriteBack(ctx, id)
-		if errors.Is(err, pagestore.ErrNoPage) {
+		if errors.Is(err, colabpage.ErrNoPage) {
 			return err
 		}
 		if err != nil {
