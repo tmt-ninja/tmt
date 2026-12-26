@@ -1049,7 +1049,7 @@ test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove to
   await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
   const ask = page.getByRole('dialog', { name: 'Mark “Search revamp” as a topic?' });
   await expect(ask).toBeVisible();
-  await expect(ask).toContainText('a Topic chip goes before its title');
+  await expect(ask).toContainText('It holds the blocks below it, up to the next big heading');
   await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
   // Cancel and Escape write nothing and go back to the heading.
   const before = await sent();
@@ -1064,26 +1064,30 @@ test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove to
   await expect(block('search')).toBeFocused();
   expect(await sent()).toBe(before);
   await expect(block('search')).not.toHaveAttribute('data-topic');
-  // Confirmed: one props op marks it; the group says topic, the chip stands before its text, and
-  // it and every block up to Billing share a second surface.
+  // Confirmed: one op makes it a topic that holds every block up to Billing.
   await open('search');
   await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
   await ask.getByRole('button', { name: 'Mark as topic' }).click();
   await expect(ask).toHaveCount(0);
-  await expect.poll(lastProps).toMatchObject({ id: 'search', set: { topic: true } });
+  await expect
+    .poll(() => page.evaluate(() => window.sent.at(-1)))
+    .toEqual({ op: 'topic', id: 'search' });
   await expect(host.getByRole('group', { name: /^topic: Search revamp/ })).toHaveCount(1);
-  await expect(block('search').locator('.structured-topic-chip')).toHaveText('Topic');
-  for (const id of ['search', 'find', 'details', 'notes'])
-    await expect(block(id)).toHaveAttribute('data-topic', 'search');
-  await expect(block('intro')).not.toHaveAttribute('data-topic');
-  await expect(block('outside')).not.toHaveAttribute('data-topic');
-  await expect(surfaces).toHaveCount(2);
-  // ⌘Z takes the mark back in one step.
+  const held = () =>
+    block('search').evaluate((node) =>
+      [...node.querySelectorAll<HTMLElement>('[data-block-id]')].map((one) => one.dataset.blockId),
+    );
+  await expect.poll(held).toEqual(['find', 'details', 'notes']);
+  // ⌘Z takes it back in one step.
   await expect(block('search')).toBeFocused();
   await page.keyboard.press('ControlOrMeta+z');
-  await expect(block('search').locator('.structured-topic-chip')).toHaveCount(0);
-  await expect(block('find')).not.toHaveAttribute('data-topic');
-  await expect(surfaces).toHaveCount(1);
+  await expect.poll(held).toEqual([]);
+  await expect(block('search').getByRole('heading', { name: 'Search revamp' })).toBeVisible();
+  await expect(host.getByRole('group', { name: /^topic: Search revamp/ })).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(held).toEqual(['find', 'details', 'notes']);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(held).toEqual([]);
   // Turn into H3 on a topic clears it in the same op, with no dialog.
   await open('billing');
   await menu.getByRole('menuitem', { name: 'Turn into' }).click();

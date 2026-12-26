@@ -1243,7 +1243,7 @@ export const text = {
     unmark: 'Remove topic',
     confirmTitle: (title: string) => (title ? `Mark “${title}” as a topic?` : 'Mark as a topic?'),
     confirmBody:
-      'The outline and its menu mark it out, and a Topic chip goes before its title. The to-dos under it count as before. You can remove it at any time.',
+      'It holds the blocks below it, up to the next big heading, and gets a code to refer to. The to-dos in it count as before. You can remove it at any time.',
     confirm: 'Mark as topic',
   },
   teamWorkPage: {

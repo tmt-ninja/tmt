@@ -66,7 +66,11 @@ for (const pageStore of [false, true])
         };
         const menu = async (id: string, item: string) => {
           await block(id).hover({ position: { x: 20, y: 10 } });
-          await block(id).getByRole('button', { name: 'Block actions' }).first().click();
+          // Its own handle: a selected block in the topic has one too.
+          await block(id)
+            .locator('> [data-slot="block-handle"]')
+            .getByRole('button', { name: 'Block actions' })
+            .click();
           await page.getByRole('menuitem', { name: item }).click();
         };
         const inside = (...ids: string[]) => ids.map((id) => `${billing}/${id}`);
