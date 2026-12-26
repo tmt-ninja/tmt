@@ -50,10 +50,10 @@ async function tap(row: Locator) {
 test('a tap chooses a page for a new tab', async ({ page }) => {
   await page.goto('/');
   const origin = new URL(page.url()).origin;
-  await page.route('**/colab/renderer.html', async (route) =>
+  await page.route('**/page/renderer.html', async (route) =>
     route.fulfill({ response: await route.fetch({ url: `${origin}/renderer.html` }) }),
   );
-  await call(page, '/test/document-tabs-browser.tsx', 'mountTabs', `/colab/pages/${id(1)}`);
+  await call(page, '/test/document-tabs-browser.tsx', 'mountTabs', `/page/${id(1)}`);
   await page.getByRole('button', { name: '1 tab', exact: true }).tap();
   await page.getByRole('button', { name: 'Open a page in a new tab' }).tap();
   const picker = page.getByRole('dialog', { name: 'Open a page in a new tab' });

@@ -853,10 +853,10 @@ test('the closed menu leaves Colab columns the whole width on wide routes and on
     const main = shell.locator('.tmt-ui-shell-main');
     for (const [route, column] of [
       [html.path, '.html-shell-column'],
-      ['/colab/', '.work-frame[data-work-home]'],
-      ['/colab/work/list', 'section[data-page-list]'],
-      ['/colab/templates', '.templates-page'],
-      ['/colab/settings', '.colab-settings'],
+      ['/page/', '.work-frame[data-work-home]'],
+      ['/page/work/list', 'section[data-page-list]'],
+      ['/page/templates', '.templates-page'],
+      ['/page/settings', '.colab-settings'],
       ['/design/', '.design-workspace'],
     ] as const) {
       await page.setViewportSize({ width: 1440, height: 900 });

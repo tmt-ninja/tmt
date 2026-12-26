@@ -252,7 +252,7 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 			return err
 		}
 	}
-	path := "/colab/p/" + catalog.ShortID(id)
+	path := pageAddress(catalog.ShortID(id), catalog.Number(id))
 	out["path"], out["link"], out["shortLink"], out["paired"], out["next"] = path, nil, nil, nil, []string{}
 	door := serve.CreationDoor(c.core, c.stop.Load)
 	if door.Origin != "" {

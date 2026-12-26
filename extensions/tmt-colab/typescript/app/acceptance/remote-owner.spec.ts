@@ -212,7 +212,7 @@ test('the owner works on a page from another machine, until the device is remove
       // The bare address leads to Colab, and the page's shell knows this machine's name.
       const typed = await context.newPage();
       await typed.goto(ORIGIN);
-      expect(new URL(typed.url()).pathname).toBe('/colab/');
+      expect(new URL(typed.url()).pathname).toBe('/page/');
       await typed.close();
       expect(
         await page.evaluate(
@@ -408,7 +408,7 @@ test('a browser that is removed while it sends a file stays out, also after a ch
       await renewed.goto(join);
       expect(await signIn(renewed)).toBe('signed in');
       expect(await status(renewed, `${prefix}/x/-/shell`)).toBe(200);
-      for (const route of [...own, '/colab/', created.path])
+      for (const route of [...own, '/page/', created.path])
         expect(await status(renewed, route), route).toBe(404);
       await refused();
     },

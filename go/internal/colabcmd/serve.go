@@ -196,7 +196,7 @@ func status(ctx context.Context, s *serve.Server, d serve.Door) object {
 	next := []string{}
 	if d.Origin != "" {
 		value["origin"] = d.Origin
-		value["url"] = d.Origin + "/colab/"
+		value["url"] = d.Origin + pageHome
 		if d.Devices != nil {
 			value["paired"] = *d.Devices > 0
 		}
@@ -213,7 +213,7 @@ func status(ctx context.Context, s *serve.Server, d serve.Door) object {
 			next = append(next, "tmt colab page create --title <title>")
 		} else {
 			id := catalog.ShortID(pages[0])
-			value["page"] = d.Origin + "/colab/p/" + id
+			value["page"] = d.Origin + pageAddress(id, catalog.Number(pages[0]))
 			if d.Origin != "" {
 				value["shortLink"] = value["page"]
 			}

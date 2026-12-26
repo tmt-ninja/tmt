@@ -1086,7 +1086,7 @@ test('paired guidance reopens once, reloads into the owner app and clears its re
     owner ? route.continue() : route.fulfill({ contentType: 'text/html', body: privateGuidance }),
   );
   await page.goto(mount);
-  await page.waitForURL(new URL('/colab/', page.url()).href);
+  await page.waitForURL(new URL('/page/', page.url()).href);
   await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
@@ -1527,7 +1527,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await capture('terminal-refusal');
   // Back returns to the same list entry without needing to open the Work overview after revocation.
   await page.goBack();
-  await expect(page).toHaveURL(/\/colab\/\?work=list$/);
+  await expect(page).toHaveURL(/\/page\/\?work=list$/);
   await expect.poll(() => f.connections).toBe(0);
 });
 
@@ -2118,15 +2118,15 @@ test('an upgraded server shows the update row in the shell bar without covering 
   const [oldEntry, newEntry] = [built('OLDOLD12'), built('NEWNEW34')];
   await draftRecoveryWire(context);
   let loaded = false;
-  // The mount's old link moves to `/colab/`, so both documents load the old build; the server's
+  // The mount's old link moves to `/page/`, so both documents load the old build; the server's
   // later read of its mount names the new one.
   await context.route(
-    (url) => url.pathname === mount || url.pathname === '/colab/',
+    (url) => url.pathname === mount || url.pathname === '/page/',
     async (route) => {
       const first = route.request().isNavigationRequest() && !loaded;
       loaded ||=
         route.request().isNavigationRequest() &&
-        new URL(route.request().url()).pathname === '/colab/';
+        new URL(route.request().url()).pathname === '/page/';
       const response = await route.fetch();
       const html = await response.text();
       await route.fulfill({

@@ -1,4 +1,4 @@
-/** Browser-only fixture for the one-TMT-app conditions: Colab as a route under `/colab/`. It starts the
+/** Browser-only fixture for the one-TMT-app conditions: Colab as a route under `/page/`. It starts the
  * real router and the real module entry over the local transports; no door and no native state. */
 import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -29,7 +29,7 @@ const source =
 let root: Root | undefined;
 
 /** Opens `url` (path, query and fragment, as a link would) in the router the TMT app hosts at
- * `/colab/`: the location is rewritten by the module entry exactly as it is on a real load. A
+ * `/page/`: the location is rewritten by the module entry exactly as it is on a real load. A
  * `body` is also shown as a comment body (`#spa-body`), so its links click inside the router;
  * `pageSource` replaces the page's own source, and `workNumber` gives the page one. */
 export function mountAt(url: string, body?: string, pageSource = source, workNumber?: string) {
@@ -178,7 +178,7 @@ function newSlot(url: string): ShellSlot {
         status: document.createElement('div'),
       };
     },
-    basePath: '/colab/',
+    basePath: '/page/',
     answer: () => undefined,
     setMenu: () => {},
     setTitle: () => {},
@@ -201,7 +201,7 @@ export async function mountModule(url: string, crash = false) {
 
 let host: ShellHost | undefined;
 
-/** The one TMT app itself: the real host owns the rail and the header bar, and Colab is its `/colab`
+/** The one TMT app itself: the real host owns the rail and the header bar, and Colab is its `/page`
  * route. `crash` makes the Home route throw while it renders (`route`), or mounts the module
  * boundary over a child that throws (`boundary`). */
 export function mountHostApp(url: string, crash?: 'route' | 'boundary', shared = false) {
@@ -219,7 +219,7 @@ export function mountHostApp(url: string, crash?: 'route' | 'boundary', shared =
   host = startShellHost(slotHost, [
     {
       id: 'colab',
-      paths: ['/colab', '/colab/'],
+      paths: ['/page', '/page/'],
       rail: 'colab',
       load: async () => ({
         mount: crash === 'boundary' ? (slot: ShellSlot) => renderBoundary(slot) : mountColab,
@@ -249,7 +249,7 @@ export function mountKeptHostApp(url: string) {
   host = startShellHost(slotHost, [
     {
       id: 'colab',
-      paths: ['/colab', '/colab/'],
+      paths: ['/page', '/page/'],
       rail: 'colab',
       keep: true,
       load: async () => ({
@@ -293,7 +293,7 @@ export function healBoundary() {
 /** The module boundary alone, over a child that throws until `healBoundary` (React retries a
  * failed render once, so a count would not hold). */
 export function mountBoundary() {
-  unmountColab = renderBoundary(newSlot('/colab/'));
+  unmountColab = renderBoundary(newSlot('/page/'));
 }
 
 function renderBoundary(slot: ShellSlot): () => void {

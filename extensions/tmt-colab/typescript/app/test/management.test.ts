@@ -634,11 +634,11 @@ it('unexpected management failures retain a safe cause while mapping to INVALID'
     message: 'Signing context is unavailable',
   });
   const sensitive = managementFailure(
-    new Error(`Request https://example.test/p/private failed: ${'A'.repeat(64)}`),
+    new Error(`Request https://example.test/page/private failed: ${'A'.repeat(64)}`),
     false,
   );
   expect((sensitive.cause as Error).message).not.toContain('https://');
-  expect((sensitive.cause as Error).message).not.toContain('/p/private');
+  expect((sensitive.cause as Error).message).not.toContain('/page/private');
   expect((sensitive.cause as Error).message).not.toContain('A'.repeat(64));
   expect(managementFailure(new Error('Reply lost'), true).code).toBe('UNKNOWN');
 });

@@ -5,12 +5,12 @@ import { reviewScreenshot } from './captures.js';
 // sides, its own background to every edge, the outline and the comment markers beside it. Nothing that
 // Colab adds later moves it or changes its width.
 const fixture = '/test/document-tabs-browser.tsx';
-const URL_ = '/colab/pages/c0100001-1111-4111-8111-000000000001';
+const URL_ = '/page/c0100001-1111-4111-8111-000000000001';
 
 async function mount(page: Page, options: object) {
   await page.goto('/');
   const origin = new URL(page.url()).origin;
-  await page.route('**/colab/renderer.html', async (route) =>
+  await page.route('**/page/renderer.html', async (route) =>
     route.fulfill({ response: await route.fetch({ url: `${origin}/renderer.html` }) }),
   );
   await page.evaluate(

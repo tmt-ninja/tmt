@@ -177,7 +177,7 @@ const pageScope: ReplyPageScope = {
     [listed(1), { title: 'Release plan', icon: '🚀' }],
     [listed(2), { title: 'Weekly notes' }],
   ]),
-  hrefForPage: (pageId) => `/colab/p/${pageId}`,
+  hrefForPage: (pageId) => `/page/${pageId}`,
 };
 const projectPages = (value: string) =>
   projectReplyBlockReferences(parseMarkdown(value, 'https://colab.example'), undefined, pageScope);
@@ -276,7 +276,7 @@ it('chips a reader link only by the listed page its fragment names, and keeps it
   const markup = renderToStaticMarkup(
     createElement(ReplyPageReferenceContext, { value: pageScope }, createElement(Reply)),
   );
-  expect(markup).toContain(`href="/colab/p/${listed(1)}"`);
+  expect(markup).toContain(`href="/page/${listed(1)}"`);
   expect(markup).toContain('Shared as Release plan today.');
   for (const secret of [seed, 'seed=', '/read/', 'Ab3_link-9'])
     expect(markup).not.toContain(secret);

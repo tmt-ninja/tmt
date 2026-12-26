@@ -245,7 +245,7 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       const { context, between, path, block, stored } = await phone(world);
       // Before pairing it says how: the command that makes an invitation for this entry.
       const before = await context.newPage();
-      await before.goto(`${ORIGIN}/colab/`);
+      await before.goto(`${ORIGIN}/page/`);
       await expect(before.locator('.tmt-ui-shell-main')).toContainText(
         'This browser is not paired with this machine.',
       );
@@ -291,7 +291,7 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       // Removed on the machine, the phone keeps nothing in sight: not on the open page with its
       // Chat, and not on a list in another tab that reads nothing by itself.
       const list = await context.newPage();
-      await list.goto(`${ORIGIN}/colab/`);
+      await list.goto(`${ORIGIN}/page/`);
       await expect(list.getByRole('link', { name: 'Trip', exact: false }).first()).toBeVisible({
         timeout: 30_000,
       });
@@ -428,7 +428,7 @@ test('a refused file or a machine that went silent does not leave the phone with
       // A sign-in that fails for its connection says so and never asks for a new pairing.
       const entry = '**/sdk/mount';
       await page.route(entry, (route) => route.abort());
-      await page.goto(`${ORIGIN}/colab/`);
+      await page.goto(`${ORIGIN}/page/`);
       const notice = page.locator('.tmt-ui-notice');
       await expect(notice).toContainText('Could not connect', { timeout: 30_000 });
       await expect(notice.getByRole('button', { name: 'Try again' })).toBeVisible();
@@ -564,7 +564,10 @@ test('a photo that was cut off on its way is said to be not saved, and one that 
       await first.page.close();
       between.comeBack();
 
-      const second = await openChat(context, path);
+      // A paired phone reopens the unsent draft through an old bookmark.
+      expect(path).toMatch(/^\/page\//);
+      const second = await openChat(context, path.replace('/page/', '/p/'));
+      expect(new URL(second.page.url()).pathname).toMatch(/^\/page\//);
       const kept = second.chat.getByTestId('saved-draft');
       await expect(kept).toContainText('Cut off.');
       await expect(kept).toContainText('Not sent. The photo was not saved: attach it again.');

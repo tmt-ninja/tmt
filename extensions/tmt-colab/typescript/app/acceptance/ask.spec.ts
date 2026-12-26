@@ -253,7 +253,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       expect(draft.delivered().startsWith(`[remote: ${askerName}]\n`)).toBe(true);
       // The link names the page by the work number the CLI reported for it (#7677).
       expect(s.page.workNumber).toMatch(/^W-[1-9][0-9]*$/);
-      expect(draft.delivered()).toContain(`\nLink: ${s.door.origin}/p/${s.page.workNumber}\n`);
+      expect(draft.delivered()).toContain(`\nLink: ${s.door.origin}/page/${s.page.workNumber}\n`);
       expect(dispatches(world)).toHaveLength(1);
       // The real `tmt reply` shows up on the asker's page, attributed to the agent,
       // and in a second paired viewer.

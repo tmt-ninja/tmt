@@ -249,7 +249,7 @@ test('a Chat reply cites pages of the space as chips that open them in the app (
     {
       fixture: '/test/ask-page-browser.tsx',
       // A token, a short link on the app's own address, and a page the space does not list.
-      reply: `Plan: colab://page/${id(1)}\n\n${origin}/p/${id(2)}\n\nAnd colab://page/${id(3)}.`,
+      reply: `Plan: colab://page/${id(1)}\n\n${origin}/page/${id(2)}\n\nAnd colab://page/${id(3)}.`,
       listed: [
         { id: id(1), title: 'Release plan', icon: '🚀' },
         { id: id(2), title: 'Weekly notes for the platform squad and the release train' },
@@ -281,7 +281,7 @@ test('a Chat reply cites pages of the space as chips that open them in the app (
     'underline',
   );
   await page.mouse.move(0, 0);
-  await expect(chips.first()).toHaveAttribute('href', `/p/${id(1)}`);
+  await expect(chips.first()).toHaveAttribute('href', `/page/${id(1)}`);
   await expect(chips.nth(1)).toHaveAttribute('data-page-reference', id(2));
   // A citation in a sentence reads as the page's title, one on its own line is the chip alone, and
   // an unlisted page stays its text.

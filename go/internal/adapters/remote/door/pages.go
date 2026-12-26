@@ -175,7 +175,7 @@ func pageRedirect(path string) string {
 		return ""
 	}
 	_, rest, _ := strings.Cut(path, "/colab/")
-	if kind, id, ok := strings.Cut(rest, "/"); ok && (kind == "p" || kind == "pages") && !strings.Contains(id, "/") {
+	if kind, id, ok := strings.Cut(rest, "/"); ok && (kind == "p" || kind == "pages" || kind == "short") && !strings.Contains(id, "/") {
 		rest = id
 	}
 	return mount.PageRoot + "/" + rest

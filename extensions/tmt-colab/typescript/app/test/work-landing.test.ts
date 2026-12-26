@@ -5,7 +5,7 @@ import { mountList as mount } from './page-list-component.js';
 vi.mock('../src/design-system.js', () => ({}));
 
 test('Work lists each waiting question once, oldest first, outside In progress', async () => {
-  const app = await mount('work-needs-you', '/colab/');
+  const app = await mount('work-needs-you', '/page/');
   const waiting = app.querySelector('[aria-label="Needs you"]')!;
   expect(Array.from(waiting.querySelectorAll('a'), (link) => link.textContent)).toEqual([
     'A Colab page is the work: close the open decisions before the next design review',
@@ -32,7 +32,7 @@ test('Work lists each waiting question once, oldest first, outside In progress',
 });
 
 test('quiet Work shows two recent pages without the empty, in-progress or pinned sections', async () => {
-  const app = await mount('quiet', '/colab/');
+  const app = await mount('quiet', '/page/');
   expect(app.querySelector('.work-landing-empty')).toBeNull();
   expect(app.querySelector('[aria-label="In progress"], [aria-label="Pinned"]')).toBeNull();
   const recent = app.querySelector('[aria-label="Recently updated"]')!;

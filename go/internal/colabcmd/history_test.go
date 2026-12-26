@@ -197,10 +197,10 @@ func TestAnUndrawableDiagramIsRefusedWithItsFinding(t *testing.T) {
 }
 
 func TestOpenDescribesALaunchInRustsWords(t *testing.T) {
-	if row, warning := described("http://x/colab/p/1", nil); row != "opened in your browser: http://x/colab/p/1" || warning != "" {
+	if row, warning := described("http://x/page/1", nil); row != "opened in your browser: http://x/page/1" || warning != "" {
 		t.Fatal(row, warning)
 	}
-	if row, warning := described("http://x/colab/p/1", errors.New("no opener.\ndetail")); row != "http://x/colab/p/1" || warning != "Could not open the browser. no opener. Open the link above yourself" {
+	if row, warning := described("http://x/page/1", errors.New("no opener.\ndetail")); row != "http://x/page/1" || warning != "Could not open the browser. no opener. Open the link above yourself" {
 		t.Fatal(row, warning)
 	}
 }
@@ -428,7 +428,7 @@ esac
 	defer lock.Close()
 	var out strings.Builder
 	c.out, c.json = &out, false
-	const link = "http://127.0.0.1:8888/colab/"
+	const link = "http://127.0.0.1:8888/page/"
 	for _, x := range []struct {
 		name  string
 		env   map[string]string

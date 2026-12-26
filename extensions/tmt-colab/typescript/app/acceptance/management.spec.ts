@@ -74,7 +74,7 @@ for (const template of ['report', 'weekly'] as const) {
       let original: string;
       if (builtIn) {
         await page.setViewportSize({ width: 390, height: 844 });
-        await page.goto(`${door.origin}/colab/settings?tab=templates`);
+        await page.goto(`${door.origin}/page/settings?tab=templates`);
         const report = page.getByRole('radio', { name: 'Default: report', exact: true });
         await report.press('Space');
         await expect(report).toBeChecked();
@@ -423,7 +423,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     // Navigate explicitly: the archived page has no editing route.
     await dialog.getByRole('button', { name: 'Close Managed page', exact: true }).click();
     const mount = `${door.address}/x/colab/`;
-    await openMountedList(page, mount, '/colab/work/list');
+    await openMountedList(page, mount, '/page/work/list');
     await expect(homeList(page)).toBeVisible();
     await page.getByRole('tab', { name: /^Archived/ }).click();
     const row = page.locator(`.page-list-table [role="row"][data-page-id="${first.pageId}"]`);
@@ -694,7 +694,7 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
     const created = createPage(world, 'Shortcut source', '<p>Shortcut source.</p>');
     const page = await openPage(door, device, created);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openMountedList(page, `${door.address}/x/colab/`, '/colab/work/list');
+    await openMountedList(page, `${door.address}/x/colab/`, '/page/work/list');
     await expect(homeList(page)).toBeVisible();
     // The owner's real list carries no sample-preview notice (#6636).
     await expect(
@@ -752,7 +752,7 @@ test('a page-list Pin is confirmed by the real owner and survives a reload', asy
     const page = await openPage(door, device, created);
     await page.setViewportSize({ width: 1440, height: 900 });
     const mount = `${door.address}/x/colab/`;
-    await openMountedList(page, mount, '/colab/work/list');
+    await openMountedList(page, mount, '/page/work/list');
     await expect(homeList(page)).toBeVisible();
     const row = page.getByRole('row').filter({ hasText: 'Pin target' });
     await row.hover();

@@ -984,7 +984,7 @@ test('Copy link to block copies one canonical URL by pointer and keyboard', asyn
   const block = page.locator('[data-block-id="p"]');
   const menu = page.getByRole('menu', { name: 'Block actions', exact: true });
   const copy = menu.getByRole('menuitem', { name: 'Copy link to block', exact: true });
-  const href = 'https://colab.example/p/page#anchor=block-p';
+  const href = 'https://colab.example/page/page#anchor=block-p';
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   await block.hover();
   await block.getByRole('button', { name: 'Block actions', exact: true }).click();

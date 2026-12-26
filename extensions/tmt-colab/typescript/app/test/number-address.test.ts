@@ -81,6 +81,13 @@ afterEach(close);
 
 it.each([
   ['a number', '/page/W-116', '/page/W-116', plan],
+  [
+    'an owner fragment',
+    `/page/#path=/pages/${plan}&anchor=risks`,
+    '/page/W-116?anchor=risks',
+    plan,
+  ],
+  ['a preview fragment', '/page/#/short/30000000', `/page/${plain}`, plain],
   ['a number in lower case', '/page/w-116', '/page/W-116', plan],
   ['a full ID', `/page/${plan}`, '/page/W-116', plan],
   ['an ID prefix', '/page/10000000', '/page/W-116', plan],

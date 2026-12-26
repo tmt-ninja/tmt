@@ -24,7 +24,7 @@ for (const [reason, copy] of [
   ['REMOTE_SESSION_ENDED', 'Your Remote session ended. Reconnect before writing another message.'],
 ] as const) {
   it(`renders the recovery advice for ${reason} in Chat`, () => {
-    vi.stubGlobal('location', new URL('https://example.test/colab/'));
+    vi.stubGlobal('location', new URL('https://example.test/page/'));
     const record: PageAsk = {
       operationId: id(21),
       writer: id(4),

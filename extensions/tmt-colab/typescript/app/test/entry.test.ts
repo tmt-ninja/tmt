@@ -11,19 +11,26 @@ import { deriveSpaceId, encodeBinary } from '@tmt/colab-client';
 import { readerUrl, parseReaderFragment } from '../src/reader-link.js';
 afterEach(() => vi.unstubAllGlobals());
 it('accepts exactly the public display-entry grammar on a Remote door only', () => {
-  for (const path of ['/colab', '/colab/', '/p/12345678', '/read/abcd-ef'])
+  for (const path of ['/page', '/page/', '/page/12345678', '/read/abcd-ef'])
     expect(publicEntry(path)).toBe(true);
-  for (const path of ['/', '/p/abc', '/p/abcd/', '/read/abcd?seed=x', '/r/abcd', '/p/abcd/extra'])
+  for (const path of [
+    '/',
+    '/page/abc',
+    '/page/abcd/',
+    '/read/abcd?seed=x',
+    '/r/abcd',
+    '/page/abcd/extra',
+  ])
     expect(publicEntry(path)).toBe(false);
 });
 it('uses only the Remote-supplied same-origin canonical mount at public entries', () => {
-  vi.stubGlobal('location', { pathname: '/p/12345678', origin: 'https://door.test' });
+  vi.stubGlobal('location', { pathname: '/page/12345678', origin: 'https://door.test' });
   let content: string | undefined = '/r/abcdefghijklmnop/x/colab/';
   vi.stubGlobal('document', { querySelector: () => (content === undefined ? null : { content }) });
   expect(entryMount().href).toBe('https://door.test/r/abcdefghijklmnop/x/colab/');
   for (content of [
     undefined,
-    '/colab/',
+    '/page/',
     'https://other.test/r/abcdefghijklmnop/x/colab/',
     '/r/abcdefghijklmnop/x/other/',
     '/r/abcdefghijklmnop/x/colab/?x=1',
