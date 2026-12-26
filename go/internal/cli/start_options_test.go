@@ -193,3 +193,28 @@ func TestAnEnterIsNoAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestRetryAfterMissingOptionsKeepsTheDestination(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		idle     bool
+		want     string
+	}{
+		{"headless", "pty", true, "--host pty"},
+		{"headless", "pty", false, "--host pty --now"},
+		{"pty", "headless", true, "--host headless"},
+		{"", "", true, "--when-idle"},
+	} {
+		got := restartAgain(&core.MemberOperation{FromHost: tc.from, Host: tc.to, WhenIdle: tc.idle})
+		if !strings.HasSuffix(got, " restart --accept-missing-options "+tc.want) {
+			t.Fatal(got)
+		}
+	}
+	for _, host := range []string{"headless", "pty", "tmux"} {
+		inv := invocation{options: map[string]string{"host": host}}
+		inv.settleHeadless()
+		if got := resumeAgain(inv, "worker"); !strings.HasSuffix(got, " resume --accept-missing-options --host "+host+" -- worker") {
+			t.Fatal(got)
+		}
+	}
+}
