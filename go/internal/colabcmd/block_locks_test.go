@@ -1,6 +1,7 @@
 package colabcmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -138,6 +139,14 @@ func TestLockCoversWhatIsInsideABlock(t *testing.T) {
 		if got := strings.Join(lockedFor(blocks, tc.ops), " "); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
+	}
+	page := object{
+		"h": at("root", "A", "heading"), "one": at("root", "B", "paragraph"), "gone": at("root", "C", "paragraph"),
+		"two": at("root", "D", "card"), "next": at("root", "E", "heading"),
+	}
+	page["gone"].(object)["deleted"] = json.Number("1")
+	if got := strings.Join(lockedFor(page, []any{object{"op": "topic", "id": "h"}}), " "); got != "h one two" {
+		t.Errorf("a topic takes blocks in without their locks: %q", got)
 	}
 	if len(lockedFor(object{}, []any{object{"op": "insert", "id": "n"}})) != 0 {
 		t.Error("an empty page asks for a lock")
