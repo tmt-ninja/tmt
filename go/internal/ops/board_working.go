@@ -587,7 +587,7 @@ func (a *boardApp) workingToolOf(id string) *workingTool {
 func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSession) string {
 	id, _ := Str(row.Get("id"))
 	glance := a.glanceOf(id)
-	if glance != nil && glance.menu != nil {
+	if glance != nil && glance.menu != nil || a.chatOnly(id) && a.menuOf(id) != nil {
 		return "" // the form card says what it waits for
 	}
 	var turn *uint64

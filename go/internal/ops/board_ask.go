@@ -376,6 +376,13 @@ func (a *boardApp) askCard(identity string, menu *glanceMenu) *formCard {
 	return card
 }
 
+// askFits: all that the form does shows above its choices.
+func (a *boardApp) askFits(card *formCard, area tui.Rect) bool {
+	inner := int(area.Width) - 4
+	head, options, foot, _ := a.formRows(card, inner)
+	return len(a.askRows(card.ask, inner))+len(head)+len(options)+len(foot)+2 <= formLimit(area.Height)
+}
+
 // fitAsk puts what the form does above its choices. What does not fit is read
 // page by page, and the choices come with its last page.
 func (a *boardApp) fitAsk(card *formCard, area tui.Rect) {
@@ -392,27 +399,30 @@ func (a *boardApp) fitAsk(card *formCard, area tui.Rect) {
 	head, options, foot, _ := a.formRows(card, inner)
 	limit := formLimit(area.Height)
 	room := limit - 1 - len(head) - len(options) - len(foot) - 1
+	// Without blank rows and text, the choices need only this much.
+	bare := len(dropBlankRows(slices.Clone(head))) + len(dropBlankRows(slices.Clone(options))) + len(foot) + 1
 	switch {
 	case len(rows) <= room:
 		card.lines, v.top, v.end = rows, 0, 0
 	case !card.live:
 		card.lines = rows[:min(len(rows), max(0, room))]
-	case room < 4:
+	case room < 4 && bare > limit || limit < 4:
 		card.options, card.live, card.button = nil, false, ""
-		card.note = "Make the window larger to answer this."
-		card.foot = nil
+		card.note, card.foot = "Make the window larger to answer this.", []keyHint{{"t", "go on in a terminal"}}
 		return
 	default:
-		// One row says where the reader is.
+		// The last page has the choices, and as much of the text as fits.
+		page := 0
+		if room >= 4 {
+			page = room - 1 // One row says where the reader is.
+		}
 		muted := a.look.role(clistyle.RoleMuted)
-		page := room - 1
-		v.page, v.end = page, len(rows)-page
+		v.end = len(rows) - page
 		v.top = min(max(v.top, 0), v.end)
 		if v.top < v.end {
-			// Without the choices there is more room for the text.
-			page = min(len(rows)-v.top, limit-1-1-1)
+			page = min(len(rows)-v.top, limit-3)
 			left := len(rows) - v.top - page
-			said := itoa(left) + " more lines · PgDn read on"
+			said := itoa(left) + " more " + plural(left, "line", "lines") + " · PgDn read on"
 			if left == 0 {
 				said = "PgDn shows the choices"
 			}
@@ -426,7 +436,8 @@ func (a *boardApp) fitAsk(card *formCard, area tui.Rect) {
 			a.glance.choice, a.glance.editing = -1, false
 			return
 		}
-		card.lines = append([]formRow{{line: tui.StyledLine("… "+itoa(v.top)+" lines above · PgUp", muted), option: -1}}, rows[v.top:]...)
+		v.page = max(1, page)
+		card.lines = append([]formRow{{line: tui.StyledLine("… "+itoa(v.top)+" "+plural(v.top, "line", "lines")+" above · PgUp", muted), option: -1}}, rows[v.top:]...)
 	}
 	if card.live {
 		if v.open = card.ask.formID; was != v.open {

@@ -224,20 +224,25 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	// An open form docks above the composer; the chat that led to it stays.
 	if selected.Kind == TargetMember && a.rightTab == RightTalk && retained == nil {
 		if card := a.openForm(snapshot, selected.Identity); card != nil {
-			if card.ask != nil {
-				a.fitAsk(card, content)
-			}
 			// A form that does not fit takes the message field's padding, and
 			// then the row between them.
-			if input > 0 && !a.formFits(card, content) {
+			tighten := func(fits, fitsBare func(*formCard, tui.Rect) bool) {
+				if input == 0 || a.glance.tight || fits(card, content) {
+					return
+				}
 				a.glance.tight = true
 				bare := min(composerRows(projection.text, satSub16(area.Width, composerGutter*2), false), input)
 				content.Height += input - bare
 				input = bare
-				if !a.formFitsBare(card, content) {
+				if !fitsBare(card, content) {
 					content.Height += gap
 				}
 			}
+			if card.ask != nil {
+				tighten(a.askFits, a.askFits)
+				a.fitAsk(card, content)
+			}
+			tighten(a.formFits, a.formFitsBare)
 			content = a.paintFormCard(buffer, content, card)
 		}
 	}
