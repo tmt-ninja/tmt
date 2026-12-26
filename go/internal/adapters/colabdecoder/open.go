@@ -28,6 +28,7 @@ type openPages struct {
 }
 
 type openPage struct {
+	page  string
 	input [32]byte
 	size  int
 	used  time.Time
@@ -49,9 +50,12 @@ func (p *openPages) take(input [32]byte) *openPage {
 	return page
 }
 
+// keep makes this the only input of its page that is open. A combining makes
+// other bytes of a page, and its former ones do not come back (#9551).
 func (p *openPages) keep(page *openPage) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.held = slices.DeleteFunc(p.held, func(o *openPage) bool { return o.page == page.page })
 	p.held = append(p.held, page)
 	total := 0
 	for i := len(p.held) - 1; i >= 0; i-- {
@@ -113,7 +117,7 @@ func (p *openPages) edit(batch Batch, before, next object, budget time.Duration,
 		return nil
 	}
 	after := batch.with(updates)
-	page.input, page.size, page.used = after.digest(), after.size(), time.Now()
+	page.page, page.input, page.size, page.used = batch.OwnPage, after.digest(), after.size(), time.Now()
 	p.keep(page)
 	return updates
 }
