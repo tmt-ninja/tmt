@@ -66,6 +66,10 @@ func (o memberOperationDocument) command(name core.Name) string {
 }
 
 func projectOperation(o core.MemberOperation) *memberOperationDocument {
+	if o.Back {
+		// Going back is how it failed. What was asked for is the other way.
+		o.Host, o.FromHost = o.FromHost, o.Host
+	}
 	return &memberOperationDocument{ID: o.ID, Kind: o.Kind, State: o.State, Driver: o.Driver, From: o.From, Model: o.Model,
 		Effort: o.Effort, Fresh: o.Fresh, Host: o.Host, FromHost: o.FromHost, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs, whenIdle: o.WhenIdle}
 }
@@ -240,6 +244,20 @@ type operationLaunch struct {
 	refusal  *output.Failure
 	// headless: this launch gives the agent no screen.
 	headless bool
+	// place is the built-in host as --host names it, or empty for a pane.
+	place string
+}
+
+// startsFor says whether this launch is the one that a moving operation waits
+// for. One that failed can end after the member began to go back.
+func (l operationLaunch) startsFor(o core.MemberOperation) bool {
+	if !o.Moves() {
+		return true
+	}
+	if o.Host == core.HeadlessHost || o.Host == core.BuiltinHost {
+		return l.place == o.Host
+	}
+	return l.place == ""
 }
 
 // headless reports a launch without a screen.
@@ -267,6 +285,9 @@ func (app application) runMemberLaunch(ctx context.Context, root home.Root, inv 
 		app.operationLaunch = &operationLaunch{}
 	}
 	app.operationLaunch.headless = inv.headless
+	if inv.options["host"] == core.BuiltinHost {
+		app.operationLaunch.place = inv.builtinHostWord()
+	}
 	var terminal *term.State
 	if app.stdin != nil {
 		terminal, _ = term.GetState(int(app.stdin.Fd()))
@@ -330,7 +351,7 @@ func (app application) settleOperationLaunch(ctx context.Context, root home.Root
 	}
 	defer closeStore()
 	_ = app.updateOperation(ctx, id, operationID, func(operation *core.MemberOperation) bool {
-		if operation.Finished() || operation.Owner != nil {
+		if operation.Finished() || operation.Owner != nil || !app.operationLaunch.startsFor(*operation) {
 			return false
 		}
 		if !operation.Moves() || operation.Back {

@@ -1344,7 +1344,11 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	case p.starting:
 		table.AddNote("starting, agent not recorded yet", cells...)
 	case p.resume != nil && p.resume.StaleAtMs != nil:
-		table.AddAction("stale", cells...)
+		note := "stale"
+		if p.headless {
+			note = "headless, stale"
+		}
+		table.AddAction(note, cells...)
 	case p.resume != nil && mark != clistyle.MarkRunning || mark == clistyle.MarkPaused:
 		name := string(p.identity.Name)
 		word := core.CommandWord(name)

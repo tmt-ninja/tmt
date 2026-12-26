@@ -767,6 +767,8 @@ type restartWorker struct {
 	// was is where the member ran before a move, and folder its agent's.
 	was    *core.Binding
 	folder string
+	// unconfirmed: the moved agent's launch did not answer and may still come.
+	unconfirmed bool
 }
 
 var errOperationTaken = errors.New("another process owns this operation")
@@ -1069,7 +1071,7 @@ func (w restartWorker) launched(ctx context.Context, within time.Duration, owner
 // launchElsewhere starts the new agent when no launcher is left in the
 // member's pane: a member on the built-in host keeps its terminal, any other
 // host opens a pane from its launch template.
-func (w restartWorker) launchElsewhere(ctx context.Context, view restartView, binding *core.Binding, ended bool) *output.Failure {
+func (w *restartWorker) launchElsewhere(ctx context.Context, view restartView, binding *core.Binding, ended bool) *output.Failure {
 	if err := w.advance(ctx, func(o *core.MemberOperation) { o.Owner = nil }); err != nil {
 		return nil
 	}

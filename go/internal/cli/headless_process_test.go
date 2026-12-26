@@ -84,6 +84,20 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		}
 		return member
 	}
+	noTerminal := func(why string) {
+		t.Helper()
+		w.until("no built-in terminal after "+why, func() bool {
+			return !strings.Contains(w.system("/bin/ps", "-A", "-o", "args="), " __pty-serve "+filepath.Join(w.root.Dir, "pty"))
+		})
+	}
+	w.mode("codex-refuse", true)
+	if back := w.restart("worker", "--host", "headless"); back.Operation.State != "failed" ||
+		!strings.Contains(back.Operation.Reason, "is back where it was") || !strings.HasPrefix(back.Pane, "%") {
+		t.Fatalf("%+v %+v", back, back.Operation)
+	}
+	noTerminal("a failed start")
+	w.mode("codex-refuse", false)
+
 	lives("headless", "--host", "headless")
 
 	if listed := w.run(0, "ls"); !strings.Contains(listed, "headless") {
@@ -146,6 +160,12 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	})
 	lives("headless")
 	lives("pty", "--host", "pty")
+	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")
+	w.until("the message in the terminal", func() bool {
+		return slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool {
+			return r.Kind == "prompt" && strings.Contains(r.Prompt, "in a terminal again")
+		})
+	})
 
 	w.mode("codex-refuse", true)
 	member := w.restart("worker", "--host", "headless")
@@ -179,4 +199,6 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		t.Errorf("no answer arrived: %+v", w.records())
 	}
 	w.run(0, "stop", "worker")
+	w.run(0, "rm", "--force", "worker")
+	noTerminal("a removed member")
 }

@@ -5,16 +5,21 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -98,6 +103,10 @@ func (w *restartWorker) launchMoved(ctx context.Context, view restartView, bindi
 		}
 	}
 	_, err := w.app.launchBuiltIn(ctx, w.root, executable, args, string(w.id), string(view.identity.Name), filepath.Clean(folder), !view.operation.Fresh, io.Discard)
+	if _, late := errors.AsType[*pty.LaunchUnconfirmed](err); late {
+		w.unconfirmed = true
+		return nil // The watch sees whether it comes.
+	}
 	return builtinLaunchFailure(err)
 }
 
@@ -108,7 +117,24 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 	if err != nil || !view.operation.Moves() || view.operation.Back || !view.operation.Stopped {
 		return failure
 	}
+	// Its launcher knows best why, and may still be about to say it.
+	for until := time.Now().Add(2 * time.Second); view.operation.Reason == "" && !w.unconfirmed && time.Now().Before(until); {
+		waitForTalkTimer(ctx, restartPoll)
+		if view, err = w.view(ctx); err != nil {
+			return failure
+		}
+	}
 	reason, name := failure.Message, string(view.identity.Name)
+	if w.unconfirmed && view.operation.Reason == "" && !view.replaced() {
+		// Two agents must never go on in one conversation.
+		again := flavor.Binary + " restart"
+		if back := view.operation.FromHost; back == core.BuiltinHost || back == core.HeadlessHost {
+			again += " --host " + back
+		}
+		failure.Message = fmt.Sprintf("%s The new start did not answer and may still come, so %s was not started again where it was. If %s ls shows no agent for it, run: %s -- %s",
+			reason, name, flavor.Binary, again, core.CommandWord(name))
+		return failure
+	}
 	if view.operation.Reason != "" {
 		reason = view.operation.Reason
 	}
@@ -124,6 +150,7 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 	if view, err = w.view(ctx); err != nil {
 		return failure
 	}
+	failed := view.binding
 	again := w.launchElsewhere(ctx, *view, w.was, false)
 	if again == nil {
 		again = w.watch(ctx)
@@ -131,6 +158,10 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 	if again != nil {
 		failure.Message = reason + " " + name + " could not be brought back either: " + again.Message
 		return failure
+	}
+	if failed != nil && failed.Server.Host == core.BuiltinHost && (w.was == nil || failed.PaneID != w.was.PaneID) {
+		// Nobody can reach the terminal of the start that failed any more.
+		_ = pty.CloseLeftMember(ctx, w.root, view.identity, *failed)
 	}
 	failure.Message = reason + " " + name + " is back where it was, with its conversation."
 	// watch has finished the operation as done: what was asked for was not.
