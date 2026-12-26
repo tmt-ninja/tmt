@@ -3198,7 +3198,7 @@ button.structured-topic-code:hover {
   }
 }
 /* A finger needs more than the letters. */
-.tmt-block-menu[data-placement='sheet'] .structured-topic-code {
+.tmt-block-menu[data-placement='sheet'] button.structured-topic-code {
   min-block-size: 44px;
 }
 /* Without a pointer to hover with, only the button stays in sight. */
