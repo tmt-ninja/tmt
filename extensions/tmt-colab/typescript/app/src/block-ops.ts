@@ -33,7 +33,7 @@ function afterAt(tree: BlockTree, parent: Parent, index: number, moving?: string
 
 /** Whether this release makes topics. The first one only reads them, and its serve refuses a new one,
  * so a copied topic is a heading and its blocks (#9479). */
-export const newTopics = { allowed: false };
+export const newTopics = { allowed: true };
 
 /** Why `holder` does not take a block. */
 function refusedIn(holder: BlockRecord | undefined): Error {
