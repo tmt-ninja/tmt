@@ -107,12 +107,25 @@ export function openBoard(
 export const closeBoard = () => set(undefined);
 export const putAside = (aside: boolean) => open && set({ ...open, aside });
 
+/** Opens the page's Chat, whose message box then says which conversation it is. */
+let showChat: (() => void) | undefined;
+export function onPage(chat: () => void) {
+  showChat = chat;
+  return () => {
+    showChat = undefined;
+    arriving = undefined;
+    closeBoard();
+  };
+}
 /** "Draw on this": on the board of the conversation at hand, else on that of the page's Chat. */
 let atHand: Conversation | undefined;
+let arriving: Drawing | undefined;
 export const drawOn = (drawing: Drawing) => {
   const conversation = open?.conversation ?? atHand;
   if (conversation) openBoard(conversation, { drawing });
-  return !!conversation;
+  else arriving = drawing;
+  if (!conversation) showChat?.();
+  return !!conversation || !!showChat;
 };
 
 /** The message box of a conversation takes the board's picture and structure as files. */
@@ -120,11 +133,28 @@ const boxes = new Map<string, (files: readonly File[]) => void>();
 export function registerBox(conversation: Conversation, take: (files: readonly File[]) => void) {
   boxes.set(conversation.key, take);
   if (!atHand || conversation.key.startsWith('chat:')) atHand = conversation;
+  if (arriving) {
+    const drawing = arriving;
+    arriving = undefined;
+    // This runs while the box is mounted; the board opens once that is done.
+    queueMicrotask(() => openBoard(conversation, { drawing }));
+  }
   return () => {
-    if (boxes.get(conversation.key) === take) boxes.delete(conversation.key);
+    if (boxes.get(conversation.key) !== take) return;
+    boxes.delete(conversation.key);
+    if (atHand?.key === conversation.key) atHand = undefined;
   };
 }
-export const canGive = (key: string) => boxes.has(key);
+/** The message box, after opening the page's Chat when that is where it is. */
+async function boxOf(key: string) {
+  if (!boxes.has(key) && key.startsWith('chat:')) {
+    showChat?.();
+    const end = performance.now() + 3000;
+    while (!boxes.has(key) && performance.now() < end)
+      await new Promise((done) => setTimeout(done, 30));
+  }
+  return boxes.get(key);
+}
 
 export const PASSAGE = 'passage';
 export const loadBoard = (key: string) => read<KeptBoard>('boards', key);
@@ -153,11 +183,11 @@ const counts = new Map<string, number>();
 export const boardItems = (filename: string) => counts.get(filename);
 
 /** Puts the board into the message box. It never sends. */
-export function give(
+export async function give(
   { key, label }: Conversation,
   { picture, structure, view }: { picture: Blob; structure: Board; view: BoardView },
 ) {
-  const take = boxes.get(key);
+  const take = await boxOf(key);
   if (!take) return false;
   const name = `whiteboard-${crypto.randomUUID().slice(0, 8)}`;
   counts.set(`${name}.png`, structure.items.length);

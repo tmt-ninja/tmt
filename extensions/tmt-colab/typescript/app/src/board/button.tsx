@@ -4,7 +4,7 @@ import { Presentation } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import type { AttachmentDraft } from '../attachment-draft.js';
 import { anchorQuote, type ThreadView } from '../thread-records.js';
-import { openBoard, registerBox } from './boards.js';
+import { openBoard, registerBox, useDrawnByAgent } from './boards.js';
 
 /** The page's Chat has one board, and so has each thread that is replied to. A comment that is not
  * sent yet has none. */
@@ -31,15 +31,18 @@ export function BoardButton({
     () => (conversation ? registerBox(conversation, (given) => void draft.add(given)) : undefined),
     [conversation, draft],
   );
+  const drawn = useDrawnByAgent(key);
   if (!conversation) return null;
   return (
-    <BrowserIconAction
-      type="button"
-      variant="text"
-      label="Whiteboard"
-      icon={<Presentation aria-hidden="true" />}
-      disabled={disabled}
-      onActivate={() => openBoard(conversation)}
-    />
+    <span className="board-open" data-drawn={drawn || undefined}>
+      <BrowserIconAction
+        type="button"
+        variant="text"
+        label={drawn ? 'Whiteboard, an agent drew on it' : 'Whiteboard'}
+        icon={<Presentation aria-hidden="true" />}
+        disabled={disabled}
+        onActivate={() => openBoard(conversation)}
+      />
+    </span>
   );
 }

@@ -2,6 +2,7 @@ import { lintConfig } from '../../../../typescript/scripts/lint-config.mjs';
 import { bundledLicenseOutput } from '../../../../typescript/scripts/bundled-license-output.mjs';
 import { build, defineConfig, minifySync } from 'vite-plus';
 import { RENDERER_POLICY } from './test/document-policy.js';
+import { boardAssets } from './board-assets.ts';
 import { componentPreview } from './component-preview.ts';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -203,6 +204,7 @@ export default defineConfig(({ mode }) => ({
       : []),
     designIntakeBoundary(!['reader', 'runtime', 'recovery'].includes(mode)),
     mermaidFiveKinds(),
+    boardAssets(),
     react(),
     designTokens(),
     {

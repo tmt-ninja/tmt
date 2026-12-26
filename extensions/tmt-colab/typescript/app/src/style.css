@@ -41,7 +41,10 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(.tm
     .tmt-ui-rail *,
     .tmt-ui-shell-open,
     .tmt-ui-document-tabs *,
-    .tmt-emoji-picker *
+    .tmt-emoji-picker *,
+    .board-dock *,
+    .board-switch *,
+    .board-draw-on
   ):not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):hover,
 a:not(
     .tmt-ui-action,

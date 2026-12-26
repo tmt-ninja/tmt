@@ -28,9 +28,12 @@ import type { BoardHandle, KeptBoard } from './canvas.js';
 import type { Area, BoardItem } from './structure.js';
 
 const Canvas = lazy(async () => {
-  // The component's fonts come from this app; without this it asks a public host for them. It reads
-  // the place while its module is evaluated, so it stands here before the import.
-  Object.assign(window, { EXCALIDRAW_ASSET_PATH: new URL('/colab/board/', location.href).href });
+  // A build gives the component its fonts (`board-assets.ts`). The dev server does not, and without
+  // a place of its own the component asks a public host, so the place stands before the import.
+  if (import.meta.hot)
+    Object.assign(window, {
+      EXCALIDRAW_ASSET_PATH: '/node_modules/@excalidraw/excalidraw/dist/prod/',
+    });
   return { default: (await import('./canvas.js')).BoardCanvas };
 });
 const phone = () => matchMedia('(max-width: 760px)').matches;
@@ -131,7 +134,7 @@ export function BoardDock() {
     setAsking(false);
     const board = await ready!.give(only);
     if (!board.structure.items.length) return setNotice('Draw something first.');
-    if (!give(conversation, board))
+    if (!(await give(conversation, board)))
       return setNotice('Open the conversation first, then give the board.');
     setNotice(undefined);
     if (phone()) putAside(true);

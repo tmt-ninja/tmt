@@ -5328,7 +5328,7 @@ function OpenPage({
           focusFallback={environment.focusFallback}
         />
       )}
-      <Boards />
+      <Boards page={snapshot.id} chat={() => openChat()} />
       <BrowserSidePanel
         id={sidePanelId}
         aboveRail

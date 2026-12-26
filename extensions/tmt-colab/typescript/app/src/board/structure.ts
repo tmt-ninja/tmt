@@ -378,9 +378,10 @@ export function boardAreas(items: readonly BoardItem[], apart = 200): Area[] {
       best(...group.map(({ at }) => pick(at as Place)));
     const left = side(([x]) => x, Math.min);
     const top = side(([, y]) => y, Math.min);
+    // Its own words name it, or else the first picture on it.
     const first = group
       .filter(({ text, name }) => text || name)
-      .toSorted((a, b) => a.at![1]! - b.at![1]!)[0];
+      .toSorted((a, b) => Number(!a.text) - Number(!b.text) || a.at![1]! - b.at![1]!)[0];
     return {
       name: (first?.text ?? first?.name ?? `Area ${index + 1}`).split('\n')[0]!.slice(0, 40),
       at: [

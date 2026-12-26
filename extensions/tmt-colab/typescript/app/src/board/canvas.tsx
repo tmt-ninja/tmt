@@ -247,7 +247,7 @@ export function BoardCanvas({
           appState: {
             exportBackground: true,
             viewBackgroundColor: '#ffffff',
-            exportWithDarkMode: false,
+            exportWithDarkMode: darkRef.current,
           },
         });
         return {

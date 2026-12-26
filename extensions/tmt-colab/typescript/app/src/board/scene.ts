@@ -100,7 +100,7 @@ function drawItem(item: BoardItem, places: ReadonlyMap<string, Place>, hand: boo
       y,
       width,
       height,
-      roundness: item.shape === 'ellipse' ? null : { type: 3 },
+      roundness: item.shape === 'ellipse' ? null : { type: 3, value: isNote ? 6 : 10 },
       // A kind of a later version is shown by its name and kept as it came.
       ...(known
         ? label(item.text)
