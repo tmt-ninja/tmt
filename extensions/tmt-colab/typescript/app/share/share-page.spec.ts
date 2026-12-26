@@ -330,7 +330,7 @@ for (const enter of [true, false])
           };
           try {
             if (leave === 'before') await move();
-            expect(await service.texts()).toEqual(['Start.', 'More.', '']);
+            expect(await service.texts()).toEqual(['Start.', 'More.', '', '']);
             await drop!();
             await expect(sam.getByText('Reconnecting…')).toBeVisible();
             if (leave === 'after') await move();
@@ -343,13 +343,13 @@ for (const enter of [true, false])
               await block(kim, INTRO).getByText('Start.').click();
               await kim.keyboard.press('Home');
               await kim.keyboard.insertText('Kim ');
-              await expect.poll(() => service.texts()).toEqual(['Kim Start.', 'More.', '']);
+              await expect.poll(() => service.texts()).toEqual(['Kim Start.', 'More.', '', '']);
             }
           } finally {
             resume();
           }
           const first = (kim ? 'Kim ' : '') + 'Start.Amore';
-          const wanted = [...(enter ? [first, 'Behind'] : [first + 'Behind']), 'More.', ''];
+          const wanted = [...(enter ? [first, 'Behind'] : [first + 'Behind']), 'More.', '', ''];
           await expect.poll(() => service.texts(), { timeout: 15_000 }).toEqual(wanted);
           await expect.poll(warns).toBe(false);
           await expect(sam.getByRole('button', { name: /retry/i })).toHaveCount(0);
