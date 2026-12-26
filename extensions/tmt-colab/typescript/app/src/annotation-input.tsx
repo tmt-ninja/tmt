@@ -110,6 +110,7 @@ export function AnnotationInput({
   onUnsent,
   blocked,
   recoveryRequired = false,
+  keepsTyping = false,
   connectionPresentation,
   archived = false,
   cancel,
@@ -153,6 +154,9 @@ export function AnnotationInput({
   blocked: boolean;
   /** Recovery keeps local editing available; blocked still fences every publish. */
   recoveryRequired?: boolean;
+  /** While `blocked` holds the send, the field takes text: switched off, it would drop the caret
+   * under the person each time (#9465). */
+  keepsTyping?: boolean;
   connectionPresentation?: ComposerConnectionPresentation;
   archived?: boolean;
   cancel(): void;
@@ -874,7 +878,7 @@ export function AnnotationInput({
   const framed = chat || (presentation === 'discussion' && !(card && !echoing && !unsent));
   // A send in flight fences the composer without greying it; any other reason keeps the disabled look.
   const inFlight = busy && !echoing && retention !== 'pending',
-    inert = !!unsent || (blocked && !recoveryRequired) || !!recorded || !discussion;
+    inert = !!unsent || (blocked && !recoveryRequired && !keepsTyping) || !!recorded || !discussion;
   const sendActionProps = {
     type: 'button',
     label: text.askSend,

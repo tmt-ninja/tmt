@@ -4831,6 +4831,7 @@ function OpenPage({
                           discussion: snapshot.binding?.discussion,
                           ask: snapshot.binding?.ask,
                           blocked: !!(liveError || archived),
+                          archived,
                           metadata: liveError || archived ? undefined : snapshot.binding,
                         },
                         sections: sectionsById,

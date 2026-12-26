@@ -118,7 +118,7 @@ import { text as strings } from './strings.js';
 import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
 import { DiagramBlock } from './diagram-block.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
-import { OWN_CLICK, useBlockRange } from './use-block-range.js';
+import { ownPress, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
@@ -1616,7 +1616,7 @@ const PageBlock = memo(function PageBlock({
         // A click on the handle or a menu inside the block is theirs, not a click on the block.
         const target = event.target as HTMLElement;
         // The handle, a menu and a control in the block (a to-do's checkbox) take their own click.
-        if (target.closest(OWN_CLICK)) return;
+        if (ownPress(target)) return;
         // The innermost block takes the click.
         if (target.closest('[data-block-id]') !== event.currentTarget) return;
         // A pointer drag across the text ends in this click (#6636): the dragged text stays the
