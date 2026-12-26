@@ -121,11 +121,10 @@ type joinedBoard struct {
 // it is, and the pages go on without it.
 func (s *Server) startBoards(ctx context.Context, root string) {
 	s.boards.root = root
-	_, err := os.Lstat(filepath.Join(root, "colab", pagestore.BoardsName))
-	if err == nil {
-		_, err = s.openBoards(ctx)
+	if _, err := os.Lstat(filepath.Join(root, "colab", pagestore.BoardsName)); errors.Is(err, os.ErrNotExist) {
+		return // only this says that there are none
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := s.openBoards(ctx); err != nil {
 		log.Printf("colab: whiteboards are not available: %v", err)
 		s.boards.root, s.boards.failed = "", err
 	}

@@ -1,7 +1,9 @@
 package colabschema
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -70,5 +72,24 @@ func TestABoardHasRoomForItsLimitAndNoMore(t *testing.T) {
 		if err := WithinBoardLimits(over[0], over[1]); !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" {
 			t.Errorf("%v: got %v", over, err)
 		}
+	}
+}
+
+func TestOneChangeCanReplaceAFullBoard(t *testing.T) {
+	board, ops := Board{}, []BoardOp{}
+	for n := range BoardItems {
+		id := fmt.Sprint("old", n)
+		board[id] = map[string]any{"id": id, "kind": "box", "at": []any{json.Number("0"), json.Number("0"), json.Number("1"), json.Number("1")}, "order": "a1"}
+		ops = append(ops, BoardOp{ID: id, Delete: true})
+	}
+	for n := range BoardItems {
+		id := fmt.Sprint("new", n)
+		item := copied(board["old0"])
+		item["id"] = id
+		ops = append(ops, BoardOp{ID: id, Put: item})
+	}
+	got, err := ApplyBoardChange(board, nil, ops, BoardAuthor{})
+	if err != nil || len(got.Board) != BoardItems || got.Board["old0"] != nil {
+		t.Fatal(len(got.Board), err)
 	}
 }

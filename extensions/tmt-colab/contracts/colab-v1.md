@@ -2079,7 +2079,7 @@ at both ends has no `at`. A drawn line is `line`: a start and then steps, in hal
 `colabschema` checks the fields it knows, and keeps those that it does not know. Only the serve writes `by`, who drew
 the item first, and `guest`. What can be worked out from the drawing, `around`, `over` and `near`, is refused.
 
-**A change** has a `number` and up to 5,000 operations, made one after another on the board as it is when they arrive, all or none:
+**A change** has a `number` and up to 15,000 operations (a full board in the place of another), made one after another on the board as it is when they arrive, all or none:
 
 | Operation | What it does                                                                                                                                               |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |

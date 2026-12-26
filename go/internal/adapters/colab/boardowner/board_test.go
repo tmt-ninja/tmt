@@ -309,6 +309,9 @@ func TestABoardWhoseFirstChangeWasCutOffTakesTheNext(t *testing.T) {
 	ann, _ := set.tab(t, "ann", 0)
 	// As a crash, or an error, right after the board was made.
 	must(t, set.store.Create(context.Background(), ann.board.id, start, nil, nil))
+	if ids, err := set.Check(context.Background()); err != nil || len(ids) != 0 {
+		t.Fatal("a board that nobody drew on is named", ids, err)
+	}
 	must(t, ann.do(boxOps("a")))
 	must(t, set.Close())
 	set = openSet(t, root)

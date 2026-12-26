@@ -151,3 +151,19 @@ func TestABackupThatWouldLackTheBoardsIsRefused(t *testing.T) {
 		t.Fatal(report.Boards)
 	}
 }
+
+// A file that is there and cannot be opened is not "no boards", whatever the
+// reason: here its key is missing.
+func TestBoardsWithoutTheirKeyAreNotTakenForNone(t *testing.T) {
+	w := newSwitchSpace(t)
+	w.page(1)
+	w.drawnBoard(t)
+	key, err := findPageKey(w.root, w.s.Space())
+	must(t, err)
+	w.stop()
+	must(t, os.Rename(key.Path, key.Path+".away"))
+	if _, err = backupOf(t, w.root, filepath.Join(t.TempDir(), "backup")); err == nil {
+		t.Fatal("a backup without the boards")
+	}
+	must(t, os.Rename(key.Path+".away", key.Path))
+}

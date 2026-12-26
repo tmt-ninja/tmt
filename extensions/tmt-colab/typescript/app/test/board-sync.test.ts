@@ -263,6 +263,22 @@ describe('a board in two tabs', () => {
     ann.channel.close();
   });
 
+  it('stores a drawing that takes the place of a full board as one, or nothing of it', () => {
+    const serve = new Serve();
+    const refused = vi.fn();
+    const ann = tab('c6', { refused });
+    serve.connect('c6');
+    put(ann.channel, ...Array.from({ length: 5000 }, (_, n) => item(`i${n}`)));
+    const before = ann.channel.items;
+    ann.channel.draw(new Map([['large', item('large', { text: 'x'.repeat(33_000) })]]));
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(serve.items.size).toBe(5000);
+    expect(ann.channel.items).toEqual(before);
+    ann.channel.draw(new Map([['small', item('small')]]));
+    expect([...serve.items.keys()]).toEqual(['small']);
+    ann.channel.close();
+  });
+
   it('sends much that waited in changes of a size that the serve takes', () => {
     const serve = new Serve();
     const ann = tab('c5');

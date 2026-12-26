@@ -61,6 +61,7 @@ export function takeOps(
   ops: readonly BoardOp[],
   by: { name?: string; guest?: boolean } = {},
 ): Taken {
+  need(ops.length > 0 && ops.length <= 15_000);
   let items = before;
   const gone = new Map(trash);
   const applied: BoardOp[] = [];
