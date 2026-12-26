@@ -1237,6 +1237,7 @@ export const text = {
     archived: (at: number) =>
       `Archived ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
     menu: 'Topic actions',
+    copyLink: (code: string) => `Copy link to ${code}`,
     copyReference: (code: string) => `Copy reference for ${code}`,
     referenceCopied: 'Topic reference copied',
     mark: 'Mark as topic',

@@ -3126,11 +3126,11 @@ p.question-history,
   display: flex;
   flex: 0 1000 auto;
   align-items: center;
-  align-self: center;
+  align-self: flex-start;
   gap: 10px;
   min-inline-size: 34px;
-  /* The button is taller than the title's line and must not push the blocks below it down. */
-  margin-block: -8px;
+  /* As high as the title's first line, and beside it. The button reaches over that. */
+  block-size: calc(1.3 * var(--tmt-ui-type-h3-size));
   margin-inline-start: 4px;
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-ref-size-1);
@@ -3179,6 +3179,27 @@ button.structured-topic-code:hover {
 }
 .structured-topic-details .tmt-ui-icon-action-control:not(:hover, [aria-expanded='true']) {
   color: inherit;
+}
+.structured-topic-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 400;
+}
+/* On a narrow page the handle lies above the title, whose first line ends in the menu button. */
+.tmt-block-doc[data-narrow] .tmt-block:has(> .structured-topic) > .tmt-block-handle {
+  top: auto;
+  bottom: 100%;
+}
+@container tmt-block-doc (max-width: 480px) {
+  .tmt-block:has(> .structured-topic) > .tmt-block-handle {
+    top: auto;
+    bottom: 100%;
+  }
+}
+/* A finger needs more than the letters. */
+.tmt-block-menu[data-placement='sheet'] .structured-topic-code {
+  min-block-size: 44px;
 }
 /* Without a pointer to hover with, only the button stays in sight. */
 @media (hover: none) {

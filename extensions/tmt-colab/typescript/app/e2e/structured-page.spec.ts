@@ -1165,6 +1165,9 @@ test('a topic block reads as the article around it, with its details at its titl
   const row = (await title.boundingBox())!;
   const opened = (await menu.boundingBox())!;
   expect(opened.y - (row.y + row.height)).toBeLessThan(12);
+  const head = menu.locator('.structured-topic-menu-head');
+  await expect(head).toContainText('T-8F4A');
+  await expect(head).toContainText('design-agent');
   await page.mouse.move(0, 0);
   await expect(details).toHaveCSS('opacity', '1');
   await page.keyboard.press('Escape');
@@ -1185,6 +1188,35 @@ test('a topic block reads as the article around it, with its details at its titl
   await expect(old).toContainText('Archived Dec 26');
   await expect(old.getByRole('heading')).toHaveCount(0);
   expect((await old.boundingBox())!.height).toBeLessThan(32);
+});
+
+test("a long title keeps its topic's button on its first line, clear of the handle (#9479)", async ({
+  page,
+}) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'topic-blocks');
+    const topic = host.locator('[data-block-id="billing"]');
+    const title = topic.getByRole('heading', { name: 'Billing' });
+    await title.evaluate((node) => {
+      const words = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      words.nextNode();
+      words.currentNode.textContent = 'Billing for teams that share an account. '.repeat(4);
+    });
+    await topic.getByRole('heading').first().hover();
+    const button = (await topic.getByRole('button', { name: 'Topic actions' }).boundingBox())!;
+    const text = (await topic.getByRole('heading').first().boundingBox())!;
+    const line = await topic
+      .getByRole('heading')
+      .first()
+      .evaluate((node) => parseFloat(getComputedStyle(node).lineHeight));
+    expect(text.height).toBeGreaterThan(2 * line);
+    expect(Math.abs(button.y + button.height / 2 - text.y - line / 2)).toBeLessThan(3);
+    expect(button.x).toBeGreaterThanOrEqual(text.x + text.width);
+    const handle = (await topic.locator('> [data-slot="block-handle"]').boundingBox())!;
+    const apart = handle.x + handle.width <= button.x || handle.y + handle.height <= button.y + 9; // 9: the button's own padding
+    expect(apart).toBe(true);
+  }
 });
 
 test('a topic surface follows a block moved in and out within a frame, under selection and drag (#7243)', async ({

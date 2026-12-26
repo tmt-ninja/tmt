@@ -283,11 +283,11 @@ export function blockMenuActions(
           : block?.type === 'topic' && (!newTopics.allowed || isArchived(block))
             ? BLOCK_MENU_ACTIONS.filter((action) => action !== 'duplicate')
             : BLOCK_MENU_ACTIONS;
-  const actions: readonly BlockMenuAction[] = [
-    ...(canComment ? (['comment'] as const) : []),
-    ...(canCopy ? (['copy-link'] as const) : []),
-    ...own,
-  ];
+  const comment: readonly BlockMenuAction[] = canComment ? ['comment'] : [];
+  const link: readonly BlockMenuAction[] = canCopy ? ['copy-link'] : [];
+  // A topic is a ticket: its link comes first.
+  const actions =
+    block?.type === 'topic' ? [...link, ...comment, ...own] : [...comment, ...link, ...own];
   if (block?.type === 'topic' && newTopics.allowed && !guest && !isArchived(block))
     return [...actions, 'topic-off'];
   if (block?.type !== 'heading') return actions;
