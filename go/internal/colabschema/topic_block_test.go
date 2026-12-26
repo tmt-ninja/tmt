@@ -80,3 +80,25 @@ func TestATopicIsReadAndNotMadeYet(t *testing.T) {
 		t.Fatal("a cut topic was not pasted", err)
 	}
 }
+
+func TestNothingGoesIntoAnArchivedTopic(t *testing.T) {
+	page := fieldsMap{
+		testID(1): fieldsMap{"type": "topic", "parent": "root", "pos": "a1", "props": fieldsMap{"archived": fieldsMap{"at": json.Number("1"), "by": "Ben"}}, "text": plain("Launch")},
+		testID(2): fieldsMap{"type": "paragraph", "parent": testID(1), "pos": "a1", "props": fieldsMap{}, "text": plain("Gone"), "deleted": json.Number("1")},
+		testID(3): fieldsMap{"type": "paragraph", "parent": "root", "pos": "a2", "props": fieldsMap{}, "text": plain("Here")},
+	}
+	attr := fieldsMap{"writerId": testID(7), "timeMs": json.Number("100")}
+	for _, op := range []fieldsMap{
+		{"op": "insert", "id": testID(4), "type": "paragraph", "parent": testID(1), "text": "Lost"},
+		{"op": "move", "id": testID(3), "parent": testID(1)},
+		{"op": "restore", "id": testID(2)},
+	} {
+		var refused *BlockRefused
+		if _, err := applyBlocks(page, fieldsMap{"ops": []any{op}}, fieldsMap{}, attr, nil); !errors.As(err, &refused) || !strings.Contains(refused.Reason, "archived") {
+			t.Errorf("%v: %v", op["op"], err)
+		}
+	}
+	if _, err := applyBlocks(page, fieldsMap{"ops": []any{fieldsMap{"op": "text", "id": testID(1), "set": "Launched", "base": "Launch"}}}, fieldsMap{}, attr, nil); err != nil {
+		t.Error(err)
+	}
+}

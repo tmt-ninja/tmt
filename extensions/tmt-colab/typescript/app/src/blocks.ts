@@ -796,6 +796,9 @@ function validateBlock(key: string, block: unknown, all: Record<string, unknown>
   }
   requireValue((BLOCK_TYPES as readonly string[]).includes(type) && !Object.hasOwn(map, 'cells'));
   requireValue(parent === ROOT || holds(parentType, type));
+  // An archived topic is drawn as a line, so nobody would see a block in it. Deleted ones may stay.
+  if (parentType === 'topic' && !Object.hasOwn(map, 'deleted'))
+    requireValue(!Object.hasOwn(object((parentBlock as BlockEntry).props), 'archived'));
   validateProps(type, map.props);
   if (hasText(type)) {
     requireValue(Object.hasOwn(map, 'text'));

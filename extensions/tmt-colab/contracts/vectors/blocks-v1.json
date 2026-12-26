@@ -339,6 +339,54 @@
       }
     },
     {
+      "name": "an archived topic with a deleted block in it",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "archived": {
+              "at": 1,
+              "by": "Ben"
+            }
+          },
+          "text": {
+            "s": "Launch",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "paragraph",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "hello",
+            "marks": []
+          },
+          "deleted": 1
+        },
+        "10000000-0000-4000-8000-000000000003": {
+          "type": "card",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "W",
+          "props": {},
+          "deleted": 1
+        },
+        "10000000-0000-4000-8000-000000000004": {
+          "type": "paragraph",
+          "parent": "10000000-0000-4000-8000-000000000003",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "hello",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
       "name": "props at their edges",
       "blocks": {
         "10000000-0000-4000-8000-000000000001": {
@@ -1789,6 +1837,36 @@
           },
           "text": {
             "s": "a",
+            "marks": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a block in an archived topic",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "topic",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "archived": {
+              "at": 1,
+              "by": "Ben"
+            }
+          },
+          "text": {
+            "s": "Launch",
+            "marks": []
+          }
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "paragraph",
+          "parent": "10000000-0000-4000-8000-000000000001",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "hello",
             "marks": []
           }
         }

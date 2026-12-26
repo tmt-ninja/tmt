@@ -178,6 +178,13 @@ func validTopicArchived(value any) bool {
 	return whole && validProjectionMillis(archived["at"]) && validPublisherLabel(archived["by"])
 }
 
+// inArchivedTopic reports a block that nobody could see: an archived topic is
+// drawn as a line. Deleted ones may stay in it.
+func inArchivedTopic(block, all fieldsMap) bool {
+	topic := obj(all[stringOf(block["parent"])])
+	return topic["type"] == blockTopic && has(obj(topic["props"]), "archived") && !has(block, "deleted")
+}
+
 // validTopicOf admits where the topic of an archived topic's page stood: the page
 // that has its line, and its code there.
 func validTopicOf(value any) bool {
@@ -443,7 +450,7 @@ func validBlock(key string, value any, all map[string]any) bool {
 	if !known || has(block, "cells") {
 		return false
 	}
-	if parent != blockRoot && !holds(parentType, kind) {
+	if parent != blockRoot && !holds(parentType, kind) || inArchivedTopic(block, all) {
 		return false
 	}
 	if !validProps(kind, block["props"]) {

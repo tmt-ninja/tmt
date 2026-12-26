@@ -4383,7 +4383,8 @@ marked heading. A program from before it refuses a page that has one, as it refu
   heading's; `owner`
   `{id, name}`, as a page's owner; `archived` `{at, by}`, a time in milliseconds and a name.
 - With `archived` it is the line that is left on the page, and the page and the export show it so. Its blocks are on a page with
-  the topic's ID. That page has `meta.topicOf` `{page, code}`: the page with the line, and the topic's code there. Only a
+  the topic's ID, so it holds no block that is not deleted: a page with one is refused, and so is an insert, a move or a
+  restore into it. That page has `meta.topicOf` `{page, code}`: the page with the line, and the topic's code there. Only a
   page of blocks may have it, no operation sets it yet, and a guest does not get it.
 - Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
   another place with its ID.

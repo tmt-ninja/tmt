@@ -833,6 +833,9 @@ func putBlock(blocks fieldsMap, id string, block fieldsMap, title int) error {
 		if n := len(stringOf(obj(block["text"])["s"])); n > blockTextBytes {
 			return tooLong(stringOf(block["type"]), n)
 		}
+		if inArchivedTopic(block, blocks) {
+			return refuse("the topic is archived, so nothing goes into it")
+		}
 		return refuse(fmt.Sprintf("the %s block would not be valid: check its parent, props and text against tmt colab block types", stringOf(block["type"])))
 	}
 	// A title from before the limit stays and can be shortened, moved or deleted.

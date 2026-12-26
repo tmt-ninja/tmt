@@ -87,6 +87,12 @@ ok("a topic holds every block but a topic, a card too", {
 ok("an archived topic, the line that is left on the page", {
     bid(1): block("topic", props={"code": "T-1000", "archived": {"at": 9007199254740991, "by": "Ben"}}, text=rich("Launch")),
 })
+ok("an archived topic with a deleted block in it", {
+    bid(1): block("topic", props={"archived": {"at": 1, "by": "Ben"}}, text=rich("Launch")),
+    bid(2): para(parent=bid(1), deleted=1),
+    bid(3): block("card", parent=bid(1), pos="W", deleted=1),
+    bid(4): para(parent=bid(3)),
+})
 ok("props at their edges", {
     bid(1): block("heading", props={"level": 3, "progress": "done"}, text=rich("h")),
     bid(2): block("list", pos="W", props={"style": "number", "indent": 2}, text=rich("x")),
@@ -182,6 +188,10 @@ bad("a topic owner that is not an id", {bid(1): block("topic", props={"owner": {
 bad("an archive without a time", {bid(1): block("topic", props={"archived": {"by": "Ben"}}, text=rich("a"))})
 bad("an archive at a time that is a float", {bid(1): block("topic", props={"archived": {"at": 1.5, "by": "Ben"}}, text=rich("a"))})
 bad("an archive that is a boolean", {bid(1): block("topic", props={"archived": True}, text=rich("a"))})
+bad("a block in an archived topic", {
+    bid(1): block("topic", props={"archived": {"at": 1, "by": "Ben"}}, text=rich("Launch")),
+    bid(2): para(parent=bid(1)),
+})
 bad("a row inside a card", {bid(1): block("card"), bid(2): block("row", parent=bid(1), cells={})})
 for index, pos in enumerate(["", "a0", "a-b", "a b", "é", "1" * 65]):
     bad(f"a position that is not a sort key ({index})", {bid(1): para(pos=pos)})
