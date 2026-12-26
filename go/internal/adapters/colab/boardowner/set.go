@@ -194,14 +194,20 @@ func (s *Set) delete(ctx context.Context, which func(string) bool) error {
 
 // Check reads every board with its pictures, and names them.
 func (s *Set) Check(ctx context.Context) ([]string, error) {
-	ids, err := s.store.Pages(ctx)
-	for _, id := range ids {
+	stored, err := s.store.Pages(ctx)
+	ids := []string{}
+	for _, id := range stored {
 		if err != nil {
 			break
 		}
 		b := &Board{store: s.store, id: id}
 		if err = b.load(ctx); err == nil {
 			err = b.checkFiles(ctx)
+		}
+		// A kill between the making of a board and its first change leaves an
+		// empty one, which the next change goes on from.
+		if b.now.revision > 1 {
+			ids = append(ids, id)
 		}
 	}
 	return ids, err

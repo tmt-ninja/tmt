@@ -1,7 +1,8 @@
 import { binary, decodeText, encodeBinary, text } from '@tmt/colab-client';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { boardFrame, boardLine } from '../src/board/line.js';
-import { applyOps, type BoardOp, type Item, type Items } from '../src/board/record.js';
+import { type BoardOp, type Item, type Items } from '../src/board/record.js';
+import { Refused, takeOps } from './board-rules.js';
 import { BoardChannel, type BoardWatcher } from '../src/board/sync.js';
 
 /** A serve with one board: it takes changes in their order, and holds what it sends until asked. */
@@ -16,8 +17,6 @@ class Serve {
   slow?: (() => void)[];
   parts: Uint8Array[] = [];
   refuse?: string;
-  /** An item that it does not take, and so nothing of that change. */
-  bad?: string;
 
   connect(page: string) {
     const line = {
@@ -51,26 +50,25 @@ class Serve {
   }
   take(page: string, { number, ops }: { number: number; ops: BoardOp[] }) {
     const { writer } = this.open.get(page)!;
-    const bad = ops.some(({ id }) => id === this.bad) && 'COLAB_CAPACITY';
-    if (this.refuse || bad) {
-      const code = this.refuse || bad;
+    const refuse = (code: string) =>
+      boardFrame(page, { type: 'board-refused', board: 'chat', number: `${number}`, code });
+    if (this.refuse) {
+      const code = this.refuse;
       this.refuse = undefined;
-      return boardFrame(page, { type: 'board-refused', board: 'chat', number: `${number}`, code });
+      return refuse(code);
     }
     expect(number).toBe((this.last.get(writer) ?? 0) + 1);
-    const whole: BoardOp[] = [];
-    for (const op of ops) {
-      const [old, gone] = [this.items.get(op.id), this.gone.get(op.id)];
-      // As the Go side: only restore brings a deleted item back.
-      if ('put' in op ? !old && gone : 'restore' in op ? old || !gone : !old) continue;
-      if ('delete' in op) this.gone.set(op.id, old!);
-      if ('restore' in op) this.gone.delete(op.id);
-      const made: BoardOp = 'restore' in op ? { id: op.id, put: gone! } : op;
-      whole.push(made);
-      this.items = applyOps(this.items, [made]);
+    let taken;
+    try {
+      taken = takeOps(this.items, this.gone, ops);
+    } catch (error) {
+      if (error instanceof Refused) return refuse(error.code);
+      throw error;
     }
+    this.items = taken.items;
+    this.gone = new Map(taken.gone);
     this.last.set(writer, number);
-    const change = { revision: ++this.revision, writer, number, ops: whole };
+    const change = { revision: ++this.revision, writer, number, ops: taken.applied };
     this.changes.push(change);
     for (const to of this.open.keys()) this.#tell(to, 'board-changed', { board: 'chat', change });
   }
@@ -255,14 +253,29 @@ describe('a board in two tabs', () => {
     const serve = new Serve();
     const refused = vi.fn();
     const ann = tab('c4', { refused });
-    serve.bad = 'large';
     put(ann.channel, item('a'));
-    put(ann.channel, item('large'));
+    put(ann.channel, item('large', { text: 'x'.repeat(33_000) }));
     put(ann.channel, item('b'));
     serve.connect('c4');
     expect([...serve.items.keys()]).toEqual(['a', 'b']);
     expect([...ann.channel.items.keys()]).toEqual(['a', 'b']);
     expect(refused).toHaveBeenCalledTimes(1);
+    ann.channel.close();
+  });
+
+  it('stores a drawing that takes the place of a full board as one, or nothing of it', () => {
+    const serve = new Serve();
+    const refused = vi.fn();
+    const ann = tab('c6', { refused });
+    serve.connect('c6');
+    put(ann.channel, ...Array.from({ length: 5000 }, (_, n) => item(`i${n}`)));
+    const before = ann.channel.items;
+    ann.channel.draw(new Map([['large', item('large', { text: 'x'.repeat(33_000) })]]));
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(serve.items.size).toBe(5000);
+    expect(ann.channel.items).toEqual(before);
+    ann.channel.draw(new Map([['small', item('small')]]));
+    expect([...serve.items.keys()]).toEqual(['small']);
     ann.channel.close();
   });
 

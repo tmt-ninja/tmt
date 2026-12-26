@@ -36,7 +36,7 @@ export interface BoardWatcher {
 
 const PART_BYTES = 32 * 1024;
 /** The serve takes so many operations in one change, and 4 MiB of them. */
-const CHANGE_OPS = 5000;
+const CHANGE_OPS = 15_000;
 const CHANGE_BYTES = 1024 * 1024;
 const MOST_BYTES = 4 * CHANGE_BYTES;
 
@@ -98,8 +98,7 @@ export class BoardChannel implements BoardPort {
     const waited = this.waits;
     // Undo can come before the serve has answered to the delete.
     for (const op of ops) if ('delete' in op) this.#gone.set(op.id, this.#shown.get(op.id)!);
-    for (let at = 0; at < ops.length; at += CHANGE_OPS)
-      this.#queue.push(ops.slice(at, at + CHANGE_OPS));
+    this.#queue.push(ops);
     this.#show();
     // A full board can have dropped the picture of a deleted item. This tab still has it.
     for (const op of ops) {
@@ -200,7 +199,8 @@ export class BoardChannel implements BoardPort {
     if (lost) this.watcher.refused?.('COLAB_STALE_BASE');
     this.#next();
   }
-  /** Sends again what is surely missing: new items. A change to one that is there could undo what
+  /** Sends again what is missing: new items. One that somebody deleted more than seven days ago can
+   * come back so, which is seen and can be deleted; the other way, a drawing would be lost. A change to one that is there could undo what
    * another person did to it since, so it is left out, and this says so. */
   #settle(): boolean {
     const items = this.#ordered;
@@ -281,7 +281,7 @@ export class BoardChannel implements BoardPort {
     const draws = this.#queue.splice(0, count);
     this.#sent = { number: ++this.#number, draws };
     // The serve would end the connection, and it would come back with the same.
-    if (size > MOST_BYTES)
+    if (size > MOST_BYTES || ops > CHANGE_OPS)
       return this.#refused({ number: String(this.#number), code: 'COLAB_CAPACITY' });
     const change = { number: this.#number, ops: draws.flat() };
     const bytes = bytesOf(JSON.stringify(change));

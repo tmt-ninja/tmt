@@ -15,7 +15,7 @@ const (
 	BoardItems     = 5000
 	BoardItemBytes = 32 << 10
 	BoardBytes     = 2 << 20
-	BoardChangeOps = BoardItems
+	BoardChangeOps = 3 * BoardItems // one drawing can take the place of a full board
 )
 
 // Board is what a whiteboard shows: its items by ID. An item is a JSON object.

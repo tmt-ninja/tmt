@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { applyOps, changeOps, type BoardOp, type Item } from '../src/board/record.js';
+import { Refused, takeOps } from './board-rules.js';
 
 type Board = Record<string, Item>;
 const { changes } = JSON.parse(
@@ -10,6 +11,7 @@ const { changes } = JSON.parse(
     name: string;
     board: Board;
     trash: Board;
+    by: { name?: string; guest?: boolean };
     ops: BoardOp[];
     refused?: string;
     applied: BoardOp[];
@@ -18,6 +20,19 @@ const { changes } = JSON.parse(
 };
 const map = (board: Board) => new Map(Object.entries(board));
 const taken = changes.filter(({ refused }) => !refused);
+
+describe('the serve that the browser tests use', () => {
+  it.each(changes)('$name', ({ board, trash, ops, by, refused, applied, result }) => {
+    const take = () => takeOps(map(board), map(trash), ops, by);
+    if (refused) {
+      expect(take).toThrow(new Refused(refused));
+      return;
+    }
+    const taken = take();
+    expect(taken.applied).toEqual(applied);
+    expect(Object.fromEntries(taken.items)).toEqual(result);
+  });
+});
 
 describe('a stored change, drawn by a browser', () => {
   it.each(taken)('$name', ({ board, applied, result }) => {
