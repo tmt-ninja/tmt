@@ -356,3 +356,15 @@ test('an archived topic is selected as one line, by the keys and by a click, and
   expect(await text(page, 'old')).toBe('Earlier plan');
   expect(await drawn(page)).toEqual(START);
 });
+
+test('the pointer that goes from a block in a topic up to its title gets the handle of the topic', async ({
+  page,
+}) => {
+  await mount(page);
+  const handle = (id: string) => block(page, id).locator('> [data-slot="block-handle"]');
+  await block(page, 'invoice').getByText('Send the invoices').hover();
+  await expect(handle('invoice')).toBeVisible();
+  await block(page, 'billing').getByText('Billing', { exact: true }).hover();
+  await expect(handle('billing')).toBeVisible();
+  await expect(handle('invoice')).toHaveCount(0);
+});
