@@ -189,10 +189,13 @@ test('Save as template names the page, refuses a taken name with a suggestion, a
   const title = page.locator('.page-mobile-title h1');
   await expect(title).toBeVisible();
   expect((await title.boundingBox())!.width).toBeGreaterThan(0);
-  // The menu wrapper must pass its full phone lane through to the More button.
+  // The title menu keeps the full phone target, including its outer edges.
   const more = moreAction(page);
-  const lane = page.locator('.tmt-side-rail-end');
+  const lane = page.locator(
+    '.page-title-row .page-header-actions .tmt-ui-menu > .tmt-ui-icon-action',
+  );
   const bounds = (await more.boundingBox())!;
+  expect(bounds.width).toBeGreaterThanOrEqual(42);
   expect(bounds.width).toBe((await lane.boundingBox())!.width);
   await more.click({ position: { x: bounds.width / 2 - 16, y: bounds.height / 2 } });
   await page.getByRole('menuitem', { name: 'Needs you (1)', exact: true }).click();

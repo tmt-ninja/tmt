@@ -341,7 +341,9 @@ for (const width of [390, 320])
     expect(await title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
     await page.keyboard.press('Escape');
     await moreAction(page).click();
-    await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toBeVisible();
+    await expect(
+      page.getByRole('menuitem', { name: /^(Pin to Home|Unpin from Home)$/ }),
+    ).toBeVisible();
     await page.keyboard.press('Escape');
     await reviewScreenshot(page, `shared-long-title-bar-${width}.png`);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -802,6 +804,27 @@ for (const width of [1440, 390])
         await reviewScreenshot(page, `7065-page-icon-filled-${width}-${colorScheme}.png`);
       }
     });
+
+for (const width of [1440, 390])
+  test(`More keeps keyboard focus in both directions at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'work-fields', true, true);
+    const more = moreAction(page);
+    await more.focus();
+    for (const depth of [600, 0]) {
+      await page.evaluate((y) => window.scrollTo(0, y), depth);
+      await expect(
+        page
+          .locator(depth ? '.page-more-sticky' : '.page-title-row')
+          .getByRole('button', { name: 'More', exact: true }),
+      ).toBeFocused();
+      expect(await page.evaluate(() => scrollY)).toBe(depth);
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('menuitem', { name: /^Comments/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+    }
+  });
 
 test('the scrolled page keeps its tab and shows its state at each width and color scheme', async ({
   page,

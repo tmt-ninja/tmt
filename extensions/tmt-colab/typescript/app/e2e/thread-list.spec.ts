@@ -1,7 +1,7 @@
 import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { commentsRegion } from '../test/comments-region.js';
-import { commentsAction } from '../test/page-actions.js';
+import { commentsAction, moreAction } from '../test/page-actions.js';
 import { sheetMarkers } from './sheet-markers.js';
 
 // Comments opens to a list of thread cards (m3, #7089). A card opens its thread's view, which goes
@@ -15,7 +15,7 @@ async function mount(page: Page, width = 1440) {
   await page.goto(fixturePage);
   await run(page, 'mount', { creator: true });
   await run(page, 'annotationLook');
-  await expect(commentsAction(page)).toBeEnabled();
+  await expect(moreAction(page)).toBeEnabled();
   return page.frameLocator('#ask-page-fixture iframe');
 }
 const list = (page: Page) => commentsRegion(page).getByTestId('comments-list');
@@ -28,7 +28,7 @@ test('Comments opens to the cards: open threads first, then resolved, and no com
 }) => {
   await mount(page);
   const before = await reads(page);
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   await expect(list(page)).toBeVisible();
   await expect(view(page)).toHaveCount(0);
   await expect(cards(page).first()).toBeVisible();
@@ -52,7 +52,7 @@ test('the cards are one tab stop; arrows move, Enter opens, Back and Escape retu
   page,
 }) => {
   await mount(page);
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   const first = cards(page).first();
   await expect(first).toBeVisible();
   const count = await cards(page).count();
@@ -120,7 +120,7 @@ test('after Back, a marker opens the same thread as its own view: Escape closes 
 for (const width of [1440, 390])
   test(`${width}: a new thread's window is a card above the list`, async ({ page }) => {
     const frame = await mount(page, width);
-    await commentsAction(page).click();
+    await (await commentsAction(page)).click();
     await expect(cards(page).first()).toBeVisible();
     if (width === 390) {
       // A phone's sheet lies over the page: close it to select a passage.
@@ -193,7 +193,7 @@ for (const width of [1440, 390])
     await page.goto(fixturePage);
     await run(page, 'mount', { history: 'thread' });
     await run(page, 'scaleThreads', 500);
-    await commentsAction(page).click();
+    await (await commentsAction(page)).click();
     const card = (place: number) =>
       list(page).locator(`li[aria-posinset="${place}"][aria-setsize="500"]`).getByRole('button');
     const message = (place: number) =>
@@ -252,7 +252,7 @@ test('200 threads draw every card; one more windows the list and moves nothing i
   await page.goto(fixturePage);
   await run(page, 'mount', { history: 'thread' });
   await run(page, 'scaleThreads', 200);
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   await expect(cards(page)).toHaveCount(200);
   const card = list(page).locator('li[aria-posinset="100"]').getByRole('button');
   await card.focus();

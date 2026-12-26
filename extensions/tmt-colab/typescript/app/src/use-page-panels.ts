@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PageHeaderAction } from './page-header-actions.js';
 import { leftPages } from './left-pages.js';
 
@@ -14,16 +14,25 @@ function sidePanel(value: string | null): WindowPanel | null {
 /** The panel this window opens its next page with. */
 export function windowPanel() {
   try {
-    return sidePanel(sessionStorage.getItem(PANEL_KEY));
+    return sessionStorage.getItem(PANEL_KEY) === 'chat' ? 'chat' : null;
   } catch {
     return null;
+  }
+}
+
+/** The opening frame and the mounted page reserve the same outline column. */
+export function outlineExpanded() {
+  try {
+    return localStorage.getItem('tmt:colab:outline-pin') === 'pinned';
+  } catch {
+    return false;
   }
 }
 
 /** Keeps the panel the window opens its next page with; null for none. */
 export function rememberWindowPanel(value: WindowPanel | null) {
   try {
-    if (value) sessionStorage.setItem(PANEL_KEY, value);
+    if (value === 'chat') sessionStorage.setItem(PANEL_KEY, value);
     else sessionStorage.removeItem(PANEL_KEY);
   } catch {
     // The current page still works without session storage.
@@ -62,8 +71,8 @@ export function usePagePanels(pageId: string, binding: unknown, embedded: boolea
     if (panel !== 'chat') setChatActivation(undefined);
   }, [panel]);
   useEffect(() => setChatActivation(undefined), [binding]);
-  useEffect(() => {
-    // Its tab gives a page back with the discussion it was left with (#9145).
+  useLayoutEffect(() => {
+    // Restore the tab's discussion before the new page's first paint (#9145).
     const left = embedded ? undefined : leftPages.take(pageId, 'discussion');
     const saved = left ? 'comments' : embedded ? null : windowPanel();
     setActiveThread(left?.thread ?? null);

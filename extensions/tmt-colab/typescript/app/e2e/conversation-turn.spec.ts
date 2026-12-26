@@ -1,4 +1,5 @@
 import { askFixture as fixture, fixturePage, resetAskPage, runAsk as run } from './ask-fixture.js';
+import { caretAtEnd } from './caret.js';
 import { dismissOpen, pageAction, showResolvedOn } from '../test/page-actions.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -137,7 +138,10 @@ test('Chat leaves only the failed message status and Retry sends the same draft 
   await (await pageAction(host, 'Chat')).click();
   const chat = page.getByTestId('chat-panel');
   const editor = chat.getByRole('combobox', { name: 'Message', exact: true });
+  await expect(editor.locator('.agent-chip-name')).toHaveText('@Agent 1');
+  await caretAtEnd(editor);
   await editor.pressSequentially('Keep the failed draft.');
+  await expect(editor).toHaveText('@Agent 1 Keep the failed draft.', { useInnerText: true });
   await run(page, 'holdReply');
   await editor.press('Enter');
   await expect(agentStatus(chat)).toHaveText('Sending');
@@ -386,8 +390,7 @@ const composerLook = (window: Locator) =>
     };
   });
 async function shell(window: Locator) {
-  // Chat and a thread's window sit in the side panel (#7026): its tab row is their header and holds
-  // the one Close. No conversation draws a title row of its own.
+  // Only the active header offers Close. Chat has an agent heading and threads have tabs.
   const side = window.page().locator('.tmt-side-panel:not([hidden])');
   await expect(side).toHaveCount(1);
   await expect(window.locator(':scope > .conversation-composer')).toHaveCount(1);
@@ -404,10 +407,11 @@ async function shell(window: Locator) {
     await expect(button).toBeInViewport();
   const bounds = await window.evaluate((node) => {
     const panel = node.closest('.tmt-side-panel')!;
-    const header = panel.querySelector('[role="tablist"]')!.getBoundingClientRect();
-    const actions = panel
-      .querySelector('button[aria-label="Close (Esc)"]')!
-      .getBoundingClientRect();
+    const bar = panel.querySelector(
+      node.matches('[data-testid="chat-panel"]') ? '.page-chat-heading' : '.tmt-ui-tabs-header',
+    )!;
+    const header = bar.getBoundingClientRect();
+    const actions = bar.querySelector('button[aria-label="Close (Esc)"]')!.getBoundingClientRect();
     const history = node.querySelector('.conversation-messages')!.getBoundingClientRect();
     const composer = node.querySelector('.conversation-composer')!.getBoundingClientRect();
     return { header, actions, history, composer };
@@ -427,18 +431,17 @@ for (const width of [1440, 390]) {
         document.documentElement.dataset.theme = theme;
       }, theme);
       const computed: Record<string, Awaited<ReturnType<typeof styles>>> = {};
-      // Chat's turns are the shared chat bubbles (#7026), whose look the design system's own specs
-      // cover; here, the side panel's Chat tab: no caption (Ben, #7194), and its tabs and Close in
-      // one row.
+      // Chat shows the agent and Close in one row, without a second caption or tab strip.
       await mount(page, 'chat');
       await shell(page.getByTestId('chat-panel'));
       const chatComposer = await composerLook(page.getByTestId('chat-panel'));
       const side = page.locator('.tmt-side-panel:not([hidden])');
-      await expect(side.locator('.tmt-side-panel-caption:visible')).toHaveCount(0);
-      await expect(side.getByRole('tab', { name: /^Chat/ })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
+      const caption = side.locator('.tmt-side-panel-caption:visible');
+      await expect(caption).toHaveCount(1);
+      await expect(caption.locator('.page-chat-heading')).toBeVisible();
+      await expect(side.getByRole('tablist')).toBeHidden();
+      await expect(side.locator('.page-chat-heading strong')).toBeVisible();
+      await expect(side.getByRole('button', { name: 'Close (Esc)', exact: true })).toBeVisible();
       await capture(page, page.getByTestId('chat-panel'), `chat-${width}-${theme}`);
       // Chat's delivery states, as Colab composes them into the shared bubbles: the same words as a
       // thread's, and Check again beside them, centred on the line and a 44px target on a phone.
@@ -608,14 +611,13 @@ async function chatGeometry(window: Locator) {
   return window.evaluate((node) => {
     const rect = (element: Element) => element.getBoundingClientRect().toJSON();
     const find = (selector: string) => node.querySelector<HTMLElement>(selector)!;
-    // Chat is a tab of the side panel (#7026): the panel's tab row is its header, and the shared chat
-    // composer holds the recipient line and Send.
+    // Measure the same heading that remains fixed above the message history.
     const drawer = node.closest('.tmt-side-panel')!;
     const composer = find('.conversation-composer');
     const history = find('.conversation-messages');
     return {
       drawer: rect(drawer),
-      header: rect(drawer.querySelector('[role="tablist"]')!),
+      header: rect(drawer.querySelector('.page-chat-heading')!),
       composer: rect(composer),
       field: rect(find('[role="combobox"]')),
       status: rect(find('.tmt-chat-composer-hint')),
@@ -701,23 +703,24 @@ for (const width of [1440, 390])
       expect(resized.history.height).toBeLessThan(long.history.height);
       expect(resized.historyOverflow).toBeGreaterThan(0);
       if (width === 390) {
-        // At the original minimum, the sheet still fits the stationary controls and history yields.
+        // The full-screen phone layout keeps its controls when history has no space.
         await page.setViewportSize({
           width,
-          height: Math.ceil((resized.drawer.height - resized.history.height) / 0.85),
+          height: Math.ceil(resized.drawer.height - resized.history.height),
         });
         const minimum = await chatGeometry(window);
-        const rail = (await page.locator('#ask-page-fixture .tmt-side-rail').boundingBox())!;
-        expect(rail.y + rail.height).toBe(minimum.viewport.height);
-        expect(minimum.drawer.bottom).toBeLessThanOrEqual(rail.y);
-        const capsule = (await page.locator('.tmt-ui-shell-open:visible').boundingBox())!;
-        expect(minimum.drawer.top).toBeGreaterThanOrEqual(capsule.y + capsule.height);
-        const chat = page.getByRole('tab', { name: 'Chat', exact: true });
-        await expect(chat).toBeVisible();
+        await expect(page.locator('#ask-page-fixture .tmt-side-rail')).toBeHidden();
+        await expect(page.locator('.tmt-ui-shell-open:visible')).toHaveCount(0);
+        expect(minimum.drawer.top).toBe(0);
+        expect(minimum.drawer.bottom).toBe(minimum.viewport.height);
+        const close = page
+          .locator('.page-chat-heading')
+          .getByRole('button', { name: 'Close (Esc)', exact: true });
+        await expect(close).toBeVisible();
         expect(
-          await chat.evaluate((tab) => {
-            const { x, y, width, height } = tab.getBoundingClientRect();
-            return tab.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+          await close.evaluate((button) => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
           }),
         ).toBe(true);
         if (captureDir)

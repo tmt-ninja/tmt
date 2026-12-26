@@ -22,15 +22,19 @@ async function captureHeader(page: Page, testInfo: TestInfo, screen: 'page' | 'h
       if (screen === 'page') {
         const connection = bar.locator('.page-connection');
         await expect(connection).toHaveText('Private · Live');
-        // More is the side rail's last control (Ben, 12-02).
+        // Share and More are beside the title while it is in view.
         await expect(bar.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
         const actions = page.getByRole('navigation', { name: 'Page actions' });
+        const share = actions.getByRole('button', { name: 'Share', exact: true });
+        await expect(share).toBeInViewport();
+        await expect(share).toHaveAccessibleDescription('Private · Live');
         const more = actions.getByRole('button', { name: 'More', exact: true });
         await expect(more).toBeInViewport();
         await more.click();
         const menu = actions.getByRole('menu');
         for (const name of [
-          /^Share…/,
+          /^Comments\b/,
+          /^Resources\b/,
           'Agent status',
           'Files 0',
           'Source',
@@ -39,10 +43,11 @@ async function captureHeader(page: Page, testInfo: TestInfo, screen: 'page' | 'h
         ])
           await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
         await expect(menu.getByRole('menuitem', { name: /^Remote:/ })).toHaveCount(0);
-        await expect(menu.getByRole('menuitem', { name: /^Share…/ })).toContainText(
-          'Private · Live',
-        );
-        await page.screenshot({ path: testInfo.outputPath(`page-more-${width}-${theme}.png`) });
+        await expect(menu.getByRole('menuitem', { name: /^Share…/ })).toHaveCount(0);
+        await page.screenshot({
+          path: testInfo.outputPath(`page-more-${width}-${theme}.png`),
+          animations: 'disabled',
+        });
         await page.keyboard.press('Escape');
         await expect(menu).toHaveCount(0);
         await expect(more).toBeFocused();

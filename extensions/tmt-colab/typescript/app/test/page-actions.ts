@@ -1,24 +1,43 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { chatRegion, commentsClose, commentsRegion } from './comments-region.js';
 
-/** The rail's Comments action (#7026): its name carries the open-thread count and, while a thread has news,
- * the word that says so (`Comments (2) · New`). */
+/** The page heading announces comment count and news even with More closed. */
 export const COMMENTS_NAME = /^Comments(?: \(\d+\))?(?: · .*)?$/;
 export const CHAT_NAME = /^Chat(?: · \d+ unconfirmed)?(?: · Unread)?$/;
+export function commentsStatus(host: Page | Locator) {
+  return host.locator('.page-header-actions:visible').getByRole('status', { name: COMMENTS_NAME });
+}
+/** Open the tool menu without dismissing a conversation that is already on screen. */
+export async function toolAction(host: Page | Locator, name: RegExp) {
+  const page = 'page' in host ? host.page() : host;
+  const trigger = moreAction(host);
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+  const item = page.getByRole('menuitem', { name });
+  await expect(item).toBeVisible();
+  return item;
+}
 export function commentsAction(host: Page | Locator) {
-  return host.locator('.tmt-side-rail').getByRole('button', { name: COMMENTS_NAME });
+  return toolAction(host, /^Comments\b/);
+}
+export async function selectionAction(page: Page) {
+  await moreAction(page).click();
+  return page.getByRole('menuitemcheckbox', { name: 'Selection mode', exact: true });
 }
 export function chatAction(host: Page | Locator) {
-  return host.locator('.tmt-side-rail').getByRole('button', { name: CHAT_NAME });
+  const opener = host.locator('.tmt-side-rail:visible').getByRole('button', { name: CHAT_NAME });
+  return opener
+    .or(host.locator('.tmt-side-panel:not([hidden]) .page-chat-back button:visible'))
+    .first();
 }
 /** The side panel and the page's column stand still: a place read before that is one on the way. */
 export async function sidePanelAtRest(page: Page) {
   await expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
 }
-/** The page's More menu: the side rail's last control, the phone bar's too (Ben, 12-02). A fixture
- * can keep a hidden earlier page beside the live one, so this is the shown rail's. */
+/** A fixture can keep a hidden earlier page beside the live one. */
 export function moreAction(host: Page | Locator) {
-  return host.locator('.tmt-side-rail:visible').getByRole('button', { name: 'More', exact: true });
+  return host
+    .locator('.page-header-actions:visible')
+    .getByRole('button', { name: 'More', exact: true });
 }
 
 /** Start the browser fixture with the current All filter selected. */
@@ -57,7 +76,7 @@ export async function dismissOpen(host: Page | Locator): Promise<boolean> {
   return true;
 }
 
-/** Resolve page actions: Comments and Chat are on the rail; page tools are in More. */
+/** Chat is in the right column. The heading owns Share and the More menu. */
 export async function pageAction(host: Page | Locator, name: string): Promise<Locator> {
   const directName =
     name === 'Files' ? /^Files(?: \(\d+\)| \d+)?$/ : name === 'Agents' ? 'Agent status' : name;
@@ -66,13 +85,15 @@ export async function pageAction(host: Page | Locator, name: string): Promise<Lo
     .locator('.page-header-actions:visible, .tmt-ui-header:visible:has(+ main .reader-status-row)')
     .first();
   await dismissOpen(host);
-  if (name === 'Chat' || name === 'Comments') {
-    const action = name === 'Chat' ? chatAction(host) : commentsAction(host);
+  if (name === 'Chat') {
+    const action = chatAction(host);
     await action.waitFor();
     return action;
   }
   // A mounted opening header can precede the page header after reload.
   await header.waitFor();
+  if (name === 'Share…' && (await header.locator('.page-share').count()))
+    return header.getByRole('button', { name: 'Share', exact: true });
   const menu = 'More';
   // A shared modal menu aria-hides the background, including its own trigger.
   // The header is still physically visible; inspect its disclosure state without
@@ -102,7 +123,7 @@ export async function pageAction(host: Page | Locator, name: string): Promise<Lo
     }
   }
   return page.getByRole('menuitem', {
-    name: name === 'Share…' ? /^Share…/ : directName,
+    name: name === 'Share…' ? /^Share…/ : name === 'Comments' ? /^Comments\b/ : directName,
     exact: name !== 'Share…',
   });
 }
@@ -163,7 +184,7 @@ export async function selectDiscussion(page: Page, content: string | RegExp) {
 }
 
 export function pendingDot(page: Page, count?: number) {
-  const dot = page.locator('.tmt-side-rail:visible .page-needs-dot');
+  const dot = page.locator('.page-header-actions:visible > .page-needs-dot');
   return count === undefined
     ? dot
     : dot.and(page.getByRole('status', { name: `Needs you (${count})`, exact: true }));

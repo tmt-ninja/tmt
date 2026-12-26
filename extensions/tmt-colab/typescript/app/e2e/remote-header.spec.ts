@@ -167,7 +167,7 @@ test('page-action lookup finds an entry of the modal More that is already open',
 }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await fixture(page);
-  // More is the side rail's last control (Ben, 12-02).
+  // The page title keeps the menu trigger.
   const more = moreAction(page.locator('#remote-header-fixture'));
   await more.click();
   await expect(await pageAction(page, 'Source')).toBeVisible();
@@ -202,10 +202,12 @@ for (const width of [1440, 390])
     await expect(bar.getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
     await moreAction(page.locator('#remote-header-fixture')).click();
     const items = page.getByRole('menuitem');
-    await expect(items.nth(0)).toHaveText(/^Share…/);
-    await expect(items.nth(1)).toHaveText('Questions…');
-    await expect(items.nth(2)).toHaveText('Source');
-    await expect(items.nth(3)).toHaveText('Export page');
+    await expect(items.nth(0)).toHaveText(/^Comments/);
+    await expect(items.nth(1)).toHaveText(/^Resources/);
+    await expect(items.nth(2)).toHaveText('Questions…');
+    await expect(items.nth(3)).toHaveText('Source');
+    await expect(items.nth(4)).toHaveText('Export page');
+    await expect(page.getByRole('menuitem', { name: /^Share…/ })).toHaveCount(0);
     await expect(page.getByRole('menuitem', { name: /^Remote:/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await fixture(page, { unconfirmed: true });

@@ -1333,7 +1333,7 @@ open question, including registrations whose markup has been removed. Multiple q
 remain separate targets. Browser discussion that is still being verified supplies no answer projection;
 it is not an empty verified history. When no `meta.questions` registry is present, retain the legacy admitted-markup rule: an unanswered group counts once and a standalone unanswered question counts once. An explicit registry, including an empty one, replaces that markup count; it never adds both projections.
 
-The owner browser exposes Questions… in More, after Pin to top and before Agent status. About shows
+The owner browser exposes Questions… in More, after the page and hierarchy actions and before Agent status. About shows
 the Owner beside the original author and the latest publisher and edits none of them.
 Handled/reopen commands capture the verified revision when their editor opens; stale
 choices refuse without publication. They reuse the save operation/status lifetime, never resend an
@@ -3470,8 +3470,8 @@ This is the only exception to renderer requests being unable to select a page or
 
 Every outside URL requires confirmation, regardless of activation. A trusted bar within the opening
 surface shows its complete frozen URL as inert selectable text, with Open, Copy link and Cancel.
-Page links use the content area below the header. Links in a side panel use its body below the tabs.
-The bar leaves the rail and tabs clear and closes when its opening surface is removed. One
+Page links use the content area below the header. Links in a side panel use its body below the
+Chat heading or panel tabs. The bar leaves the panel controls clear and closes when its opening surface is removed. One
 pending request is retained; later frame requests cannot replace its destination. Escape or an
 outside press cancels. Replacing/stopping/leaving the render clears the request. Only a trusted
 parent Open activation opens the admitted frozen URL, using
@@ -3509,7 +3509,7 @@ sizes of page-level parts in flow (the block sheet menu, the shell) by the band,
 frame's own viewport they grow with the page. A nested design-system stage keeps its own box. The message is cosmetic and grants nothing. It does tell author script where the reader
 has scrolled, which is acceptable because the frame has no network.
 
-**Reading place (#8816).** A side panel that opens or closes beside a window-scrolled frame changes
+**Reading place (#8816).** Opening or closing a panel or outline beside a window-scrolled frame changes
 the frame's width, and the text above the reader wraps again. Before it changes the width, the parent
 sends exactly `{type:"colab.render.measure", renderId, width}` over the private channel. The renderer
 lays the page out at that width without painting it and answers with exactly
@@ -5908,10 +5908,15 @@ authority.
 
 ### Page Chat (#1645)
 
-Chat and Comments open in the page rail's non-modal conversation panel. The rail also offers
-To-dos when available and a separate Resources panel. HTML pages retain Selection mode
+On mounted documents the right column opens Chat. The outline can expand independently
+or sit beside Chat. The Chat heading identifies the page Owner and shows activity and Close.
+Only Chat restores its open state across pages in the same window. The heading's Pin keeps
+a document tab in that window. Pin to Home in More uses the existing stored page pin.
+More opens Comments, To-dos when available and Resources. HTML pages retain Selection mode
 for picking rendered elements. Block pages use text selection or a block's Comment action.
-A panel pushes the page at desktop width when there is room and otherwise lies over it.
+A block marker opens the retained discussion below its block. The Comments list and HTML
+markers use the panel. A panel pushes the page at desktop width when there is room and
+otherwise lies over it. On phones Chat fills the screen.
 Switching panels preserves Chat and Comments drafts and the mounted To-dos view. Close or
 Escape retains the draft and returns focus to the opener when appropriate. A Discussion
 opened by a marker returns to that marker when available. No close action sends a message.

@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { mount, openChat, attach, send } from '../test/attachment-page.js';
-import { pageAction } from '../test/page-actions.js';
+import { pageAction, selectionAction } from '../test/page-actions.js';
 import { sheetMarkers } from './sheet-markers.js';
 
 // Rounded authoring controls distinguish field, card, menu and pill roles.
@@ -54,7 +54,7 @@ for (const width of [1440, 390])
 
 test("the Selection callout is rounded like the rail's tooltips", async ({ page }) => {
   await mount(page);
-  await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
+  await (await selectionAction(page)).click();
   // The hint is a callout beside the pressed button (#7026): the field radius tooltips use.
   expect(await radius(page.locator('.tmt-side-rail-callout'))).toEqual(all('10px'));
 });

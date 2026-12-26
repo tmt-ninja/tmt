@@ -248,7 +248,7 @@ for (const [width, theme, painted] of [
   [1512, 'dark', 'light'],
   [390, 'light', 'dark'],
 ] as const) {
-  test(`HTML outline follows a ${painted} page in the ${theme} app at ${width}`, async ({
+  test(`HTML outline stays legible on a ${painted} page in the ${theme} app at ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -269,9 +269,12 @@ for (const [width, theme, painted] of [
 
     const frame = page.frameLocator('#ask-page-fixture iframe');
     await expect(frame.locator('body')).toHaveCSS('background-color', rgb(paper));
-    const outline = page.locator('.html-outline .page-outline');
-    const sheet = rgb(tokens.browser.surface.sheet[painted]);
-    const rule = rgb(tokens.browser.surface.rule[painted]);
+    // Compact controls sit over the author's paper. The desktop column shares
+    // the shell's surface and must remain readable when the page theme differs.
+    const scheme = width >= 1280 ? theme : painted;
+    const outline = page.getByRole('navigation', { name: 'Page outline' });
+    const sheet = rgb(tokens.browser.surface.sheet[scheme]);
+    const rule = rgb(tokens.browser.surface.rule[scheme]);
     const shell = page.locator('#ask-page-fixture .tmt-ui-shell');
     await expect(shell).toHaveCSS('background-color', rgb(tokens.browser.surface.paper[theme]));
 
@@ -317,33 +320,40 @@ for (const [width, theme, painted] of [
         mkdirSync(dir, { recursive: true });
         await strip.screenshot({ path: `${dir}/outline-strip-close-${painted}-${width}.png` });
       }
-      expect(first.y - box.y).toBeCloseTo(10, 0);
-      expect(box.y + box.height - last.y - last.height).toBeCloseTo(10, 0);
+      expect(first.y - box.y).toBeCloseTo(14, 0);
+      expect(box.y + box.height - last.y - last.height).toBeCloseTo(14, 0);
       for (const tick of await ticks.all()) {
         const bar = (await tick.boundingBox())!;
-        expect(bar.x - box.x).toBeCloseTo(10, 0);
-        expect(box.x + box.width - bar.x - bar.width).toBeCloseTo(10, 0);
+        expect(bar.x + bar.width / 2).toBeCloseTo(box.x + box.width / 2, 1);
+        expect(bar.x - box.x).toBeGreaterThanOrEqual(10);
+        expect(box.x + box.width - bar.x - bar.width).toBeGreaterThanOrEqual(10);
       }
       await capture('strip');
-      const restingSurface = await strip.evaluate((node) => getComputedStyle(node).backgroundColor);
+      await expect(shell.locator('.tmt-side-rail').filter({ has: outline })).toHaveCSS(
+        'background-color',
+        sheet,
+      );
+      await expect(strip).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await strip.hover();
       await expect(panel.getByRole('button', { name: 'Decisions', exact: true })).toBeVisible();
       await capture('panel');
-      expect(restingSurface).toBe(sheet);
-      await expect(strip).toHaveCSS('background-color', rgb(tokens.browser.surface.hover[painted]));
+      await expect(strip).toHaveCSS('background-color', rgb(tokens.browser.surface.hover[scheme]));
       await expect(strip.locator('.page-outline-bar').first()).toHaveCSS(
         'background-color',
-        rgb(tokens.browser.color.secondary[painted]),
+        rgb(tokens.browser.color.text[scheme]),
       );
       await expect(panel).toHaveCSS('background-color', sheet);
       await expect(panel).toHaveCSS('border-top-color', rule);
-      await expect(panel.locator('.page-outline-float-title')).toHaveCSS('color', ink);
+      await expect(panel.locator('.page-outline-float-title')).toHaveCSS(
+        'color',
+        rgb(tokens.browser.color.text[scheme]),
+      );
       const assertRowPaint = async (list: typeof outline, mode: string) => {
         const current = list.getByRole('button', { name: 'Overview', exact: true });
         const hovered = list.getByRole('button', { name: 'Decisions', exact: true });
         await expect(current).toHaveAttribute('aria-current', 'location');
         await hovered.hover();
-        const hoverColor = rgb(tokens.browser.surface.hover[painted]);
+        const hoverColor = rgb(tokens.browser.surface.hover[scheme]);
         const measure = (row: typeof current) =>
           row.evaluate((node) => {
             const box = node.getBoundingClientRect();
@@ -356,7 +366,10 @@ for (const [width, theme, painted] of [
             };
           });
         for (const row of [current, hovered]) {
-          await expect(row).toHaveCSS('background-color', hoverColor);
+          await expect(row).toHaveCSS(
+            'background-color',
+            row === current ? rgb(tokens.browser.surface.selection[scheme]) : hoverColor,
+          );
           await expect(row).toHaveCSS('background-clip', 'padding-box');
         }
         const a = await measure(current);
@@ -383,7 +396,7 @@ for (const [width, theme, painted] of [
         }
       };
       await assertRowPaint(panel.locator('.page-outline-list'), 'floating');
-      await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
+      await outline.getByRole('button', { name: 'Open outline column', exact: true }).click();
       await expect(outline).toHaveAttribute('data-inline-pinned', '');
       await assertRowPaint(outline.locator('.page-outline-list'), 'pinned');
     }

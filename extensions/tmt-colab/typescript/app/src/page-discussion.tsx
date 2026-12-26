@@ -1,6 +1,6 @@
 import { BrowserIconAction } from '@tmt/browser-ui/react';
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useState, type ComponentProps, type ReactNode, type Ref } from 'react';
+import { ArrowLeft, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { useCallback, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { AnnotationInput } from './annotation-input.js';
 import { AskTodoContext } from './ask-todo-line.js';
@@ -25,7 +25,22 @@ export function useCommentsSlots() {
   const [resolveAll, setResolveAll] = useState<HTMLElement | null>(null);
   // At the top of the body: the window of a new comment.
   const [annotation, setAnnotation] = useState<HTMLElement | null>(null);
+  // The same portal host moves between the side panel and the selected block.
+  const [rest] = useState(() => document.createElement('div'));
+  // The list finds its scroll parent in its first layout effect. Attach the host from
+  // the preceding sibling's ref, before the list measures itself.
+  const attach = useCallback(
+    (node: HTMLElement | null) => {
+      if (node) {
+        rest.className = 'discussion-rest';
+        node.after(rest);
+      } else rest.remove();
+      setAnnotation(node);
+    },
+    [rest],
+  );
   return {
+    rest,
     back,
     setBack,
     resolve,
@@ -33,7 +48,7 @@ export function useCommentsSlots() {
     resolveAll,
     setResolveAll,
     annotation,
-    setAnnotation,
+    setAnnotation: attach,
   };
 }
 type CommentsSlots = ReturnType<typeof useCommentsSlots>;
@@ -180,6 +195,7 @@ export function CommentsCaption({
 /** The panel's body: the place of a new comment, the unsent ones, then the list or one thread. */
 export function CommentsBody({
   slots,
+  onCloseInline,
   pageId,
   notice,
   discussed,
@@ -193,6 +209,7 @@ export function CommentsBody({
   resolveAll,
 }: {
   slots: CommentsSlots;
+  onCloseInline?(): void;
   pageId: string;
   /** Why the page's connection ended. */
   notice: ReactNode;
@@ -210,6 +227,7 @@ export function CommentsBody({
   threads: Omit<ComponentProps<typeof ThreadPanel>, 'hideHeader' | 'headerSlot'>;
   resolveAll: Omit<ComponentProps<typeof ResolveAllThreads>, 'headerSlot'>;
 }) {
+  const [inlineActions, setInlineActions] = useState<HTMLSpanElement | null>(null);
   return (
     <>
       {notice && (
@@ -223,33 +241,50 @@ export function CommentsBody({
         data-discussion={discussed || undefined}
       >
         <div ref={slots.setAnnotation} className="discussion-annotation" />
-        <div className="discussion-rest">
-          {waiting && (
-            <p role="status" className="discussion-pending">
-              {text.discussionPending}
-            </p>
-          )}
-          <SavedDrafts {...saved} />
-          {unsaved && (
-            <p role="status" className="annotation-hint saved-drafts-notice">
-              {text.draftsNotSaved}
-            </p>
-          )}
-          {ready && (
-            <>
-              {resolution && <p role="status">{resolution}</p>}
-              <AskTodoContext.Provider value={todos}>
-                <ThreadPanel
-                  key={`discussion:${pageId}`}
-                  {...threads}
-                  hideHeader
-                  headerSlot={slots.resolve}
+        {createPortal(
+          <>
+            {onCloseInline && (
+              <div className="inline-discussion-actions">
+                <span ref={setInlineActions} />
+                <BrowserIconAction
+                  type="button"
+                  variant="text"
+                  icon={<X />}
+                  label={text.discussionClose}
+                  onActivate={(event) => {
+                    if (event.isTrusted) onCloseInline();
+                  }}
                 />
-              </AskTodoContext.Provider>
-              <ResolveAllThreads {...resolveAll} headerSlot={slots.resolveAll} />
-            </>
-          )}
-        </div>
+              </div>
+            )}
+            {waiting && (
+              <p role="status" className="discussion-pending">
+                {text.discussionPending}
+              </p>
+            )}
+            <SavedDrafts {...saved} />
+            {unsaved && (
+              <p role="status" className="annotation-hint saved-drafts-notice">
+                {text.draftsNotSaved}
+              </p>
+            )}
+            {ready && (
+              <>
+                {resolution && <p role="status">{resolution}</p>}
+                <AskTodoContext.Provider value={todos}>
+                  <ThreadPanel
+                    key={`discussion:${pageId}`}
+                    {...threads}
+                    hideHeader
+                    headerSlot={onCloseInline ? inlineActions : slots.resolve}
+                  />
+                </AskTodoContext.Provider>
+                <ResolveAllThreads {...resolveAll} headerSlot={slots.resolveAll} />
+              </>
+            )}
+          </>,
+          slots.rest,
+        )}
       </div>
     </>
   );

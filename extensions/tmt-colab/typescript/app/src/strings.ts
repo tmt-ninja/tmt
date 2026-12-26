@@ -861,6 +861,8 @@ export const text = {
   savedDraftThreadGone: 'The thread for this draft is no longer available.',
   savedDraftDiscard: 'Discard draft',
   comments: 'Comments',
+  commentsLabel: (count: number | undefined, unseen: boolean) =>
+    `Comments${count === undefined ? '' : ` (${count})`}${unseen ? ' · New' : ''}`,
   commentsFilter: 'Thread filter',
   commentsViewAll: 'All',
   commentsViewOpen: 'Open',

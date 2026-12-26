@@ -7,13 +7,20 @@ import {
   openCard,
   openPanel,
 } from '../test/comments-region.js';
-import { pageAction, chatAction } from '../test/page-actions.js';
+import {
+  pageAction,
+  chatAction,
+  commentsAction,
+  moreAction,
+  selectionAction,
+  toolAction,
+} from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
 import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
 import { destination, id } from '../test/ask-fixtures.js';
-import { topmostAtViewerCorner } from '../test/layer-order.js';
+import { receivesCenterHit, topmostAtViewerCorner } from '../test/layer-order.js';
 import { sheetMarkers } from './sheet-markers.js';
 /** Pages of tests whose cases run as steps, each case with one load. */
 const stepped = new WeakSet<Page>();
@@ -492,9 +499,7 @@ for (const theme of ['light', 'dark'] as const)
     if (captureForReview)
       await page.screenshot({ path: capturePath(`selection-annotation-390-${theme}.png`) });
     await input.press('c');
-    await expect(
-      page.locator('.tmt-side-rail').getByRole('button', { name: 'Selection mode', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.tmt-side-rail [data-id="select"]')).toHaveCount(0);
     await expect(input).toHaveText('c', { useInnerText: true });
     await page.evaluate(() => {
       document.addEventListener(
@@ -520,9 +525,7 @@ for (const theme of ['light', 'dark'] as const)
       await page.evaluate(() => (window as unknown as { composingKey: unknown }).composingKey),
     ).toEqual({ trusted: true, composing: true });
     await expect(input).toBeFocused();
-    await expect(
-      page.locator('.tmt-side-rail').getByRole('button', { name: 'Selection mode', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.tmt-side-rail [data-id="select"]')).toHaveCount(0);
     await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(1);
     expect((await run(page, 'proof')).sends).toEqual([]);
     await client.detach();
@@ -653,22 +656,27 @@ for (const width of [1440, 390])
       const mode = page
         .locator('.tmt-side-rail')
         .getByRole('button', { name: 'Selection mode', exact: true });
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
-      await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c');
+      const entry = await selectionAction(page);
+      await expect(entry).toHaveAttribute('aria-checked', 'false');
+      await page.keyboard.press('Escape');
+      await expect(mode).toHaveCount(0);
       if (captureForReview)
         await page.screenshot({ path: capturePath(`1923-off-${width}-${theme}.png`) });
-      await mode.focus();
+      await moreAction(page).focus();
       for (const key of ['Shift+c', 'Alt+c', 'Control+c', 'Meta+c']) await page.keyboard.press(key);
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      await expect(mode).toHaveCount(0);
       await page.keyboard.down('c');
       await page.keyboard.down('c');
       await page.keyboard.up('c');
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByText(text.selectionModeHint, { exact: true })).toBeVisible();
       await expect(openPanel(page)).toHaveCount(0);
-      // C above is a keyboard guard case. Capture the ordinary pointer activation separately.
-      await expect(mode).toBeFocused();
-      expect(await mode.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+      await expect(moreAction(page)).toBeFocused();
+      await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c Escape');
+      const callout = page.locator('.tmt-side-rail-callout');
+      await expect(callout).toBeInViewport({ ratio: 1 });
+      const moreBox = (await moreAction(page).boundingBox())!;
+      expect((await callout.boundingBox())!.y).toBeGreaterThanOrEqual(moreBox.y + moreBox.height);
       // Use the hint after the button as a test-only starting point for native Shift+Tab navigation.
       const hint = page.getByText(text.selectionModeHint, { exact: true });
       await hint.evaluate((node: HTMLElement) => {
@@ -682,13 +690,13 @@ for (const width of [1440, 390])
       // Release this test's forced keyboard focus before exercising the body shortcut.
       await mode.evaluate((node) => node.blur());
       await page.keyboard.press('c');
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      await expect(mode).toHaveCount(0);
       await page.keyboard.press('c');
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       expect(await mode.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('none');
       await mode.click();
-      await expect(mode).toHaveAttribute('aria-pressed', 'false');
-      await mode.click();
+      await expect(mode).toHaveCount(0);
+      await (await selectionAction(page)).click();
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       expect(await mode.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('none');
       await expect(mode.locator('..').locator('.tmt-ui-icon-action-tooltip')).toBeHidden();
@@ -808,11 +816,7 @@ test('reselecting text keeps the drag active until release, with and without sel
       const frame = page.frameLocator('#ask-page-fixture iframe');
       const first = frame.locator('#first');
       const second = frame.locator('#second');
-      if (selectionMode)
-        await page
-          .locator('.tmt-side-rail')
-          .getByRole('button', { name: 'Selection mode', exact: true })
-          .click();
+      if (selectionMode) await (await selectionAction(page)).click();
       await first.evaluate((node) => {
         const range = node.ownerDocument.createRange();
         range.selectNodeContents(node);
@@ -871,7 +875,7 @@ test('selection mode stays as it was after a drag or a completed selection opens
       });
       const target = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
       await expect(target).toBeVisible();
-      if (gesture === 'drag') await mode.click();
+      if (gesture === 'drag') await (await selectionAction(page)).click();
       const box = (await target.boundingBox())!;
       await page.mouse.move(box.x + 1, box.y + box.height / 2);
       await page.mouse.down();
@@ -884,12 +888,15 @@ test('selection mode stays as it was after a drag or a completed selection opens
       await expect(input).toBeFocused();
       // Opening a comment leaves the mode as it was (#6725): annotating block after block needs no
       // toggle each time.
-      const pressed = gesture === 'drag' ? 'true' : 'false';
-      await expect(mode).toHaveAttribute('aria-pressed', pressed);
+      const pressed = () =>
+        gesture === 'drag'
+          ? expect(mode).toHaveAttribute('aria-pressed', 'true')
+          : expect(mode).toHaveCount(0);
+      await pressed();
       await expect(page.getByText(text.selectionModeHint, { exact: true })).toHaveCount(0);
       await input.press('Escape');
       await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
-      await expect(mode).toHaveAttribute('aria-pressed', pressed);
+      await pressed();
       if (gesture === 'drag') {
         // The mode still annotates the next click, and that window stays. Escape then steps back one
         // layer at a time: the window, the Comments it opened, then the mode.
@@ -904,7 +911,7 @@ test('selection mode stays as it was after a drag or a completed selection opens
         await expect(commentsRegion(page)).toHaveCount(0);
         await expect(mode).toHaveAttribute('aria-pressed', 'true');
         await page.keyboard.press('Escape');
-        await expect(mode).toHaveAttribute('aria-pressed', 'false');
+        await expect(mode).toHaveCount(0);
       }
       await target.click();
       await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
@@ -1023,16 +1030,12 @@ for (const width of [1440, 1280, 1024, 390]) {
     const paragraph = stage.locator(`[data-block-id="${id(102)}"]`);
     await expect(paragraph).toContainText(quote);
     await expect(page.locator('.tmt-side-rail')).toBeVisible();
-    if (width === 1280) {
+    if (width === 1280 || width === 1024) {
       const outline = page.getByRole('navigation', { name: 'Page outline' });
       await expect(outline).toHaveAttribute('data-inline-pinned', '');
       await expect(
-        outline.getByRole('button', { name: 'Unpin outline', exact: true }),
+        outline.getByRole('button', { name: 'Collapse outline column', exact: true }),
       ).toBeVisible();
-    } else if (width === 1024) {
-      // Below the 1080px workspace threshold a pinned outline falls back to the strip (#7108).
-      const outline = page.getByRole('navigation', { name: 'Page outline' });
-      await expect(outline).toHaveAttribute('data-strip', '');
     }
     const rows = stage.locator('.tmt-block-doc-body > .tmt-block[data-kind]');
     const measureRows = () =>
@@ -1571,18 +1574,19 @@ for (const width of [1280, 1440, 1920, 2560])
     );
     // The title wraps (two lines here, three with Linux's wider fonts), so its end is reached.
     expect(Math.round(lines)).toBeGreaterThanOrEqual(2);
-    // The title shares the column's measure to the right of the strip (#6959).
+    // The title and its actions share the text column, with the strip in the right rail.
     const box = (await title.boundingBox())!;
     const column = (await page.locator('.structured-page-stage').boundingBox())!;
-    expect(box.x + box.width).toBe(column.x + column.width);
+    const actions = (await page.locator('.page-title-row > .page-header-actions').boundingBox())!;
+    expect(box.x).toBe(column.x + 56);
+    expect(box.x + box.width).toBeLessThanOrEqual(actions.x - 16);
+    expect(actions.x + actions.width).toBe(column.x + column.width);
     const stripBox = (await strip.boundingBox())!;
-    const pill = (await page.locator('.tmt-ui-shell-open:visible').boundingBox())!;
-    expect(stripBox.x).toBeCloseTo(pill.x, 0);
-    // The column's content (past the 56px block inset, short of the 28px Comment lane) is centred
-    // between the screen's left edge and the side rail (Ben, #7194): its two gutters are equal.
     const rail = (await page.locator('.tmt-side-rail').boundingBox())!;
-    expect(column.x + 56).toBe(rail.x - (column.x + column.width - 28));
-    expect(column.x - (stripBox.x + stripBox.width)).toBeGreaterThanOrEqual(16);
+    expect(stripBox.x + stripBox.width / 2).toBeCloseTo(rail.x + rail.width / 2, 0);
+    // The reading column includes the block handles and a 40px gutter for comments.
+    expect(column.x).toBe(width - 70 - 40 - (column.x + column.width));
+    expect(stripBox.x - (column.x + column.width)).toBeGreaterThanOrEqual(40);
   });
 
 for (const width of [390, 900])
@@ -1726,7 +1730,7 @@ for (const width of [1440, 390])
     await expect(outline).toBeVisible();
     const frame = page.locator('#ask-page-fixture iframe');
     const frameWidth = (await frame.boundingBox())!.width;
-    // A phone's bar, or the strip in the space at the left of the sheet (#9003).
+    // A phone's bar, or the strip in the right rail beside the sheet.
     const toggle = outline.locator(width === 390 ? '.page-outline-toggle' : '.page-outline-strip');
     if (width === 1440) {
       const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
@@ -1734,7 +1738,7 @@ for (const width of [1440, 390])
       const control = (await toggle.boundingBox())!;
       expect(control.y).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
       expect(control.x).toBeGreaterThanOrEqual(0);
-      expect(control.x + control.width).toBeLessThanOrEqual(frameBox.x);
+      expect(control.x).toBeGreaterThanOrEqual(frameBox.x + frameBox.width);
       await toggle.hover();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     } else if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
@@ -1862,7 +1866,35 @@ test('HTML outline follows and jumps within the bounded inner-scroll fallback', 
   );
 });
 
-// The wide shell gives each outline section a short bar (#6953). A phone keeps its outline bar.
+// The desktop preview stands beside the right rail, independent of the page bar.
+async function expectOutlinePreview(page: Page) {
+  const rail = (await page.locator('.tmt-side-rail').boundingBox())!;
+  const preview = page.locator('.page-outline-float:popover-open');
+  await expect(preview).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = (await preview.boundingBox())!;
+      return Math.round(rail.x - box.x - box.width);
+    })
+    .toBe(6);
+  const box = (await preview.boundingBox())!;
+  expect(box.y).toBeCloseTo(rail.y, 0);
+  expect(box.height).toBe(page.viewportSize()!.height - 32);
+}
+async function expectOutlineColumn(page: Page, width: number) {
+  const rail = page.locator('.tmt-side-rail');
+  const outline = rail.locator('nav[data-inline-pinned]');
+  const columnWidth = Math.max(216, Math.min(width * 0.18, width - 1064, 284));
+  await expect.poll(async () => (await rail.boundingBox())?.width).toBeCloseTo(columnWidth, 0);
+  const box = (await outline.boundingBox())!;
+  expect(box.width).toBeCloseTo(columnWidth - 2, 0);
+  expect(box.x + box.width).toBeCloseTo(width - 15, 0);
+  const stage = (await page.locator('.structured-page-stage').boundingBox())!;
+  expect(box.x - stage.x - stage.width).toBeGreaterThanOrEqual(40);
+  await expect(outline.locator('.page-outline-strip, .page-outline-float')).toHaveCount(0);
+  await expect(outline.getByRole('button', { name: 'Collapse outline column' })).toBeVisible();
+}
+
 for (const width of [1440, 390])
   test(`with the side menu collapsed the outline uses progress bars on desktop at ${width}`, async ({
     page,
@@ -1907,10 +1939,10 @@ for (const width of [1440, 390])
     await expect(strip.locator('.page-outline-strip-total')).toHaveCount(0);
     const bars = strip.locator('.page-outline-bar');
     await expect(bars).toHaveCount(3);
-    // The strip's first tick aligns with the page title row within 4px (#7108).
-    const titleRowTop = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!.y;
-    const firstTickTop = (await bars.first().boundingBox())!.y;
-    expect(Math.abs(firstTickTop - titleRowTop)).toBeLessThanOrEqual(4);
+    const toggleBox = (await outline.locator('.outline-column-toggle').boundingBox())!;
+    const firstTick = (await bars.first().boundingBox())!;
+    expect(firstTick.y).toBeGreaterThan(toggleBox.y + toggleBox.height);
+    expect(firstTick.x + firstTick.width / 2).toBeCloseTo(toggleBox.x + toggleBox.width / 2, 0);
     const share = (at: number) =>
       bars.nth(at).evaluate((node) => node.style.getPropertyValue('--page-outline-share'));
     await expect(bars.nth(0)).toHaveAttribute('data-current', '');
@@ -1924,12 +1956,12 @@ for (const width of [1440, 390])
     const stripBox = (await strip.boundingBox())!;
     // The page reads in a centred column, and the title starts where its text does.
     const stage = (await page.locator('.structured-page-stage').boundingBox())!;
-    expect(stage.width).toBe(960);
-    expect(stripBox.x + stripBox.width).toBeLessThan(stage.x);
+    expect(stage.width).toBe(56 + 800 + 28);
+    expect(stage.x + stage.width).toBeLessThan(stripBox.x);
     // A wide table keeps to the column, clear of the strip.
     const table = (await page.locator('.tmt-block[data-kind="table"]').boundingBox())!;
     expect(table.width).toBeGreaterThan(720);
-    expect(stripBox.x + stripBox.width).toBeLessThan(table.x);
+    expect(table.x + table.width).toBeLessThan(stripBox.x);
     const text = await page
       .locator('.structured-page-stage')
       .getByRole('heading', { name: 'Overview' })
@@ -1945,7 +1977,7 @@ for (const width of [1440, 390])
     const float = outline.locator('.page-outline-float');
     await expect(float).toBeVisible();
     await expect(strip).toHaveAttribute('aria-expanded', 'true');
-    expect((await float.boundingBox())!.x).toBe(stripBox.x + stripBox.width + 8);
+    await expectOutlinePreview(page);
     // W3 (#6997): the panel says how many questions wait, the waiting row carries "? 1" beside a
     // continuous bar, and nothing is drawn as one segment per to-do.
     await expect(float.locator('.page-outline-waiting')).toHaveText(/1 question waits on you/);
@@ -1953,9 +1985,6 @@ for (const width of [1440, 390])
     await expect(decisionsRow.locator('.page-outline-questions')).toContainText('? 1');
     await expect(decisionsRow.locator('.tmt-ui-progress-bar')).toHaveCount(1);
     await expect(float.locator('.tmt-ui-segments')).toHaveCount(0);
-    // Popover top aligns with the page title row within 4px, with no total count or meter (#7108).
-    const floatTop = (await float.boundingBox())!.y;
-    expect(Math.abs(floatTop - titleRowTop)).toBeLessThanOrEqual(4);
     await expect(float.locator('.page-outline-progress')).toHaveCount(0);
     await expect(float.locator('.page-outline-meter')).toHaveCount(0);
     // One inset: the head and the rows' text start at one x, the current row's marker
@@ -2026,7 +2055,7 @@ for (const width of [1440, 390])
     await page.mouse.move(700, 450);
     await expect(float).toBeHidden();
     await strip.hover();
-    const pinButton = float.getByRole('button', { name: 'Pin outline', exact: true });
+    const pinButton = outline.getByRole('button', { name: 'Open outline column', exact: true });
     const centred = await pinButton.evaluate((button) => {
       const box = button.getBoundingClientRect();
       const icon = button.querySelector('svg')!.getBoundingClientRect();
@@ -2037,33 +2066,13 @@ for (const width of [1440, 390])
     });
     expect(centred.x).toBeLessThanOrEqual(0.5);
     expect(centred.y).toBeLessThanOrEqual(0.5);
-    // Pinned reads as on at a glance (#7108): the DS toggle's pressed style (ink icon on soft fill).
-    const paint = (button: typeof pinButton) =>
-      button.evaluate((node) => {
-        const probe = document.createElement('span');
-        probe.style.backgroundColor = 'var(--tmt-ui-surface-selection)';
-        node.append(probe);
-        const fill = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        const css = getComputedStyle(node);
-        const glyph = getComputedStyle(node.querySelector('svg')!).fill;
-        return { filled: css.backgroundColor === fill, solid: glyph === css.color };
-      });
-    expect(await paint(pinButton)).toEqual({ filled: false, solid: false });
+    await expect(
+      float.getByRole('button', { name: /Pin outline|Open outline column/ }),
+    ).toHaveCount(0);
     await pinButton.click();
-    // Pinning on a wide viewport with room turns the outline into a plain 240px inline column (#7108).
-    await expect(outline).toHaveAttribute('data-inline-pinned', '');
     await expect(outline).toHaveAttribute('data-pinned', '');
-    await expect(outline.locator('.page-outline-float')).toHaveCount(0);
-    const pinnedBox = (await outline.boundingBox())!;
-    const pinnedStage = (await page.locator('.structured-page-stage').boundingBox())!;
-    expect(pinnedBox.width).toBe(240);
-    expect(pinnedBox.x).toBeCloseTo(16, 0);
-    // Centred, the column would come within 16px of the pinned outline, so it starts 16px past it.
-    expect(pinnedStage.x).toBe(16 + 240 + 16);
-    const unpin = outline.getByRole('button', { name: 'Unpin outline', exact: true });
-    await expect(unpin).toHaveAttribute('aria-pressed', 'true');
-    expect(await paint(unpin)).toEqual({ filled: true, solid: true });
+    await expectOutlineColumn(page, width);
+    await expect(outline.getByRole('button', { name: 'Collapse outline column' })).toBeFocused();
     await expect(outline).toHaveCSS('box-shadow', 'none');
     await expect(outline).toHaveCSS('border-top-width', '0px');
     await page.mouse.move(700, 450);
@@ -2081,7 +2090,7 @@ for (const width of [1440, 390])
     await page.reload();
     await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
     await expect(outline).toHaveAttribute('data-inline-pinned', '');
-    await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+    await outline.getByRole('button', { name: 'Collapse outline column', exact: true }).click();
     await expect(outline).not.toHaveAttribute('data-pinned');
     await expect(outline).not.toHaveAttribute('data-inline-pinned');
     await page.mouse.move(700, 450);
@@ -2091,8 +2100,9 @@ for (const width of [1440, 390])
     await expect(float).toBeVisible();
     await page.mouse.move(700, 450);
     await expect(float).toBeHidden();
+    await pinButton.focus();
     await page.keyboard.press('Tab');
-    await strip.focus();
+    await expect(strip).toBeFocused();
     await expect(float).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(float.getByRole('button').first()).toBeFocused();
@@ -2287,7 +2297,7 @@ for (const theme of ['light', 'dark'] as const)
           const strip = node.querySelector('.page-outline-strip')!;
           const paint = getComputedStyle(node, '::after');
           const button = strip.getBoundingClientRect();
-          const hasBand = paint.content !== 'none';
+          const hasBand = paint.display !== 'none' && paint.content !== 'none';
           const start = hasBand ? nav.left + parseFloat(paint.left) : button.left;
           const width = hasBand ? parseFloat(paint.width) : button.width;
           return {
@@ -2323,7 +2333,9 @@ for (const theme of ['light', 'dark'] as const)
         expect(right).toBeGreaterThan(0);
         expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
       }
-      expect((await float.boundingBox())!.x).toBeGreaterThan(painted.right);
+      expect((await float.boundingBox())!.x + (await float.boundingBox())!.width).toBeLessThan(
+        painted.left,
+      );
       await float.hover();
       await expect(float).toBeVisible();
       await expect(strip).toHaveAttribute('aria-expanded', 'true');
@@ -2430,7 +2442,7 @@ for (const width of [1440, 390])
     });
 
 for (const width of [1440, 1280] as const)
-  test(`pinned outline becomes an inline column at ${width} and falls back to strip when room shrinks (#7108)`, async ({
+  test(`expanded outline stays beside Chat at ${width} and yields to the phone bar (#7108)`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 860 });
@@ -2449,28 +2461,20 @@ for (const width of [1440, 1280] as const)
       const shell = page.locator('.tmt-ui-shell');
       const bar = shell.locator(':scope > .tmt-ui-shell-content > .tmt-ui-shell-bar');
       const initialHeight = await bar.evaluate((node) => (node as HTMLElement).offsetHeight);
-      const initialMax = await outline.evaluate((node) =>
-        parseFloat(getComputedStyle(node).maxHeight),
-      );
+      const before = await strip.boundingBox();
       const taller = initialHeight + 24;
       await expect(shell).toHaveCSS('--tmt-ui-shell-bar-height', `${initialHeight}px`);
       await bar.evaluate((node, height) => {
         node.style.minHeight = `${height}px`;
       }, taller);
       await expect(shell).toHaveCSS('--tmt-ui-shell-bar-height', `${taller}px`);
-      await expect(outline).toHaveCSS('top', `${taller}px`);
-      await expect(outline).toHaveCSS('max-height', `${initialMax - 24}px`);
+      expect(await strip.boundingBox()).toEqual(before);
       await bar.evaluate((node) => node.style.removeProperty('min-height'));
-      await expect(outline).toHaveCSS('top', `${initialHeight}px`);
+      await expect(shell).toHaveCSS('--tmt-ui-shell-bar-height', `${initialHeight}px`);
+      expect(await strip.boundingBox()).toEqual(before);
     }
-    // Strip first tick and popover top align with the title row within 4px; no total-count element.
-    const titleRowTop = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!.y;
-    const firstTickTop = (await strip.locator('.page-outline-bar').first().boundingBox())!.y;
-    expect(Math.abs(firstTickTop - titleRowTop)).toBeLessThanOrEqual(4);
     await strip.hover();
-    const float = outline.locator('.page-outline-float');
-    await expect(float).toBeVisible();
-    expect(Math.abs((await float.boundingBox())!.y - titleRowTop)).toBeLessThanOrEqual(4);
+    await expectOutlinePreview(page);
     if (process.env.COLAB_CAPTURE_DIR && width === 1440) {
       await page.screenshot({
         path: `${process.env.COLAB_CAPTURE_DIR}/7108-popover-1440-light.png`,
@@ -2480,16 +2484,8 @@ for (const width of [1440, 1280] as const)
     await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
     await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
 
-    // Pin -> plain 240px inline column beside content, no card border or shadow, zero overlap.
-    await float.getByRole('button', { name: 'Pin outline', exact: true }).click();
-    await expect(outline).toHaveAttribute('data-inline-pinned', '');
-    await expect(outline.locator('.page-outline-float')).toHaveCount(0);
-    const columnBox = (await outline.boundingBox())!;
-    const stageBox = (await page.locator('.structured-page-stage').boundingBox())!;
-    expect(Math.round(columnBox.width)).toBe(240);
-    expect(columnBox.x).toBeCloseTo(16, 0);
-    // Centred, the column would come within 16px of the pinned outline, so it starts 16px past it.
-    expect(stageBox.x).toBe(16 + 240 + 16);
+    await outline.getByRole('button', { name: 'Open outline column', exact: true }).click();
+    await expectOutlineColumn(page, width);
     await expect(outline).toHaveCSS('box-shadow', 'none');
     await expect(outline).toHaveCSS('border-top-width', '0px');
     if (process.env.COLAB_CAPTURE_DIR) {
@@ -2509,33 +2505,29 @@ for (const width of [1440, 1280] as const)
       });
     }
 
-    // Opening Chat at 1440 or 1280 drops the pinned outline to the strip without losing the pin;
-    // closing Chat restores the inline column.
-    const chatButton = page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ });
-    await chatButton.click();
-    await expect(outline).toHaveAttribute('data-strip', '');
-    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    await chatAction(page).click();
+    await expect(page.locator('.chat-outline-dock nav[data-inline-pinned]')).toBeVisible();
+    await expect(page.locator('.tmt-side-rail')).toBeHidden();
     expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe('pinned');
-    await chatButton.click();
-    await expect(outline).toHaveAttribute('data-inline-pinned', '');
-
-    // Narrowing to 1024 drops to strip; widening back restores inline.
+    await chatAction(page).click();
+    await expectOutlineColumn(page, width);
     await page.setViewportSize({ width: 1024, height: 860 });
-    await expect(outline).toHaveAttribute('data-strip', '');
-    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    await expectOutlineColumn(page, 1024);
     await page.setViewportSize({ width, height: 860 });
-    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    await expectOutlineColumn(page, width);
 
     // Phone offers no pin and no inline column, preserving desktop pin preference.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(outline).not.toHaveAttribute('data-inline-pinned');
-    await expect(outline.getByRole('button', { name: /Pin outline|Unpin outline/ })).toHaveCount(0);
+    await expect(
+      outline.getByRole('button', { name: /Open outline column|Collapse outline column/ }),
+    ).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe('pinned');
     await page.setViewportSize({ width, height: 860 });
     await expect(outline).toHaveAttribute('data-inline-pinned', '');
 
     // Unpin returns to strip and clears preference.
-    await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+    await outline.getByRole('button', { name: 'Collapse outline column', exact: true }).click();
     await expect(outline).toHaveAttribute('data-strip', '');
     expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBeNull();
   });
@@ -2615,7 +2607,7 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
   expect(floatRowInView).toBe(true);
 
   // Pinning keeps the current (last) row in view inside the inline column with top fade.
-  await float.getByRole('button', { name: 'Pin outline', exact: true }).click();
+  await outline.getByRole('button', { name: 'Open outline column', exact: true }).click();
   await expect(outline).toHaveAttribute('data-inline-pinned', '');
   const pinnedList = outline.locator('.page-outline-list');
   await expect(pinnedList).toHaveAttribute('data-more-top', 'true');
@@ -2642,7 +2634,7 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
       path: `${process.env.COLAB_CAPTURE_DIR}/7108-long-pinned-1440-light.png`,
     });
   }
-  await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+  await outline.getByRole('button', { name: 'Collapse outline column', exact: true }).click();
 });
 
 for (const width of [1440, 390])
@@ -2684,9 +2676,9 @@ for (const width of [1440, 390])
         await expect(panel).toBeVisible();
         const panelBox = (await panel.boundingBox())!;
         expect(await trigger.boundingBox()).toEqual(stripBox);
-        expect(panelBox.x).toBe(stripBox.x + stripBox.width + 8);
+        await expectOutlinePreview(page);
         const crossY = stripBox.y + stripBox.height / 2;
-        await page.mouse.move(panelBox.x + 4, crossY, { steps: 12 });
+        await page.mouse.move(panelBox.x + panelBox.width - 4, crossY, { steps: 12 });
         await expect(panel).toBeVisible();
         const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
         const readingColumn = (await page
@@ -2694,37 +2686,33 @@ for (const width of [1440, 390])
           .getByRole('heading', { name: 'Overview', exact: true })
           .boundingBox())!;
         expect(title.x).toBeCloseTo(readingColumn.x, 0);
-        // The column is centred left of the side rail (Ben, #7194), so at 1440 the hovered outline,
-        // a transient floating layer, covers the start of the title while it is open. Where the two
-        // meet, the panel paints on top; once it closes, the title is there again.
-        expect(panelBox.x + panelBox.width).toBeGreaterThan(title.x);
-        const meet = {
-          x: (title.x + panelBox.x + panelBox.width) / 2,
-          y: Math.max(title.y, panelBox.y) + 8,
-        };
-        expect(meet.y).toBeLessThan(Math.min(title.y + title.height, panelBox.y + panelBox.height));
+        // The preview covers the right end of the title row, including the menu.
+        const more = (await moreAction(page).boundingBox())!;
+        const meet = { x: more.x + more.width / 2, y: more.y + more.height / 2 };
+        expect(meet.x).toBeGreaterThan(panelBox.x);
+        expect(meet.x).toBeLessThan(panelBox.x + panelBox.width);
         const topmost = () =>
           page.evaluate(({ x, y }) => {
             const hit = document.elementFromPoint(x, y);
             if (hit?.closest('.page-outline-float')) return 'outline panel';
-            if (hit?.closest('.page-mobile-title h1')) return 'title';
+            if (hit?.closest('.page-header-actions button')) return 'menu';
             return hit?.tagName.toLowerCase() ?? 'nothing';
           }, meet);
         expect(await topmost()).toBe('outline panel');
         // It closes when the pointer leaves it, and on Escape.
-        await page.mouse.move(width - 200, 860);
+        await page.mouse.move(width / 2, 860);
         await expect(trigger).toHaveAttribute('aria-expanded', 'false');
         await expect(panel).toBeHidden();
-        expect(await topmost()).toBe('title');
+        expect(await topmost()).toBe('menu');
         await trigger.hover();
         await expect(panel).toBeVisible();
         expect(await topmost()).toBe('outline panel');
         await page.keyboard.press('Escape');
         await expect(trigger).toHaveAttribute('aria-expanded', 'false');
         await expect(panel).toBeHidden();
-        expect(await topmost()).toBe('title');
+        expect(await topmost()).toBe('menu');
         // The pointer still rests on the strip after Escape; it enters again to reopen the float.
-        await page.mouse.move(width - 200, 860);
+        await page.mouse.move(width / 2, 860);
         await trigger.hover();
         await expect(panel).toBeVisible();
         await capture('floating');
@@ -2760,13 +2748,13 @@ for (const width of [1440, 390])
           'aria-current',
           'location',
         );
-        await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
+        await outline.getByRole('button', { name: 'Open outline column', exact: true }).click();
         await expect(outline).toHaveAttribute('data-inline-pinned', '');
       } else {
         await expect(outline.locator('.page-outline-strip, .page-outline-float')).toHaveCount(0);
-        await expect(outline.getByRole('button', { name: 'Pin outline', exact: true })).toHaveCount(
-          0,
-        );
+        await expect(
+          outline.getByRole('button', { name: 'Open outline column', exact: true }),
+        ).toHaveCount(0);
       }
       await expect(
         outline.locator('.page-outline-list').getByRole('button', { name: /^Overview/ }),
@@ -2800,35 +2788,35 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
   await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(outline).not.toHaveAttribute('data-strip');
 
-  // The framed column centres between the screen's left edge and the side rail (Ben, #7194). At
-  // 1280 and 1440 it would come within 16px of the strip, so it starts 16px past the strip and
-  // still keeps the Comment lane and the frame's 16px gutter (44px) before the rail.
-  const columns = {
-    1280: { strip: { x: 68, width: 1112 }, pinned: { x: 272, width: 908 } },
-    1440: { strip: { x: 68, width: 1272 }, pinned: { x: 272, width: 1068 } },
-    1920: { strip: { x: 292, width: 1280 }, pinned: { x: 292, width: 1280 } },
-    2560: { strip: { x: 612, width: 1280 }, pinned: { x: 612, width: 1280 } },
-  } as const;
+  // The frame centres in the space left of the tools, including both 44px gutters.
+  const expected = (width: number, tools: number) => {
+    const space = width - tools;
+    const reading = Math.min(1280, space - 88);
+    return { x: (space - reading) / 2, width: reading };
+  };
   for (const width of [1280, 1440, 1920, 2560] as const) {
     await page.setViewportSize({ width, height: 900 });
     await expect(outline).toHaveAttribute('data-strip', '');
     const strip = outline.locator('.page-outline-strip');
     await expect(strip).toHaveAccessibleName('Outline');
     const stripBox = (await strip.boundingBox())!;
-    expect(stripBox.x).toBeCloseTo(16, 0);
-    expect(stripBox.width).toBe(36);
-    const column = async () => {
-      const box = (await first.boundingBox())!;
-      return { x: box.x, width: box.width };
+    expect(stripBox.x + stripBox.width).toBeCloseTo(width - 15, 0);
+    expect(stripBox.width).toBe(46);
+    const checkColumn = async (tools: number) => {
+      const target = expected(width, tools);
+      await expect
+        .poll(async () => (await first.boundingBox())!.width)
+        .toBeCloseTo(target.width, 0);
+      const content = (await first.boundingBox())!;
+      expect(content.x).toBeCloseTo(target.x, 0);
+      expect(width - tools - content.x - content.width).toBeGreaterThanOrEqual(43.5);
     };
-    await expect.poll(column).toEqual(columns[width].strip);
-    const content = (await first.boundingBox())!;
-    expect(content.x - (stripBox.x + stripBox.width)).toBeGreaterThanOrEqual(16);
+    await checkColumn(70);
     await expect(strip.locator('.page-outline-bar[data-plain]')).toHaveCount(3);
     await strip.hover();
     const panel = outline.locator('.page-outline-float');
     await expect(panel).toBeVisible();
-    expect((await panel.boundingBox())!.x).toBe(stripBox.x + stripBox.width + 8);
+    await expectOutlinePreview(page);
     if (width === 1440) {
       await expect(third).not.toBeInViewport();
       const row = panel.getByRole('button', { name: 'Third', exact: true });
@@ -2842,19 +2830,22 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
       await page.mouse.move(700, 450);
       await strip.hover();
     }
-    await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
+    await outline.getByRole('button', { name: 'Open outline column', exact: true }).click();
     await expect(outline).toHaveAttribute('data-inline-pinned', '');
     const pinned = (await outline.boundingBox())!;
-    expect(pinned.x).toBeCloseTo(stripBox.x, 0);
-    expect(pinned.width).toBe(240);
-    await expect.poll(column).toEqual(columns[width].pinned);
-    await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+    const size = Math.min(width * 0.18, width - 1064, 284);
+    expect(pinned.width).toBeCloseTo(size - 2, 0);
+    await checkColumn(size + 24);
+    await expect
+      .poll(async () => (await outline.boundingBox())!.x + pinned.width)
+      .toBeCloseTo(width - 15, 0);
+    await outline.getByRole('button', { name: 'Collapse outline column', exact: true }).click();
     await expect(outline).toHaveAttribute('data-strip', '');
   }
   await expect(page.locator('html')).not.toHaveAttribute('data-fixture-resize-observer-loop');
 });
 
-test('the pinned blocks and html outlines keep their left edge and restore their pin beside Chat and Comments', async ({
+test('the expanded blocks and HTML outlines keep their place beside Chat and Comments', async ({
   page,
 }) => {
   test.setTimeout(2 * 30_000);
@@ -2896,31 +2887,41 @@ test('the pinned blocks and html outlines keep their left edge and restore their
         });
       };
       await strip.hover();
-      await outline.getByRole('button', { name: 'Pin outline', exact: true }).click();
+      await outline.getByRole('button', { name: 'Open outline column', exact: true }).click();
       await expect(outline).toHaveAttribute('data-inline-pinned', '');
       await rail.getByRole('button', { name: /^Chat/ }).click();
       await expect(page.getByTestId('chat-panel')).toBeVisible();
 
-      const check = async (width: number, pinned: boolean, expectedWidth?: number) => {
+      const check = async (width: number, chat = true) => {
         await page.setViewportSize({ width, height: 900 });
         await expect(panel).toBeVisible();
         await expect(outline).toHaveAttribute('data-pinned', '');
-        if (pinned) await expect(outline).toHaveAttribute('data-inline-pinned', '');
-        else {
-          await expect(outline).not.toHaveAttribute('data-inline-pinned');
-          await expect(strip).toBeVisible();
+        await expect(outline).toHaveAttribute('data-inline-pinned', '');
+        const size = Math.min(width * 0.18, width - 1064, 284);
+        const column = (await outline.boundingBox())!;
+        const sheet = (await panel.boundingBox())!;
+        expect(sheet.x + sheet.width).toBeCloseTo(width - 12, 0);
+        expect(sheet.width).toBeCloseTo(384 + (chat ? size : 0), 0);
+        expect(column.width).toBeCloseTo(size - (chat ? 0 : 2), 0);
+        if (chat) {
+          expect(column.x).toBeCloseTo(sheet.x + 1, 0);
+          await expect(rail).toBeHidden();
+        } else {
+          expect(sheet.x - column.x - column.width).toBeCloseTo(13, 0);
+          await expect(rail).toBeVisible();
         }
-        const left = (await (pinned ? outline : strip).boundingBox())!;
-        const right = (await panel.boundingBox())!;
-        expect(left.x).toBe(16);
-        expect(left.width).toBe(pinned ? 240 : kind === 'blocks' ? 40 : 36);
-        // A 384px sheet ends 10px before the 56px rail lane.
-        expect(right.x).toBe(width - 450);
         const reading = await contentBox();
-        expect(reading.left - (left.x + left.width)).toBeGreaterThanOrEqual(16);
-        expect(right.x - reading.right).toBeGreaterThanOrEqual(16);
+        expect(reading.left).toBeGreaterThanOrEqual(16);
+        expect(column.x - reading.right).toBeGreaterThanOrEqual(16);
+        const available = width - 408 - size;
+        // The parent reserves the left inset. The right marker lane and
+        // both author gutters are inside the iframe's integer viewport.
+        if (kind === 'html') {
+          const viewport = Math.round(available - 28);
+          expect(await frame.locator('html').evaluate((node) => node.clientWidth)).toBe(viewport);
+          expect(reading.width).toBe(viewport - 28 - 2 * 16);
+        } else expect(reading.width).toBeCloseTo(Math.min(790, available - 96), 0);
         expect(reading.width).toBeGreaterThanOrEqual(560);
-        if (expectedWidth !== undefined) expect(reading.width).toBe(expectedWidth);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         if (kind === 'html') {
           expect(await frame.locator('html').evaluate((node) => node.scrollWidth)).toBe(
@@ -2940,20 +2941,13 @@ test('the pinned blocks and html outlines keep their left edge and restore their
           });
         }
       };
-      await check(1920, true, kind === 'blocks' ? 876 : 1154);
-      await check(1440, kind === 'html', kind === 'blocks' ? 794 : 674);
-      if (kind === 'html') {
-        await check(1326, true, 560);
-        await check(1325, false);
-      }
-      await check(1280, false);
-      await check(1920, true, kind === 'blocks' ? 876 : 1154);
-      await rail.getByRole('button', { name: /^Comments/ }).click();
+      for (const width of [1920, 1440, 1326, 1325, 1280, 1920]) await check(width);
+      await (await commentsAction(page)).click();
       await expect(panel.getByRole('tab', { name: 'Comments' })).toHaveAttribute(
         'aria-selected',
         'true',
       );
-      await check(1440, kind === 'html', kind === 'blocks' ? 794 : 674);
+      await check(1440, false);
     });
   }
 });
@@ -2973,14 +2967,14 @@ test('HTML outline uses the strip beside a column page and takes no width from a
   await expect(outline).toHaveAttribute('data-strip', '');
   await expect(outline.locator('.page-outline-toggle')).toHaveCount(0);
   // A full page has no gutter: the outline is its toggle, closed, and takes no width, so the frame
-  // fills the main area, which is the window less the page tools' 56px rail: the menu floats and
+  // fills the main area, which is the window less the page tools' 70px rail: the menu floats and
   // reserves nothing (#7026).
   await run(page, 'setLayout', { layout: 'full' });
   await expect(outline).not.toHaveAttribute('data-strip');
   await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'false');
   const main = page.locator('.tmt-ui-shell-main');
-  await expect.poll(async () => (await frame.boundingBox())!.width).toBe(2200 - 56);
-  expect((await main.boundingBox())!.width).toBe(2200 - 56);
+  await expect.poll(async () => (await frame.boundingBox())!.width).toBe(2200 - 70);
+  expect((await main.boundingBox())!.width).toBe(2200 - 70);
 });
 
 test('Escape leaves a block editor when the outline floats on hover (#7155)', async ({ page }) => {
@@ -3021,7 +3015,10 @@ test('HTML outline stays below the bar and clears the pill and crumb as the shel
     const barBox = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
     const frameBox = (await frame.boundingBox())!;
     expect(controlBox.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 0.5);
-    expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
+    if (await control.evaluate((node) => node.matches('.page-outline-strip'))) {
+      expect(controlBox.x).toBeGreaterThan(frameBox.x + frameBox.width);
+    } else
+      expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
     const pill = page.locator('.tmt-ui-shell-open:visible');
     if ((await pill.count()) > 0) {
       const pillBox = (await pill.first().boundingBox())!;
@@ -3050,21 +3047,31 @@ test('HTML outline stays below the bar and clears the pill and crumb as the shel
   const toggle = outline.locator('.page-outline-toggle');
   const list = outline.locator('.page-outline-list');
 
-  // At 1440 the left strip and its floating list clear the bar while Chat pushes the page.
+  // At 1440 the strip shares Chat's surface while the preview opens to its left.
   const strip = outline.locator('.page-outline-strip');
   const floating = outline.locator('.page-outline-float');
   const chatPanel = page.locator('.tmt-side-panel:not([hidden])');
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
   await expect(chatPanel).toBeVisible();
   const { controlBox } = await assertBelowBarAndClear(strip, frame);
-  expect(controlBox.x).toBe(16);
+  const dock = (await chatPanel.locator('.chat-outline-dock').boundingBox())!;
+  expect(controlBox.x + controlBox.width / 2).toBeCloseTo(dock.x + (dock.width - 1) / 2, 1);
   await strip.hover();
   await expect(list).toBeVisible();
-  const floatingBox = (await floating.boundingBox())!;
-  expect(floatingBox.x).toBe(controlBox.x + controlBox.width + 8);
-  expect(floatingBox.y).toBeGreaterThanOrEqual(controlBox.y);
-  expect(intersects(floatingBox, (await chatPanel.boundingBox())!)).toBe(false);
-  await page.mouse.move(720, 450);
+  await expect
+    .poll(async () => {
+      const box = (await floating.boundingBox())!;
+      return box.x + box.width;
+    })
+    .toBeCloseTo(dock.x - 6, 0);
+  expect((await floating.boundingBox())!.y).toBeCloseTo(dock.y, 0);
+  expect(intersects((await floating.boundingBox())!, (await chatPanel.boundingBox())!)).toBe(false);
+  // The viewport centre is inside the preview with Chat open. Cross the
+  // preview, then leave it over the visible part of the document.
+  await floating.hover();
+  await expect(list).toBeVisible();
+  const previewLeft = (await floating.boundingBox())!.x;
+  await page.mouse.move(previewLeft - 32, 450);
   await expect(list).toBeHidden();
 
   // Opening the left menu leaves the outline below the bar and clear of its controls.
@@ -3077,13 +3084,13 @@ test('HTML outline stays below the bar and clears the pill and crumb as the shel
 
   // Close side panel and shrink to 1024px with rail collapsed: compact trigger stays below the bar.
   if ((await page.locator('.tmt-side-panel:not([hidden])').count()) > 0) {
-    await page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ }).click();
+    await chatAction(page).click();
   }
   await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
   await page.setViewportSize({ width: 1024, height: 900 });
   await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
   const at1024 = await assertBelowBarAndClear(toggle, frame);
-  expect(at1024.frameBox.width).toBe(1024 - 56);
+  expect(at1024.frameBox.width).toBe(1024 - 70);
   if (process.env.COLAB_CAPTURE_DIR) {
     await page.screenshot({
       path: `${process.env.COLAB_CAPTURE_DIR}/7023-1024-collapsed-light.png`,
@@ -3317,11 +3324,10 @@ test('selection uses admitted comment authority without Ask; a read-only page ha
 }) => {
   await page.goto(fixturePage);
   await run(page, 'mount', { commentOnly: true });
-  const mode = page
-    .locator('.tmt-side-rail')
-    .getByRole('button', { name: 'Selection mode', exact: true });
-  await expect(mode).toHaveAttribute('aria-pressed', 'false');
-  await mode.click();
+  const mode = page.locator('.tmt-side-rail [data-id="select"]');
+  const entry = await selectionAction(page);
+  await expect(entry).toHaveAttribute('aria-checked', 'false');
+  await entry.click();
   await page.frameLocator('#ask-page-fixture iframe').locator('#selected').click();
   const input = page
     .getByRole('dialog', { name: 'Annotate selection' })
@@ -3337,6 +3343,8 @@ test('selection uses admitted comment authority without Ask; a read-only page ha
   });
   const readonly = page.frameLocator('#ask-page-fixture iframe').locator('#other-page');
   await expect(readonly).toHaveText('Another fixture page');
+  await expect(await selectionAction(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(mode).toHaveCount(0);
   await readonly.click();
   await page.keyboard.press('c');
@@ -3395,10 +3403,7 @@ for (const width of [1440, 390])
       await input.fill('Keep this discussion draft');
       await commentsClose(page, 'discussion').click();
       await expect(openPanel(page)).toHaveCount(0);
-      const mode = page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: 'Selection mode', exact: true });
-      await mode.click();
+      await (await selectionAction(page)).click();
       const again = await passage();
       await page.mouse.click(again.x, again.y);
       await expect(input).toHaveText('Keep this discussion draft');
@@ -3537,7 +3542,7 @@ for (const [width, height, theme] of [
     const mode = page
       .locator('.tmt-side-rail')
       .getByRole('button', { name: 'Selection mode', exact: true, includeHidden: true });
-    await mode.click();
+    await (await selectionAction(page)).click();
     await expect(mode).toHaveAccessibleName(text.selectionMode);
     await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c Escape');
     await sheetMarkers(page).click();
@@ -3585,8 +3590,9 @@ for (const [width, height, theme] of [
     await expect(window).toHaveCount(0);
     await expect(mode).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
-    await expect(mode).toHaveAttribute('aria-pressed', 'false');
-    await expect(mode).toHaveAccessibleName(text.selectionMode);
+    await expect(mode).toHaveCount(0);
+    await expect(await selectionAction(page)).toHaveAccessibleName(text.selectionMode);
+    await page.keyboard.press('Escape');
     await sheetMarkers(page).click();
     await expect(input).toHaveText('Draft retained @');
     expect((await run(page, 'proof')).sends).toEqual([]);
@@ -3594,8 +3600,8 @@ for (const [width, height, theme] of [
     await expect(page.getByRole('option')).toHaveCount(0);
     await commentsClose(page, 'discussion').click();
     await expect(window).toHaveCount(0);
-    await mode.click();
-    await mode.evaluate((node) => node.blur());
+    await (await selectionAction(page)).click();
+    await moreAction(page).evaluate((node) => node.blur());
     for (const key of ['Shift+Escape', 'Alt+Escape', 'Control+Escape', 'Meta+Escape'])
       await page.keyboard.press(key);
     await page.evaluate(() =>
@@ -3605,7 +3611,7 @@ for (const [width, height, theme] of [
     await page.keyboard.down('Escape');
     await page.keyboard.down('Escape');
     await page.keyboard.up('Escape');
-    await expect(mode).toHaveAttribute('aria-pressed', 'false');
+    await expect(mode).toHaveCount(0);
     await scale?.detach();
   });
 }
@@ -3883,7 +3889,7 @@ test('on a phone the annotation window leaves its quote in view (#6731)', async 
   );
   const target = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
   await expect(target).toBeVisible();
-  await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
+  await (await selectionAction(page)).click();
   await target.click();
   const popover = page.getByRole('dialog', { name: 'Annotate selection' });
   await expect(popover.getByRole('combobox', { name: 'Message' })).toBeFocused();
@@ -4192,11 +4198,8 @@ test('Resources asks the page agent through one Chat send (#7322)', async ({ pag
     presentation: ['Board agent'],
   });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-  const resources = page
-    .locator('[data-id="resources"]')
-    .getByRole('button', { name: /^Resources/ });
-  await resources.click();
-  await expect(resources).toHaveAttribute('aria-expanded', 'true');
+  await (await toolAction(page, /^Resources\b/)).click();
+  await expect(moreAction(page)).toHaveAttribute('aria-expanded', 'false');
   expect((await run(page, 'proof')).sends).toEqual([]);
   const panel = page.getByRole('complementary', { name: 'Resources', exact: true });
   const send = panel.getByRole('button', { name: 'Ask agent to update', exact: true });
@@ -4234,9 +4237,6 @@ test('Resources preserves conversation drafts and the To-dos view at each width 
       await run(page, 'seedThread', 'An existing discussion');
       const rail = page.locator('.tmt-side-rail');
       const chat = rail.getByRole('button', { name: /^Chat/ });
-      const comments = rail.getByRole('button', { name: /^Comments/ });
-      const resources = rail.getByRole('button', { name: /^Resources/ });
-      const tidy = rail.getByRole('button', { name: 'Tidy to-dos', exact: true });
       const resourcePanel = page.getByRole('complementary', { name: 'Resources', exact: true });
       await expect(rail.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(
         0,
@@ -4250,38 +4250,51 @@ test('Resources preserves conversation drafts and the To-dos view at each width 
         const sheet = (await page
           .getByRole('complementary', { name: 'Page panel', exact: true })
           .boundingBox())!;
-        const bar = (await rail.boundingBox())!;
-        expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
+        await expect(rail).toBeHidden();
+        expect(sheet).toMatchObject({ x: 0, y: 0, width, height: page.viewportSize()!.height });
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`resources-switch-chat-390-${theme}.png`) });
       }
-      await resources.click();
+      if (width === 390) await commentsClose(page, 'empty').click();
+      await (await toolAction(page, /^Resources\b/)).click();
       await expect(resourcePanel).toBeVisible();
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`resources-block-open-${width}-${theme}.png`) });
       await expect(chatInput).toBeHidden();
       await chat.click();
       await expect(chatInput).toHaveText('Keep this Chat draft');
-      await comments.click();
+      if (width === 390) await commentsClose(page, 'empty').click();
+      await (await commentsAction(page)).click();
       await openCard(page);
       const commentInput = page
         .getByTestId('comments-panel')
         .getByRole('combobox', { name: 'Message' });
       await commentInput.fill('Keep this Comments draft');
-      await resources.click();
+      const more = moreAction(page);
+      if (width === 390) {
+        await expect(page.locator('.page-more-sticky')).toBeVisible();
+        await expect.poll(() => more.evaluate(receivesCenterHit)).toBe(true);
+        await page.screenshot({ path: capturePath(`resources-switch-comments-390-${theme}.png`) });
+      }
+      await (await toolAction(page, /^Resources\b/)).click();
       await expect(resourcePanel).toBeVisible();
       await expect(commentInput).toBeHidden();
-      await comments.click();
+      await expect.poll(() => more.evaluate(receivesCenterHit)).toBe(true);
+      await (await commentsAction(page)).click();
       await expect(commentInput).toHaveText('Keep this Comments draft');
-      await tidy.click();
+      await (await toolAction(page, /^To-dos\b/)).click();
       const todoTab = page.getByRole('tabpanel', { name: 'To-dos', exact: true });
       await expect(todoTab).toBeVisible();
       const todoView = await todoTab.elementHandle();
-      await resources.click();
+      await (await toolAction(page, /^Resources\b/)).click();
       await expect(resourcePanel).toBeVisible();
-      await tidy.click();
+      await (await toolAction(page, /^To-dos\b/)).click();
       await expect(todoTab).toBeVisible();
       expect(await todoTab.evaluate((node, prior) => node === prior, todoView)).toBe(true);
+      await (await toolAction(page, /^Resources\b/)).click();
+      await resourcePanel.getByRole('button', { name: text.resources.close, exact: true }).click();
+      await expect(resourcePanel).toBeHidden();
+      await expect(more).toBeFocused();
       expect((await run(page, 'proof')).sends).toEqual([]);
     });
   }
@@ -4318,24 +4331,21 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
         .join(''),
     ),
   ).toBe('');
-  const tidy = page
-    .locator('.tmt-side-rail')
-    .getByRole('button', { name: 'Tidy to-dos', exact: true });
   const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
   const overview = panel.getByRole('region', { name: 'Overview', exact: true });
-  // The rail opens and closes the tab; pressing it again and again sends nothing.
+  // Opening and closing To-dos through More never sends a message.
   for (let press = 0; press < 3; press += 1) {
-    await tidy.click();
-    await expect(tidy).toHaveAttribute('aria-expanded', 'true');
+    await (await toolAction(page, /^To-dos\b/)).click();
+    await expect(panel).toBeVisible();
     await expect(panel.getByRole('tab', { name: 'To-dos', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    await tidy.click();
-    await expect(tidy).toHaveAttribute('aria-expanded', 'false');
+    await (await toolAction(page, /^To-dos\b/)).click();
+    await expect(panel).toBeHidden();
   }
   expect((await run(page, 'proof')).sends).toEqual([]);
-  await tidy.click();
+  await (await toolAction(page, /^To-dos\b/)).click();
   // Each to-do once, under its nearest heading, with the heading's count.
   await expect(overview.getByRole('listitem')).toHaveText([
     'Done: Write the outline',
@@ -4424,14 +4434,16 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
   expect((await run(page, 'proof')).sends[0].message).toContain("Tidy this page's checklists");
   // Archiving withdraws the To-dos tab, and the panel showing it closes with it.
-  await tidy.click();
+  await (await toolAction(page, /^To-dos\b/)).click();
   await expect(panel.getByRole('tab', { name: 'To-dos', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
   );
   await run(page, 'archive');
   await expect(page.getByRole('complementary', { name: 'Page panel', exact: true })).toHaveCount(0);
-  await expect(tidy).toHaveCount(0);
+  await moreAction(page).click();
+  await expect(page.getByRole('menuitem', { name: /^To-dos\b/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 });
 
 for (const width of [1440, 390])
@@ -4447,10 +4459,7 @@ for (const width of [1440, 390])
     await page.goto(fixturePage);
     await run(page, 'mount', { structuredOutline: true, creator: true, todoTexts: texts });
     await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-    await page
-      .locator('.tmt-side-rail')
-      .getByRole('button', { name: 'Tidy to-dos', exact: true })
-      .click();
+    await (await toolAction(page, /^To-dos\b/)).click();
     const tab = page.getByRole('tabpanel', { name: 'To-dos', exact: true });
     for (const text of texts) {
       const item = tab.getByRole('listitem').filter({ hasText: text });
@@ -4478,10 +4487,7 @@ test('the To-dos tab of a page without to-dos shows its empty state and still se
   await page.goto(fixturePage);
   await run(page, 'mount', { structured: true, creator: true });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-  await page
-    .locator('.tmt-side-rail')
-    .getByRole('button', { name: 'Tidy to-dos', exact: true })
-    .click();
+  await (await toolAction(page, /^To-dos\b/)).click();
   const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
   const empty = panel.getByTestId('tidy-empty');
   await expect(empty).toBeVisible();
@@ -4535,10 +4541,7 @@ for (const width of [1440, 390])
       await page.clock.runFor(60_000);
       await expect(mark).toHaveAttribute('title', 'Board agent is idle');
       await pill.screenshot({ path: shot('pill-idle'), animations: 'disabled' });
-      const tidy = page
-        .locator('.tmt-side-rail')
-        .getByRole('button', { name: 'Tidy to-dos', exact: true });
-      await tidy.click();
+      await (await toolAction(page, /^To-dos\b/)).click();
       const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
       await expect(panel.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
       await page.screenshot({ path: shot('panel-idle'), animations: 'disabled' });
@@ -4565,8 +4568,9 @@ for (const width of [1440, 390])
       }
       await run(page, 'mount', { structured: true, creator: true });
       await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-      // The same tab remembers its open panel across mounts. Clicking again closes it.
-      await expect(tidy).toHaveAttribute('aria-expanded', 'true');
+      // A new page opens with To-dos closed. Only Chat carries over.
+      await expect(panel).toBeHidden();
+      await (await toolAction(page, /^To-dos\b/)).click();
       await expect(panel.getByTestId('tidy-empty')).toBeVisible();
       await page.screenshot({ path: shot('panel-empty'), animations: 'disabled' });
     });
