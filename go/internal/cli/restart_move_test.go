@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -64,6 +66,28 @@ func TestOneStartTakesAMove(t *testing.T) {
 		app := worker.app
 		app.operationLaunch = &operationLaunch{place: place}
 		return app.takeLaunch(t.Context(), worker.root, invocation{operands: []string{string(worker.id)}, options: map[string]string{"operation": "operation"}})
+	}
+	for _, id := range []string{"another", ""} {
+		var next *core.MemberOperation
+		if id != "" {
+			next = &core.MemberOperation{ID: id, Kind: core.MemberRestart, State: core.OperationStarting}
+		}
+		late := moveWorld(t, func(*core.MemberOperation) {})
+		if err := late.app.store.Write(t.Context(), func(tx ports.StoreTx) error { return writeOperation(tx, late.id, next) }); err != nil {
+			t.Fatal(err)
+		}
+		app, launched := late.app, false
+		app.operationLaunch = &operationLaunch{}
+		var refused strings.Builder
+		status := app.runMemberLaunch(t.Context(), late.root, invocation{operands: []string{string(late.id)}, headless: true,
+			options: map[string]string{"operation": "operation", "host": core.BuiltinHost}}, io.Discard, &refused,
+			func(application, context.Context, home.Root, invocation, io.Writer, io.Writer) int {
+				launched = true
+				return 0
+			})
+		if launched || status == 0 || !strings.Contains(refused.String(), "No agent was started") {
+			t.Fatalf("record %q: launched %t, exit %d, %s", id, launched, status, refused.String())
+		}
 	}
 	if take("pty") == nil {
 		t.Fatal("a start for another place took it")

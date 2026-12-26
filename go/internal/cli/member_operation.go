@@ -353,8 +353,8 @@ func (app application) relayLaunch(ctx context.Context, arguments []string, stdo
 	return process.ForegroundExit(child.Wait()), started
 }
 
-// takeLaunch has this launcher take a moving operation before it starts an
-// agent. Only one can, and none once the member goes back, so a launch that
+// takeLaunch refuses a start whose operation is no longer on record, and has
+// this launcher take a moving one before it starts an agent. Only one can, and none once the member goes back, so a launch that
 // comes late or twice never puts a second agent into the conversation.
 func (app application) takeLaunch(ctx context.Context, root home.Root, inv invocation) *output.Failure {
 	id := inv.options["operation"]
@@ -366,9 +366,11 @@ func (app application) takeLaunch(ctx context.Context, root home.Root, inv invoc
 		return failure
 	}
 	defer closeStore()
-	self, wanted := ownNoticeProcess(ctx), true
+	// Without its own record it belongs to a restart that is over.
+	self, wanted := ownNoticeProcess(ctx), false
 	err := app.updateOperation(ctx, core.IdentityID(inv.operands[0]), id, func(operation *core.MemberOperation) bool {
 		if !operation.Moves() {
+			wanted = true
 			return false
 		}
 		wanted = self != nil && operation.State == core.OperationStarting && operation.Owner == nil && app.operationLaunch.startsFor(*operation)
@@ -376,7 +378,7 @@ func (app application) takeLaunch(ctx context.Context, root home.Root, inv invoc
 		return wanted
 	})
 	if !wanted || err != nil && !errors.Is(err, errOperationTaken) {
-		return bindingFailure("OPERATION_NOT_STARTED", "This start is not wanted any more: the member's move goes on elsewhere. No agent was started here.", 1)
+		return bindingFailure("OPERATION_NOT_STARTED", "This start belongs to a restart that has ended or goes on elsewhere. No agent was started here.", 1)
 	}
 	return nil
 }

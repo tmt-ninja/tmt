@@ -78,9 +78,6 @@ type codexQuestion struct {
 	// sent is the answer that went out. The question stays until Codex says
 	// that it is over, or its turn is.
 	sent *Given
-	// owed counts earlier requests with the same ID that Codex has not called
-	// over yet. Its next words about that ID are for them.
-	owed int
 	// reply turns a fitting answer into Codex's own result.
 	reply func(core.FormAnswer) (any, error)
 }
@@ -603,14 +600,7 @@ func (c *Codex) resolved(request json.RawMessage) {
 	c.answering.Lock()
 	c.mu.Lock()
 	id, question := c.asking(request)
-	switch {
-	case question == nil:
-	case question.owed > 0:
-		question.owed--
-		question = nil
-	default:
-		delete(c.questions, id)
-	}
+	delete(c.questions, id)
 	c.mu.Unlock()
 	c.answering.Unlock()
 	if question != nil {

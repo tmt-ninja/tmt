@@ -100,11 +100,11 @@ back for another question, and its content never changes. Beside the fields ther
 
 What cannot be shown whole or answered, the runner refuses to the provider and says so in a `notice`: a
 question for a secret, a permission with a part missing, one larger than 1 MiB or beyond 4 MiB of open
-questions, or a question of a helper with a conversation of its own. A form with `truncated: true` has
+questions, a question of a helper with a conversation of its own, or one under the provider's ID of a question that is still open, which ends as well. A form with `truncated: true` has
 `answerable: false`, and to allow it is `FORM_ANSWER_INVALID`.
 
-Open questions are read from sixteen runners at a time, for at most two seconds in all. With more than
-sixteen silent runners at once, the questions of others can be missing from that list.
+Open questions are read from sixteen runners at a time, for at most two seconds in all. With sixteen
+or more silent runners at once, the questions of others can be missing from that list.
 
 `forms.answer` takes `{decision: "allow"|"deny", reason?}` for a permission or a plan, choices for a
 question as in a terminal, and `{values: {name: value}}` or `{decision: "deny"}` for fields. A reason

@@ -174,17 +174,15 @@ func (c *Codex) ask(message wireMessage) {
 	question.bytes = jsonBytes(form)
 	c.answering.Lock()
 	c.mu.Lock()
-	// Codex uses an ID again: the question that had it is over.
+	// Two questions under one ID cannot be told apart later on, neither in an
+	// answer nor when Codex calls one over. So neither stays open.
 	before, replaced := c.asking(message.ID)
-	if replaced != nil {
-		question.owed = replaced.owed + 1
-		delete(c.questions, before)
-	}
+	delete(c.questions, before)
 	open := question.bytes
 	for _, other := range c.questions {
 		open += other.bytes
 	}
-	fits := question.bytes <= questionBytes && open <= openQuestionBytes
+	fits := question.bytes <= questionBytes && open <= openQuestionBytes && replaced == nil
 	c.asked++
 	id := strconv.FormatUint(c.asked, 10)
 	if fits {
@@ -194,6 +192,8 @@ func (c *Codex) ask(message wireMessage) {
 	c.answering.Unlock()
 	if replaced != nil {
 		c.emit(Event{Kind: EventQuestionGone, ID: before, Answer: replaced.sent})
+		refuseAs(", under the ID of a question that was still open")
+		return
 	}
 	if !fits {
 		refuseAs(" for its size")

@@ -118,16 +118,17 @@ func TestAQuestionEndsWithItsRequestOrItsTurn(t *testing.T) {
 	f := newFixture(t, "trusted")
 	f.serve()
 	f.say("twice", false)
-	one, gone, two := f.until(EventQuestionOpened), f.until(EventQuestionGone), f.until(EventQuestionOpened)
-	if gone.ID != one.ID || gone.State != "over" || two.ID == one.ID || *two.Question.Tool.Command != "two" {
-		t.Fatalf("%+v, %+v, %+v", one, gone, two)
+	one, gone, notice := f.until(EventQuestionOpened), f.until(EventQuestionGone), f.until(EventNotice)
+	if gone.ID != one.ID || gone.State != "over" || !strings.Contains(notice.Text, "refused") {
+		t.Fatalf("%+v, %+v, %+v", one, gone, notice)
 	}
+	f.until(EventTurnEnded)
 	var refused *Refusal
 	if err := Answer(f.ctx, f.root, testPane, one.ID, core.FormAnswer{Decision: new(true)}); !errors.As(err, &refused) || refused.Kind != RefusedGone {
 		t.Fatal(err)
 	}
-	if f.received("") != nil {
-		t.Fatal("the old question's answer went to the new one")
+	if got := f.received(""); len(got) != 1 || got[0]["refused"] == nil {
+		t.Fatalf("Codex got %v", got)
 	}
 
 	f = newFixture(t, "trusted")
@@ -159,8 +160,8 @@ func (h heldInput) Write(line []byte) (int, error) {
 func (heldInput) Close() error                     { return nil }
 func (heldInput) SetWriteDeadline(time.Time) error { return nil }
 
-// While an answer goes out, its request cannot make room for another one with
-// the same ID. What Codex says late about the first is not about the second.
+// While an answer goes out, its question stays. A second one under the same ID
+// takes both away, so no answer can go to the wrong one.
 func TestAnAnswerGoesToTheQuestionItWasFor(t *testing.T) {
 	in := heldInput{make(chan string, 1), make(chan string)}
 	codex := &Codex{wire: newWire(in), events: make(chan Event, 16), stopping: make(chan struct{}),
@@ -184,18 +185,24 @@ func TestAnAnswerGoesToTheQuestionItWasFor(t *testing.T) {
 	if err := <-answered; err != nil {
 		t.Fatal(err)
 	}
+	if refused := <-in.line; !strings.Contains(refused, "error") {
+		t.Fatal(refused)
+	}
+	in.let <- ""
 	<-asked
-	gone, two := <-codex.events, <-codex.events
-	if gone.ID != one.ID || gone.Answer == nil || gone.Answer.Decision != "allow" || *two.Question.Tool.Command != "two" {
-		t.Fatalf("%+v, %+v", gone, two)
+	gone, notice := <-codex.events, <-codex.events
+	if gone.ID != one.ID || gone.Answer == nil || gone.Answer.Decision != "allow" || notice.Kind != EventNotice || len(codex.questions) != 0 {
+		t.Fatalf("%+v, %+v, %d open", gone, notice, len(codex.questions))
 	}
+	// Codex calls it over once. Nothing is left that an answer could reach.
 	codex.resolved(json.RawMessage("7"))
-	if len(codex.events) != 0 || len(codex.questions) != 1 {
-		t.Fatal("the end of the first request took the second question")
+	for _, id := range []string{one.ID, "2"} {
+		if err := codex.Answer(t.Context(), id, core.FormAnswer{Decision: new(true)}); !errors.Is(err, ErrQuestionGone) {
+			t.Fatal(err)
+		}
 	}
-	codex.resolved(json.RawMessage("7"))
-	if gone := <-codex.events; gone.ID != two.ID || gone.Answer != nil {
-		t.Fatalf("%+v", gone)
+	if len(in.line) != 0 || len(codex.events) != 0 {
+		t.Fatal("something else went out")
 	}
 }
 
