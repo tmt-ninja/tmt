@@ -42,13 +42,14 @@ const (
 	OpFocus         Op = "focus"
 	OpClose         Op = "close"
 	OpNameAgent     Op = "name-agent"
+	OpLayout        Op = "layout"
 	OpLocations     Op = "locations"
 	OpResume        Op = "resume"
 	OpUsage         Op = "usage"
 )
 
 // AllOps lists every protocol-1 operation in canonical order.
-var AllOps = [17]Op{
+var AllOps = [18]Op{
 	OpCapabilities,
 	OpCaller,
 	OpServer,
@@ -63,6 +64,7 @@ var AllOps = [17]Op{
 	OpFocus,
 	OpClose,
 	OpNameAgent,
+	OpLayout,
 	OpLocations,
 	OpResume,
 	OpUsage,
@@ -114,7 +116,7 @@ func (op Op) UsesStateDir() bool {
 // Bounds returns the deadline and maximum output size for op.
 func (op Op) Bounds() OpLimits {
 	switch op {
-	case OpSnapshot, OpProbe, OpCapture:
+	case OpSnapshot, OpProbe, OpCapture, OpLayout:
 		return OpLimits{Deadline: 2000 * time.Millisecond, MaxOutputBytes: largeOutputBytes}
 	case OpInput, OpPrompt, OpNameAgent:
 		return OpLimits{Deadline: 2000 * time.Millisecond, MaxOutputBytes: smallOutputBytes}

@@ -136,7 +136,7 @@ func openSocketStore(root home.Root, socket string) (*os.File, error) {
 	if socket == "" {
 		return nil, errCatalogue
 	}
-	return openStoreKey(root, digestHex([]byte(socket)))
+	return openStoreKey(root, storeKey(socket))
 }
 
 func openStoreKey(root home.Root, key string) (*os.File, error) {

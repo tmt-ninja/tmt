@@ -5,14 +5,17 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -23,8 +26,12 @@ func (app application) externalFocusSelection(ctx context.Context, root home.Roo
 }
 
 func (app application) selectExternalFocus(ctx context.Context, approvals host.ExternalApprovals) (host.ExternalFocusSelection, *output.Failure) {
+	return app.selectExternalCaller(ctx, approvals, time.Second)
+}
+
+func (app application) selectExternalCaller(ctx context.Context, approvals host.ExternalApprovals, budget time.Duration) (host.ExternalFocusSelection, *output.Failure) {
 	lookup := app.caller.lookup
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	if approvals.NamesExternalCaller(lookup) && app.caller.onTmuxTerminal(ctx, process.Runner{}) {
 		return host.ExternalFocusSelection{Targets: approvals.Targets()}, nil
@@ -167,10 +174,25 @@ func externalFocusReport(focused host.ExternalFocus, err error) output.Report {
 // clean up, whose sentence every command that selects the caller's host
 // shares. Any other failure of the selection keeps its own document.
 func hostSelectionFailure(err error) *output.Failure {
+	if slow := (*host.CallerSlow)(nil); errors.As(err, &slow) {
+		return callerSlow(slow)
+	}
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		return bindingFailure("CLEANUP_ERROR", "Could not tell which host this command runs in: a process started to look for the caller's pane could not be stopped. Nothing was changed; run the command again.", 1)
 	}
 	return externalFocusFailure(err)
+}
+
+// callerSlow is a start that does not know its pane, as its host was too slow.
+func callerSlow(slow *host.CallerSlow) *output.Failure {
+	failure := bindingFailure("PANE_NOT_FOUND", fmt.Sprintf(
+		"%s did not answer within %d s which pane this is, so no agent was launched.", slow.Driver, int(host.RequiredCallerBudget.Seconds())), 3)
+	words := []string{flavor.Binary}
+	for _, word := range os.Args[1:] {
+		words = append(words, core.CommandWord(word))
+	}
+	failure.Suggestion = "When the computer is less busy, run again: " + strings.Join(words, " ")
+	return failure
 }
 
 // externalFocusDriverFailure is native endpoint_failure for a driver call of

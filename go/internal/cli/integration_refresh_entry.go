@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
@@ -86,7 +87,7 @@ func (app application) saveAfterUpgrade(ctx context.Context, root home.Root) *in
 		err = store.Close()
 	}
 	if err == nil {
-		if unsaved = workspace.CaptureAfterUpgrade(ctx, root, uint64(wallClock{}.NowMs()), app.workspaceCapture(root)); len(unsaved) == 0 {
+		if unsaved = workspace.CaptureAfterUpgrade(ctx, root, uint64(wallClock{}.NowMs()), app.workspaceCapture(root), process.Runner{}); len(unsaved) == 0 {
 			return nil
 		}
 	}

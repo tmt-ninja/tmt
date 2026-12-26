@@ -38,9 +38,9 @@ func Unsaved(ctx context.Context, root home.Root) ([]UnsavedMember, error) {
 		result := saved{members: make(map[string]bool), reason: "not_in_snapshot"}
 		var err error
 		switch host {
-		case "tmux":
+		default:
 			var document Document
-			if document, err = Acquire(root, socket, "", ""); err == nil {
+			if document, err = Acquire(root, ServerAddress(host, socket), "", ""); err == nil {
 				for _, pane := range document.Snapshot.Panes {
 					if pane.Identity != nil {
 						result.members[pane.Identity.ID] = true
@@ -54,14 +54,14 @@ func Unsaved(ctx context.Context, root home.Root) ([]UnsavedMember, error) {
 					result.members[member.Identity.ID] = true
 				}
 			}
-		default:
-			result.reason = "host_not_saved"
 		}
 		// A restore also opens the windows of whoever that snapshot lacks.
 		for id := range SavedStore(root, host, socket).Seen {
 			result.members[id] = true
 		}
 		switch {
+		case errors.Is(err, fs.ErrNotExist) && host != "tmux" && host != builtinStoreKey:
+			result.reason = "host_not_saved" // Its driver may not be able to.
 		case errors.Is(err, fs.ErrNotExist):
 			result.reason = "no_snapshot"
 		case err != nil:
@@ -78,7 +78,7 @@ func Unsaved(ctx context.Context, root home.Root) ([]UnsavedMember, error) {
 			continue
 		}
 		host, socket := binding.Server.Host, binding.Server.Socket
-		if host != "tmux" {
+		if host == builtinStoreKey {
 			socket = ""
 		}
 		store, found := stores[host+"\x00"+socket]
