@@ -176,6 +176,7 @@ const guestPort: GuestPort = {
 };
 /** The page's links (#8980), by the state the serve would answer. */
 const shares = params.get('shares');
+const hosted = shares?.startsWith('hosted');
 const OPEN = { edit: 1, view: 2 } as const;
 const address = (n: number, right: 'edit' | 'view', name?: string): ShareAddress => ({
   id: `44444444-4444-4444-8444-${String(n).padStart(12, '0')}`,
@@ -188,6 +189,7 @@ let shareState: ShareView = {
     shares === 'shared' ||
     shares === 'away' ||
     shares === 'closed' ||
+    shares === 'hosted-shared' ||
     shares?.startsWith('stop-') ||
     shares?.startsWith('working')
       ? {
@@ -209,13 +211,27 @@ let shareState: ShareView = {
       : [
           { name: 'Home', address: '127.0.0.1:7444', default: true },
           { name: 'Work', address: '127.0.0.1:7555', default: false },
+          ...(hosted
+            ? [
+                {
+                  name: 'Trial',
+                  address: 'https://pages.example.dev',
+                  default: false,
+                  hosted: true as const,
+                },
+              ]
+            : []),
         ],
-  ...((shares === 'none' || shares === 'missing' || shares === 'large') && {
+  ...((shares === 'none' || shares === 'missing' || shares === 'large' || hosted) && {
     goes: {
       pictures: 3,
       files: 2,
       bytes: 14_000_000,
       missing: shares === 'missing' ? ['plan.pdf'] : [],
+      ...(hosted && {
+        text: shares === 'hosted-large' ? 5_000_000 : 1_000_000,
+        hostedText: 4_194_304,
+      }),
     },
   }),
   ...(shares === 'working' && { working: 'start' as const }),
@@ -254,6 +270,8 @@ const sharePort: SharePort = {
     shareCalls.push(`start ${workspace}`);
     if (shares === 'long') await goesOn();
     if (shares === 'refused') throw new ShareRefused();
+    if (shares === 'hosted-daily') throw new ShareRefused('COLAB_SHARE_DAILY');
+    if (shares === 'hosted-shut') throw new ShareRefused('COLAB_SHARE_CLOSED');
     if (shares === 'large') throw new ShareRefused('COLAB_SHARE_TOO_LARGE');
     shareState = { ...shareState, shared: { workspace, reachable: true, addresses: [] } };
     shareAddresses([address(OPEN.edit, 'edit'), address(OPEN.view, 'view')]);
@@ -268,14 +286,19 @@ const sharePort: SharePort = {
   },
   copy: async (_page, id) => {
     shareCalls.push('copy');
-    return `http://127.0.0.1:7444/#${id.slice(-1).repeat(43)}`;
+    const secret = id.slice(-1).repeat(43);
+    return shares === 'hosted-shared' && id === address(3, 'edit').id
+      ? { url: 'https://pages.example.dev/mcp/P', bearer: secret }
+      : { url: `http://127.0.0.1:7444/#${secret}` };
   },
   end: async (_page, id) => {
     shareCalls.push('end');
+    if (shares === 'hosted-shared') throw new Error('fixture answer lost');
     return shareAddresses(shareState.shared!.addresses.filter((one) => one.id !== id));
   },
   stop: async () => {
     shareCalls.push('stop');
+    if (shares === 'hosted-shared') throw new Error('fixture answer lost');
     if (shares === 'working-stop') await goesOn();
     if (shares === 'stop-slow' && shareCalls.length <= 61)
       throw new ShareRefused('COLAB_SHARE_UNFINISHED');

@@ -41,18 +41,7 @@ esac
 	f.register(t, 4)
 	must(t, f.owner.Create(ctx, id(1), f.local, object{"html": "", "meta": object{"title": "Plan", "pageType": "blocks"}, "blocks": object{}}))
 	f.command(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "Start."})
-	store, err := remotestore.OpenServing(ctx, f.root)
-	must(t, err)
-	t.Cleanup(func() { must(t, store.Close()) })
-	hub, err := objecthub.Open(ctx, store, "127.0.0.1:51234", "/r/abcdefghijklmnop")
-	must(t, err)
-	t.Cleanup(func() { must(t, hub.Close()) })
-	_, err = hub.Activate(ctx, "colab")
-	must(t, err)
-	client := settle(func() *objectchannel.Client { c, _ := f.objects.Current(); return c }, func(c *objectchannel.Client) bool { return c != nil })
-	if client == nil {
-		t.Fatal("no object peer")
-	}
+	client := f.remoteFiles(t)
 	return f, func(name string, data []byte) string {
 		t.Helper()
 		slots, err := f.slots()
@@ -64,6 +53,24 @@ esac
 		must(t, err)
 		return file.Descriptor.AttachmentID
 	}
+}
+
+// remoteFiles runs the part of Remote that keeps the files, for this data folder.
+func (f *fixture) remoteFiles(t *testing.T) *objectchannel.Client {
+	t.Helper()
+	store, err := remotestore.OpenServing(t.Context(), f.root)
+	must(t, err)
+	t.Cleanup(func() { must(t, store.Close()) })
+	hub, err := objecthub.Open(t.Context(), store, "127.0.0.1:51234", "/r/abcdefghijklmnop")
+	must(t, err)
+	t.Cleanup(func() { must(t, hub.Close()) })
+	_, err = hub.Activate(t.Context(), "colab")
+	must(t, err)
+	client := settle(func() *objectchannel.Client { c, _ := f.objects.Current(); return c }, func(c *objectchannel.Client) bool { return c != nil })
+	if client == nil {
+		t.Fatal("no object peer")
+	}
+	return client
 }
 
 // mcp calls a tool as a client does that has only the address.

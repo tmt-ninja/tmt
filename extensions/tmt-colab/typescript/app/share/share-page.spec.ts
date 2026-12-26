@@ -9,13 +9,14 @@ import {
   pasteAfter,
   Service,
   shown,
+  SignIn,
   typeAtEnd,
   visitor,
   whole,
 } from './service.js';
 import { slowLine, typedLines, typeLines } from '../acceptance/harness/slow-line.js';
 
-const [INTRO, SECOND, HTML] = [randomUUID(), randomUUID(), randomUUID()];
+const [INTRO, SECOND, HTML, PLAIN] = Array.from({ length: 4 }, () => randomUUID());
 /** Code on the page that looks for the address in every place a frame can name. */
 const SPY = `<pre id="found">looking</pre><script>
   const places = { own: () => location.href, base: () => document.baseURI,
@@ -62,6 +63,8 @@ class Published extends Service {
           [INTRO]: block('B', 'paragraph', { text: { s: 'Start.', marks: [] } }),
           [SECOND]: block('C', 'paragraph', { text: { s: 'More.', marks: [] } }),
           [HTML]: block('D', 'mockup', { props: { markup: SPY } }),
+          // Without code of its own it is drawn by the other, slimmer renderer.
+          [PLAIN]: block('E', 'mockup', { props: { markup: '<p id="plain">Plain.</p>' } }),
         },
         addresses: [edit.given, view.given],
       }),
@@ -251,6 +254,111 @@ for (const kb of [50, 55, 60, 70, 120, 400, 600])
     expect(whole(await service.texts(), wanted)).toBe(count);
   });
 
+// The first text never reaches the service. Hold the next connection until the
+// caret and the other writer have both moved, independent of reconnect speed.
+for (const enter of [true, false])
+  for (const leave of ['before', 'after'])
+    for (const concurrent of [false, true])
+      for (const storage of [true, false])
+        test(`lost typing ${enter ? 'with' : 'without'} Enter, leave ${leave} drop, ${concurrent ? 'two writers' : 'alone'}, ${storage ? 'draft' : 'full disk'}`, async ({
+          browser,
+        }) => {
+          const { edit } = await service.publish();
+          const sam = await browser.newPage();
+          if (!storage)
+            await sam.addInitScript(() => {
+              const put = IDBObjectStore.prototype.put;
+              IDBObjectStore.prototype.put = function (
+                this: IDBObjectStore,
+                value: unknown,
+                key?: IDBValidKey,
+              ) {
+                if (String(key).includes('guest:')) {
+                  document.documentElement.dataset.draftFailed = 'yes';
+                  throw new DOMException('Full', 'QuotaExceededError');
+                }
+                return put.call(this, value, key);
+              };
+            });
+          const kim = concurrent ? await visitor(browser, edit.url) : undefined;
+          let drop: (() => Promise<void>) | undefined;
+          let resume!: () => void;
+          const next = new Promise<void>((resolve) => {
+            resume = resolve;
+          });
+          await sam.routeWebSocket(/\/api\/guest\//, (tab) => {
+            const reconnect = !!drop;
+            const server = tab.connectToServer();
+            let held = false;
+            tab.onMessage(async (message) => {
+              if (reconnect) await next;
+              if (
+                !drop &&
+                (JSON.parse(String(message)) as { type: string }).type === 'page-change'
+              ) {
+                held = true;
+                drop = async () => {
+                  await Promise.all([server.close(), tab.close()]);
+                };
+              }
+              if (!held) server.send(message);
+            });
+            server.onMessage((message) => tab.send(message));
+          });
+          await sam.goto(edit.url);
+          const warns = () =>
+            sam.evaluate(
+              () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+            );
+          await typeAtEnd(sam, INTRO, 'A');
+          await expect.poll(() => !!drop).toBe(true);
+          await sam.keyboard.insertText('more');
+          if (enter) {
+            await sam.keyboard.press('Enter');
+            await sam.waitForFunction(() => {
+              const active = document.activeElement as HTMLElement | null;
+              return active?.isContentEditable && active.innerText.trim() === '';
+            });
+          }
+          await sam.keyboard.insertText('Behind');
+          await expect(sam.locator('[data-block-id] [contenteditable="true"]')).toContainText(
+            'Behind',
+          );
+          const move = async () => {
+            await block(sam, SECOND).getByText('More.').click();
+            await expect(block(sam, SECOND).locator('[contenteditable="true"]')).toBeFocused();
+          };
+          try {
+            if (leave === 'before') await move();
+            expect(await service.texts()).toEqual(['Start.', 'More.', '']);
+            await drop!();
+            await expect(sam.getByText('Reconnecting…')).toBeVisible();
+            if (leave === 'after') await move();
+            if (storage) await expect.poll(() => kept(sam)).toContain('guest:' + service.page);
+            else await expect(sam.locator('html')).toHaveAttribute('data-draft-failed', 'yes');
+            await expect.poll(warns).toBe(!storage);
+            await expect(block(sam, INTRO)).toContainText('Start.Amore');
+            if (enter) await expect(sam.getByText('Behind', { exact: true })).toBeVisible();
+            if (kim) {
+              await block(kim, INTRO).getByText('Start.').click();
+              await kim.keyboard.press('Home');
+              await kim.keyboard.insertText('Kim ');
+              await expect.poll(() => service.texts()).toEqual(['Kim Start.', 'More.', '']);
+            }
+          } finally {
+            resume();
+          }
+          const first = (kim ? 'Kim ' : '') + 'Start.Amore';
+          const wanted = [...(enter ? [first, 'Behind'] : [first + 'Behind']), 'More.', ''];
+          await expect.poll(() => service.texts(), { timeout: 15_000 }).toEqual(wanted);
+          await expect.poll(warns).toBe(false);
+          await expect(sam.getByRole('button', { name: /retry/i })).toHaveCount(0);
+          await sam.reload();
+          await expect(block(sam, INTRO)).toContainText(wanted[0]!);
+          if (enter) await expect(sam.getByText('Behind', { exact: true })).toBeVisible();
+          expect(await service.texts()).toEqual(wanted);
+        });
+
 test('what was typed without a line survives a closed tab', async ({ browser }) => {
   const { edit } = await service.publish();
   const sam = await visitor(browser, edit.url);
@@ -330,7 +438,7 @@ test('an ended link closes the page at once, and the other one goes on', async (
   const { edit, view } = await service.publish();
   const [sam, reader] = await Promise.all([visitor(browser, edit.url), visitor(browser, view.url)]);
   await expect(block(reader, INTRO)).toContainText('Start.');
-  await service.owner('DELETE', `addresses/${view.given.id}`);
+  await service.owner('DELETE', `pages/${service.page}/addresses/${view.given.id}`);
   await expect(reader.getByRole('heading', { name: 'This link has ended' })).toBeVisible();
   await expect(reader.getByText('Start.')).toHaveCount(0);
   await reader.reload();
@@ -340,10 +448,64 @@ test('an ended link closes the page at once, and the other one goes on', async (
   await expect(block(sam, INTRO)).toContainText('Start. On.');
 });
 
+test('a page behind a sign-in works whole, and keeps its text when the sign-in ends', async ({
+  browser,
+}) => {
+  const signIn = new SignIn();
+  await signIn.open(service);
+  try {
+    const { edit } = await service.publish();
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(`${signIn.base}/signed-in`);
+    await page.goto(edit.url.replace(service.base, signIn.base));
+    await typeAtEnd(page, INTRO, ' Mine.');
+    await addFiles(page, 'point.png');
+    await expect.poll(() => draws(page, 'point.png'), { timeout: 10_000 }).toBe(true);
+    // A frame has an origin of its own. The page opens it, and it asks for nothing itself.
+    const frame = (id: string) => block(page, id).frameLocator('iframe');
+    await expect(frame(HTML).locator('#found')).toContainText('done own=');
+    await expect(frame(PLAIN).locator('#plain')).toHaveText('Plain.');
+    expect(signIn.refused).toEqual([]);
+
+    signIn.end();
+    const notice = page.getByRole('alert').filter({ hasText: 'Your sign-in has ended' });
+    await expect(notice).toBeVisible();
+    await expect(page.getByText('This link has ended')).toHaveCount(0);
+    await expect(block(page, INTRO)).toContainText('Start. Mine.');
+    await expect(frame(PLAIN).locator('#plain')).toHaveText('Plain.');
+    await typeAtEnd(page, INTRO, ' Unsent.');
+    const [beside] = await Promise.all([
+      context.waitForEvent('page'),
+      notice.getByRole('link', { name: 'Sign in again' }).click(),
+    ]);
+    await expect(beside.locator('body')).toContainText('You are signed in');
+    await beside.close();
+    await page.bringToFront();
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await expect(notice).toHaveCount(0);
+    const kim = await visitor(browser, edit.url);
+    await expect(block(kim, INTRO)).toContainText('Start. Mine. Unsent.', { timeout: 10_000 });
+  } finally {
+    signIn.close();
+  }
+});
+
 test('the secret is in no request, and code on the page cannot read it', async ({ browser }) => {
   const { edit } = await service.publish();
   const secret = new URL(edit.url).hash.slice(1);
   const context = await browser.newContext();
+  // All that a frame is sent, by the window or through a channel.
+  await context.addInitScript(() => {
+    const sent: string[] = [];
+    Object.assign(window, { sent });
+    addEventListener('message', (event) => sent.push(JSON.stringify(event.data)), true);
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...given: unknown[]) {
+      sent.push(JSON.stringify(given[0]));
+      return Reflect.apply(post, this, given);
+    } as typeof post;
+  });
   const page = await context.newPage();
   const asked: string[] = [];
   page.on('request', (request) =>
@@ -355,6 +517,28 @@ test('the secret is in no request, and code on the page cannot read it', async (
   expect(await found.textContent()).toContain('parent refused');
   expect(await found.textContent()).not.toContain(secret);
   expect(page.url()).toBe(edit.url);
+  await expect(block(page, PLAIN).frameLocator('iframe').locator('#plain')).toHaveText('Plain.');
+  const frames = page.frames().filter((frame) => frame !== page.mainFrame());
+  const renderers = frames.map((frame) => new URL(frame.url()).pathname.split('/').at(-1));
+  expect(renderers.sort()).toEqual(['mockup-renderer.html', 'renderer.html']);
+  for (const frame of page.frames()) {
+    const knows = await frame.evaluate(() => ({
+      sent: (window as unknown as { sent: string[] }).sent,
+      own: [location.href, document.baseURI, document.referrer, name, origin].join(' '),
+      parent: (() => {
+        try {
+          return parent === window ? 'itself' : parent.location.href;
+        } catch {
+          return 'refused';
+        }
+      })(),
+    }));
+    expect(knows.sent.length).toBeGreaterThan(0);
+    for (const part of [secret, service.page]) expect(knows.sent.join(' ')).not.toContain(part);
+    if (frame === page.mainFrame()) continue;
+    expect(knows.parent).toBe('refused');
+    for (const part of [secret, service.page]) expect(knows.own).not.toContain(part);
+  }
   // Playwright gives a request's URL with its fragment; a server never gets that part.
   const sent = asked.map((url) => url.split('#')[0]);
   expect(sent.length).toBeGreaterThan(2);
@@ -373,6 +557,7 @@ for (const ms of [50, 100, 150, 400])
     const [first, ...rest] = typedLines;
     await expect
       .poll(() => service.texts(), { timeout: 15_000 })
-      .toEqual([`Start.${first}`, ...rest, 'More.', '']);
+      // The two mockups at the end have no text.
+      .toEqual([`Start.${first}`, ...rest, 'More.', '', '']);
     await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText('zeta');
   });

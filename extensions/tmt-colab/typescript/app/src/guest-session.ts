@@ -39,6 +39,21 @@ const UPLOAD_MS = 150_000;
 /** It takes few files at once, from everybody together, so the same one is sent again. */
 const UPLOAD_AGAIN_MS = 2_000;
 
+/** How often a tab looks whether its person signed in again, beside each time they come back to it. */
+const SIGN_IN_MS = 60_000;
+/** So that a sign-in that has ended is refused, and not sent on to a page to sign in at. */
+const ASKED = { 'X-Requested-With': 'XMLHttpRequest' };
+
+/** The service's word for a refusal, or nothing where something else answered. */
+async function code(response: Response): Promise<string | undefined> {
+  try {
+    const told = ((await response.json()) as { code?: unknown } | null)?.code;
+    return typeof told === 'string' ? told : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 interface WireComment {
   readonly writer: string;
   readonly id: string;
@@ -184,6 +199,8 @@ export class GuestSession {
   #noRoom = false;
   #stream = false;
   #dailyMs = 0;
+  /** A closed trial asks this person to sign in again before it answers. */
+  #signedOut = false;
   #failures = 0;
   #closed = false;
   #wake?: () => void;
@@ -212,6 +229,7 @@ export class GuestSession {
 
   start(): void {
     addEventListener('online', this.#online);
+    addEventListener('focus', this.#back);
     void this.#run();
   }
   close(): void {
@@ -219,6 +237,7 @@ export class GuestSession {
     this.#closed = true;
     for (const go of this.#waiting.splice(0)) go();
     removeEventListener('online', this.#online);
+    removeEventListener('focus', this.#back);
     this.#wake?.();
     this.#line?.socket.close();
     this.#texts?.close();
@@ -226,6 +245,9 @@ export class GuestSession {
     this.#pending.clear();
   }
   readonly #online = () => this.#wake?.();
+  readonly #back = () => {
+    if (this.#signedOut) this.#wake?.();
+  };
 
   async #run(): Promise<void> {
     this.#show();
@@ -246,6 +268,10 @@ export class GuestSession {
         continue;
       }
       this.#show();
+      if (this.#signedOut) {
+        await this.#pause(SIGN_IN_MS);
+        continue;
+      }
       if (!this.#told && this.#failures >= TRIES) {
         await new Promise<void>((resolve) => {
           this.#wake = resolve;
@@ -271,8 +297,11 @@ export class GuestSession {
     try {
       this.#dailyMs = 0;
       const response = await this.#fetch('', 10_000);
-      if (response.status === 401) return 'ended';
-      if (response.status === 429 && (await response.json()).code === 'SHARE_DAILY_LIMIT') {
+      const refusal = response.ok ? undefined : await code(response);
+      // Only the service itself says that a link has ended. What stands before it can refuse too.
+      if (refusal === 'SHARE_ENDED') return 'ended';
+      this.#signedOut = response.status === 401 || refusal === 'SIGN_IN';
+      if (response.status === 429 && refusal === 'SHARE_DAILY_LIMIT') {
         const seconds = Number(response.headers.get('Retry-After'));
         this.#dailyMs = 1000 * (seconds > 0 && seconds <= 86400 ? seconds : 60);
         return 'away';
@@ -288,6 +317,7 @@ export class GuestSession {
       this.#texts ??= new PageChannel(right === 'view').hold();
       return 'open';
     } catch {
+      this.#signedOut = false;
       return 'away';
     }
   }
@@ -295,7 +325,7 @@ export class GuestSession {
   #fetch(path: string, patience: number, form?: FormData): Promise<Response> {
     return fetch(new URL(`api/guest/${this.link.page}${path}`, this.mount), {
       cache: 'no-store',
-      headers: { authorization: `Bearer ${this.link.secret}` },
+      headers: { authorization: `Bearer ${this.link.secret}`, ...ASKED },
       signal: AbortSignal.timeout(patience),
       ...(form && { method: 'POST', body: form }),
     });
@@ -468,6 +498,7 @@ export class GuestSession {
             signal: AbortSignal.timeout(UPLOAD_MS),
             headers: {
               authorization: 'Bearer ' + this.link.secret,
+              ...ASKED,
               'X-Colab-Name': encodeURIComponent(input.filename),
               'X-Content-SHA256': await attachmentDigest(input.bytes),
             },
@@ -486,16 +517,16 @@ export class GuestSession {
         filename: input.filename,
         size: input.bytes.length,
       } as StoredAttachment;
-    const { code } = (await response.json()) as { code: string };
-    if (code === 'SHARE_EXISTS' && again) {
+    const refusal = await code(response);
+    if (refusal === 'SHARE_EXISTS' && again) {
       // The service stopped in the middle of the upload, which used the ID up.
       this.#fileIds.delete(input);
       return this.#upload(input, until, false);
     }
-    if (code === 'FILES_FULL') throw new BlockFileRefused(text.guest.filesFull);
-    if (code === 'SHARE_VIEW_ONLY') throw new BlockFileRefused(guestText.fileViewOnly);
-    if (code === 'SHARE_DAILY_LIMIT') throw new BlockFileRefused(guestText.daily);
-    if (code === 'SHARE_DISK') throw new BlockFileRefused(guestText.fileDisk);
+    if (refusal === 'FILES_FULL') throw new BlockFileRefused(text.guest.filesFull);
+    if (refusal === 'SHARE_VIEW_ONLY') throw new BlockFileRefused(guestText.fileViewOnly);
+    if (refusal === 'SHARE_DAILY_LIMIT') throw new BlockFileRefused(guestText.daily);
+    if (refusal === 'SHARE_DISK') throw new BlockFileRefused(guestText.fileDisk);
     throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
   }
 
@@ -528,7 +559,10 @@ export class GuestSession {
     if (this.#closed) return;
     const page = this.#shownPage;
     const told = this.#told;
-    if (!page || !told) return this.show({ kind: this.#dailyMs ? 'daily' : 'opening' });
+    if (!page || !told)
+      return this.show({
+        kind: this.#signedOut ? 'signed-out' : this.#dailyMs ? 'daily' : 'opening',
+      });
     const { writer } = told;
     if (this.#discussed?.writer !== writer)
       this.#discussed = { writer, value: { writer, ...this.#discussion } };
@@ -545,6 +579,7 @@ export class GuestSession {
       kind: 'ready',
       held,
       daily: this.#dailyMs > 0,
+      signedOut: this.#signedOut,
       full: this.#full || this.#texts.full,
       right: this.#right!,
       name: this.link.name,

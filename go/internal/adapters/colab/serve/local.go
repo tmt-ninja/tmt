@@ -246,6 +246,8 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 			switch refusal.Code {
 			case sharedCode:
 				return "", nil, pageowner.ErrShared
+			case topicCode:
+				return "", nil, pageowner.ErrTopic
 			case spaceFull:
 				return "", nil, colabstore.ErrSpaceFull
 			case "STOPPED":
@@ -408,6 +410,9 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		}
 		if code == 409 && refusalCode(reply) == sharedCode {
 			return nil, pageowner.ErrShared
+		}
+		if code == 409 && refusalCode(reply) == topicCode {
+			return nil, pageowner.ErrTopic
 		}
 		if code != 200 || strict(reply, &response) != nil {
 			return nil, ErrUnavailable

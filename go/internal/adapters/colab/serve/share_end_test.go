@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -185,23 +186,33 @@ func TestAnEndLeavesNoAnswerOnItsWay(t *testing.T) {
 				s, l := startStuck(t, c.mark)
 				r := c.ask(s)
 				whole := make(chan bool, 1)
+				instead := make(chan string, 1)
 				go func() {
 					resp, err := http.DefaultClient.Do(r)
 					if err != nil {
+						instead <- err.Error()
 						whole <- false
 						return
 					}
 					defer resp.Body.Close()
 					var got bytes.Buffer
 					_, err = got.ReadFrom(resp.Body)
+					instead <- fmt.Sprint(resp.Status, " ", err, " ", got.String())
 					whole <- err == nil && resp.StatusCode == 200 && bytes.Contains(got.Bytes(), l.mark)
 				}()
-				l.wait(t, l.begun)
+				select {
+				case <-l.begun:
+				case said := <-instead:
+					t.Fatal("the answer was not held, but came as: ", said)
+				case <-time.After(receiveWait):
+					all := make([]byte, 1<<20)
+					t.Fatalf("no answer began; what runs:\n%s", all[:runtime.Stack(all, true)])
+				}
 				end := viewLink
 				if ended {
 					end = c.link
 				}
-				s.owner("DELETE", "addresses/"+id(end), nil, 204)
+				s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(end), nil, 204)
 				if !l.answered.Load() {
 					t.Fatal("the answer to the end was not seen")
 				}
@@ -246,7 +257,7 @@ func TestAnEndLeavesNoRestOfADownload(t *testing.T) {
 	if _, err = io.CopyN(io.Discard, resp.Body, 1000); err != nil {
 		t.Fatal(err)
 	}
-	s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(editLink), nil, 204)
 	if !l.answered.Load() {
 		t.Fatal("the answer to the end was not seen")
 	}
@@ -276,7 +287,7 @@ func (l *stuckWrite) heldFrame(t *testing.T, s *runningShare) *guestTab {
 func TestAnEndLeavesNoFrameOnItsWay(t *testing.T) {
 	s, l := startStuck(t, `"page-changed"`)
 	viewer := l.heldFrame(t, s)
-	s.owner("DELETE", "addresses/"+id(viewLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(viewLink), nil, 204)
 	if !l.answered.Load() {
 		t.Fatal("the answer to the end was not seen")
 	}
@@ -335,7 +346,7 @@ func TestEndsThatMeetWaitForTheSameWrite(t *testing.T) {
 						if whole {
 							return s.startEnd(t, "pages/"+id(sharedPageID)+"/addresses")
 						}
-						return s.startEnd(t, "addresses/"+id(link))
+						return s.startEnd(t, "pages/"+id(sharedPageID)+"/addresses/"+id(link))
 					}
 					answers := []<-chan int{ask(first)}
 					l.wait(t, l.cutting) // the first is stored, and waits
@@ -410,7 +421,7 @@ func TestAnEndThatWasStoredLastsWithoutItsAnswer(t *testing.T) {
 	s := &sharer{t: t, dir: newShareFolder(t)}
 	kill, said := s.startKilled("__share-end-unanswered")
 	s.sharePlan()
-	answer := s.startEnd(t, "addresses/"+id(editLink))
+	answer := s.startEnd(t, "pages/"+id(sharedPageID)+"/addresses/"+id(editLink))
 	marker := make(chan string, 1)
 	go func() {
 		line, _ := said.ReadString('\n')
@@ -429,5 +440,5 @@ func TestAnEndThatWasStoredLastsWithoutItsAnswer(t *testing.T) {
 			t.Error(link, code)
 		}
 	}
-	s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses/"+id(editLink), nil, 204)
 }

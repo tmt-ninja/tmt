@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import {
+  $createRangeSelectionFromDom,
   $getRoot,
-  $getSelection,
   $isRangeSelection,
   type BaseSelection,
   type LexicalNode,
@@ -264,31 +264,43 @@ function Editor({
       document.addEventListener('pointercancel', release, true);
       document.addEventListener('keydown', release, true);
     };
+    let landing: ReturnType<typeof setTimeout> | undefined;
     const land = () => {
       if (pointer) return release();
-      // After the browser has put its own focus caret in the editor, and only while it is still
-      // there: moving the caret of a field the user has left would take focus back.
-      setTimeout(() => {
-        if (!editor.getRootElement()?.contains(document.activeElement)) return;
-        editor.update(
-          () => {
-            const selection = $getSelection();
-            if (selection === null || $atStart(selection)) $getRoot().selectEnd();
-          },
-          { discrete: true },
-        );
-      });
+      // After the browser has put its own focus caret in the editor.
+      clearTimeout(landing);
+      landing = setTimeout(landNow);
+    };
+    // On a busy page the first key can come before that timer, and its letter belongs after the
+    // content too (#9550).
+    const landNow = () => {
+      if (landing === undefined) return;
+      clearTimeout(landing);
+      landing = undefined;
+      // Moving the caret of a field the user has left would take focus back.
+      if (!editor.getRootElement()?.contains(document.activeElement)) return;
+      editor.update(
+        () => {
+          // The browser's caret: the editor hears of it only later.
+          const selection = $createRangeSelectionFromDom(window.getSelection(), editor);
+          if (selection === null || $atStart(selection)) $getRoot().selectEnd();
+        },
+        { discrete: true },
+      );
     };
     const unregister = editor.registerRootListener((root, previous) => {
       previous?.removeEventListener('pointerdown', press);
       previous?.removeEventListener('focus', land);
+      previous?.removeEventListener('keydown', landNow, true);
       previous?.removeEventListener('blur', release);
       root?.addEventListener('pointerdown', press);
       root?.addEventListener('focus', land);
+      root?.addEventListener('keydown', landNow, true);
       root?.addEventListener('blur', release);
     });
     return () => {
       unregister();
+      clearTimeout(landing);
       release();
     };
   }, [editor]);

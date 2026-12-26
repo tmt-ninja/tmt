@@ -8261,6 +8261,37 @@ async function heldMentionPage(page: Page) {
   return page.locator('#structured-page-fixture');
 }
 
+test('an agent chosen as the typing goes out, before the page draws it, is still mentioned', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec');
+  });
+  const item = page.locator('#structured-page-fixture [data-block-id="l2"]');
+  await item.getByText('滑過或選取是淡色底。').click();
+  const editor = item.locator('[contenteditable="true"]');
+  await editor.press(lineEnd);
+  // Enter comes in the same moment as the save of the typed @ (#9549).
+  await page.evaluate(() => {
+    const push = window.attempts.push.bind(window.attempts);
+    window.attempts.push = (...batches) => {
+      window.attempts.push = push;
+      const length = push(...batches);
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+      return length;
+    };
+  });
+  await editor.pressSequentially(' @');
+  await expect
+    .poll(() => page.evaluate(() => window.serveMarks('l2')))
+    .toEqual([expect.objectContaining({ mark: 'agent', value: 'tmt-gui-lead' })]);
+  expect(await page.evaluate(() => window.serveText('l2'))).toContain('@tmt-gui-lead ');
+});
+
 test('a late agent list leaves every @ row and the Enter choice in place', async ({ page }) => {
   const host = await heldMentionPage(page);
   const item = host.locator('[data-block-id="l2"]');

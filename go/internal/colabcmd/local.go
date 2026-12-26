@@ -142,6 +142,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if args[0] == "board" {
 		return c.board(ctx, args[1:])
 	}
+	if args[0] == "topic" {
+		return c.topic(ctx, args[1:])
+	}
 	if args[0] == "storage" {
 		return c.storage(ctx, args[1:])
 	}
@@ -726,6 +729,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			if project != "" && !slices.Contains(catalog.Projects, project) {
 				return errors.New("COLAB_PROJECT_NOT_FOUND")
 			}
+			catalog.WithoutTopics()
 			for _, p := range catalog.Pages {
 				if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
 					continue

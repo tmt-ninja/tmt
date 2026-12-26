@@ -457,8 +457,8 @@ export class PageChannel implements OrderedTexts {
       if (this.#watched && this.text(this.#watched.id) !== undefined)
         this.#watched.watcher.replaced();
       if (stored) this.#settle();
-      // Typing that was not stored has lost its place, and its sender decides again. What names its
-      // blocks, as a paste does, goes out again (#9118).
+      // Guests always get the whole page. Even after focus moved, the channel still
+      // knows the old text and can move an unacknowledged change over the new one.
       const waiting = [...(this.#sent ? [this.#sent] : []), ...this.#queue];
       const made = new Set<string>();
       const kept = waiting.filter((one) => before && this.#replace(one, before, made));
@@ -482,7 +482,7 @@ export class PageChannel implements OrderedTexts {
       for (const op of (edit?.body as { ops?: readonly BlockOp[] } | undefined)?.ops ?? [])
         if (op.op === 'insert') own.add(op.id);
     const known = ({ id }: PageOp) => id !== undefined && own.has(id);
-    if (!waiting.ops.some((op) => op.edit || known(op))) return false;
+    if (!waiting.ops.some((op) => op.edit || op.text || known(op))) return false;
     let { ops } = waiting;
     for (const id of new Set(ops.flatMap(({ id }) => id ?? []))) {
       const [was, now] = [before.blocks[id]?.text?.s, this.text(id)];

@@ -66,9 +66,10 @@ func (app application) runFreshPTYResume(ctx context.Context, root home.Root, in
 	if failure = freshSnapshotFailure(snapshot, failure); failure != nil {
 		return fail(failure)
 	}
-	// The built-in host launches only the Claude and Codex drivers.
-	if driver := freshDriver(snapshot); driver != nil && *driver != core.DriverClaude && *driver != core.DriverCodex {
-		return fail(resumeConflict())
+	if driver := freshDriver(snapshot); driver != nil {
+		if failure := (moveTarget{builtin: true}).builtinDriverRefusal(*driver); failure != nil {
+			return fail(failure)
+		}
 	}
 	plan, driver, failure := app.prepareFreshResume(ctx, root, bindings.store, inv, snapshot, stderr)
 	if failure != nil {

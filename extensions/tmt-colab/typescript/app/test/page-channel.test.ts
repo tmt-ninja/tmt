@@ -313,6 +313,35 @@ describe('a page of the page store in a tab', () => {
     expect([owner.page.blocks[ID]!.text!.s, a!.drawn]).toEqual(['>one!?', '>one!?']);
   });
 
+  it.each([false, true])(
+    'keeps a departed editor’s text on a whole-page join (stored: %s)',
+    async (stored) => {
+      const owner = new Owner('one');
+      const [a, b] = await open(owner, 2);
+      a!.type(3, 0, '!');
+      a!.flush();
+      await turn();
+      expect(a!.up).toHaveLength(1);
+      if (stored) expect(a!.step(true)).toBe(true);
+      a!.sync!.left = true;
+      a!.sync = undefined;
+      const next = new BlockTextSync(OTHER, 'other', undefined, a!.channel);
+      expect(next.ordered).toBe(true);
+      a!.drop();
+      b!.type(0, 0, '>');
+      b!.flush();
+      await settle([b!]);
+      owner.log = [];
+      a!.connect();
+      a!.step(true);
+      a!.step(false);
+      expect(a!.up).toHaveLength(stored ? 0 : 1);
+      await settle([a!, b!]);
+      expect(await a!.queue).toBe(true);
+      expect(owner.page.blocks[ID]!.text!.s).toBe('>one!');
+    },
+  );
+
   it('sends a paste again when the page came whole after a dropped connection', async () => {
     for (const reached of [false, true]) {
       const owner = new Owner('one');

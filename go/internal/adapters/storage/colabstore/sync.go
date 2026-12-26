@@ -95,7 +95,11 @@ func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext,
 		kind = "checkpoint"
 	}
 	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: kind, Namespace: string(e.Namespace), AuthorDevice: c.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
-	if !a.Policy.Writable() || h.Context != expected || !obj.VerifyAuthor(b.Signing) {
+	topic, err := topicPage(ctx, tx, e.Stream.Page)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !a.Policy.Writable() || topic && !checkpoint || h.Context != expected || !obj.VerifyAuthor(b.Signing) {
 		return 0, nil, ErrDenied
 	}
 	// An admitted owner may have sealed this before a same-epoch share

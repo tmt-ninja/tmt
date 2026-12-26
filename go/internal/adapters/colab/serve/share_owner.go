@@ -46,8 +46,6 @@ func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest
 	switch what := r.Method + " " + parts[0]; {
 	case what == "GET pages" && len(parts) == 1:
 		out, err = h.sharedPages(r.Context())
-	case what == "DELETE addresses" && len(parts) == 2 && valid:
-		err = h.change(func() error { return h.endAddresses(r.Context(), parts[1], "") })
 	case parts[0] != "pages" || !valid:
 	case len(parts) == 2 && r.Method == http.MethodPost:
 		err = h.change(func() error { return h.publishPage(w, r, parts[1]) })
@@ -59,6 +57,8 @@ func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest
 		err = h.change(func() error { return h.addAddress(w, r, parts[1]) })
 	case len(parts) == 3 && parts[2] == "addresses" && r.Method == http.MethodDelete:
 		err = h.change(func() error { return h.endAddresses(r.Context(), "", parts[1]) })
+	case len(parts) == 4 && parts[2] == "addresses" && r.Method == http.MethodDelete && colabmodel.ValidGeneratedID(parts[3]):
+		err = h.change(func() error { return h.endAddresses(r.Context(), parts[3], parts[1]) })
 	case len(parts) == 4 && parts[2] == "files" && r.Method == http.MethodGet && colabmodel.ValidGeneratedID(parts[3]):
 		var data []byte
 		if data, err = h.pages.File(r.Context(), parts[1], parts[3], false); err == nil {

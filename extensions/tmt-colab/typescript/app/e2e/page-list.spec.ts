@@ -1396,6 +1396,26 @@ test('a typed and a picked condition are one token inside the field at each widt
       });
 });
 
+test('a key that comes right after a keyboard focus types after the conditions', async ({
+  page,
+}) => {
+  await mount(page);
+  await scopeTo(page, 'design');
+  // On a busy page the first key comes before any timer that the focus started (#9550).
+  await page.evaluate(() => {
+    const later = window.setTimeout;
+    window.setTimeout = ((run: TimerHandler, ms = 0, ...args: unknown[]) =>
+      later(run, ms || 500, ...args)) as typeof window.setTimeout;
+  });
+  await search(page).focus();
+  await page.keyboard.type('draft');
+  await expect(search(page)).toHaveText(/project:design\s*draft$/);
+  // The late timer leaves the caret where the typing has it.
+  await page.waitForTimeout(600);
+  await page.keyboard.type('s');
+  await expect(search(page)).toHaveText(/project:design\s*drafts$/);
+});
+
 test('a picked project is not remembered; an older scope link or preference opens as the same token', async ({
   page,
 }) => {

@@ -1,3 +1,4 @@
+import { entered, guarded } from './access.mjs';
 import { upload, download } from './files.mjs';
 import { Bridge } from './bridge.mjs';
 import { Index, allowance, daily, index } from './limits.mjs';
@@ -12,10 +13,11 @@ function configured(env) {
   const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
   return (
     typeof env.HOST === 'string' &&
-    new RegExp('^' + label + '\\.' + label + '\\.workers\\.dev$').test(env.HOST) &&
+    new RegExp('^(?:' + label + '\\.){2,}' + label + '$').test(env.HOST) &&
     typeof env.OWNER_SHA256 === 'string' &&
     /^[a-f0-9]{64}$/.test(env.OWNER_SHA256) &&
-    (env.CLOSED === 'true' || env.CLOSED === 'false')
+    (env.CLOSED === 'true' || env.CLOSED === 'false') &&
+    guarded(env)
   );
 }
 function headers(type) {
@@ -84,9 +86,15 @@ async function app(env, url) {
     h['Content-Security-Policy'] = rendererPolicy;
   return new Response(body, { headers: h });
 }
+// Where a person signs in before opening a link, or again beside an open page.
+const signedIn =
+  '<!doctype html><html lang="en"><meta charset="utf-8"><title>Signed in · tmt</title>' +
+  '<p>You are signed in. Close this tab and go back to the page, or open its link now.</p></html>';
 const recovery = new Set(['pages', 'read', 'file', 'remove', 'end', 'list']);
 async function request(req, env) {
   if (!configured(env)) return refuse(503, 'UNAVAILABLE');
+  const guest = await entered(req, env);
+  if (!guest) return refuse(403, 'SIGN_IN');
   const url = new URL(req.url),
     origin = req.headers.get('Origin');
   if (
@@ -100,6 +108,11 @@ async function request(req, env) {
   if (origin !== null && (isOwner || origin !== url.origin || url.pathname.startsWith('/mcp/')))
     return refuse(403, 'INVALID');
   if (!isOwner && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
+  // Each service token opens one part, so that one alone can be taken back.
+  const part = isOwner ? 'owner' : url.pathname.startsWith('/mcp/') ? 'agent' : 'person';
+  if (guest.who !== part) return refuse(403, 'SIGN_IN');
+  if (url.pathname === '/signed-in' && req.method === 'GET')
+    return new Response(signedIn, { headers: headers('text/html; charset=utf-8') });
   if (!isOwner || !(await owner(req, env))) {
     if (
       !(await env.GATE.limit({ key: req.headers.get('CF-Connecting-IP') ?? 'anonymous' })).success
@@ -114,6 +127,9 @@ async function request(req, env) {
   const h = new Headers(req.headers);
   h.delete('Authorization');
   h.delete('X-Colab-List');
+  h.delete('Cf-Access-Jwt-Assertion');
+  h.delete('Cookie');
+  h.set('X-Colab-Until', String(guest.until));
   if (!isOwner) h.set('Authorization', 'Bearer ' + bearer(req));
   return env.PAGE.get(env.PAGE.idFromName(r.id)).fetch(new Request(req, { headers: h }));
 }
@@ -241,7 +257,7 @@ export class Page {
         req.headers.get('Sec-WebSocket-Protocol') !== 'colab-guest-v1'
       )
         return refuse(403, 'INVALID');
-      return sockets(this, r.id);
+      return sockets(this, r.id, Number(req.headers.get('X-Colab-Until')));
     }
     if (guest && !db.live()) return refuse(r.op === 'mcp' ? 404 : 401, 'SHARE_ENDED');
     let key = recovery.has(r.op) ? 'recovery' : 'owner';

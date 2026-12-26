@@ -2293,11 +2293,12 @@ each. A tab ends the connection on a change that does not follow the last one, a
   whether that was stored, and if not it goes out again from the revision the tab has by then.
   Until it has joined again the tab goes on showing what it had, so signed and typed content change
   together. What the tab changes while it joins, also for the first time, waits for `page-joined`. A change without an answer for 30 seconds ends the connection.
-- **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
-  was typed and is not in it is merged once, as a [block's text](#structured-pages-6004) is.
-  A change of blocks that was not stored, such as a paste, goes out again then, and a text changed with it
-  goes out as that change, moved by what differs. A tab that the serve forgot cannot
-  know what was stored, and sends nothing again.
+- **The page comes whole** for a guest or when the serve no longer has the changes between.
+  The tab moves unstored typing over the difference between the old and new text of its block,
+  even after the caret leaves. An unstored paste goes out again the same way. A tab that the
+  serve forgot cannot know what was stored, and sends nothing again.
+  A guest leaving with typing saved neither on the device nor at the service gets a browser warning.
+  If a change needs Retry, the reconnect notice leaves Retry visible.
 - **Who may join:** a device that may write the page, checked again whenever a change is stored. Removing
   a device ends its connections and refuses a change on its way. A link reader gets the page and sends
   nothing.
@@ -2530,8 +2531,8 @@ panics, a child makes the edit. A decode in this process cannot be stopped: one 
 a child may is the page's last one here until the process starts again, and is logged.
 
 The two documents of up to 8 pages (8 MiB of input together) stay open for the next edit, until five
-minutes without one. Each is found by the digest of the exact bytes it was made from. After a cleanup,
-a new epoch, another writer's change, an edit that was not stored or a restart nothing has that digest,
+minutes without one. Each is found by the digest of the exact bytes it was made from, and a page keeps
+only the last one. After a cleanup, a new epoch, another writer's change, an edit that was not stored or a restart nothing has that digest,
 and the page is decoded again from what is stored.
 
 #### Output of a child or Worker
@@ -4481,7 +4482,7 @@ refuses every type that it does not know.
 - With `archived` it is the line that is left on the page, and the page and the export show it so. Its blocks are on a page with
   the topic's ID, so it holds no block that is not deleted: a page with one is refused, and so is an insert, a move or a
   restore into it. That page has `meta.topicOf` `{page, code}`: the page with the line, and the topic's code there. Only a
-  page of blocks may have it, no operation sets it or `archived` yet, and a guest does not get it.
+  page of blocks may have it, no block operation sets it or `archived`, and a guest does not get it.
 - Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
   another place with its ID.
 - A guest edits its title and what it holds, and moves it. They do not make, delete or archive one, nor set its code or owner.
@@ -4492,6 +4493,39 @@ refuses every type that it does not know.
   the headings in it as one group, what follows it apart, and an archived one not at all. The export writes `<section data-topic>` with `<h2 data-topic>` and its blocks.
 - Sharing, taking a page home, the export and the check of a backup read it. A share service that is too old for it answers
   `COLAB_SHARE_SERVICE_OLD`, see [share-service-v1.md](share-service-v1.md).
+
+##### Archive a topic and bring it back
+
+`topic archive PAGE TOPIC` and `topic unarchive PAGE TOPIC` (`--check` changes nothing and says what would). `TOPIC` is the code
+or the ID. The owner's serve does it: `POST /.tmt/colab/local/topics`, and `POST /api/topics` for an owner's browser, with
+`{version: 1, operation, pageId, topicId, by, check?}`. The answer is `{pageId, topicId, title, archived, changed, blocks, files,
+threads, questions, record, apart}`; a repeat answers `changed: false`.
+
+- **Archive.** The topic's page is made first, empty, with `meta.topicOf`. It gets the files that the topic shows and a file
+  `conversations.json`. Then one transaction of the space writes both pages: the blocks are on the topic's page with their IDs,
+  and here they are deleted and the line has `archived`. Cut off before that, the topic is still open here and the page waits for
+  the next try: a topic that is open on its page counts, whatever its own page says.
+- **Bring back.** The files come first, then one transaction puts the blocks back in place and empties the topic's page, which
+  stays for the next archive. A block whose ID the page uses elsewhere by now gets another one. A line that is deleted comes back;
+  one that is cleaned up comes back at the end of the page. If the page is deleted, `apart` is true and the topic's page becomes
+  an ordinary page. The text does not need what was deleted here, which is cleaned up after seven days as ever.
+- **Comments** are signed for this page and stay in it, on the IDs of their blocks, also after a clean-up. They are at the topic
+  again when it is back. `conversations.json` is the serve's own statement of them, in the export's form: who, when, what, and
+  that one was deleted, without its text. It is only shown. It is never read as a comment, and nobody gets a right, a message or
+  a to-do from it. `record: true` says that some come back only so, as their page is gone.
+- **A record that is the only copy** of a comment goes on into the record of the next archive, which does not begin while the
+  earlier one cannot be read.
+- **Refused:** `COLAB_SHARED` while the page is shared, `COLAB_TOPIC_LOCKED` while an agent has a lock on the topic, around it or
+  in it, `COLAB_TOPIC_BUSY` while it keeps changing, `COLAB_TOPIC_UNFINISHED` when the time of one request is over (the same request goes on from there), `COLAB_TOPIC_FILES` without Remote if there are files or comments,
+  `COLAB_CAPACITY` when a page does not take the files and the record, `COLAB_SPACE_FULL`, `COLAB_TOPIC_DELETED` when the
+  topic's page was deleted, and `COLAB_TOPIC_UNKNOWN`. Room for the files is looked at before the topic gets a page, also by
+  `--check`. Files that a try listed which was cut off go when the next one does not need them.
+- **The topic's page** takes no edit, comment, file, lock, board or share (`COLAB_TOPIC_ARCHIVED`), and it is not archived itself.
+  It can be deleted. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
+  pages these are, only so that a list need not open them; `meta.topicOf` is what counts.
+- **A block and a page can have the same ID**, which is new. Whatever is kept by an ID names its page as well: locks and threads
+  are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and
+  work numbers have separate rows for a page and for a to-do, which a topic is not.
 
 #### Block text merge
 
