@@ -246,51 +246,81 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 		t.Fatalf("ls still says headless:\n%s", listed)
 	}
 	lives("headless", "--host", "headless")
-	// No Stop hook is sent for this turn. The runner closes the question,
-	// reports idle and lets the restart proceed.
+	// After the screen's confirmation it interrupts once, then requests
+	// an ordinary move. No Stop hook is sent for this turn.
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask again")
 	w.until("a waiting question", func() bool {
 		return len(stream().Questions) == 1 && w.member("worker").Session.Activity.State == "waiting"
 	})
-	if answer := w.api("member.interrupt", map[string]any{"identityId": w.member("worker").ID}); answer.Error.Code != "" {
+	interrupted := stream().Questions[0].ID
+	if answer := w.api("member.interrupt", map[string]any{"identityId": id}); answer.Error.Code != "" {
 		t.Fatal(answer)
 	}
 	w.until("an interrupted turn to release the member", func() bool {
 		s := stream()
-		return !s.Working && len(s.Questions) == 0 && slices.ContainsFunc(s.Events, func(e headless.Event) bool { return e.Kind == headless.EventQuestionGone && e.State == "over" }) && w.member("worker").Session.Activity.State == "idle"
+		return !s.Working && len(s.Questions) == 0 && slices.ContainsFunc(s.Events, func(e headless.Event) bool {
+			return e.Kind == headless.EventQuestionGone && e.ID == interrupted && e.State == "over" && e.Answer == nil
+		}) && w.member("worker").Session.Activity.State == "idle"
 	})
 	lives("pty", "--host", "pty")
+	// A queued message wins the gap between the two calls. The original
+	// confirmation must not end this next turn.
 	lives("headless", "--host", "headless")
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "please ask again")
 	w.until("another question", func() bool { return len(stream().Questions) == 1 })
-	w.run(0, "restart", "--host", "pty", "worker")
+	first := stream().Questions[0].ID
+	if outcome, err := headless.Send(w.ctx, w.root, w.member("worker").Pane, headless.Message{ID: talkUUID(), Text: "please ask after this turn", After: true}); err != nil || outcome != headless.OutcomeAccepted {
+		t.Fatalf("queue: %s %v", outcome, err)
+	}
+	if answer := w.api("member.interrupt", map[string]any{"identityId": id}); answer.Error.Code != "" {
+		t.Fatal(answer)
+	}
+	w.until("the queued turn to ask its own question", func() bool {
+		s := stream()
+		return s.Working && len(s.Questions) == 1 && s.Questions[0].ID != first && slices.ContainsFunc(s.Events, func(e headless.Event) bool {
+			return e.Kind == headless.EventQuestionGone && e.ID == first && e.State == "over" && e.Answer == nil
+		})
+	})
+	next := stream().Questions[0].ID
+	w.run(0, "restart", "--host", "pty", "--", id)
 	waiting := w.settled("worker", "waiting")
-	move := "restart --host pty --now worker"
+	if s := stream(); len(s.Questions) != 1 || s.Questions[0].ID != next || waiting.Session.Activity.State != "waiting" {
+		t.Fatalf("the ordinary move lost the new question: %+v", s)
+	}
+	move := "restart --host pty --now -- " + id
 	if got := w.run(1, "restart", "--host", "pty", "--now", "--json", "worker"); !strings.Contains(got, "HUMAN_REQUIRED") {
 		t.Fatalf("noninteractive move: %s", got)
 	}
 	person.answers(move, "will not be asked again", "n")
 	person.shows("Nothing changed")
-	if got := w.member("worker"); got.Operation == nil || got.Operation.ID != waiting.Operation.ID || len(stream().Questions) != 1 {
+	if got := w.member("worker"); got.Operation == nil || got.Operation.ID != waiting.Operation.ID || len(stream().Questions) != 1 || stream().Questions[0].ID != next {
 		t.Fatal("declining changed the waiting move")
 	}
-	interrupts := func() (count int) {
-		for _, record := range w.records() {
-			if record.Kind == "interrupt" {
-				count++
-			}
-		}
-		return count
+	// With no reply, show the terminal command. Leave the socket out of
+	// reach through confirmation and the move to prove it needs no reply.
+	socket = headless.SocketPath(w.root, waiting.Pane)
+	if err := os.Rename(socket, socket+"x"); err != nil {
+		t.Fatal(err)
+	}
+	fallback := w.api("member.interrupt", map[string]any{"identityId": id})
+	if fallback.Error.Code != "MEMBER_UNAVAILABLE" || fallback.Error.Fix != flavor.Binary+" "+move {
+		t.Fatalf("no terminal fallback: %+v", fallback)
 	}
 	starts = len(w.starts())
-	before := interrupts()
-	person.answers(move, "running step will end", "y")
+	beforeMove := len(w.records())
+	person.answers(strings.TrimPrefix(fallback.Error.Fix, flavor.Binary+" "), "running step will end", "y")
 	moved := w.settled("worker", "done", "failed")
 	lastMove := w.starts()[len(w.starts())-1]
 	if moved.Operation.State != "done" || len(w.starts()) != starts+1 || !lastMove.Resumed || lastMove.Session != session || lastMove.Prompt == "headless" {
 		t.Fatalf("move now: %+v %+v", moved.Operation, w.records())
 	}
-	if interrupts() != before+1 {
+	interrupts := 0
+	for _, record := range w.records()[beforeMove:] {
+		if record.Kind == "interrupt" {
+			interrupts++
+		}
+	}
+	if interrupts != 1 {
 		t.Fatalf("want one interrupt: %+v", w.records())
 	}
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")

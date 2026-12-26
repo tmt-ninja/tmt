@@ -2,6 +2,7 @@ package ops
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -405,5 +406,32 @@ func TestAChatOnlyMemberThatNeedsThePersonCountsForItsSquad(t *testing.T) {
 				t.Errorf("%s: the squad's row is %q, want %q", name, row, mark)
 			}
 		}
+	}
+}
+
+// When the runner does not confirm the stop, nothing is restarted, and the
+// person reads the command that moves the member from a terminal.
+func TestAWayOutThatCannotStopTheTurnNamesTheCommand(t *testing.T) {
+	folder := t.TempDir()
+	program, calls := filepath.Join(folder, "tmt"), filepath.Join(folder, "calls")
+	script := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\ncat > /dev/null\n" +
+		`echo '{"version":1,"error":{"code":"MEMBER_UNAVAILABLE","message":"The runner did not confirm.","fix":"tmt restart --host pty --now -- ID"}}'` + "\nexit 1\n"
+	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a, draw := askScene(t, askCommand("make"))
+	a.focus = 0
+	a.sendRestart("worker", restartRequest{identity: sceneMember, host: placeTerminal}, true)
+	if len(a.jobs) != 1 {
+		t.Fatalf("%d jobs", len(a.jobs))
+	}
+	a.jobs[0].work(&Core{executable: program})(a)
+	screen := draw()
+	show(t, screen)
+	if !strings.Contains(screen, "tmt restart --host pty --now -- ID") {
+		t.Errorf("no command:\n%s", screen)
+	}
+	if got, _ := os.ReadFile(calls); string(got) != "api\n" {
+		t.Errorf("calls %q, want only the interrupt", got)
 	}
 }

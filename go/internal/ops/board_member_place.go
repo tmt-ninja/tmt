@@ -182,12 +182,19 @@ func (a *boardApp) leaveChatOnly(id string) {
 // sendRestart asks for one restart; stops ends the running turn before it.
 func (a *boardApp) sendRestart(name string, request restartRequest, stops bool) {
 	a.submit("", func(core *Core) func(*boardApp) {
+		// A turn that ended meanwhile is no error. Without the runner's word a
+		// restart would wait for an end that may not come, so the person gets
+		// Core's command for a terminal instead.
+		var err *SquadError
 		if stops {
-			// The turn may have ended meanwhile. The restart waits for its end
-			// and says why when it cannot.
-			_, _ = core.APIWithin("member.interrupt", Obj("identityId", request.identity), interruptWithin)
+			_, err = core.APIWithin("member.interrupt", Obj("identityId", request.identity), interruptWithin)
+			if err != nil && err.Fix != "" {
+				err.Suggestion = "Run there: " + err.Fix
+			}
 		}
-		_, _, err := request.attempt(core)
+		if err == nil {
+			_, _, err = request.attempt(core)
+		}
 		return func(a *boardApp) {
 			if err != nil {
 				a.restartsRefused([]refusedRestart{{request: request, name: name, err: err}}, err.Message)

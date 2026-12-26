@@ -36,6 +36,7 @@ func (a *agent) serve(args []string) error {
 		fmt.Println(string(line))
 	}
 	turns, turn, asked := 0, "", ""
+	var queued string
 	note := func(method string, params map[string]any) {
 		params["threadId"], params["turnId"] = a.session, turn
 		say(map[string]any{"method": method, "params": params})
@@ -101,11 +102,31 @@ func (a *agent) serve(args []string) error {
 				return err
 			}
 			reply(map[string]any{"thread": map[string]string{"id": a.session}})
+		case "thread/queue/add":
+			queued = message.Params.Input[0].Text
+			reply(map[string]string{})
+		case "turn/interrupt":
+			if err := a.log("interrupt", turn); err != nil {
+				return err
+			}
+			reply(map[string]string{})
+			if turn != "" {
+				note("turn/completed", map[string]any{"turn": map[string]any{"id": turn, "status": "interrupted"}})
+				turn, asked = "", ""
+			}
+			if queued == "" {
+				continue
+			}
+			fallthrough
 		case "turn/start":
 			turns++
 			turn = fmt.Sprint("turn-", turns)
-			text := message.Params.Input[0].Text
-			reply(map[string]any{"turn": map[string]string{"id": turn}})
+			text := queued
+			queued = ""
+			if message.Method == "turn/start" {
+				text = message.Params.Input[0].Text
+				reply(map[string]any{"turn": map[string]string{"id": turn}})
+			}
 			note("turn/started", map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress"}})
 			if strings.Contains(text, "please ask") {
 				asked = "71"
@@ -127,15 +148,6 @@ func (a *agent) serve(args []string) error {
 			}
 			if err := finish(text); err != nil {
 				return err
-			}
-		case "turn/interrupt":
-			if err := a.log("interrupt", turn); err != nil {
-				return err
-			}
-			reply(map[string]string{})
-			if turn != "" {
-				note("turn/completed", map[string]any{"turn": map[string]any{"id": turn, "status": "interrupted"}})
-				turn, asked = "", ""
 			}
 		case "":
 			if asked == "" || string(message.ID) != asked {
