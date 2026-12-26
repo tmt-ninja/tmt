@@ -1,4 +1,4 @@
-import type { ComposerConnectionPresentation } from '../router.js';
+import type { ComposerConnectionPresentation } from '../page-notices.js';
 import { BrowserAction, BrowserChoice, BrowserChoiceGroup } from '@tmt/browser-ui/react';
 import { browserUiClasses as c } from '@tmt/browser-ui/static';
 import { useEffect, useId, useRef, type ReactNode } from 'react';

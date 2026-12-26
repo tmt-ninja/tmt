@@ -6,7 +6,7 @@ import { AnsweredStrip } from './answered-strip.js';
 import { QuestionAnswerCard } from './question-answer-card.js';
 import { AgentChip, AgentList, agentSentence } from './agent-chip.js';
 import type { AnchorPosition } from '../renderer.js';
-import type { ComposerConnectionPresentation } from '../router.js';
+import type { ComposerConnectionPresentation } from '../page-notices.js';
 import { offeredAgents } from '../agent-directory.js';
 import { AttachButton } from '../attachment-tray.js';
 import type { AskBinding, PageAsk } from '../ask-panel.js';
