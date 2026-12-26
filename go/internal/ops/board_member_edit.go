@@ -25,6 +25,8 @@ func (f editRow) label() string {
 	switch f.kind {
 	case "member":
 		return f.slot.label()
+	case "place":
+		return "Runs in"
 	case "context":
 		return "Context"
 	case "alert":
@@ -88,6 +90,7 @@ type memberEdit struct {
 	more        bool
 	// fresh starts a new conversation from the handoff notes.
 	fresh bool
+	placeEdit
 	// failed is the member's operation when Edit opened.
 	failed any
 	dialog tui.DialogState
@@ -242,6 +245,10 @@ func (e *memberEdit) plan(draft *memberDraft, loaded *launchLoaded) (*editPlan, 
 			}
 		}
 	}
+	if request, problem := e.move(draft); request != nil || problem != "" {
+		plan.runtime = request
+		return plan, problem
+	}
 	tool, model, effort := draft.text(slotTool), draft.text(slotModel), draft.text(slotEffort)
 	toolChanged := tool != e.initial[slotTool]
 	modelChanged := model != e.initial[slotModel] && model != ""
@@ -365,6 +372,9 @@ func (e *memberEdit) next(plan *editPlan) []string {
 	if plan.runtime == nil {
 		return append(numbered(steps), "Nothing restarts.")
 	}
+	if plan.runtime.host != "" {
+		return e.nextMove(steps, plan.runtime.host)
+	}
 	row := e.target.observation
 	old, tool := e.initial[slotTool], plan.runtime.driver
 	running := Path(row, "runningDriver") != nil
@@ -431,6 +441,9 @@ func (e *memberEdit) fields(draft *memberDraft, loaded *launchLoaded) []editRow 
 	}
 	if loaded != nil && draft.text(slotTool) != "" {
 		fields = append(fields, editRow{kind: "context"})
+	}
+	if e.offersPlace(loaded) {
+		fields = append(fields, editRow{kind: "place"})
 	}
 	return append(fields, editMember(slotSquad), editRow{kind: "more"})
 }
@@ -736,6 +749,7 @@ func (a *boardApp) openMemberEdit() {
 		dialog: tui.NewDialogState([]tui.FieldKind{tui.FieldText}, []tui.Button{tui.PrimaryButton("Cancel")})}
 	if target.squad == nil {
 		edit.failed = Path(a.references.agents[target.id].parameters, "operation")
+		edit.asks = len(a.openForms(snapshot, target.id)) > 0 || a.menuOf(target.id) != nil
 	}
 	edit.hidden = target.squad != nil && snapshot.Preferences.Hidden[target.squad.id]
 	for index := range edit.initial {
@@ -786,6 +800,10 @@ func recordedLaunch(observation *Object, preset *launchPreset) (model, effort st
 func (e *memberEdit) repeat(draft *memberDraft) {
 	o := readMemberOperation(Obj("operation", e.failed))
 	if o == nil || o.state != "failed" || o.kind != "restart" {
+		return
+	}
+	if o.fromHost != "" {
+		e.goal = o.host
 		return
 	}
 	draft.set(slotTool, o.driver)
@@ -900,6 +918,8 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		preview = []string{"⠋ Loading edit settings…"}
 	case problem != "":
 		preview = []string{"✕ " + problem}
+	case e.placeRefusal(fields) != nil:
+		preview = e.placeRefusal(fields)
 	case !plan.empty() && plan.target.squad == nil:
 		preview = e.next(plan)
 	case !plan.empty():
@@ -917,7 +937,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			if old := e.changedFrom(&c.draft, field); old != "" {
 				values = max(values, 10+clistyle.DisplayWidth(old)+3+max(clistyle.DisplayWidth(c.draft.text(field.slot)), 20)+2)
 			}
-		case "context", "more":
+		case "context", "more", "place":
 			values = max(values, 52)
 		default:
 			values = max(values, 34)
@@ -1059,6 +1079,14 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			text = map[bool]string{true: "On", false: "Off"}[e.hidden]
 		case "context":
 			text = e.context(c.draft.text(slotTool))
+		case "place":
+			text = e.placeText()
+			if e.goal != "" {
+				tui.PaintLeft(buffer, value, tui.Line{Spans: []tui.Span{tui.StyledSpan(placeWord(e.place())+" → ", look.role(clistyle.RoleDim)),
+					tui.StyledSpan(text, look.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold))}})
+				tui.PaintRight(buffer, value, tui.StyledLine("▾", selection(focused, clistyle.RoleMuted)))
+				continue
+			}
 		}
 		if field.kind == "more" {
 			place := "no window"
@@ -1117,7 +1145,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			fitted := strings.TrimRight(clistyle.Fit(text, room, clistyle.AlignLeft, clistyle.TruncateEnd), " ")
 			tui.PaintLeft(buffer, value, tui.StyledLine(fitted, selection(focused, clistyle.RoleText)))
 		}
-		if value.Width >= 2 && (field.kind != "context" || len(e.contexts(c.draft.text(slotTool))) > 1) {
+		if value.Width >= 2 && (field.kind != "place" || e.canMove()) && (field.kind != "context" || len(e.contexts(c.draft.text(slotTool))) > 1) {
 			tui.PaintRight(buffer, value, tui.StyledLine("▾", selection(focused, clistyle.RoleMuted)))
 		}
 	}

@@ -224,6 +224,9 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	// An open form docks above the composer; the chat that led to it stays.
 	if selected.Kind == TargetMember && a.rightTab == RightTalk && retained == nil {
 		if card := a.openForm(snapshot, selected.Identity); card != nil {
+			if card.ask != nil {
+				a.fitAsk(card, content)
+			}
 			// A form that does not fit takes the message field's padding, and
 			// then the row between them.
 			if input > 0 && !a.formFits(card, content) {

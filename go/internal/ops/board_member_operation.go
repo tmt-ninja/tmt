@@ -17,8 +17,11 @@ const operationShownMS = 30_000
 
 type memberOperation struct {
 	id, kind, state, driver, from, model, effort, reason string
-	fresh                                                bool
-	sinceMS                                              uint64
+	// host is where the member goes, and fromHost where it came from; empty
+	// when it stays.
+	host, fromHost string
+	fresh          bool
+	sinceMS        uint64
 }
 
 // verb is the operation's word: restart, restarting, restarted.
@@ -32,7 +35,7 @@ func (o *memberOperation) verb(ending string) string {
 func readMemberOperation(row any) *memberOperation {
 	text := func(key string) string { value, _ := Str(Path(row, "operation", key)); return value }
 	o := &memberOperation{id: text("id"), kind: text("kind"), state: text("state"), driver: text("driver"), from: text("from"),
-		model: text("model"), effort: text("effort"), reason: text("reason")}
+		model: text("model"), effort: text("effort"), reason: text("reason"), host: text("host"), fromHost: text("fromHost")}
 	if o.id == "" || o.kind == "" || o.state == "" {
 		return nil
 	}
@@ -79,6 +82,9 @@ func (a *boardApp) operationState(o *memberOperation, width int) (tui.Line, bool
 		mark, words = glyph.pick("⠋", "*"), []string{o.verb("ing")}
 		if o.driver != "" && o.driver != o.from {
 			words = append([]string{o.verb("ing") + " as " + o.driver}, words...)
+		}
+		if o.fromHost != "" {
+			words = append([]string{"moving to " + placeWord(o.host)}, words...)
 		}
 	case "stopping":
 		mark, words = glyph.pick("⠋", "*"), []string{"stopping…"}
@@ -166,6 +172,8 @@ func (a *boardApp) shortcut(is func(*Action) bool) string {
 type restartRequest struct {
 	identity, driver, model, effort string
 	fresh, whenIdle, cancel         bool
+	// host moves the member there, and takes nothing else with it.
+	host string
 	// agreed is what the person saw in the terminal and said yes to end.
 	agreed *terminalCheck
 }
@@ -174,6 +182,9 @@ func (r restartRequest) args() []string {
 	args := []string{"restart"}
 	if r.cancel {
 		return append(args, "--cancel")
+	}
+	if r.host != "" {
+		return append(args, "--host="+r.host)
 	}
 	for _, option := range [][2]string{{"--driver=", r.driver}, {"--model=", r.model}, {"--effort=", r.effort}} {
 		if option[1] != "" {
@@ -224,6 +235,9 @@ func (r restartRequest) attempt(core *Core) (id string, held *terminalCheck, err
 
 // again repeats a recorded restart.
 func (o *memberOperation) again(identity string, whenIdle bool) restartRequest {
+	if o.fromHost != "" {
+		return restartRequest{identity: identity, host: o.host}
+	}
 	return restartRequest{identity: identity, driver: o.driver, model: o.model, effort: o.effort, fresh: o.fresh, whenIdle: whenIdle}
 }
 
@@ -238,6 +252,9 @@ func (a *boardApp) operationChoices(identity string) []boardMenuEntry {
 	}
 	switch o.state {
 	case "waiting":
+		if o.fromHost != "" {
+			return []boardMenuEntry{entry("Cancel restart", restartRequest{identity: identity, cancel: true})}
+		}
 		return []boardMenuEntry{entry("Restart now", o.again(identity, false)), entry("Cancel restart", restartRequest{identity: identity, cancel: true})}
 	case "failed":
 		return []boardMenuEntry{entry("Retry restart", o.again(identity, true))}

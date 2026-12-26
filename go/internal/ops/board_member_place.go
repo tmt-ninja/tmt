@@ -1,0 +1,163 @@
+package ops
+
+import (
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// Edit's Runs in: a member's agent in a terminal, or without one. The move is
+// a restart of its own (contracts/headless-agents-v1.md).
+
+const (
+	placeHeadless = "headless"
+	placeTerminal = "pty"
+)
+
+// placeCheckWithin bounds the question to Core, which starts the provider for
+// its answer.
+const placeCheckWithin = 20 * time.Second
+
+// placeEdit is the place in an Edit.
+type placeEdit struct {
+	goal string // where Save moves the member; empty when it stays
+	// checked: Core said whether this member can run without a terminal.
+	checking, checked bool
+	refused           []string
+	// asks: the member waited for an answer when Edit opened.
+	asks bool
+}
+
+// placeWord names a place as the person knows it.
+func placeWord(host string) string {
+	if host == placeHeadless {
+		return "chat only"
+	}
+	return "a terminal"
+}
+
+func (e *memberEdit) place() string {
+	if Path(e.target.observation, "headless") == true {
+		return placeHeadless
+	}
+	return placeTerminal
+}
+
+// offersPlace: only while the experiment is on, or for a member that is there.
+func (e *memberEdit) offersPlace(loaded *launchLoaded) bool {
+	return loaded != nil && e.target.squad == nil && e.initial[slotTool] != "" && e.initial[slotTool] != plainTool &&
+		(e.place() == placeHeadless || loaded.config.headless)
+}
+
+func (e *memberEdit) canMove() bool {
+	return e.place() == placeHeadless || e.checked && e.refused == nil
+}
+
+func (e *memberEdit) cyclePlace() {
+	switch {
+	case e.goal != "":
+		e.goal = ""
+	case !e.canMove():
+	case e.place() == placeHeadless:
+		e.goal = placeTerminal
+	default:
+		e.goal = placeHeadless
+	}
+}
+
+func (e *memberEdit) placeText() string {
+	switch {
+	case e.goal != "":
+		return placeWord(e.goal)
+	case e.place() == placeHeadless:
+		return "chat only, no terminal"
+	case e.checking:
+		return "a terminal · checking if chat only is possible…"
+	case e.refused != nil:
+		return "a terminal · chat only is not possible now"
+	}
+	return "a terminal"
+}
+
+// placeRefusal says why the member cannot move, while its row has the focus.
+func (e *memberEdit) placeRefusal(fields []editRow) []string {
+	focus := e.dialog.Focus
+	if e.refused == nil || focus.Kind != tui.FocusField || focus.Index >= len(fields) || fields[focus.Index].kind != "place" {
+		return nil
+	}
+	return e.refused
+}
+
+// move is the restart that takes the member to its new place, nil when it
+// stays.
+func (e *memberEdit) move(draft *memberDraft) (*restartRequest, string) {
+	if e.goal == "" {
+		return nil, ""
+	}
+	for _, slot := range []memberSlot{slotTool, slotModel, slotEffort} {
+		if text := draft.text(slot); e.fresh || text != e.initial[slot] && text != "" {
+			return nil, "The move keeps the tool, model, effort and conversation. Move it first, then change them."
+		}
+	}
+	if conflict := readMemberConflict(e.target.observation); conflict != nil {
+		return nil, conflict.refusal()
+	}
+	return &restartRequest{identity: e.target.id, host: e.goal}, ""
+}
+
+// nextMove says what the move does and what will be missing.
+func (e *memberEdit) nextMove(steps []string, goal string) []string {
+	row, tool := e.target.observation, e.initial[slotTool]
+	switch {
+	case e.asks:
+		steps = append(steps, "waits: it asks you something now, and moves after your answer and the end of its turn")
+	case Path(row, "runningDriver") != nil && inTurn(row):
+		steps = append(steps, "waits until this turn ends")
+	}
+	host, _ := Str(Path(row, "location", "host"))
+	pane := "To have it in a pane instead: stop it, then run tmt resume --move -- " + e.target.name + " in that pane."
+	if goal == placeTerminal {
+		steps = append(steps, tool+" ends here and starts in TMT's own terminal, with this conversation")
+		return append(numbered(steps), pane, "Name, squad, notes and open requests stay.")
+	}
+	steps = append(steps, tool+" ends in its terminal and goes on in this chat, with this conversation")
+	lines := append(numbered(steps),
+		"You will miss: its live screen, and its own commands such as /model, /fast and /mcp.",
+		"Its questions and approvals come here, into the chat. An approval counts once.",
+		"If the start fails, it starts again where it was.")
+	back := "The way back is this field: it then starts in TMT's own terminal"
+	if host != "" && host != builtInHost {
+		return append(lines, back+", not in "+hostLabel(host)+".", pane)
+	}
+	return append(lines, back+".")
+}
+
+// checkPlace asks Core once per opened Edit whether the member can move.
+func (a *boardApp) checkPlace(owner *newMemberForm) {
+	e := owner.edit
+	if e == nil || !e.offersPlace(owner.loaded) || e.place() == placeHeadless || e.checking {
+		return
+	}
+	e.checking = true
+	id := e.target.id
+	a.submit("", func(core *Core) func(*boardApp) {
+		value, err := core.APIWithin("member.headlessCheck", Obj("identityId", id), placeCheckWithin)
+		return func(a *boardApp) {
+			e.checking, e.checked, e.refused = false, true, nil
+			switch {
+			case err != nil:
+				e.refused = []string{"Chat only could not be checked: " + singleLine(err.Message)}
+			case Path(value, "possible") != true:
+				reason, _ := Str(Path(value, "refusal", "reason"))
+				next, _ := Str(Path(value, "refusal", "nextStep"))
+				e.refused = []string{"Chat only is not possible: " + singleLine(reason)}
+				if code, _ := Str(Path(value, "refusal", "code")); next != "" && code != "HEADLESS_UNSUPPORTED" {
+					e.refused = append(e.refused, singleLine(next))
+				}
+			}
+			if e.refused != nil && e.goal == placeHeadless {
+				e.goal = ""
+			}
+		}
+	})
+}

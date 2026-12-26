@@ -330,6 +330,7 @@ func (a *boardApp) loadMemberForm() {
 				owner.loadEditPreset(preset, problem)
 			}
 			a.finishedNewMemberLoad(loaded, err)
+			a.checkPlace(owner)
 		}
 	})
 }
