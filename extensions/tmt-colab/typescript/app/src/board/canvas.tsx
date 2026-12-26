@@ -9,7 +9,11 @@ import {
   exportToCanvas,
 } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement, FileId } from '@excalidraw/excalidraw/element/types';
-import type { BinaryFileData, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import type {
+  AppState,
+  BinaryFileData,
+  ExcalidrawImperativeAPI,
+} from '@excalidraw/excalidraw/types';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
 import {
   BoardTools,
@@ -34,7 +38,6 @@ import { afterBoth, drawBoard, editScene, followScene, lineStyle, toneNotes } fr
 import {
   boardAreas,
   keepBoard,
-  parseBoard,
   tidyItems,
   type Area,
   type Board,
@@ -61,6 +64,17 @@ export interface Pictures {
   /** What shows a picture that was stored after this drawing had gone. */
   late(items: readonly BoardItem[]): void;
 }
+/** A person is in the middle of a stroke, a word or a move. */
+const inHand = (state: AppState) =>
+  !!(
+    state.newElement ||
+    state.multiElement ||
+    state.editingTextElement ||
+    state.selectedElementsAreBeingDragged ||
+    state.isResizing ||
+    state.isRotating ||
+    state.cursorButton === 'down'
+  );
 export interface BoardPicture {
   readonly picture: Blob;
   readonly structure: Board;
@@ -69,8 +83,11 @@ export interface BoardPicture {
 export interface BoardHandle {
   /** The whole board, or what is selected with the words and arrows that belong to it. */
   give(selected?: boolean): Promise<BoardPicture>;
-  /** Each returns what takes it back: only what it changed, whatever a person drew since. */
-  edit(edit: BoardEdit): () => void;
+  edit(edit: BoardEdit): void;
+  /** Goes to what an agent drew if it is out of sight, but not while a person has a stroke in hand. */
+  reveal(ids: readonly string[]): void;
+  /** After something went: goes back to what is left, if none of it is in sight. */
+  goBack(): void;
   /** Go to an empty place beside what is there. */
   area(): void;
   /** Look at a part of the board. */
@@ -85,7 +102,6 @@ export interface BoardHandle {
   busy(): boolean;
   /** What an empty board begins with. It is not a step to undo. */
   start(item: BoardItem): void;
-  replace(board: unknown): () => void;
   /** Put a picture into an empty place and look at it, or with its middle at a place in the window. */
   picture(
     file: Blob,
@@ -361,34 +377,11 @@ export function BoardCanvas({
       return { x, y, zoom: zoom.value };
     };
     const change = (elements: readonly ExcalidrawElement[]) =>
-      // One entry in the component's own undo, so one press takes an agent's drawing back.
+      // One entry in the component's own undo.
       api.updateScene({
         elements: toneNotes(elements, darkRef.current) ?? elements,
         captureUpdate: CaptureUpdateAction.IMMEDIATELY,
       });
-    const reversible = (run: () => void) => {
-      const all = () => new Map(api.getSceneElements().map((one) => [one.id, { ...one }] as const));
-      const before = all();
-      run();
-      const after = all();
-      return () => {
-        const fresh = (one: ExcalidrawElement) => ({
-          ...one,
-          version: Math.max(one.version, after.get(one.id)?.version ?? 0) + 1,
-          versionNonce: one.versionNonce + 1,
-        });
-        const now = api.getSceneElements();
-        const left = now.flatMap((one) => {
-          const was = before.get(one.id);
-          const made = after.get(one.id);
-          // Untouched by it, or changed again since by a person.
-          if (!made || was?.version === made.version || one.version !== made.version) return [one];
-          return was ? [fresh(was)] : [];
-        });
-        const removed = [...before.values()].filter(({ id }) => !after.has(id)).map(fresh);
-        change([...left, ...removed] as ExcalidrawElement[]);
-      };
-    };
     const narrow = () => api.getAppState().width < 590;
     /** What somebody else drew must not appear out of sight. */
     const inSight = (ids: readonly string[]) => {
@@ -450,47 +443,26 @@ export function BoardCanvas({
         });
       },
       edit: (edit) => {
-        const back = reversible(() =>
-          change(editScene(api.getSceneElements(), edit, handRef.current)),
-        );
+        change(editScene(api.getSceneElements(), edit, handRef.current));
         inSight([...(edit.put ?? []), ...(edit.change ?? [])].map(({ id }) => id));
-        return back;
       },
-      replace: (value) =>
-        reversible(() => {
-          const board = parseBoard(value);
-          const now = readBoard(api.getSceneElements() as never);
-          const wanted = new Set(board.items.map(({ id }) => id));
-          const same = new Map(now.items.map((item) => [item.id, JSON.stringify(item)]));
-          change(
-            editScene(
-              api.getSceneElements(),
-              {
-                remove: now.items.flatMap(({ id }) => (wanted.has(id) ? [] : [id])),
-                // An item that came back as it went out stays as the person drew it.
-                put: board.items.filter((item) => !same.has(item.id)),
-                change: board.items
-                  .filter(({ id }) => same.has(id))
-                  .filter((item) => same.get(item.id) !== JSON.stringify(item))
-                  // What an agent sees and has left out is gone; the rest of the drawing stays.
-                  .map((item) => {
-                    const was = now.items.find(({ id }) => id === item.id)!;
-                    const changed = Object.entries(item).filter(
-                      ([name, value]) => JSON.stringify(was[name]) !== JSON.stringify(value),
-                    );
-                    const left = Object.keys(was).filter((name) => !(name in item));
-                    return {
-                      ...Object.fromEntries(left.map((name) => [name, undefined])),
-                      ...Object.fromEntries(changed),
-                      id: item.id,
-                    };
-                  }),
-              },
-              handRef.current,
-            ),
-          );
-          inSight(board.items.map(({ id }) => id));
-        }),
+      reveal: (ids) => {
+        if (!inHand(api.getAppState())) inSight(ids);
+      },
+      goBack() {
+        const { items } = readBoard(api.getSceneElements() as never);
+        const { scrollX, scrollY, zoom, width, height } = api.getAppState();
+        const seen = items.some(
+          ({ at }) =>
+            at?.length === 4 &&
+            at[0]! + at[2]! > -scrollX &&
+            at[1]! + at[3]! > -scrollY &&
+            at[0]! < width / zoom.value - scrollX &&
+            at[1]! < (height - 70) / zoom.value - scrollY,
+        );
+        const last = boardAreas(items).at(-1);
+        if (last && !seen) made.show(last.at);
+      },
       async picture(file, name, [width, height], middle) {
         const id = crypto.randomUUID() as string as FileId;
         names.current.set(id, name);
@@ -933,15 +905,7 @@ export function BoardCanvas({
             setSelected((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
             onView({ x: state.scrollX, y: state.scrollY, zoom: state.zoom.value });
             latest.current = elements;
-            const busy =
-              state.newElement ||
-              state.multiElement ||
-              state.editingTextElement ||
-              state.selectedElementsAreBeingDragged ||
-              state.isResizing ||
-              state.isRotating ||
-              state.cursorButton === 'down';
-            if (!busy && api) handOver(api);
+            if (!inHand(state) && api) handOver(api);
           }}
         />
         {!readonly && (

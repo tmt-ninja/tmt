@@ -26,8 +26,17 @@ export function boardLine(page: string, line: BoardLine, ended = false) {
     ports.get(page)?.disconnect();
   }
 }
-export const boardFrame = (page: string, frame: Record<string, unknown>) =>
-  ports.get(page)?.receive(frame);
+export function boardFrame(page: string, frame: Record<string, unknown>) {
+  if (frame.type !== 'board-drawn') return ports.get(page)?.receive(frame);
+  for (const hear of drawn) hear(page, frame.board as string);
+}
+
+/** Hears of each board of a page that an agent draws on, also of those that are closed. */
+export function onDrawn(hear: (page: string, board: string) => void) {
+  drawn.add(hear);
+  return () => void drawn.delete(hear);
+}
+const drawn = new Set<(page: string, board: string) => void>();
 
 /** The page's open board. There is one at a time, and the one before it ends. */
 export function takeBoardLine(page: string, port: BoardPort) {

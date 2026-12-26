@@ -109,6 +109,12 @@ class Serve {
     else send();
   }
 }
+const wholeFrame = (type: string, value: unknown) => ({
+  type,
+  index: 0,
+  count: 1,
+  bytes: encodeBinary(text(JSON.stringify(value))),
+});
 const item = (id: string, more: object = {}): Item =>
   ({ id, kind: 'box', at: [0, 0, 1, 1], order: 'a1', ...more }) as Item;
 const tab = (page: string, watcher: Partial<BoardWatcher> = {}) => {
@@ -171,6 +177,100 @@ describe('a board in two tabs', () => {
     expect(waiting).toHaveBeenLastCalledWith(false);
     ann.channel.close();
     bob.channel.close();
+  });
+
+  it('hears of what an agent drew, now or while it was away, and takes it back in one change', () => {
+    const serve = new Serve();
+    const drawn = vi.fn();
+    const ann = tab('a9', { drawn });
+    serve.connect('a9');
+    put(ann.channel, item('a'));
+    const [b, c] = [item('b', { by: 'sol' }), item('c', { by: 'sol' })];
+    const change = {
+      revision: ++serve.revision,
+      writer: 'agent',
+      number: 1,
+      agent: 'sol',
+      ops: [
+        { id: 'b', put: b },
+        { id: 'c', put: c },
+      ],
+      undo: [
+        { id: 'b', delete: true },
+        { id: 'c', delete: true },
+      ] as const,
+    };
+    serve.items = new Map([...serve.items, ['b', b], ['c', c]]);
+    boardFrame('a9', wholeFrame('board-changed', { board: 'chat', change }));
+    expect(drawn).toHaveBeenCalledTimes(1);
+    expect(ann.channel.drawn).toEqual([change]);
+    expect(ann.moved).toHaveBeenCalledTimes(1);
+
+    const before = serve.changes.length;
+    ann.channel.takeBack([change]);
+    expect(serve.changes).toHaveLength(before + 1);
+    expect([...serve.items.keys()]).toEqual(['a']);
+    expect(ann.moved).toHaveBeenCalledTimes(2);
+    expect([...ann.channel.items.keys()]).toEqual(['a']);
+    ann.channel.takeBack([change]); // there is nothing left to take back
+    expect(serve.changes).toHaveLength(before + 1);
+    ann.channel.close();
+  });
+
+  it('takes back in a fresh tab what an agent added or changed and then removed', () => {
+    const serve = new Serve();
+    const ann = tab('c9');
+    const made = { writer: 'agent', agent: 'sol' };
+    const [a, b] = [item('a', { text: 'New' }), item('b', { by: 'sol' })];
+    serve.gone = new Map([
+      ['a', a],
+      ['b', b],
+    ]);
+    const line = { send: vi.fn() };
+    boardLine('c9', line);
+    const joined = {
+      board: 'chat',
+      revision: 3,
+      last: 0,
+      known: true,
+      whole: true,
+      gone: { a, b },
+      drawn: [
+        {
+          ...made,
+          revision: 2,
+          number: 1,
+          ops: [
+            { id: 'a', set: { text: 'New' } },
+            { id: 'b', put: b },
+          ],
+          undo: [
+            { id: 'a', set: { text: 'Mine' } },
+            { id: 'b', delete: true },
+          ],
+        },
+        {
+          ...made,
+          revision: 3,
+          number: 2,
+          ops: [
+            { id: 'a', delete: true },
+            { id: 'b', delete: true },
+          ],
+          undo: [
+            { id: 'a', restore: true },
+            { id: 'b', restore: true },
+          ],
+        },
+      ],
+    };
+    boardFrame('c9', wholeFrame('board-joined', joined));
+    ann.channel.takeBack(ann.channel.drawn);
+    expect([...ann.channel.items.values()]).toEqual([item('a', { text: 'Mine' })]);
+    const [, { change }] = line.send.mock.lastCall as [string, { change: { ops: BoardOp[] } }];
+    const taken = takeOps(serve.items, serve.gone, change.ops);
+    expect([...taken.items.values()]).toEqual([item('a', { text: 'Mine' })]);
+    ann.channel.close();
   });
 
   it('stores a picture again before what shows it, if the board gave its room away', async () => {

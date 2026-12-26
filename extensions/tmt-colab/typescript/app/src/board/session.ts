@@ -45,6 +45,7 @@ export async function openSession(
       moved: (items) => session.watcher?.moved(items),
       refused: (code, message) => session.watcher?.refused?.(code, message),
       waiting: (waits) => session.watcher?.waiting?.(waits),
+      drawn: () => session.watcher?.drawn?.(),
     }),
   };
   return session;

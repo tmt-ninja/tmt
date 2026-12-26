@@ -1,31 +1,34 @@
 // The board beside its conversation (#9466). It lies over the page, never over the conversation.
 import './dock.css';
 import { Maximize2, Minimize2, Plus, Presentation, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { getTheme, subscribeTheme } from '../theme.js';
 import {
   closeBoard,
   give,
+  keepSettled,
   keepView,
+  loadSettled,
   loadView,
   PASSAGE,
   phone,
   putAside,
-  takeFromAgent,
   takeWaiting,
   tellMissed,
   useOpenBoard,
-  type FromAgent,
 } from './boards.js';
 import { BoardCanvas, type BoardHandle, type BoardView } from './canvas.js';
-import type { Item, Items } from './record.js';
+import { type BoardOp, type AppliedBoardChange, type Item, type Items } from './record.js';
 import { addLate, closeSession, openSession, type Session } from './session.js';
 import { withUnknown, type Area, type BoardItem } from './structure.js';
 import type { BoardWatcher } from './sync.js';
-
-/** What an agent adds is blue unless it says otherwise, so that a person sees whose it is. */
-const inBlue = (item: BoardItem): BoardItem =>
-  item.color || item.kind === 'note' || item.kind === 'picture' ? item : { ...item, color: 'blue' };
 
 /** Why the board does not take a change, for the person who drew it. */
 const WHY: Record<string, string> = {
@@ -40,6 +43,35 @@ const reason = (code: string, message?: string) =>
   WHY[code] ?? (code === 'COLAB_STALE_BASE' ? LOST : (message ?? 'The board could not take that.'));
 const afterwards = (code: string, message?: string) =>
   tellMissed(`What you drew last is not on it. ${reason(code, message)}`);
+/** Who drew, and in words what their Undo still has to take back. The board is the owner's, so what
+ * no agent had drawn is "yours". */
+function agentsDid(changes: readonly AppliedBoardChange[], undo: readonly BoardOp[]) {
+  if (!undo.length) return undefined;
+  const persons = new Set(changes.flatMap(({ others }) => others ?? []));
+  const verbs = new Map<string, Set<string>>();
+  const back = new Set(undo.flatMap((op) => ('restore' in op ? [op.id] : [])));
+  for (const op of undo) {
+    if (back.has(op.id) && !('restore' in op)) continue; // it also gets its old fields again
+    const verb = 'delete' in op ? 'added' : 'restore' in op ? 'removed' : 'changed';
+    const kind = verb !== 'added' && persons.has(op.id) ? `${verb} of yours` : verb;
+    verbs.set(kind, (verbs.get(kind) ?? new Set()).add(op.id));
+  }
+  const did = ['added', 'changed', 'changed of yours', 'removed', 'removed of yours'].flatMap(
+    (kind) => {
+      const many = verbs.get(kind)?.size;
+      const [verb, ...whose] = kind.split(' ');
+      if (!many) return [];
+      return [
+        [verb!, many, ...(whose.length ? whose : [many === 1 ? 'thing' : 'things'])].join(' '),
+      ];
+    },
+  );
+  return {
+    by: [...new Set(changes.map((change) => change.agent!))].join(' and '),
+    did: did.join(', '),
+    verb: did.length > 1 ? 'did' : did[0]!.split(' ')[0],
+  };
+}
 interface Loaded {
   readonly key: string;
   readonly session: Session;
@@ -64,7 +96,16 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
   const shown = useRef<Items>(new Map());
   const [ready, setReady] = useState<BoardHandle>();
   const [notice, setNotice] = useState<string>();
-  const [agent, setAgent] = useState<{ by: string; count: number; takeBack(): void }>();
+  const [settled, setSettled] = useState(0);
+  /** An Undo that the serve has not answered. If it is refused, the agent's drawing is there again,
+   * and so is its Undo. */
+  const undoing = useRef<number>(undefined);
+  /** The channel keeps the board, and this draws the bar for what agents did again. */
+  const [, again] = useReducer((times: number) => times + 1, 0);
+  const settle = (key: string, revision: number) => {
+    keepSettled(key, revision);
+    setSettled(revision);
+  };
   const [asking, setAsking] = useState(false);
   const [areas, setAreas] = useState<(Area & { readonly picture: string })[]>();
   const [count, setCount] = useState(0);
@@ -75,13 +116,13 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
   const [keys, setKeys] = useState(false);
   useEffect(() => {
     setReady(undefined);
-    setAgent(undefined);
     setAreas(undefined);
     setAsking(false);
     setNotice(undefined);
     setLoaded(undefined);
     setRefused(undefined);
     setSlow(false);
+    undoing.current = undefined;
     if (!key) return;
     let current = true;
     let session: Session | undefined;
@@ -89,7 +130,11 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
     const wait = (waits: boolean) => {
       clearTimeout(timer);
       if (waits) timer = setTimeout(() => current && setSlow(true), 2000);
-      else if (current) setSlow(false);
+      else if (current) {
+        setSlow(false);
+        if (undoing.current) settle(key, undoing.current);
+        undoing.current = undefined;
+      }
     };
     const watcher: BoardWatcher = {
       moved: (items) => {
@@ -97,14 +142,17 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
         if (!handle.current) return;
         const before = shown.current;
         shown.current = items;
+        if (session?.channel.drawn.length) again();
         handle.current.follow(before as never, items as never);
       },
       refused: (code, message) => {
         if (!current) return;
+        undoing.current = undefined;
         setNotice(reason(code, message));
         if (code in WHY) setRefused(code);
       },
       waiting: wait,
+      drawn: () => current && again(),
     };
     void (async () => {
       wait(true);
@@ -139,31 +187,28 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
     else setNotice((now) => (now && Object.values(WHY).includes(now) ? undefined : now));
     setRefused(undefined);
   }, [shut, key]);
-  const show = (board: BoardHandle, drawn: FromAgent) => {
-    const by = drawn.by ?? 'An agent';
-    const added = 'board' in drawn ? drawn.board.items : (drawn.edit.put ?? []);
-    const takeBack =
-      'board' in drawn
-        ? board.replace({ ...drawn.board, items: drawn.board.items.map(inBlue) })
-        : board.edit({ ...drawn.edit, put: drawn.edit.put?.map(inBlue) });
-    setAgent({
-      by,
-      count: added.length + ('edit' in drawn ? (drawn.edit.change ?? []).length : 0),
-      takeBack,
-    });
-  };
+  const channel = loaded?.session.channel;
+  // What nobody has said Undo or Keep to, and what of it can still be taken back.
+  const drawn = channel?.drawn.filter(({ revision }) => revision > settled) ?? [];
+  const agent = ready && channel && agentsDid(drawn, channel.undoOf(drawn));
+  const newest = drawn.at(-1)?.revision;
+  useEffect(() => {
+    if (ready && channel && newest)
+      ready.reveal(drawn.flatMap(({ ops }) => ops.map(({ id }) => id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, channel, newest]);
+  useEffect(() => {
+    if (!key) return;
+    const hear = () => setSettled(loadSettled(key));
+    hear();
+    addEventListener('storage', hear);
+    return () => removeEventListener('storage', hear);
+  }, [key]);
   // Each request to open, also of a board that is open already, may bring a picture or a place.
   useEffect(() => {
     if (!open || !ready) return;
     if (open.conversation.passage && !loaded?.items.length)
       ready.start({ id: PASSAGE, kind: 'words', text: open.conversation.passage });
-    for (const drawn of takeFromAgent(open.conversation.key)) {
-      try {
-        show(ready, drawn);
-      } catch (error) {
-        setNotice(`An agent's drawing could not be shown. ${(error as Error).message}`);
-      }
-    }
     const { view, drawing } = takeWaiting();
     if (view) ready.look(view);
     if (drawing) void ready.picture(drawing.file, drawing.name, drawing.size);
@@ -415,24 +460,27 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
                 {agent.by.slice(0, 1).toUpperCase()}
               </span>
               <span>
-                {agent.by} added {agent.count} {agent.count === 1 ? 'thing' : 'things'}
+                {agent.by} {agent.did}
               </span>
-              <button
-                type="button"
-                className="board-button"
-                aria-label={`Undo what ${agent.by} added`}
-                onClick={() => {
-                  agent.takeBack();
-                  setAgent(undefined);
-                }}
-              >
-                Undo
-              </button>
+              {!closed && (
+                <button
+                  type="button"
+                  className="board-button"
+                  aria-label={`Undo what ${agent.by} ${agent.verb}`}
+                  onClick={() => {
+                    undoing.current = newest;
+                    channel.takeBack(drawn);
+                    ready!.goBack();
+                  }}
+                >
+                  Undo
+                </button>
+              )}
               <button
                 type="button"
                 className="board-button"
                 data-first
-                onClick={() => setAgent(undefined)}
+                onClick={() => settle(key!, newest!)}
               >
                 Keep
               </button>

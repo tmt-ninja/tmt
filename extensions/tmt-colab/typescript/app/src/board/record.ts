@@ -16,6 +16,11 @@ export interface AppliedBoardChange {
   readonly writer: string;
   readonly number: number;
   readonly ops: readonly BoardOp[];
+  /** The agent that made it, and what takes it back. */
+  readonly agent?: string;
+  readonly undo?: readonly BoardOp[];
+  /** The things in it that a person had drawn. */
+  readonly others?: readonly string[];
 }
 
 const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
@@ -76,6 +81,57 @@ export function changeOps(before: Items, after: Items, trash: Items = new Map())
 }
 const own = (item: Item) =>
   Object.entries(item).filter(([key, value]) => !served.has(key) && value !== undefined);
+
+/** What takes some changes of agents back on the board as it is now. What somebody changed since stays,
+ * and so does what an arrow that stays holds on to. `trash` has what they removed. */
+export function takeBack(
+  items: Items,
+  changes: readonly AppliedBoardChange[],
+  trash: Items = new Map(),
+): BoardOp[] {
+  let now = items;
+  const gone = new Map(trash);
+  for (const { ops, undo = [] } of changes.toReversed()) {
+    const made = new Map<string, BoardOp>(ops.map((op) => [op.id, op]));
+    const untouched = (id: string) => {
+      const [item, op] = [now.get(id), made.get(id)];
+      return !!item && !!op && 'put' in op && same(sorted(item), sorted(op.put));
+    };
+    const goes = new Set(undo.flatMap((op) => ('delete' in op && untouched(op.id) ? [op.id] : [])));
+    const step = undo.flatMap((op): BoardOp[] => {
+      if ('delete' in op) return [];
+      if ('restore' in op) return [op];
+      if ('put' in op) return untouched(op.id) ? [op] : [];
+      const [item, change] = [now.get(op.id), made.get(op.id)];
+      const set =
+        item && change && 'set' in change ? change.set : change && 'put' in change && change.put;
+      if (!item || !set) return [];
+      const fields = Object.entries(op.set).filter(([key]) =>
+        same(item[key] ?? null, set[key] ?? null),
+      );
+      return fields.length ? [{ id: op.id, set: Object.fromEntries(fields) }] : [];
+    });
+    now = applyOps(now, step, gone);
+    // One arrow that stays can keep another one, and that one its own ends.
+    for (let count = -1; count !== goes.size;) {
+      count = goes.size;
+      for (const { id, from, to } of now.values())
+        if (!goes.has(id)) for (const end of [from, to]) goes.delete(end as string);
+    }
+    for (const id of goes) gone.set(id, now.get(id)!);
+    now = applyOps(
+      now,
+      [...goes].map((id) => ({ id, delete: true })),
+    );
+  }
+  // Only what is different in the end: a thing that came and went in between is no change.
+  return changeOps(items, now, trash);
+}
+/** What lies over what is not a change to the thing: one that is drawn below it moves its order. */
+const sorted = (item: Item) =>
+  own(item)
+    .filter(([key]) => key !== 'order')
+    .toSorted(([one], [other]) => (one < other ? -1 : 1));
 
 /** One item after two people changed it at once: what `mine` changed since `base`, over `theirs`. */
 export function mergeItem(base: Item, mine: Item, theirs: Item): Item {

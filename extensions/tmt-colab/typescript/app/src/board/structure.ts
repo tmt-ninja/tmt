@@ -452,7 +452,7 @@ export function placeItems(items: readonly BoardItem[]): (BoardItem & { readonly
     if (item.kind === 'words') return [Math.max(width, 16), Math.max(height, 20)];
     if (item.kind === 'picture') return [240, 160];
     const wide = item.shape ? 1.5 : 1;
-    return [Math.max(150, (width + 36) * wide), Math.max(58, (height + 36) * wide)];
+    return [round(Math.max(150, (width + 36) * wide)), round(Math.max(58, (height + 36) * wide))];
   };
   const things = items.filter((item) => !joins(item) && item.kind !== 'mark');
   const loose = things.filter(({ at }) => !at);

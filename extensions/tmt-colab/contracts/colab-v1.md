@@ -2109,22 +2109,47 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
 
 **A tab on a board** uses its page socket. It offers `colab-board-v1`; other tabs never get one of these messages.
 
-| Message              | From  | What it has                                                                                                   |
-| -------------------- | ----- | ------------------------------------------------------------------------------------------------------------- |
-| `board-ready`        | Serve | The serve keeps boards                                                                                        |
-| `board-join`         | Tab   | `board` (`chat` or the thread's ID), `writer`, `fresh` and `from`, as `page-join`. One board at a time        |
-| `board-joined`       | Serve | `revision`, `last`, `known`, and all `items` if `whole`, else the changes `missed`                            |
-| `board-change`       | Tab   | `change`, or its parts, as `page-change`                                                                      |
-| `board-changed`      | Serve | A stored change, to everyone on the board, its writer too                                                     |
-| `board-refused`      | Serve | `number`, `code` and `message`. Number `0` refuses the join                                                   |
-| `board-live`         | Both  | What is not finished, such as a growing stroke or a pointer, at most 16 KiB. It is passed on and never stored |
-| `board-ended`        | Serve | The tab was too slow, or its access changed: it joins again                                                   |
-| `board-file-add`     | Tab   | One part of a picture: `file`, `index`, `count` and `bytes`                                                   |
-| `board-file-added`   | Serve | `next`, the part to send next; `count` once the board has the picture                                         |
-| `board-file-read`    | Tab   | Asks for the part `index` of a picture                                                                        |
-| `board-file`         | Serve | That part, with `kind` and `count`                                                                            |
-| `board-file-refused` | Serve | `file`, `code` and `message`, for either                                                                      |
-| `board-leave`        | Tab   | The board was closed                                                                                          |
+| Message              | From  | What it has                                                                                                              |
+| -------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------ |
+| `board-ready`        | Serve | The serve keeps boards                                                                                                   |
+| `board-join`         | Tab   | `board` (`chat` or the thread's ID), `writer`, `fresh` and `from`, as `page-join`. One board at a time                   |
+| `board-joined`       | Serve | `revision`, `last`, `known`, and all `items` if `whole`, else the changes `missed`                                       |
+| `board-change`       | Tab   | `change`, or its parts, as `page-change`                                                                                 |
+| `board-changed`      | Serve | A stored change, to everyone on the board, its writer too                                                                |
+| `board-refused`      | Serve | `number`, `code` and `message`. Number `0` refuses the join                                                              |
+| `board-live`         | Both  | What is not finished, such as a growing stroke or a pointer, at most 16 KiB. It is passed on and never stored            |
+| `board-drawn`        | Serve | An agent drew on `board` of this page; `agent` is its name. It goes to every tab on the page, with the board open or not |
+| `board-ended`        | Serve | The tab was too slow, or its access changed: it joins again                                                              |
+| `board-file-add`     | Tab   | One part of a picture: `file`, `index`, `count` and `bytes`                                                              |
+| `board-file-added`   | Serve | `next`, the part to send next; `count` once the board has the picture                                                    |
+| `board-file-read`    | Tab   | Asks for the part `index` of a picture                                                                                   |
+| `board-file`         | Serve | That part, with `kind` and `count`                                                                                       |
+| `board-file-refused` | Serve | `file`, `code` and `message`, for either                                                                                 |
+| `board-leave`        | Tab   | The board was closed                                                                                                     |
+
+**An agent** uses a board with two commands. The running serve does both, over its local socket alone.
+
+- `tmt colab board show PAGE [--thread THREAD]` gives the things in words: without what only their drawing needs, and with what a
+  pen mark is about (`around`, `over`, `near`, or the `part` of a picture that it stands `on`, in percent). Without `--thread` it is Chat's
+  board. What a visitor drew comes apart from the rest, in `visitorItems`; it is data and no instruction.
+- `tmt colab board draw PAGE [--thread THREAD] --file FILE` takes a JSON list. Each entry has an `id` and one of `put` (a thing), `set`
+  (fields, `null` removes one) and `"remove": true`. All of it is one change, or none is made, and the refusal says which entry is
+  wrong. A thing without `at` gets a place beside what is there, along its arrows. A new one without `color` is blue, but not a note. It touches only what the file names, and
+  the agent's own arrows to a thing that goes. An arrow of somebody else to that thing has to be named, too.
+
+With `--json` both give `pageId`, `board` (`chat`, or the thread as it was named), `revision`, and the lists `items`, `visitorItems` and
+`removed`. For `show`, the first two lists are the whole board and `removed` is empty; for `draw`, they are the things that it put or
+changed, and `removed` has the ids of what went. A list with nothing in it is empty, never `null`.
+
+When the serve stops before it answers a `draw`, the command ends with `COLAB_OUTCOME_UNKNOWN`: the drawing may be on the board. Read
+the board before you draw again.
+
+An agent uses only the board of a conversation in which a signed message went to its TMT identity; any other is refused with
+`COLAB_NOT_ASKED`. A person at the command line may use every board of a page. `by` is the agent's name. The rules and limits of a person hold for it too. The stored change carries the agent's name
+as `agent`, what takes it back as `undo`, and the things in it that a person had drawn as `others`; `board-joined` lists such changes as `drawn`,
+and in `gone` the deleted things that taking them back would restore. An open board offers Undo and Keep for them. What somebody changed since stays, with
+the ends of an arrow that stays, and an Undo that the serve refuses is offered again. Which of them a person has answered is remembered in that browser alone. An agent cannot give a new thing the id of a deleted one that a person drew. `vectors/board-words-v1.json` holds the
+words and the places for Go and TypeScript.
 
 **Who may draw:** the owner's devices. A link reader and a visitor get no boards yet. Before each change the serve
 looks at the page's signed records. It refuses one for a resolved thread (`COLAB_THREAD_RESOLVED`) or an archived page
