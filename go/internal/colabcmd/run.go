@@ -43,6 +43,9 @@ type command struct {
 	app             fs.FS
 	json            bool
 	stop            atomic.Bool
+	// decoding replaces how long one decode of a read may take, in a test that is
+	// not about speed.
+	decoding time.Duration
 	// caller is who the running block command acts for.
 	caller blockCaller
 	// start replaces the background start in a test.
