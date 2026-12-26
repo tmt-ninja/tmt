@@ -100,9 +100,9 @@ func short(v any, most int) bool {
 
 const boardReach = 10_000_000 // no place is further out
 
-// validBoardField checks a field that this version knows. One that it does not
+// ValidBoardField checks a field that this version knows. One that it does not
 // know is kept as it came.
-func validBoardField(key string, v any) bool {
+func ValidBoardField(key string, v any) bool {
 	id := func(v any) bool { s, _ := v.(string); return boardID.MatchString(s) }
 	switch key {
 	case "kind", "color", "shape":
@@ -244,7 +244,7 @@ func (r *BoardResult) apply(op BoardOp, trash Board, by BoardAuthor) error {
 		}
 		next := copied(op.Put)
 		for key, v := range next {
-			if key != "id" && !validBoardField(key, v) {
+			if key != "id" && !ValidBoardField(key, v) {
 				return ErrInvalid
 			}
 		}
@@ -261,7 +261,7 @@ func (r *BoardResult) apply(op BoardOp, trash Board, by BoardAuthor) error {
 	}
 	set := map[string]any{}
 	for key, v := range op.Set {
-		if key == "id" || key == "kind" || slices.Contains(served, key) || !boardKey.MatchString(key) || v != nil && !validBoardField(key, v) {
+		if key == "id" || key == "kind" || slices.Contains(served, key) || !boardKey.MatchString(key) || v != nil && !ValidBoardField(key, v) {
 			return ErrInvalid
 		}
 		if old != nil && !sameJSON(old[key], v) {

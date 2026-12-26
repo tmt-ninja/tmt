@@ -117,9 +117,13 @@ export class BoardChannel implements BoardPort {
     const ops = changeOps(this.#shown, items, this.#gone);
     this.#draw(ops);
   }
-  /** Takes back what agents drew, as one change. */
+  /** What takes back what agents drew. */
+  undoOf(changes: readonly AppliedBoardChange[]): readonly BoardOp[] {
+    return takeBack(this.#shown, changes, this.#gone);
+  }
+  /** Takes it back, as one change. */
   takeBack(changes: readonly AppliedBoardChange[]): void {
-    this.#draw(takeBack(this.#shown, changes));
+    this.#draw(this.undoOf(changes));
     this.watcher.moved(this.#shown);
   }
   #draw(ops: readonly BoardOp[]) {
@@ -204,6 +208,7 @@ export class BoardChannel implements BoardPort {
     this.#number = joined.last;
     this.#joined = true;
     const before = this.#shown;
+    for (const [id, item] of Object.entries(joined.gone ?? {})) this.#gone.set(id, item);
     if (!joined.whole) for (const change of joined.missed ?? []) this.#order(change);
     else {
       const items: Items = new Map(Object.entries(joined.items ?? {}));
@@ -385,4 +390,6 @@ interface Joined {
   readonly missed?: readonly AppliedBoardChange[];
   /** The changes of agents that are still kept, missed or not. */
   readonly drawn?: readonly AppliedBoardChange[];
+  /** The deleted things that taking those back would bring back. */
+  readonly gone?: Record<string, never>;
 }

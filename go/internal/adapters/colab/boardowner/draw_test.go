@@ -156,6 +156,9 @@ func TestAnAgentHearsWhatIsWrongAndNothingIsDrawn(t *testing.T) {
 		`[` + good + `{"id":"z","put":{"kind":"circle"}}]`:                          "\"kind\" is one of",
 		`[` + good + `{"id":"z","put":{"kind":"box","color":"#f00"}}]`:              "\"color\" is one of",
 		`[` + good + `{"id":"z","put":{"kind":"box","at":[1.5,2]}}]`:                "whole pixels",
+		`[` + good + `{"id":"z","put":{"kind":"box","at":[0,0,-1,10]}}]`:            "operation 2 (\"z\"): \"at\"",
+		`[` + good + `{"id":"a","set":{"thick":0}}]`:                                "operation 2 (\"a\"): the board does not take this value of \"thick\"",
+		`[` + good + `{"id":"z","put":{"kind":"box","text":5}}]`:                    "operation 2 (\"z\"): the board does not take this value of \"text\"",
 		`[` + good + `{"id":"z","put":{"kind":"arrow","from":"a","to":"nowhere"}}]`: "\"nowhere\", which is not",
 		`[` + good + `{"id":"z","put":{"kind":"arrow","from":"a"}}]`:                "needs \"from\" and \"to\"",
 		`[` + good + `{"id":"z","put":{"kind":"picture"}}]`:                         "only a person",
@@ -171,5 +174,34 @@ func TestAnAgentHearsWhatIsWrongAndNothingIsDrawn(t *testing.T) {
 	}
 	if len(board.now.items) != 3 {
 		t.Fatal("a refused file drew something")
+	}
+}
+
+func TestAFreshTabCanTakeBackWhatAnAgentChangedAndThenRemoved(t *testing.T) {
+	set := openSet(t, filepath.Join(t.TempDir(), "data"))
+	defer set.Close()
+	ann, _ := set.tab(t, "ann", 0)
+	must(t, ann.do(`[{"id":"a","put":{"id":"a","kind":"box","at":[0,0,100,60],"order":"a1","text":"Mine"}},{"id":"own","put":{"id":"own","kind":"box","at":[300,0,100,60],"order":"a2"}}]`))
+	must(t, ann.do(`[{"id":"own","delete":true}]`))
+	board, sub := set.agent(t)
+	for _, ops := range []string{
+		`[{"id":"a","set":{"text":"New"}},{"id":"b","put":{"kind":"box"}}]`,
+		`[{"id":"a","remove":true},{"id":"b","remove":true}]`,
+	} {
+		_, err := draws(t, board, sub, ops)
+		must(t, err)
+	}
+	// Only what an Undo would bring back, and not what a person deleted.
+	_, joined := set.tab(t, "bob", 0)
+	if len(joined.Gone) != 2 || joined.Gone["a"]["text"] != "New" || joined.Gone["b"] == nil {
+		t.Fatal(joined.Gone)
+	}
+	// Under the id of a person's thing the agent's would take its place for good.
+	for _, id := range []string{"a", "own"} {
+		_, err := draws(t, board, sub, `[{"id":"ok","put":{"kind":"box"}},{"id":"`+id+`","put":{"kind":"box"}}]`)
+		var refused *colabschema.BlockRefused
+		if !errors.As(err, &refused) || !strings.Contains(refused.Reason, "operation 2") || len(board.now.items) != 0 {
+			t.Fatal(err, board.now.items)
+		}
 	}
 }

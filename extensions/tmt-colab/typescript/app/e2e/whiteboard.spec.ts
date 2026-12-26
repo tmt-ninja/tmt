@@ -219,6 +219,27 @@ test('an agent draws beside it in blue, and Undo takes only that back', async ({
   await expect(note).toHaveCount(0);
 });
 
+test('an Undo that the board refuses can be made again', async ({ page }) => {
+  await openPage(page, [1440, 900]);
+  await openChat(page);
+  await openBoard(page);
+  await agentDraws(page);
+  const note = page.getByText('planner added 3 things');
+  await expect(note).toBeVisible();
+  await runAsk(page, 'refuseBoardChange', 'COLAB_THREAD_RESOLVED');
+  await button(page, 'Undo what planner added').click();
+  await expect(button(page, 'Dismiss')).toBeVisible();
+  await expect.poll(() => kinds(page)).toEqual(['box', 'box', 'arrow']);
+  await button(page, 'Close the whiteboard').click();
+  await openBoard(page);
+  await button(page, 'Undo what planner added').click();
+  await expect.poll(() => kinds(page)).toEqual([]);
+  // Taken, so it stays answered.
+  await button(page, 'Close the whiteboard').click();
+  await openBoard(page);
+  await expect(note).toHaveCount(0);
+});
+
 test('on a phone, Undo goes back to what the person drew', async ({ page }) => {
   await openPage(page, [390, 844]);
   await openChat(page);
