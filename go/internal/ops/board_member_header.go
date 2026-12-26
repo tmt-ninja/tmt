@@ -82,7 +82,9 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	}
 	model := tui.StyledSpan(" "+singleLine(modelText), look.role(clistyle.RoleAccent))
 	driver := tui.RawSpan("")
-	if hasHost {
+	if a.chatOnly(target.Identity) {
+		driver = tui.StyledSpan(" · chat only", look.role(clistyle.RoleWaiting))
+	} else if hasHost {
 		label := host
 		if pane, ok := Str(Path(row, "pane", "target")); ok && pane != "" {
 			label = host + " " + pane

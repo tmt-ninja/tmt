@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
-import { chatAction, commentsAction, sidePanelAtRest } from '../test/page-actions.js';
+import { chatAction, commentsAction, sidePanelAtRest, toolAction } from '../test/page-actions.js';
 
 // On a phone the side panel is a sheet over the page. A pull inside it, by finger or wheel, never
 // scrolls the page behind (#9429).
@@ -78,7 +78,7 @@ for (const [name, make] of Object.entries(pulls)) {
     page,
   }) => {
     await open(page, 14);
-    await commentsAction(page).tap();
+    await (await commentsAction(page)).tap();
     const list = page.locator('.discussion-region[data-panel="comments"]');
     await expect(list.locator('.tmt-thread-card')).toHaveCount(14);
     await settle(page);
@@ -112,7 +112,7 @@ for (const [name, make] of Object.entries(pulls)) {
     const pull = make(await page.context().newCDPSession(page));
     const sheet = page.locator('.tmt-side-panel:not([hidden])');
 
-    await commentsAction(page).tap();
+    await (await commentsAction(page)).tap();
     const list = page.locator('.discussion-region[data-panel="comments"]');
     await expect(list.locator('.tmt-thread-card')).toHaveCount(1);
     await settle(page);
@@ -127,10 +127,7 @@ for (const [name, make] of Object.entries(pulls)) {
     await pageStays(page, pull, await middle(sheet.locator('.conversation-composer')));
 
     await sheet.getByRole('button', { name: 'Close' }).tap();
-    await page
-      .locator('.tmt-side-rail')
-      .getByRole('button', { name: /^Resources/ })
-      .tap();
+    await (await toolAction(page, /^Resources/)).tap();
     await expect(sheet.locator('.tmt-side-panel-title')).toBeVisible();
     await settle(page);
     await pageStays(page, pull, await middle(sheet.locator('.tmt-side-panel-body')));

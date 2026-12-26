@@ -781,15 +781,25 @@ func (a *boardApp) notesModal() bool { return a.notesOverlay != nil }
 
 // sendChecklistAsk asks the member, by chat, to go over its checklist.
 func (a *boardApp) sendChecklistAsk(sender, recipient, squad, name string) {
-	fallback := inlineBody(&squad, &name, notesAskText, false)
+	a.sendPlainChat("Checklist update/"+recipient, sender, recipient, name, notesAskText, inlineBody(&squad, &name, notesAskText, false), nil)
+}
+
+// sendPlainChat sends a message that the board wrote for the person's press.
+// refused, when there is one, runs when Core did not take it.
+func (a *boardApp) sendPlainChat(what, sender, recipient, name, text, fallback string, refused func(*boardApp)) {
 	a.submit("Sending…", func(core *Core) func(*boardApp) {
-		completed := sendCompleted{what: "Checklist update/" + recipient, to: name}
+		completed := sendCompleted{what: what, to: name}
 		config, err := LoadConfig(core)
 		if err == nil {
-			completed.outcome.accepted, err = sendChat(core, config, sender, recipient, notesAskText, fallback, false)
+			completed.outcome.accepted, err = sendChat(core, config, sender, recipient, text, fallback, false)
 		}
 		completed.outcome.err = err
-		return func(a *boardApp) { a.finishedSend(completed) }
+		return func(a *boardApp) {
+			a.finishedSend(completed)
+			if refused != nil && !completed.sendAccepted() {
+				refused(a)
+			}
+		}
 	})
 }
 

@@ -83,6 +83,8 @@ export type GuestState =
       signedOut?: boolean;
       /** The service cannot store: its disk is full. What was typed waits and goes out again. */
       full: boolean;
+      /** The page is being taken back: it is read, and what was typed stays unsent. */
+      frozen?: boolean;
       right: 'edit' | 'view';
       /** What this person's comments are signed with, empty until they say. */
       name: string;
@@ -127,6 +129,7 @@ function GuestBar({
   daily,
   signedOut,
   full,
+  frozen,
   viewing,
   actions,
   barRef,
@@ -136,6 +139,7 @@ function GuestBar({
   daily?: boolean;
   signedOut?: boolean;
   full?: boolean;
+  frozen?: boolean;
   viewing?: boolean;
   actions?: ReactNode;
   barRef?: Ref<HTMLElement>;
@@ -153,6 +157,11 @@ function GuestBar({
         {full && !held && (
           <span className="guest-pill-held guest-pill-full" role="alert">
             {guestText.disk}
+          </span>
+        )}
+        {frozen && !held && (
+          <span className="guest-pill-held guest-pill-full" role="alert">
+            {guestText.frozen}
           </span>
         )}
         {daily && (
@@ -178,7 +187,7 @@ function GuestBar({
 }
 
 function Page() {
-  const { page, session, held, daily, signedOut, full, right, name, rename, unsent } =
+  const { page, session, held, daily, signedOut, full, frozen, right, name, rename, unsent } =
     useContext(Shown)!;
   const edits = right === 'edit';
   const phone = useMedia('(max-width: 900px)');
@@ -288,6 +297,7 @@ function Page() {
         daily={daily}
         signedOut={signedOut}
         full={full}
+        frozen={frozen}
         viewing={!edits}
         actions={
           <>

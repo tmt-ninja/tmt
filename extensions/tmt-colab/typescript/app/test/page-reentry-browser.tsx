@@ -140,6 +140,8 @@ export async function mount(
   window.draftProbe = new Promise<void>((resolve) => {
     probed = resolve;
   });
+  // The first route is the list. Loading the overview first races the initial page link.
+  location.hash = '/work/list';
   const router = createAppRouter({
     ...base,
     // The list may say that Alpha is a page of blocks (#9038).
@@ -219,7 +221,6 @@ export async function mount(
       };
     },
   });
-  location.hash = '/work/list';
   root.render(<RouterProvider router={router} />);
   const mounted = root;
   return () => {

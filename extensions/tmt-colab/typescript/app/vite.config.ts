@@ -63,6 +63,13 @@ const diagramChunk = {
       },
       // An icon that two chunks draw is otherwise a file of its own, and the native app takes 160.
       { name: 'icons', test: /lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/]/, minShareCount: 2 },
+      // The overview and the page share the Work frame. Keep its initial dependencies together
+      // so the lazy route does not make a file for each small combination of consumers.
+      {
+        name: 'work-frame',
+        test: /[\\/]src[\\/]work-frame\.tsx$/,
+        tags: ['$initial' as const],
+      },
     ],
   },
 };

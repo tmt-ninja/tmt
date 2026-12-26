@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chatAction, commentsAction } from '../test/page-actions.js';
+import { chatAction, commentsAction, toolAction } from '../test/page-actions.js';
 
 // The side panel slides from its edge while the page column moves with it (#8816). The page takes
 // its new width once, so a test can hold the movement still and compare it with the page at rest.
@@ -11,8 +11,7 @@ const run = (page: Page, method: string, argument?: unknown) =>
   );
 const moving = (page: Page) => page.locator('[data-side-panel-moving]');
 const pagePanel = (page: Page) => page.locator('.tmt-side-panel[aria-label="Page panel"]');
-const resources = (page: Page) =>
-  page.locator('.tmt-side-rail').getByRole('button', { name: /^Resources/ });
+const resources = (page: Page) => toolAction(page, /^Resources/);
 
 async function open(page: Page, width: number, options: Record<string, unknown> = {}) {
   await page.setViewportSize({ width, height: 900 });
@@ -40,7 +39,11 @@ const seek = (page: Page, part: number) =>
       const { duration } = animation.effect!.getTiming();
       if (Number(duration) < 60_000) continue;
       if (part === 1) animation.finish();
-      else animation.currentTime = Number(duration) * part;
+      else {
+        // Close travels with Chat. Hold its on-screen position for a real pointer press.
+        animation.pause();
+        animation.currentTime = Number(duration) * part;
+      }
     }
   }, part);
 /** The layout gives a place as a float that can be a hair short of it, 899.99994 for 900 (#9412).
@@ -79,7 +82,7 @@ test('the column takes its width once and moves with the panel both ways', async
   await seek(page, 1);
   await expect(moving(page)).toHaveCount(0);
   const opened = await places(page);
-  expect(opened.panel.left).toBe(1440 - 66 - 384);
+  expect(opened.panel.left).toBe(1440 - 12 - 48 - 384);
   expect(opened.stage.left).toBeLessThan(closed.stage.left);
   for (const part of [start, middle]) {
     expect(part.stage.width).toBe(opened.stage.width);
@@ -114,8 +117,11 @@ test('a second click turns the movement round from where it is', async ({ page }
   const closed = await places(page);
   await slow(page);
   await chatAction(page).click();
-  await seek(page, 0.3);
+  // Close is at the far end of the sliding panel, so it must have entered the viewport.
+  await seek(page, 0.7);
+  await expect(chatAction(page)).toBeInViewport();
   const before = await places(page);
+  expect(before.panel.left).toBeGreaterThan(1440 - 12 - 48 - 384);
   await chatAction(page).click();
   await seek(page, 0);
   const after = await places(page);
@@ -149,15 +155,17 @@ test('another panel or tab changes the content in place', async ({ page }) => {
   await expect(moving(page)).toHaveCount(0);
   const opened = await places(page);
   await slow(page);
-  await commentsAction(page).click();
-  await expect(commentsAction(page)).toHaveAttribute('aria-expanded', 'true');
+  await (await commentsAction(page)).click();
+  await expect(pagePanel(page).locator('.discussion-region[data-panel="comments"]')).toBeVisible();
+  expect((await places(page)).stage).toEqual(opened.stage);
+  expect((await places(page)).panel.width).toBe(384);
   await expect(moving(page)).toHaveCount(0);
-  await resources(page).click();
+  await (await resources(page)).click();
   await expect(page.locator('.tmt-side-panel[aria-label="Resources"]')).toBeVisible();
   await expect(pagePanel(page)).toBeHidden();
   await expect(moving(page)).toHaveCount(0);
   expect((await places(page)).stage).toEqual(opened.stage);
-  await resources(page).click();
+  await (await resources(page)).click();
   // Resources keeps its list while it leaves.
   await seek(page, 0.5);
   await expect(
@@ -241,7 +249,7 @@ test('an HTML page keeps the line at the top of the window', async ({ page }) =>
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(wide.y);
 });
 
-test('a phone gets the panel as a sheet from below', async ({ page }) => {
+test('a phone gets full screen Chat from below', async ({ page }) => {
   await open(page, 390);
   const closed = await places(page);
   await slow(page);
@@ -249,12 +257,12 @@ test('a phone gets the panel as a sheet from below', async ({ page }) => {
   await seek(page, 0);
   const start = await places(page);
   expect(start.panel.top).toBeGreaterThanOrEqual(900 - HAIR);
-  expect(start.panel.left).toBe(10);
+  expect(start.panel.left).toBe(0);
   expect(start.stage).toEqual(closed.stage);
   await seek(page, 1);
   await expect(moving(page)).toHaveCount(0);
   const opened = await places(page);
-  expect(opened.panel.top + opened.panel.height).toBe(900 - 72);
+  expect(opened.panel).toMatchObject({ top: 0, left: 0, height: 900, width: 390 });
   expect(opened.over).toBe(0);
 });
 
@@ -278,7 +286,7 @@ test('nothing moves under reduced motion or on a page that opens with its panel'
   expect(await moved()).toBeGreaterThan(1);
   await open(page, 1440);
   await expect(pagePanel(page)).toBeVisible();
-  expect((await places(page)).panel.left).toBe(1440 - 66 - 384);
+  expect((await places(page)).panel.left).toBe(1440 - 12 - 48 - 384);
   expect(await moved()).toBe(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await chatAction(page).click();

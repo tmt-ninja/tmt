@@ -258,29 +258,28 @@ func TestMessageStateHasOneRow(t *testing.T) {
 // While one of the person's messages waits, the button is there, and it sends
 // them in their order.
 func TestSendNowTakesEveryWaitingMessageOldestFirst(t *testing.T) {
-	f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
-	f.app.view.me = ptr("Ben")
-	f.sends("gone", "question-gone").Set("messageState", stateWithdrawn)
-	frozenNowMS += 1000
-	f.sends("w1", "question-w1")
-	frozenNowMS += 1000
-	f.replaceLast(taken(f.sends("taken", "question-taken"), "x", stateDelivered))
-	frozenNowMS += 1000
-	f.sends("w2", "question-w2")
-	f.tell()
-	f.draw()
-	f.shows("Send 2 waiting", true)
-	f.shows("withdrawn before it was sent", true)
-	if hit := f.app.conversation.sendNowHit; hit == nil || !slices.Equal(hit.requests, []string{"w1", "w2"}) {
-		t.Fatalf("hit %+v", hit)
-	}
 	log := t.TempDir() + "/log"
 	for _, c := range []struct{ fails, want, calls string }{
 		{"none", "Sent 2 messages now to", "send-now w1\nsend-now w2\n"},
 		{"w1", "Sent 0 of 2, the rest still waits.", "send-now w1\n"},
 		{"w2", "Sent 1 of 2, the rest still waits.", "send-now w1\nsend-now w2\n"},
 	} {
+		f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+		f.app.view.me = ptr("Ben")
+		f.sends("gone", "question-gone").Set("messageState", stateWithdrawn)
+		frozenNowMS += 1000
+		f.sends("w1", "question-w1")
+		frozenNowMS += 1000
+		f.replaceLast(taken(f.sends("taken", "question-taken"), "x", stateDelivered))
+		frozenNowMS += 1000
+		f.sends("w2", "question-w2")
+		f.tell()
 		f.draw()
+		f.shows("Send 2 waiting", true)
+		f.shows("withdrawn before it was sent", true)
+		if hit := f.app.conversation.sendNowHit; hit == nil || !slices.Equal(hit.requests, []string{"w1", "w2"}) {
+			t.Fatalf("hit %+v", hit)
+		}
 		f.app.jobs = nil
 		f.app.pressSendNow()
 		if len(f.app.jobs) != 1 {
@@ -296,7 +295,6 @@ func TestSendNowTakesEveryWaitingMessageOldestFirst(t *testing.T) {
 		if string(calls) != c.calls {
 			t.Errorf("%s fails: calls %q, want %q", c.fails, calls, c.calls)
 		}
-		f.tell()
 	}
 }
 

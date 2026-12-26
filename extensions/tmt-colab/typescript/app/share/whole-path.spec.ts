@@ -80,8 +80,7 @@ function sharing(home: Page) {
     dialog,
     manage: async () => {
       const actions = home.getByRole('navigation', { name: 'Page actions' });
-      await actions.getByRole('button', { name: 'More', exact: true }).click();
-      await actions.getByRole('menuitem', { name: /^Share…/ }).click();
+      await actions.getByRole('button', { name: 'Share', exact: true }).click();
     },
     copy: async (kind: string) => {
       await dialog.getByRole('button', { name: `Copy: ${kind}` }).click({ timeout: 10_000 });

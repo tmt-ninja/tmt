@@ -161,3 +161,27 @@ test('browser and CLI export the same two-writer discussion and Ask conversation
     }
   });
 });
+
+// What makes the copy is in the late chunk (`src/dialogs.ts`), so first paint does not carry it.
+test('Export says to reload when an upgrade took its code away, and works after that', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const person = await pairBrowser(world, 'export-late');
+    const created = createPage(world, 'Late export', '<h1>Late export</h1>');
+    let gone = true;
+    let asked = 0;
+    await person.context.route(/\/(?:colab-module-)?dialogs-[\w-]+\.js$/, (route) => {
+      asked++;
+      return gone ? route.fulfill({ status: 404, body: '' }) : route.continue();
+    });
+    const page = await openPage(door, person, created);
+    await (await pageAction(page, 'Export page')).click();
+    const panel = page.getByRole('region', { name: 'Export page' });
+    await expect(panel.getByRole('status')).toContainText('reload the page');
+    expect(asked).toBeGreaterThan(0);
+    gone = false;
+    await page.reload();
+    await (await pageAction(page, 'Export page')).click();
+    await expect(panel.getByRole('button', { name: 'Download page.html' })).toBeEnabled();
+  });
+});

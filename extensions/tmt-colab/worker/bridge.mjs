@@ -54,7 +54,7 @@ export class Bridge {
     return result;
   }
   begin(guest) {
-    if (this.retired()) return false;
+    if (this.retired() || (!guest && !this.staged())) return false;
     this.rows(files);
     const row = this.rows('SELECT receipt FROM publication')[0];
     if (Boolean(row?.[0]) !== guest) return false;
@@ -78,6 +78,10 @@ export class Bridge {
   }
   retired() {
     return this.has('retired') && !!this.rows('SELECT 1 FROM retired').length;
+  }
+  // Whoever shares notes a page before they send anything of it.
+  staged() {
+    return this.has('standing') && !this.live() && !!this.rows('SELECT 1 FROM standing').length;
   }
   clear() {
     if (this.has('publication')) {
@@ -121,10 +125,8 @@ export class Bridge {
     const call = program();
     const conflict = { status: 409, body: '{"code":"SHARE_EXISTS"}' };
     if (op === 'remove') {
-      if (this.live()) {
-        const result = call(this, page, op, input);
-        if (result.status !== 204) return result;
-      }
+      const result = call(this, page, op, input);
+      if (result.status !== 204) return result;
       this.clear();
       return { status: 204 };
     }

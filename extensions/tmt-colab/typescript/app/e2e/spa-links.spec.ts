@@ -708,11 +708,12 @@ test.describe('the door serving the TMT app', () => {
             if (frame.rail) expect(frame.rail).toEqual(frames[0]!.rail);
             // A Colab page shows its page tools from its first frame; Digest has none.
             expect(frame.tools !== null).toBe(frame.route === 'colab');
-            // The bar keeps its row. From 761 px the shell keeps it clear of the page tools' 56 px
-            // column (#7064), so it ends where that column starts; elsewhere at the window's edge.
-            const column = width > 760 && frame.tools ? frame.tools[0]! : width;
-            if (column !== width) expect(width - column).toBe(56);
-            expect(frame.bar).toEqual([x, y, column - x, height]);
+            // The desktop shell reserves the rail, its 14px outer inset and an 8px gap.
+            // Digest and the phone keep the full bar.
+            const desktopTools = width > 900 && frame.tools;
+            if (desktopTools) expect(desktopTools.slice(0, 3)).toEqual([width - 62, 15, 48]);
+            const end = desktopTools ? desktopTools[0]! - 8 : width;
+            expect(frame.bar).toEqual([x, y, end - x, height]);
             expect(frame.opening).toBe(false);
           }
           const video = page.video()!;
