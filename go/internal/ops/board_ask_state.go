@@ -167,9 +167,6 @@ func (a *boardApp) stateLine(identity string) (*askState, string) {
 		return nil, ""
 	}
 	text := singleLine(state.line)
-	if state.kind == "command" {
-		text = "runs " + text
-	}
 	if now := nowMS(); state.sinceMS > 0 && now > state.sinceMS {
 		text += " · " + workingElapsed((now-state.sinceMS)/1000)
 		a.clock.changesAt(now - now%1000 + 1000)

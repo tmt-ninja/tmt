@@ -13,6 +13,7 @@
     "Edit the member, change Runs in to chat only, and save. Send a message. Change it back.",
     "The agent asks to run a command, to write two files, and one question. Answer each in the chat.",
     "Stop its turn; go on in a terminal while a question waits.",
+    "Let the agent reach a usage limit, be signed out, ask something unknown, run a long command, and end by itself.",
     "Try the move while the start fails, and in a folder that Codex does not trust."
   ],
   "expect": [
@@ -20,6 +21,7 @@
     "Nothing is chosen when a question appears; typed words and Enter allow nothing. The agent gets the chosen answer once, and the reason of a refusal.",
     "A long change can only be allowed after its last line was on the screen.",
     "A question that closes without the person says so.",
+    "Each of these states has one plain line and an action, and always the way to a terminal.",
     "From a waiting question the member goes on in a terminal, and nothing is answered for the person.",
     "After a failed start the member is back where it was; without trust nothing moves, and the reason stands there.",
     "With the experiment off, nothing of it is on the board."
@@ -104,6 +106,31 @@
       "name": "stop",
       "runs": 3,
       "what": "the running turn is stopped from Actions"
+    },
+    {
+      "name": "limit",
+      "runs": 3,
+      "what": "a usage limit ends the turn, and \"Go on\" is sent with a press"
+    },
+    {
+      "name": "signed-out",
+      "runs": 3,
+      "what": "the tool is signed out"
+    },
+    {
+      "name": "unknown",
+      "runs": 3,
+      "what": "a request that TMT does not know"
+    },
+    {
+      "name": "command",
+      "runs": 3,
+      "what": "a command that runs, and Stop beside it"
+    },
+    {
+      "name": "crash",
+      "runs": 3,
+      "what": "the agent ends by itself and is started again"
     },
     {
       "name": "off",

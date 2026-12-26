@@ -22,7 +22,8 @@
 // With the file $HOME/pastemarks it reports a pasted text of several lines as Claude Code does 2.1.358:
 // between marks of its own. The record in turns.jsonl stays as it was pasted.
 // "codex app-server" is Codex without a screen: a message with "ask:" and one of command, files, long, choose
-// waits for the answer, which $HOME/answers.jsonl keeps; one with "ask:work" works until it is interrupted.
+// waits for the answer, which $HOME/answers.jsonl keeps; "ask:work" and "ask:run" work until they are interrupted,
+// and "ask:limit", "ask:signedout", "ask:unknown" and "ask:crash" end or stop as those words say.
 // The file $HOME/noserver makes it refuse every conversation, and $HOME/untrusted trust no folder.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
@@ -483,6 +484,21 @@ func (a *agent) serve() {
 			case strings.Contains(text, "ask:choose"):
 				ask("item/tool/requestUserInput", map[string]any{"questions": []any{map[string]any{"id": "q1", "header": "Database", "question": "Which database should the tests use?", "isOther": true, "isSecret": false,
 					"options": []any{map[string]any{"label": "SQLite", "description": "Fast, in one file"}, map[string]any{"label": "Postgres", "description": "As in production"}}}}})
+			case strings.Contains(text, "ask:limit"), strings.Contains(text, "ask:signedout"):
+				info, words := "usageLimitExceeded", "You have hit your usage limit."
+				if strings.Contains(text, "ask:signedout") {
+					info, words = "unauthorized", "Please sign in again."
+				}
+				ended := turn
+				turn = ""
+				send(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": a.session, "turnId": ended,
+					"turn": map[string]any{"id": ended, "status": "failed", "error": map[string]any{"message": words, "codexErrorInfo": info}}}})
+			case strings.Contains(text, "ask:unknown"):
+				ask("item/somethingNew/request", map[string]any{})
+			case strings.Contains(text, "ask:run"):
+				item("started", map[string]any{"type": "commandExecution", "id": "item-run", "command": "npm run e2e", "cwd": a.cwd, "status": "inProgress"})
+			case strings.Contains(text, "ask:crash"):
+				syscall.Kill(os.Getpid(), syscall.SIGKILL)
 			case strings.Contains(text, "ask:work"):
 			default:
 				end("completed", a.lastWords(text))

@@ -237,6 +237,64 @@ def stop(w):
     m.idle()
 
 
+def limit(w):
+    """A usage limit ends the turn: a line, an action, and it goes on."""
+    m = Member(w)
+    m.go()
+    m.says('please ask:limit')
+    m.board.wait('USAGE LIMIT')
+    w.check('✕ usage limit' in m.shown() and 'Go on in a terminal' in m.shown(), 'the row and the chat say it, with the way out', m.shown())
+    m.board.send(ENTER, 1)
+    m.board.send(DOWN, .3)
+    m.board.send(ENTER)
+    until('the message', lambda: m.turns()[-1]['text'].endswith('Go on'), 10)
+    until('the card to go', lambda: 'USAGE LIMIT' not in m.shown(), 15)
+
+
+def signed_out(w):
+    m = Member(w)
+    m.go()
+    m.says('please ask:signedout')
+    m.board.wait('SIGNED OUT')
+    w.check('Go on in a terminal' in m.shown(), 'the way to sign in is there', m.shown())
+
+
+def unknown(w):
+    """A request that TMT does not know is shown and does not hang."""
+    m = Member(w)
+    m.go()
+    m.says('please ask:unknown')
+    m.board.wait('item/somethingNew/request')
+    w.check('erminal' in m.shown(), 'with the way out', m.shown())
+
+
+def command(w):
+    """What runs, since when, and Stop beside it."""
+    m = Member(w)
+    m.go()
+    m.says('please ask:run')
+    m.board.wait('Runs npm run e2e')
+    w.check('Stop this turn' in m.shown(), 'Stop stands beside it', m.shown())
+    m.pressed('Stop this turn')
+    m.board.wait('stopped. Its conversation stays')
+    m.idle()
+
+
+def crash(w):
+    """The agent ends by itself: it says so, and starts again with its conversation."""
+    m = Member(w)
+    m.go()
+    m.says('please ask:crash')
+    m.board.wait('NOT RUNNING')
+    m.board.send(ENTER, 1)
+    m.board.send(DOWN, .3)
+    m.board.send(ENTER)
+    until('the start', lambda: m.listed().get('headless') and m.listed()['presence'] == 'active' and (m.listed().get('operation') or {}).get('state') == 'done', 40)
+    w.check(m.listed()['resume']['session'] == m.session, 'the same conversation runs again without a terminal', m.listed())
+    m.says('and now')
+    until('its answer', lambda: 'and now' in m.turns()[-1]['text'])
+
+
 def off(w):
     """With the experiment off, Edit has no such row."""
     m = Member(w)
@@ -248,4 +306,4 @@ def off(w):
 if __name__ == '__main__':
     main({'there-and-back': there_and_back('tmux'), 'there-and-back-pty': there_and_back('pty'), 'approve': approve, 'refuse': refuse,
           'choose': choose, 'long': long, 'elsewhere': elsewhere, 'way-out': way_out, 'fails': fails, 'untrusted': untrusted,
-          'stop': stop, 'off': off}, __doc__)
+          'stop': stop, 'limit': limit, 'signed-out': signed_out, 'unknown': unknown, 'command': command, 'crash': crash, 'off': off}, __doc__)
