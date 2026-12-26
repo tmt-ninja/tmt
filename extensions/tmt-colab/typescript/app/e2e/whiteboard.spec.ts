@@ -8,7 +8,11 @@ const LOGIN = `<div style="padding:40px 28px 60px;font:15px/1.5 system-ui">
 <h2>Welcome back</h2><p>Email</p><p>Password</p><button>Log in</button></div>`;
 
 const asked: string[] = [];
-async function openPage(page: Page, [width, height]: readonly [number, number]) {
+async function openPage(
+  page: Page,
+  [width, height]: readonly [number, number],
+  structuredMarkup = LOGIN,
+) {
   asked.length = 0;
   page.on('request', (request) => {
     if (/^https?:/.test(request.url())) asked.push(request.url());
@@ -19,7 +23,7 @@ async function openPage(page: Page, [width, height]: readonly [number, number]) 
     attachments: true,
     structured: true,
     structuredKind: 'mockup',
-    structuredMarkup: LOGIN,
+    structuredMarkup,
     pageTitle: 'Log in on a phone',
   });
 }
@@ -114,6 +118,59 @@ test('a mockup is drawn on with Chat closed, given, sent, and leads back', async
   await expect.poll(async () => (await kinds(page)).sort()).toEqual(['mark', 'picture']);
   const own = new URL(page.url()).host;
   expect(asked.filter((url) => new URL(url).host !== own)).toEqual([]);
+});
+
+for (const [computer, app] of [
+  ['light', 'dark'],
+  ['dark', 'light'],
+] as const)
+  test(`a mockup comes as it is seen: ${app} here, ${computer} on the computer`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: computer });
+    await page.addInitScript((app) => localStorage.setItem('tmt-ui-theme', app), app);
+    await openPage(
+      page,
+      [1440, 900],
+      `<style>body { background: #fff } p { height: 300px }
+@media (prefers-color-scheme: dark) { body { background: #101010 } }</style><p>Words</p>`,
+    );
+    const mockup = page.locator('.tmt-block-mockup iframe').first();
+    await mockup.hover();
+    await button(page, 'Draw on this').click();
+    await expect.poll(() => kinds(page)).toEqual(['picture']);
+    const seen = await mockup
+      .contentFrame()
+      .locator('body')
+      .evaluate((body) =>
+        getComputedStyle(body).backgroundColor === 'rgb(255, 255, 255)' ? 'light' : 'dark',
+      );
+    const drawn = () =>
+      page.evaluate(async () => {
+        const { tmtBoard } = window as unknown as {
+          tmtBoard: { give(): Promise<{ picture: Blob }> };
+        };
+        const image = await createImageBitmap((await tmtBoard.give()).picture);
+        const pen = new OffscreenCanvas(1, 1).getContext('2d')!;
+        pen.drawImage(image, image.width / 2, image.height * 0.7, 1, 1, 0, 0, 1, 1);
+        return pen.getImageData(0, 0, 1, 1).data[0]! > 128 ? 'light' : 'dark';
+      });
+    await expect.poll(drawn).toBe(seen);
+  });
+
+test('the button stays on a mockup that scrolls under a resting pointer', async ({ page }) => {
+  await openPage(page, [1440, 500]);
+  const mockup = page.locator('.tmt-block-mockup iframe').first();
+  await mockup.hover();
+  const draw = button(page, 'Draw on this');
+  await expect(draw).toBeVisible();
+  await page.mouse.wheel(0, 60);
+  await expect
+    .poll(async () => {
+      const [on, box] = [(await draw.boundingBox())!, (await mockup.boundingBox())!];
+      return Math.round(on.y - Math.max(box.y, 60));
+    })
+    .toBe(8);
 });
 
 test('an agent draws beside it in blue, and Undo takes only that back', async ({ page }) => {

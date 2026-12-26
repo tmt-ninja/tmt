@@ -50,6 +50,7 @@ export function serveBoards(page: string) {
           revision,
           last: last.get(writer) ?? 0,
           known: true,
+          whole: true,
           items: Object.fromEntries(items),
         });
       } else if (type === 'board-change') {

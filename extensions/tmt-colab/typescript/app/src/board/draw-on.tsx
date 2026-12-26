@@ -63,10 +63,11 @@ export function DrawOn() {
   // Chat opens and the page moves under a pointer that rests: that is nobody pointing at a picture.
   const pressed = useRef<readonly [number, number]>(undefined);
   useEffect(() => {
-    const place = (target: Element) => {
+    const placed = (target: Element) => {
       const box = target.getBoundingClientRect();
-      setAt({ target, top: Math.max(box.top, 60) + 8, right: innerWidth - box.right + 8 });
+      return { target, top: Math.max(box.top, 60) + 8, right: innerWidth - box.right + 8 };
     };
+    const place = (target: Element) => setAt(placed(target));
     // Without a pointer that hovers, the button stands on the picture in the middle of the window.
     if (matchMedia('(hover: none)').matches) {
       let frame = 0;
@@ -103,14 +104,20 @@ export function DrawOn() {
       setState(undefined);
       place(target);
     };
-    const away = () => setAt(undefined);
+    // The pointer rests inside a mockup's frame, which tells the page nothing: the button goes along.
+    const along = () =>
+      setAt((now) => {
+        if (!now?.target.isConnected) return undefined;
+        const box = now.target.getBoundingClientRect();
+        return box.bottom < 110 || box.top > innerHeight ? undefined : placed(now.target);
+      });
     document.addEventListener('pointerover', over);
     document.addEventListener('focusin', over);
-    addEventListener('scroll', away, true);
+    addEventListener('scroll', along, true);
     return () => {
       document.removeEventListener('pointerover', over);
       document.removeEventListener('focusin', over);
-      removeEventListener('scroll', away, true);
+      removeEventListener('scroll', along, true);
     };
   }, []);
   if (!at) return null;
