@@ -20,6 +20,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -202,6 +203,9 @@ type outgoing struct {
 
 func leaving(v *page.View) (*outgoing, error) {
 	meta, _ := v.Content["meta"].(object)
+	if topicOf(v) != nil {
+		return nil, pageowner.ErrTopic
+	}
 	if meta["pageType"] != "blocks" || v.Archived() {
 		return nil, errBlocksOnly
 	}
@@ -713,10 +717,6 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Pag
 		some, size = append(some, objectchannel.File{ID: cmp.Or(names[f.ID], f.ID), Name: f.Name, Data: data}), size+f.Bytes
 	}
 	return names, list(some)
-}
-
-func (s *Server) wholeText(ctx context.Context, v *page.View, content object) (*page.Publication, error) {
-	return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: object{"kind": "content", "action": "page.write-back", "body": content}})
 }
 
 // doesNotFit reports a text that a page here does not take. The changes that it

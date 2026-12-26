@@ -122,6 +122,9 @@ func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 		}
 		space = c.Space
 		for _, p := range c.Pages {
+			if p.Topic {
+				continue
+			}
 			if p.Archived {
 				existing[p.ID] = "archived"
 				continue

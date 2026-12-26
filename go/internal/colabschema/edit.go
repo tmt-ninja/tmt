@@ -115,6 +115,12 @@ func EditContent(base fieldsMap, source string, publisher, attachments any, layo
 			}
 			now, _ := jsonUint(attr["timeMs"])
 			next["blocks"] = PurgeBlocks(obj(base["blocks"]), now, false)
+		case "topic":
+			// Only the owner's serve sends this, together with the write on the topic's own page.
+			if meta["pageType"] != "blocks" || !validProjectionAttribution(attr) {
+				return nil, ErrInvalid
+			}
+			next["blocks"], err = editTopicArchive(obj(base["blocks"]), meta, action, body, attr)
 		case "title":
 			title, _ := body["title"].(string)
 			if action != "page.title" || len(body) != 1 || title == "" || len(title) > 512 || strings.TrimSpace(title) != title {

@@ -223,10 +223,17 @@ func contentCode(err error) string {
 		return "COLAB_TEAM_TAKEN"
 	case errors.Is(err, pageowner.ErrShared):
 		return sharedCode
+	case errors.Is(err, pageowner.ErrTopic):
+		return topicCode
 	case errors.Is(err, colabdecoder.ErrInvalidInput), errors.Is(err, page.ErrInvalid), errors.Is(err, colabschema.ErrInvalid):
 		return "COLAB_INVALID"
 	}
 	return "COLAB_UNAVAILABLE"
+}
+
+// wholeText writes all of a page, as its owner has it.
+func (s *Server) wholeText(ctx context.Context, v *page.View, content object) (*page.Publication, error) {
+	return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: object{"kind": "content", "action": "page.write-back", "body": content}})
 }
 
 // publishLocked requires the write lock.

@@ -59,8 +59,12 @@ func patchBlocks(m *crdt.YMap, before, after object) ([]mutation, error) {
 	}
 	// What holds others comes before them, and goes or changes its type after
 	// they left.
+	archived := func(b object) bool { return b["type"] == "topic" && asObject(b["props"])["archived"] != nil }
 	rank := func(id string) int {
 		was, is := asObject(before[id]), asObject(after[id])
+		if is != nil && archived(is) && !archived(was) {
+			return deepest + 1 // it holds nothing any more
+		}
 		if was != nil && was["type"] != is["type"] && (was["type"] == "topic" || was["type"] == "card" || was["type"] == "table") {
 			return 10 - depth(before, id)
 		}

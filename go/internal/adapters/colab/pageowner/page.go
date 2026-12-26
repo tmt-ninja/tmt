@@ -319,6 +319,8 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *colabpage.Step
 		return s, nil, nil
 	case p.away.Has(p.page.ID):
 		return s, nil, ErrShared
+	case s.Meta["topicOf"] != nil:
+		return s, nil, ErrTopic
 	case c.Number != last.Number+1 || c.Base > s.revision || len(c.Ops) > colabschema.PageChangeOps:
 		return s, nil, ErrInvalid
 	case !s.keeps(c.Base):
