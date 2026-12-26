@@ -1,4 +1,4 @@
-/** What the export panel shows before a copy is made. The code that makes one loads with it (`dialogs.ts`). */
+/** What the export panel shows before a copy is made. The code that makes one loads late. */
 export const DISCLOSURE =
   'This creates an unencrypted copy of the page. Anyone with these files can read it.';
 /** A published file name: one of the four page files, or `attachments/<attachmentId>`. */
