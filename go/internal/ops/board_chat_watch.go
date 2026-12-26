@@ -4,7 +4,7 @@ import "time"
 
 // The open chat between two refreshes of the board: Core's change cursor is
 // looked at once a second, and only when it moved the chat's newest page is
-// read again (#9365).
+// read again (#9365), with what its agent asks the person (#9444).
 
 const chatWatchEvery = time.Second
 
@@ -18,6 +18,43 @@ type chatWatch struct {
 	cursor  *uint64
 	reading bool
 	next    time.Time
+	// questions are the looks at open questions that no refresh began after.
+	questions map[finalsKey]openQuestions
+}
+
+// openQuestions is what one agent waits for the person to answer.
+type openQuestions struct {
+	items []any
+	read  time.Time
+}
+
+// showQuestions puts one look into the agent's rows: the chat and the mark
+// in the list read them there.
+func (a *boardApp) showQuestions(key finalsKey, look openQuestions) {
+	snapshot, viewer := a.snapshot(), a.viewerID()
+	if snapshot == nil || viewer == nil || *viewer != key.sender || !a.view.home.inboxWhole || !look.read.After(a.view.began) {
+		return
+	}
+	if a.watch.questions == nil {
+		a.watch.questions = map[finalsKey]openQuestions{}
+	}
+	a.watch.questions[key] = look
+	for target, row := range snapshot.Rows {
+		// A row outside a squad has no questions, and gets none here.
+		if target.Kind != TargetMember || target.Identity != key.agent || !row.Has("waitingOnYou") || Equal(row.Get("waitingOnYou"), look.items) {
+			continue
+		}
+		snapshot.Rows[target] = row.Clone().Set("waitingOnYou", look.items)
+	}
+}
+
+// keepNewerQuestions: a refresh that began before a look does not undo it.
+func (a *boardApp) keepNewerQuestions() {
+	held := a.watch.questions
+	a.watch.questions = nil
+	for key, look := range held {
+		a.showQuestions(key, look)
+	}
 }
 
 // watchedChat is the plan that reads the newest page of the chat on the
@@ -69,16 +106,35 @@ func (a *boardApp) watchJob(now time.Time) (LaneJob, bool) {
 	}
 	w.reading = true
 	known, texts := w.cursor, &a.sentTexts
+	var asked any
+	if a.view.home.inboxWhole {
+		asked = a.targetRow(*a.conversationTarget()).Get("waitingOnYou")
+	}
 	return LaneJob{slot: watchSlot, result: func(core *Core) BoardEvent {
 		// The cursor is read first: a change during the read is seen next time.
 		cursor := changeCursor(core)
 		if cursor == nil || sameU64(cursor, known) {
 			return BoardEvent{unchanged: true, apply: func(a *boardApp) { a.watch.reading = false }}
 		}
+		var questions *openQuestions
+		if asked != nil {
+			look := openQuestions{items: []any{}, read: time.Now()}
+			// Older ones may hide the newest of more than a window holds.
+			if inbox, err := inboxOf(core, plan.key.sender, &plan.key.agent); err == nil && inbox.Complete {
+				if items := waitingOnYou(inbox)[plan.key.agent]; items != nil {
+					look.items = items
+				}
+				questions = &look
+			}
+		}
 		projection := plan.read(core, texts)
 		page := projection.pane
-		return BoardEvent{unchanged: page.kind != observationObserved || page.page == plan.heldTimeline, apply: func(a *boardApp) {
+		same := questions == nil || Equal(asked, questions.items)
+		return BoardEvent{unchanged: same && (page.kind != observationObserved || page.page == plan.heldTimeline), apply: func(a *boardApp) {
 			a.watch.reading = false
+			if questions != nil {
+				a.showQuestions(plan.key, *questions)
+			}
 			session := a.conversation.sessions[key]
 			// A failed look says nothing: the refresh reads the chat too.
 			if page.kind != observationObserved || session == nil || a.heldConversationTimeline(key) != plan.heldTimeline {

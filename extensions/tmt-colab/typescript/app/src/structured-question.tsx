@@ -13,7 +13,7 @@ import {
   type QuestionEdit,
 } from './block-ops.js';
 import {
-  questionCreator,
+  type RegisteredAgent,
   type RegisteredQuestion,
   verifiedQuestionStates,
 } from './question-registry.js';
@@ -29,7 +29,6 @@ import { usePageFact } from './page-facts.js';
 import type { ThreadBinding } from './thread-store.js';
 import type { ThreadView } from './thread-records.js';
 import { emptyDraft, useQuestionAnswers } from './use-question-answers.js';
-import type { PageCreator } from './question-registry.js';
 
 /** A question's description in its Markdown subset (#7452): paragraphs and lists, with code, bold,
  * italic and links. Plain text, line breaks included, reads as it always did. */
@@ -43,14 +42,13 @@ export interface QuestionPage {
   questions?: RegisteredQuestion[];
   threads?: readonly ThreadView[];
   discussionPending?: boolean;
-  creator?: PageCreator;
-  creationRecipient?: { agentId: string };
-  originalAuthor?: string;
+  owner?: RegisteredAgent;
   asks?: readonly PageAsk[];
   discussion?: ThreadBinding;
   ask?: AskBinding;
   /** No answer can be sent now (the page is not live, or this device may not write). */
   blocked: boolean;
+  archived?: boolean;
   /** What a question's recipient is chosen through (the owner device's metadata frame): the page's
    * live binding. Absent, the editor shows the recipient and offers no choice. */
   metadata?: PageBinding;
@@ -60,7 +58,7 @@ export interface QuestionPage {
  * A question block on a page of blocks (#6005): DS `QuestionBlock` drawn over the same answer path
  * as an HTML page's question card (`useQuestionAnswers`). The serve registered the question when
  * the block was inserted (`meta.questions`, keyed by the block ID), so the registry's agent, else
- * the page's creator, is the default recipient, and the answer is an ordinary discussion record
+ * the page's owner, is the default recipient, and the answer is an ordinary discussion record
  * bound to the question.
  */
 export function StructuredQuestion({
@@ -101,7 +99,7 @@ export function StructuredQuestion({
     () => new Map([[question.id, { exact: question.title, prefix: '', suffix: '' }]]),
     [question.id, question.title],
   );
-  const creator = questionCreator(page, text.unknownAuthor);
+  const owner = page.owner;
   const entry = page.questions?.find((value) => value.id === question.id);
   const states = verifiedQuestionStates(page, members);
   const answers = useQuestionAnswers({
@@ -110,7 +108,7 @@ export function StructuredQuestion({
     selected: question.id,
     registry: page.questions,
     states,
-    creator,
+    owner,
     associated,
     selectors,
     attached: true,
@@ -119,20 +117,21 @@ export function StructuredQuestion({
     asks: page.asks ?? [],
     title: page.title,
     // A page-only answer needs a registered question to bind its comment to.
-    blocked: page.blocked || (!creator && !entry),
+    blocked: page.blocked || (!owner && !entry),
     readOnly: !page.discussion,
   });
   const row = answers.rows[0]!;
-  const target = entry?.agent ?? creator;
+  const target = entry?.agent ?? owner;
   const { choiceAction, renderDiscussion } = useQuestionDiscussion({
     anchor: { block: question.id, quote: selectors.get(question.id) },
     thread: row.thread,
-    recipient: target ? { agentId: target.id, label: target.name } : undefined,
+    recipient: target,
     discussion: page.discussion,
     ask: page.ask,
     asks: page.asks ?? [],
     title: page.title,
     blocked: answers.disabled || !!page.discussionPending || row.unsent,
+    passing: !page.archived,
   });
   // The part owns its selection until Send; the draft takes it, and the Send goes once the hook's
   // rows show that draft.
@@ -172,9 +171,9 @@ export function StructuredQuestion({
     ...(given.other ? { other: given.value } : {}),
     ...(question.kind === 'short' || question.kind === 'long' ? { text: given.value } : {}),
   };
-  // The answer goes to the registry's agent, else the page's creator (the serve registered the
+  // The answer goes to the registry's agent, else the page's owner (the serve registered the
   // block with no agent of its own). Without either, the answer stays on the page.
-  const recipient = answers.recipients[0]?.agentName ?? entry?.agent?.name ?? creator?.name;
+  const recipient = answers.recipients[0]?.agentName ?? entry?.agent?.name ?? owner?.name;
   const shown =
     state === 'handled' || pendingDisplayState === 'dismissed'
       ? 'dismissed'
@@ -314,7 +313,7 @@ export function StructuredQuestion({
  * Turn into question… (#7452): the question editor over a text block that is not a question yet,
  * with the block's text as its title (one line, cut at the limit). Nothing is written while it is
  * open: Done hands back the whole question, Esc and focus leaving hand back nothing. The answers
- * will go to the page's creator, as a new question's do.
+ * will go to the page's owner, as a new question's do.
  */
 export function TurnIntoQuestion({
   title,
@@ -338,7 +337,7 @@ export function TurnIntoQuestion({
     latest.current = { ...latest.current, ...next };
     setDraft(latest.current);
   };
-  const recipient = page && questionCreator(page, text.unknownAuthor)?.name;
+  const recipient = page?.owner?.name;
   return (
     <QuestionBlockEditor
       title={draft.title}
@@ -362,7 +361,7 @@ export function TurnIntoQuestion({
  * A question block's editor (#6194), open for a page writer: title, description, kind and choices,
  * each change one gesture through the same ops and serve validator as the CLI. The description's
  * gesture reports whether the serve took it, so a refused one stays in the editor (#7436). The answers go where the answer
- * card sends them: the registry's agent, else the page's creator. The owner device picks that agent
+ * card sends them: the registry's agent, else the page's owner. The owner device picks that agent
  * on the recipient line (#6197); every other writer sees it as text.
  */
 export function QuestionEditor({
@@ -377,8 +376,8 @@ export function QuestionEditor({
   const page = usePageFact('questionPage');
   const question = blockQuestion(block);
   const entry = page?.questions?.find((value) => value.id === question.id);
-  const creator = page && questionCreator(page, text.unknownAuthor);
-  const recipient = (entry?.agent ?? creator)?.name;
+  const owner = page?.owner;
+  const recipient = (entry?.agent ?? owner)?.name;
   const recipients = useQuestionRecipient(page?.metadata && page, page?.metadata);
   return (
     <QuestionBlockEditor
@@ -392,7 +391,7 @@ export function QuestionEditor({
           <QuestionRecipientPicker
             bare
             question={entry}
-            creatorName={creator?.name}
+            ownerName={owner?.name}
             agents={recipients.agents}
             directory={recipients.directory}
             hasDirectory={recipients.hasDirectory}

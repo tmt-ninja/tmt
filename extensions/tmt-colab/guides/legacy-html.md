@@ -26,13 +26,13 @@ tmt colab page patch PAGE --lines 1:1 --range-sha256 HASH --file page.html
 ```
 
 Use the new page ID, resolved identity and `rangeSha256`. Register every other
-question ID in the examples before writing them. Built-in `--template` creation fills the creator
+question ID in the examples before writing them. Built-in `--template` creation fills the Owner
 and registers its compiled questions in the same commit. User-authored templates do not get that exception.
 `page create` uses its invoking stable identity when available and otherwise creates with no
-creator. Anonymous review/compare templates register unassigned questions: answers remain on
-the page without Ask. Omit `--agent` to register an unassigned question; it follows the creator
-for new drafts once one is set. Explicit assignments keep their target across creator changes.
-Change future drafts with `tmt colab page creator PAGE NAME`; this never rewrites sent messages.
+Owner. Anonymous review/compare templates register unassigned questions: answers remain on
+the page without Ask. Omit `--agent` to register an unassigned question; it follows the page's Owner
+for new drafts once one is set. Explicit assignments keep their target when the Owner changes.
+Change future drafts with `tmt colab page set PAGE --owner NAME`; this never rewrites sent messages.
 Unavailable lookup is unverified, not unknown. New names without lookup need a canonical UUID
 or a retry; never guess their IDs.
 
@@ -73,11 +73,11 @@ authority.
 Read answers with `tmt colab threads PAGE --json`. A failed recipient retries its same recorded batch without republishing comments.
 
 Run `tmt colab page check FILE` before publishing; it is markup-only and offline. Add `--page
-PAGE` to compare against that page's registry and creator. New or changed blocks refuse
+PAGE` to compare against that page's registry and Owner. New or changed blocks refuse
 `COLAB_QUESTION_UNREGISTERED`, `COLAB_QUESTION_AGENT_MISMATCH`,
 `COLAB_QUESTION_AGENT_UNKNOWN` with a line and a command repair, without a partial source write.
-An explicit `data-agent` must match the registered assignment, or the creator for an unassigned
-question. Empty or omitted `data-agent` uses the assigned registration, or the creator for an unassigned
+An explicit `data-agent` must match the registered assignment, or the Owner for an unassigned
+question. Empty or omitted `data-agent` uses the assigned registration, or the Owner for an unassigned
 question. Without either target, answers stay on the page and no Ask is sent.
 Anonymous creation never fabricates an identity. An identity lookup failure alone is never
 proof that an identity is unknown.

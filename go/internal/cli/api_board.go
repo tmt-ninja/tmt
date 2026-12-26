@@ -26,9 +26,13 @@ func (app application) boardReads(root home.Root) api.BoardReads {
 			})
 			return report.JSON(), err
 		},
-		Inbox: func(ctx context.Context, store *storage.Storage, recipient *core.Identity, limit uint64) (any, error) {
+		Inbox: func(ctx context.Context, store *storage.Storage, recipient *core.Identity, originator *core.IdentityID, limit uint64) (any, error) {
 			reader := application{store: store, requests: storage.NewRequestService(store, wallClock{})}
-			return reader.readInbox(ctx, recipient, nil, limit)
+			var from *core.Identity
+			if originator != nil {
+				from = &core.Identity{ID: *originator}
+			}
+			return reader.readInbox(ctx, recipient, from, limit)
 		},
 		Config: func(ctx context.Context) (any, error) {
 			files, err := configFiles(root)

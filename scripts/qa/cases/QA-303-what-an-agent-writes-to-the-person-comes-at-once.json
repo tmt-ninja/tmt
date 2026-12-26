@@ -1,0 +1,64 @@
+{
+  "id": "QA-303",
+  "title": "What an agent writes to the person is in its open chat within two seconds",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    9444,
+    9365
+  ],
+  "start": [
+    "The board shows the chat of a member with twelve answered messages.",
+    "Fake providers; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Let the member write to the person six times with tmt talk, not in step with the refresh of the board.",
+    "Open the board again. Let the member write once more and withdraw it; then once more, and answer it with tmt answer."
+  ],
+  "expect": [
+    "Each message is in the chat within 2 seconds, once, and stays through two refreshes.",
+    "A message that is withdrawn or answered goes within 2 seconds and does not come back with a refresh."
+  ],
+  "symptom": [
+    "The message comes only with the refresh of the board, after 2 to 6 seconds.",
+    "An answered message comes back for some seconds."
+  ],
+  "control": "The twelve own messages of the person get their answers on the board first.",
+  "proof": {
+    "fails_on": [
+      "main 490048fca1"
+    ],
+    "passes_on": [
+      "the change of #9444 on the same main"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "own_question.py",
+  "variants": [
+    {
+      "name": "arrives",
+      "runs": 3,
+      "what": "six messages of the member to the person"
+    },
+    {
+      "name": "goes",
+      "runs": 3,
+      "what": "one is withdrawn, one is answered"
+    }
+  ],
+  "automated_by": "board_chat_watch_test.go in go/internal/ops"
+}

@@ -39,27 +39,46 @@ function markupReferences(props: Record<string, unknown>, found: Set<string>) {
   }
 }
 
-/** The live references: each `colab-attachment:` string in an image's `src` or a file's `href`, and
- * each one a mockup's markup or screens name (#8036), on a block that is not deleted. */
-function live(blocks: Readonly<Record<string, BlockEntry>>): Set<string> {
-  const found = new Set<string>();
-  for (const block of Object.values(blocks)) {
-    if (Object.hasOwn(block, 'deleted')) continue;
-    const props = block.props as Record<string, unknown>;
-    if (block.type === 'mockup') markupReferences(props, found);
-    for (const [list, key] of [
-      ['images', 'src'],
-      ['files', 'href'],
-    ] as const) {
-      const items = props[list];
-      if (!Array.isArray(items)) continue;
-      for (const item of items as Record<string, unknown>[]) {
-        const value = item?.[key];
-        if (typeof value === 'string' && value.startsWith(REFERENCE)) found.add(value);
-      }
+/** Each `colab-attachment:` string in an image's `src` or a file's `href`, and each one a mockup's
+ * markup or screens name (#8036). */
+function references({ type, props = {} }: Shown, found = new Set<string>()): Set<string> {
+  if (type === 'mockup') markupReferences(props, found);
+  for (const [list, key] of [
+    ['images', 'src'],
+    ['files', 'href'],
+  ] as const) {
+    const items = props[list];
+    if (!Array.isArray(items)) continue;
+    for (const item of items as Record<string, unknown>[]) {
+      const value = item?.[key];
+      if (typeof value === 'string' && value.startsWith(REFERENCE)) found.add(value);
     }
   }
   return found;
+}
+type Shown = { readonly type: string; readonly props?: Record<string, unknown> };
+
+/** The live references: those of each block that is not deleted. */
+function live(blocks: Readonly<Record<string, BlockEntry>>): Set<string> {
+  const found = new Set<string>();
+  for (const block of Object.values(blocks))
+    if (!Object.hasOwn(block, 'deleted')) references(block as Shown, found);
+  return found;
+}
+
+/** Whether a block shows the page's file `id`: `alone` when it shows nothing else, so that it can go
+ * with the file (#9447). */
+export function showsFile(block: Shown, id: string): 'alone' | 'among' | undefined {
+  const found = references(block);
+  const names = (reference: string) => {
+    const value = token(reference);
+    return value === id || (value?.length === 8 && id.startsWith(value));
+  };
+  if (![...found].some(names)) return undefined;
+  const { images, files } = (block.props ?? {}) as { images?: unknown[]; files?: unknown[] };
+  return block.type === 'image' && (images?.length ?? 0) + (files?.length ?? 0) === 1
+    ? 'alone'
+    : 'among';
 }
 
 /** The token of a reference the renderer resolves: 8 lowercase hex digits (a unique ID prefix) or

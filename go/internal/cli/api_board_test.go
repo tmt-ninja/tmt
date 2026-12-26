@@ -10,7 +10,8 @@ import (
 func TestBoardRoomsAndInboxMatchCLIWithoutAcknowledging(t *testing.T) {
 	runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
 		recipient := w.createdIdentity("Recipient")["id"].(string)
-		w.createdIdentity("Sender")
+		sender := w.createdIdentity("Sender")["id"].(string)
+		other := w.createdIdentity("Other")["id"].(string)
 		for _, populated := range []bool{false, true} {
 			wantRooms, wantItems := 0, 0
 			if populated {
@@ -20,10 +21,19 @@ func TestBoardRoomsAndInboxMatchCLIWithoutAcknowledging(t *testing.T) {
 				for _, message := range []string{"one", "two"} {
 					w.jsonCommand("talk", "Recipient", message, "--detach", "--identity", "Sender")
 				}
+				wantItems++
+				w.jsonCommand("talk", "Recipient", "three", "--detach", "--identity", "Other")
 			}
 			rooms := w.jsonCommand("room", "list")
 			inbox := w.jsonCommand("inbox", "--identity", recipient)
 			page := w.jsonCommand("inbox", "--identity", recipient, "--limit", "1")
+			from := map[string]map[string]any{}
+			for _, id := range []string{sender, other} {
+				from[id] = w.jsonCommand("inbox", "--identity", recipient, "--from", id)
+			}
+			if populated && (len(from[sender]["items"].([]any)) != 2 || len(from[other]["items"].([]any)) != 1) {
+				t.Fatalf("one sender's items: %v", from)
+			}
 			if page["more"] != populated || len(rooms["rooms"].([]any)) != wantRooms || len(inbox["items"].([]any)) != wantItems {
 				t.Fatalf("unexpected fixture: %v %v", rooms, page)
 			}
@@ -39,6 +49,8 @@ func TestBoardRoomsAndInboxMatchCLIWithoutAcknowledging(t *testing.T) {
 				{"board.inbox", map[string]any{"identityId": recipient}, inbox},
 				{"board.inbox", map[string]any{"identityId": recipient, "limit": 1}, page},
 				{"board.inbox", map[string]any{"identityId": recipient, "limit": 200}, inbox},
+				{"board.inbox", map[string]any{"identityId": recipient, "originatorId": sender}, from[sender]},
+				{"board.inbox", map[string]any{"identityId": recipient, "originatorId": other, "limit": 1}, from[other]},
 			} {
 				got := w.api(tc.op, tc.input, "")
 				if got.status != 0 || !reflect.DeepEqual(got.body, tc.doc) {

@@ -77,9 +77,8 @@ func BuiltInSource(tree fs.FS, name, creator string, generate func() string, sup
 	}
 }
 
-func (c Create) CreatorName() string {
-	agent, _ := c.Creator["agent"].(object)
-	name, _ := agent["name"].(string)
+func (c Create) OwnerName() string {
+	name, _ := c.Owner["name"].(string)
 	return name
 }
 
@@ -92,7 +91,7 @@ func (c *Create) CopyTemplate(ctx context.Context, tree fs.FS, row TemplateRow, 
 	c.Template, c.TemplatePage = row.Name, row.ID
 	c.Layout = object{"kind": row.Layout}
 	if row.ID == "" {
-		source, err := BuiltInSource(tree, row.Name, c.CreatorName(), colabmodel.NewGeneratedID, "")
+		source, err := BuiltInSource(tree, row.Name, c.OwnerName(), colabmodel.NewGeneratedID, "")
 		c.Source = source
 		return err
 	}
@@ -113,7 +112,7 @@ func (c *Create) CopyTemplate(ctx context.Context, tree fs.FS, row TemplateRow, 
 		if reason := meta["layoutReason"]; reason != nil {
 			c.Layout["reason"] = reason
 		}
-		c.Source, err = pagecheck.RewriteTemplateAgents(tpl.Source, c.CreatorName())
+		c.Source, err = pagecheck.RewriteTemplateAgents(tpl.Source, c.OwnerName())
 		return err
 	})
 }
@@ -131,7 +130,7 @@ func (s *Server) admitTemplate(ctx context.Context, c Create, meta object) error
 		if s.app == nil || !ok || row.Layout != meta["layout"] {
 			return colabstore.ErrInvalid
 		}
-		expected, err := BuiltInSource(s.app.embedded, c.Template, c.CreatorName(), nil, c.Source)
+		expected, err := BuiltInSource(s.app.embedded, c.Template, c.OwnerName(), nil, c.Source)
 		if err != nil || expected != c.Source {
 			return colabstore.ErrInvalid
 		}
@@ -159,7 +158,7 @@ func (s *Server) admitTemplate(ctx context.Context, c Create, meta object) error
 		if err != nil || tpl.Name != c.Template || orig["pageType"] != nil || orig["layout"] != meta["layout"] || orig["layoutReason"] != meta["layoutReason"] {
 			return errTemplateChanged
 		}
-		expected, err := pagecheck.RewriteTemplateAgents(tpl.Source, c.CreatorName())
+		expected, err := pagecheck.RewriteTemplateAgents(tpl.Source, c.OwnerName())
 		if err != nil || expected != c.Source {
 			return errTemplateChanged
 		}
@@ -176,8 +175,8 @@ func (s *Server) admitTemplate(ctx context.Context, c Create, meta object) error
 				q[k] = val
 			}
 		}
-		if agent := c.Creator["agent"]; agent != nil {
-			q["agent"] = agent
+		if c.Owner != nil {
+			q["agent"] = c.Owner
 		}
 		attribute(q, s.local.ID)
 		questions = append(questions, q)

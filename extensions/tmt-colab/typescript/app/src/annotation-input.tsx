@@ -33,7 +33,7 @@ import {
   type ComposerEdit,
   type ComposerRecovery,
 } from './components/message-composer-edit.js';
-import type { CreatorTarget } from './creator-default.js';
+import type { RegisteredAgent } from './question-registry.js';
 import { messageRecipient, recipientEdit, recipientMatches } from './message-recipient.js';
 import {
   messageSendRefusal,
@@ -72,10 +72,14 @@ export type { MessageSendFailure } from './comment-send.js';
 const sameKey = (a: { machine?: string; agent: string }, b: { machine?: string; agent: string }) =>
   a.machine === b.machine && a.agent === b.agent;
 
+/** A draft that holds the default mention and no word of the writer's. */
+const untouchedDefault = ({ value, edited, mentions }: ComposerEdit) =>
+  !edited && !!mentions?.[0]?.defaultCreator && value.trimEnd().length === mentions[0].range.end;
+
 /** A trusted page action captured a send independently of the live composer draft. */
 export type QuickChatSend = {
   id: string;
-  creator: CreatorTarget;
+  owner: RegisteredAgent;
   body: string;
   consumed(): void;
 };
@@ -91,7 +95,7 @@ export function AnnotationInput({
   thread,
   asks,
   title,
-  creationRecipient,
+  owner,
   initialValue,
   questionTopic,
   diagramReport,
@@ -107,6 +111,7 @@ export function AnnotationInput({
   onUnsent,
   blocked,
   recoveryRequired = false,
+  keepsTyping = false,
   connectionPresentation,
   archived = false,
   cancel,
@@ -123,8 +128,8 @@ export function AnnotationInput({
   thread?: ThreadView;
   asks: readonly PageAsk[];
   title: string;
-  /** Admitted page UUIDs select the recipient; an optional label is display only. */
-  creationRecipient?: CreatorTarget & { label?: string };
+  /** The page's owner, whom a new message asks by default; the name is display only. */
+  owner?: RegisteredAgent;
   /** A draft kept from an earlier close of the same selection. */
   initialValue?: string;
   /** Visible subject of a pre-answer discussion. Only the sent text includes the subject. */
@@ -150,6 +155,9 @@ export function AnnotationInput({
   blocked: boolean;
   /** Recovery keeps local editing available; blocked still fences every publish. */
   recoveryRequired?: boolean;
+  /** While `blocked` holds the send, the field takes text: switched off, it would drop the caret
+   * under the person each time (#9465). */
+  keepsTyping?: boolean;
   connectionPresentation?: ComposerConnectionPresentation;
   archived?: boolean;
   cancel(): void;
@@ -167,30 +175,12 @@ export function AnnotationInput({
   const creatorPreference = useCreatorDefault();
   const { directory, retry } = useAgentDirectory(binding);
   const agents = directory.state === 'ready' ? directory.agents : undefined;
-  // Legacy preferences contain no label. Keep their existing directory lookup;
-  // current creator metadata supplies both identity and presentation immediately.
-  const legacyMatches =
-    creationRecipient && creationRecipient.label === undefined
-      ? agents?.filter(
-          (agent) =>
-            agent.agent === creationRecipient.agentId &&
-            (creationRecipient.machineId === undefined ||
-              agent.machine === creationRecipient.machineId),
-        )
-      : undefined;
-  const legacyCreator = legacyMatches?.length === 1 ? legacyMatches[0] : undefined;
-  const creatorName = creationRecipient?.label ?? legacyCreator?.agentName;
-  // A page the person created has no creator to ask: no default mention and no creator row.
-  const creatorIsPerson = !!agents?.some(
-    (agent) => agent.person && agent.agent === creationRecipient?.agentId,
-  );
+  // The owner's record supplies both identity and label at once, before the directory is read. A
+  // person who owns the page is never asked by default: no default mention and no row for them.
+  const ownerIsPerson = !!agents?.some((agent) => agent.person && agent.agent === owner?.id);
   const creator =
-    creationRecipient && creatorName !== undefined && !creatorIsPerson
-      ? {
-          agent: creationRecipient.agentId,
-          machine: creationRecipient.machineId ?? legacyCreator?.machine,
-          agentName: creatorName,
-        }
+    owner && !ownerIsPerson
+      ? { agent: owner.id, machine: undefined, agentName: owner.name }
       : undefined;
   function freshEdit(): ComposerEdit {
     if (!creator || (!creatorPreference.enabled && !diagramReport))
@@ -354,18 +344,20 @@ export function AnnotationInput({
         ? previous
         : freshEdit(),
     );
-  }, [creationRecipient, directory, creatorPreference.enabled, diagramReport]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The default was seeded from the page's metadata before the read could say who the person is.
-  // A kept draft is the writer's own: what it mentions stays, and is sent.
-  const keptDraft = useRef(initialEdit !== undefined || !!initialValue);
+  }, [owner, directory, creatorPreference.enabled, diagramReport]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A default that nobody typed follows the page: to its new owner, or away when it has none or the
+  // read says that the owner is the person. A kept draft is the writer's own: what it mentions
+  // stays, and is sent.
+  const keptDraft = useRef(
+    (initialEdit !== undefined && !untouchedDefault(initialEdit)) || !!initialValue,
+  );
   useEffect(() => {
-    if (!creatorIsPerson || keptDraft.current) return;
-    setEdit((previous) =>
-      !previous.edited && previous.mentions?.some((mention) => mention.defaultCreator)
-        ? freshEdit()
-        : previous,
-    );
-  }, [creatorIsPerson]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (keptDraft.current) return;
+    const seeded = latestEdit.current.mentions?.find((mention) => mention.defaultCreator);
+    if (latestEdit.current.edited || !seeded || seeded.key.agent === creator?.agent) return;
+    if (!creator) initialized.current = false;
+    setEdit(freshEdit());
+  }, [creator?.agent]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = (current: ComposerEdit) =>
     messageRecipient({
       writable: !archived && !blocked && !!discussion,
@@ -772,9 +764,9 @@ export function AnnotationInput({
     if (directory.state === 'loading') return;
     quickSendConsumed.current = quickChatSend.id;
     quickChatSend.consumed();
-    const { creator, body } = quickChatSend;
-    const choices = agents?.filter((agent) =>
-      recipientMatches({ agent: creator.agentId, machine: creator.machineId }, agent),
+    const { owner: asked, body } = quickChatSend;
+    const choices = agents?.filter(
+      (agent) => !agent.person && recipientMatches({ agent: asked.id }, agent),
     );
     if (choices?.length !== 1) {
       refuse('S6');
@@ -887,7 +879,7 @@ export function AnnotationInput({
   const framed = chat || (presentation === 'discussion' && !(card && !echoing && !unsent));
   // A send in flight fences the composer without greying it; any other reason keeps the disabled look.
   const inFlight = busy && !echoing && retention !== 'pending',
-    inert = !!unsent || (blocked && !recoveryRequired) || !!recorded || !discussion;
+    inert = !!unsent || (blocked && !recoveryRequired && !keepsTyping) || !!recorded || !discussion;
   const sendActionProps = {
     type: 'button',
     label: text.askSend,

@@ -13,9 +13,25 @@ const SCROLL_PX = 900;
 /** A press beside the text that moves less is a click. */
 const SLACK_PX = 5;
 
-/** What takes its own press and click inside a block. */
-export const OWN_CLICK =
-  '[data-slot="block-handle"], [data-slot="block-menu"], input, textarea, button, a[href], summary';
+/** A field in a block that is not the block's own text: a message, an answer, a caption. */
+export const OWN_FIELD =
+  'input, textarea, select, [contenteditable="true"]:not(.tmt-block-editor-text)';
+const OWN = `label, ${OWN_FIELD}, [data-slot="block-handle"], .tmt-block-question-discussion`;
+/** The focus is there only to scroll it with keys: a wide drawing, a row of screens. */
+const SCROLLS = '[role="img"], [role="group"]';
+
+/** Whether a press is for something in the block and not for the block: for a label, a field, a
+ * conversation, or whatever can take the focus. A new control needs no entry here (#9465). */
+export function ownPress(target: Element): boolean {
+  const end = target.closest('[data-block-id], [data-slot="block-doc"]');
+  if (!end) return false;
+  for (let at: Element | null = target; at && at !== end; at = at.parentElement) {
+    if (at.matches(OWN)) return true;
+    if (at.matches(`${SCROLLS}, .tmt-block-editor-text`)) continue;
+    if (at.hasAttribute('tabindex') || (at as HTMLElement).tabIndex >= 0) return true;
+  }
+  return false;
+}
 
 const blockOf = (target: EventTarget | null) =>
   target instanceof Element ? target.closest<HTMLElement>('[data-block-id]') : null;
@@ -120,8 +136,7 @@ export function useBlockRange(
       if (event.button !== 0 || event.shiftKey || event.pointerType === 'touch') return;
       if (blockOf(target) || !(target.contains(host) || host.contains(target))) return;
       // The window's own scroll bar is no place on the page.
-      if (target.closest(OWN_CLICK) || event.clientX >= document.documentElement.clientWidth)
-        return;
+      if (ownPress(target) || event.clientX >= document.documentElement.clientWidth) return;
       press.current = { x: event.clientX, y: event.clientY };
       host.dataset.selecting = '';
     };
@@ -153,14 +168,14 @@ export function useBlockRange(
       took.current = false;
       const block = blockOf(event.target);
       if (!block || !select.current || event.button !== 0 || event.pointerType === 'touch') return;
-      if ((event.target as Element).closest(OWN_CLICK)) return;
+      if (ownPress(event.target as Element)) return;
       if (!event.shiftKey)
         press.current = { id: block.dataset.blockId!, x: event.clientX, y: event.clientY };
     },
     onMouseDown: (event: ReactMouseEvent) => {
       const block = blockOf(event.target);
       if (!block || !event.shiftKey || event.button !== 0) return;
-      if ((event.target as Element).closest(OWN_CLICK)) return;
+      if (ownPress(event.target as Element)) return;
       if (!select.current?.(block.dataset.blockId!)) return;
       took.current = true;
       event.preventDefault();

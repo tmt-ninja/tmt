@@ -122,6 +122,31 @@ IDs are never reused. A removed case leaves a gap.
   process. The paired-device test in `acceptance/attachments.spec.ts` covers the reload in a browser.
 - **Origin:** #7859
 
+### QA-408 Change the Owner of a page and ask the new one
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Let agent A make a page with a question that names no agent. Open it, and look under the title, in
+     More, in About, and in the Info of a reader by link.
+  2. Change the Owner under the title to agent B. Write in Chat, comment on a passage, and answer the
+     question. Load the page again and repeat.
+  3. Open a page of a version before this one that has only a creator, one whose creator and Owner
+     differ, and one with neither. Send a Chat message on each.
+  4. Set the Owner to Unassigned and write in Chat. Set it with `tmt colab page set PAGE --owner A`, then
+     with `tmt colab page creator PAGE B`.
+  5. Keep a tab of the version before open, upgrade, and change the creator there.
+- **Expected:** The page names one agent, the Owner, in each place, and More and Info offer no creator.
+  About still says who made the page. After step 2 each message goes to B and none to A; what was sent
+  before stays with A. In step 3 the first page shows its creator as the Owner, the second its Owner, and
+  the message goes to that agent; the third asks nobody. With Unassigned nobody is asked. Both commands
+  change the Owner under the title. The tab of step 5 says to load the page again and changes nothing.
+- **Reproduce:** On alpha.771, change the Owner under the title and write in Chat: A gets the message.
+- **Automated by:** "the Owner under the title gets the page's new Chat, comments and answers" in
+  `acceptance/page-author.spec.ts`; the pages of step 3 by `colabschema/owner_test.go`, and step 5 by
+  `serve/edit_requests_test.go` and `serve/socket_test.go`.
+- **Origin:** #9439
+
 ### QA-004 Open a long page with many comments
 
 - **Kind:** performance
@@ -606,7 +631,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** medium
 - **Steps:**
-  1. Create a structured page without a creator and insert a single-choice question without
+  1. Create a structured page without an Owner and insert a single-choice question without
      assigning an agent. Open it on two paired devices.
   2. Choose an answer on the first device and send it. Reopen the page on the second device.
   3. Check the recorded answer, its comment and the agent delivery history.
@@ -680,6 +705,31 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The notice under the question names the agent and says Not delivered. Ask again
   reaches the agent once, adds no second answer, and the notice leaves. After a change, only the
   answer on show can be asked again. An unconfirmed delivery offers no resend.
+
+### QA-412 Answer a question with the mouse
+
+- **Kind:** visual
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks with an open question that has choices. Press the words of a choice, Other,
+     Discuss, the arrow that folds it, and Send.
+  2. Before each press, hold the pointer still on the button. Do it in light and in dark.
+  3. Press an empty place of the question, and look at its buttons again under the pointer.
+  4. Open Discuss, press into the message box and type a few sentences without a pause, some of them with
+     an input method (Zhuyin or Pinyin). Do the same in the field of Other, in a comment, in a table cell and
+     in a field that a mockup draws. Do it once more after step 3, with the block still blue.
+- **Expected:** Only step 3 selects the block (it turns blue). In step 4 the caret stays in the field and
+  every letter arrives. Every button shows its words at rest, under the
+  pointer, with keyboard focus, while pressed, while it works and when it is off.
+- **Reproduce:** On a version without the fix, a press on the words of a choice turns the block blue, and Send is
+  an empty dark box under the pointer. A press into the message box turns the block blue and the box takes
+  no key.
+- **Verify:** Each control once in both themes, at 1440 and 390 px.
+- **Automated by:** "a press on a control of a question never selects the block" and "takes every key,
+  also in a selected block" in
+  `e2e/structured-page.spec.ts`, and `e2e/button-states.spec.ts`, which measures the contrast of every
+  button variant in every state.
+- **Origin:** #9465
 
 ## Work, page lists and Design
 
@@ -864,7 +914,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. Compare an idle and a working agent in a sentence, a list and beside an avatar.
-  2. Start Chat on a page without a creator. Send without a login name and dismiss the notice.
+  2. Start Chat on a page without an Owner. Send without a login name and dismiss the notice.
   3. Compare a name already used by an agent and a Remote that omits sender information.
 - **Expected:** Agent names and working cues remain clear. No recipient is invented. Missing
   identity shows the command as code, a collision explains the chosen name, and an older
@@ -1713,3 +1763,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** the tests of #9432 and "a page whose height follows the window" in
   `e2e/card-in-its-space.spec.ts`.
 - **Origin:** #9432
+
+### QA-409 Add files in the Files panel and take them off again
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks that is longer than the window and its Files panel. Choose a picture and a text
+     file, and press Add to page. Read what the panel says and close it.
+  2. Click in a text and press Command+Z (Ctrl+Z on Windows and Linux), then redo. Load the page again.
+  3. In the panel, remove the text file. Read the question, cancel, then confirm.
+  4. Show the picture in a mockup too, and try to remove it in the panel.
+  5. Do steps 1 and 3 on an HTML page.
+- **Expected:** In step 1 a picture and a file card stand at the end of the page, in view, and the panel
+  says so. One undo takes both files and blocks away, and one redo brings them back; they stay after
+  the reload. In step 3 the question says that the card goes too, and nothing is left that cannot open. In
+  step 4 the panel says to take the picture out of the mockup first. On an HTML page only the list changes.
+- **Reproduce:** On a version without the fix, step 1 ends with "Files were not added. The page could not be
+  saved; add them again."
+- **Automated by:** "the Files panel adds files to a page of blocks" and the tests of page files in
+  `acceptance/attachments.spec.ts`.
+- **Origin:** #9447

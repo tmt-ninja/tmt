@@ -45,6 +45,9 @@ type paneMenu struct {
 	Body    []string     `json:"body"`
 	Options []paneOption `json:"options"`
 	Hint    string       `json:"hint"`
+	// Cut: this may not be the whole request. Its start is not on the screen,
+	// or a part of it was dropped or shortened here.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // cancels: the menu itself says that Escape closes it.
@@ -85,7 +88,8 @@ var (
 
 // glanceStart reads a screen on which no conversation has started.
 func glanceStart(screen string) string {
-	screen = strings.Join(strings.Fields(strings.Join(glanceLines(screen), " ")), " ")
+	lines, _ := glanceLines(screen)
+	screen = strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
 	trust, signIn := glanceTrust.MatchString(screen), glanceSignIn.MatchString(screen)
 	switch {
 	case trust && !signIn:
@@ -96,18 +100,22 @@ func glanceStart(screen string) string {
 	return ""
 }
 
-func glanceLines(screen string) []string {
+// glanceLines also says which lines lost something that may be a part of their text.
+func glanceLines(screen string) (lines []string, short []bool) {
 	screen = strings.ReplaceAll(glanceEscape.ReplaceAllString(screen, ""), "\r", "")
-	lines := strings.Split(screen, "\n")
+	lines = strings.Split(screen, "\n")
+	short = make([]bool, len(lines))
 	for i, line := range lines {
 		line = strings.ReplaceAll(line, "\u00a0", " ")
+		full := line
 		line = strings.TrimRight(line, " \t│┃|")
+		short[i] = strings.Contains(full[len(line):], "|")
 		if trimmed := strings.TrimLeft(line, " "); strings.HasPrefix(trimmed, "│") {
 			line = " " + strings.TrimPrefix(trimmed, "│")
 		}
 		// A preview box to the right of the options is not part of a label.
 		if at := strings.IndexAny(line, "┌╭│└╰├"); at > 0 && strings.HasSuffix(line[:at], "  ") {
-			line = strings.TrimRight(line[:at], " ")
+			line, short[i] = strings.TrimRight(line[:at], " "), true
 		}
 		lines[i] = strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) {
@@ -119,7 +127,7 @@ func glanceLines(screen string) []string {
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
 	}
-	return lines
+	return lines, short
 }
 
 func glanceRule(line string) bool {
@@ -136,11 +144,11 @@ func glanceCap(text string) string {
 }
 
 func glancePane(screen string) paneGlance {
-	lines := glanceLines(screen)
+	lines, short := glanceLines(screen)
 	if scoped := permissionMenu(lines); scoped != nil {
 		return paneGlance{Phase: "menu", Menu: scoped}
 	}
-	if menu := glanceMenu(lines); menu != nil {
+	if menu := glanceMenu(lines, short); menu != nil {
 		return paneGlance{Phase: "menu", Menu: menu}
 	}
 	for i, seen := len(lines)-1, 0; i >= 0 && seen < 14; i-- {
@@ -166,7 +174,7 @@ func glancePane(screen string) paneGlance {
 // glanceMenu finds the one open menu at the end of the screen: numbered
 // options, exactly one of them under the cursor, and below them a line that
 // says which keys answer. A numbered list in a prompt or a reply has no such line.
-func glanceMenu(lines []string) *paneMenu {
+func glanceMenu(lines []string, short []bool) *paneMenu {
 	hint := -1
 	for i, seen := len(lines)-1, 0; i >= 0 && seen < 8; i-- {
 		if strings.TrimSpace(lines[i]) == "" {
@@ -227,7 +235,7 @@ func glanceMenu(lines []string) *paneMenu {
 		}
 	}
 	for i := range menu.Options {
-		menu.Options[i].Label = glanceCap(menu.Options[i].Label)
+		menu.Options[i].Label = menu.cap(menu.Options[i].Label)
 		if menu.Options[i].Cursor {
 			cursors++
 		}
@@ -235,7 +243,8 @@ func glanceMenu(lines []string) *paneMenu {
 	if cursors != 1 || len(menu.Options) < 2 || len(menu.Options) > glanceMaxOptions {
 		return nil
 	}
-	menu.about(lines[:first])
+	indent := len(lines[hint]) - len(strings.TrimLeft(lines[hint], " "))
+	menu.about(lines[:first], short, indent)
 	return menu.identify()
 }
 
@@ -248,6 +257,9 @@ func (menu *paneMenu) identify() *paneMenu {
 	for _, text := range append([]string{menu.Title, menu.Tabs}, menu.Body...) {
 		names.Write([]byte(text + "\x00"))
 	}
+	if menu.Cut {
+		names.Write([]byte("cut\x00"))
+	}
 	for _, option := range menu.Options {
 		names.Write([]byte(option.Label + "\x00"))
 		state.Write([]byte(option.Check + "\x00"))
@@ -257,17 +269,31 @@ func (menu *paneMenu) identify() *paneMenu {
 	return menu
 }
 
+func (m *paneMenu) cap(text string) string {
+	short := glanceCap(text)
+	m.Cut = m.Cut || short != text
+	return short
+}
+
+// glanceEdge: the line surely stands outside a request. What an agent wants to
+// run may hold rules and bullets of its own, but a provider indents that text.
+func glanceEdge(line string) bool {
+	return glanceRule(line) && !strings.HasPrefix(line, " ") && !strings.Contains(line, "-") ||
+		glanceBullet.MatchString(line) && !strings.HasPrefix(line, " ")
+}
+
 // about takes the question right above the options and what stands above it,
 // up to the rule or the message bullet where the menu began.
-func (m *paneMenu) about(lines []string) {
+func (m *paneMenu) about(lines []string, short []bool, indent int) {
 	end := len(lines)
 	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
 		end--
 	}
-	start := end
+	start, whole := end, false
 	for start > 0 && end-start < glanceMaxBody && !glanceRule(lines[start-1]) {
 		start--
 		if glanceBullet.MatchString(lines[start]) {
+			whole = glanceEdge(lines[start])
 			// The message itself ends at its first blank line.
 			for at := start; at < end; at++ {
 				if strings.TrimSpace(lines[at]) == "" {
@@ -278,7 +304,14 @@ func (m *paneMenu) about(lines []string) {
 			break
 		}
 	}
+	whole = whole || start > 0 && glanceEdge(lines[start-1])
 	block := lines[start:end]
+	for i, line := range block {
+		// Codex draws no rule: its request starts with this line, at the indent of its key line.
+		whole = whole || strings.HasPrefix(line, strings.Repeat(" ", indent)+"Would you like to ")
+		m.Cut = m.Cut || short[start+i]
+	}
+	m.Cut = m.Cut || !whole
 	title := len(block)
 	for title > 0 && strings.TrimSpace(block[title-1]) != "" {
 		title--
@@ -287,14 +320,14 @@ func (m *paneMenu) about(lines []string) {
 	for _, line := range block[title:] {
 		words = append(words, strings.TrimSpace(line))
 	}
-	m.Title = glanceCap(strings.Join(words, " "))
+	m.Title = m.cap(strings.Join(words, " "))
 	for _, line := range block[:title] {
 		text := strings.TrimSpace(line)
 		switch {
 		case m.Tabs == "" && len(m.Body) == 0 && text != "" && strings.ContainsAny(text[:min(len(text), 4)], "☐☒☑✔←"):
 			m.Tabs = glanceCap(text)
 		case text != "" || len(m.Body) > 0 && m.Body[len(m.Body)-1] != "":
-			m.Body = append(m.Body, glanceCap(strings.TrimRight(line, " ")))
+			m.Body = append(m.Body, m.cap(strings.TrimRight(line, " ")))
 		}
 	}
 	for len(m.Body) > 0 && m.Body[len(m.Body)-1] == "" {

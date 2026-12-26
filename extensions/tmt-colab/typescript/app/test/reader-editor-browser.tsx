@@ -49,10 +49,7 @@ export async function mount(role: 'viewer' | 'editor', metadata = false) {
           ...(metadata
             ? {
                 originalAuthor: 'Original writer',
-                creator: {
-                  agent: { id: '10000000-0000-4000-8000-000000000001', name: 'Selected creator' },
-                  attribution: { writerId: '10000000-0000-4000-8000-000000000002', timeMs: 1 },
-                },
+                owner: { id: '10000000-0000-4000-8000-000000000001', name: 'Selected owner' },
                 questions: [
                   {
                     id: '10000000-0000-4000-8000-000000000003',

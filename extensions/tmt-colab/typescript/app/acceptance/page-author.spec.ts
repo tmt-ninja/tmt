@@ -2,7 +2,20 @@ import { pageAction, readerAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { pairBrowser, startDoor, openReaderLink } from './harness/browser.js';
-import { patchArgs, createPage, openPage, run } from './harness/ask.js';
+import {
+  annotationInput,
+  composeChat,
+  composerText,
+  type CreatedPage,
+  createPage,
+  expectAsks,
+  openChat,
+  openPage,
+  patchArgs,
+  run,
+  sendChat,
+} from './harness/ask.js';
+import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -24,33 +37,99 @@ test('About shows the configured retention period for each page (#8453)', async 
     }
   });
 });
-test('the Work owner changes without redirecting the page creator or default recipient', async () => {
+test("the Owner under the title gets the page's new Chat, comments and answers (#9439)", async () => {
+  test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const creator = await world.startAgent('page-creator');
-    const assignee = await world.startAgent('page-assignee');
-    const created = createPage(world, 'Assignment', '<p>Assignment</p>', creator.pane);
+    const author = await world.startAgent('page-first');
+    const next = await world.startAgent('page-next');
+    world.linkExtensions();
+    const cli = (args: string[], stdin?: string, pane?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], stdin, pane));
+    const created = cli(
+      ['page', 'create', '--title', 'One owner', '--no-open'],
+      '',
+      author.pane,
+    ) as CreatedPage;
+    const blockIds = ['Read the first line.', 'Which heading should we use?'].map(
+      (words, index) =>
+        cli([
+          'block',
+          'insert',
+          created.pageId,
+          '--type',
+          index ? 'question' : 'paragraph',
+          '--text',
+          words,
+          ...(index
+            ? [
+                '--props',
+                JSON.stringify({
+                  kind: 'single',
+                  choices: ['Keep it', 'Change it'],
+                  description: 'The current one wraps on a phone.',
+                }),
+              ]
+            : []),
+        ]).blockIds[0] as string,
+    );
+    const block = (index: number) => page.locator(`[data-block-id="${blockIds[index]}"]`);
     const door = await startDoor(world);
-    const browser = await pairBrowser(world, 'owner-picker');
+    const browser = await pairBrowser(world, 'owner-picker', { talk: true });
     const page = await openPage(door, browser, created);
-    const cli = (...args: string[]) =>
-      JSON.parse(run(world, world.binaries.colab, [...args, created.pageId, '--json']));
-    const before = cli('page', 'read');
-    expect(before.originalAuthor).toBe(creator.name);
+    const read = () => cli(['page', 'read', created.pageId]);
     const owner = page.locator('.page-mobile-title:visible .page-meta-owner');
-    const panel = page.getByRole('dialog', { name: 'Change owner' });
-    for (const name of [assignee.name, 'Unassigned']) {
+    const choose = async (name: string) => {
       await owner.click();
+      const panel = page.getByRole('dialog', { name: 'Change owner' });
       await panel.getByRole('button', { name, exact: true }).click();
       await panel.getByRole('button', { name: 'Done', exact: true }).click();
       await expect(owner).toHaveText('Owner ' + name);
-      expect(cli('show').page.owner).toEqual(
-        name === assignee.name ? { id: assignee.id, name } : undefined,
-      );
-      const after = cli('page', 'read');
-      expect(after.creator).toEqual(before.creator);
-      expect(after.creationRecipient).toEqual(before.creationRecipient);
-      expect(after.originalAuthor).toBe(creator.name);
+    };
+    await expect(owner).toHaveText('Owner ' + author.name);
+    expect(read().owner).toEqual({ id: author.id, name: author.name });
+
+    // The first message goes to the agent that made the page, and stays its own.
+    await sendChat(page, await composeChat(page, author, 'For the first owner'));
+    await until(() => author.received().length === 1, 'the first owner got the first message');
+    await choose(next.name);
+    expect(read()).toMatchObject({
+      owner: { id: next.id, name: next.name },
+      originalAuthor: author.name,
+    });
+
+    for (const [index, words] of ['before a reload', 'after a reload'].entries()) {
+      if (index) await page.reload();
+      await sendChat(page, await composeChat(page, next, `Chat ${words}`));
+      await until(() => next.received().length === index + 1, `the new owner got Chat ${words}`);
+      expect(next.received().at(-1)!.message).toContain(`Chat ${words}`);
     }
+    await block(0).hover();
+    await block(0).getByRole('button', { name: 'Comment on block', exact: true }).click();
+    const window = page.getByRole('dialog', { name: 'Annotate selection' });
+    const comment = await annotationInput(window, next.name);
+    await expect.poll(() => composerText(comment)).toBe(`@${next.name} `);
+    await comment.pressSequentially('A comment for the new owner');
+    await expectAsks(window, next.name);
+    await window.getByRole('button', { name: 'Comment', exact: true }).click();
+    await until(() => next.received().length === 3, 'the new owner got the comment');
+    const card = block(1).getByRole('group', { name: 'Which heading should we use?' });
+    await card.getByLabel('Keep it', { exact: true }).check();
+    await card.getByRole('button', { name: 'Send' }).click();
+    await until(() => next.received().length === 4, 'the new owner got the answer');
+    expect(author.received()).toHaveLength(1);
+
+    // No owner: nobody is asked by itself.
+    await choose('Unassigned');
+    expect(read().owner).toBeUndefined();
+    await openChat(page);
+    const chat = await annotationInput(page.getByTestId('chat-panel'));
+    await expect.poll(() => composerText(chat)).toBe('');
+    // Both commands set the same Owner.
+    cli(['page', 'set', created.pageId, '--owner', author.name]);
+    await expect(owner).toHaveText('Owner ' + author.name);
+    cli(['page', 'creator', created.pageId, next.name]);
+    await expect(owner).toHaveText('Owner ' + next.name);
+    expect(read().owner).toEqual({ id: next.id, name: next.name });
   });
 });
 

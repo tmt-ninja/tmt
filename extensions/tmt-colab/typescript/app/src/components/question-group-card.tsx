@@ -26,7 +26,7 @@ export function QuestionGroupCard({
   group,
   registry,
   states,
-  creator,
+  owner,
   members,
   selected,
   onSelect,
@@ -52,7 +52,7 @@ export function QuestionGroupCard({
   group: QuestionGroup;
   registry?: readonly RegisteredQuestion[];
   states?: readonly QuestionState[];
-  creator?: RegisteredAgent;
+  owner?: RegisteredAgent;
   members: readonly Question[];
   selected: string;
   onSelect(id: string): void;
@@ -105,7 +105,7 @@ export function QuestionGroupCard({
     selected,
     registry,
     states,
-    creator,
+    owner,
     associated,
     selectors,
     attached,
@@ -221,10 +221,7 @@ export function QuestionGroupCard({
         question={question}
         selector={attached ? selectors.get(question.id) : undefined}
         earlierAnswer={states?.find((entry) => entry.id === question.id)?.earlierAnswer}
-        followUpRecipient={(() => {
-          const agent = registry?.find((entry) => entry.id === question.id)?.agent ?? creator;
-          return agent ? { agentId: agent.id, label: agent.name } : undefined;
-        })()}
+        followUpRecipient={registry?.find((entry) => entry.id === question.id)?.agent ?? owner}
         draft={row.draft}
         onDraft={(patch) =>
           setDrafts((previous) => ({
@@ -557,7 +554,7 @@ export function QuestionGroupCard({
                           question={row.question}
                           agent={
                             registry?.find((entry) => entry.id === row.question.id)?.agent?.name ??
-                            creator?.name
+                            owner?.name
                           }
                         />
                       )}

@@ -35,7 +35,8 @@ func TestBoardReadsRejectInvalidInputBeforeStorage(t *testing.T) {
 func TestBoardInboxRequiresExactRecipientAndBoundedLimitBeforeOpeningStorage(t *testing.T) {
 	const id = `"identityId":"11111111-1111-4111-8111-111111111111"`
 	for _, input := range []string{`{}`, `{"identityId":"Ada"}`, `{"identityId":null}`, `{"identityId":"00000000-0000-0000-0000-000000000000"}`,
-		`{` + id + `,` + id + `}`, `{` + id + `,"from":"other"}`, `{` + id + `,"limit":null}`, `{` + id + `,"limit":0}`,
+		`{` + id + `,` + id + `}`, `{` + id + `,"from":"other"}`,
+		`{` + id + `,"originatorId":"Ada"}`, `{` + id + `,"originatorId":null}`, `{` + id + `,"limit":null}`, `{` + id + `,"limit":0}`,
 		`{` + id + `,"limit":201}`, `{` + id + `,"limit":1.5}`, `{` + id + `,"limit":"1"}`} {
 		var s requestSession
 		if _, fault := s.readBoardInbox(t.Context(), jsontext.Value(input)); fault == nil || fault.Code != "API_INPUT_INVALID" || s.store != nil {

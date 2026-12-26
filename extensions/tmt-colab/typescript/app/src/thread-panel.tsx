@@ -8,7 +8,7 @@ import { threadCard, threadNeedsYou } from './comments-listing.js';
 import { compactRelativeTime } from './display-time.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { AttachmentDropPanel } from './attachment-drop.js';
-import type { CreatorTarget } from './creator-default.js';
+import type { RegisteredAgent } from './question-registry.js';
 import { ArrowLeft, Check, MessagesSquare, RotateCcw } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { BrowserAction, BrowserIconAction, BusyMark } from '@tmt/browser-ui/react';
@@ -500,7 +500,7 @@ export const AnchorGoneContext = createContext<(anchor: ThreadAnchor) => boolean
 
 export type ThreadWindowProps = {
   number?: number;
-  creationRecipient?: CreatorTarget;
+  owner?: RegisteredAgent;
   /** Absent until the first committed turn; the composer stays in this same window. */
   thread?: ThreadView;
   anchor?: ThreadAnchor;
@@ -553,7 +553,7 @@ export function ThreadWindow({
   anchor: initialAnchor,
   wholeBlock,
   subject,
-  creationRecipient,
+  owner,
   attached,
   anchorsChecked,
   selection,
@@ -817,7 +817,7 @@ export function ThreadWindow({
                       connectionPresentation={connectionPresentation}
                       recoveryRequired={connectionPresentation?.phase === 'reconnecting'}
                       archived={archived}
-                      creationRecipient={creationRecipient}
+                      owner={owner}
                       binding={ask}
                       discussion={binding}
                       anchor={thread.anchor}
@@ -928,7 +928,7 @@ export function ThreadWindow({
 
 export function ThreadPanel({
   numbers: suppliedNumbers,
-  creationRecipient,
+  owner,
   hideHeader = false,
   blockPage = false,
   threads,
@@ -959,7 +959,7 @@ export function ThreadPanel({
   onOpen,
   blockText,
 }: {
-  creationRecipient?: CreatorTarget;
+  owner?: RegisteredAgent;
   hideHeader?: boolean;
   blockPage?: boolean;
   threads: readonly ThreadView[];
@@ -1088,7 +1088,7 @@ export function ThreadPanel({
           key={id}
           connectionPresentation={connectionPresentation}
           archived={archived}
-          creationRecipient={creationRecipient}
+          owner={owner}
           thread={thread}
           number={numbers.get(id)}
           attached={resolved.includes(id)}

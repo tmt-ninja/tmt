@@ -115,6 +115,8 @@ export class BlockTextSync {
     /** A table cell's text instead of a block's: `id` is its row. */
     readonly cell?: TableCell,
     readonly page?: OrderedTexts,
+    /** Whether a change of this text that this tab made outside this editor is still on its way. */
+    readonly awaits: () => boolean = () => false,
   ) {
     this.#base = text;
     this.#local = text;
@@ -127,8 +129,9 @@ export class BlockTextSync {
     return !!this.page?.watches(this.#watcher);
   }
 
-  /** Follows the page's changes from here on, once this is the page's text as it is now. The
-   * serve still converts what a cell's typing wrote, so a cell is sent as a whole. */
+  /** Follows the page's changes from here on, once this is the page's text as it is now. The same
+   * words are not enough while changes that this text has already are on their way: an undo and its
+   * redo leave the text as it was, and following would make both once more (#9445). The serve still converts what a cell's typing wrote, so a cell is sent as a whole. */
   #order(): boolean {
     if (this.ordered) return true;
     if (
@@ -136,6 +139,7 @@ export class BlockTextSync {
       !this.page ||
       this.cell ||
       this.#sent.length ||
+      this.awaits() ||
       this.page.text(this.id) !== this.#base
     )
       return false;

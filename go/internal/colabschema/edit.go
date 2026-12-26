@@ -146,15 +146,12 @@ func EditContent(base fieldsMap, source string, publisher, attachments any, layo
 				if !slices.Contains([]string{"next", "owner", "blocked", "team", "priority", "agent"}, k) {
 					return nil, ErrInvalid
 				}
-				put(meta, k, v)
+				if k == "owner" {
+					setOwner(meta, v)
+				} else {
+					put(meta, k, v)
+				}
 			}
-		case "creator":
-			if shell || action != "creator.set" || !shape(body, "agent", "machineId") {
-				return nil, ErrInvalid
-			}
-			value := maps.Clone(body)
-			value["attribution"] = attr
-			meta["creator"] = value
 		case "questions":
 			if shell {
 				return nil, ErrInvalid

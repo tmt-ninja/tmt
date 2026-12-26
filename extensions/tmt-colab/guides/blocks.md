@@ -253,7 +253,7 @@ card.
 ## Questions and mockups
 
 A `question` block registers itself in the page's questions with the batch that adds it, as a
-`<tmt-question>` does (the entry stays if you delete or edit the block); the page's creator receives
+`<tmt-question>` does (the entry stays if you delete or edit the block); the page's Owner receives
 the answers, unless the page's owner picks another agent on the question editor's recipient line in
 the browser. Block `props.agent` is ignored for routing. A question needs `props.description`, its
 background, beside a one-line title ([questions](questions.md)). Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt colab page check` under the block's design-system pin: a finding refuses the batch
@@ -322,6 +322,6 @@ Use the returned `pageId` as PAGE. Save as `ops.json`. Use fresh UUIDs for new b
 ]
 ```
 
-A question block registers itself; answers go to the registry assignee or the page creator.
+A question block registers itself; answers go to the registry assignee or the page's Owner.
 See [questions](questions.md) (`tmt colab skill questions`). Put mockup components
 in `props.markup` (`tmt colab skill tmt-design-system`).

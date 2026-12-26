@@ -85,7 +85,7 @@ test('More groups the admitted page actions with the proposal labels', async ({ 
   for (const label of ['Share', 'Organize', 'Content', 'Page']) {
     await expect(menu.getByText(label, { exact: true })).toBeVisible();
   }
-  await expect(menu.getByRole('menuitem', { name: /^Creator/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /creator/i })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: /^Theme/ })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: /^Remote/ })).toHaveCount(0);
 });
@@ -208,7 +208,6 @@ for (const width of [1440, 390])
       expect(rows.map((row) => row.replace(/\s+/g, ' ').trim())).toEqual([
         'Share… Link · Live',
         'Questions…',
-        'Creator',
         'Source',
         'Export page',
         'Agent status',

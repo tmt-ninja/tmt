@@ -113,9 +113,7 @@ export interface PageSnapshot extends PageSummary {
   readonly work?: Projection['work'];
   readonly pageState?: Projection['pageState'];
   readonly resources?: Projection['resources'];
-  readonly creator?: Projection['creator'];
   readonly questions?: Projection['questions'];
-  readonly creationRecipient?: Projection['creationRecipient'];
   readonly originalAuthor?: Projection['originalAuthor'];
   readonly publisherAgent?: Projection['publisherAgent'];
   readonly source: string;
@@ -205,7 +203,7 @@ export interface PageBinding {
   changeTitleMatch?(url: string, ignore: boolean): Promise<void>;
   /** Freeze the verified revision when opening an editor, never silently retarget a stale choice. */
   metadataRevision?(
-    shown: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
+    shown: Pick<PageView, 'questions' | 'pageState'> &
       Partial<
         Pick<
           PageView,

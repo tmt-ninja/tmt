@@ -438,7 +438,7 @@ func TestWorkOrderPreservesUnreadableRanks(t *testing.T) {
 func TestTemplateSaveAdmission(t *testing.T) {
 	const id = "10000000-0000-4000-8000-000000000001"
 	const source = `<tmt-question data-id="` + id + `" data-agent="editor"></tmt-question>`
-	meta := object{"creator": object{"agent": object{"name": "editor"}}}
+	meta := object{"owner": object{"name": "editor"}}
 	if err := templateQuestions(source, meta); err == nil || err.Error() != "COLAB_QUESTION_UNREGISTERED" {
 		t.Fatal(err)
 	}

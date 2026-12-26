@@ -1,3 +1,4 @@
+import { pageOwner } from './question-registry.js';
 import type { BaselineInput } from './baseline.js';
 import { BLOCKS } from './blocks.js';
 import { id as blockId, object } from './closed.js';
@@ -223,6 +224,8 @@ export class Fold {
         if (!(value.update instanceof Uint8Array) || value.update.length > UPDATE_BYTES)
           throw new Error('Invalid decoder output');
         const pending = this.#pending;
+        // Every reader of the page sees one owner; the raw fields stay for the export alone.
+        const owner = pageOwner(value);
         if (pending.commit) {
           this.#writers = pending.writers;
           this.#blocks = value.blocks ? { id: pending.id, blocks: value.blocks } : undefined;
@@ -247,7 +250,7 @@ export class Fold {
           ...(Object.hasOwn(value, 'work') ? { work: value.work } : {}),
           ...(Object.hasOwn(value, 'pageState') ? { pageState: value.pageState } : {}),
           ...(Object.hasOwn(value, 'resources') ? { resources: value.resources } : {}),
-          ...(Object.hasOwn(value, 'owner') ? { owner: value.owner } : {}),
+          ...(owner === undefined ? {} : { owner }),
           ...(Object.hasOwn(value, 'priority') ? { priority: value.priority } : {}),
           ...(Object.hasOwn(value, 'next') ? { next: value.next } : {}),
           ...(Object.hasOwn(value, 'blocked') ? { blocked: value.blocked } : {}),

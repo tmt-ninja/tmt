@@ -10,9 +10,9 @@ import type { JsonValue, OwnState } from '../src/fold-protocol.js';
 const writer = '00000000-0000-4000-8000-000000000001';
 const owner = '00000000-0000-4000-8000-000000000002';
 const input: MetadataInput = {
-  action: 'creator.set',
-  body: { selector: 'gui-3' },
-  target: { creator: null, creationRecipient: null },
+  action: 'question.handle',
+  body: { id: writer },
+  target: { id: writer, state: 'open' },
 };
 const revision = `v1:${'a'.repeat(64)}`;
 async function receipt(
@@ -47,13 +47,13 @@ describe('editor metadata request lifetime', () => {
   it('freezes the target and validates the closed request before any transport', () => {
     const mutable = structuredClone(input);
     const request = buildMetadataRequest(mutable);
-    mutable.target.creator = { changed: true };
-    expect(request.target.creator).toBeNull();
+    mutable.target.state = 'handled';
+    expect(request.target.state).toBe('open');
     expect(metadataRequest.metadataRequest(request, 'intents', request.operationId)).toEqual(
       request,
     );
     expect(buildMetadataRequest(input).operationId).not.toBe(request.operationId);
-    expect(() => buildMetadataRequest({ ...input, body: { selector: ' ' } })).toThrow();
+    expect(() => buildMetadataRequest({ ...input, body: { id: ' ' } })).toThrow();
   });
   it.each(['committed', 'unchanged'] as const)(
     'observes an owner %s receipt arriving during append',
@@ -91,7 +91,7 @@ describe('editor metadata request lifetime', () => {
       code: 'COLAB_IDENTITY_UNKNOWN',
       message: 'Agent not found',
     });
-    expect(input.target.creator).toBeNull();
+    expect(input.target).toEqual({ id: writer, state: 'open' });
   });
   it('retains an uncertain append and checks its receipt without sending again', async () => {
     const sent: metadataRequest.MetadataRequest[] = [];

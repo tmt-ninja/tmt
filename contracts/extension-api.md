@@ -150,7 +150,7 @@ remain independent of storage access.
 | `board.members`                                                    | `{}`                                                                                                                                                                          | `identities` from the read-only member listing                                                                                                                                                                                                                                         |
 | `board.config`                                                     | `{}`                                                                                                                                                                          | Global config path, resolved theme and user name, name source and theme diagnostic                                                                                                                                                                                                     |
 | `board.rooms`                                                      | `{}`                                                                                                                                                                          | Active `rooms` in Core order, as in `room list --json`                                                                                                                                                                                                                                 |
-| `board.inbox`                                                      | `identityId`, `limit?`                                                                                                                                                        | `identity`, `items`, `more` as in `inbox --json` without acknowledgement                                                                                                                                                                                                               |
+| `board.inbox`                                                      | `identityId`, `originatorId?`, `limit?`                                                                                                                                       | `identity`, `items`, `more` as in `inbox --json` without acknowledgement                                                                                                                                                                                                               |
 | `board.service`, `service.start`, `service.stop`, `service.ensure` | `{}`                                                                                                                                                                          | The background clock's [status document](orchestration-v1.md#background-clock)                                                                                                                                                                                                         |
 | `service.duty`                                                     | `name` (`idle-scan`), `active`                                                                                                                                                | The same document                                                                                                                                                                                                                                                                      |
 | `requests.list`                                                    | `recipientId` and/or `roomId` (`roomId` alone: `since`), or `originatorId` + `view:"results"`/`"answers"`, or `view:"conversation"` + `memberId` (`since`); `limit`, `before` | `items`, `nextBefore` (room and conversation: also `changePosition`, `changedSince`; conversation: `viewerId`, `member`)                                                                                                                                                               |
@@ -282,7 +282,9 @@ Other Core writes can also invalidate a cursor.
   `room list --json`. Each active room has `id`, `name`, `revision`, `retired`
   and `memberIds`. Empty lists are arrays. Core does no squad filtering.
 - `board.inbox` requires a canonical recipient UUID in `input.identityId`.
-  The optional integer `limit` is 1 through 200, default 50. A missing or
+  The optional integer `limit` is 1 through 200, default 50. The optional
+  `originatorId`, a canonical UUID, returns only what that identity sent, as
+  `inbox --from` does; the filter runs before the limit. A missing or
   retired recipient returns `IDENTITY_NOT_FOUND`. Core does no caller lookup.
   The result matches `inbox --identity <id> --limit N --json`, including
   `identity`, `items` and `more`. Items retain `requestId`, nullable `from`,
@@ -558,6 +560,10 @@ screen asks the person to sign in or to trust the folder; it is absent when it a
 cannot be told. A menu contains `id`,
 `state`, `title`, optional `tabs`, `body`, `options` and `hint`. Each option has
 a label and optional description, cursor, check state or text-input flag.
+`cut` is true when `title`, `body` and the options may not be the whole
+request: its start is not on the visible screen or cannot be told, or text
+was dropped or shortened. It is absent otherwise. A client must not offer
+to allow such a request; it names the terminal as the place to read it.
 For scoped permissions, `scope` is `picker` for scope selection, `decision`
 for the field and buttons, or `terminal` for manual review only.
 

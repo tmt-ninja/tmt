@@ -14,7 +14,11 @@ import { AttachmentDraft } from './attachment-draft.js';
 import { isRaster, useAttachmentOpener } from './attachment-opener.js';
 import { AttachmentStaleError, type AttachmentBinding } from './attachment-service.js';
 import { AttachmentChips } from './attachment-tray.js';
+import { showsFile } from './blocks-attachments.js';
+import type { BlockEntry } from './blocks.js';
 import type { DocumentFiles } from './document-files.js';
+import { SaveHeld, SaveRefused } from './save.js';
+import type { PageFiles } from './use-block-editing.js';
 import { text } from './strings.js';
 import './attachment-tray.css';
 import { AttachmentPreview } from './attachment-preview.js';
@@ -33,6 +37,21 @@ type FileOverlay = {
   trigger: HTMLElement;
 };
 
+/** A page of blocks (#9447): a file is added with a block that shows it, and goes with it. */
+interface BlockPage {
+  /** The editor's part, while the page takes edits. */
+  files?: PageFiles;
+  blocks?: Readonly<Record<string, BlockEntry>>;
+  onAdded(block: string): void;
+}
+/** The blocks that show a file, and whether one of them shows other things too. */
+function shownOn(page: BlockPage | undefined, id: string) {
+  const shown = Object.values(page?.blocks ?? {}).flatMap((block) =>
+    Object.hasOwn(block, 'deleted') ? [] : (showsFile(block, id) ?? []),
+  );
+  return { places: shown.length, among: shown.includes('among') };
+}
+
 /** The Files surface owns its one overlay and focus return. Drafts and admitted byte reads stay
  * mounted when a preview or confirmation replaces the drawer; commands remain with their owners. */
 export function FilesSurface({
@@ -43,6 +62,7 @@ export function FilesSurface({
   descriptors,
   binding,
   files,
+  page,
   disabled = false,
   readOnly = false,
   afterSave = settled,
@@ -50,6 +70,7 @@ export function FilesSurface({
   descriptors: readonly attachment.AttachmentDescriptor[];
   binding?: AttachmentBinding;
   files?: DocumentFiles;
+  page?: BlockPage;
   disabled?: boolean;
   readOnly?: boolean;
   afterSave?(): Promise<boolean>;
@@ -61,13 +82,14 @@ export function FilesSurface({
   const removingNow = useRef(false);
   const [removeFailed, setRemoveFailed] = useState<Set<string>>(new Set());
   const returnTo = useRef<HTMLElement | null>(null);
-  const current = useRef({ files, disabled, readOnly, descriptors, afterSave });
-  current.current = { files, disabled, readOnly, descriptors, afterSave };
+  const current = useRef({ files, page, disabled, readOnly, descriptors, afterSave });
+  current.current = { files, page, disabled, readOnly, descriptors, afterSave };
   const nameCounts = new Map<string, number>();
   for (const { filename } of descriptors)
     nameCounts.set(filename, (nameCounts.get(filename) ?? 0) + 1);
   const occurrences = new Map<string, number>();
   const selected = overlay && descriptors.find((d) => d.attachmentId === overlay.id);
+  const shown = shownOn(page, overlay?.id ?? '');
   const working = !!opener.busy || !!removing;
   const closeOverlay = () => {
     if (removingNow.current) return;
@@ -113,7 +135,9 @@ export function FilesSurface({
     try {
       if (await current.current.afterSave()) {
         if (!admitted()) throw new Error('File removal is no longer admitted');
-        await current.current.files!.remove([id]);
+        const { files, page, descriptors } = current.current;
+        if (page) await page.files!.remove(descriptors.find((d) => d.attachmentId === id)!);
+        else await files!.remove([id]);
       }
     } catch {
       setRemoveFailed((previous) => new Set(previous).add(id));
@@ -244,6 +268,7 @@ export function FilesSurface({
             <FilesUpload
               descriptors={descriptors}
               files={files}
+              page={page}
               disabled={disabled}
               afterSave={afterSave}
               readOnly={readOnly}
@@ -302,7 +327,7 @@ export function FilesSurface({
               label={text.filesRemoveConfirm}
               busy={!!removing}
               busyMark={<BusyMark />}
-              disabled={!selected || disabled || readOnly || !files}
+              disabled={!selected || disabled || readOnly || !files || shown.among}
               onActivate={(event) => {
                 if (event.isTrusted) void remove();
               }}
@@ -310,7 +335,13 @@ export function FilesSurface({
           </>
         }
       >
-        <p>{text.filesRemoveHint}</p>
+        <p>
+          {shown.among
+            ? text.filesRemoveAmong
+            : shown.places
+              ? text.filesRemoveShown(shown.places)
+              : text.filesRemoveHint}
+        </p>
         {!selected && <p role="alert">{text.attachmentReason.changed}</p>}
       </BrowserDialog>
     </>
@@ -322,6 +353,7 @@ export function FilesSurface({
 function FilesUpload({
   descriptors,
   files,
+  page,
   disabled,
   afterSave,
   readOnly = false,
@@ -332,6 +364,7 @@ function FilesUpload({
   setAdding(value: boolean): void;
   descriptors: readonly attachment.AttachmentDescriptor[];
   files: DocumentFiles;
+  page?: BlockPage;
   disabled: boolean;
   /** Settles once a Source save in flight has landed: true if it did, false if it failed. */
   afterSave(): Promise<boolean>;
@@ -343,6 +376,10 @@ function FilesUpload({
   useEffect(() => {
     owner.current = files;
   }, [files]);
+  const target = useRef(page);
+  useEffect(() => {
+    target.current = page;
+  }, [page]);
   const listed = useRef(descriptors);
   useEffect(() => {
     listed.current = descriptors;
@@ -356,6 +393,7 @@ function FilesUpload({
   );
   useEffect(() => () => draft.dispose(), [draft]);
   const staged = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
+  /** What became of the last Add. */
   const [error, setError] = useState<string>();
   /** The last Add ended without a connection, so the next one asks for its unconfirmed file first. */
   const cutOff = useRef(false);
@@ -370,8 +408,14 @@ function FilesUpload({
     const on = new Set(listed.current.map(({ attachmentId }) => attachmentId));
     if (stored.every(({ original }) => on.has(original.descriptor.attachmentId))) return;
     try {
-      await owner.current.add(stored);
+      const page = target.current;
+      if (!page) await owner.current.add(stored);
+      else if (page.files) page.onAdded(await page.files.add(stored));
+      else return text.filesBlocked.connection;
     } catch (failure) {
+      if (failure instanceof SaveHeld) return text.filesBlocked.connection;
+      if (failure instanceof SaveRefused && failure.message)
+        return text.filesBlocked.because(failure.message);
       if (!(failure instanceof AttachmentStaleError)) return text.filesBlocked.save;
       draft.stale(failure.attachmentIds);
       return text.filesBlocked.stale;
@@ -412,6 +456,7 @@ function FilesUpload({
       }
       // Committing removes Add. Keep keyboard navigation in Files unless the user moved on.
       if (document.activeElement === trigger) restoreFocus();
+      if (target.current) setError(text.filesAdded(staged.chips.length));
       draft.committed();
     } finally {
       setAdding(false);
@@ -425,7 +470,7 @@ function FilesUpload({
           <h3 ref={heading} tabIndex={-1}>
             {text.filesChooseTitle}
           </h3>
-          <p>{text.filesChooseHint}</p>
+          <p>{page ? text.filesChooseHintBlocks : text.filesChooseHint}</p>
         </>
       )}
       {!descriptors.length && !staged.chips.length && (

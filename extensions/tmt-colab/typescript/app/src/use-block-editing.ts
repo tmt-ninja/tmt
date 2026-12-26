@@ -24,6 +24,7 @@ import {
   tableColumns,
   type EntryType,
 } from './block-model.js';
+import { OWN_FIELD } from './use-block-range.js';
 import { filterInsert, insertType, opensInsert, type InsertEntry } from './block-insert.js';
 import { BlockHistory, RUN_PAUSE_MS } from './block-history.js';
 import {
@@ -121,7 +122,9 @@ import {
   fileBlock,
   fitsAttachments,
   readBlockFile,
+  storedBlock,
 } from './block-uploads.js';
+import { showsFile } from './blocks-attachments.js';
 import {
   SaveHeld,
   SaveKept,
@@ -146,6 +149,14 @@ import { type MentionPages, PAGE_READ_MS } from './mention-pages.js';
 const INSERT_ENTRIES: readonly InsertEntry[] = insertGroups.flatMap((group) =>
   group.items.map(({ id, label, shortcut }) => ({ id, label, shortcut, group: group.name })),
 );
+
+/** Whether `op` writes the text that the editor `at` holds: a block's, or a table cell's. */
+function writesText(op: BlockOp, { id, column }: { id: string; column?: string }): boolean {
+  if (op.op === 'table') return op.action === 'set-cell' && op.row === id && op.column === column;
+  return op.op === 'restore' || (op.op === 'text' && 'set' in op)
+    ? op.id === id && column === undefined
+    : false;
+}
 
 /** The text `current` edits as `tree` draws it: a block's text, or a cell's; none when the tree
  * does not draw it (deleted, or not on the page yet). */
@@ -621,10 +632,27 @@ const JOINED_OPS = 256;
 interface Unsent {
   ops: BlockOp[];
   stored?: readonly StoredAttachment[];
+  listing?: attachment.DocumentChange;
   /** Whether the person hears of its refusal. */
   tells: boolean;
   sent: Promise<number | void>;
 }
+
+/** The files of a page of blocks, for its Files panel (#9447). */
+export interface PageFiles {
+  /** Lists stored files and shows them at the end of the page. Resolves with the first block. */
+  add(stored: readonly StoredAttachment[]): Promise<string>;
+  /** Takes a file off the page, with the blocks that show only it. */
+  remove(file: attachment.AttachmentDescriptor): Promise<void>;
+}
+/** A block shows the file among other things, so neither can go. */
+export class FileInUse extends Error {}
+
+/** The step that lists stored files, and what takes it back. */
+const added = (stored: readonly StoredAttachment[]) => ({
+  change: { set: stored.map(({ original }) => original.descriptor) },
+  inverse: { remove: stored.map(({ original }) => original.descriptor.attachmentId) },
+});
 
 /** A change that never left, as the block it is for was refused before it. That one told the person. */
 class SaveBehind extends Error {}
@@ -665,7 +693,12 @@ function sending(recovery: BlockDraftSession, { id, cell, base, value }: SentTex
 export function useBlockEditing(
   records: readonly BlockRecord[],
   /** Sends one batch; `stored` files join the page's attachment list in that same batch. */
-  send: (ops: BlockOp[], stored?: readonly StoredAttachment[]) => Promise<number | void>,
+  send: (
+    ops: BlockOp[],
+    stored?: readonly StoredAttachment[],
+    /** A change to that list for files the page knows already: an undo, a redo, a removal. */
+    listing?: attachment.DocumentChange,
+  ) => Promise<number | void>,
   /** The local order of the view `records` came from (`PageView.seq`), when the page gives one. */
   seq?: number,
   /** The page's files, when this tab may add them (#6202). */
@@ -762,19 +795,33 @@ export function useBlockEditing(
   }, [seq, pending]);
   const [editing, setEditing] = useState<Editing>();
   // Undo can reopen a paragraph before the preceding conversion lands. Until the restore is
-  // in the page's view, older snapshots may still show its original text or its tombstone.
+  // in the page's view, older snapshots may still show its tombstone.
   const restoringEditor =
     editing !== undefined &&
     drawing.some((batch) => batch.ops.some((op) => op.op === 'restore' && op.id === editing.id));
   const sync = useRef<BlockTextSync | undefined>(undefined);
+  // The editor can open on a text that this tab changed a moment ago: an undo from another block, a
+  // restored paragraph, typing left and come back to. Until that is in the page's view, the view
+  // still has the text from before, which is nobody's new change (#9445).
+  const ownOnWay =
+    editing !== undefined &&
+    drawing.some(
+      ({ ops }) =>
+        ops.some((op) => writesText(op, editing)) &&
+        !(sync.current && BlockTextSync.of(ops).has(sync.current)),
+    );
   /** The latest editor's text of each block, and the text that an Enter took a new one from. */
   const texted = useRef(new Map<string, BlockTextSync>());
   const cameFrom = useRef(new Map<BlockTextSync, BlockTextSync>());
   /** Blocks whose insert was refused: what waits behind it for them never goes out. */
   const absent = useRef(new Set<string>());
+  /** What this tab sent and the page does not have yet. */
+  const onWay = useRef(new Set<readonly BlockOp[]>());
   const edit = useCallback(
     (id: string, text: string, cell?: TableCell) => {
-      const next = new BlockTextSync(id, text, cell, texts);
+      const next = new BlockTextSync(id, text, cell, texts, () =>
+        [...onWay.current].some((ops) => ops.some((op) => writesText(op, { id }))),
+      );
       if (!cell) texted.current.set(id, next);
       return next;
     },
@@ -827,7 +874,9 @@ export function useBlockEditing(
   // One selection at a time (#9057): blocks that are selected end the marking of letters, and
   // letters that are marked end the selection of blocks (`useBlockRange`).
   useEffect(() => {
-    if (selection && !sync.current && !inWaiting(document.activeElement))
+    const active = document.activeElement;
+    // The caret of a field that has the focus is no marking: without it the field takes no key.
+    if (selection && !sync.current && !inWaiting(active) && !active?.matches(OWN_FIELD))
       getSelection()?.removeAllRanges();
   }, [selection]);
   const endSelection = useCallback(() => setSelection(undefined), []);
@@ -1109,6 +1158,7 @@ export function useBlockEditing(
       stored?: readonly StoredAttachment[],
       report: boolean | ((error: unknown) => void) = stored === undefined,
       pastedBlocks = false,
+      listing?: attachment.DocumentChange,
     ): Promise<boolean> => {
       // Text leaving for the serve is the draft a reload restores until it lands (#6769), whoever
       // sends it (typing, undo, a paste, a picked mention): it is remembered here, and its landing
@@ -1135,6 +1185,8 @@ export function useBlockEditing(
         unsent.current.length >= UNSENT_BATCHES &&
         !stored?.length &&
         !last!.stored?.length &&
+        !listing &&
+        !last!.listing &&
         last!.ops.length + ops.length <= JOINED_OPS &&
         !overRef.current?.([...last!.ops, ...ops]);
       let sent: Promise<number | void>;
@@ -1151,6 +1203,7 @@ export function useBlockEditing(
         const batch: Unsent = {
           ops: [...ops],
           stored,
+          listing,
           tells: report !== false,
           sent: Promise.resolve(),
         };
@@ -1161,7 +1214,7 @@ export function useBlockEditing(
           const gone = (id: unknown) =>
             absent.current.has(id as string) && !pageRef.current.get(id as string);
           if (batch.ops.some((op) => Object.values(op).some(gone))) throw new SaveBehind();
-          return sendRef.current(batch.ops.map(BlockTextSync.turn), stored);
+          return sendRef.current(batch.ops.map(BlockTextSync.turn), stored, listing);
         });
         batch.sent = sent;
       }
@@ -1169,6 +1222,9 @@ export function useBlockEditing(
         () => {},
         () => {},
       );
+      onWay.current.add(ops);
+      const arrived = () => void onWay.current.delete(ops);
+      sent.then(arrived, arrived);
       if (hasNoDraft(ops)) askBeforeLeaving(sent);
       let late = false;
       const slowTimer = setTimeout(() => {
@@ -1594,7 +1650,7 @@ export function useBlockEditing(
   // The page's text for the focused block moved: merge it into what the editor shows.
   useEffect(() => {
     const current = sync.current;
-    if (!current || restoringEditor) return;
+    if (!current || ownOnWay) return;
     // The serve's page, not the drawn one: the focused text merges with what others wrote, and this
     // tab's own batches settle through `BlockTextSync`.
     const text = drawnText(pageTree, current);
@@ -1610,7 +1666,7 @@ export function useBlockEditing(
     if (arriving.current === current.id) arriving.current = undefined;
     show(current, current.remote(text, caret.current, seq), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageTree, restoringEditor]);
+  }, [pageTree, ownOnWay]);
 
   /** Start editing `id`, the caret at `at` (where a click landed on its text) or at its end. */
   const focus = useCallback(
@@ -2700,7 +2756,7 @@ export function useBlockEditing(
           anchor = after;
           const ops = [place(stored)];
           anchor = id;
-          history.current.record(treeRef.current, ops);
+          history.current.record(treeRef.current, ops, undefined, added([stored]));
           // The tile gives way to the batch in one render: the page draws the block either way.
           draw();
           void out(undefined, ops, [stored], (error) =>
@@ -2736,6 +2792,60 @@ export function useBlockEditing(
       }
     },
     [files, flush, guest, notice, out, selection?.focus],
+  );
+
+  /** The Files panel's part (#9447). It resolves once the page has the change, and rejects with the
+   * refusal, which the panel tells. Each call is one step of this tab's history. */
+  const change = useCallback(
+    async (
+      ops: BlockOp[],
+      stored: readonly StoredAttachment[] | undefined,
+      listing: { change: attachment.DocumentChange; inverse: attachment.DocumentChange },
+    ) => {
+      const before = treeRef.current;
+      let refused: unknown;
+      const tell = (error: unknown) => {
+        refused = error;
+      };
+      if (!(await out(undefined, ops, stored, tell, false, stored ? undefined : listing.change)))
+        throw refused ?? new SaveBehind();
+      history.current.record(before, ops, undefined, listing);
+    },
+    [out],
+  );
+  const pageFiles = useMemo<PageFiles>(
+    () => ({
+      async add(stored) {
+        clearTimeout(timer.current);
+        flush();
+        let after = treeRef.current.children().at(-1)?.id ?? null;
+        const ops = stored.map((file): BlockOp => {
+          const id = crypto.randomUUID();
+          const op: BlockOp = {
+            op: 'insert',
+            id,
+            parent: PAGE_PARENT,
+            after,
+            ...storedBlock(file),
+          };
+          after = id;
+          return op;
+        });
+        await change(ops, stored, added(stored));
+        return ops[0]!.id;
+      },
+      async remove(file) {
+        const id = file.attachmentId;
+        const shown = treeRef.current.flat().filter((block) => showsFile(block, id));
+        if (shown.some((block) => showsFile(block, id) === 'among')) throw new FileInUse();
+        const ops = deleteBlocks(
+          treeRef.current,
+          shown.map((block) => block.id),
+        );
+        await change(ops, undefined, { change: { remove: [id] }, inverse: { set: [file] } });
+      },
+    }),
+    [change, flush],
   );
 
   // Keys and pointer actions use exactly the rows the menu displays.
@@ -3010,6 +3120,7 @@ export function useBlockEditing(
    * others wrote meanwhile. A restored block is selected again. */
   const replay = useCallback(
     (direction: 'undo' | 'redo', tree = treeRef.current) => {
+      const listing = history.current.listing(direction);
       const recorded =
         direction === 'undo' ? history.current.undo(tree) : history.current.redo(tree);
       // Nothing of the step is left on the page: others replaced all of it.
@@ -3133,7 +3244,7 @@ export function useBlockEditing(
         const own = text.flush();
         return own ? [own] : [];
       });
-      void out(undefined, sent).then((landed) => {
+      void out(undefined, sent, undefined, true, false, listing).then((landed) => {
         if (landed) return;
         // Refused: the step is not taken, and what was typed since stays.
         for (const { text, was, now } of steps) {
@@ -3971,6 +4082,7 @@ export function useBlockEditing(
       (slow > 0 ? { count: 0, notice: strings.blockEdit.saving, id: 0 } : undefined),
     undo,
     attach,
+    pageFiles,
     refuseFiles,
     uploads,
     choosing,

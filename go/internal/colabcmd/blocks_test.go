@@ -610,14 +610,13 @@ esac
 			t.Fatal(meta)
 		}
 		if id != agent {
-			if meta["creator"] != nil || meta["creationRecipient"] != nil {
+			if read["owner"] != nil || meta["creator"] != nil || meta["creationRecipient"] != nil {
 				t.Fatal(meta)
 			}
 			continue
 		}
-		target := read["creationRecipient"].(object)
-		creator := read["creator"].(object)
-		if target["machineId"] != machine || target["agentId"] != agent || creator["machineId"] != machine || creator["agent"].(object)["id"] != agent || creator["attribution"].(object)["writerId"] == nil {
+		owner := object{"id": agent, "name": "Reviewer"}
+		if fmt.Sprint(read["owner"]) != fmt.Sprint(owner) || fmt.Sprint(meta["owner"]) != fmt.Sprint(owner) || meta["creator"] != nil || meta["creationRecipient"] != nil {
 			t.Fatal(meta)
 		}
 		publisher := strings.ReplaceAll(strings.ReplaceAll(script, "Reviewer", "Publisher"), agent, newID())
@@ -627,7 +626,7 @@ esac
 		pageID := got["pageId"].(string)
 		run("page", "patch", pageID, "--find", "Read this", "--replace", "Revised")
 		revised := run("page", "read", pageID)
-		if revised["publisherAgent"] != "Publisher" || revised["originalAuthor"] != "Reviewer" || revised["creator"].(object)["agent"].(object)["id"] != agent || revised["creationRecipient"].(object)["agentId"] != agent {
+		if revised["publisherAgent"] != "Publisher" || revised["originalAuthor"] != "Reviewer" || fmt.Sprint(revised["owner"]) != fmt.Sprint(owner) {
 			t.Fatal("patch did not preserve attribution", revised["publisherAgent"], revised["originalAuthor"])
 		}
 	}

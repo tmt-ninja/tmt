@@ -1,4 +1,4 @@
-import { MetadataDialogs } from '../src/metadata-dialogs.js';
+import { QuestionsDialog } from '../src/metadata-dialogs.js';
 import type { PageBinding } from '../src/transport.js';
 /** Read-only UI/provenance double. Real owner admission is covered by acceptance/reader.spec.ts. */
 import { createRoot, type Root } from 'react-dom/client';
@@ -36,9 +36,7 @@ function paint() {
       metadataRevision: async () => `v1:${'a'.repeat(64)}`,
       metadata: unavailable,
     };
-    root!.render(
-      <MetadataDialogs kind="questions" view={view} binding={binding} onDismiss={() => {}} />,
-    );
+    root!.render(<QuestionsDialog view={view} binding={binding} onDismiss={() => {}} />);
     return;
   }
   const Component = component;
@@ -66,23 +64,15 @@ async function answer(
   refused = false,
 ) {
   if (recipient === controller && !refused) {
-    view =
-      request.action === 'creator.set'
-        ? {
-            ...view,
-            creator: {
-              agent: { id: id(10), name: request.body.selector },
-              attribution: { writerId: id(2), timeMs: 2 },
-            },
-          }
-        : {
-            ...view,
-            questions: view.questions?.map((entry) =>
-              entry.id === request.body.id
-                ? { ...entry, state: request.action === 'question.handle' ? 'handled' : 'open' }
-                : entry,
-            ),
-          };
+    const { id } = request.body as { id: string };
+    view = {
+      ...view,
+      questions: view.questions?.map((entry) =>
+        entry.id === id
+          ? { ...entry, state: request.action === 'question.handle' ? 'handled' : 'open' }
+          : entry,
+      ),
+    };
     paint();
   }
   const value = metadataRequest.editResult({
@@ -118,10 +108,7 @@ export function readerMetadata(sections: readonly string[] = []): PageView {
   return {
     title: 'Editor metadata',
     source: `<h1>Editor metadata</h1><tmt-questions data-id="${id(20)}"><p data-title>Questions</p><tmt-question data-id="${id(3)}" data-kind="short"><p data-question>First question</p></tmt-question></tmt-questions>${sections.map((name) => `<h2>${name}</h2><p>${name} text.</p>`).join('')}`,
-    creator: {
-      agent: { id: id(9), name: 'Current creator' },
-      attribution: { writerId: id(2), timeMs: 1 },
-    },
+    owner: { id: id(9), name: 'Current owner' },
     questions: [
       {
         id: id(3),
