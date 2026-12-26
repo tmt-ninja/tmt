@@ -1,6 +1,6 @@
 import { type BlockOp, PAGE_PARENT } from './block-model.js';
 import type { BlockEntry } from './blocks.js';
-import type { PageBinding, PageView } from './transport.js';
+import type { PageBinding, PageSnapshot, PageView } from './transport.js';
 
 /** What topic `id` holds, deleted blocks too, as a page of its own (#9479): the topic is the page
  * they are on. Everything but the parent of its own blocks is the page's, the IDs first of all.
@@ -75,14 +75,15 @@ export function aloneView(view: PageView, id: string): PageView | undefined {
 }
 
 /** The page's binding for topic `id` opened on its own: one connection and one history, so an edit
- * here is an edit of the page. `gone` hears that the page has the topic no longer. */
-export function aloneBinding(binding: PageBinding, id: string, gone: () => void): PageBinding {
+ * here is an edit of the page. When the page has the topic
+ * no longer, this view of it has failed. */
+export function aloneBinding(binding: PageBinding, id: string): PageBinding {
   const changed: Partial<PageBinding> = {
     subscribe: (publish, failed) =>
       binding.subscribe((view) => {
         const alone = aloneView(view, id);
         if (alone) publish(alone);
-        else gone();
+        else failed(new Error('This topic is no longer on its page.'));
       }, failed),
     blocksOver: binding.blocksOver && ((ops) => binding.blocksOver!(pageOps(ops, id))),
     blocks: binding.blocks && ((ops, files) => binding.blocks!(pageOps(ops, id), files)),
@@ -107,4 +108,17 @@ export function aloneBinding(binding: PageBinding, id: string, gone: () => void)
       return typeof value === 'function' ? value.bind(page) : value;
     },
   });
+}
+
+/** The page as loaded, with only topic `id`: what the route of a topic opens. */
+export function aloneSnapshot(page: PageSnapshot, id: string): PageSnapshot | undefined {
+  const alone = aloneView(page as PageView, id);
+  const { binding } = page;
+  return (
+    alone && {
+      ...page,
+      ...alone,
+      ...(binding && { binding: aloneBinding(binding, id) }),
+    }
+  );
 }
