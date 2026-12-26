@@ -80,7 +80,7 @@ export function serveBoards(page: string) {
       } else if (type === 'board-file-add') {
         const file = fields.file as string;
         const index = fields.index as number;
-        if (!index) files.set(file, { kind: fields.kind as string, parts: [] });
+        if (!index) files.set(file, { kind: 'image/png', parts: [] });
         files.get(file)!.parts[index] = binary(fields.bytes, PART_BYTES);
         tell({ type: 'board-file-added', board, file, next: index + 1 });
       } else if (type === 'board-file-read') {

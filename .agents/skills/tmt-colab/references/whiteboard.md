@@ -34,6 +34,9 @@ with the drawing component, loads when somebody opens a board. Do not import
 - A picture is stored before the item that names it. It gives up quality before
   pixels, so that the words in a screen capture can be read. The component's own
   drop and paste are no step for Undo, so `canvas.tsx` takes both.
+- A page has one board on its connection at a time. A closed one keeps it until
+  all that was drawn is stored, without a limit in time; the page's next board
+  waits for that.
 - "Give" puts a picture and the items into the conversation's message box. It
   never sends.
 - The keys work only while the board has the focus. Escape ends one thing at a
@@ -44,6 +47,8 @@ with the drawing component, loads when somebody opens a board. Do not import
 - `acceptance/whiteboard-pointer.spec.ts` runs on the built binary. A new way to
   open or move the board gets a step there. The development page does not show a
   wrong place, so a test there proves nothing about it.
+- `acceptance/whiteboard-store.spec.ts` runs there too: two people, a reload, a
+  killed serve, a lost connection, a picture and an archived page.
 - `e2e/whiteboard.spec.ts` draws with each tool and compares the items after the
   board was drawn again from them. A new tool or field joins it.
 - `test/board-serve.ts` only stores for the test page. Rules are tested on the Go
