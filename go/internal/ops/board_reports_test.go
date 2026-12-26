@@ -377,3 +377,77 @@ func TestReportRowKeepsItsParts(t *testing.T) {
 		}
 	}
 }
+
+// Whoever began the turn, its last text is for the viewer who wrote a part of
+// it: in full, once, with and without the filter, in a chat that was open and
+// in one that is opened later (#9497).
+func TestLastTextIsForTheViewerWhoJoinedTheTurn(t *testing.T) {
+	reply := func(request, batch, to string) *Object {
+		return Obj("entryId", "reply-"+request, "inputBatchId", batch, "kind", "reply", "requestId", request, "availability", "retained",
+			"text", longReport, "truncated", false, "originalBytes", Num(len(longReport)),
+			"acknowledgements", []any{Obj("identityId", to, "requestId", request, "revision", Num(1))}, "acknowledgementsTruncated", false)
+	}
+	for _, test := range []struct {
+		name  string
+		turn  func(f *chatFilm)
+		whole bool
+	}{
+		{"others first", func(f *chatFilm) {
+			f.entries = append(f.entries, f.input("a", "b", timelineOther, "qa-1", "question-a"), f.input("c", "b", timelineViewer, "Ben", "question-c"))
+			f.answer("b", longReport)
+			f.entries = append(f.entries, reply("a", "b", timelineOther))
+		}, true},
+		{"others first, the answer names them", func(f *chatFilm) {
+			f.entries = append(f.entries, f.input("a", "b", timelineOther, "qa-1", "question-a"), f.input("c", "b", timelineViewer, "Ben", "question-c"))
+			f.answerOther("b", longReport)
+		}, true},
+		{"others first, own batches", func(f *chatFilm) {
+			f.entries = append(f.entries, f.input("a", "a", timelineOther, "qa-1", "question-a"), f.input("c", "b", timelineViewer, "Ben", "question-c"))
+			f.answer("b", longReport)
+			f.entries = append(f.entries, reply("a", "b", timelineOther))
+		}, true},
+		{"the viewer first, own batches", func(f *chatFilm) {
+			f.entries = append(f.entries, f.input("c", "a", timelineViewer, "Ben", "question-c"), f.input("a", "b", timelineOther, "qa-1", "question-a"))
+			f.answer("b", longReport)
+			f.entries = append(f.entries, reply("a", "b", timelineOther))
+		}, true},
+		{"the batch of the answer has no message", func(f *chatFilm) {
+			f.entries = append(f.entries, f.input("a", "a", timelineOther, "qa-1", "question-a"), f.input("c", "a", timelineViewer, "Ben", "question-c"))
+			f.answerOther("b", longReport)
+		}, true},
+		{"the viewer had the answer before they wrote", func(f *chatFilm) {
+			f.entries = append(f.entries, f.input("c", "b", timelineViewer, "Ben", "question-c"))
+			f.answer("b", "the answer-c")
+			f.entries = append(f.entries, f.input("a", "b", timelineOther, "qa-1", "question-a"))
+			f.answerOther("b", longReport)
+			f.entries[len(f.entries)-1].(*Object).Set("entryId", "final-b2").Set("responseId", "rsp-b2")
+			f.responses[len(f.responses)-1].(*Object).Set("responseId", "rsp-b2")
+		}, false},
+		{"two turns, the second is only theirs", func(f *chatFilm) {
+			f.entries = append(f.entries, f.input("c", "a", timelineViewer, "Ben", "question-c"), f.input("a", "b", timelineOther, "qa-1", "question-a"))
+			f.answer("a", "the answer-c")
+			f.answer("b", longReport)
+		}, false},
+	} {
+		for _, later := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, opened later %t", test.name, later), func(t *testing.T) {
+				f := reportFilm(t, [2]uint16{160, 44}, later, test.turn)
+				for range 3 {
+					chat := strings.Join(f.chat(), "\n")
+					want := 1
+					if f.app.onlyUs && !test.whole {
+						want = 0
+					}
+					if got := strings.Count(chat, "the answer-report"); got != want {
+						t.Errorf("filter %t: the text is there %d times, want %d:\n%s", f.app.onlyUs, got, want, chat)
+					}
+					if headed := strings.Contains(chat, "tmt-infra-lead → core-1") || strings.Contains(chat, "after qa-1"); headed && test.whole || !headed && !test.whole && !f.app.onlyUs {
+						t.Errorf("filter %t: headed to the other agent: %t\n%s", f.app.onlyUs, headed, chat)
+					}
+					f.app.toggleOnlyUs()
+					f.draw()
+				}
+			})
+		}
+	}
+}
