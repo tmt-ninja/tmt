@@ -33,7 +33,7 @@ func (s *Store) AllowAddresses(ctx context.Context) error {
 		return err
 	}
 	err := s.alone(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, addressSchema+commentSchema)
+		_, err := tx.ExecContext(ctx, addressSchema+commentSchema+frozenSchema)
 		return err
 	})
 	if err == nil {
@@ -55,7 +55,18 @@ func (s *Store) MakeAddresses(ctx context.Context, hashes [][32]byte, list []col
 	if !s.addresses.Load() || len(hashes) != len(list) {
 		return colabpage.ErrDenied
 	}
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error { return s.addAddresses(ctx, tx, hashes, list) })
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		for _, a := range list {
+			var frozen bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM frozen WHERE page=?)", a.Page).Scan(&frozen); err != nil {
+				return err
+			}
+			if frozen {
+				return colabpage.ErrFrozen
+			}
+		}
+		return s.addAddresses(ctx, tx, hashes, list)
+	})
 }
 
 func (s *Store) addAddresses(ctx context.Context, tx *sql.Tx, hashes [][32]byte, list []colabpage.Address) error {

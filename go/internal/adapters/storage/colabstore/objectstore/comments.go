@@ -8,8 +8,11 @@ import (
 
 func (s *Store) Say(ctx context.Context, p *colabpage.Page, c colabpage.Said) error {
 	return s.run(ctx, p, func(t *tx) error {
-		if c.Guest == "" || !t.may(c.Guest, c.Guest) {
+		if c.Guest == "" {
 			return colabpage.ErrDenied
+		}
+		if err := t.guestMay(c.Guest, c.Guest); err != nil {
+			return err
 		}
 		if len(c.Body) > colabpage.CommentBytes {
 			return colabpage.ErrFull

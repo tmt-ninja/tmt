@@ -194,7 +194,7 @@ func (s *Store) Delete(ctx context.Context, ids ...string) error {
 				continue
 			}
 			t.query("INSERT OR IGNORE INTO retired VALUES(?)", id)
-			t.query("DELETE FROM parts; DELETE FROM changes; DELETE FROM trash; DELETE FROM versions; DELETE FROM writers; DELETE FROM devices; DELETE FROM addresses; DELETE FROM threads; DELETE FROM comments; DELETE FROM page")
+			t.query("DELETE FROM parts; DELETE FROM changes; DELETE FROM trash; DELETE FROM versions; DELETE FROM writers; DELETE FROM devices; DELETE FROM addresses; DELETE FROM threads; DELETE FROM comments; DELETE FROM frozen; DELETE FROM page")
 			dropped = true
 		}
 		return nil

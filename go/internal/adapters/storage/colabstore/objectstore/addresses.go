@@ -33,6 +33,9 @@ func (s *Store) MakeAddresses(ctx context.Context, hashes [][32]byte, list []col
 		if !t.exists() || len(t.query("SELECT 1 FROM page WHERE id=?", s.id)) != 1 {
 			return colabpage.ErrNoPage
 		}
+		if t.frozen() {
+			return colabpage.ErrFrozen
+		}
 		return s.add(t, hashes, list)
 	})
 }
