@@ -97,6 +97,8 @@ export interface CommentBinding extends Pick<
 /** All that the owner's page can do with its discussions. */
 export interface ThreadBinding {
   readonly deviceId: string;
+  /** Its Chat is that of one topic of the page (`topic-alone.ts`). */
+  readonly inTopic?: boolean;
   /** Explicit viewer attention acknowledgement; never a domain answer or decision. */
   acknowledgeNeedsYou?(items: readonly NeedsYouTarget[]): Promise<void>;
   /** Current admitted document scope, never derived from page HTML. */

@@ -114,6 +114,41 @@ for (const pageStore of [false, true])
         await expect(whole.getByText('About the page').first()).toBeVisible();
         await expect(panel.getByTestId('comment-entry')).toHaveCount(2);
 
+        // Its board is its own: the page's Chat has another one.
+        const board = async (tab: Page) => {
+          await tab.getByRole('button', { name: 'Whiteboard', exact: true }).click();
+          const hands = tab.getByRole('button', { name: 'Give to agent', exact: true });
+          await expect(hands).toBeEnabled({ timeout: 30_000 });
+        };
+        await whole.bringToFront();
+        await board(whole);
+        await whole.locator('.excalidraw-container').focus();
+        await whole.keyboard.press('2');
+        const surface = (await whole.locator('.board-surface').boundingBox())!;
+        await whole.mouse.move(surface.x + 150, surface.y + 150);
+        await whole.mouse.down();
+        await whole.mouse.move(surface.x + 260, surface.y + 220, { steps: 4 });
+        await whole.mouse.up();
+        const items = (tab: Page) =>
+          tab.evaluate(
+            () =>
+              (
+                window as unknown as { tmtBoard?: { items(): { items: unknown[] } } }
+              ).tmtBoard?.items().items.length,
+          );
+        await expect.poll(() => items(whole)).toBe(1);
+        await board(page);
+        await expect.poll(() => items(page)).toBe(0);
+        await expect(page.getByText('This Chat’s board')).toBeVisible();
+        for (const tab of [whole, page]) {
+          await tab
+            .locator('.board-dock')
+            .getByRole('button', { name: 'Close the whiteboard' })
+            .click();
+          await expect(tab.locator('.board-dock')).toHaveCount(0);
+        }
+        await whole.bringToFront();
+
         // The menu of the topic opens it, and its link is the address.
         await context.grantPermissions(['clipboard-read', 'clipboard-write']);
         const onPage = whole.locator(`[data-block-id="${topic}"]`);

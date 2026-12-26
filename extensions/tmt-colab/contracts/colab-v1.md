@@ -2076,7 +2076,8 @@ backup's in its place. Put `remote/objects.db` in place too, and the key file wh
 
 ### Whiteboards (#9466)
 
-A conversation, which is a page's Chat or one thread, has one whiteboard. The serve keeps it in `boards.db` beside `space.db`,
+A conversation, which is a page's Chat or one thread, has one whiteboard. A topic's own Chat is a thread, so its board comes
+with its first message. The serve keeps it in `boards.db` beside `space.db`,
 item by item. The file is a store of the same kind as `pages.db`: the same sealing, the same key file, one owner that
 makes every change of a board in order, and seven days for what was deleted. It has its own file because
 `pages.db` goes some days after the page store is turned off. It is made when somebody opens a board, and a space
