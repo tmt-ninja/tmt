@@ -149,8 +149,8 @@ class Actor {
     this.time += dt;
     this.melt = Math.max(0, this.melt - dt);
     if (this.time >= length) {
-      // After its action a film rests again, or stays in the state the action left.
-      if (this.clip !== "action") this.time %= length;
+      // Only idle states loop. Story actions and Journal pulls play once.
+      if (this.clip === "rest" || this.clip === "after") this.time %= length;
       else this.start(this.data.clips.after ? "after" : "rest", 0);
     }
     if (this.reaction != null) {
