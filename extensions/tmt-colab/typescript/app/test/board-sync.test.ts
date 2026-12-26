@@ -217,6 +217,62 @@ describe('a board in two tabs', () => {
     ann.channel.close();
   });
 
+  it('takes back in a fresh tab what an agent added or changed and then removed', () => {
+    const serve = new Serve();
+    const ann = tab('c9');
+    const made = { writer: 'agent', agent: 'sol' };
+    const [a, b] = [item('a', { text: 'New' }), item('b', { by: 'sol' })];
+    serve.gone = new Map([
+      ['a', a],
+      ['b', b],
+    ]);
+    const line = { send: vi.fn() };
+    boardLine('c9', line);
+    const joined = {
+      board: 'chat',
+      revision: 3,
+      last: 0,
+      known: true,
+      whole: true,
+      gone: { a, b },
+      drawn: [
+        {
+          ...made,
+          revision: 2,
+          number: 1,
+          ops: [
+            { id: 'a', set: { text: 'New' } },
+            { id: 'b', put: b },
+          ],
+          undo: [
+            { id: 'a', set: { text: 'Mine' } },
+            { id: 'b', delete: true },
+          ],
+        },
+        {
+          ...made,
+          revision: 3,
+          number: 2,
+          ops: [
+            { id: 'a', delete: true },
+            { id: 'b', delete: true },
+          ],
+          undo: [
+            { id: 'a', restore: true },
+            { id: 'b', restore: true },
+          ],
+        },
+      ],
+    };
+    boardFrame('c9', wholeFrame('board-joined', joined));
+    ann.channel.takeBack(ann.channel.drawn);
+    expect([...ann.channel.items.values()]).toEqual([item('a', { text: 'Mine' })]);
+    const [, { change }] = line.send.mock.lastCall as [string, { change: { ops: BoardOp[] } }];
+    const taken = takeOps(serve.items, serve.gone, change.ops);
+    expect([...taken.items.values()]).toEqual([item('a', { text: 'Mine' })]);
+    ann.channel.close();
+  });
+
   it('stores a picture again before what shows it, if the board gave its room away', async () => {
     const serve = new Serve();
     const refused = vi.fn();
