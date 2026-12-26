@@ -1600,8 +1600,11 @@ for (const width of [1280, 1440, 1920, 2560])
     const stripBox = (await strip.boundingBox())!;
     const rail = (await page.locator('.tmt-side-rail').boundingBox())!;
     expect(stripBox.x + stripBox.width / 2).toBeCloseTo(rail.x + rail.width / 2, 0);
-    // The reading column includes the block handles and a 40px gutter for comments.
-    expect(column.x).toBe(width - 70 - 40 - (column.x + column.width));
+    // Centre the text between the window and rail. Both the 56px handle gutter
+    // and the 28px comment lane are inside the stage (#7194).
+    const textEnd = column.x + column.width - 28;
+    expect(textEnd - box.x).toBe(800);
+    expect(box.x).toBe(rail.x - textEnd);
     expect(stripBox.x - (column.x + column.width)).toBeGreaterThanOrEqual(40);
   });
 
@@ -1906,7 +1909,10 @@ async function expectOutlineColumn(page: Page, width: number) {
   expect(box.width).toBeCloseTo(columnWidth - 2, 0);
   expect(box.x + box.width).toBeCloseTo(width - 15, 0);
   const stage = (await page.locator('.structured-page-stage').boundingBox())!;
-  expect(box.x - stage.x - stage.width).toBeGreaterThanOrEqual(40);
+  // The marker lane is inside the stage. Keep both the text and its markers clear.
+  const stageEnd = stage.x + stage.width;
+  expect(box.x - (stageEnd - 28)).toBeGreaterThanOrEqual(40);
+  expect(box.x - stageEnd).toBeGreaterThanOrEqual(8);
   await expect(outline.locator('.page-outline-strip, .page-outline-float')).toHaveCount(0);
   await expect(outline.getByRole('button', { name: 'Collapse outline column' })).toBeVisible();
 }

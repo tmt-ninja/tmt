@@ -429,6 +429,10 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
         path: test.info().outputPath('phone-title.png'),
         animations: 'disabled',
       });
+      // Moving More from the title to the sticky bar must not push the phone's status sideways.
+      const controls = page.locator('.tmt-ui-topbar-controls:visible');
+      const beforeMore = await controls.boundingBox();
+      expect(beforeMore).not.toBeNull();
       const phoneOutline = page.locator('.structured-layout > nav.page-outline:visible');
       const phoneToggle = phoneOutline.locator('.page-outline-toggle');
       const phoneHeading = phoneOutline.locator('.page-outline-phone');
@@ -451,6 +455,8 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       await page.screenshot({ path: test.info().outputPath('phone-scroll-start.png') });
       await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
       await expect(phoneHeading).toContainText('Section ');
+      await expect(controls.getByRole('button', { name: 'More', exact: true })).toBeVisible();
+      expect(await controls.boundingBox()).toEqual(beforeMore);
       await page.screenshot({
         path: test.info().outputPath('phone-scroll.png'),
         animations: 'disabled',

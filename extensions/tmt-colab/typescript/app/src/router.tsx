@@ -4188,7 +4188,7 @@ function OpenPage({
           }
           actions={
             <>
-              {pageHead && (stickyMore || (!compactBar && !view.template)) && (
+              {pageHead && (stickyMore || !view.template) && (
                 <div
                   className={
                     stickyMore ? 'page-header-actions page-more-sticky' : 'page-more-reserve'
