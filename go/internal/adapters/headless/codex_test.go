@@ -41,6 +41,8 @@ func TestTrustHasToBeOnRecord(t *testing.T) {
 		{"by the project", `[{"name":{"type":"project"},"config":{"projects":{"FOLDER":{"trust_level":"trusted"}}}}]`, false},
 		{"contradicted", `[{"name":{"type":"user"},"config":{"projects":{"FOLDER":{"trust_level":"trusted"}}}},
 			{"name":{"type":"system"},"config":{"projects":{"FOLDER":{"trust_level":"untrusted"}}}}]`, false},
+		{"contradicted in the project", `[{"name":{"type":"user"},"config":{"projects":{"FOLDER":{"trust_level":"trusted"}}}},
+			{"name":{"type":"project"},"config":{"projects":{"FOLDER":{"trust_level":"untrusted"}}}}]`, false},
 		{"switched off", `[{"name":{"type":"user"},"disabledReason":"off","config":{"projects":{"FOLDER":{"trust_level":"trusted"}}}}]`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,7 +69,7 @@ func TestOnlyATriedVersionRunsHeadless(t *testing.T) {
 	}
 	f := newFixture(t, "trusted")
 	f.write("version", "0.170.0")
-	err := CheckCodex(f.ctx, ports.ProcessSpec{Path: os.Args[0], Dir: f.folder, Env: append(os.Environ(), fakeCodexEnv+"="+f.dir)})
+	err := CheckCodex(f.ctx, runtime.Observer{Process: process.Runner{}}, ports.ProcessSpec{Path: os.Args[0], Dir: f.folder, Env: append(os.Environ(), fakeCodexEnv+"="+f.dir)})
 	if err == nil || !strings.Contains(err.Error(), "too old") {
 		t.Fatal(err)
 	}
@@ -143,6 +145,94 @@ func TestAQuestionEndsWithItsRequestOrItsTurn(t *testing.T) {
 	}
 	if gone := f.until(EventQuestionGone); gone.ID != asked.ID || gone.State != "answered" {
 		t.Fatal(gone)
+	}
+}
+
+// heldInput is the input of an agent that takes a line only when it is let.
+type heldInput struct{ line, let chan string }
+
+func (h heldInput) Write(line []byte) (int, error) {
+	h.line <- string(line)
+	<-h.let
+	return len(line), nil
+}
+func (heldInput) Close() error                     { return nil }
+func (heldInput) SetWriteDeadline(time.Time) error { return nil }
+
+// While an answer goes out, its request cannot make room for another one with
+// the same ID. What Codex says late about the first is not about the second.
+func TestAnAnswerGoesToTheQuestionItWasFor(t *testing.T) {
+	in := heldInput{make(chan string, 1), make(chan string)}
+	codex := &Codex{wire: newWire(in), events: make(chan Event, 16), stopping: make(chan struct{}),
+		questions: make(map[string]*codexQuestion), changes: make(map[string][]core.FormFileChange)}
+	ask := func(command string) {
+		codex.ask(wireMessage{ID: json.RawMessage("7"), Method: "item/commandExecution/requestApproval",
+			Params: json.RawMessage(`{"cwd":"/work","command":"` + command + `"}`)})
+	}
+	ask("one")
+	one := <-codex.events
+	answered, asked := make(chan error, 1), make(chan struct{})
+	go func() { answered <- codex.Answer(t.Context(), one.ID, core.FormAnswer{Decision: new(true)}) }()
+	<-in.line
+	go func() { ask("two"); close(asked) }()
+	select {
+	case event := <-codex.events:
+		t.Fatalf("before the answer was out: %+v", event)
+	case <-time.After(100 * time.Millisecond):
+	}
+	in.let <- ""
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	gone, two := <-codex.events, <-codex.events
+	if gone.ID != one.ID || gone.Answer == nil || gone.Answer.Decision != "allow" || *two.Question.Tool.Command != "two" {
+		t.Fatalf("%+v, %+v", gone, two)
+	}
+	codex.resolved(json.RawMessage("7"))
+	if len(codex.events) != 0 || len(codex.questions) != 1 {
+		t.Fatal("the end of the first request took the second question")
+	}
+	codex.resolved(json.RawMessage("7"))
+	if gone := <-codex.events; gone.ID != two.ID || gone.Answer != nil {
+		t.Fatalf("%+v", gone)
+	}
+}
+
+// An end that does not name the running turn ends nothing.
+func TestATurnEndNamesItsTurn(t *testing.T) {
+	f := newFixture(t, "trusted")
+	f.serve()
+	f.say("vague", false)
+	asked := f.until(EventQuestionOpened)
+	if notice := f.until(EventNotice); !strings.Contains(notice.Text, "without saying which") {
+		t.Fatal(notice)
+	}
+	stream, err := ReadStream(f.ctx, f.root, testPane, 0, 0)
+	if err != nil || !stream.Working || len(stream.Questions) != 1 ||
+		slices.ContainsFunc(stream.Events, func(event Event) bool { return event.Kind == EventTurnEnded }) {
+		t.Fatalf("%+v, %v", stream, err)
+	}
+	if err := Answer(f.ctx, f.root, testPane, asked.ID, core.FormAnswer{Decision: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if ended := f.until(EventTurnEnded); ended.State != "done" {
+		t.Fatal(ended)
+	}
+}
+
+// Codex can end while the reason of a refusal is on its way.
+func TestARefusalOutlivesItsAgent(t *testing.T) {
+	for range 5 {
+		f := newFixture(t, "trusted")
+		f.serve()
+		f.say("exits", false)
+		asked := f.until(EventQuestionOpened)
+		_ = Answer(f.ctx, f.root, testPane, asked.ID, core.FormAnswer{Decision: new(false), Reason: new("not now")})
+		f.left <- <-f.left
+		if shown := f.screen.String(); !strings.Contains(shown, "not its reason") {
+			t.Fatal(shown)
+		}
 	}
 }
 
@@ -246,7 +336,18 @@ func TestACommandStaysKnownUntilItEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dir.Close()
-	log := newCommandLog(t.Context(), runtime.Observer{Process: process.Runner{}}, dir, testPane, os.Getpid())
+	observer := runtime.Observer{Process: process.Runner{}}
+	self, err := observer.Observe(t.Context(), os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := commandLog{observer: observer, dir: dir, pane: testPane, agent: self.Incarnation}
+	// Another process that has the agent's number by now is not the agent.
+	log.agent.Start = "ps-v1:Sun Nov 29 10:30:00 2020"
+	if log.look(t.Context()); len(log.known) != 0 {
+		t.Fatal(log.known)
+	}
+	log.agent = self.Incarnation
 	if told := log.look(t.Context()); told != "" || !slices.ContainsFunc(log.known, func(c Command) bool { return c.PID == child.Process.Pid }) {
 		t.Fatal(told, log.known)
 	}

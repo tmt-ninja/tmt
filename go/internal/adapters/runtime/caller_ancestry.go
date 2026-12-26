@@ -573,19 +573,32 @@ func (o Observer) processText(ctx context.Context, pid int, field psField, limit
 	return o.processTextWith(ctx, pid, field, limit, []string{"-o", string(field), "-p", strconv.Itoa(pid)})
 }
 
+// processArgv is processText for args=, word by word. Only the ps fallback
+// cannot tell a space inside a word from one between two.
+func (o Observer) processArgv(ctx context.Context, pid int) ([]string, error) {
+	reader, ok := o.Process.(nativeTextReader)
+	if !ok {
+		args, err := o.processText(ctx, pid, psArgs, 16*1024)
+		return strings.Fields(args), err
+	}
+	before, linked := o.nativeLink(ctx, pid)
+	argv, status := reader.NativeProcessArgv(ctx, pid)
+	after, again := o.nativeLink(ctx, pid)
+	if status != sys.ArgsRead || !linked || !again || before.Parent != after.Parent || !sameRun(before, after) {
+		return nil, errCallerAncestry
+	}
+	return argv, nil
+}
+
 // processTextWith keeps a call site's own ps argument order for its fallback.
 func (o Observer) processTextWith(ctx context.Context, pid int, field psField, limit int, fallback []string) (string, error) {
 	if reader, ok := o.Process.(nativeTextReader); ok {
-		before, linked := o.nativeLink(ctx, pid)
-		var text string
-		var status sys.ArgsStatus
-		if field == psComm {
-			text, status = reader.NativeProcessName(ctx, pid)
-		} else {
-			var argv []string
-			argv, status = reader.NativeProcessArgv(ctx, pid)
-			text = strings.Join(argv, " ")
+		if field != psComm {
+			argv, err := o.processArgv(ctx, pid)
+			return strings.Join(argv, " "), err
 		}
+		before, linked := o.nativeLink(ctx, pid)
+		text, status := reader.NativeProcessName(ctx, pid)
 		after, again := o.nativeLink(ctx, pid)
 		if status != sys.ArgsRead || !linked || !again || before.Parent != after.Parent || !sameRun(before, after) {
 			return "", errCallerAncestry

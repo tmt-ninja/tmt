@@ -19,6 +19,8 @@ var agentPrograms = []string{"claude", "codex", "agy", "pi", "pi-rpc", "cursor-a
 var (
 	scriptAgents = []string{"claude-code", "codex", "pi-coding-agent"}
 	interpreters = []string{"node", "nodejs", "bun", "deno", "python", "python3"}
+	// interpreterVerbs stand before a script, as in "bun run".
+	interpreterVerbs = []string{"run", "x", "exec"}
 )
 
 // BelowAgent reports whether an agent is among the processes above pid. It is
@@ -44,12 +46,12 @@ func (o Observer) BelowAgent(ctx context.Context, pid int) (bool, error) {
 		if i == 0 || row.command != flavor.Binary && !slices.Contains(interpreters, row.command) {
 			continue
 		}
-		args, err := o.processText(ctx, above, psArgs, 16*1024)
+		argv, err := o.processArgv(ctx, above)
 		if err != nil {
 			unread = err
 			continue
 		}
-		if runnerCommand(row.rawCommand, args) || row.command != flavor.Binary && runsAgent(args) {
+		if runnerCommand(row.rawCommand, strings.Join(argv, " ")) || row.command != flavor.Binary && runsAgent(argv) {
 			return true, nil
 		}
 	}
@@ -61,15 +63,29 @@ func (o Observer) BelowAgent(ctx context.Context, pid int) (bool, error) {
 	return found, err
 }
 
-// runsAgent reads which script an interpreter runs: the first word that is no
-// option.
-func runsAgent(args string) bool {
-	words := strings.Fields(args)
-	at := slices.IndexFunc(words[min(1, len(words)):], func(word string) bool { return !strings.HasPrefix(word, "-") })
-	if at < 0 {
-		return false
+// runsAgent reads which script an interpreter runs. A word behind an option can
+// be that option's value or the script, and nothing here knows every option of
+// every interpreter, so both that word and the next one count.
+func runsAgent(argv []string) bool {
+	value := false
+	for _, word := range argv[min(1, len(argv)):] {
+		switch {
+		case word == "--":
+			value = false
+		case strings.HasPrefix(word, "-"):
+			value = !strings.Contains(word, "=")
+		case agentScript(word):
+			return true
+		case !value && !slices.Contains(interpreterVerbs, word):
+			return false
+		default:
+			value = false
+		}
 	}
-	script := words[at+1]
+	return false
+}
+
+func agentScript(script string) bool {
 	name := filepath.Base(script)
 	if slices.Contains(agentPrograms, strings.TrimSuffix(name, filepath.Ext(name))) {
 		return true

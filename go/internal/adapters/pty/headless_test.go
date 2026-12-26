@@ -125,7 +125,7 @@ func (n noted) Send(_ context.Context, message headless.Message) (headless.Outco
 func (noted) Interrupt(context.Context) error                       { return nil }
 func (noted) Answer(context.Context, string, core.FormAnswer) error { return nil }
 func (n noted) Events() <-chan headless.Event                       { return n.events }
-func (noted) PID() int                                              { return 0 }
+func (noted) Process() runtime.Incarnation                          { return runtime.Incarnation{} }
 func (n noted) Stop()                                               { close(n.events) }
 
 // Digest, wake and talk all end in DeliverMember or DeliverPane. For a

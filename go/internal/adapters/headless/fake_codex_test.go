@@ -41,7 +41,7 @@ func fakeCodex(dir string) {
 		say(map[string]any{"method": method, "params": params})
 	}
 	turns := 0
-	turn, asked := "", ""
+	turn, asked, exits := "", "", false
 	end := func(status string) {
 		over := turn
 		turn = ""
@@ -116,6 +116,14 @@ func fakeCodex(dir string) {
 		case "quiet":
 			ask(7, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "quiet", "cwd": "/work"})
 			asked = "" // It never says that the answer came.
+		case "vague":
+			ask(7, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "ls", "cwd": "/work"})
+			note("turn/completed", map[string]any{})
+			note("turn/completed", map[string]any{"turn": map[string]any{"id": "another", "status": "completed"}})
+		case "exits":
+			ask(7, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "exit", "cwd": "/work"})
+			asked = ""
+			exits = true
 		case "flood":
 			for range 3 * eventQueue {
 				note("item/agentMessage/delta", map[string]any{"itemId": "text-1", "delta": "x"})
@@ -204,6 +212,9 @@ func fakeCodex(dir string) {
 				end("interrupted")
 			}
 		case "":
+			if exits {
+				return
+			}
 			if asked != "" && string(message.ID) == asked {
 				asked = ""
 				note("serverRequest/resolved", map[string]any{"requestId": message.ID})

@@ -60,14 +60,6 @@ type commandLog struct {
 	unwritten, told bool
 }
 
-func newCommandLog(ctx context.Context, observer runtime.Observer, dir *privatedir.Dir, pane string, agent int) commandLog {
-	log := commandLog{observer: observer, dir: dir, pane: pane}
-	if seen, err := observer.Observe(ctx, agent); err == nil {
-		log.agent = seen.Incarnation
-	}
-	return log
-}
-
 // look adds what is new and drops what is gone. It answers what the person has
 // to know, once.
 func (l *commandLog) look(ctx context.Context) string {

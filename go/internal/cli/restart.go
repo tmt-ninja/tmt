@@ -774,8 +774,6 @@ type restartWorker struct {
 	was *core.MemberPlace
 	// start launches the new agent; tests put their own here.
 	start func(context.Context, restartView, *core.Binding, bool) *output.Failure
-	// unconfirmed: the moved agent's launch did not answer and may still come.
-	unconfirmed bool
 }
 
 var errOperationTaken = errors.New("another process owns this operation")
@@ -939,7 +937,20 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 	if alive && operation.WhenIdle && view.place() == core.HeadlessHost {
 		// Its hooks may be late; the runner itself knows. From here on it
 		// takes no message that the stop would cut short.
-		if rests, err := headless.Rest(ctx, w.root, binding.PaneID); err == nil && !rests {
+		rests, err := headless.Rest(ctx, w.root, binding.PaneID)
+		for until := time.Now().Add(restartIdleWithin); err != nil && time.Now().Before(until) && processAlive(ctx, binding.Session.Runtime); {
+			waitForTalkTimer(ctx, restartPoll)
+			rests, err = headless.Rest(ctx, w.root, binding.PaneID)
+		}
+		switch {
+		case err != nil && !processAlive(ctx, binding.Session.Runtime):
+			return true, nil // It ended by itself.
+		case err != nil:
+			name := core.CommandWord(string(view.identity.Name))
+			return false, restartRefusal("MEMBER_UNAVAILABLE", fmt.Sprintf(
+				"%s does not say whether a turn runs or a question is open, so nothing was stopped. To end it all the same, run: %s stop -- %s",
+				view.identity.Name, flavor.Binary, name))
+		case !rests:
 			if w.advance(ctx, func(o *core.MemberOperation) { o.State, o.Worker = core.OperationWaiting, nil }) != nil {
 				return false, nil
 			}
@@ -984,6 +995,8 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 }
 
 // working asks the runner of a headless member as well: its hooks can be late.
+// A runner that does not answer is no reason to wait longer here; replace asks
+// it once more and stops nothing without its word.
 func (w restartWorker) working(ctx context.Context, view *restartView) bool {
 	if view.working() {
 		return true
@@ -997,7 +1010,12 @@ func (w restartWorker) working(ctx context.Context, view *restartView) bool {
 
 // launch notes that a start is about to be asked for, and asks for it.
 func (w *restartWorker) launch(ctx context.Context, view restartView, binding *core.Binding, ended bool) *output.Failure {
-	if err := w.advance(ctx, func(o *core.MemberOperation) { o.Owner, o.Launched = nil, true }); err != nil {
+	taken := false
+	if err := w.advance(ctx, func(o *core.MemberOperation) {
+		if taken = o.Moves() && o.Owner != nil; !taken {
+			o.Owner, o.Launched = nil, true
+		}
+	}); err != nil || taken {
 		return nil
 	}
 	if w.start != nil {

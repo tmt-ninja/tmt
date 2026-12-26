@@ -142,6 +142,20 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 
 	lives("headless")
 
+	// A runner that says nothing may be in a turn, so it is not stopped.
+	socket := headless.SocketPath(w.root, w.member("worker").Pane)
+	if err := os.Rename(socket, socket+"x"); err != nil {
+		t.Fatal(err)
+	}
+	starts := len(w.starts())
+	silent := w.restart("worker", "--host", "pty")
+	if silent.Operation.State != "failed" || !strings.Contains(silent.Operation.Reason, "nothing was stopped") || len(w.starts()) != starts || silent.RunningDriver != "codex" {
+		t.Fatalf("%+v %+v", silent, silent.Operation)
+	}
+	if err := os.Rename(socket+"x", socket); err != nil {
+		t.Fatal(err)
+	}
+
 	// Killed, it can end nothing itself. Its command must not go on alone.
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "please run")
 	command, runner := 0, 0

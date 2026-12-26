@@ -164,7 +164,7 @@ func (app application) runHeadless(ctx context.Context, root home.Root, inv invo
 		warnCommandsLeft(stderr, left)
 	}
 	diagnostics, _ := stderr.(*os.File)
-	agent, err := headless.StartCodex(ctx, ports.ProcessSpec{Path: inv.operands[3], Args: inv.operands[4:],
+	agent, err := headless.StartCodex(ctx, observer, ports.ProcessSpec{Path: inv.operands[3], Args: inv.operands[4:],
 		Dir: start.Folder, Env: os.Environ()}, diagnostics)
 	if err != nil {
 		return fail(headlessStartFailure(err, "No conversation was opened."))

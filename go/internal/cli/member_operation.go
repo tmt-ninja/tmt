@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -299,6 +300,9 @@ func (app application) runMemberLaunch(ctx context.Context, root home.Root, inv 
 	if app.stdin != nil {
 		terminal, _ = term.GetState(int(app.stdin.Fd()))
 	}
+	if failure := app.takeLaunch(ctx, root, inv); failure != nil {
+		return publish(stdout, stderr, failure, false)
+	}
 	status := launch(app, ctx, root, inv, stdout, stderr)
 	id := app.operationLaunch.identity
 	if operation := inv.options["operation"]; operation != "" && len(inv.operands) > 0 {
@@ -349,6 +353,34 @@ func (app application) relayLaunch(ctx context.Context, arguments []string, stdo
 	return process.ForegroundExit(child.Wait()), started
 }
 
+// takeLaunch has this launcher take a moving operation before it starts an
+// agent. Only one can, and none once the member goes back, so a launch that
+// comes late or twice never puts a second agent into the conversation.
+func (app application) takeLaunch(ctx context.Context, root home.Root, inv invocation) *output.Failure {
+	id := inv.options["operation"]
+	if id == "" || len(inv.operands) == 0 {
+		return nil
+	}
+	app, closeStore, failure := app.openOwnRestartStore(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	defer closeStore()
+	self, wanted := ownNoticeProcess(ctx), true
+	err := app.updateOperation(ctx, core.IdentityID(inv.operands[0]), id, func(operation *core.MemberOperation) bool {
+		if !operation.Moves() {
+			return false
+		}
+		wanted = self != nil && operation.State == core.OperationStarting && operation.Owner == nil && app.operationLaunch.startsFor(*operation)
+		operation.Owner = self
+		return wanted
+	})
+	if !wanted || err != nil && !errors.Is(err, errOperationTaken) {
+		return bindingFailure("OPERATION_NOT_STARTED", "This start is not wanted any more: the member's move goes on elsewhere. No agent was started here.", 1)
+	}
+	return nil
+}
+
 // settleOperationLaunch records why the launch of an operation ended before
 // its agent was ready. A finished operation is left alone.
 func (app application) settleOperationLaunch(ctx context.Context, root home.Root, id core.IdentityID, operationID string, status int) {
@@ -358,8 +390,11 @@ func (app application) settleOperationLaunch(ctx context.Context, root home.Root
 	}
 	defer closeStore()
 	_ = app.updateOperation(ctx, id, operationID, func(operation *core.MemberOperation) bool {
-		if operation.Finished() || operation.Owner != nil || !app.operationLaunch.startsFor(*operation) {
+		if operation.Finished() || operation.Moves() != (operation.Owner != nil) {
 			return false
+		}
+		if self := ownNoticeProcess(ctx); operation.Moves() && (self == nil || *operation.Owner != *self) {
+			return false // Another launch has taken it.
 		}
 		if !operation.Moves() {
 			operation.State = core.OperationFailed
@@ -400,7 +435,7 @@ func (app application) takeOver(ctx context.Context, root home.Root, id core.Ide
 		return nil
 	}
 	switch {
-	case operation.State == core.OperationStarting && operation.Owner != nil && *operation.Owner == owner:
+	case operation.State == core.OperationStarting && !operation.Moves() && operation.Owner != nil && *operation.Owner == owner:
 		// The worker is still recording the stop, which the resume builds on.
 		for !view.operation.Stopped {
 			waitForTalkTimer(bounded, restartPoll)

@@ -31,14 +31,17 @@ member to the same place. `tmt ls --json` and `board.members` show it as `headle
   `tmt resume --move -- NAME` in that pane.
 - A move waits for the end of the turn, as with `--when-idle`. A question that waits for a person
   keeps the turn open. The runner itself is asked, and takes no message from then to the stop: a
-  sender is told that nothing was sent.
+  sender is told that nothing was sent. A runner that does not say that it is idle is not stopped, and
+  the move is `failed` with the command that ends the member all the same.
 - To headless it is `done` only when the runner's agent has the same conversation. Codex in a terminal
   says nothing before its next turn, so there `done` means that it was started with the conversation
   and stayed.
 - When the start fails, the member starts again where it was and the operation is `failed`. Its
   `reason` says "is back where it was" only when the agent has confirmed the conversation, and "was
   started again where it was" otherwise.
-- When a start does not answer and may still come, the operation is `failed` and the member is not
+- A start takes the move on record before it launches an agent, and only one can. One that comes late,
+  or after the member began to go back, starts nothing.
+- When a start that has taken the move does not answer and may still come, the operation is `failed` and the member is not
   started a second time, for two agents must not share a conversation. `reason` names the command.
 - The record of the operation holds each step before it is taken. When its worker ends halfway, the
   next turn end of any member starts another one, which goes on or back from there.
@@ -51,7 +54,7 @@ A start names the folder, the sandbox, the approval policy and that a person rev
 never relies on a provider's default, and it changes no file of the provider. A folder without trust
 is a question for the person: TMT asks the provider with a read, records nothing and refuses. Only
 trust in the provider's own user or administrator settings counts. An option of the start or a file of
-the project proves none, and one contrary record is enough to refuse.
+the project proves none, and one contrary record, in whatever place Codex reads, is enough to refuse.
 
 ## Messages
 
@@ -100,13 +103,16 @@ question for a secret, a permission with a part missing, one larger than 1 MiB o
 questions, or a question of a helper with a conversation of its own. A form with `truncated: true` has
 `answerable: false`, and to allow it is `FORM_ANSWER_INVALID`.
 
+Open questions are read from sixteen runners at a time, for at most two seconds in all. With more than
+sixteen silent runners at once, the questions of others can be missing from that list.
+
 `forms.answer` takes `{decision: "allow"|"deny", reason?}` for a permission or a plan, choices for a
 question as in a terminal, and `{values: {name: value}}` or `{decision: "deny"}` for fields. A reason
 goes with a refusal only, and reaches the agent as a message in the same turn. When that turn is over
 meanwhile, the reason begins no other one, and a `notice` says that it may be lost. An allowed permission
 counts for this one time.
 
-An answer counts once. A second one is `FORM_CLOSED`, or `FORM_NOT_FOUND` when the question has left
+An answer is at most 512 KiB as JSON, and counts once. A second one is `FORM_CLOSED`, or `FORM_NOT_FOUND` when the question has left
 the list. `FORM_ANSWER_INVALID` sent nothing. `FORM_DELIVERY_UNCERTAIN` means that the provider did
 not confirm: read the stream, and do not resend. `MEMBER_UNAVAILABLE` means that a runner did not say
 what it asks, so the form may still be there.
@@ -126,5 +132,6 @@ agent ends, the runner ends those and what they began since; when the runner its
 launcher does, and else the next start in that terminal. It never signals a process whose start
 differs. What cannot be ended is named on the member's terminal, and a `notice` says when the runner
 cannot keep track. A message of the provider that cannot be read ends the agent, with the reason, for
-it could have been the end of a turn. A command that begins between two
+it could have been the end of a turn. An end that can be read but does not name the running turn
+changes nothing, and a `notice` tells of one that names none. A command that begins between two
 looks (half a second) and leaves its agent's tree within that time can be missed.

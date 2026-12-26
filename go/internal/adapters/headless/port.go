@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
@@ -23,13 +24,15 @@ type Agent interface {
 	Send(ctx context.Context, message Message) (Outcome, error)
 	// Interrupt ends the running turn. Without one it does nothing.
 	Interrupt(ctx context.Context) error
-	// Answer resolves one open question, and lets the agent know the reason of
-	// a refusal in the turn that asked.
+	// Answer resolves one open question, once, and lets the agent know the
+	// reason of a refusal in the turn that asked. The event that the question
+	// is gone has the answer that went out.
 	Answer(ctx context.Context, question string, answer core.FormAnswer) error
 	// Events ends with the agent.
 	Events() <-chan Event
-	// PID is the provider's process.
-	PID() int
+	// Process is the provider's process, seen when nobody else could have its
+	// number. It is not valid when it could not be seen.
+	Process() runtime.Incarnation
 	// Stop ends the provider and waits for it.
 	Stop()
 }

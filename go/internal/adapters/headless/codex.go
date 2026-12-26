@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -40,6 +41,7 @@ func (e *NotTrustedError) Error() string {
 // Codex drives one `codex app-server` over its own pipes.
 type Codex struct {
 	child  *exec.Cmd
+	self   runtime.Incarnation
 	wire   *wire
 	out    io.Closer
 	events chan Event
@@ -48,8 +50,15 @@ type Codex struct {
 	stopping chan struct{}
 	stop     sync.Once
 
-	sending   sync.Mutex // one message after the other, so each sees the turn of the last
+	sending sync.Mutex // one message after the other, so each sees the turn of the last
+	// answering is held from the last look at a question until its answer is
+	// out, and by whatever takes a question away: Codex may use its ID again.
+	answering sync.Mutex
+	// producers are those that emit beside the reader, which closes events.
+	producers sync.WaitGroup
+
 	mu        sync.Mutex
+	closing   bool   // no producer may begin any more
 	ended     string // the last turn that ended
 	thread    string
 	turn      string
@@ -64,15 +73,21 @@ type codexQuestion struct {
 	request json.RawMessage
 	form    core.ProviderForm
 	bytes   int
-	// answered stays until Codex says that the question is over, or its turn is.
-	answered bool
+	// claimed: an answer is on its way or went out, so no other one may.
+	claimed bool
+	// sent is the answer that went out. The question stays until Codex says
+	// that it is over, or its turn is.
+	sent *Given
+	// owed counts earlier requests with the same ID that Codex has not called
+	// over yet. Its next words about that ID are for them.
+	owed int
 	// reply turns a fitting answer into Codex's own result.
 	reply func(core.FormAnswer) (any, error)
 }
 
 // StartCodex starts the app-server that server describes. Its arguments and
 // environment are the member's own; only the pipes are added here.
-func StartCodex(ctx context.Context, server ports.ProcessSpec, stderr *os.File) (*Codex, error) {
+func StartCodex(ctx context.Context, observer runtime.Observer, server ports.ProcessSpec, stderr *os.File) (*Codex, error) {
 	child := exec.Command(server.Path, server.Args...)
 	child.Dir, child.Env, child.Stderr = server.Dir, server.Env, stderr
 	pipe, err := child.StdinPipe()
@@ -90,7 +105,9 @@ func StartCodex(ctx context.Context, server ports.ProcessSpec, stderr *os.File) 
 	if err := child.Start(); err != nil {
 		return nil, err
 	}
-	agent := &Codex{child: child, wire: newWire(in), out: out, events: make(chan Event, eventQueue),
+	// Until Wait below nobody else can have its number.
+	seen, _ := observer.ObserveOwnedChild(ctx, child.Process)
+	agent := &Codex{child: child, self: seen.Incarnation, wire: newWire(in), out: out, events: make(chan Event, eventQueue),
 		done: make(chan struct{}), stopping: make(chan struct{}),
 		questions: make(map[string]*codexQuestion), changes: make(map[string][]core.FormFileChange)}
 	go func() {
@@ -106,6 +123,10 @@ func StartCodex(ctx context.Context, server ports.ProcessSpec, stderr *os.File) 
 				agent.emit(Event{Kind: EventNotice, Text: "Codex ended: " + why.Error()})
 			}
 		}
+		agent.mu.Lock()
+		agent.closing = true
+		agent.mu.Unlock()
+		agent.producers.Wait()
 		close(agent.events)
 		close(agent.done)
 	}()
@@ -150,8 +171,19 @@ func knowsHeadless(userAgent string) error {
 	return nil
 }
 
-func (c *Codex) PID() int             { return c.child.Process.Pid }
-func (c *Codex) Events() <-chan Event { return c.events }
+func (c *Codex) Process() runtime.Incarnation { return c.self }
+func (c *Codex) Events() <-chan Event         { return c.events }
+
+// produce lets a goroutine beside the reader emit until it calls
+// producers.Done. It is false once the agent has ended.
+func (c *Codex) produce() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closing {
+		c.producers.Add(1)
+	}
+	return !c.closing
+}
 
 type codexSettings struct {
 	Sandbox  string          `json:"sandbox_mode"`
@@ -201,8 +233,8 @@ func (c *Codex) settings(ctx context.Context, folder string) (codexSettings, err
 	}
 	look(read.Config.codexProjects, false)
 	for _, layer := range read.Layers {
-		if layer.Disabled == nil && slices.Contains(trustLayers, layer.Name.Type) {
-			look(layer.Config, true)
+		if layer.Disabled == nil {
+			look(layer.Config, slices.Contains(trustLayers, layer.Name.Type))
 		}
 	}
 	if !trusted || places == nil {
@@ -213,8 +245,8 @@ func (c *Codex) settings(ctx context.Context, folder string) (codexSettings, err
 
 // CheckCodex says why Codex could not start headless in a folder. It opens no
 // conversation, so nothing is recorded.
-func CheckCodex(ctx context.Context, server ports.ProcessSpec) error {
-	agent, err := StartCodex(ctx, server, nil)
+func CheckCodex(ctx context.Context, observer runtime.Observer, server ports.ProcessSpec) error {
+	agent, err := StartCodex(ctx, observer, server, nil)
 	if err != nil {
 		return err
 	}
@@ -342,28 +374,41 @@ func (c *Codex) Interrupt(ctx context.Context) error {
 	return c.wire.call(ctx, "turn/interrupt", map[string]string{"threadId": thread, "turnId": turn}, nil)
 }
 
-// Answer marks the question before the answer goes out, so a second answer
+// Answer claims the question before the answer goes out, so a second answer
 // finds none. The question itself is over when Codex says so.
 func (c *Codex) Answer(ctx context.Context, id string, answer core.FormAnswer) error {
-	c.mu.Lock()
-	question, turn := c.questions[id], c.turn
-	if question == nil || question.answered {
-		c.mu.Unlock()
+	if !c.produce() {
 		return ErrQuestionGone
 	}
-	result, err := question.reply(answer)
-	question.answered = err == nil
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if err := c.wire.send(ctx, map[string]any{"id": question.request, "result": result}); err != nil {
-		return errors.Join(errNoReply, err)
-	}
-	if answer.Reason != nil && strings.TrimSpace(*answer.Reason) != "" {
+	defer c.producers.Done()
+	turn, err := c.deliver(ctx, id, answer)
+	if err == nil && answer.Reason != nil && strings.TrimSpace(*answer.Reason) != "" {
 		c.tellReason(ctx, turn, *answer.Reason)
 	}
-	return nil
+	return err
+}
+
+// deliver sends an answer while its question cannot go away, and says which
+// turn had asked.
+func (c *Codex) deliver(ctx context.Context, id string, answer core.FormAnswer) (string, error) {
+	c.answering.Lock()
+	defer c.answering.Unlock()
+	c.mu.Lock()
+	question, turn := c.questions[id], c.turn
+	c.mu.Unlock()
+	if question == nil || question.claimed {
+		return "", ErrQuestionGone
+	}
+	result, err := question.reply(answer)
+	if err != nil {
+		return "", err
+	}
+	question.claimed = true
+	if err := c.wire.send(ctx, map[string]any{"id": question.request, "result": result}); err != nil {
+		return "", errors.Join(errNoReply, err)
+	}
+	question.sent = given(answer)
+	return turn, nil
 }
 
 // tellReason: Codex has no place for a reason in its answer, so it is said in
@@ -477,29 +522,44 @@ func (c *Codex) handle(message wireMessage) error {
 	}
 	switch message.Method {
 	case "turn/started":
+		if note.Turn.ID == "" {
+			c.emit(Event{Kind: EventNotice, Text: "Codex began a turn without saying which. TMT cannot follow that turn."})
+			return nil
+		}
 		c.mu.Lock()
 		c.turn = note.Turn.ID
 		c.mu.Unlock()
 		c.emit(Event{Kind: EventTurnStarted, ID: note.Turn.ID})
 	case "turn/completed":
+		c.answering.Lock()
 		c.mu.Lock()
-		c.ended = note.Turn.ID
-		if c.turn == note.Turn.ID {
-			c.turn = ""
+		if note.Turn.ID == "" || note.Turn.ID == c.ended || c.turn != "" && c.turn != note.Turn.ID {
+			c.mu.Unlock()
+			c.answering.Unlock()
+			if note.Turn.ID == "" {
+				c.emit(Event{Kind: EventNotice, Text: "Codex ended a turn without saying which, so nothing changed here. If it seems to work on, interrupt it."})
+			}
+			return nil
 		}
+		c.ended, c.turn = note.Turn.ID, ""
 		// One conversation has one turn at a time, and only a turn asks.
-		gone := slices.Sorted(maps.Keys(c.questions))
+		gone := make([]Event, 0, len(c.questions))
+		for _, id := range slices.Sorted(maps.Keys(c.questions)) {
+			gone = append(gone, Event{Kind: EventQuestionGone, ID: id, Answer: c.questions[id].sent})
+		}
 		clear(c.questions)
 		clear(c.changes)
 		c.mu.Unlock()
-		for _, id := range gone {
-			c.emit(Event{Kind: EventQuestionGone, ID: id})
+		c.answering.Unlock()
+		for _, event := range gone {
+			c.emit(event)
 		}
 		ended := Event{Kind: EventTurnEnded, ID: note.Turn.ID, State: "done"}
 		switch note.Turn.Status {
+		case "completed":
 		case "interrupted":
 			ended.State = "interrupted"
-		case "failed":
+		default:
 			ended.State = "failed"
 			if note.Turn.Error != nil {
 				ended.Text = note.Turn.Error.Message
@@ -511,7 +571,7 @@ func (c *Codex) handle(message wireMessage) error {
 	case "item/started", "item/completed":
 		c.item(note.Item, message.Method == "item/completed")
 	case "serverRequest/resolved":
-		c.over(note.RequestID)
+		c.resolved(note.RequestID)
 	case "error":
 		if note.Error != nil && !note.WillRetry {
 			c.emit(Event{Kind: EventNotice, Text: note.Error.Message})
@@ -528,19 +588,33 @@ func (c *Codex) ofHelper(thread string) bool {
 	return thread != "" && c.thread != "" && thread != c.thread
 }
 
-// over takes the question of one request of Codex away, if there is one.
-func (c *Codex) over(request json.RawMessage) {
-	c.mu.Lock()
-	id := ""
-	for open, question := range c.questions {
+// asking is the open question of one request of Codex. The caller holds mu.
+func (c *Codex) asking(request json.RawMessage) (string, *codexQuestion) {
+	for id, question := range c.questions {
 		if bytes.Equal(question.request, request) {
-			id = open
+			return id, question
 		}
 	}
-	delete(c.questions, id)
+	return "", nil
+}
+
+// resolved takes the question away that Codex calls over, if it is that one.
+func (c *Codex) resolved(request json.RawMessage) {
+	c.answering.Lock()
+	c.mu.Lock()
+	id, question := c.asking(request)
+	switch {
+	case question == nil:
+	case question.owed > 0:
+		question.owed--
+		question = nil
+	default:
+		delete(c.questions, id)
+	}
 	c.mu.Unlock()
-	if id != "" {
-		c.emit(Event{Kind: EventQuestionGone, ID: id})
+	c.answering.Unlock()
+	if question != nil {
+		c.emit(Event{Kind: EventQuestionGone, ID: id, Answer: question.sent})
 	}
 }
 

@@ -90,6 +90,10 @@ func TestBelowAgentLooksAtEveryParent(t *testing.T) {
 			args: map[string]string{"20": "node /opt/bin/pi"}, want: true},
 		{name: "another script", rows: "40 30 tmt\n30 20 sh\n20 10 node\n10 1 sh",
 			args: map[string]string{"20": "node /home/codex/work/server.js claude"}},
+		{name: "an agent behind an option's value", rows: "40 30 tmt\n30 20 sh\n20 10 node\n10 1 sh",
+			args: map[string]string{"20": "node --require /opt/preload.js /opt/lib/node_modules/@earendil/pi-coding-agent/dist/cli.js"}, want: true},
+		{name: "an agent behind a verb", rows: "40 30 tmt\n30 20 sh\n20 10 bun\n10 1 sh",
+			args: map[string]string{"20": "bun run /opt/bin/pi"}, want: true},
 		{name: "a script that cannot be read", rows: "40 30 tmt\n30 20 sh\n20 10 node\n10 1 sh", wantErr: true},
 		{name: "no look", readErr: failure, wantErr: true},
 		{name: "a parent is missing", rows: "40 30 tmt", wantErr: true},
@@ -109,6 +113,19 @@ func TestBelowAgentLooksAtEveryParent(t *testing.T) {
 				t.Fatalf("below = %t, %v", below, err)
 			}
 		})
+	}
+}
+
+// Arguments are read as the program got them, word by word.
+func TestBelowAgentReadsWholeWords(t *testing.T) {
+	tree := paneTree(t)
+	tree.names[20] = "/opt/bin/node"
+	for script, want := range map[string]bool{"/Users/a b/node_modules/pi-coding-agent/dist/cli.js": true, "/Users/a b/server.js": false} {
+		tree.argv[20] = []string{"node", "-r", "/Users/a b/preload.js", script}
+		tree.argv[40] = []string{"tmt", "ops"}
+		if below, err := (Observer{Process: tree}).BelowAgent(t.Context(), 50); below != want || err != nil {
+			t.Errorf("%s: %t, %v", script, below, err)
+		}
 	}
 }
 

@@ -172,8 +172,14 @@ func (c *Codex) ask(message wireMessage) {
 	}
 	form := question.form
 	question.bytes = jsonBytes(form)
-	c.over(message.ID) // Codex uses the ID again: that one is over.
+	c.answering.Lock()
 	c.mu.Lock()
+	// Codex uses an ID again: the question that had it is over.
+	before, replaced := c.asking(message.ID)
+	if replaced != nil {
+		question.owed = replaced.owed + 1
+		delete(c.questions, before)
+	}
 	open := question.bytes
 	for _, other := range c.questions {
 		open += other.bytes
@@ -185,6 +191,10 @@ func (c *Codex) ask(message wireMessage) {
 		c.questions[id] = question
 	}
 	c.mu.Unlock()
+	c.answering.Unlock()
+	if replaced != nil {
+		c.emit(Event{Kind: EventQuestionGone, ID: before, Answer: replaced.sent})
+	}
 	if !fits {
 		refuseAs(" for its size")
 		return

@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
@@ -70,7 +72,7 @@ func checkCodexHeadless(ctx context.Context, folder string, options []string, ef
 	if err != nil {
 		return headlessOptions(effect)
 	}
-	if err := headless.CheckCodex(ctx, plan.Headless().Server); err != nil {
+	if err := headless.CheckCodex(ctx, runtime.Observer{Process: process.Runner{}}, plan.Headless().Server); err != nil {
 		return headlessStartFailure(err, effect)
 	}
 	return nil
@@ -107,7 +109,6 @@ func (w *restartWorker) launchMoved(ctx context.Context, view restartView, bindi
 	}
 	_, err := w.app.launchBuiltIn(ctx, w.root, executable, args, string(w.id), string(view.identity.Name), filepath.Clean(folder), !view.operation.Fresh, io.Discard)
 	if _, late := errors.AsType[*pty.LaunchUnconfirmed](err); late {
-		w.unconfirmed = true
 		return nil // The watch sees whether it comes.
 	}
 	return builtinLaunchFailure(err)
@@ -121,14 +122,31 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 		return failure
 	}
 	// Its launcher knows best why, and may still be about to say it.
-	for until := time.Now().Add(2 * time.Second); view.operation.Reason == "" && !w.unconfirmed && time.Now().Before(until); {
+	for until := time.Now().Add(2 * time.Second); view.operation.Reason == "" && view.operation.Owner != nil && time.Now().Before(until); {
 		waitForTalkTimer(ctx, restartPoll)
 		if view, err = w.view(ctx); err != nil {
 			return failure
 		}
 	}
 	reason, name := failure.Message, string(view.identity.Name)
-	if w.unconfirmed && view.operation.Reason == "" && !view.replaced() {
+	// A launch that nobody has taken finds, once the operation goes back, that
+	// it is not wanted. One that was taken goes on as long as its launcher lives.
+	ended := view.replaced() && !processAlive(ctx, view.binding.Session.Runtime)
+	coming := view.operation.Owner != nil && view.operation.Reason == "" && !ended && processAlive(ctx, view.operation.Owner)
+	taken := view.operation.Owner
+	if !coming && w.advance(ctx, func(o *core.MemberOperation) {
+		if coming = !reflect.DeepEqual(o.Owner, taken); coming {
+			return // Somebody took it just now.
+		}
+		o.Host, o.FromHost, o.Back = o.FromHost, o.Host, true
+		o.State, o.Owner, o.Reason, o.Launched = core.OperationStarting, nil, "", false
+		if view.binding != nil {
+			o.Runtime = view.binding.Session.Runtime
+		}
+	}) != nil {
+		return failure
+	}
+	if coming {
 		// Two agents must never go on in one conversation.
 		again := flavor.Binary + " restart"
 		if back := view.operation.FromHost; back == core.BuiltinHost || back == core.HeadlessHost {
@@ -141,24 +159,11 @@ func (w *restartWorker) goBack(ctx context.Context, failure *output.Failure) *ou
 	if view.operation.Reason != "" {
 		reason = view.operation.Reason
 	}
-	if w.advance(ctx, func(o *core.MemberOperation) {
-		o.Host, o.FromHost, o.Back = o.FromHost, o.Host, true
-		o.State, o.Owner, o.Reason, o.Launched = core.OperationStarting, nil, "", false
-		if view.binding != nil {
-			o.Runtime = view.binding.Session.Runtime
-		}
-	}) != nil {
-		return failure
-	}
 	if view, err = w.view(ctx); err != nil {
 		return failure
 	}
 	failed := view.binding
-	var place *core.Binding
-	if w.was != nil && w.was.Host != "" {
-		place = &core.Binding{PaneID: w.was.PaneID, Server: core.ServerEvidence{Host: w.was.Host, Socket: w.was.Socket, PID: w.was.PID}}
-	}
-	arrived, again := notArrived, w.launch(ctx, *view, place, false)
+	arrived, again := notArrived, w.launch(ctx, *view, w.formerBinding(), false)
 	if again == nil {
 		arrived, again = w.await(ctx)
 	}
@@ -203,6 +208,14 @@ func (w restartWorker) keepPlace(ctx context.Context) *output.Failure {
 	return nil
 }
 
+// formerBinding is where the member ran before the move.
+func (w restartWorker) formerBinding() *core.Binding {
+	if w.was == nil || w.was.Host == "" {
+		return nil
+	}
+	return &core.Binding{PaneID: w.was.PaneID, Server: core.ServerEvidence{Host: w.was.Host, Socket: w.was.Socket, PID: w.was.PID}}
+}
+
 func (w restartWorker) place(ctx context.Context) (place *core.MemberPlace, err error) {
 	err = w.app.store.Read(ctx, func(tx ports.StoreTx) error {
 		metadata, err := tx.Identities().ReadMetadata(w.id)
@@ -220,7 +233,7 @@ func (w *restartWorker) goOn(ctx context.Context, view restartView) *output.Fail
 	if err != nil {
 		return bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
 	}
-	if w.was = place; place == nil && !operation.Launched {
+	if w.was = place; place == nil && operation.Owner == nil {
 		return bindingFailure("LAUNCH_FAILED", "The restart was interrupted, and TMT no longer knows where the member ran.", 1)
 	}
 	if !operation.Stopped {
@@ -243,11 +256,26 @@ func (w *restartWorker) goOn(ctx context.Context, view restartView) *output.Fail
 			return nil
 		}
 	}
-	if operation.Launched {
-		w.unconfirmed = true
+	// The launch may never have been asked for. Its launcher takes the
+	// operation before it starts an agent, so asking again is safe: only one
+	// can take it.
+	taken := operation.Owner != nil
+	for until := time.Now().Add(restartTakeOverWithin); operation.Launched && !taken && time.Now().Before(until); {
+		waitForTalkTimer(ctx, restartPoll)
+		now, err := w.view(ctx)
+		if err != nil {
+			return nil
+		}
+		taken = now.operation.Owner != nil
+	}
+	if taken {
 		return w.watch(ctx)
 	}
-	if failure := w.launch(ctx, view, view.binding, false); failure != nil {
+	binding := view.binding
+	if operation.Back {
+		binding = w.formerBinding()
+	}
+	if failure := w.launch(ctx, view, binding, false); failure != nil {
 		return failure
 	}
 	return w.watch(ctx)

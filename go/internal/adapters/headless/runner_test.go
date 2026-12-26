@@ -78,7 +78,7 @@ func newFixture(t *testing.T, trust string) *fixture {
 	if err := os.WriteFile(f.dir+"/config.json", body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	agent, err := StartCodex(ctx, ports.ProcessSpec{Path: os.Args[0], Dir: f.folder,
+	agent, err := StartCodex(ctx, runtime.Observer{Process: process.Runner{}}, ports.ProcessSpec{Path: os.Args[0], Dir: f.folder,
 		Env: append(os.Environ(), fakeCodexEnv+"="+f.dir)}, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -454,6 +454,26 @@ func TestALargeEventIsCutAndRead(t *testing.T) {
 		if work := stream.Events[0].Work; !work.Cut || len(work.Files) != 1 || !strings.HasSuffix(work.Output, "[cut]") {
 			t.Fatalf("cut %t, %d files", work.Cut, len(work.Files))
 		}
+	}
+}
+
+// An answer counts for the size of the event that tells it.
+func TestALargeAnswerCountsAsItIsTold(t *testing.T) {
+	r := &runner{Member: Member{Screen: &lockedBuffer{}}, changed: make(chan struct{})}
+	reason := strings.Repeat("x", answerBytes-100)
+	for range 20 {
+		r.take(Event{Kind: EventQuestionOpened, ID: "q", Question: &core.ProviderForm{}})
+		r.take(Event{Kind: EventQuestionGone, ID: "q", Answer: &Given{Reason: &reason}})
+	}
+	if r.bytes > bufferedBytes || len(r.events) > 20 {
+		t.Fatalf("%d bytes in %d events are kept", r.bytes, len(r.events))
+	}
+	if stream := r.stream(t.Context(), 0, 0); jsonBytes(stream) > 2*streamBytes {
+		t.Fatalf("a page of %d bytes", jsonBytes(stream))
+	}
+	reason += strings.Repeat("x", 200)
+	if err := r.answer(t.Context(), "q", core.FormAnswer{Decision: new(false), Reason: &reason}); !errors.Is(err, ErrAnswerUnfit) {
+		t.Fatal(err)
 	}
 }
 

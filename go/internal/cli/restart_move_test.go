@@ -46,14 +46,47 @@ func moveWorld(t *testing.T, change func(*core.MemberOperation)) *restartWorker 
 // A new place that did not answer may still start its agent. Starting the old
 // one again as well would put two agents into one conversation.
 func TestAMemberDoesNotGoBackWhileItsNewStartMayStillCome(t *testing.T) {
-	worker := moveWorld(t, func(o *core.MemberOperation) { o.Launched = true })
-	worker.unconfirmed = true
+	worker := moveWorld(t, func(o *core.MemberOperation) { o.Launched, o.Owner = true, ownNoticeProcess(t.Context()) })
 	failure := worker.goBack(t.Context(), bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1))
 	if !strings.Contains(failure.Message, "may still come") || !strings.HasSuffix(failure.Message, " restart -- worker") {
 		t.Fatal(failure.Message)
 	}
 	if view, err := worker.view(t.Context()); err != nil || view.operation.Back {
 		t.Fatalf("it went back: %+v, %v", view, err)
+	}
+}
+
+// A start takes the move before it launches an agent. A second one, or one
+// that comes after the member began to go back, starts nothing.
+func TestOneStartTakesAMove(t *testing.T) {
+	worker := moveWorld(t, func(o *core.MemberOperation) { o.Launched = true })
+	take := func(place string) *output.Failure {
+		app := worker.app
+		app.operationLaunch = &operationLaunch{place: place}
+		return app.takeLaunch(t.Context(), worker.root, invocation{operands: []string{string(worker.id)}, options: map[string]string{"operation": "operation"}})
+	}
+	if take("pty") == nil {
+		t.Fatal("a start for another place took it")
+	}
+	if failure := take(core.HeadlessHost); failure != nil {
+		t.Fatal(failure.Message)
+	}
+	if take(core.HeadlessHost) == nil {
+		t.Fatal("two starts took it")
+	}
+
+	worker = moveWorld(t, func(o *core.MemberOperation) { o.Launched = true })
+	var back []string
+	worker.start = func(_ context.Context, view restartView, _ *core.Binding, _ bool) *output.Failure {
+		back = append(back, view.operation.Host)
+		if take(core.HeadlessHost) == nil {
+			t.Error("a late start took it")
+		}
+		return bindingFailure("LAUNCH_FAILED", "No.", 1)
+	}
+	_ = worker.goBack(t.Context(), bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1))
+	if !slices.Equal(back, []string{"tmux"}) {
+		t.Fatal(back)
 	}
 }
 
@@ -74,6 +107,11 @@ func TestAMoveGoesOnAfterItsWorkerEnded(t *testing.T) {
 		{"after the stop", func(*core.MemberOperation) {}, false, []string{core.HeadlessHost, "tmux"}, core.OperationFailed},
 		{"on the way back", func(o *core.MemberOperation) { o.Host, o.FromHost, o.Back = "tmux", core.HeadlessHost, true }, false,
 			[]string{"tmux"}, core.OperationFailed},
+		{"before the start was asked for", func(o *core.MemberOperation) { o.Launched = true }, false,
+			[]string{core.HeadlessHost, "tmux"}, core.OperationFailed},
+		{"before the start back was asked for", func(o *core.MemberOperation) {
+			o.Host, o.FromHost, o.Back, o.Launched = "tmux", core.HeadlessHost, true, true
+		}, false, []string{"tmux"}, core.OperationFailed},
 		{"before the stop", func(o *core.MemberOperation) { o.Stopped = false }, true, nil, core.OperationWaiting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,7 +135,7 @@ func TestAMoveGoesOnAfterItsWorkerEnded(t *testing.T) {
 				if now, err := readRestartView(t.Context(), w.app.store, w.id); err != nil || !now.operation.Launched {
 					t.Errorf("the start is not on record: %v", err)
 				}
-				if view.operation.Host == "tmux" && view.operation.Back && len(places) != 0 && (binding == nil || binding.PaneID != "%7") {
+				if view.operation.Host == "tmux" && view.operation.Back && (binding == nil || binding.PaneID != "%7") {
 					t.Errorf("back to %+v", binding)
 				}
 				places = append(places, view.operation.Host)

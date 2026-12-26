@@ -74,7 +74,8 @@ type MemberOperation struct {
 	RequestedAtMs uint64 `json:"requestedAtMs"`
 	SinceMs       uint64 `json:"sinceMs"`
 	// Worker is the process that carries the operation out. Owner is the
-	// launcher in the member's own pane, which starts the new agent there.
+	// launcher in the member's own pane, which starts the new agent there; of
+	// a move, the launcher that has taken it, wherever that runs.
 	// Runtime is the agent that is replaced, then the one that replaced it.
 	Worker  *ProcessIncarnation `json:"worker,omitempty"`
 	Owner   *ProcessIncarnation `json:"owner,omitempty"`

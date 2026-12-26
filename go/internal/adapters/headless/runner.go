@@ -46,6 +46,7 @@ const (
 	eventFiles        = 512
 	questionBytes     = 1 << 20
 	openQuestionBytes = 4 << 20
+	answerBytes       = 512 << 10
 
 	requestLimit = 2 << 20
 	requestWait  = 5 * time.Second
@@ -103,8 +104,7 @@ type Question struct {
 	ID       string            `json:"id"`
 	OpenedMs uint64            `json:"openedMs"`
 	Form     core.ProviderForm `json:"form"`
-	asked    string            // the provider's ID
-	answer   *Given            // nil until somebody has answered
+	asked    string            // the adapter's ID
 }
 
 // Member is the agent that a runner keeps, and for whom.
@@ -185,7 +185,7 @@ func Serve(ctx context.Context, member Member) ([]Command, error) {
 		done()
 		agent.Stop()
 	})
-	runner.commands = newCommandLog(ctx, member.Observer, dir, pane, agent.PID())
+	runner.commands = commandLog{observer: member.Observer, dir: dir, pane: pane, agent: agent.Process()}
 	look := time.NewTicker(commandLook)
 	defer look.Stop()
 	runner.watch(ctx, look.C)
@@ -260,7 +260,6 @@ func (r *runner) noteCommands(ctx context.Context) {
 }
 
 func (r *runner) take(event Event) {
-	event, size := fitted(event)
 	r.mu.Lock()
 	r.cursor++
 	event.Cursor = r.cursor
@@ -279,12 +278,14 @@ func (r *runner) take(event Event) {
 		if at < 0 {
 			break
 		}
-		event.ID, event.State, event.Answer = r.questions[at].ID, "over", r.questions[at].answer
+		event.ID, event.State = r.questions[at].ID, "over"
 		if event.Answer != nil {
 			event.State = "answered"
 		}
 		r.questions = slices.Delete(r.questions, at, at+1)
 	}
+	// Only now it is what a reader gets.
+	event, size := fitted(event)
 	r.events = append(r.events, keptEvent{event, size})
 	r.bytes += size
 	for len(r.events) > bufferedEvents || r.bytes > bufferedBytes && len(r.events) > 1 {
@@ -307,8 +308,8 @@ func jsonBytes(value any) int {
 	return len(body)
 }
 
-// fitted cuts an event that no reader could take. A question is never cut:
-// the adapter refuses one that is too large.
+// fitted cuts an event that no reader could take. A question and an answer are
+// never cut: one that is too large is refused.
 func fitted(event Event) (Event, int) {
 	size := jsonBytes(event)
 	if size <= eventBytes || event.Question != nil {
@@ -521,28 +522,21 @@ func (r *runner) rest() response {
 	return response{}
 }
 
-// answer marks the question first, for the provider can say that it is gone
-// before Answer returns.
 func (r *runner) answer(ctx context.Context, id string, answer core.FormAnswer) error {
-	mark := func(said *Given) (string, bool) {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		at := slices.IndexFunc(r.questions, func(open Question) bool { return open.ID == id })
-		if at < 0 || said != nil && r.questions[at].answer != nil {
-			return "", false
-		}
-		r.questions[at].answer = said
-		return r.questions[at].asked, true
+	if jsonBytes(given(answer)) > answerBytes {
+		return fmt.Errorf("%w: it is too large", ErrAnswerUnfit)
 	}
-	asked, open := mark(given(answer))
-	if !open {
+	r.mu.Lock()
+	at := slices.IndexFunc(r.questions, func(open Question) bool { return open.ID == id })
+	asked := ""
+	if at >= 0 {
+		asked = r.questions[at].asked
+	}
+	r.mu.Unlock()
+	if at < 0 {
 		return ErrQuestionGone
 	}
-	err := r.Agent.Answer(ctx, asked, answer)
-	if errors.Is(err, ErrAnswerUnfit) {
-		mark(nil)
-	}
-	return err
+	return r.Agent.Answer(ctx, asked, answer)
 }
 
 // newID is a UUID, as every reference that a client sends back has to be.
