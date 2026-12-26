@@ -302,7 +302,7 @@ beforeAll(async () => {
     for (const activated of [false, true]) {
       const root = mkdtempSync(join(tmpdir(), 'release-live-workspace-'));
       try {
-        writeReleaseWorkspace(root, activated ? ['remote', 'colab'] : []);
+        writeReleaseWorkspace(root, activated ? ['remote', 'page'] : []);
         fixtureWorkspaces.set(activated, actual.readCargoWorkspace(root));
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -436,7 +436,7 @@ function fixture(activateExtensions = false, allProducts = false, releasableDriv
     registry.components.ops.requiresCliSha = previous;
     writeFileSync(join(root, '.github/components.json'), JSON.stringify(registry));
     if (activateExtensions) {
-      for (const product of ['remote', 'colab', ...(allProducts ? ['digest'] : [])]) {
+      for (const product of ['remote', 'page', ...(allProducts ? ['digest'] : [])]) {
         registry.components[`tmt-${product}`] = {
           package: `tmt-${product}`,
           owns: [`extensions/tmt-${product}`],
@@ -446,9 +446,9 @@ function fixture(activateExtensions = false, allProducts = false, releasableDriv
         };
       }
       registry.components['colab-app'] = {
-        owns: ['extensions/tmt-colab/typescript/app'],
+        owns: ['extensions/tmt-page/typescript/app'],
         release: false,
-        releaseConsumers: ['tmt-colab'],
+        releaseConsumers: ['tmt-page'],
       };
       registry.components['remote-client'] = {
         owns: ['extensions/tmt-remote/typescript/remote-client'],
@@ -468,7 +468,7 @@ function fixture(activateExtensions = false, allProducts = false, releasableDriv
       writeFileSync(join(root, '.github/components.json'), JSON.stringify(registry));
       writeReleaseWorkspace(root, [
         'remote',
-        'colab',
+        'page',
         ...(allProducts ? ['digest', 'driver-herdr'] : []),
       ]);
     }
@@ -548,8 +548,8 @@ it('reads the exact release-source ref through real Cargo metadata', async () =>
     source.workspace.packages.map(({ name, version, manifest }) => [name, version, manifest]).sort()
   ).toEqual([
     ['tmt-cli', '5.0.0-dev', 'rust/crates/tmt-cli/Cargo.toml'],
-    ['tmt-colab', '0.1.0-dev', 'extensions/tmt-colab/rust/tmt-colab/Cargo.toml'],
     ['tmt-ops', '0.1.0-dev', 'extensions/ops/Cargo.toml'],
+    ['tmt-page', '0.1.0-dev', 'extensions/tmt-page/rust/tmt-page/Cargo.toml'],
     ['tmt-remote', '0.1.0-dev', 'extensions/tmt-remote/rust/tmt-remote/Cargo.toml'],
   ]);
   expect(readCargoWorkspace).toHaveBeenCalledExactlyOnceWith(expect.any(String));
@@ -557,11 +557,11 @@ it('reads the exact release-source ref through real Cargo metadata', async () =>
 }, 30_000);
 
 const EARLIER_RUNS =
-  'actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30';
+  'actions/workflows/page-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30';
 
 function colabResponse(path: string, args: string[], cut: string) {
   if (path === EARLIER_RUNS) return JSON.stringify({ workflow_runs: [] });
-  if (path === 'actions/workflows/colab-browser.yml/dispatches') {
+  if (path === 'actions/workflows/page-browser.yml/dispatches') {
     expect(args).toContain('ref=main');
     expect(args).toContain(`inputs[release_cut]=${cut}`);
     expect(args.slice(-2)).toEqual(['-F', 'return_run_details=true']);
@@ -574,9 +574,9 @@ function colabResponse(path: string, args: string[], cut: string) {
       id: 902,
       head_branch: 'main',
       head_sha: cut,
-      display_title: `Colab pinned release cut ${cut}`,
+      display_title: `Pages pinned release cut ${cut}`,
       event: 'workflow_dispatch',
-      path: '.github/workflows/colab-browser.yml',
+      path: '.github/workflows/page-browser.yml',
     });
   }
 }
@@ -605,8 +605,8 @@ function cutTransport(
       );
     if (/^releases\/[0-9]+$/.test(path))
       return JSON.stringify(f.client.release(Number(path.split('/')[1])));
-    const colab = colabResponse(path, args, f.cut);
-    if (colab) return colab;
+    const page = colabResponse(path, args, f.cut);
+    if (page) return page;
     if (path === 'actions/workflows/native-release.yml/dispatches') {
       f.client.dispatch(field('inputs[product]'), field('inputs[tag]'));
       return '';
@@ -1035,8 +1035,8 @@ describe('live release cut lifecycle', () => {
           );
         if (new RegExp('^releases/[0-9]+$').test(path))
           return JSON.stringify(f.client.release(Number(path.split('/')[1])));
-        const colab = colabResponse(path, args, f.cut);
-        if (colab) return colab;
+        const page = colabResponse(path, args, f.cut);
+        if (page) return page;
         if (path === 'actions/workflows/native-release.yml/dispatches') {
           f.client.dispatch(field('inputs[product]'), field('inputs[tag]'));
           return '';
@@ -1173,8 +1173,8 @@ describe('live release cut lifecycle', () => {
       }
       if (/^releases\/\d+$/.test(path))
         return JSON.stringify(f.client.release(Number(path.split('/')[1])));
-      const colab = colabResponse(path, args, f.cut);
-      if (colab) return colab;
+      const page = colabResponse(path, args, f.cut);
+      if (page) return page;
       if (path === 'actions/workflows/native-release.yml/dispatches') {
         f.client.dispatch(field('inputs[product]'), field('inputs[tag]'));
         return '';
@@ -1192,7 +1192,7 @@ describe('live release cut lifecycle', () => {
       ['cli', 'created'],
       ['ops', 'created'],
       ['remote', 'created'],
-      ['colab', 'created'],
+      ['page', 'created'],
       ['digest', 'created'],
       ['driver-herdr', 'no-releasable-commits'],
     ]);
@@ -1216,7 +1216,7 @@ describe('live release cut lifecycle', () => {
     diagnostics.phase('coordinator');
     const result = await runReleaseCuts({ ...f, live: true });
     diagnostics.phase('assertions');
-    for (const product of ['remote', 'colab']) {
+    for (const product of ['remote', 'page']) {
       expect(result.actions).toContainEqual({
         product,
         status: 'created',
@@ -1227,16 +1227,16 @@ describe('live release cut lifecycle', () => {
     }
     expect(
       result.components
-        .filter((row) => ['remote', 'colab'].includes(row.product))
+        .filter((row) => ['remote', 'page'].includes(row.product))
         .every((row) => row.previous === f.previous)
     ).toBe(true);
     expect(f.command(['tag', '--list', 'tmt-remote-v*'])).toBe('');
-    expect(f.command(['tag', '--list', 'tmt-colab-v*'])).toBe('');
+    expect(f.command(['tag', '--list', 'tmt-page-v*'])).toBe('');
   });
   it('holds a first product cut until a published CLI contains its registration and declaration support', async () => {
     const f = fixture(true);
     const registry = JSON.parse(f.command(['show', 'HEAD:.github/components.json']));
-    for (const product of ['remote', 'colab'])
+    for (const product of ['remote', 'page'])
       registry.components[`tmt-${product}`].requiresCliSha = f.cut;
     writeFileSync(join(f.root, '.github/components.json'), JSON.stringify(registry));
     const later = f.commit('feat: require installed product registration');
@@ -1253,13 +1253,13 @@ describe('live release cut lifecycle', () => {
       expect(f.client.dispatch).toHaveBeenCalledWith(product, tag);
     }
     expect(blocked.actions.some((action) => action.status === 'failed')).toBe(false);
-    for (const product of ['remote', 'colab'])
+    for (const product of ['remote', 'page'])
       expect(blocked.actions).toContainEqual({
         product,
         status: 'blocked',
         reason: expect.stringContaining('minimum-cli-unpublished'),
       });
-    for (const product of ['remote', 'colab']) {
+    for (const product of ['remote', 'page']) {
       expect(f.client.dispatch).not.toHaveBeenCalledWith(product, expect.anything());
       expect(f.releases.some((release) => release.tag_name.startsWith(`tmt-${product}-v`))).toBe(
         false
@@ -1274,7 +1274,7 @@ describe('live release cut lifecycle', () => {
       assets: [],
     });
     const admitted = await runReleaseCuts({ ...f, live: true });
-    for (const product of ['remote', 'colab'])
+    for (const product of ['remote', 'page'])
       expect(admitted.actions).toContainEqual({
         product,
         status: 'created',
@@ -1282,7 +1282,7 @@ describe('live release cut lifecycle', () => {
         cut: later,
       });
   });
-  it.each(['remote', 'colab'])(
+  it.each(['remote', 'page'])(
     'selects %s explicitly and advances from its published first cut without reusing the seed',
     async (product) => {
       const f = fixture(true);
@@ -1339,9 +1339,9 @@ describe('live release cut lifecycle', () => {
         id: 500,
         head_branch: 'main',
         head_sha: cut,
-        display_title: `Colab pinned release cut ${cut}`,
+        display_title: `Pages pinned release cut ${cut}`,
         event: 'workflow_dispatch',
-        path: '.github/workflows/colab-browser.yml',
+        path: '.github/workflows/page-browser.yml',
         status: 'completed',
         conclusion: 'success',
         run_attempt: 1,
@@ -1422,7 +1422,7 @@ describe('live release cut lifecycle', () => {
     }
   });
   it.each(['display_title', 'head_sha'])(
-    'rechecks an unsettled Colab %s without dispatching again',
+    'rechecks an unsettled Pages %s without dispatching again',
     (field) => {
       const cut = 'a'.repeat(40);
       const calls: string[] = [];
@@ -1444,7 +1444,7 @@ describe('live release cut lifecycle', () => {
         );
         expect(client.dispatchColab(cut)).toBe(902);
         expect(calls).toEqual([
-          'actions/workflows/colab-browser.yml/dispatches',
+          'actions/workflows/page-browser.yml/dispatches',
           'actions/runs/902',
           'actions/runs/902',
         ]);
@@ -1492,7 +1492,7 @@ describe('live release cut lifecycle', () => {
       clock = 0;
       delays.length = 0;
       const never = run(Infinity);
-      expect(never.dispatch).toThrow(`Colab run 902 does not match main cut ${cut}.`);
+      expect(never.dispatch).toThrow(`Pages run 902 does not match main cut ${cut}.`);
       expect(never.calls.filter((route) => route.endsWith('/dispatches'))).toHaveLength(1);
       expect(delays).toEqual([1_000, 2_000, 2_000, 2_000, 2_000, 2_000, 2_000]);
       expect(never.calls.filter((route) => route === 'actions/runs/902')).toHaveLength(8);
@@ -1502,7 +1502,7 @@ describe('live release cut lifecycle', () => {
       now.mockRestore();
     }
   });
-  it('bounds the Colab readback even if a late response matches', () => {
+  it('bounds the Pages readback even if a late response matches', () => {
     const cut = 'a'.repeat(40);
     let clock = 0;
     const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
@@ -1631,7 +1631,7 @@ describe('live release cut lifecycle', () => {
           if (scenario === 'unrelated') {
             await expect(result).rejects.toThrow();
             expect(f.git).toHaveBeenCalledWith(['merge-base', '--is-ancestor', f.cut, head]);
-          } else await expect(result).rejects.toThrow(/Colab/);
+          } else await expect(result).rejects.toThrow(/Pages/);
         }
       } finally {
         wait.mockRestore();
@@ -1642,7 +1642,7 @@ describe('live release cut lifecycle', () => {
     }
   );
   it.each(['no-id', 'wrong-sha', 'wrong-event', 'wrong-id', 'wrong-title'])(
-    'refuses Colab dispatch %s before creating any draft',
+    'refuses Pages dispatch %s before creating any draft',
     async (bad) => {
       const f = fixture();
       const execute = vi.fn((_command: string, args: string[]) => {
@@ -1652,10 +1652,10 @@ describe('live release cut lifecycle', () => {
         if (route === EARLIER_RUNS) return result;
         if (route.endsWith('/dispatches')) return bad === 'no-id' ? '' : result;
         const run = JSON.parse(result);
-        if (bad === 'wrong-sha') run.display_title = `Colab pinned release cut ${'b'.repeat(40)}`;
+        if (bad === 'wrong-sha') run.display_title = `Pages pinned release cut ${'b'.repeat(40)}`;
         if (bad === 'wrong-event') run.event = 'push';
         if (bad === 'wrong-id') run.id = 901;
-        if (bad === 'wrong-title') run.display_title = 'Colab browser';
+        if (bad === 'wrong-title') run.display_title = 'Pages browser';
         return JSON.stringify(run);
       });
       f.client.dispatchColab = createCutClient(
@@ -1664,7 +1664,7 @@ describe('live release cut lifecycle', () => {
       ).dispatchColab;
       const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
       try {
-        await expect(runReleaseCuts({ ...f, live: true })).rejects.toThrow(/Colab/);
+        await expect(runReleaseCuts({ ...f, live: true })).rejects.toThrow(/Pages/);
       } finally {
         wait.mockRestore();
       }

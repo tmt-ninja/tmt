@@ -157,10 +157,10 @@ case "$*" in
     mkdir -p "$prefix/lib" ${extension.link ? '"$prefix/bin" && : > "$prefix/bin/tmt"' : ''}
     ${
       extension.binary
-        ? `mkdir -p "$prefix/lib/tmt-colab/releases/fixture" "$prefix/bin"
-    cp ${shellQuote(extension.binary)} "$prefix/lib/tmt-colab/releases/fixture/tmt-colab"
-    printf '%s' ${shellQuote(extension.notices ?? 'Go attribution\nTiny app attribution\n')} > "$prefix/lib/tmt-colab/releases/fixture/THIRD-PARTY-NOTICES.txt"
-    ln -s ../lib/tmt-colab/releases/fixture/tmt-colab "$prefix/bin/tmt-colab"`
+        ? `mkdir -p "$prefix/lib/tmt-page/releases/fixture" "$prefix/bin"
+    cp ${shellQuote(extension.binary)} "$prefix/lib/tmt-page/releases/fixture/tmt-page"
+    printf '%s' ${shellQuote(extension.notices ?? 'Go attribution\nTiny app attribution\n')} > "$prefix/lib/tmt-page/releases/fixture/THIRD-PARTY-NOTICES.txt"
+    ln -s ../lib/tmt-page/releases/fixture/tmt-page "$prefix/bin/tmt-page"`
         : ''
     }
     printf '{"extension":"${extension.installedProduct ?? extension.product ?? 'ops'}","installed":true,"changed":true,"version":"%s"}' "$selected_version" ;;
@@ -867,15 +867,15 @@ describe('the public installer smoke of an extension release', () => {
     expect((await wrong.results).at(-1)?.reason).toContain('exactly arm64');
   });
 
-  it('proves the Colab app against the exact published version', async () => {
+  it('proves the Pages app against the exact published version', async () => {
     const fixture = path.join(base, 'inert-colab-version-forwarding');
     writeExecutable(fixture, '#!/bin/sh\nexit 1\n');
     const versions: string[] = [];
     const control = run(
-      { extension: { product: 'colab', installs: '0.1.0-alpha.1', binary: fixture } },
+      { extension: { product: 'page', installs: '0.1.0-alpha.1', binary: fixture } },
       {
-        product: 'colab',
-        tag: 'tmt-colab-v0.1.0-alpha.1',
+        product: 'page',
+        tag: 'tmt-page-v0.1.0-alpha.1',
         verifyColab: async (input) => {
           versions.push(input.version);
         },
@@ -885,7 +885,7 @@ describe('the public installer smoke of an extension release', () => {
     expect(failed(results)).toEqual([]);
     expect(versions).toEqual(['0.1.0-alpha.1']);
     expect(results.at(-1)).toEqual({
-      check: 'colab embedded app',
+      check: 'page embedded app',
       ok: true,
       reason: 'relocated embedded app/assets and combined notices; socket cleaned up',
     });
@@ -902,24 +902,24 @@ describe('the public installer smoke of an extension release', () => {
   });
 });
 
-describe('public Colab embedded app smoke', () => {
+describe('public Pages embedded app smoke', () => {
   it('keeps authenticated acquisition separate from the relocated app process', async () => {
     const githubToken = 'fixture-colab-acquisition-secret';
     const attempt = run(
       {
         tokenDigest: createHash('sha256').update(githubToken).digest('hex'),
         extension: {
-          product: 'colab',
+          product: 'page',
           binary: colabFixtureBinary(base),
           installs: '0.1.0-alpha.1',
         },
       },
-      { product: 'colab', tag: 'tmt-colab-v0.1.0-alpha.1', githubToken }
+      { product: 'page', tag: 'tmt-page-v0.1.0-alpha.1', githubToken }
     );
     const results = await attempt.results;
     // Acquisition requires the credential; the native app fixture refuses it at runtime.
     expect(failed(results)).toEqual([]);
-    expect(results.at(-1)).toMatchObject({ check: 'colab embedded app', ok: true });
+    expect(results.at(-1)).toMatchObject({ check: 'page embedded app', ok: true });
     expect(JSON.stringify(results)).not.toContain(githubToken);
   });
 
@@ -931,12 +931,12 @@ describe('public Colab embedded app smoke', () => {
   ])('checks an installed native %s fixture after install/list', async (variant, ok) => {
     const binary = colabFixtureBinary(base);
     const attempt = run(
-      { extension: { product: 'colab', binary, installs: '0.1.0-alpha.1' } },
-      { product: 'colab', tag: 'tmt-colab-v0.1.0-alpha.1', colabVariant: variant }
+      { extension: { product: 'page', binary, installs: '0.1.0-alpha.1' } },
+      { product: 'page', tag: 'tmt-page-v0.1.0-alpha.1', colabVariant: variant }
     );
     const results = await attempt.results;
     expect(results.slice(0, -1).every((result) => result.ok)).toBe(true);
-    expect(results.at(-1)).toMatchObject({ check: 'colab embedded app', ok });
+    expect(results.at(-1)).toMatchObject({ check: 'page embedded app', ok });
     if (!ok)
       expect(results.at(-1)?.reason).toMatch(
         /placeholder|COLAB_APP_UNAVAILABLE|clean up its socket/
@@ -947,16 +947,16 @@ describe('public Colab embedded app smoke', () => {
     const attempt = run(
       {
         extension: {
-          product: 'colab',
+          product: 'page',
           binary: colabFixtureBinary(base),
           installs: '0.1.0-alpha.1',
           notices: 'Go attribution\n',
         },
       },
-      { product: 'colab', tag: 'tmt-colab-v0.1.0-alpha.1' }
+      { product: 'page', tag: 'tmt-page-v0.1.0-alpha.1' }
     );
     expect((await attempt.results).at(-1)).toMatchObject({
-      check: 'colab embedded app',
+      check: 'page embedded app',
       ok: false,
     });
     expect((await attempt.results).at(-1)?.reason).toContain(

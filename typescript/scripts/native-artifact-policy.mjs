@@ -13,6 +13,7 @@ const executables = {
   squad: 'tmt-squad', // Published predecessor archives remain verifiable.
   remote: 'tmt-remote',
   colab: 'tmt-colab',
+  page: 'tmt-page',
   digest: 'tmt-digest',
   'driver-herdr': 'tmt-driver-herdr',
 };
@@ -31,6 +32,7 @@ const companions = {
   squad: [],
   remote: [],
   colab: [],
+  page: [],
   digest: [],
   'driver-herdr': [],
 };

@@ -99,7 +99,7 @@ export function createCutClient(
     );
     const push = page?.workflow_runs?.[0];
     if (!isNewerReleasePush(push, head, pushRunId))
-      throw new Error(`Colab dispatch refused: no newer main release push for ${head}.`);
+      throw new Error(`Pages dispatch refused: no newer main release push for ${head}.`);
     return { head, pushRunId: push.id };
   };
   return {
@@ -158,7 +158,7 @@ export function createCutClient(
       return found;
     },
     dispatchColab: (cut, { componentSpecs = false } = {}) => {
-      if (!SHA.test(cut)) throw new Error('Colab dispatch requires the captured main SHA.');
+      if (!SHA.test(cut)) throw new Error('Pages dispatch requires the captured main SHA.');
       // Avoid starting a doomed browser run if main moved during planning.
       if (isPush) {
         const head = main();
@@ -168,7 +168,7 @@ export function createCutClient(
       // specs are not part of it, so a cut that needs them runs its own.
       if (!componentSpecs) {
         const [earlier] = api(
-          'actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30'
+          'actions/workflows/page-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30'
         )
           .workflow_runs.filter((run) => isColabCutRun(run, cut))
           .sort((left, right) => right.id - left.id);
@@ -180,7 +180,7 @@ export function createCutClient(
           return earlier.id;
       }
       // Main supplies the workflow. The release_cut input pins every browser checkout.
-      const id = api('actions/workflows/colab-browser.yml/dispatches', 'POST', [
+      const id = api('actions/workflows/page-browser.yml/dispatches', 'POST', [
         '-f',
         'ref=main',
         '-f',
@@ -190,7 +190,7 @@ export function createCutClient(
         'return_run_details=true',
       ])?.workflow_run_id;
       if (!Number.isSafeInteger(id) || id < 1)
-        throw new Error('Colab dispatch returned no run ID.');
+        throw new Error('Pages dispatch returned no run ID.');
       // A newly created run can be readable before its identity fields settle.
       // Re-read until the deadline (#8062); retry reads only, never the dispatch or the captured
       // cut. A run whose fields never match is refused with the last read's reason.
@@ -198,14 +198,14 @@ export function createCutClient(
       return retryReleaseRead(
         () => {
           const remaining = end - Date.now();
-          if (remaining <= 0) throw new Error(`Colab run ${id} readback deadline exceeded.`);
+          if (remaining <= 0) throw new Error(`Pages run ${id} readback deadline exceeded.`);
           const run = api(`actions/runs/${id}`, 'GET', [], false, Math.min(10_000, remaining));
-          if (Date.now() >= end) throw new Error(`Colab run ${id} readback deadline exceeded.`);
+          if (Date.now() >= end) throw new Error(`Pages run ${id} readback deadline exceeded.`);
           if (run?.id === id && isColabCutRun(run, cut)) return id;
-          throw new Error(`Colab run ${id} does not match main cut ${cut}.`);
+          throw new Error(`Pages run ${id} does not match main cut ${cut}.`);
         },
         {
-          label: 'Colab dispatch readback',
+          label: 'Pages dispatch readback',
           // 8 reads, 1 + 6 x 2 s apart, fill the 15 s deadline without spinning.
           attempts: 8,
           maxDelay: 2_000,
@@ -384,13 +384,13 @@ export async function runReleaseCuts({
     if (typeof dispatch !== 'number') {
       git(['fetch', '--quiet', '--no-tags', 'origin', 'main']);
       if (git(['rev-parse', '--verify', 'refs/remotes/origin/main']) !== dispatch.head)
-        throw new Error(`Colab superseding head ${dispatch.head} does not match current main.`);
+        throw new Error(`Pages superseding head ${dispatch.head} does not match current main.`);
       git(['merge-base', '--is-ancestor', cut, dispatch.head]);
       observe?.({ kind: 'superseded', cut, ...dispatch });
       return { ...plan, mode: 'superseded', supersededBy: dispatch, actions: [] };
     }
     colabRunId = dispatch;
-    observe?.({ kind: 'colab', cut, runId: colabRunId });
+    observe?.({ kind: 'page', cut, runId: colabRunId });
   }
   const actions = [];
   let rowStarted;
@@ -543,9 +543,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (process.env.GITHUB_STEP_SUMMARY) {
       const newer = result.supersededBy;
       const summary = newer
-        ? `Superseded by main push ${newer.pushRunId} at ${newer.head} (Colab dispatch skipped). No drafts created.`
+        ? `Superseded by main push ${newer.pushRunId} at ${newer.head} (Pages dispatch skipped). No drafts created.`
         : result.colabRunId
-          ? `Colab dispatch: ${result.colabRunId}`
+          ? `Pages dispatch: ${result.colabRunId}`
           : '';
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,

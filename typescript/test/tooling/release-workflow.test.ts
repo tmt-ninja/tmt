@@ -170,7 +170,7 @@ describe('signature-limited native install wiring (#1806)', () => {
     );
     expect(prepare).toContain('uses: ./.github/workflows/native-release-upgrade-prove.yml');
   });
-  it('scopes frozen installs to release tooling while retaining older cuts and Colab app dependencies', () => {
+  it('scopes frozen installs to release tooling while retaining older cuts and Pages app dependencies', () => {
     const base = 'pnpm install --frozen-lockfile --ignore-scripts';
     const filter = '--filter tmt --fail-if-no-match';
     const command = (stage: string, label: string) => {
@@ -202,9 +202,9 @@ describe('signature-limited native install wiring (#1806)', () => {
       const expression = /\$\{\{ (.+) \}\}$/.exec(install)!;
       expect(install.slice(0, expression.index)).toBe(base + ' ');
       const scope = new Function('inputs', 'github', 'return ' + expression[1]);
-      for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'colab']) {
+      for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'page']) {
         for (const cut of [sha, 'b'.repeat(40), ...(stage === prove ? [] : [''])]) {
-          const full = (cut && cut !== sha) || (app && product === 'colab');
+          const full = (cut && cut !== sha) || (app && product === 'page');
           expect(scope({ product, sha: cut }, { sha })).toBe(full ? '' : filter);
         }
       }
@@ -410,7 +410,7 @@ describe('compiled CLI schema preparation order', () => {
             'working-directory: typescript',
             'working-directory: release-source/typescript',
           ],
-          condition: ["inputs.product == 'cli'", "inputs.product == 'colab'"],
+          condition: ["inputs.product == 'cli'", "inputs.product == 'page'"],
           filter: ['--filter tmt', '--filter @tmt/colab-app'],
           frozen: ['--frozen-lockfile', '--no-frozen-lockfile'],
           scripts: ['--ignore-scripts', '--enable-scripts'],
@@ -745,10 +745,10 @@ describe('release version gate workflow boundaries', () => {
   it('keeps native injection on pinned heads and all three hosts outside PRs, with no publishing privileges', () => {
     const injection = read('.github/workflows/release-version-injection.yml');
     expect(injection).toContain('github.event.pull_request.head.sha || github.sha');
-    expect(injection).toContain('product: [cli, ops, remote, colab, digest, driver-herdr]');
-    expect(injection).toContain('ops|remote|colab|digest|driver-herdr) go_args=("--$PRODUCT")');
+    expect(injection).toContain('product: [cli, ops, remote, page, digest, driver-herdr]');
+    expect(injection).toContain('ops|remote|page|digest|driver-herdr) go_args=("--$PRODUCT")');
     expect(injection).toContain(
-      "if: matrix.product == 'colab'\n        working-directory: typescript\n        run: pnpm --filter @tmt/colab-app --fail-if-no-match build"
+      "if: matrix.product == 'page'\n        working-directory: typescript\n        run: pnpm --filter @tmt/colab-app --fail-if-no-match build"
     );
     const products = /product: \[([^\]]+)\]/
       .exec(injection)?.[1]
@@ -887,7 +887,7 @@ describe('per-tag release run (native-release.yml)', () => {
             : `${product} is not released (release: false in .github/components.json).`
         );
       }
-      for (const product of ['cli', 'ops', 'driver-herdr', 'remote', 'colab']) {
+      for (const product of ['cli', 'ops', 'driver-herdr', 'remote', 'page']) {
         const output = path.join(directory, product);
         const result = spawnSync('/bin/sh', ['-eu', '-c', shell], {
           cwd: repository,
@@ -937,12 +937,12 @@ describe('per-tag release run (native-release.yml)', () => {
 });
 
 describe('release bundle pipeline (native-release-bundle.yml)', () => {
-  it('installs frozen Colab dependencies before building and moving the complete expected app', () => {
+  it('installs frozen Pages dependencies before building and moving the complete expected app', () => {
     const step = job(prepare, 'verify')
       .split(/\n      - /)
-      .find((block) => block.startsWith('name: Build independent expected Colab app bytes\n'));
+      .find((block) => block.startsWith('name: Build independent expected Pages app bytes\n'));
     expect(step).toBeDefined();
-    expect(step).toContain("if: inputs.product == 'colab'");
+    expect(step).toContain("if: inputs.product == 'page'");
     expect(step).toContain('working-directory: release-source/typescript');
     expect(step).toContain(
       'corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match install --frozen-lockfile --ignore-scripts\n' +
@@ -951,13 +951,13 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     );
   });
 
-  it('builds expected Colab bytes from the candidate when the tooling checkout differs', () => {
+  it('builds expected Pages bytes from the candidate when the tooling checkout differs', () => {
     const step = job(prepare, 'verify')
       .split(/\n      - /)
-      .find((block) => block.startsWith('name: Build independent expected Colab app bytes\n'))!;
+      .find((block) => block.startsWith('name: Build independent expected Pages app bytes\n'))!;
     const directory = /^ {8}working-directory: (.+)$/m.exec(step)![1];
     const script = step.split('        run: |\n')[1].replace(/^ {10}/gm, '');
-    const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-colab-candidate-app-'));
+    const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-page-candidate-app-'));
     try {
       const search = path.join(root, 'bin');
       const temporary = path.join(root, 'temporary');
@@ -1000,9 +1000,9 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     }
   });
 
-  it('builds Colab with frozen embedded assets and verifies outside the checkout fallback', () => {
+  it('builds Pages with frozen embedded assets and verifies outside the checkout fallback', () => {
     expect(run).toMatch(
-      /options:\n {10}- cli\n {10}- ops\n {10}- driver-herdr\n {10}- remote\n {10}- colab/
+      /options:\n {10}- cli\n {10}- ops\n {10}- driver-herdr\n {10}- remote\n {10}- page/
     );
     expect(job(prepare, 'assemble')).toMatch(
       /- name: Set up Node.js and pnpm\n {8}uses: \.\/\.github\/actions\/setup-tooling/
@@ -1018,7 +1018,7 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
       '--archive "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" --target "$TARGET"'
     );
     expect(verify).toMatch(
-      /if \[ "\$PRODUCT" = colab \]; then\n\s+verification_args\+=\(--app-dir "\$RUNNER_TEMP\/colab-app"\)\n\s+fi/
+      /if \[ "\$PRODUCT" = page \]; then\n\s+verification_args\+=\(--app-dir "\$RUNNER_TEMP\/colab-app"\)\n\s+fi/
     );
     expect(verify).toContain(
       'node typescript/scripts/verify-native-artifact.mjs "${verification_args[@]}"'
@@ -1080,7 +1080,7 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     const depth = /fetch-depth: \$\{\{ (.+) \}\}/.exec(checkout)![1];
     const condition = /^ +if: (.+)$/m.exec(capture)![1];
     const evaluate = new Function('inputs', `return [${condition}, ${depth}]`);
-    for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'colab']) {
+    for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'page']) {
       const extension = product !== 'cli' && product !== 'driver-herdr';
       expect(evaluate({ product, declaration: '' })).toEqual([extension, extension ? 0 : 1]);
       expect(evaluate({ product, declaration: 'frozen' })).toEqual([extension, 1]);
@@ -1272,7 +1272,7 @@ describe('live main release cuts (release.yml)', () => {
     );
   });
   it('keeps owner versions explicit and parked products out of manual selection', () => {
-    expect(release).toContain('options: [all, cli, ops, driver-herdr, remote, colab, digest]');
+    expect(release).toContain('options: [all, cli, ops, driver-herdr, remote, page, digest]');
     expect(release).toContain('VERSION: ${{ inputs.version }}');
     expect(release).toContain('driver-herdr');
     expect(release).toContain('release-cut-plan.json');
@@ -1677,7 +1677,7 @@ describe('rehearsal upgrade proof and the publishing upgrade call', () => {
       'refs/tags/v5.0.0-alpha.1',
       'refs/heads/feature',
     ]) {
-      for (const product of ['cli', 'ops', 'remote', 'colab']) {
+      for (const product of ['cli', 'ops', 'remote', 'page']) {
         for (const os of ['macOS', 'Linux']) {
           const context = { github: { ref }, inputs: { product }, runner: { os } };
           const adapter = product === 'cli' && os === 'macOS';
@@ -2492,7 +2492,7 @@ describe('owner-authorized release index bootstrap', () => {
       ['cli', 'v'],
       ['ops', 'tmt-ops-v'],
       ['remote', 'tmt-remote-v'],
-      ['colab', 'tmt-colab-v'],
+      ['page', 'tmt-page-v'],
       ['driver-herdr', 'tmt-driver-herdr-v'],
     ]) {
       for (const channel of ['alpha', 'stable']) {
@@ -2678,7 +2678,7 @@ describe('cli release version source (#6938, phase 2)', () => {
     const cli = step.indexOf('if [ "$PRODUCT" = cli ]; then\n            # The Go CLI');
     expect(cli).toBeGreaterThan(0);
     expect(step).toContain(
-      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = colab ] && [ -f go/internal/colabcmd/VERSION ]; then\n            version=$(cat go/internal/colabcmd/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          elif [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then\n            version=$(cat go/internal/digestcmd/VERSION)\n          elif [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then\n            version=$(cat go/cmd/tmt-driver-herdr/VERSION)\n          else\n'
+      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = page ] && [ -f go/internal/colabcmd/VERSION ]; then\n            version=$(cat go/internal/colabcmd/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          elif [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then\n            version=$(cat go/internal/digestcmd/VERSION)\n          elif [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then\n            version=$(cat go/cmd/tmt-driver-herdr/VERSION)\n          else\n'
     );
     expect(step.match(/cargo metadata/g)).toHaveLength(1);
     expect(step.indexOf('cargo metadata')).toBeGreaterThan(
@@ -2860,7 +2860,7 @@ describe('release signing key scope (#8009, #8057)', () => {
       expect(checkout).toContain('persist-credentials: false');
       const depth = /fetch-depth: \$\{\{ (.+) \}\}/.exec(checkout)![1];
       const evaluate = new Function('inputs', 'matrix', 'github', `return ${depth}`);
-      for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'colab']) {
+      for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'page']) {
         for (const cut of [sha, older]) {
           const inputs = name === 'check' ? { product, sha: cut } : { product };
           const matrix = name === 'publish' ? { sha: cut } : {};

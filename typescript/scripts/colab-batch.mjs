@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Main runs the full Colab suite once per batch of merges (#8829). The quiet signal is main's own
+// Main runs the full Pages suite once per batch of merges (#8829). The quiet signal is main's own
 // CI: the newest push run has finished and is the head's, so no merge came while it waited and
 // ran. A push no longer cancels the run before it (#9007), so an older finished run says nothing.
-// Nothing is stored: the tested commits are read back from the release-pinned Colab runs, so a
+// Nothing is stored: the tested commits are read back from the release-pinned Pages runs, so a
 // delayed or lost event loses no merge. A batch run is the same dispatch a release cut makes, and
 // a cut reuses it (release-cut-live.mjs).
 //   node colab-batch.mjs   (GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF; run on a full main checkout)
@@ -23,8 +23,8 @@ const UNTESTING = new Set(['cancelled', 'skipped', 'startup_failure']);
 
 /**
  * `history` is main's first-parent commits, newest first, as `{ sha }`. `runs` are the
- * release-dispatched Colab runs, `pushes` the newest push CI runs of main, and `affects(base, head)`
- * whether that range selects a Colab browser suite.
+ * release-dispatched Pages runs, `pushes` the newest push CI runs of main, and `affects(base, head)`
+ * whether that range selects a Pages browser suite.
  */
 export function decideColabBatch({ history, runs, pushes, affects, now }) {
   const wait = (reason) => ({ action: 'wait', reason });
@@ -40,7 +40,7 @@ export function decideColabBatch({ history, runs, pushes, affects, now }) {
   if (!untested.length) return wait('the head has its full run');
   const base = history[untested.length].sha;
   const head = history[0].sha;
-  if (!affects(base, head)) return wait('no untested merge affects the Colab browser suites');
+  if (!affects(base, head)) return wait('no untested merge affects the Pages browser suites');
   const [newest] = [...pushes].sort((left, right) => right.id - left.id);
   const quiet =
     newest?.head_sha === head && newest.status === 'completed' && newest.conclusion !== 'cancelled';
@@ -86,7 +86,7 @@ export function redColabReport({ runs, lineage }) {
   const pulls = merged.flatMap((commit) => commit.subject.match(/\(#(\d+)\)$/)?.[1] ?? []);
   const since = found < 0 ? 'No green full run is in reach.' : `Last green: ${history[found].sha}.`;
   return [
-    `The full Colab run of ${sha} is red: ${red.html_url}/attempts/${red.run_attempt}`,
+    `The full Pages run of ${sha} is red: ${red.html_url}/attempts/${red.run_attempt}`,
     `${since} Merged since: ${pulls.map((number) => `#${number}`).join(', ') || 'no pull request found'}.`,
     'Releases are held until a later full run is green.',
   ].join('\n');
@@ -127,7 +127,7 @@ function main(environment) {
         GITHUB_STEP_SUMMARY: '',
       })
     );
-  const runs = list('colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30');
+  const runs = list('page-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30');
   const history = lineage('HEAD');
   const decision = decideColabBatch({
     history,
@@ -136,7 +136,7 @@ function main(environment) {
     affects,
     now: Date.now(),
   });
-  const lines = [`Colab batch: ${decision.action}: ${decision.reason}`];
+  const lines = [`Pages batch: ${decision.action}: ${decision.reason}`];
   if (decision.action === 'dispatch') {
     const id = createCutClient({ repository, token, ref }).dispatchColab(decision.sha);
     lines.push(`Full run ${id} of ${decision.sha}.`);

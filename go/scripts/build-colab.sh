@@ -14,8 +14,8 @@ if [ "$#" != 2 ] && [ "$#" != 3 ]; then
   exit 2
 fi
 app=$(CDPATH='' cd -- "$1" && pwd -P)
-if [ -n "$pages" ] && [ "$(basename -- "$2")" != tmt-colab-unpackaged-page-store-on ]; then
-  echo 'The test executable has to be named tmt-colab-unpackaged-page-store-on.' >&2
+if [ -n "$pages" ] && [ "$(basename -- "$2")" != tmt-page-unpackaged-page-store-on ]; then
+  echo 'The test executable has to be named tmt-page-unpackaged-page-store-on.' >&2
   exit 2
 fi
 parent=$(dirname -- "$2")

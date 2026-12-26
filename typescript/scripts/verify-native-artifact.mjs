@@ -45,7 +45,7 @@ for (const name of [
   'license',
   ...(values.product === 'cli' ? ['skill'] : []),
   ...(shipsSkills(values.product) ? ['skills'] : []),
-  ...(values.product === 'colab' ? ['app-dir'] : []),
+  ...(values.product === 'page' ? ['app-dir'] : []),
   ...(declaresMinimumCli(values.product) ? ['version-state'] : []),
 ]) {
   assert(values[name], `--${name} is required`);
@@ -81,7 +81,7 @@ const executable = {
   squad: 'tmt-squad',
   digest: 'tmt-digest',
   remote: 'tmt-remote',
-  colab: 'tmt-colab',
+  page: 'tmt-page',
   'driver-herdr': 'tmt-driver-herdr',
 }[values.product];
 let herdrVersion;
@@ -191,10 +191,11 @@ await withNativeArtifact(values.archive, metadata, async (artifactRoot) => {
         ? fs.readFileSync(path.join(values.skills, 'tmt-digest/SKILL.md'), 'utf8')
         : undefined,
     colabSkill:
-      values.product === 'colab'
+      values.product === 'page'
         ? fs.readFileSync(path.join(values.skills, 'tmt-colab', 'SKILL.md'), 'utf8')
         : undefined,
-    colabReferences: values.product === 'colab' ? readColabReferences(artifactRoot) : {},
+    colabReferences:
+      values.product === 'page' ? readColabReferences(artifactRoot, 'tmt-colab') : {},
     profileContent: 'Persisted by native archive',
     subject: 'Native archive',
     matchingHostMessage: 'Artifact requires a matching native host',
@@ -215,8 +216,7 @@ await withNativeArtifact(values.archive, metadata, async (artifactRoot) => {
         digest:
           'linkage, version, root/tick help, exact skills tree and embedded skill, no application state',
         'driver-herdr': 'linkage, exact capabilities/version, no application state',
-        colab:
-          'linkage, version, exact skills tree and embedded skill, relocated embedded app/assets and combined notices, socket cleanup',
+        page: 'linkage, version, exact skills tree and embedded skill, relocated embedded app/assets and combined notices, socket cleanup',
       }[values.product]
     }`
   );

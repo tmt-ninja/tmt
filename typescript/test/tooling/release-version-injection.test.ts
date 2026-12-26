@@ -45,11 +45,14 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goD
     'go/VERSION': '5.0.0-dev\n',
   };
   if (goExtension)
-    files[product === 'ops' ? 'go/internal/ops/VERSION' : `go/internal/${product}cmd/VERSION`] =
-      '0.1.0-dev\n';
+    files[
+      product === 'ops'
+        ? 'go/internal/ops/VERSION'
+        : `go/internal/${product === 'page' ? 'colab' : product}cmd/VERSION`
+    ] = '0.1.0-dev\n';
   if (product === 'digest') files['go/internal/digestcmd/VERSION'] = '0.1.0-dev\n';
   if (goDriver) files['go/cmd/tmt-driver-herdr/VERSION'] = '0.1.0-dev\n';
-  for (const extension of ['remote', 'colab']) {
+  for (const extension of ['remote', 'page']) {
     files[`extensions/tmt-${extension}/rust/tmt-${extension}/Cargo.toml`] =
       `[package]\nname = "tmt-${extension}"\nversion = "0.1.0-dev"\n`;
     files['rust/Cargo.lock'] += `\n[[package]]\nname = "tmt-${extension}"\nversion = "0.1.0-dev"\n`;
@@ -58,7 +61,7 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goD
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), value);
   }
-  const crates = ['tmt-cli', 'tmt-core', 'tmt-driver-herdr', 'tmt-ops', 'tmt-remote', 'tmt-colab'];
+  const crates = ['tmt-cli', 'tmt-core', 'tmt-driver-herdr', 'tmt-ops', 'tmt-remote', 'tmt-page'];
   const metadata: InjectionMetadata = {
     workspace_members: crates,
     packages: crates.map((name) => ({
@@ -71,7 +74,7 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goD
           ? 'extensions/ops/Cargo.toml'
           : name === 'tmt-driver-herdr'
             ? 'drivers/herdr/rust/tmt-driver-herdr/Cargo.toml'
-            : ['tmt-remote', 'tmt-colab'].includes(name)
+            : ['tmt-remote', 'tmt-page'].includes(name)
               ? `extensions/${name}/rust/${name}/Cargo.toml`
               : `rust/crates/${name}/Cargo.toml`
       ),
@@ -117,11 +120,11 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goD
                 }
               : undefined,
         },
-        'tmt-colab': {
-          package: 'tmt-colab',
-          owns: ['extensions/tmt-colab'],
+        'tmt-page': {
+          package: 'tmt-page',
+          owns: ['extensions/tmt-page'],
           go:
-            goExtension && product === 'colab'
+            goExtension && product === 'page'
               ? {
                   platforms: ['linux/amd64'],
                   files: ['go/internal/colabcmd/VERSION'],
@@ -194,7 +197,7 @@ describe('mechanical version injection', () => {
     ['ops', 'go/internal/ops/VERSION'],
     ['digest', 'go/internal/digestcmd/VERSION'],
     ['remote', 'go/internal/remotecmd/VERSION'],
-    ['colab', 'go/internal/colabcmd/VERSION'],
+    ['page', 'go/internal/colabcmd/VERSION'],
   ])('injects Go %s independently and refuses a changed CLI version', (product, file) => {
     const f = fixture(product, false, true);
     expect(f.snapshot.manifest).toBe(file);
@@ -343,7 +346,7 @@ describe('mechanical version injection', () => {
       expect(readFileSync(join(f.root, f.snapshot.manifest), 'utf8')).toBe(f.snapshot.source);
     }
   );
-  it.each(['cli', 'ops', 'remote', 'colab'])(
+  it.each(['cli', 'ops', 'remote', 'page'])(
     'injects a synthetic alpha for tagless %s preparation through the unchanged source gate',
     (product) => {
       const f = fixture(product);
@@ -447,7 +450,7 @@ describe('mechanical version injection', () => {
       'Source differs'
     );
   });
-  it.each(['cli', 'ops', 'remote', 'colab'])(
+  it.each(['cli', 'ops', 'remote', 'page'])(
     'injects %s while preserving private independently versioned Herdr',
     (product) => {
       const f = fixture(product);
@@ -531,7 +534,7 @@ describe('mechanical version injection', () => {
 });
 
 describe('dist and binary version agreement', () => {
-  it.each(['cli', 'ops', 'remote', 'colab'])(
+  it.each(['cli', 'ops', 'remote', 'page'])(
     'accepts only %s tag/plan/build/binary agreement',
     (product) => {
       const { snapshot } = fixture(product);
@@ -600,7 +603,7 @@ describe('Herdr archive version protocol', () => {
     }
   });
 
-  it.each(['driver-herdr', 'cli', 'ops', 'remote', 'colab'])(
+  it.each(['driver-herdr', 'cli', 'ops', 'remote', 'page'])(
     'uses the existing %s query ABI with unchanged command bounds',
     (product) => {
       const { root, snapshot, manifest, declaration } = artifact(product);

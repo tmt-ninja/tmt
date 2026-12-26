@@ -173,7 +173,7 @@ describe('finished-run coverage and ETag observations', () => {
       const cancelled = run({ conclusion: 'cancelled' });
       const f = apiFor([cancelled], [], true, [
         { ...jobs[0], conclusion },
-        { id: 2, name: 'Colab browser', conclusion: 'cancelled' },
+        { id: 2, name: 'Pages browser', conclusion: 'cancelled' },
       ]);
       const state = newWatchState(now);
       state.cursor = iso(now - 60_000);
@@ -184,7 +184,7 @@ describe('finished-run coverage and ETag observations', () => {
       const talks = out.calls.filter((call) => call.startsWith('talk:'));
       expect(talks).toHaveLength(notifies ? 1 : 0);
       if (notifies) {
-        expect(talks[0]).toContain('Native Rust workspace partition 2, Colab browser (cancelled)');
+        expect(talks[0]).toContain('Native Rust workspace partition 2, Pages browser (cancelled)');
         expect(Object.keys(first.state.alerts)).toEqual([
           'df066e2e70f9cdbd3c81b3435c203d42724873d99d8d3f5e9e0f42226ece49dd',
         ]);

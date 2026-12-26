@@ -84,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: [cli, ops, remote, colab, digest, driver-herdr]
+        product: [cli, ops, remote, page, digest, driver-herdr]
         # One host list per event: an `exclude` on target alone would leave the macOS
         # `include` rows as standalone legs with no product, so PRs select Linux hosts only.
         host: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-24.04-arm"},{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-24.04"}]' || '[{"target":"aarch64-apple-darwin","runner":"macos-15"},{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-24.04-arm"},{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-24.04"}]') }}
@@ -119,8 +119,8 @@ jobs:
         with:
           product: ${{ matrix.product }}
           declaration: ${{ toJSON(fromJSON(needs.declarations.outputs.declarations)[matrix.product]) }}
-      - name: Build the app for the injected Colab archive
-        if: matrix.product == 'colab'
+      - name: Build the app for the injected Pages archive
+        if: matrix.product == 'page'
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
       - name: Build and prove the injected native archive
@@ -138,7 +138,7 @@ jobs:
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
           case "$PRODUCT" in
-            ops|remote|colab|digest|driver-herdr) go_args=("--$PRODUCT") ;;
+            ops|remote|page|digest|driver-herdr) go_args=("--$PRODUCT") ;;
           esac
           if [ "$PRODUCT" = cli ] || [ "${#go_args[@]}" -gt 0 ]; then
             # Generate the selected Go product's archive plan without cargo-dist.

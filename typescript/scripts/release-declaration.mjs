@@ -1,6 +1,5 @@
 // Generated extension metadata. Source inputs belong to the captured component map, not archives.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +11,7 @@ import {
   publishedReleases,
   versionOfTag,
 } from './release-versions.mjs';
-import { ghCliAncestry } from './release-upgrade.mjs';
+import { boundedCliAncestry } from './release-upgrade.mjs';
 import { createReleaseReader } from './release-cut-read.mjs';
 import { withReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { runPackedCommand } from './packed-command.mjs';
@@ -26,31 +25,8 @@ export const DECLARATION_FILE = 'TMT-USES.json';
 export const DECLARATION_OUTPUT = `rust/target/native-declaration/${DECLARATION_FILE}`;
 const MARKER = 'tmt-release-cli';
 const SHA = /^[a-f0-9]{40}$/;
-const EXTENSIONS = new Set(['ops', 'digest', 'remote', 'colab']);
-/** Reuse the release-upgrade REST resolver with one cache, request cap and deadline. */
-export function declarationAncestry({ repository }) {
-  let requests = 0;
-  const deadline = Date.now() + 90_000;
-  const observe = ghCliAncestry({
-    repository,
-    spawn: (command, args, options) => {
-      assert(
-        ++requests <= 60 && Date.now() < deadline,
-        'Declaration ancestry REST budget exceeded.'
-      );
-      return spawnSync(command, args, {
-        ...options,
-        timeout: Math.min(options.timeout, deadline - Date.now()),
-      });
-    },
-  });
-  const cache = new Map();
-  return (release, floor) => {
-    const key = `${release.tag_name}:${floor}`;
-    if (!cache.has(key)) cache.set(key, observe(release, floor));
-    return cache.get(key);
-  };
-}
+const EXTENSIONS = new Set(['ops', 'digest', 'remote', 'page']);
+export const declarationAncestry = boundedCliAncestry;
 
 export const declaresMinimumCli = (product) => EXTENSIONS.has(product);
 
