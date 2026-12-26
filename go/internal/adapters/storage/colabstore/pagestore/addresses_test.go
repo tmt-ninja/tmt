@@ -48,7 +48,7 @@ func TestOnlyAShareServiceHasAddresses(t *testing.T) {
 	_, err = s.FindAddress(t.Context(), page, secretOf(1), colabpage.BrowserAddress)
 	want(t, err, colabpage.ErrDenied)
 	var tables, version int
-	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name IN ('addresses','gone','threads','comments')), user_version FROM pragma_user_version").Scan(&tables, &version))
+	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name IN ('addresses','gone','threads','comments','frozen')), user_version FROM pragma_user_version").Scan(&tables, &version))
 	if tables != 0 || version != schemaVersion {
 		t.Fatal("a normal store changed", tables, version)
 	}
