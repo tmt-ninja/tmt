@@ -1043,7 +1043,7 @@ test("the code in the head of a topic's menu copies the topic's link, on a phone
     await code.click();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toBe('https://colab.example/p/page#anchor=block-billing');
+      .toBe('https://colab.example/page/page#anchor=block-billing');
     await expect(menu).toHaveCount(0);
   }
 });

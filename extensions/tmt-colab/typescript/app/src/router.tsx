@@ -5373,6 +5373,13 @@ function shellHistory(pages: () => KnownPages) {
     parseLocation: () => {
       const own = location.pathname === pageBase || location.pathname.startsWith(pageHome);
       if (last && !own) return last;
+      // A fragment-only navigation fires popstate without mounting the module again.
+      // Normalize it before the router snapshots the entry, using the unwrapped history.
+      if (location.hash.startsWith('#anchor=') && addressSelector(location.pathname)) {
+        const keys = new URLSearchParams(location.search);
+        keys.set('anchor', new URLSearchParams(location.hash.slice(1)).get('anchor')!);
+        replaceState(window.history.state, '', location.pathname + '?' + keys);
+      }
       const state = window.history.state;
       const pathname = routed(location.pathname);
       last = {
