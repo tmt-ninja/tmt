@@ -4,6 +4,7 @@ import { freePort, run } from './harness/ask.js';
 import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
+import { text } from '../src/strings.js';
 
 /** What people draw on a whiteboard is with its serve, in order, whatever ends in between (#9466). */
 test.afterEach(disposeActiveWorlds);
