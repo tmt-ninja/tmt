@@ -650,7 +650,12 @@ func (s *Server) endEarlier(ctx context.Context, id string) (home *shares.Page, 
 	var failed, undeleted error
 	for _, p := range earlier { // one service that is gone does not keep the others
 		w, err := list.Find(p.Workspace)
-		if err = cmp.Or(err, w.Ready()); err == nil {
+		if err = cmp.Or(err, w.Ready()); err == nil && p.State == shares.AtHome {
+			err = w.Drop(ctx, p)
+		}
+		var refused *shares.Refused
+		open := errors.As(err, &refused) && refused.Status == http.StatusConflict // an earlier build did not close it
+		if err == nil && p.State != shares.AtHome || open {
 			err = s.withdraw(ctx, w, p)
 		}
 		if err == nil {
