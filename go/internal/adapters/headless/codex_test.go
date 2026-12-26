@@ -343,7 +343,7 @@ func TestACommandStaysKnownUntilItEnds(t *testing.T) {
 	}
 	log := commandLog{observer: observer, dir: dir, pane: testPane, agent: self.Incarnation}
 	// Another process that has the agent's number by now is not the agent.
-	log.agent.Start = "ps-v1:Sun Nov 29 10:30:00 2020"
+	log.agent = runtime.Incarnation{PID: os.Getpid(), Start: "ps-v1:Sun Nov 29 10:30:00 2020"}
 	if log.look(t.Context()); len(log.known) != 0 {
 		t.Fatal(log.known)
 	}
