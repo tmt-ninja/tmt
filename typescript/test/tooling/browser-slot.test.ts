@@ -423,7 +423,7 @@ describe('heavy slots', () => {
   it.each([
     ['load1 at the number of cores', 8, 1, 500, 'load1 8.0 is not below 8 cores'],
     ['memory pressure that is not normal', 1, 2, 500, 'memory pressure is not normal'],
-    ['100 GiB free on /', 1, 1, 100, '100 GiB free on /, more than 100 needed'],
+    ['60 GiB free on /', 1, 1, 60, '60 GiB free on /, more than 60 needed'],
     ['free space that cannot be read', 1, 1, '?', 'the free space on / cannot be read'],
   ])('gives no extra place with %s', async (_name, load, level, free, why) => {
     env.TMT_HEAVY_EXTRA_SETTLE = '0';
@@ -526,7 +526,7 @@ describe('heavy slots', () => {
     expect(await next.exit, next.out()).toBe(0);
   });
 
-  it('starts no quick job while a browser run waits at the host gate', async () => {
+  it('starts a quick job while a browser run waits at the host gate', async () => {
     env.TMT_BROWSER_SLOT_GATE_WAIT = '600';
     executable('busy', '');
     env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
@@ -534,7 +534,9 @@ describe('heavy slots', () => {
     delete env.TMT_BROWSER_SLOT_PS;
     await web.saw('host busy, keeping the place');
     const quick = start('quick', script, ['--quick', '--wait-min', '0', '--', 'echo', 'ran']);
-    expect(await quick.exit, quick.out()).toBe(75);
+    expect(await quick.exit, quick.out()).toBe(0);
+    expect(quick.out()).toContain('ran');
+    expect(web.out()).not.toContain('started');
     rmSync(path.join(root, 'busy'));
     await web.saw('started');
     expect(await finish(web)).toBe(0);
@@ -580,7 +582,15 @@ describe('heavy slots', () => {
     expect(await heavy('d', ['true'], ['--wait-min', '0']).exit).toBe(75);
     for (const run of [b, c]) await finish(run);
     expect(jobs().slice(0, 2)).toMatchObject([
-      { place: '1', waitedSeconds: 0, ranSeconds: 0, exit: 9, load1: 3.3 },
+      {
+        place: '1',
+        waitedSeconds: 0,
+        ranSeconds: 0,
+        exit: 9,
+        load1: 3.3,
+        worktree: root,
+        command: 'sh -c exit 9',
+      },
       { place: null, exit: 75, load1: 9 },
     ]);
     expect(jobs()).toHaveLength(4);
