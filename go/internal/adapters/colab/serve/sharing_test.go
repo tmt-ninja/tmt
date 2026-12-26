@@ -3,6 +3,7 @@
 package serve
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -544,6 +546,42 @@ func TestAPageComesHomeOnlyWhole(t *testing.T) {
 	wrong.Meta.Title, wrong.Meta.Icon = str(meta["title"]), meta["icon"]
 	if err := f.readBack(t.Context(), id(1), nil, true, true, wrong, nil); !errors.Is(err, errUnfinished) {
 		t.Error("other bytes:", err)
+	}
+}
+
+// A build that knew no state of a page shared it, or had it home already and
+// kept it closed until the copy was deleted.
+func TestAPageSharedByAnEarlierBuildComesHome(t *testing.T) {
+	for _, state := range []string{shares.Shared, shares.AtHome} {
+		f := typedFixture(t)
+		s := startShare(t, newShareFolder(t))
+		_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+			return w.Add(shares.Workspace{Name: "home", Address: s.base, Key: s.ownerKey})
+		})
+		must(t, err)
+		f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+		db, err := sql.Open("sqlite", filepath.Join(s.dir, "colab", "pages.db")+"?_pragma=busy_timeout(5000)")
+		must(t, err)
+		gone, err := db.ExecContext(t.Context(), "DELETE FROM standing")
+		must(t, err)
+		must(t, db.Close())
+		if n, err := gone.RowsAffected(); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+		_, err = shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+			w.Pages[0].State = state
+			return nil
+		})
+		must(t, err)
+		if got := f.guestAction(t, 101, "share.stop", object{}, 200); got["undeleted"] != nil || got["unconfirmed"] != nil {
+			t.Fatal(state, got)
+		}
+		list, err := shares.Read(f.root)
+		must(t, err)
+		if there := must2(s.pages.List(t.Context()))(t); len(there) != 0 || len(list.Pages) != 0 || len(list.Earlier(id(1))) != 0 {
+			t.Fatal(state, there, list)
+		}
+		must(t, f.try(t, object{"op": "insert", "id": id(60), "type": "paragraph", "text": "Mine again."}))
 	}
 }
 

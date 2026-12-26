@@ -59,7 +59,8 @@ func (s *Store) Freeze(ctx context.Context, page string) (revision uint64, err e
 		return 0, colabpage.ErrDenied
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE standing SET frozen=coalesce(frozen,(SELECT revision FROM pages p WHERE p.page=standing.page)) WHERE page=?", page); err != nil {
+		// A page from before it had a state has no row, and no receipt.
+		if _, err := tx.ExecContext(ctx, "INSERT INTO standing SELECT page,'',revision FROM pages WHERE page=? ON CONFLICT(page) DO UPDATE SET frozen=coalesce(frozen,excluded.frozen)", page); err != nil {
 			return err
 		}
 		err := tx.QueryRowContext(ctx, "SELECT frozen FROM standing WHERE page=? AND frozen IS NOT NULL", page).Scan(&revision)

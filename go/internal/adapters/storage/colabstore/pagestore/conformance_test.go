@@ -27,6 +27,11 @@ func storeFixture(t *testing.T) storetest.Fixture {
 			return func() { pragma(t, s, "max_page_count="+max) }
 		},
 		IsFull: colabstore.DiskRefuses,
+		Older: func() {
+			_, err := s.db.ExecContext(t.Context(), "DROP TABLE standing")
+			must(t, err)
+			must(t, s.AllowAddresses(t.Context())) // as a share service starts
+		},
 		Invite: func(id string) (string, string) {
 			must(t, s.AllowAddresses(t.Context()))
 			if id == "" { // only makes the store able to share
