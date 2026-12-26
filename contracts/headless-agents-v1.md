@@ -95,8 +95,9 @@ the project proves none, and one contrary record, in whatever place Codex reads,
 
 `tmt talk`, Digest, a wake and the board deliver to the runner. A message starts a turn, joins the
 running one, or waits for its end. The member's terminal shows the conversation as text and takes no
-input: its supervisor refuses every paste and key, also from an older client. A runner that does not
-answer means that nothing was sent.
+input. Its supervisor reports a distinct state during inspection so that a clock without message
+support stops before paste. An explicit refusal of the whole paste means nothing was sent.
+A lost reply after submitting text leaves delivery uncertain.
 
 ## Reading along
 
@@ -175,6 +176,10 @@ tree, or an agent under another name, is not recognized. Nothing may be built on
 never an answer.
 
 ## When the agent ends
+
+Stop interrupts the turn. A command can outlive that turn. When a process first seen during
+the interrupted turn remains, the member reports it in `wait` and the stream until it exits.
+A command already known before the turn does not count as a new one.
 
 A provider may give each command a process group of its own, so a command can outlive its agent.
 While the agent lives, the runner notes each such process by its number and exact start. When the

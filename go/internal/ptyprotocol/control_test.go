@@ -62,6 +62,7 @@ func TestCoreControlsRoundTripSeparatelyFromAttachFrames(t *testing.T) {
 			Tag: ReplyState, SupervisorPID: 12, PanePID: 123,
 			Ended: exitPtr(Exit{Kind: ExitCode, Value: -1}),
 		},
+		{Tag: ReplyState, Headless: true, SupervisorPID: 12, PanePID: 123, Marker: strPtr("member")},
 		{Tag: ReplyLaunched, Text: "committed-marker"},
 		{Tag: ReplyTerminalRan, TerminalRan: TerminalRunSubmitted},
 		{Tag: ReplyTerminalRan, TerminalRan: TerminalRunStale},

@@ -639,3 +639,47 @@ func TestUpgradeSaysWhenItCouldNotSaveTheWorkspace(t *testing.T) {
 		t.Fatalf("report = %s, hints %v", raw, hints)
 	}
 }
+
+func TestUpgradeReplacesTheRunningClock(t *testing.T) {
+	w := newServiceWorld(t)
+	t.Setenv("HOME", filepath.Dir(w.root.Dir))
+	t.Setenv("PATH", filepath.Dir(w.launcher)+":/usr/bin:/bin")
+	t.Setenv("TMUX_PANE", "")
+	ctx, cancel := context.WithCancel(w.ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- tick.RunBackground(ctx, w.root, tick.RunOptions{Executable: w.launcher, Build: "old", Extensions: filepath.Dir(w.launcher)})
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	}()
+	for {
+		record, err := tick.ReadService(w.root)
+		if err == nil && record.Background != "" {
+			break
+		}
+		if w.ctx.Err() != nil {
+			t.Fatal("old clock did not start")
+		}
+		waitPoll(w.ctx, 20*time.Millisecond)
+	}
+	if flavor.NativeCompatible {
+		if got := w.run("", nil, "__native-refresh-integrations", "--json"); got.ExitCode != 0 {
+			t.Fatalf("upgrade refresh: %s %s", got.Stdout, got.Stderr)
+		}
+	} else {
+		// Standalone cannot run an installation worker. Exercise the same
+		// handoff with only this test installation and its private home.
+		starter := tick.Starter{Executable: w.launcher, Environ: w.env, Spawn: process.StartResident}
+		if err := starter.ReplaceOlder(w.root, Version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, err := tick.Status(w.root, uint64(time.Now().UnixMilli()))
+	if err != nil || status.State != "running" || status.Holder == nil || status.Holder.Build != Version || len(w.processes()) != 1 {
+		t.Fatalf("after upgrade: %+v holder %+v, %v", status, status.Holder, err)
+	}
+}
