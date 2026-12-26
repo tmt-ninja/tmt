@@ -112,9 +112,41 @@ const GAP = 260;
 
 /** The first point of a line is its place, and the others can lie on any side of it. */
 const reachOf = (one: ExcalidrawElement) => {
-  const points = 'points' in one ? one.points : [[0, 0] as const, [one.width, one.height] as const];
-  const xs = points.map(([x]) => one.x + x);
-  const ys = points.map(([, y]) => one.y + y);
+  let points: readonly (readonly number[])[] =
+    'points' in one
+      ? one.points
+      : [
+          [0, 0],
+          [one.width, one.height],
+        ];
+  const { angle } = one;
+  if (angle) {
+    // It is turned about the middle of its box, so all corners of a box count.
+    const [left, top] = [
+      Math.min(...points.map(([x]) => x)),
+      Math.min(...points.map(([, y]) => y)),
+    ];
+    const [right, bottom] = [
+      Math.max(...points.map(([x]) => x)),
+      Math.max(...points.map(([, y]) => y)),
+    ];
+    const [middle, half] = [(left + right) / 2, (top + bottom) / 2];
+    const corners =
+      'points' in one
+        ? points
+        : [
+            [left, top],
+            [right, top],
+            [right, bottom],
+            [left, bottom],
+          ];
+    points = corners.map(([x, y]) => [
+      middle + (x! - middle) * Math.cos(angle) - (y! - half) * Math.sin(angle),
+      half + (x! - middle) * Math.sin(angle) + (y! - half) * Math.cos(angle),
+    ]);
+  }
+  const xs = points.map(([x]) => one.x + x!);
+  const ys = points.map(([, y]) => one.y + y!);
   return {
     left: Math.min(...xs),
     top: Math.min(...ys),
@@ -140,7 +172,9 @@ const lying = (one: ExcalidrawElement): Lying => ({
       ? 'words'
       : one.type === 'arrow' || one.type === 'line' || one.type === 'freedraw'
         ? 'line'
-        : 'thing',
+        : one.type === 'image'
+          ? 'picture'
+          : 'thing',
 });
 /** What the person sees of the board, without its edge and the tools at its foot. */
 const viewOf = (api: ExcalidrawImperativeAPI): Box => {
@@ -550,6 +584,7 @@ export function BoardCanvas({
               ),
               view,
               api.getSceneElements().map(lying),
+              true,
             ).map(Math.round)
           : [right + GAP, top];
         const item = {
@@ -848,10 +883,13 @@ export function BoardCanvas({
   };
   // The component's own way for a dropped or pasted picture is no step for Undo.
   const pointer = useRef<readonly [number, number]>(undefined);
-  /** Where a paste is meant to go: at the pointer, or in the middle when that is not on the board. */
-  const spot = () => {
+  /** Where a paste is meant to go: at the pointer, or in the middle when that is on a bar or not on
+   * the board. */
+  const spot = (): readonly [number, number] => {
+    const at = pointer.current;
+    if (at && document.elementFromPoint(...at) instanceof HTMLCanvasElement) return at;
     const { left, top, width, height } = surface.current!.getBoundingClientRect();
-    return pointer.current ?? ([left + width / 2, top + height / 2] as const);
+    return [left + width / 2, top + height / 2];
   };
   /** What the component has just pasted goes to its place, as part of the same step for Undo. */
   const settle = (elements: readonly ExcalidrawElement[]) => {
@@ -864,7 +902,12 @@ export function BoardCanvas({
     pasteBefore.current = undefined;
     const box = bounds(fresh);
     const others = now.filter(({ id }) => was.has(id)).map(lying);
-    const [left, top] = placeFor(box, viewOf(api), others);
+    const [left, top] = placeFor(
+      box,
+      viewOf(api),
+      others,
+      fresh.some(({ type }) => type === 'image'),
+    );
     const [across, down] = [left - box.left, top - box.top];
     const there = {
       left,
@@ -897,12 +940,16 @@ export function BoardCanvas({
       .then((size) => handle.current?.picture(file, file.name || 'picture.png', size, middle))
       .then(focus)
       .catch(() => onRefused('It could not be read.'));
-  const take = (event: { preventDefault(): void; stopPropagation(): void }, files: FileList) => {
+  const take = (
+    event: { preventDefault(): void; stopPropagation(): void },
+    files: FileList,
+    middle: readonly [number, number],
+  ) => {
     const file = [...files].find(({ type }) => type.startsWith('image/'));
     if (!file || readonly) return;
     event.preventDefault();
     event.stopPropagation();
-    bring(file, spot());
+    bring(file, middle);
   };
   return (
     <div
@@ -925,20 +972,17 @@ export function BoardCanvas({
       }}
       onDropCapture={(event) => {
         pointer.current = [event.clientX, event.clientY];
-        take(event, event.dataTransfer.files);
+        take(event, event.dataTransfer.files, pointer.current);
       }}
       onPasteCapture={(event) => {
         if (isWriting(event.target)) return;
-        take(event, event.clipboardData.files);
+        const at = spot();
+        take(event, event.clipboardData.files, at);
         if (event.isPropagationStopped()) return;
         pasted.current = event.clipboardData.getData('text/plain');
         if (readonly || !api) return;
         // The component takes no paste while the pointer lies on a bar, or beside the board.
-        let [clientX, clientY] = spot();
-        if (!(document.elementFromPoint(clientX, clientY) instanceof HTMLCanvasElement)) {
-          pointer.current = undefined;
-          [clientX, clientY] = spot();
-        }
+        const [clientX, clientY] = at;
         document.dispatchEvent(new PointerEvent('pointermove', { clientX, clientY }));
         pasteBefore.current = new Set(api.getSceneElements().map(({ id }) => id));
         const own = withoutAddresses(event.clipboardData);

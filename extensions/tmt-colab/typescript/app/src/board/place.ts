@@ -6,8 +6,9 @@ export interface Box {
   readonly bottom: number;
 }
 export interface Lying extends Box {
-  /** Words cover what they lie on. A box or a picture can have things on it. A line's box says little. */
-  readonly is: 'words' | 'thing' | 'line';
+  /** Words are covered by anything. A box can have all in it, a picture all but another picture. A
+   * line's box says little. */
+  readonly is: 'words' | 'thing' | 'picture' | 'line';
 }
 
 const GAP = 12;
@@ -24,7 +25,11 @@ const moved = (box: Box, x: number, y: number): Box => ({
 const within = (from: number, size: number, start: number, end: number) =>
   Math.max(start, Math.min(from, end - size));
 
-const covers = (box: Box, other: Lying) => {
+/** This many places beside things, nearest first, and steps across the view are tried each way. */
+const TRIED = 80;
+const STEPS = 24;
+
+const covers = (box: Box, other: Lying, picture: boolean) => {
   const over =
     box.left < other.right &&
     box.right > other.left &&
@@ -37,27 +42,28 @@ const covers = (box: Box, other: Lying) => {
     box.top >= other.top + SAME &&
     box.right <= other.right - SAME &&
     box.bottom <= other.bottom - SAME;
-  return over && !(other.is === 'thing' && inside);
+  const on = other.is === 'thing' || (other.is === 'picture' && !picture);
+  return over && !(on && inside);
 };
 
-/** The place for `box`, as near as possible to where it is. It is in the view unless that is full. */
-export function placeFor(box: Box, view: Box, others: readonly Lying[]): readonly [number, number] {
+/** The place for `box`, as near as possible to where it is. It is in the view unless that is full.
+ * `picture`: it has one, which would hide the picture under it. */
+export function placeFor(
+  box: Box,
+  view: Box,
+  others: readonly Lying[],
+  picture = false,
+): readonly [number, number] {
   const [width, height] = [box.right - box.left, box.bottom - box.top];
   const x = within(box.left, width, view.left, view.right);
   const y = within(box.top, height, view.top, view.bottom);
-  const free = ([x, y]: readonly [number, number]) => {
-    const there = moved(box, x, y);
-    return !others.some((other) => covers(there, other));
-  };
-  if (free([x, y])) return [x, y];
-  const beside = (near: readonly Lying[]) => ({
-    xs: near.flatMap(({ left, right }) => [left - GAP - width, right + GAP]),
-    ys: near.flatMap(({ top, bottom }) => [top - GAP - height, bottom + GAP]),
-  });
-  const nearest = (places: (readonly [number, number])[]) =>
+  const nearest = (places: (readonly [number, number])[], among: readonly Lying[]) =>
     places
       .sort((a, b) => Math.hypot(a[0] - x, a[1] - y) - Math.hypot(b[0] - x, b[1] - y))
-      .find(free);
+      .find(([x, y]) => {
+        const there = moved(box, x, y);
+        return !among.some((other) => covers(there, other, picture));
+      });
   const seen = others.filter(
     (one) =>
       one.left < view.right &&
@@ -65,27 +71,33 @@ export function placeFor(box: Box, view: Box, others: readonly Lying[]): readonl
       one.top < view.bottom &&
       one.bottom > view.top,
   );
-  const { xs, ys } = beside(seen);
-  const inView = [
-    ...xs.map((x) => [x, y] as const),
-    ...ys.map((y) => [x, y] as const),
-    // Both ways at once is only worth its time while the view has few things.
-    ...(seen.length <= 60 ? xs.flatMap((x) => ys.map((y) => [x, y] as const)) : []),
-  ].filter(
-    ([x, y]) =>
-      x >= view.left &&
-      y >= view.top &&
-      x <= Math.max(view.left, view.right - width) &&
-      y <= Math.max(view.top, view.bottom - height),
-  );
-  const all = beside(others);
+  if (nearest([[x, y]], seen)) return [x, y];
+  /** Where it can stand along one way: beside each thing, and in even steps, so that room is found. */
+  const along = (at: number, size: number, start: number, end: number, sides: number[]) => {
+    const last = Math.max(start, end - size);
+    const beside = [...new Set(sides)]
+      .filter((side) => side >= start && side <= last)
+      .sort((a, b) => Math.abs(a - at) - Math.abs(b - at))
+      .slice(0, TRIED);
+    const steps = Array.from({ length: STEPS + 1 }, (_, n) => start + ((last - start) * n) / STEPS);
+    return [...new Set([at, ...beside, ...steps])];
+  };
+  const xsOf = (near: readonly Lying[]) =>
+    near.flatMap(({ left, right }) => [left - GAP - width, right + GAP]);
+  const ysOf = (near: readonly Lying[]) =>
+    near.flatMap(({ top, bottom }) => [top - GAP - height, bottom + GAP]);
+  const xs = along(x, width, view.left, view.right, xsOf(seen));
+  const ys = along(y, height, view.top, view.bottom, ysOf(seen));
   return (
-    nearest(inView) ??
+    nearest(
+      xs.flatMap((x) => ys.map((y) => [x, y] as const)),
+      seen,
+    ) ??
     // Past the last thing there is always room.
-    nearest([...all.ys.map((y) => [x, y] as const), ...all.xs.map((x) => [x, y] as const)]) ?? [
-      x,
-      y,
-    ]
+    nearest(
+      [...ysOf(others).map((y) => [x, y] as const), ...xsOf(others).map((x) => [x, y] as const)],
+      others,
+    ) ?? [x, y]
   );
 }
 

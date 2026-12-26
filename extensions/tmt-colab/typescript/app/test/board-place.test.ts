@@ -59,6 +59,31 @@ it('goes out of a full view and says how far the view has to follow', () => {
   expect(reveal(box(x, y, 80, 20), next)).toEqual([0, 0]);
 });
 
+it('lays no picture on another one, but on a box, and words on both', () => {
+  const picture: Lying = { ...box(20, 170, 340, 260), is: 'picture' };
+  const small = box(115, 255, 160, 90);
+  const [x, y] = placeFor(small, view, [picture], true);
+  expect(x + 160 <= 20 || x >= 360 || y + 90 <= 170 || y >= 430).toBe(true);
+  expect(placeFor(small, view, [thing(20, 170, 340, 260)], true)).toEqual([115, 255]);
+  expect(placeFor(small, view, [picture])).toEqual([115, 255]);
+});
+
+it('finds the room of a crowded view before it leaves the view', () => {
+  const cross = [
+    ...Array.from({ length: 31 }, (_, i) => words(13 * i, 290, 12, 20)),
+    ...Array.from({ length: 30 }, (_, i) => words(194, 20 * i, 12, 20)),
+  ];
+  const at = placeFor(box(160, 290, 80, 20), view, cross);
+  expect(reveal(box(at[0], at[1], 80, 20), view)).toEqual([0, 0]);
+  expect(Math.hypot(at[0] - 160, at[1] - 290)).toBeLessThan(75);
+  // Every thing with a place of its own, and room only far away.
+  const many = Array.from({ length: 300 }, (_, n) =>
+    words((n * 37) % 390, (n * 53.3) % 430, 11, 11),
+  );
+  const far = placeFor(box(160, 100, 200, 100), view, many);
+  expect(reveal(box(far[0], far[1], 200, 100), view)).toEqual([0, 0]);
+});
+
 it('stays quick on a crowded board', () => {
   const crowd = Array.from({ length: 2000 }, (_, n) =>
     words((n % 50) * 8, Math.floor(n / 50) * 15, 7, 14),

@@ -115,7 +115,11 @@ for (const size of SIZES)
         [width / 2, 3],
         [width / 2, height - 3],
       ] as const)
-        for (const what of [{ text: WORDS }, { picture: [150, 60] as const }]) {
+        for (const what of [
+          { text: WORDS },
+          { text: 'A\tB\n1\t2' },
+          { picture: [150, 60] as const },
+        ]) {
           await point(page, at);
           await paste(page, what);
           n += 1;
@@ -142,6 +146,78 @@ for (const size of SIZES)
       await count(page, 2);
       const words = (await placed(page)).find(({ kind }) => kind !== 'picture')!;
       expect(Math.hypot(middle(words)[0] - 190, middle(words)[1] - 340)).toBeLessThan(3);
+    });
+
+    test('a smaller picture does not hide the one before it', async ({ page }) => {
+      await point(page, [190, 300]);
+      await paste(page, { picture: [340, 260] });
+      await count(page, 1);
+      await paste(page, { picture: [160, 90] });
+      await count(page, 2);
+      const all = await placed(page);
+      apart(all);
+      await inView(page, all);
+    });
+
+    test('a turned copy is in the view with all its corners', async ({ page }) => {
+      const { width, height } = await room(page);
+      await page.evaluate(() => {
+        const { tmtBoard } = window as unknown as { tmtBoard: BoardHandle };
+        tmtBoard.edit({
+          put: [{ id: 'turned', kind: 'box', at: [100, 260, 200, 40], angle: 90 }] as never,
+        });
+      });
+      await count(page, 1);
+      await page.locator('.board-surface').hover({ position: { x: 20, y: 20 } });
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('ControlOrMeta+c');
+      let n = 1;
+      for (const at of [
+        [width / 2, 3],
+        [3, height / 2],
+        [width - 3, height / 2],
+        [width / 2, height - 78],
+      ] as const) {
+        await point(page, at);
+        await page.keyboard.press('ControlOrMeta+v');
+        n += 1;
+        await count(page, n);
+      }
+      // Worked out here from what is kept, and not by the board's own measure.
+      const corners = await page.evaluate(async () => {
+        const { tmtBoard } = window as unknown as { tmtBoard: BoardHandle };
+        const { view } = await tmtBoard.give();
+        return tmtBoard.items().items.map(({ at, angle }) => {
+          const [x, y, wide, tall] = at as unknown as [number, number, number, number];
+          const turn = (((angle as number | undefined) ?? 0) * Math.PI) / 180;
+          return [-1, 1].flatMap((a) =>
+            [-1, 1].map((b) => {
+              const [dx, dy] = [(a * wide) / 2, (b * tall) / 2];
+              return [
+                (x + wide / 2 + dx * Math.cos(turn) - dy * Math.sin(turn) + view.x) * view.zoom,
+                (y + tall / 2 + dx * Math.sin(turn) + dy * Math.cos(turn) + view.y) * view.zoom,
+              ] as const;
+            }),
+          );
+        });
+      });
+      expect(corners).toHaveLength(5);
+      const boxes = corners.map((all) => {
+        const [xs, ys] = [all.map(([x]) => x), all.map(([, y]) => y)];
+        return {
+          id: '',
+          kind: 'box',
+          at: [
+            Math.min(...xs),
+            Math.min(...ys),
+            Math.max(...xs) - Math.min(...xs),
+            Math.max(...ys) - Math.min(...ys),
+          ] as const,
+        };
+      });
+      expect(Math.round(boxes[1]!.at[3])).toBe(200);
+      await inView(page, boxes);
+      apart(boxes);
     });
 
     test('a paste on a full view goes beside it, and the view follows', async ({ page }) => {
@@ -205,6 +281,17 @@ for (const size of SIZES)
       await page.keyboard.press('ControlOrMeta+Shift+z');
       await count(page, 2);
       expect(await placed(page)).toEqual(all);
+    });
+
+    test('a picture pasted while the pointer is on a tool comes to the middle', async ({
+      page,
+    }) => {
+      await page.getByRole('button', { name: 'Select', exact: true }).hover();
+      await paste(page, { picture: [120, 60] });
+      await count(page, 1);
+      const { width, height } = await room(page);
+      const [x, y] = middle((await placed(page))[0]!);
+      expect(Math.hypot(x - width / 2, y - height / 2)).toBeLessThan(3);
     });
 
     test('a paste while the pointer is not on the board comes to the middle', async ({ page }) => {
