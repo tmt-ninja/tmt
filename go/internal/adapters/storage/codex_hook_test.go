@@ -1023,27 +1023,27 @@ func TestCodexHookAndRunnerKeepOneReply(t *testing.T) {
 				final.Text = strings.Repeat("x", 16*1024)
 				final.OriginalBytes = 16*1024 + 1
 			}
-			for i := range 2 {
-				// Stop and the runner use the same capture path, at different times.
+			submit := func(at uint64, answer core.HookFinalText, want core.HookCaptureOutcome) {
+				t.Helper()
 				capture, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
 					Expected: event.Expected, Owner: event.Owner, Runtime: event.Runtime, Driver: core.DriverCodex,
-					ProviderSession: event.Session, Turn: &event.Turn, ObservedAtMs: 2870 + uint64(i),
-					Final: &final,
+					ProviderSession: event.Session, Turn: &event.Turn, ObservedAtMs: at,
+					Final: &answer,
 				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if capture == nil {
-					if i == 0 {
-						t.Fatal("first final refused")
-					}
-					continue
+				if err != nil || capture == nil {
+					t.Fatalf("prepare at %d: %v, %v", at, capture, err)
 				}
 				receipt, err := store.CommitCapture(t.Context(), *capture)
-				if err != nil || i == 0 && receipt.Outcome != core.HookCaptureCommitted {
-					t.Fatalf("final %d: %+v %v", i, receipt, err)
+				if err != nil || receipt.Outcome != want {
+					t.Fatalf("final at %d: %+v, %v, want %v", at, receipt, err, want)
 				}
 			}
+			submit(2870, final, core.HookCaptureCommitted)
+			repeated := final
+			if first == "runner" {
+				repeated.OriginalBytes++
+			}
+			submit(2871, repeated, core.HookCaptureDuplicate)
 			var facts string
 			err := store.db.QueryRowContext(t.Context(), `SELECT json_array(
  (SELECT count(*) FROM capture_batches),
@@ -1055,6 +1055,19 @@ func TestCodexHookAndRunnerKeepOneReply(t *testing.T) {
 			if err != nil || facts != `[1,2,1,1,1,1]` {
 				t.Fatalf("timeline = %s, %v", facts, err)
 			}
+			// A second final can share the turn ID if a prompt boundary was missed.
+			different := core.HookFinalText{Text: "new answer", OriginalBytes: 10}
+			submit(2872, different, core.HookCaptureCommitted)
+			submit(2873, different, core.HookCaptureDuplicate)
+			err = store.db.QueryRowContext(t.Context(), `SELECT json_array(
+ (SELECT count(*) FROM capture_entries),
+ (SELECT count(*) FROM recent_responses),
+ (SELECT count(*) FROM capture_entries e JOIN recent_responses r ON r.sequence=e.response_sequence WHERE e.kind='final' AND r.text=?),
+ (SELECT count(*) FROM request_passthrough WHERE request_id='both' AND state='answered' AND answer_text=?))`, different.Text, final.Text[:min(8192, len(final.Text))]).Scan(&facts)
+			if err != nil || facts != `[3,2,1,1]` {
+				t.Fatalf("distinct final = %s, %v", facts, err)
+			}
+
 		})
 	}
 }
