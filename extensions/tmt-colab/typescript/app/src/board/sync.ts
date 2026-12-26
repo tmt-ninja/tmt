@@ -178,8 +178,23 @@ export class BoardChannel implements BoardPort {
     }
     this.#ordered = applyOps(this.#ordered, change.ops);
     this.#revision = change.revision;
-    if (change.writer === this.#writer && change.number === this.#sent?.number)
+    if (change.writer === this.#writer && change.number === this.#sent?.number) {
+      this.#again(this.#sent.ops);
       this.#sent = undefined;
+    }
+  }
+  /** A full board forgets what was deleted first, and then has nothing to restore. This tab still
+   * has it, so its Undo adds it as a new item. */
+  #again(ops: readonly BoardOp[]) {
+    const back = ops.flatMap((op) => {
+      const item = 'restore' in op && !this.#ordered.has(op.id) && this.#gone.get(op.id);
+      return item ? [item] : [];
+    });
+    if (!back.length) return;
+    // With what the same Undo changed of them.
+    const items = applyOps(new Map(back.map((item) => [item.id, item])), ops);
+    for (const { id } of back) this.#gone.delete(id);
+    this.#queue.unshift(...changeOps(new Map(), items));
   }
   #take(change: AppliedBoardChange) {
     const before = this.#shown;

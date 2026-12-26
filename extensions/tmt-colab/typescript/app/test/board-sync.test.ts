@@ -160,6 +160,21 @@ describe('a board in two tabs', () => {
     bob.channel.close();
   });
 
+  it('takes back a delete that the serve has already forgotten', () => {
+    const serve = new Serve();
+    const ann = tab('a8');
+    serve.connect('a8');
+    put(ann.channel, item('a', { text: 'Mine' }), item('b'));
+    const before = ann.channel.items;
+    ann.channel.draw(new Map([...before].filter(([id]) => id === 'b')));
+    serve.gone.clear(); // the board was full
+    ann.channel.draw(before);
+    expect(serve.items.get('a')).toMatchObject({ text: 'Mine' });
+    expect(ann.channel.items.get('a')).toMatchObject({ text: 'Mine' });
+    expect(ann.channel.waits).toBe(false);
+    ann.channel.close();
+  });
+
   it('takes a refused change off and goes on with the next', () => {
     const serve = new Serve();
     const refused = vi.fn();
