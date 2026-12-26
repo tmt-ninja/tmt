@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { local, key, access, grant, sha, signIn, tab, token } from './local.mjs';
+import { local, key, access, grant, sha, signIn, slow, tab, token } from './local.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'colab-object-'));
 const owner = key(),
@@ -374,6 +374,43 @@ try {
   await start();
   await check(409, path, 'POST', admin, JSON.stringify(page));
   assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, []);
+  // An end is answered after the last write (#9464): of a download that is read
+  // slowly, no further piece is sent. One through another address goes on.
+  {
+    const target = randomUUID(),
+      large = randomUUID(),
+      ownerPath = '/owner/pages/' + target,
+      where = '/api/guest/' + target + '/files/' + large;
+    const ends = grant(secret),
+      stays = grant(other);
+    const content = Buffer.alloc(8 << 20, 'a large file');
+    const listed = { id: large, name: 'large.txt', bytes: content.length, sha256: sha(content) };
+    const [first, image] = Object.keys(page.blocks);
+    const props = { images: [{ src: 'colab-attachment:' + large }] };
+    const upload = { ...admin, 'X-Content-SHA256': sha(content) };
+    await check(204, ownerPath + '/files/' + large, 'PUT', upload, content);
+    await check(
+      204,
+      ownerPath,
+      'POST',
+      admin,
+      JSON.stringify({
+        ...page,
+        blocks: { [first]: page.blocks[first], [image]: { ...page.blocks[image], props } },
+        addresses: [ends, stays],
+        files: [listed],
+      })
+    );
+    const cut = await slow(server.base, where, access(secret));
+    const whole = await slow(server.base, where, access(other));
+    await check(204, ownerPath + '/addresses/' + ends.id, 'DELETE', admin);
+    // The same end again meets the same state.
+    await check(204, ownerPath + '/addresses/' + ends.id, 'DELETE', admin);
+    assert.ok((await cut()) < content.length);
+    assert.ok((await whole()) > content.length); // with its headers
+    await check(204, ownerPath + '/addresses', 'DELETE', admin);
+    await check(204, ownerPath, 'DELETE', admin);
+  }
   for (const cold of [true, false]) {
     const target = randomUUID(),
       ownerPath = '/owner/pages/' + target;

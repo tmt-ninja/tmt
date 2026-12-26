@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { connect } from 'node:net';
 import { once } from 'node:events';
 import { writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -308,6 +309,34 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
     await stop();
     throw e;
   }
+}
+
+// slow asks for a file and stops reading after its first bytes. The result reads
+// on until the connection is over, and says how many bytes came in all.
+export async function slow(base, path, headers) {
+  const { hostname, port } = new URL(base);
+  const socket = connect(Number(port), hostname);
+  const over = once(socket, 'close', { signal: AbortSignal.timeout(20000) });
+  let size = 0;
+  const begun = new Promise((resolve) =>
+    socket.on('data', (data) => {
+      if (!size) {
+        socket.pause();
+        resolve();
+      }
+      size += data.length;
+    })
+  );
+  const lines = Object.entries(headers).map(([name, value]) => name + ': ' + value);
+  socket.write(
+    ['GET ' + path + ' HTTP/1.1', 'Host: local', 'Connection: close', ...lines, '', ''].join('\r\n')
+  );
+  await begun;
+  return async () => {
+    socket.resume();
+    await over;
+    return size;
+  };
 }
 
 export async function tab(base, id, secret, edit = true, headers = {}) {

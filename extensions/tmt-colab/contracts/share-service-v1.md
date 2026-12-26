@@ -197,6 +197,8 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   The key and the secret of an address are needed as before.
 - **A connection ends with its sign-in.** A browser asks with `X-Requested-With: XMLHttpRequest`, so that Access answers 401 instead of sending it on. Only
   `SHARE_ENDED` ends a page there. After any other 401 and after `SIGN_IN` the tab keeps the page and unsent text, and has a link to `/signed-in`.
+- **An end** holds here too: the address is checked right before each frame and each 512 KiB of a file is handed to Cloudflare, so nothing follows
+  the answer of an end. What Cloudflare or the network has by then may still arrive.
 - **One host.** `/owner/` takes the key in `Authorization` and nothing with an `Origin`. Whoever shares follows no redirect and uses no proxy.
 - **MCP** is `POST /mcp/<page ID>` with `Authorization: Bearer <secret>`, as others can log a path.
 - **`GET /owner/pages`** also has `limits:{pageBytes, files, fileBytes}` and `publishing`: `open`, `daily` with `until`, or `closed`. Whoever shares
