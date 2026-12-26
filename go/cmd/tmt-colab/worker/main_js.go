@@ -120,8 +120,6 @@ func failure(err error) object {
 		return fail(409, "SHARE_EXISTS")
 	case errors.Is(err, objectstore.ErrCapacity):
 		return fail(413, "CAPACITY")
-	case errors.Is(err, colabpage.ErrFrozen):
-		return fail(409, "SHARE_FROZEN")
 	case errors.Is(err, pageops.ErrEnded), errors.Is(err, colabpage.ErrDenied):
 		return fail(401, "SHARE_ENDED")
 	case errors.Is(err, pageops.ErrViewOnly):
