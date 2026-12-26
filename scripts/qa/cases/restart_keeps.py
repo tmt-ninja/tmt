@@ -58,8 +58,12 @@ class Member:
         if by:
             by()
         else:
-            until('a settled restart', lambda: (said := self.w.tmt('restart', 'Poet', *options)) and 'already restarting' not in said[1] and said[0] == 0, 45, Failed)
+            until('a settled restart', lambda: (said := self.w.tmt('restart', 'Poet', *options)) and self.told(said[1]) and 'already restarting' not in said[1] and said[0] == 0, 45, Failed)
         return until('the restarted agent', lambda: (now := self.agent()) and now['pid'] != old and self.settled() and now, 70, Failed)
+
+    def told(self, output):
+        self.said = output
+        return True
 
     def settled(self):
         """The record of the restart says that it ended, or that the agent runs and has not reported itself."""
@@ -117,11 +121,24 @@ def older(host, *change):
             raise NotTested(f'the store did not change with the upgrade: {before}')
         now = poet.restarted(*change)
         time.sleep(2)  # What the old program says after the end of the agent comes now.
+        if host == 'pty' and not asks(w.old):
+            # The old program that shows Poet cannot read the new store and leaves. No newer
+            # version can change that, so the restart has to say it, with a command that works.
+            w.check('Show it there again with: tmt attach -- Poet' in poet.said, 'the restart says that the terminal may leave Poet, and the way back', poet.said)
+            w.type(poet.pane, 'clear; tmt attach -- Poet')
+            until('Poet in its terminal again', lambda: f"pid={now['pid']} " in w.screen(poet.pane, 0), 20, Failed)
         w.check(panes(w) == places, 'no terminal came or went', f'before {places}\nnow {panes(w)}')
         w.check(f"pid={now['pid']} " in w.screen(poet.pane), 'the terminal of Poet shows the agent that runs now', w.screen(poet.pane)[-900:])
-        w.check('was not recorded' not in w.screen(poet.pane), 'the terminal of Poet has no message that its end was not recorded', w.screen(poet.pane)[-900:])
+        if host == 'tmux' or asks(w.old):  # Else the old program wrote it in the built-in terminal itself, above the new agent.
+            w.check('was not recorded' not in w.screen(poet.pane, 0), 'the terminal of Poet has no message that its end was not recorded', w.screen(poet.pane)[-900:])
         poet.keeps('a restart after an upgrade')
     return case
+
+
+def asks(folder):
+    """Whether a program of this release asks the installed tmt for the restart of its member (#9510)."""
+    with open(f'{folder}/tmt', 'rb') as file:
+        return b'__member-take-over' in file.read()
 
 
 def panes(w):

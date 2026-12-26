@@ -23,7 +23,7 @@
     "The identity, place, folder, squad, task, notes, checklist and open question are the same after each step.",
     "The conversation goes on, also when the first tool comes back. The new model and effort are used.",
     "The options that the person gave at the start stay, or TMT names them and says that they do not.",
-    "After an upgrade too, Poet comes back in its own terminal. No other terminal opens, and none is left at an empty shell."
+    "After an upgrade too, Poet comes back in its own terminal. No other terminal opens, and none is left at an empty shell. In the built-in terminal, a terminal that an older release opened may leave Poet; the restart says so first, with the command that shows Poet there again."
   ],
   "symptom": [
     "A member comes back without the options of the person, and nothing says so.",
@@ -36,7 +36,8 @@
       "5.0.0-alpha.977 (b495a6e13b), Poet started with 5.0.0-alpha.973, for older-tmux, older-tmux-codex, older-built-in and older-built-in-codex"
     ],
     "passes_on": [
-      "the same for keeps-tmux and keeps-built-in"
+      "the same for keeps-tmux and keeps-built-in",
+      "the build of #9512, Poet started with 5.0.0-alpha.973, for the four older variants"
     ],
     "by": "qa-claude, 3 runs of each"
   },
