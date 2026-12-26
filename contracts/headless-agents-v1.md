@@ -77,12 +77,15 @@ in memory only. The conversation itself is in the provider's own files. An event
 than 1 MiB is cut, and its `work` then says `cut: true`.
 
 The optional `wait` on a headless member in `ls --json`, `board.members` and `member.stream`
-comes from the same runner. It has `kind`, `line` (one plain line), `sinceMs` (Unix milliseconds)
+comes from the same runner snapshot as its activity and open questions.
+It has `kind`, `line` (one plain line), `sinceMs` (Unix milliseconds)
 and `actions` (strings). Omission means no current reason is known. A form takes precedence.
-Kinds include `input` (waiting without an open form), `question`, `approval`, `message` (read the final reply, including ordinary questions),
+Kinds include `input` (waiting without an open form), `question`, `approval`,
+`message` (read the final reply, including ordinary questions),
 `plan`, `command`, `network`, `retrying`, `mcpSignIn`, `mcpFailed`, `signedOut`, `usageLimit`,
 `contextFull`, `updated`, `unknownRequest`, `notice` and `failed`. A command's time is its start.
-There is no claim about keyboard input. Actions are `answer` (open the form), `reply` (send text),
+After five minutes a command can suggest a terminal if it needs a key. Only Codex can supply
+a reset time for a usage limit. Actions are `answer` (open the form), `reply` (send text),
 `interrupt`, and `moveNow` (the interactive command above). Show the line even for unfamiliar kinds.
 Folder trust is checked before a member starts. A refusal gives the person the terminal step there.
 

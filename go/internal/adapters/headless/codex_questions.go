@@ -62,7 +62,7 @@ func (c *Codex) ask(message wireMessage) {
 			c.emit(Event{Kind: EventNotice, cause: "mcpSignIn", Text: "MCP server " + asked.Server + " requested a browser. Continue in a terminal."})
 			return
 		}
-		c.emit(Event{Kind: EventNotice, cause: "unknownRequest", Text: "Codex asked for something that TMT cannot show" + what + " (" + message.Method + "). It was refused."})
+		c.emit(Event{Kind: EventNotice, cause: "unknownRequest", Text: "Codex asked for something TMT cannot show" + what + ": " + message.Method + ". It was refused."})
 	}
 	refuse := func() { refuseAs("") }
 	// Even a request we refuse makes an earlier question under its ID ambiguous.
