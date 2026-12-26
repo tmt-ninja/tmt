@@ -532,6 +532,11 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   leaves the form open and the choice where it is. A form closed and opened again elsewhere
   between two readings looks like one that stayed open. When a form closes with a typed answer
   in it, `glanceClosed` adds the text to the message to that agent, after a draft that is there.
+  A key or click answers only what the last frame drew: `shown` holds the form whose request and
+  choice had room. Without room, the card shows the request alone, page by page, before the choices
+  (`unread`, `read`), and the guard counts from the frame that first draws a card. A request with
+  `cut` offers no choice, except a question that takes text or marks. An open form shows in the row
+  before a restart that waits for the turn.
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape

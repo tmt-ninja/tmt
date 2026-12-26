@@ -23,8 +23,12 @@
   ],
   "control": "The agent gets the first option in the end. The long menu is still open after the tries.",
   "proof": {
-    "fails_on": [],
-    "passes_on": [],
+    "fails_on": [
+      "2e04735d67 (main) for all"
+    ],
+    "passes_on": [
+      "the change of #9469 for all"
+    ],
     "by": "tui-claude-26, macOS"
   },
   "needs": {
@@ -56,7 +60,7 @@
     {
       "name": "codex",
       "runs": 3,
-      "what": "a menu of Codex, built-in host"
+      "what": "a menu of Codex whose command has an empty line, built-in host"
     },
     {
       "name": "codex-tmux",

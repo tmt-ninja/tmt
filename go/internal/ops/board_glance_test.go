@@ -340,7 +340,7 @@ func TestAQuestionShowsBeforeARestartThatWaitsForIt(t *testing.T) {
 func TestACutRequestOffersNoChoice(t *testing.T) {
 	a, draw := glanceScene(t)
 	show := func(title, options string) string {
-		value, err := Decode([]byte(`{"phase":"menu","answerable":true,"menu":{"id":"p","state":"p.1","title":"` + title + `","body":["rm -rf build"],"hint":"Esc to cancel","cut":true,"options":[` + options + `]}}`))
+		value, err := Decode([]byte(`{"phase":"menu","answerable":true,"menu":{"id":"` + title + `","state":"` + title + `","title":"` + title + `","body":["rm -rf build"],"hint":"Esc to cancel","cut":true,"options":[` + options + `]}}`))
 		if err != nil {
 			t.Fatal(err)
 		}

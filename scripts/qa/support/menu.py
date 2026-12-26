@@ -12,7 +12,7 @@ MENUS = {
     'claude-command': (RULE + ' Bash command\n\n   npm run test:contract -- --update-snapshots && rm -rf build\n   Run the contract tests\n\n Do you want to proceed?\n',
                        ['Yes', "Yes, and don't ask again for npm run commands in /work", 'No'], '\n Esc to cancel · Tab to amend\n'),
     'codex-command': ('• Ran git status\n\n  Would you like to run the following command?\n\n  Reason: the contract test needs the network\n\n'
-                      '  $ npm run test:contract -- --update-snapshots && rm -rf build\n\n',
+                      '  $ npm run test:contract -- --update-snapshots && rm -rf build\n\n    printf done\n\n',
                       ['Yes, proceed (y)', "Yes, and don't ask again for this command (p)", 'No, and tell Codex what to do differently (esc)'],
                       '\n  Press enter to confirm or esc to cancel\n'),
     # Longer than what TMT reads above the options.
