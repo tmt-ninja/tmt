@@ -24,6 +24,11 @@ import (
 // DatabaseName is the store's file in the space's folder.
 const DatabaseName = "pages.db"
 
+// BoardsName is the file of the whiteboards. It is a store of the same kind,
+// where a board is a page and each thing on it a part. It has its own file, as
+// boards stay when the owner turns the page store off.
+const BoardsName = "boards.db"
+
 const schemaVersion = 2
 
 // migrations bring a store from a version, counted from 1, to the next. The
@@ -54,6 +59,8 @@ type Store struct {
 	file  KeyFile
 	keys  *keys
 	saves Together[save]
+	// shared says that the other store is there, whose key is never replaced.
+	shared bool
 	// guests says that the store has the tables of guests.go.
 	guests atomic.Bool
 	// addresses says that the store is a share service's.
@@ -62,8 +69,18 @@ type Store struct {
 
 // Open opens the space's page store, or makes it with a new key. While there
 // are pages, a key that is missing or wrong is refused and never replaced.
-func Open(ctx context.Context, root, space string, file KeyFile) (_ *Store, err error) {
-	files := []string{DatabaseName, DatabaseName + "-wal", DatabaseName + "-shm"}
+func Open(ctx context.Context, root, space string, file KeyFile) (*Store, error) {
+	return open(ctx, root, space, file, DatabaseName, BoardsName)
+}
+
+// OpenBoards opens the space's whiteboards, or makes their file.
+func OpenBoards(ctx context.Context, root, space string, file KeyFile) (*Store, error) {
+	return open(ctx, root, space, file, BoardsName, DatabaseName)
+}
+
+// open opens one of the two stores. The other one has the same key.
+func open(ctx context.Context, root, space string, file KeyFile, name, other string) (_ *Store, err error) {
+	files := []string{name, name + "-wal", name + "-shm"}
 	layout, err := extstate.OpenLayout(root, "colab", files)
 	if err != nil {
 		return nil, err
@@ -95,7 +112,12 @@ func Open(ctx context.Context, root, space string, file KeyFile) (_ *Store, err 
 			return nil, fmt.Errorf("%s must be a regular file of yours with mode 0600", name)
 		}
 	}
-	s := &Store{path: filepath.Join(layout.Directory, DatabaseName), space: space, file: file}
+	s := &Store{path: filepath.Join(layout.Directory, files[0]), space: space, file: file}
+	if _, err = os.Lstat(filepath.Join(layout.Directory, other)); err == nil {
+		s.shared = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	if s.db, err = openPageStore(s.path); err != nil {
 		return nil, err
 	}
@@ -161,7 +183,7 @@ func (s *Store) unlock(ctx context.Context) error {
 		return err
 	}
 	key, err := s.file.read("")
-	if errors.Is(err, os.ErrNotExist) && !s.file.Given && !pages {
+	if errors.Is(err, os.ErrNotExist) && !s.file.Given && !pages && !s.shared {
 		key, sealed = newKey(), nil
 		err = s.file.write("", key)
 	}
