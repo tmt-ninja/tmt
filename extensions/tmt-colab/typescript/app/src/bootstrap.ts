@@ -823,7 +823,7 @@ export async function namedPages(
 const NAMED_TOPICS = 20;
 export interface NamedTopic {
   /** The page that holds an open topic; an archived one is a page of its own with the same ID. */
-  readonly pageId: PageId;
+  readonly pageId: string;
   readonly topicId: string;
   readonly code: string;
   readonly title: string;
