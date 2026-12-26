@@ -88,7 +88,7 @@ func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 	if err != nil {
 		return boardRules{}, err
 	}
-	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}, asked: map[[2]string]bool{}, chats: map[string]bool{}}
+	rules = boardRules{revision: v.Revision, archived: v.Archived() || topicOf(v) != nil, threads: map[string]bool{}, deleted: map[string]uint64{}, asked: map[[2]string]bool{}, chats: map[string]bool{}}
 	if meta, _ := v.Content["meta"].(object); meta["board"] != nil {
 		of, _ := meta["board"].(object)
 		rules.keeps = boardPlace{str(of["page"]), str(of["conversation"])}

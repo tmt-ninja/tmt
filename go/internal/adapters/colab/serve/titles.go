@@ -58,6 +58,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.WithoutTopics()
 	order := make([]int, 0, len(c.Pages))
 	for i, p := range c.Pages {
 		if !p.Archived {
@@ -177,7 +178,7 @@ func (s *Server) recordDisplay(ctx context.Context, p *colabstore.CatalogPage, v
 		if err != nil {
 			return none, false
 		}
-		open := openQuestions(states)
+		open := openQuestions(v, states)
 		numbers := map[string]string{}
 		if len(todos) > 0 {
 			if numbers, err = s.owner.Store.TodoNumbers(ctx, s.owner.Key, p.ID, todos); err != nil {

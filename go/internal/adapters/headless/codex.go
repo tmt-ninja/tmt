@@ -40,12 +40,14 @@ func (e *NotTrustedError) Error() string {
 
 // Codex drives one `codex app-server` over its own pipes.
 type Codex struct {
-	child  *exec.Cmd
-	self   runtime.Incarnation
-	wire   *wire
-	out    io.Closer
-	events chan Event
-	done   chan struct{}
+	installed os.FileInfo
+	nextCheck time.Time
+	child     *exec.Cmd
+	self      runtime.Incarnation
+	wire      *wire
+	out       io.Closer
+	events    chan Event
+	done      chan struct{}
 	// stopping is closed when nobody has to take events any more.
 	stopping chan struct{}
 	stop     sync.Once
@@ -99,12 +101,13 @@ func StartCodex(ctx context.Context, observer runtime.Observer, server ports.Pro
 	if err != nil {
 		return nil, err
 	}
+	installed, _ := os.Stat(child.Path)
 	if err := child.Start(); err != nil {
 		return nil, err
 	}
 	// Until Wait below nobody else can have its number.
 	seen, _ := observer.ObserveOwnedChild(ctx, child.Process)
-	agent := &Codex{child: child, self: seen.Incarnation, wire: newWire(in), out: out, events: make(chan Event, eventQueue),
+	agent := &Codex{installed: installed, child: child, self: seen.Incarnation, wire: newWire(in), out: out, events: make(chan Event, eventQueue),
 		done: make(chan struct{}), stopping: make(chan struct{}),
 		questions: make(map[string]*codexQuestion), changes: make(map[string][]core.FormFileChange)}
 	go func() {
@@ -495,6 +498,15 @@ func (c *Codex) handle(message wireMessage) error {
 		return nil
 	}
 	if !slices.Contains(codexNotes, message.Method) {
+		switch message.Method {
+		case "thread/status/changed":
+			c.threadStatus(message)
+		case "mcpServer/startupStatus/updated", "mcpServer/oauthLogin/completed",
+			"account/updated", "account/login/completed", "account/rateLimits/updated",
+			"modelProvider/authRecoveryStarted", "modelProvider/authRecoveryCompleted",
+			"warning", "guardianWarning", "configWarning", "deprecationNotice":
+			c.status(message)
+		}
 		return nil
 	}
 	var note struct {
@@ -560,7 +572,7 @@ func (c *Codex) handle(message wireMessage) error {
 		default:
 			ended.State = "failed"
 			if note.Turn.Error != nil {
-				ended.Text = note.Turn.Error.Message
+				ended.cause, ended.Text = note.Turn.Error.explain(false)
 			}
 		}
 		c.emit(ended)
@@ -571,8 +583,9 @@ func (c *Codex) handle(message wireMessage) error {
 	case "serverRequest/resolved":
 		c.resolved(note.RequestID)
 	case "error":
-		if note.Error != nil && !note.WillRetry {
-			c.emit(Event{Kind: EventNotice, Text: note.Error.Message})
+		if note.Error != nil {
+			kind, line := note.Error.explain(note.WillRetry)
+			c.emit(Event{Kind: EventNotice, cause: kind, Text: line})
 		}
 	}
 	return nil

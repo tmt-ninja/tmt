@@ -331,6 +331,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	if meta, _ := v.Content["meta"].(object); m.Operation == "page.share" && fields["mode"] != "private" && meta["board"] != nil {
 		return nil, errBoardPage
 	}
+	if topicOf(v) != nil && slices.Contains([]string{"page.share", "page.archive"}, m.Operation) {
+		return nil, pageowner.ErrTopic // it can only be brought back or deleted
+	}
 	narrowed := m.Operation == "page.share" && slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool {
 		return p.ID == m.Page && (p.Sharing == "public" || p.Sharing == "link" && fields["mode"] == "private")
 	})

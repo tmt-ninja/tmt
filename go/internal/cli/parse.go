@@ -464,7 +464,7 @@ var clapConstraints = map[string]clapRules{
 		"member-pid": {"terminal-owner"}, "member-start": {"terminal-owner"},
 		"created-ms": {"terminal-owner"}, "terminal-directory": {"terminal-owner"},
 	}},
-	"restart": {conflicts: map[string][]string{"cancel": {"driver", "model", "effort", "new", "host", "when-idle", acceptMissingOptions}},
+	"restart": {conflicts: map[string][]string{"now": {"when-idle", "cancel"}, "cancel": {"driver", "model", "effort", "new", "host", "when-idle", acceptMissingOptions}},
 		values: map[string][]string{"host": {core.HeadlessHost, core.BuiltinHost}}},
 	"resume": {
 		requires: map[string][]string{"driver": {"name"}, "move": {"name"}},

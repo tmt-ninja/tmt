@@ -149,7 +149,7 @@ func TestOpenPagesStayWithinTheirBounds(t *testing.T) {
 	var p openPages
 	add := func(n, size int) [32]byte {
 		key := [32]byte{byte(n)}
-		p.keep(&openPage{input: key, size: size, used: time.Now(), edits: crdt.New()})
+		p.keep(&openPage{page: blockName(n), input: key, size: size, used: time.Now(), edits: crdt.New()})
 		return key
 	}
 	first := add(1, 1)
@@ -165,6 +165,46 @@ func TestOpenPagesStayWithinTheirBounds(t *testing.T) {
 	}
 	if p.take(last) == nil || p.take(last) != nil {
 		t.Fatal("two edits got one page")
+	}
+}
+
+// Combining a page's updates makes other bytes of it. Only the last ones stay
+// open, and an edit on those that were dropped is still what a child makes.
+func TestOnlyTheLastInputOfAPageStaysOpen(t *testing.T) {
+	owner, f, batch, view := openPageFixture(t)
+	other := batch
+	other.OwnPage = blockName(1)
+	if _, _, err := owner.PrepareContent(other, view, insertBlock(t, 1), nil); err != nil {
+		t.Fatal(err)
+	}
+	var dropped Batch
+	var shown object
+	for i := 1; i <= 4; i++ {
+		updates, next, err := owner.PrepareContent(batch, view, insertBlock(t, i), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dropped, shown = batch.with(updates), next
+		combined, err := owner.RebuildContent(dropped.inputs(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch, view = Batch{Namespace: "content", Baseline: combined.Merged, OwnPage: batch.OwnPage}, next
+	}
+	if len(owner.open.held) != 2 || owner.open.held[0].page != other.OwnPage {
+		t.Fatal("open documents of two pages:", len(owner.open.held))
+	}
+	if _, _, err := owner.PrepareContent(batch, view, insertBlock(t, 5), nil); err != nil {
+		t.Fatal(err)
+	}
+	f.forget(t)
+	updates, next, err := owner.PrepareContent(dropped, shown, insertBlock(t, 6), nil)
+	if err != nil || f.recordedPID(t) != 0 {
+		t.Fatal("the dropped input was not opened again here", err)
+	}
+	read, err := contentOwner(t, f).Decode(dropped.with(updates), nil)
+	if err != nil || !reflect.DeepEqual(read.Projection, next) {
+		t.Fatal("a child reads another page", err)
 	}
 }
 
