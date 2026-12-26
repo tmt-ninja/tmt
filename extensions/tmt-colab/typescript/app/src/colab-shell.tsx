@@ -141,7 +141,7 @@ export function ColabShell({
       : (currentPage ??
           (location.pathname === WORK_HOME_PATH ||
           isListPath(location.pathname) ||
-          location.pathname.startsWith('/short/')
+          /^\/(?:short|topics)\//.test(location.pathname)
             ? null
             : undefined)),
     location.pathname,

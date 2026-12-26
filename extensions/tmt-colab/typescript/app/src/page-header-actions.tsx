@@ -50,6 +50,7 @@ export type PageHeaderAction =
   | 'team-work-page'
   | 'rename'
   | 'open-parent'
+  | 'open-page'
   | 'subpages'
   | 'template-save'
   | 'template-settings'
@@ -67,6 +68,7 @@ export function moreButtonRect(): DOMRect | undefined {
 
 /** The page's More menu: the side rail's last control, after the page tools. */
 export function PageHeaderActions({
+  topic = false,
   attention,
   files,
   canExport,
@@ -92,6 +94,8 @@ export function PageHeaderActions({
   template,
   onSelect,
 }: {
+  /** One topic of a page, opened on its own (#9479): nothing here is about the whole page. */
+  topic?: boolean;
   attention?: PageAttention;
   files: number;
   canExport: boolean;
@@ -130,7 +134,7 @@ export function PageHeaderActions({
   const sharedBar = useContext(SharedTopBar);
   const remoteAvailable = useRemoteHeaderSource() && !sharedBar;
   const [attentionOpen, setAttentionOpen] = useState(false);
-  const count = attention ? pendingNeedsYouCount(attention.ready, attention.items) : 0;
+  const count = attention && !topic ? pendingNeedsYouCount(attention.ready, attention.items) : 0;
   const waiting = count
     ? [{ key: 'needs-you', label: text.needsYouLabel(count), leadingIcon: <CircleHelp /> }]
     : [];
@@ -151,6 +155,20 @@ export function PageHeaderActions({
         : [];
   const offered = (item: BrowserMenuItem) =>
     !elsewhere || !['share', 'manage', 'agents'].includes(item.key);
+  const topicItems: BrowserMenuItem[] = [
+    { key: 'open-page', label: text.topic.openPage, leadingIcon: <CornerDownRight /> },
+    ...(canRename ? [{ key: 'rename', label: text.rename.item, leadingIcon: <PencilLine /> }] : []),
+    ...(onRemovedBlocks
+      ? [{ key: 'removed-blocks', label: text.removedBlocks, leadingIcon: <Trash2 /> }]
+      : []),
+  ];
+  const themes: BrowserMenuItem[] = sharedBar
+    ? []
+    : (['light', 'dark', 'system'] as const).map((theme) => ({
+        key: theme,
+        label: text.themeChoice[theme],
+        checked: choice === theme,
+      }));
   const legacyItems: BrowserMenuItem[] = [
     ...waiting,
     {
@@ -191,13 +209,7 @@ export function PageHeaderActions({
     ...(!readOnly ? [{ key: 'export', label: text.export, disabled: !canExport }] : []),
     { key: 'manage', label: text.managePage, disabled: !canManage, separated: true },
     ...(canArchive ? [{ key: 'archive', label: text.pageList.archiveItem, separated: true }] : []),
-    ...(sharedBar
-      ? []
-      : (['light', 'dark', 'system'] as const).map((theme) => ({
-          key: theme,
-          label: text.themeChoice[theme],
-          checked: choice === theme,
-        }))),
+    ...themes,
     { key: 'about', label: text.aboutPage },
   ];
   const groups: { heading: string; items: BrowserMenuItem[] }[] = [
@@ -326,7 +338,11 @@ export function PageHeaderActions({
     ),
   );
   const more = {
-    items: sharedBar ? groupedItems : legacyItems.filter(offered),
+    items: topic
+      ? [...topicItems, ...themes]
+      : sharedBar
+        ? groupedItems
+        : legacyItems.filter(offered),
     onSelect: (key: string) => {
       if (key === 'needs-you') setAttentionOpen(true);
       else if (key === 'share') onSelect('manage');
@@ -344,6 +360,7 @@ export function PageHeaderActions({
         key === 'page-state' ||
         key === 'rename' ||
         key === 'open-parent' ||
+        key === 'open-page' ||
         key === 'subpages' ||
         key === 'agents' ||
         key === 'manage' ||
@@ -362,7 +379,7 @@ export function PageHeaderActions({
   return (
     <nav className="page-header-actions" aria-label={text.pageHeaderActions}>
       {remoteAvailable ? (
-        <RemoteMoreMenu remoteAfter="share" {...more} />
+        <RemoteMoreMenu remoteAfter={topic ? undefined : 'share'} {...more} />
       ) : (
         <BrowserMenu
           label={text.more}
@@ -375,14 +392,14 @@ export function PageHeaderActions({
               </span>
             </>
           }
-          popupLayout={sharedBar ? 'grouped' : undefined}
+          popupLayout={sharedBar && !topic ? 'grouped' : undefined}
           {...more}
         />
       )}
       {count > 0 && (
         <span role="status" aria-label={text.needsYouLabel(count)} className="page-needs-dot" />
       )}
-      {attention && (
+      {attention && !topic && (
         <NeedsYouMenu {...attention} open={attentionOpen} onOpenChange={setAttentionOpen} />
       )}
     </nav>
