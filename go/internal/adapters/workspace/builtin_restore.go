@@ -43,7 +43,7 @@ func (choice BuiltinRestoreChoice) Selection() (SnapshotEntry, *Generation) {
 func (choice BuiltinRestoreChoice) Members() []SourceMember {
 	var members []SourceMember
 	for _, member := range choice.document.snapshot.Members {
-		members = append(members, SourceMember{ID: member.Identity.ID, Name: member.Identity.Name})
+		members = append(members, SourceMember{ID: member.Identity.ID, Name: member.Identity.Name, Folder: member.Cwd})
 	}
 	return members
 }
@@ -55,7 +55,7 @@ func (choice BuiltinRestoreChoice) Restore(ctx context.Context, root home.Root, 
 ) []BuiltinRestoreRow {
 	return choice.restoreBuiltin(ctx, fresh, func(ctx context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
 		checked, err := checkBuiltinRestoreMember(ctx, root, member, observeOtherHost)
-		startable := checked.Action == "resumable" || fresh && (checked.Action == "no_remembered_session" || checked.Action == "stale_requires_retry")
+		startable := checked.Action == "resumable" || fresh && startsAnew(checked.Action)
 		if err == nil && startable && choice.Held[checked.IdentityID] {
 			checked.Action = "start_options"
 		}
@@ -75,6 +75,10 @@ func (choice BuiltinRestoreChoice) Confirm(ctx context.Context, root home.Root, 
 		if row.Status == "started" {
 			started = append(started, startedMember{row: i, id: row.IdentityID, answered: true, retry: row.retryCommand,
 				here: func(binding core.Binding) bool { return binding.Server.Host == builtinStoreKey },
+				closing: func(ctx context.Context, binding core.Binding) bool {
+					current, err := pty.ObserveMemberState(ctx, root, core.Identity{ID: row.IdentityID}, binding)
+					return err == nil && current.State == pty.MemberRunning
+				},
 				look: flavor.Binary + " attach " + core.CommandWord(row.Name) + " shows why"})
 		}
 	}
@@ -122,6 +126,19 @@ func WriteBuiltinRestoreReport(root home.Root, value any) (string, error) {
 	return writeRestoreReport(root, "restore-last-pty.json", value)
 }
 
+func startsAnew(action string) bool {
+	return action == "resumable" || action == "no_remembered_session" || action == "stale_requires_retry"
+}
+
+// StartsAnew reports whether a restore with new conversations would start the
+// member now, by the check that the restore itself makes at its turn.
+func (m SourceMember) StartsAnew(ctx context.Context, root home.Root,
+	observeOtherHost func(context.Context, core.Identity, core.Binding) (bool, error),
+) bool {
+	checked, err := checkBuiltinRestoreMember(ctx, root, BuiltinMember{Cwd: m.Folder, Identity: SnapshotIdentity{ID: m.ID, Name: m.Name}}, observeOtherHost)
+	return err == nil && startsAnew(checked.Action)
+}
+
 // checkBuiltinRestoreMember reads only the current record for the saved UUID.
 // Non-PTY observations come from the caller's exact host boundary.
 func checkBuiltinRestoreMember(ctx context.Context, root home.Root, member BuiltinMember,
@@ -156,7 +173,8 @@ func checkBuiltinRestoreMember(ctx context.Context, root home.Root, member Built
 			}
 		}
 	}
-	row.Action = builtinMemberAction(member, record.Remembered, live, true)
+	row.again = failedStartEnded(ctx, record.Remembered, record.Binding)
+	row.Action = builtinMemberAction(member, record.Remembered, live, true, row.again)
 	return row, ctx.Err()
 }
 
@@ -272,7 +290,7 @@ func restoreBuiltinMember(
 			return row
 		}
 	case "stale_requires_retry":
-		if !fresh {
+		if !fresh && !checked.again {
 			command := row.retryCommand("")
 			row.Reason = "stale"
 			row.Message = "needs you (its last start failed; " + command + ")"

@@ -54,6 +54,11 @@ func main() {
 	signal.Notify(stop, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	body, _ := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "source": source, "session_id": session})
 	self, _ := os.Executable()
+	// A conversation named in this file cannot be opened.
+	if broken, err := os.ReadFile(self + ".broken"); err == nil && source == "resume" && string(broken) == session {
+		fmt.Println("the provider is broken")
+		os.Exit(1)
+	}
 	core, _ := os.ReadFile(self + ".json")
 	hook := exec.Command(strings.Trim(string(core), "\""), "__hook", "claude")
 	hook.Env = append(os.Environ(), "CLAUDE_PID="+strconv.Itoa(os.Getpid()))
@@ -605,6 +610,12 @@ func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *t
 		if got := result.statuses(); got["failed"] != scaleMembers || result.Status != "partial" {
 			t.Fatalf("restore without the provider = %s %v", result.Status, got)
 		}
+		for _, row := range result.Revival {
+			// The person of the restore does not look into 22 panes.
+			if row.Status == "failed" && !strings.Contains(row.Message, "Could not start the requested command") {
+				t.Fatalf("the restore does not say why %s failed: %s", row.Name, row.Message)
+			}
+		}
 		if err := os.Rename(claude+".off", claude); err != nil {
 			t.Fatal(err)
 		}
@@ -617,7 +628,14 @@ func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *t
 		// The failed restore saved the empty team; the full one is still chosen.
 		result = team.restore(1) // that member does not run
 		if got := result.statuses(); got["started"] != scaleMembers-1 || got["needs_you"] != 1 {
-			t.Fatalf("restore with the provider back = %v %+v", got, result.Revival)
+			absent := slices.Clone(team.members)
+			for _, row := range result.Revival {
+				if row.Status == "started" {
+					absent = slices.DeleteFunc(absent, func(name string) bool { return name == row.Name })
+				}
+			}
+			t.Fatalf("restore with the provider back = %v; not started: %v; saved workspaces: %s\n%+v", got, absent,
+				w.run(restoreRun{outside: true}, "workspace", "ls", "--socket", w.socket, "--json").Stdout, result.Revival)
 		}
 		delete(before.Members, "member-03")
 		team.requirePlace("after the provider came back", before)

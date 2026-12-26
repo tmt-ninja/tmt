@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"strings"
 	"testing"
 
@@ -207,8 +208,81 @@ func TestARestoreInRexSaysWhatBecomesOfTheOldPanes(t *testing.T) {
 		text.Reset()
 		found := everybody{parts: []restorePart{{source: savedPlaces(from, "/socket", "pty", "a")}}}
 		ask := guide{in: strings.NewReader("\n"), out: &text}
-		if _, _, err := ask.place(found, nil, "", false); err != nil || strings.Contains(text.String(), "each where they were  (in rex in new tabs)") != (from == "rex") {
+		if _, _, err := ask.place(found, nil, "", nil, false); err != nil || strings.Contains(text.String(), "each where they were  (in rex in new tabs)") != (from == "rex") {
 			t.Errorf("question for %s (%v): %s", from, err, text.String())
 		}
+	}
+}
+
+func TestARestoreDoesNotSayThatEverybodyRunsWhenOthersDoNot(t *testing.T) {
+	part := restorePart{members: []workspace.SourceMember{{ID: "a", Name: "Alpha"}}}
+	var text strings.Builder
+	report := everybodyReport{others: []missingMember{{Name: "Bravo", Reason: "no_pane"}, {Name: "Charlie", Reason: "no_pane"}}}
+	report.found.parts = []restorePart{part}
+	report.parts = report.found.parts
+	report.reports = []output.Report{builtinRestoreReport{}}
+	if err := report.Human(&text); err != nil {
+		t.Fatal(err)
+	}
+	if got := text.String(); !strings.Contains(got, "Not running, 2 members that no opened workspace names:\n  In no pane now, and not named in the saved workspace: Bravo, Charlie.") {
+		t.Fatal(got)
+	}
+	herdr := "herdr"
+	for _, test := range []struct {
+		member missingMember
+		want   int
+	}{
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "host_not_saved"}, 1},
+		// A person may have taken these out.
+		{missingMember{Name: "Bravo", Reason: "no_pane"}, 0},
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "pane_without_agent"}, 0},
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "maybe_taken_out"}, 0},
+	} {
+		report.others = []missingMember{test.member}
+		if status := report.ExitStatus(); status != test.want {
+			t.Fatalf("%s: exit %d, want %d", test.member.Reason, status, test.want)
+		}
+	}
+}
+
+func TestTheQuestionNamesAHostThatCannotOpenMembers(t *testing.T) {
+	var asked strings.Builder
+	ask := guide{in: bufio.NewReader(strings.NewReader("1\n")), out: &asked}
+	if _, _, err := ask.place(everybody{}, []templateHost{{name: "pty"}}, "", map[string]string{"herdr": "its driver cannot open panes yet"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked.String(), "Not possible now:\n  everybody in herdr: its driver cannot open panes yet\n") {
+		t.Fatal(asked.String())
+	}
+}
+
+func TestTheQuestionSaysThatSplitsBecomeTabs(t *testing.T) {
+	split := restorePart{source: workspace.Source{Host: "tmux", Document: workspace.Document{Snapshot: workspace.Snapshot{
+		Panes: []workspace.SnapshotPane{{Window: "@1"}, {Window: "@1"}, {Window: "@2"}},
+	}}}}
+	var asked strings.Builder
+	ask := guide{in: bufio.NewReader(strings.NewReader("1\n")), out: &asked}
+	if _, _, err := ask.place(everybody{parts: []restorePart{split}}, []templateHost{{name: "tmux"}, {name: "rex"}}, "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if text := asked.String(); strings.Count(text, "; the panes of 1 split window become separate tabs)") != 1 || !strings.Contains(text, "everybody in tmux\n") {
+		t.Fatal(text)
+	}
+}
+
+// "No workspace has been saved yet" is not true advice for members of a host
+// whose workspace is never saved (#8731).
+func TestMembersOfAHostThatIsNotSavedAreNamedAsThat(t *testing.T) {
+	row := func(name, host string) bindingPresence {
+		return bindingPresence{identity: &core.Identity{ID: core.IdentityID(name), Name: core.Name(name)},
+			binding: &core.Binding{Server: core.ServerEvidence{Host: host}}}
+	}
+	want := "The place of these members is herdr, and " + flavor.Binary + " has saved no workspace of that host: Alpha, Bravo. Nothing was restored. To start one again, run " +
+		flavor.Binary + " resume -- <name> in a pane there."
+	if text := unsavedText([]bindingPresence{row("Alpha", "herdr"), row("Bravo", "herdr"), row("Charlie", "tmux"), {identity: &core.Identity{Name: "Delta"}}}); text != want {
+		t.Errorf("text = %q\nwant   %q", text, want)
+	}
+	if text := unsavedText([]bindingPresence{row("Alpha", "tmux"), row("Bravo", "pty")}); text != "" {
+		t.Errorf("hosts that are saved: %q", text)
 	}
 }

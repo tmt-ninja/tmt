@@ -37,7 +37,7 @@ type moveTarget struct {
 	socket, pane string
 	probe        func(context.Context) (core.ServerEvidence, *core.PaneObservation, error)
 	bind         func(context.Context, bindingSelection) (bindingEntry, *output.Failure)
-	// builtin is the built-in host, which launches only Claude and Codex.
+	// builtin is the built-in host.
 	builtin bool
 }
 
@@ -96,12 +96,12 @@ func (b bindingCLI) memberMoveTarget(root home.Root, member pty.MemberCallerEvid
 
 var errDestinationUnavailable = errors.New("the destination pane is unavailable")
 
-// builtinDriverRefusal is the built-in host's launch limit: it starts only
-// the Claude and Codex drivers.
+// builtinDriverRefusal refuses an agent that TMT cannot resume by itself in the
+// built-in terminal, where no shell of a person can start it.
 func (t moveTarget) builtinDriverRefusal(driver core.DriverName) *output.Failure {
-	if t.builtin && driver != core.DriverClaude && driver != core.DriverCodex {
+	if t.builtin && !driver.HasNativeResumeRuntime() {
 		failure := bindingFailure("RUNTIME_CONFLICT",
-			fmt.Sprintf("The built-in terminal can start only Claude and Codex, and this member uses %s. Nothing was changed.", driver), 5)
+			fmt.Sprintf("TMT cannot resume %s, so the built-in terminal cannot start it. Nothing was changed.", driver), 5)
 		failure.Suggestion = "Open a tmux, Herdr or Rex pane and run the same command there."
 		return failure
 	}

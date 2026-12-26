@@ -11,7 +11,7 @@ import (
 // Native write_report (tmt-cli workspace_restore_command.rs :30-48) writes
 // one document for both hosts: over the limit it removes windows, panes,
 // revival and members from the object it holds, sets truncated, and writes
-// what is left, whatever its size. The object is serde_json's map under
+// what is left, whatever its size. Here a list with names stays, as short rows. The object is serde_json's map under
 // preserve_order (rust/Cargo.toml), whose remove is swap_remove: the last
 // member takes the removed one's place. truncated is inserted last.
 func TestRestoreReportOverTheLimitIsWrittenAsNative(t *testing.T) {
@@ -78,6 +78,13 @@ func TestRestoreReportOverTheLimitIsWrittenAsNative(t *testing.T) {
 		{"a document still over the limit without them is written as it is",
 			document{Version: 1, Status: "failed", Windows: []string{"w"}, Error: big},
 			`{"version":1,"status":"failed","error":"` + big + `","truncated":true}`},
+		{"every member keeps its name, its state and the reason",
+			map[string]any{"members": []BuiltinRestoreRow{{IdentityID: "id", Name: "worker", Status: "failed", Reason: "ended", Message: "failed (ended)",
+				Retry: new("tmt resume -- worker"), Tail: &big}}},
+			`{"members":[{"identityId":"id","name":"worker","status":"failed","reason":"ended","message":"failed (ended)","retry":"tmt resume -- worker"}],"truncated":true}`},
+		{"every pane of an open in another host does too",
+			map[string]any{"panes": []OpenedPane{{RestoreOmission{Recorded: "%1", Native: &big, Name: "worker", Status: "needs_you", Message: "needs you (<why>)"}, "core"}}},
+			`{"panes":[{"recorded":"%1","name":"worker","status":"needs_you","message":"needs you (<why>)","session":"core"}],"truncated":true}`},
 		{"a document within the limit is written whole",
 			document{Version: 1, Status: "restored", Windows: []string{"w"}, Error: ""},
 			`{"version":1,"status":"restored","windows":["w"],"error":""}`},

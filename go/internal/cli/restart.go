@@ -540,9 +540,6 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		return nil, bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf("%s cannot start %s for a member; nothing was stopped.", flavor.Binary, target), 1)
 	case target == core.DriverAgy && inv.options["effort"] != "":
 		return nil, bindingFailure("RESUME_SETTINGS_INVALID", "agy has no effort setting; nothing was stopped.", 1)
-	case view.binding != nil && view.binding.Server.Host == "pty" && target != core.DriverClaude && target != core.DriverCodex:
-		return nil, bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf(
-			"The built-in terminal can start only Claude and Codex. Nothing was stopped. For %s, use a tmux, Herdr or Rex pane.", target), 1)
 	}
 	if target != current {
 		if _, err := exec.LookPath(string(target)); err != nil {

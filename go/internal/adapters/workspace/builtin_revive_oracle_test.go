@@ -226,6 +226,49 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	if next.ID != binding.ID {
 		t.Fatalf("repeat restore replaced live binding: %s -> %s", binding.ID, next.ID)
 	}
+	if !fresh {
+		return
+	}
+	// The member's record holds the new conversation now, so the command that
+	// the restore kept is what opens the one before.
+	command := earlierCommands(t, root)["Recovered"]
+	stop := exec.CommandContext(ctx, executable, "stop", "--close", "Recovered")
+	stop.Dir, stop.Env = world, env
+	if body, err := clitest.CombinedOutput(stop); err != nil {
+		t.Fatalf("stop: %v\n%s", err, body)
+	}
+	if err := os.Remove(proof); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(executable, filepath.Join(bin, flavor.Binary)); err != nil {
+		t.Fatal(err)
+	}
+	pasted := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	pasted.Dir, pasted.Env = world, env
+	body, runErr := clitest.CombinedOutput(pasted)
+	if _, err := os.Stat(proof); err != nil {
+		t.Fatalf("%s: %v\n%s", command, runErr, body)
+	}
+	actual = strings.Split(strings.TrimSuffix(string(readBuiltinRevivalProof(t, ctx, proof)), "\n"), "\n")
+	if resolved, err := filepath.EvalSymlinks(actual[0]); err != nil || resolved != expected ||
+		!slices.Contains(actual[1:], "resume") || !slices.Contains(actual[1:], providerSession) {
+		t.Fatalf("%s started the provider with %q (%v)", command, actual, err)
+	}
+}
+
+// earlierCommands reads what a restore with new conversations kept.
+func earlierCommands(t *testing.T, root home.Root) map[string]string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(root.Dir, earlierFile))
+	var kept struct{ Conversations []EarlierConversation }
+	if err := errors.Join(err, json.Unmarshal(body, &kept)); err != nil {
+		t.Fatal(err)
+	}
+	commands := make(map[string]string)
+	for _, left := range kept.Conversations {
+		commands[left.Name] = left.Command
+	}
+	return commands
 }
 
 func readBuiltinRevivalBinding(t *testing.T, ctx context.Context, database string, id core.IdentityID) (core.Identity, core.Binding) {

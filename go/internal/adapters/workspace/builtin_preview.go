@@ -28,6 +28,8 @@ type BuiltinMemberPreview struct {
 	Cwd        *string         `json:"cwd"`
 	Harness    *string         `json:"harness"`
 	Action     string          `json:"action"`
+	// again says that its last start failed and is over.
+	again bool
 }
 
 // Preview observes current identities and their built-in terminals without
@@ -67,19 +69,21 @@ func (d BuiltinDocument) Preview(ctx context.Context, root home.Root) (BuiltinPr
 		if active {
 			row.Name = string(record.Identity.Name)
 		}
-		row.Action = builtinMemberAction(member, record.Remembered, live[id], active)
+		row.again = failedStartEnded(ctx, record.Remembered, record.Binding)
+		row.Action = builtinMemberAction(member, record.Remembered, live[id], active, row.again)
 		preview.Members = append(preview.Members, row)
 	}
 	return preview, ctx.Err()
 }
 
-func builtinMemberAction(member BuiltinMember, remembered *core.ResumeSession, live pty.MemberState, active bool) string {
+// A failed start is one that failedStartEnded proved.
+func builtinMemberAction(member BuiltinMember, remembered *core.ResumeSession, live pty.MemberState, active, failed bool) string {
 	switch {
 	case !active:
 		return "identity_missing"
 	case live == pty.MemberRunning:
 		return "live"
-	case live == pty.MemberEnded || live == pty.MemberShell:
+	case live == pty.MemberEnded && !failed || live == pty.MemberShell:
 		return "ended"
 	case member.Cwd != nil && !builtinFolderExists(*member.Cwd):
 		return "folder_missing"

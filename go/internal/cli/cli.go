@@ -133,6 +133,9 @@ type application struct {
 	// held is set once a restore has asked about the start options of all its
 	// members, so that no part of it asks again.
 	held map[core.IdentityID]bool
+	// earlier is the file with the commands that go back to the conversations
+	// a restore with new ones leaves, once that restore has told them.
+	earlier *string
 	// declined takes the names of the members that a person then left out.
 	declined *[]string
 }

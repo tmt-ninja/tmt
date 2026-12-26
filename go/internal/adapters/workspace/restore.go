@@ -119,8 +119,10 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 			return LayoutRestoreResult{}, ErrRestoreMembersUnknown
 		}
 		revival = prepareRevival(snapshot, records, executable)
+		startFailedAgain(ctx, revival, records, executable)
 		skipRunningMembers(ctx, revival, records, running)
 		holdMembers(revival, r.Held)
+		holdCommands(revival, r.Refuse)
 		if r.document.Rest && r.document.PlainOf == "" {
 			// A window without anybody to start would only be an empty shell.
 			snapshot, _ = snapshot.only(func(id string) bool {
@@ -557,6 +559,10 @@ type preparedRevival struct {
 	saved    SnapshotPane
 	argv     []string
 	floating bool
+	// stale says that the last start failed; again, that it is over and the
+	// member starts once more. agent is the one recorded then.
+	stale, again bool
+	agent        *core.ProcessIncarnation
 }
 
 func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable string) []preparedRevival {
@@ -593,8 +599,11 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 			row.removed = true
 			row.needsYou("original identity is missing")
 		case plan.Action == "no_remembered_session":
-			row.needsYou("no remembered conversation")
+			command := row.retry("--new")
+			row.needsYou("no remembered conversation; " + command)
+			row.RestoreOmission.retry = &command
 		case plan.Action == "stale_requires_retry":
+			row.stale = true
 			row.needsYou("its last start failed; tmt resume -- " + core.CommandWord(name))
 		}
 		rows = append(rows, row)
@@ -650,6 +659,31 @@ func skipRunningMembers(ctx context.Context, rows []preparedRevival, records []P
 	}
 }
 
+// RefuseCommand says why the command that a pane was saved with is not started
+// again, "" for one that is.
+type RefuseCommand func(argv []string) string
+
+func (refuse RefuseCommand) reason(pane SnapshotPane) string {
+	if refuse == nil {
+		return "its command cannot be checked"
+	}
+	return refuse(pane.Command.Argv)
+}
+
+// holdCommands leaves out what refuse does not allow, without refuse every one.
+func holdCommands(rows []preparedRevival, refuse RefuseCommand) {
+	for i := range rows {
+		row := &rows[i]
+		if len(row.argv) == 0 || row.saved.Command == nil {
+			continue
+		}
+		if reason := refuse.reason(row.saved); reason != "" {
+			row.argv = nil
+			row.needsYou(reason)
+		}
+	}
+}
+
 // holdMembers leaves out the members that wait for a person's agreement.
 func holdMembers(rows []preparedRevival, held map[core.IdentityID]bool) {
 	for i := range rows {
@@ -676,7 +710,7 @@ func (r *restoreApplication) revive(ctx, caller context.Context, root home.Root,
 		if !row.floating {
 			sent := time.Now()
 			if target, ok := r.revivePane(ctx, root, &row, names, err, attempted); ok && row.saved.Command == nil {
-				started = append(started, startedMember{row: len(r.result.Revival), id: core.IdentityID(row.saved.Identity.ID),
+				started = append(started, startedMember{row: len(r.result.Revival), id: core.IdentityID(row.saved.Identity.ID), name: row.Name,
 					here:  func(binding core.Binding) bool { return r.host.Holds(target, binding) },
 					ended: func() bool { return r.host.StartEnded(target) }, look: "its pane shows why", retry: row.retry,
 					steps: StartSteps{PaneOpenedAtMs: r.opened[row.Recorded], CommandSentAtMs: stepTime(sent)}})
@@ -801,7 +835,13 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 	if !mapped && member {
 		// The session is open. Start the member where an earlier restore could
 		// not, if nobody has used that pane since.
-		if target, mapped = r.host.IdlePane(ctx, marker); !mapped {
+		target, mapped = r.host.IdlePane(ctx, marker)
+		if !mapped && row.again && r.sameServer && r.host.Mark(row.Recorded) == "" && failedIn(root, "tmux", r.host.Process(), row.Recorded) {
+			// A restore from another host opened it, without a mark.
+			marker = ""
+			target, mapped = r.host.IdlePaneAt(ctx, row.Recorded)
+		}
+		if !mapped {
 			row.needsYou("its session is open, but it is not running; " + row.retry(""))
 			return target, false
 		}
@@ -832,6 +872,10 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 		if unread != nil || names[id] != string(core.NormalizeName(row.Name)) {
 			// resume starts by name, so the name must still be this member's.
 			row.needsYou("its name changed or could not be checked just now; run the restore again")
+			return target, false
+		}
+		if row.again && !stillOver(ctx, root, id, row.agent) {
+			row.needsYou("its last start failed, and another one may be under way; check tmt ls, then " + row.retry(""))
 			return target, false
 		}
 		attempted[id] = true
@@ -1025,7 +1069,7 @@ func writeRestoreReport(homeRoot home.Root, name string, value any) (string, err
 }
 
 // LimitRestoreReport returns the bytes a restore report is written as: the
-// document itself within the limit, and native's truncated form over it. A
+// document itself within the limit, and a shorter form over it. A
 // command prints the document it wrote, so it asks for the same bytes.
 func LimitRestoreReport(data []byte) ([]byte, error) {
 	if len(data) <= maxDocumentBytes {
@@ -1034,14 +1078,35 @@ func LimitRestoreReport(data []byte) ([]byte, error) {
 	return truncateRestoreReport(data)
 }
 
-// truncateRestoreReport is native write_report's step for a document over
-// the limit (tmt-cli workspace_restore_command.rs :37-45): an object loses
-// windows, panes, revival and members, in that order, and has truncated
-// set; what is left is written whatever its size. The object is
-// serde_json's map under preserve_order, so each removal is a swap_remove
-// (the last member takes the removed one's place) and truncated is set
-// where it is or added last. A document that is not an object is written
-// as it is.
+// namedRow is what a report over the limit still says of one saved pane or
+// member. The recorded pane and the identity are what a reader finds it by.
+type namedRow struct {
+	Recorded   string  `json:"recorded,omitempty"`
+	IdentityID string  `json:"identityId,omitempty"`
+	Name       *string `json:"name"`
+	Status     string  `json:"status"`
+	Reason     string  `json:"reason,omitempty"`
+	Message    string  `json:"message"`
+	Retry      *string `json:"retry,omitempty"`
+	Session    string  `json:"session,omitempty"`
+}
+
+// namedRows shortens a list whose rows have names, false for any other list.
+func namedRows(list []byte) ([]byte, bool) {
+	var rows []namedRow
+	if json.Unmarshal(list, &rows) != nil || rows == nil || slices.ContainsFunc(rows, func(row namedRow) bool { return row.Name == nil }) {
+		return nil, false
+	}
+	short, err := json.Marshal(rows)
+	return short, err == nil
+}
+
+// truncateRestoreReport shortens an object over the limit. Its windows, panes,
+// revival and members keep who each row is, what happened and why, so nobody
+// goes unnamed; a list without names goes. The order is native's: a removed
+// member's place is taken by the last one, and truncated is set where it is or
+// added last. What is left is written whatever its size, and a document that
+// is not an object as it is.
 func truncateRestoreReport(data []byte) ([]byte, error) {
 	decoder := jsontext.NewDecoder(bytes.NewReader(data))
 	if decoder.PeekKind() != '{' {
@@ -1074,6 +1139,10 @@ func truncateRestoreReport(data []byte) ([]byte, error) {
 	}
 	for _, name := range []string{`"windows"`, `"panes"`, `"revival"`, `"members"`} {
 		if i := find(name); i >= 0 {
+			if short, named := namedRows(members[i].value); named {
+				members[i].value = short
+				continue
+			}
 			members[i] = members[len(members)-1]
 			members = members[:len(members)-1]
 		}

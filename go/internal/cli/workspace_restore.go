@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
@@ -108,7 +109,7 @@ type workspaceRestoreReport struct {
 	// Native assigns report after its literal: the last member.
 	Report *string `json:"report"`
 	// printed is the document settle wrote, as it is printed.
-	printed *restoreDocument
+	printed json.RawMessage
 	// told is set when each started member was already printed as it started.
 	told bool
 	// named are the members that the end of a restore of everybody names.
@@ -116,8 +117,7 @@ type workspaceRestoreReport struct {
 }
 
 // restoreDocument is native's restore document in its written order
-// (workspace_restore_command.rs:572-584). A member that native removes is a
-// nil pointer or an empty report here.
+// (workspace_restore_command.rs:572-584), before report is known.
 type restoreDocument struct {
 	Version    uint8                            `json:"version"`
 	Socket     string                           `json:"socket"`
@@ -127,18 +127,13 @@ type restoreDocument struct {
 	LayoutOnly bool                             `json:"layoutOnly"`
 	Status     string                           `json:"status"`
 	Sessions   []workspace.RestoreSessionResult `json:"sessions"`
-	Windows    *[]workspace.RestoreCoordinate   `json:"windows,omitempty"`
-	Panes      *[]workspace.RestoreCoordinate   `json:"panes,omitempty"`
+	Windows    []workspace.RestoreCoordinate    `json:"windows"`
+	Panes      []workspace.RestoreCoordinate    `json:"panes"`
 	Fallbacks  []workspace.RestoreFallback      `json:"fallbacks"`
 	Failures   []string                         `json:"failures"`
 	Revival    *[]workspace.RestoreOmission     `json:"revival,omitempty"`
 	Stopped    bool                             `json:"stopped,omitempty"`
-	Truncated  bool                             `json:"truncated,omitempty"`
-	Report     json.RawMessage                  `json:"report,omitempty"`
 }
-
-// maxRestoreReportBytes is native MAX_REPORT_BYTES.
-const maxRestoreReportBytes = 1024 * 1024
 
 func (r workspaceRestoreReport) JSON() any {
 	if r.printed != nil {
@@ -241,6 +236,7 @@ func (app application) restorePrepared(ctx context.Context, root home.Root, inv 
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
 	if !inv.has("layout-only") {
+		prepared.Refuse = refuseSavedCommand
 		prepared.Held = app.heldStarts(ctx, root, inv, workspace.Source{Document: prepared.Document()}.Members(), stderr)
 	}
 	ctx, end, failure := beginRestore(ctx, root)
@@ -309,37 +305,60 @@ func restoreJSON(value any) ([]byte, error) {
 	return output.Marshal(value)
 }
 
+// limitedRestoreJSON is a report's document as it is written and printed: over
+// the limit in its shorter form, which still names everybody.
+func limitedRestoreJSON(document any) (json.RawMessage, error) {
+	data, err := restoreJSON(document)
+	if err != nil {
+		return nil, err
+	}
+	return workspace.LimitRestoreReport(data)
+}
+
+// withReportPath ends a printed document with where its file is, null when the
+// file could not be written.
+func withReportPath(document json.RawMessage, path *string) json.RawMessage {
+	quoted, err := restoreJSON(path)
+	if err != nil {
+		quoted = []byte("null")
+	}
+	return slices.Concat(document[:len(document)-1], []byte(`,"report":`), quoted, []byte("}"))
+}
+
 // settle writes the report file and fixes what is printed, as native does
-// (workspace_restore_command.rs:572-584 and write_report :30-48). The file is
-// the document before `report` is assigned, with `revival` always present. A
-// document over the limit loses windows, panes and revival and gains
-// `truncated`, in the file and in print. What is printed then ends with
-// `report` (null when the file could not be written) and loses `revival`
-// only when a layout-only restore revived nothing.
+// (workspace_restore_command.rs:572-584). The file is the document before
+// `report` is assigned, with `revival` always present. What is printed then
+// ends with `report` and loses `revival` only when a layout-only restore
+// revived nothing.
 func (r *workspaceRestoreReport) settle(write func(document any) (string, error)) {
 	revival := r.Revival
 	if revival == nil {
 		revival = []workspace.RestoreOmission{}
 	}
-	document := &restoreDocument{Version: r.Version, Socket: r.Socket, Name: r.Name, Generation: r.Generation,
-		Digest: r.Digest, LayoutOnly: r.LayoutOnly, Status: r.Status, Sessions: r.Sessions, Windows: &r.Windows,
-		Panes: &r.Panes, Fallbacks: r.Fallbacks, Failures: r.Failures, Revival: &revival, Stopped: r.Stopped}
-	data, err := restoreJSON(document)
-	if err == nil && len(data) > maxRestoreReportBytes {
-		document.Windows, document.Panes, document.Revival, document.Truncated = nil, nil, nil, true
-		data, err = restoreJSON(document)
+	document := restoreDocument{Version: r.Version, Socket: r.Socket, Name: r.Name, Generation: r.Generation,
+		Digest: r.Digest, LayoutOnly: r.LayoutOnly, Status: r.Status, Sessions: r.Sessions, Windows: r.Windows,
+		Panes: r.Panes, Fallbacks: r.Fallbacks, Failures: r.Failures, Revival: &revival, Stopped: r.Stopped}
+	data, err := limitedRestoreJSON(document)
+	if err != nil {
+		return
 	}
-	document.Report = json.RawMessage("null")
-	if err == nil {
-		if path, writeErr := write(json.RawMessage(data)); writeErr == nil {
-			r.Report = &path
-			if quoted, quoteErr := restoreJSON(path); quoteErr == nil {
-				document.Report = quoted
-			}
-		}
+	if path, writeErr := write(data); writeErr == nil {
+		r.Report = &path
 	}
 	if r.LayoutOnly && len(revival) == 0 {
 		document.Revival = nil
+		if data, err = limitedRestoreJSON(document); err != nil {
+			return
+		}
 	}
-	r.printed = document
+	r.printed = withReportPath(data, r.Report)
+}
+
+// refuseSavedCommand lets a restore start again only what TMT saves for a pane:
+// the command of an extension.
+func refuseSavedCommand(argv []string) string {
+	if len(argv) < 2 || !extensionCompletionName(argv[1]) {
+		return "a workspace starts only extensions again, not another " + flavor.Binary + " command"
+	}
+	return ""
 }

@@ -81,19 +81,24 @@ func TestWorkspaceRestoreDocumentsAreNativeBytes(t *testing.T) {
 			t.Errorf("file %s\nprinted %s\nwant both to hold %s", file, printed, failures)
 		}
 	})
-	// Native write_report (:30-48): a document over 1 MiB loses windows,
-	// panes and revival and gains truncated, in the file and in what is
-	// printed, since native prints the document it wrote.
-	t.Run("a document over the limit is truncated in both", func(t *testing.T) {
+	// Over 1 MiB the pane numbers go. Nobody who was saved goes unnamed, and
+	// the board finds each row by its recorded pane.
+	t.Run("a document over the limit still names everybody in both", func(t *testing.T) {
 		large := empty
 		large.Panes = []workspace.RestoreCoordinate{{Recorded: strings.Repeat("x", 1024*1024)}}
-		const truncated = `,"status":"completed","sessions":[],"fallbacks":[],"failures":[],"truncated":true`
+		large.Revival = []workspace.RestoreOmission{
+			{Recorded: "%1", Native: new("%7"), Name: "alice", Status: "started", Message: "resumed", Steps: &workspace.StartSteps{}},
+			{Recorded: "%2", Name: "bob", Status: "needs_you", Message: "needs you (its folder is gone)"}}
+		const truncated = `,"status":"completed","sessions":[],"windows":[],"revival":[` +
+			`{"recorded":"%1","name":"alice","status":"started","message":"resumed"},` +
+			`{"recorded":"%2","name":"bob","status":"needs_you","message":"needs you (its folder is gone)"}` +
+			`],"fallbacks":[],"failures":[],"truncated":true`
 		file, printed := settle(false, false, large)
 		if want := head + `false` + truncated + `}`; file != want {
-			t.Errorf("file\n got %.300s\nwant %s", file, want)
+			t.Errorf("file\n got %.600s\nwant %s", file, want)
 		}
 		if want := head + `false` + truncated + `,"report":"/state/restore-last.json"}`; printed != want {
-			t.Errorf("printed\n got %.300s\nwant %s", printed, want)
+			t.Errorf("printed\n got %.600s\nwant %s", printed, want)
 		}
 	})
 	// The real writer keeps the document's bytes.

@@ -38,6 +38,13 @@ type RestartedHost interface {
 	SameServer(ctx context.Context, saved SnapshotServer) bool
 }
 
+// AgainHost can start a member once more in the pane where an earlier open
+// failed to, because it can prove that only a waiting shell is left there.
+type AgainHost interface {
+	OpenHost
+	StartAgain(ctx context.Context, pane, directory, command string, ready func(context.Context) bool) (started bool, err error)
+}
+
 // Source is an acquired snapshot of any host, as every other host can open it.
 type Source struct {
 	Host     string
@@ -47,6 +54,8 @@ type Source struct {
 	Progress func(name, message string)
 	// Held are members that do not start before a person agreed to it.
 	Held map[core.IdentityID]bool
+	// Refuse decides about the commands that panes were saved with.
+	Refuse RefuseCommand
 	// Name is the selector the person gave, nil for the default choice.
 	Name *string
 	// builtin is the exact choice of a built-in snapshot.
@@ -56,6 +65,8 @@ type Source struct {
 // SourceMember is a member that a snapshot can start.
 type SourceMember struct {
 	ID, Name string
+	// Folder is where it was saved, nil when that is not known.
+	Folder *string
 	// Unverified says that TMT saved the member from its record alone.
 	Unverified bool
 	// Unnamed says that an older release saved its pane without a name, and
@@ -74,7 +85,7 @@ func (s Source) Members() []SourceMember {
 			slices.ContainsFunc(members, func(member SourceMember) bool { return member.ID == identity.ID }) {
 			continue
 		}
-		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Unverified: identity.Unverified != nil,
+		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Folder: &pane.Cwd, Unverified: identity.Unverified != nil,
 			Unnamed: identity.Unverified != nil && *identity.Unverified == paneUnnamed, Ended: identity.Ended})
 	}
 	return members
@@ -225,8 +236,10 @@ func (s Source) plan(ctx context.Context, root home.Root, executable string, run
 		return nil, nil, ErrRestoreMembersUnknown
 	}
 	rows := s.panes(records, executable)
+	startFailedAgain(ctx, rows, records, executable)
 	skipRunningMembers(ctx, rows, records, running)
 	holdMembers(rows, s.Held)
+	holdCommands(rows, s.Refuse)
 	return rows, records, nil
 }
 
@@ -286,6 +299,8 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 	keeper, keeps := host.(RestartedHost)
 	keeps = keeps && s.Host == hostName && snapshot.Server.ID != nil && keeper.SameServer(ctx, snapshot.Server)
 	sameRun := keeps && server == snapshot.Server.Process
+	againHost, canAgain := host.(AgainHost)
+	keys := make(map[int]string)
 	// A start that ends with an error says so here, whatever shell the host runs.
 	ended, err := os.MkdirTemp("", "tmt-open-")
 	if err != nil {
@@ -318,9 +333,9 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 			pane.Status, pane.Message = "failed", "failed (not attempted: the restore was stopped; restore again, which opens only what is missing)"
 		case lost:
 			pane.Status, pane.Message = "failed", "failed (not attempted: the host stopped answering; start it and restore again, which opens only what is missing)"
-		case member && known:
+		case member && known && !(canAgain && opened.Failed[key] == earlier):
 			pane.Status, pane.Message = "needs_you", "needs you (its pane is open, but it is not running; "+row.retry("")+")"
-		case known || !member && keeps && (sameRun || live[row.saved.Native] || !complete):
+		case known && !member || !member && keeps && (sameRun || live[row.saved.Native] || !complete):
 			pane.Status, pane.Message = "skipped", "skipped (already open)"
 		default:
 			command, mark := openCommand(root, row.argv), ""
@@ -329,7 +344,23 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 				command += " || touch " + core.CommandWord(mark) + " 2>/dev/null"
 			}
 			asked := stepTime(time.Now())
-			native, err := host.Open(ctx, pane.Session, restoreDirectory(row.saved.Cwd), command)
+			native, there := row.saved.Native, false
+			if member && known {
+				id := core.IdentityID(row.saved.Identity.ID)
+				native = earlier
+				if there, _ = againHost.StartAgain(ctx, native, restoreDirectory(row.saved.Cwd), command, func(ctx context.Context) bool { return stillOver(ctx, root, id, before[id]) }); !there {
+					pane.Status, pane.Message = "needs_you", "needs you (its pane is open, but it is not running; "+row.retry("")+")"
+					break
+				}
+				delete(opened.Failed, key)
+			} else if member && row.again && !stillOver(ctx, root, core.IdentityID(row.saved.Identity.ID), row.agent) {
+				pane.Status, pane.Message = "needs_you", "needs you (its last start failed, and another one may be under way; check tmt ls, then "+row.retry("")+")"
+				break
+			}
+			var err error
+			if !there {
+				native, err = host.Open(ctx, pane.Session, restoreDirectory(row.saved.Cwd), command)
+			}
 			if err != nil {
 				pane.Status, pane.Message = "failed", "failed (its pane did not open: "+strings.TrimRight(err.Error(), ".")+")"
 				_, _, _, observeErr := host.Observe(ctx)
@@ -351,7 +382,8 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 			case member:
 				attempted[row.saved.Identity.ID] = true
 				id := core.IdentityID(row.saved.Identity.ID)
-				started = append(started, startedMember{row: len(result.Panes), id: id, before: before[id],
+				keys[len(result.Panes)] = key
+				started = append(started, startedMember{row: len(result.Panes), id: id, name: row.Name, before: before[id],
 					here: func(binding core.Binding) bool {
 						return binding.Server.Host == hostName && (server.PID == 0 || binding.Server.PID == server.PID) && binding.PaneID == native
 					},
@@ -360,13 +392,15 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 					steps: StartSteps{PaneOpenedAtMs: stepTime(time.Now()), CommandSentAtMs: asked}})
 				pane.Status, pane.Message = "unconfirmed", "still starting (not confirmed yet; look in its pane)"
 			case row.saved.Command != nil:
-				pane.Status, pane.Message = "relaunched", "relaunch started"
+				// The row already says "relaunched", or why its command was held
+				// back and only a shell opened.
 			default:
 				pane.Status, pane.Message = "opened", "opened"
 			}
 		}
 		result.Panes = append(result.Panes, pane)
 	}
+	failed := false
 	for index, start := range confirmStarts(caller, root, started, func(row int, message string) {
 		if s.Progress != nil {
 			s.Progress(result.Panes[row].Name, message)
@@ -374,6 +408,14 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 	}) {
 		pane := &result.Panes[index]
 		pane.Status, pane.Message, pane.retry, pane.Steps = start.Status, start.Message, start.Retry, start.Steps
+		if start.Status == "failed" && pane.Native != nil {
+			opened.Failed[keys[index]] = *pane.Native
+			failed = true
+		}
+	}
+	if failed {
+		// Without the note the next open only names them.
+		_ = writeOpened(root, hostName, opened)
 	}
 	return result, nil
 }
@@ -471,6 +513,8 @@ type openedPanes struct {
 	Version int                 `json:"version"`
 	Server  snapshotProcessWire `json:"server"`
 	Panes   map[string]string   `json:"panes"`
+	// Failed holds the panes in which a member's start was seen to end.
+	Failed map[string]string `json:"failed,omitempty"`
 }
 
 func openedFile(hostName string) string { return "restore-opened-" + hostName + ".json" }
@@ -481,7 +525,7 @@ const standsForLimit = 256
 // readOpened starts afresh for another server, whose panes are gone, and for a
 // record it cannot read: the worst that follows is a plain pane opened twice.
 func readOpened(root home.Root, hostName string, server core.ProcessIncarnation) openedPanes {
-	fresh := openedPanes{Version: 1, Server: snapshotProcessWire(server), Panes: map[string]string{}}
+	fresh := openedPanes{Version: 1, Server: snapshotProcessWire(server), Panes: map[string]string{}, Failed: map[string]string{}}
 	directory, err := os.Open(root.Dir)
 	if err != nil {
 		return fresh
@@ -491,6 +535,9 @@ func readOpened(root home.Root, hostName string, server core.ProcessIncarnation)
 	var saved openedPanes
 	if err != nil || json.Unmarshal(data, &saved) != nil || saved.Version != 1 || saved.Server != fresh.Server || saved.Panes == nil {
 		return fresh
+	}
+	if saved.Failed == nil {
+		saved.Failed = map[string]string{}
 	}
 	return saved
 }

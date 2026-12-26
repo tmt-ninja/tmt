@@ -138,6 +138,25 @@ func (h templateHost) SameServer(ctx context.Context, saved workspace.SnapshotSe
 	return err == nil && found != nil && found.ID != nil && *found.ID == *saved.ID
 }
 
+// StartAgain is for tmux alone: another host cannot prove that a shell in which
+// a command ran waits at its prompt.
+func (h templateHost) StartAgain(ctx context.Context, pane, directory, command string, ready func(context.Context) bool) (bool, error) {
+	if h.name != "tmux" {
+		return false, nil
+	}
+	live, err := h.liveTmux(ctx)
+	if err != nil {
+		return false, err
+	}
+	target, idle := live.IdlePaneAt(ctx, pane)
+	if !idle || !ready(ctx) {
+		return false, nil
+	}
+	// The outcome of a start that was asked for is read from the record.
+	_, err = live.StartRevival(ctx, target, "", directory, []string{"/bin/sh", "-c", command})
+	return err == nil, err
+}
+
 // restoreHosts are the hosts a snapshot can open in on this machine, in the
 // order tmt host templates lists them. The built-in host is always one.
 //
@@ -519,7 +538,7 @@ func (app application) openSource(ctx context.Context, root home.Root, inv invoc
 	if err != nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
-	source.Held = app.heldStarts(ctx, root, inv, source.Members(), stderr)
+	source.Held, source.Refuse = app.heldStarts(ctx, root, inv, source.Members(), stderr), refuseSavedCommand
 	ctx, end, failure := beginRestore(ctx, root)
 	if failure != nil {
 		return failure

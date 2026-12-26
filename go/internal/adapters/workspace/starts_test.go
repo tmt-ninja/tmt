@@ -1,15 +1,18 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 // A member counts as back only when its own agent process lives in the new
@@ -64,6 +67,25 @@ func TestAStartCountsOnlyWhenItsAgentStaysAlive(t *testing.T) {
 		}
 	}
 
+	closing, over := member(), false
+	closing.answered, closing.closing = true, func(context.Context, core.Binding) bool { return !over }
+	for _, step := range []struct {
+		name  string
+		over  bool
+		after time.Duration
+		want  startPhase
+	}{
+		{"the agent ended, its command did not", false, 0, startPending},
+		{"nor a moment later", false, startSettle - time.Millisecond, startPending},
+		{"now it did", true, startSettle - time.Millisecond, startEnded},
+		{"it never does", false, startSettle, startEnded},
+	} {
+		over = step.over
+		if got := closing.phase(t.Context(), observer, record(2, "ended", gone), begin.Add(step.after)); got != step.want {
+			t.Errorf("%s: phase %d, want %d", step.name, got, step.want)
+		}
+	}
+
 	back := member()
 	for _, step := range []struct {
 		agent core.ProcessIncarnation
@@ -79,15 +101,45 @@ func TestAStartCountsOnlyWhenItsAgentStaysAlive(t *testing.T) {
 func TestAFailedStartNamesTheCommandThatWorks(t *testing.T) {
 	member := startedMember{look: "its pane shows why", retry: func(flag string) string { return "tmt resume " + flag }}
 	stale := uint64(1)
-	if got := member.failure(&core.ResumeSession{StaleAtMs: &stale}); got.Status != "failed" || *got.Retry != "tmt resume " ||
+	if got := member.failure(&core.ResumeSession{StaleAtMs: &stale}, ""); got.Status != "failed" || *got.Retry != "tmt resume " ||
 		!strings.Contains(got.Message, "conversation could not be opened; its pane shows why; tmt resume )") {
 		t.Errorf("a lost conversation: %+v", got)
 	}
-	if got := member.failure(nil); *got.Retry != "tmt resume " || !strings.Contains(got.Message, "it did not start") {
+	if got := member.failure(nil, ""); *got.Retry != "tmt resume " || !strings.Contains(got.Message, "it did not start") {
 		t.Errorf("a start that never ran: %+v", got)
 	}
 	member.since = time.Now()
-	if got := member.failure(nil); !strings.Contains(got.Message, "it did not stay running") {
+	if got := member.failure(nil, ""); !strings.Contains(got.Message, "it did not stay running") {
 		t.Errorf("a start that ended: %+v", got)
+	}
+}
+
+func TestARestoreRepeatsTheReasonThatAStartLeft(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	TellStartRefusal(root, "Ann", "no restore waits")
+	if entries, _ := os.ReadDir(root.Dir); len(entries) != 0 {
+		t.Fatalf("a start outside a restore left %v", entries)
+	}
+	done := openStartRefusals(root)
+	asked := stepTime(time.Now())
+	TellStartRefusal(root, "ann", "Could not verify\n  the \x1b[31mbinding.")
+	reason := startRefusal(root, "Ann", asked)
+	if !strings.HasPrefix(reason, "Could not verify the ") || strings.ContainsAny(reason, "\x1b\n") || strings.HasSuffix(reason, ".") {
+		t.Errorf("the reason is %q", reason)
+	}
+	if early := startRefusal(root, "Ann", asked+60_000); early != "" {
+		t.Errorf("a later start took the old reason %q", early)
+	}
+	member := startedMember{look: "its pane shows why", retry: func(string) string { return "tmt resume -- Ann" }}
+	if got := member.failure(nil, "Pane is taken"); got.Message != "failed (it did not start; Pane is taken; tmt resume -- Ann)" {
+		t.Errorf("the row says %q", got.Message)
+	}
+	TellStartRefusal(root, "bob", strings.Repeat("é", startRefusalLimit))
+	if long := startRefusal(root, "bob", asked); !utf8.ValidString(long) || len(long) > startRefusalLimit+len("…") {
+		t.Errorf("a long reason has %d bytes", len(long))
+	}
+	done()
+	if entries, _ := os.ReadDir(root.Dir); len(entries) != 0 {
+		t.Errorf("the restore left %v", entries)
 	}
 }

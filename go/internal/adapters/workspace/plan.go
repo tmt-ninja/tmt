@@ -79,8 +79,9 @@ func ReadPreviewRecords(ctx context.Context, root home.Root, snapshot Snapshot) 
 }
 
 // BuildPreview uses current durable identity data keyed by the saved UUID.
-// Nil currentSessions means the session inventory could not be observed.
-func BuildPreview(document Document, name *string, records []PreviewRecord, currentSessions []string) (Preview, error) {
+// Nil currentSessions means the session inventory could not be observed. A pane
+// whose command refuse does not allow opens as a shell.
+func BuildPreview(document Document, name *string, records []PreviewRecord, currentSessions []string, refuse RefuseCommand) (Preview, error) {
 	snapshot := document.Snapshot
 	body, err := EncodeSnapshot(snapshot)
 	if err != nil {
@@ -106,6 +107,11 @@ func BuildPreview(document Document, name *string, records []PreviewRecord, curr
 	}
 
 	preview.Panes = planPreviewPanes(snapshot, records)
+	for i := range preview.Panes {
+		if pane := &preview.Panes[i]; pane.Action == "relaunch_command" && refuse.reason(snapshot.Panes[i]) != "" {
+			pane.Action = "shell"
+		}
+	}
 	return preview, nil
 }
 
